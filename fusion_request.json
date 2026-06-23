@@ -1,5 +1,5 @@
 {
-  "request_id": "ba054b50-bc0d-4458-9f01-acefc28d3580",
+  "request_id": "8cf43853-e7f5-4766-8dc2-a5cd3d3b31b7",
   "type": "execute_script",
-  "script": "# Get the vase body\nbody = root.bRepBodies.itemByName('VaseBody')\n\n# Create a collection of all edges\nedge_coll = adsk.core.ObjectCollection.create()\nfor edge in body.edges:\n    edge_coll.add(edge)\n\n# Create the fillet input and apply a small radius to all edges\nfInput = root.features.filletFeatures.createInput()\nfInput.addConstantRadiusEdgeSet(edge_coll, val_mm(2), True)\nroot.features.filletFeatures.add(fInput)\n\nprint('Fillets applied to vase edges.')"
+  "script": "# Parameters\nuserParams = design.userParameters\nbase_diam_param = userParams.add('base_diam', val_mm(80), 'mm', 'Base diameter')\ntop_diam_param = userParams.add('top_diam', val_mm(60), 'mm', 'Top diameter')\nwall_thick_param = userParams.add('wall_thick', val_mm(3), 'mm', 'Wall thickness')\n\n# Sketch\nsketch = root.sketches.add(root.xYConstructionPlane)\nsketch.name = 'BaseCircle'\ncircle = sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(40))"
 }
