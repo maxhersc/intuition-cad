@@ -1,0 +1,15 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Max",
+  "description": {
+    "": "Watches ai_CAD/latest_actions.json, executes actions in Fusion, saves latest_render.png, and writes execution_result.json."
+  },
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "id": "ai_CAD_action_runner",
+  "name": "ai_CAD Action Runner",
+  "version": "0.1.1",
+  "runOnStartup": true,
+  "iconFilename": "AddInIcon.svg"
+}

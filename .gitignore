@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+latest_actions.json
+execution_result.json
+latest_render.png
+ai_cad_action_runner.log
+self_correction_logs/

@@ -1,0 +1,15 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Max",
+  "description": {
+    "": "Watches ai_CAD/latest_actions.json and runs generated CAD actions in Autodesk Fusion."
+  },
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "id": "ai_CAD",
+  "name": "ai_CAD",
+  "version": "0.1.0",
+  "runOnStartup": true,
+  "iconFilename": "AddInIcon.svg"
+}
