@@ -41,7 +41,7 @@ LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 MODEL                    = "qwen3-coder:480b-cloud"
-MAX_TOOL_CALLS           = 12       # max LLM tool invocations per /design
+MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
 SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history

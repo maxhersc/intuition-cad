@@ -1,4 +1,5 @@
 {
-  "request_id": "8ae1b333-5b81-43f8-b946-0b2f4669d5f4",
-  "type": "get_state"
+  "request_id": "ba054b50-bc0d-4458-9f01-acefc28d3580",
+  "type": "execute_script",
+  "script": "# Get the vase body\nbody = root.bRepBodies.itemByName('VaseBody')\n\n# Create a collection of all edges\nedge_coll = adsk.core.ObjectCollection.create()\nfor edge in body.edges:\n    edge_coll.add(edge)\n\n# Create the fillet input and apply a small radius to all edges\nfInput = root.features.filletFeatures.createInput()\nfInput.addConstantRadiusEdgeSet(edge_coll, val_mm(2), True)\nroot.features.filletFeatures.add(fInput)\n\nprint('Fillets applied to vase edges.')"
 }

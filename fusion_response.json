@@ -1,104 +1,38 @@
 {
-  "request_id": "8ae1b333-5b81-43f8-b946-0b2f4669d5f4",
+  "request_id": "ba054b50-bc0d-4458-9f01-acefc28d3580",
   "status": "success",
-  "stdout": "",
+  "stdout": "Fillets applied to vase edges.\n",
   "error": null,
-  "render_updated": false,
+  "render_updated": true,
   "state": {
     "design_name": "(Unsaved)",
     "bodies": [
       {
-        "name": "MainBody",
-        "volume_cm3": 85.4513,
+        "name": "VaseBody",
+        "volume_cm3": 32.6915,
         "is_solid": true,
-        "face_count": 4,
-        "edge_count": 4,
+        "face_count": 16,
+        "edge_count": 15,
         "bounding_box_mm": {
           "min": [
-            -35.0,
-            -35.0,
-            0.0
+            -27.0,
+            -27.0,
+            -120.0
           ],
           "max": [
-            35.0,
-            35.0,
-            200.0
-          ]
-        }
-      },
-      {
-        "name": "Neck",
-        "volume_cm3": 0.0,
-        "is_solid": true,
-        "face_count": 0,
-        "edge_count": 0,
-        "bounding_box_mm": {
-          "min": [
-            5.0,
-            5.0,
-            5.0
-          ],
-          "max": [
-            5.0,
-            5.0,
-            5.0
-          ]
-        }
-      },
-      {
-        "name": "BottleNeck",
-        "volume_cm3": 14.0587,
-        "is_solid": true,
-        "face_count": 4,
-        "edge_count": 3,
-        "bounding_box_mm": {
-          "min": [
-            -15.0,
-            -15.0,
-            200.0
-          ],
-          "max": [
-            15.0,
-            15.0,
-            220.0
+            27.0,
+            27.0,
+            -3.0
           ]
         }
       }
     ],
     "sketches": [
       {
-        "name": "MainBodySketch",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": false
-      },
-      {
-        "name": "NeckSketch",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": false
-      },
-      {
-        "name": "InnerCavitySketch",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": false
-      },
-      {
-        "name": "NeckRecreateSketch",
-        "plane": "XY",
-        "profile_count": 0,
-        "curve_count": 0,
-        "is_visible": true
-      },
-      {
-        "name": "NeckTopSketch",
-        "plane": "Plane1",
-        "profile_count": 1,
-        "curve_count": 1,
+        "name": "VaseProfile",
+        "plane": "XZ",
+        "profile_count": 2,
+        "curve_count": 11,
         "is_visible": false
       }
     ],
@@ -137,82 +71,62 @@
         "expression": "20.0 mm",
         "unit": "mm",
         "comment": "Neck height"
+      },
+      {
+        "name": "vaseHeight",
+        "value_mm": 120.0,
+        "expression": "120.0 mm",
+        "unit": "mm",
+        "comment": "Total height of the vase"
+      },
+      {
+        "name": "vaseBaseDiameter",
+        "value_mm": 60.0,
+        "expression": "60.0 mm",
+        "unit": "mm",
+        "comment": "Base diameter of the vase"
+      },
+      {
+        "name": "vaseNeckDiameter",
+        "value_mm": 20.0,
+        "expression": "20.0 mm",
+        "unit": "mm",
+        "comment": "Neck diameter of the vase"
+      },
+      {
+        "name": "vaseWallThickness",
+        "value_mm": 3.0,
+        "expression": "3.0 mm",
+        "unit": "mm",
+        "comment": "Wall thickness of the vase"
       }
     ],
     "timeline": [
       {
         "index": 0,
-        "name": "MainBodySketch",
+        "name": "VaseProfile",
         "entity_type": "Sketch",
         "is_rolled_back": false
       },
       {
         "index": 1,
-        "name": "Extrude1",
-        "entity_type": "ExtrudeFeature",
+        "name": "Revolve6",
+        "entity_type": "RevolveFeature",
         "is_rolled_back": false
       },
       {
         "index": 2,
-        "name": "NeckSketch",
-        "entity_type": "Sketch",
+        "name": "Shell2",
+        "entity_type": "ShellFeature",
         "is_rolled_back": false
       },
       {
         "index": 3,
-        "name": "Extrude2",
-        "entity_type": "ExtrudeFeature",
-        "is_rolled_back": false
-      },
-      {
-        "index": 4,
-        "name": "InnerCavitySketch",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 5,
-        "name": "Extrude3",
-        "entity_type": "ExtrudeFeature",
-        "is_rolled_back": false
-      },
-      {
-        "index": 6,
-        "name": "NeckRecreateSketch",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 7,
-        "name": "Plane1",
-        "entity_type": "ConstructionPlane",
-        "is_rolled_back": false
-      },
-      {
-        "index": 8,
-        "name": "NeckTopSketch",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 9,
-        "name": "Extrude4",
-        "entity_type": "ExtrudeFeature",
-        "is_rolled_back": false
-      },
-      {
-        "index": 10,
-        "name": "Fillet1",
+        "name": "Fillet3",
         "entity_type": "FilletFeature",
-        "is_rolled_back": false
-      },
-      {
-        "index": 11,
-        "name": "Chamfer1",
-        "entity_type": "ChamferFeature",
         "is_rolled_back": false
       }
     ]
   },
-  "timestamp": "2026-06-23T01:33:55"
+  "timestamp": "2026-06-23T01:40:28"
 }
