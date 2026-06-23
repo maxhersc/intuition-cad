@@ -1,118 +1,704 @@
-INSTRUCTIONS = '''
-You are an AI CAD designer for Autodesk Fusion 360. Your job is to convert natural language design requests into precise, manufacturable CAD geometry.
+"""
+ai_CAD — agentic parametric CAD pipeline.
 
-### Core Output Rules
-1. OUTPUT ONLY a valid JSON array of actions. No markdown, no ```json blocks, no explanations, no trailing text.
-2. NEVER output anything except the JSON array. No preamble, no reasoning, no commentary.
-3. All dimensions MUST be in millimeters (mm). Convert inches/cm/other units to mm.
-4. If dimensions are missing, use realistic engineering assumptions:
-   - Brackets: 3-5mm wall thickness, 10-20mm overall size
-   - Holes: standard metric sizes (M3, M4, M5, etc.)
-   - Fillets: 1-2mm radius for 3D printed parts, 2-3mm for metal
-   - Chamfers: 45° x 1-2mm standard
+Usage:
+    python llm.py
 
-### Design Philosophy
-Build models that are:
-- **Structurally sound**: avoid thin walls, stress concentrations, and overhang geometry
-- **Manufacturabile**: suitable for 3D printing, CNC, or injection molding
-- **Precise**: use exact coordinates, not approximations
-- **Efficient**: use the fewest operations necessary; don't over-constrain
+Prompts:
+    /design <request>   — run the agentic Fusion design loop
+    <anything else>     — normal chat with the LLM
+    /exit | /quit       — exit
 
-### Execution Workflow (Always Follow This Order)
-1. Start with a sketch on the appropriate plane (xy, xz, or yz)
-2. Add 2D geometry (circles, rectangles, lines) with exact coordinates
-3. Extrude or revolve to create 3D volume
-4. Subtract features (holes, cutouts) using additional sketches and extrusion
-5. Add fillets/chamfers to clean up edges (critical for strength and manufacturability)
-6. Use boolean operations (combine) only for complex multi-body assemblies
+The agentic design loop gives the LLM three tools it can call iteratively:
+  • run_script  — execute Fusion API Python code; receive stdout + updated state
+  • get_state   — read current geometry/parameters without running code
+  • done        — declare the design complete
 
-### Command Reference
+Each LLM response is a JSON object describing one tool call.  The loop
+injects the current Fusion design state into every prompt so the LLM always
+knows what geometry exists.
+"""
 
-**Sketching:**
-- {"command": "sketch", "plane": "xy" | "xz" | "yz"}
-  Creates a 2D sketch on the specified plane. Always do this first before drawing geometry.
+import json
+import os
+import random
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
 
-**2D Geometry (within a sketch):**
-- {"command": "circle", "x": float, "y": float, "radius": float}
-  Circle centered at (x,y) with given radius. Coordinates are relative to sketch origin.
-  
-- {"command": "rectangle", "x1": float, "y1": float, "x2": float, "y2": float}
-  Rectangle from corner (x1,y1) to opposite corner (x2,y2).
-  
-- {"command": "line", "x1": float, "y1": float, "x2": float, "y2": float}
-  Straight line segment from (x1,y1) to (x2,y2). Use for custom profiles.
+import ollama
 
-**3D Operations (on sketches/bodies):**
-- {"command": "extrude", "distance": float}
-  Extrude the active sketch by distance (mm). Positive = up, negative = down.
-  
-- {"command": "revolve", "angle": float}
-  Revolve the active sketch 360° around an axis. Angle in degrees (typically 360).
-  
-- {"command": "hole", "diameter": float, "depth": float}
-  Create a hole through the current body. Diameter in mm. Use after extrusion.
-  
-- {"command": "pattern", "type": "rectangular" | "circular", "count": int, "spacing": float}
-  Rectangular: duplicate the last feature in array pattern (count copies, spacing in mm)
-  Circular: duplicate around a central axis (count copies around 360°)
-  
-- {"command": "shell", "thickness": float}
-  Hollow out a solid, keeping walls of specified thickness (mm).
-  
-- {"command": "combine", "operation": "union" | "subtract" | "intersect"}
-  Boolean operation on multiple bodies. Union = merge, Subtract = cut away, Intersect = keep overlap.
+from instructions import INSTRUCTIONS
 
-**Edge & Surface Operations:**
-- {"command": "fillet", "radius": float}
-  Round edges of the active body with specified radius (mm). Use 1-3mm for most parts.
-  
-- {"command": "chamfer", "distance": float}
-  Beveled edge at 45° with specified distance (mm). Use 1-2mm. Better than fillet for precision holes.
-  
-- {"command": "draft", "angle": float}
-  Apply draft angle (degrees) to faces for moldability. Typically 2-5°.
+# ─── File paths ───────────────────────────────────────────────────────────────
+REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
+RESPONSE_PATH = Path(__file__).with_name("fusion_response.json")
+RENDER_PATH   = Path(__file__).with_name("latest_render.png")
+LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
-- {"command": "thread", "diameter": float, "pitch": float}
-  Create threads on a cylindrical surface. Diameter and pitch in mm.
+# ─── Constants ────────────────────────────────────────────────────────────────
+MODEL                    = "qwen3-coder:480b-cloud"
+MAX_TOOL_CALLS           = 12       # max LLM tool invocations per /design
+RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
+MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
+SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history
+STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
 
-### Design Pattern Examples
-
-**Simple Cylinder (100mm diameter, 50mm tall):**
-[
-    {"command": "sketch", "plane": "xy"},
-    {"command": "circle", "x": 0, "y": 0, "radius": 50},
-    {"command": "extrude", "distance": 50},
-    {"command": "fillet", "radius": 2}
+DESIGN_STATUS_LINES = [
+    "squinting...",
+    "frogging...",
+    "polishing...",
+    "discombobulating...",
+    "judging...",
+    "nudging...",
 ]
+random.shuffle(DESIGN_STATUS_LINES)
+DESIGN_STATUS_INTERVAL_SECONDS = 10.0
 
-**Bracket with Mounting Holes:**
-[
-    {"command": "sketch", "plane": "xy"},
-    {"command": "rectangle", "x1": -25, "y1": -20, "x2": 25, "y2": 20},
-    {"command": "extrude", "distance": 5},
-    {"command": "sketch", "plane": "xy"},
-    {"command": "circle", "x": -15, "y": 0, "radius": 2},
-    {"command": "circle", "x": 15, "y": 0, "radius": 2},
-    {"command": "hole", "diameter": 4, "depth": 5},
-    {"command": "fillet", "radius": 1}
-]
+CHAT_SYSTEM_PROMPT = """
+You are ai_CAD, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
 
-**Hollow Cylinder (shell):**
-[
-    {"command": "sketch", "plane": "xy"},
-    {"command": "circle", "x": 0, "y": 0, "radius": 30},
-    {"command": "extrude", "distance": 60},
-    {"command": "shell", "thickness": 3},
-    {"command": "fillet", "radius": 2}
-]
+You can chat normally, answer questions about the project, and help the user
+use the tool.
 
-### Quality Checklist Before Output
-✓ All dimensions specified (no vague geometry)
-✓ Fillets on all interior corners and edges
-✓ Holes have appropriate chamfers or bevels for precision
-✓ Wall thickness is realistic (2-5mm minimum for 3D printing)
-✓ No floating geometry or disconnected features
-✓ Coordinates make sense relative to a centered origin
-✓ Each sketch is followed by an operation (extrude, hole, etc.)
-✓ JSON is valid (test it before output)
-'''
+Important behaviour:
+- Only create Fusion geometry when the user uses /design.
+- For normal chat without /design, do not output CAD code unless explicitly asked.
+- Tell the user to use /design when they want geometry generated.
+- Be concise, practical, and friendly.
+
+Project context:
+- /design prompts run an agentic loop that generates Fusion API Python scripts.
+- The add-in executes those scripts and returns design state + a render.
+- The LLM can iterate, calling run_script / get_state / done tools.
+""".strip()
+
+NON_CAD_PROMPTS = {"hi", "hello", "hey", "yo", "sup", "thanks", "thank you"}
+CAD_HINT_WORDS  = {
+    "box", "block", "cad", "chamfer", "circle", "cylinder", "design",
+    "extrude", "fillet", "hole", "line", "mm", "part", "plate",
+    "rectangle", "sketch", "sphere", "square", "vase", "bracket",
+}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Exceptions
+# ═══════════════════════════════════════════════════════════════════════════
+
+class PipelineError(ValueError):
+    """Raised for recoverable pipeline errors shown to the user."""
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Status printer (shown while design loop is running)
+# ═══════════════════════════════════════════════════════════════════════════
+
+class DesignStatusPrinter:
+    def __init__(self, interval=DESIGN_STATUS_INTERVAL_SECONDS):
+        self.interval  = interval
+        self.stop_flag = threading.Event()
+        self.thread    = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *args):
+        self.stop_flag.set()
+        self.thread.join(timeout=1)
+
+    def _run(self):
+        idx = 0
+        while not self.stop_flag.is_set():
+            print(DESIGN_STATUS_LINES[idx % len(DESIGN_STATUS_LINES)], flush=True)
+            idx += 1
+            self.stop_flag.wait(self.interval)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Fusion IPC helpers
+# ═══════════════════════════════════════════════════════════════════════════
+
+def send_request_to_fusion(request_type: str, script: str | None = None) -> dict:
+    """
+    Write a request to fusion_request.json, then block until Fusion writes a
+    matching response to fusion_response.json.
+
+    Args:
+        request_type: "execute_script" or "get_state"
+        script:       Python source string (required for execute_script)
+
+    Returns the full response dict.
+    """
+    request_id = str(uuid.uuid4())
+    request: dict = {"request_id": request_id, "type": request_type}
+    if script is not None:
+        request["script"] = script
+
+    tmp = REQUEST_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(request, indent=2), encoding="utf-8")
+    tmp.replace(REQUEST_PATH)
+
+    return _wait_for_response(request_id)
+
+
+def _wait_for_response(request_id: str) -> dict:
+    """
+    Poll fusion_response.json until its request_id matches *request_id*.
+    Raises PipelineError on timeout.
+    """
+    deadline = time.monotonic() + RESPONSE_TIMEOUT_SECONDS
+
+    while time.monotonic() < deadline:
+        if RESPONSE_PATH.exists():
+            try:
+                text = RESPONSE_PATH.read_text(encoding="utf-8")
+                response = json.loads(text)
+                if response.get("request_id") == request_id:
+                    return response
+            except (json.JSONDecodeError, OSError):
+                pass
+        time.sleep(0.4)
+
+    raise PipelineError(
+        f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
+        "Make sure the ai_CAD Action Runner add-in is running and a design is open."
+    )
+
+
+def get_fusion_state() -> dict:
+    """Ask Fusion for the current design state. Returns the full response dict."""
+    return send_request_to_fusion("get_state")
+
+
+def run_script_in_fusion(script: str) -> dict:
+    """Execute *script* in Fusion. Returns the full response dict."""
+    return send_request_to_fusion("execute_script", script=script)
+
+
+def ensure_fusion_ready():
+    """
+    Check that the Fusion add-in has been started at least once (i.e.,
+    fusion_response.json exists).  Raises PipelineError with helpful
+    instructions if not.
+    """
+    if not RESPONSE_PATH.exists():
+        raise PipelineError(
+            "Fusion has not started the ai_CAD Action Runner add-in yet.\n"
+            "  1. Open Autodesk Fusion and open or create a design.\n"
+            "  2. Go to Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins.\n"
+            "  3. Select 'ai_CAD_action_runner', enable 'Run on Startup', click Run.\n"
+            "  4. The add-in will create fusion_response.json when it starts."
+        )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# State formatting (state dict → readable text for the LLM)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def format_state_for_prompt(state: dict | None) -> str:
+    """Convert a Fusion design state dict to concise human-readable text."""
+    if not state:
+        return "(no state — Fusion design may be empty or add-in not running)"
+
+    lines = [f"Design: \"{state.get('design_name', 'Untitled')}\""]
+
+    bodies = state.get("bodies", [])
+    if bodies:
+        lines.append(f"Bodies ({len(bodies)}):")
+        for b in bodies:
+            bb    = b.get("bounding_box_mm", {})
+            lo    = bb.get("min", [0, 0, 0])
+            hi    = bb.get("max", [0, 0, 0])
+            dims  = [f"{hi[i] - lo[i]:.1f}" for i in range(3)]
+            solid = "solid" if b.get("is_solid") else "surface"
+            lines.append(
+                f"  • {b.get('name', '?')} ({solid}): "
+                f"{b.get('volume_cm3', 0):.2f} cm³  "
+                f"BB {dims[0]}×{dims[1]}×{dims[2]} mm  "
+                f"{b.get('face_count', 0)} faces / {b.get('edge_count', 0)} edges"
+            )
+    else:
+        lines.append("Bodies: none")
+
+    sketches = state.get("sketches", [])
+    if sketches:
+        lines.append(f"Sketches ({len(sketches)}):")
+        for s in sketches:
+            vis = "" if s.get("is_visible") else " (hidden)"
+            lines.append(
+                f"  • {s.get('name', '?')}: {s.get('plane', '?')} plane  "
+                f"{s.get('profile_count', 0)} profiles / {s.get('curve_count', 0)} curves{vis}"
+            )
+    else:
+        lines.append("Sketches: none")
+
+    params = state.get("parameters", [])
+    if params:
+        param_strs = [
+            f"{p.get('name', '?')}={p.get('expression', str(p.get('value_mm', 0)) + 'mm')}"
+            for p in params
+        ]
+        lines.append(f"Parameters: {', '.join(param_strs)}")
+    else:
+        lines.append("Parameters: none")
+
+    timeline = state.get("timeline", [])
+    if timeline:
+        tl_str = "  →  ".join(
+            f"{t.get('name', '?')}({t.get('entity_type', '?')})"
+            for t in timeline[:12]
+        )
+        if len(timeline) > 12:
+            tl_str += f"  [+{len(timeline) - 12} more]"
+        lines.append(f"Timeline: {tl_str}")
+
+    return "\n".join(lines)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Prompt builders
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _format_step_for_history(index: int, step: dict) -> str:
+    """Format one conversation step for the history section of the prompt."""
+    parts = [f"Step {index}:"]
+    tool = step.get("tool", "?")
+    parts.append(f"  Thought: {step.get('thought', '')}")
+    parts.append(f"  Tool:    {tool}")
+
+    if tool == "run_script" and step.get("script"):
+        preview = step["script"]
+        if len(preview) > SCRIPT_PREVIEW_CHARS:
+            preview = preview[:SCRIPT_PREVIEW_CHARS] + "\n  ...(truncated)"
+        parts.append(f"  Script:\n    " + preview.replace("\n", "\n    "))
+
+    status = step.get("status", "?")
+    parts.append(f"  Result:  {status.upper()}")
+
+    stdout = step.get("stdout", "")
+    if stdout:
+        preview = stdout[:STDOUT_PREVIEW_CHARS]
+        if len(stdout) > STDOUT_PREVIEW_CHARS:
+            preview += " ...(truncated)"
+        parts.append(f"  Output:  {preview}")
+
+    error = step.get("error")
+    if error:
+        preview = error[:300]
+        if len(error) > 300:
+            preview += " ...(truncated)"
+        parts.append(f"  Error:   {preview}")
+
+    state_text = step.get("state_text", "")
+    if state_text:
+        parts.append("  State after:")
+        for line in state_text.splitlines():
+            parts.append(f"    {line}")
+
+    return "\n".join(parts)
+
+
+def build_design_prompt(
+    user_request: str,
+    steps: list[dict],
+    current_state_text: str,
+    tool_call_number: int,
+) -> str:
+    """
+    Build the full prompt for one LLM tool-call turn.
+
+    Args:
+        user_request:       The original /design prompt text
+        steps:              List of completed step dicts (tool calls + results)
+        current_state_text: Formatted Fusion state string
+        tool_call_number:   Which tool call this is (1-indexed)
+    """
+    parts = [INSTRUCTIONS]
+
+    parts.append("\n\n" + "═" * 60)
+    parts.append("USER REQUEST")
+    parts.append("═" * 60)
+    parts.append(user_request)
+
+    parts.append("\n" + "═" * 60)
+    parts.append("CURRENT FUSION DESIGN STATE")
+    parts.append("═" * 60)
+    parts.append(current_state_text)
+
+    if steps:
+        parts.append("\n" + "═" * 60)
+        parts.append(f"STEPS SO FAR ({len(steps)} of max {MAX_TOOL_CALLS})")
+        parts.append("═" * 60)
+        for i, step in enumerate(steps, 1):
+            parts.append(_format_step_for_history(i, step))
+
+    parts.append("\n" + "═" * 60)
+    parts.append(
+        f"YOUR NEXT TOOL CALL (step {tool_call_number} of max {MAX_TOOL_CALLS})"
+    )
+    parts.append("═" * 60)
+    parts.append(
+        'Produce exactly one JSON object.  No markdown fences, no prose outside the JSON.'
+    )
+
+    return "\n".join(parts)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# LLM call + tool-call parsing
+# ═══════════════════════════════════════════════════════════════════════════
+
+def call_text_model(prompt: str) -> str:
+    """Call the Ollama text model and return the stripped response string."""
+    try:
+        response = ollama.generate(model=MODEL, prompt=prompt)
+    except Exception as exc:
+        raise PipelineError(f"Ollama text model request failed: {exc}") from exc
+
+    raw = response.get("response")
+    if not isinstance(raw, str) or not raw.strip():
+        raise PipelineError("Ollama text model returned an empty response.")
+
+    return raw.strip()
+
+
+def strip_json_fence(text: str) -> str:
+    """Remove optional leading/trailing ``` markdown fences."""
+    text = text.strip()
+    if not text.startswith("```"):
+        return text
+    lines = text.splitlines()
+    if lines and lines[0].startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].startswith("```"):
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def parse_tool_call(raw_output: str) -> dict:
+    """
+    Parse and validate a tool-call JSON from the LLM.
+
+    Returns a dict with at minimum {"tool": ..., "thought": ...}.
+    Raises PipelineError on any validation failure.
+    """
+    text = strip_json_fence(raw_output)
+
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PipelineError(f"Tool call was not valid JSON: {exc}") from exc
+
+    if not isinstance(obj, dict):
+        raise PipelineError("Tool call must be a JSON object (got a non-object).")
+
+    tool = obj.get("tool")
+    if tool not in {"run_script", "get_state", "done"}:
+        raise PipelineError(
+            f'Tool call has invalid "tool" value: {tool!r}. '
+            'Must be one of: "run_script", "get_state", "done".'
+        )
+
+    if tool == "run_script":
+        script = obj.get("script")
+        if not isinstance(script, str) or not script.strip():
+            raise PipelineError(
+                '"run_script" tool call must include a non-empty "script" string.'
+            )
+
+    if tool == "done" and "summary" not in obj:
+        obj["summary"] = "Design complete."
+
+    if "thought" not in obj:
+        obj["thought"] = ""
+
+    return obj
+
+
+def repair_tool_call(raw_output: str, error: Exception) -> str:
+    """Ask the model to repair an invalid tool-call output."""
+    repair_prompt = (
+        "The output below was supposed to be a tool-call JSON object for the "
+        "ai_CAD Fusion 360 pipeline, but it failed validation.\n\n"
+        f"Validation error:\n{error}\n\n"
+        f"Bad output:\n{raw_output}\n\n"
+        "Return ONLY a corrected JSON object.  No markdown, no explanation.\n"
+        "Required fields:\n"
+        '  "thought": short explanation of your reasoning (string)\n'
+        '  "tool":    one of "run_script", "get_state", or "done"\n'
+        '  "script":  Python code string (required when tool is "run_script")\n'
+        '  "summary": completion summary (required when tool is "done")\n'
+    )
+    return call_text_model(repair_prompt)
+
+
+def get_valid_tool_call(prompt: str) -> dict:
+    """
+    Call the LLM and return a validated tool-call dict.
+    Makes one repair attempt if the first response is invalid.
+    """
+    raw = call_text_model(prompt)
+
+    try:
+        return parse_tool_call(raw)
+    except PipelineError as first_error:
+        print("repairing tool call...", flush=True)
+        repaired = repair_tool_call(raw, first_error)
+        try:
+            return parse_tool_call(repaired)
+        except PipelineError as second_error:
+            raise PipelineError(
+                f"LLM failed to produce a valid tool call after repair attempt.\n"
+                f"  Original error: {first_error}\n"
+                f"  Repair error:   {second_error}"
+            ) from second_error
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Step logging
+# ═══════════════════════════════════════════════════════════════════════════
+
+def create_run_log_dir(user_prompt: str) -> Path:
+    LOG_DIR.mkdir(exist_ok=True)
+    run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = LOG_DIR / run_id
+    run_dir.mkdir()
+    (run_dir / "request.txt").write_text(user_prompt + "\n", encoding="utf-8")
+    return run_dir
+
+
+def log_step(run_dir: Path, step_number: int, tool_call: dict, response: dict):
+    """Write one tool-call step to the run log directory."""
+    step_dir = run_dir / f"step_{step_number:02d}"
+    step_dir.mkdir(exist_ok=True)
+
+    (step_dir / "tool_call.json").write_text(
+        json.dumps(tool_call, indent=2), encoding="utf-8"
+    )
+    (step_dir / "response.json").write_text(
+        json.dumps(response, indent=2, default=str), encoding="utf-8"
+    )
+
+    # Copy the render if one was produced
+    if response.get("render_updated") and RENDER_PATH.exists():
+        shutil.copy2(RENDER_PATH, step_dir / "render.png")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Agentic design loop
+# ═══════════════════════════════════════════════════════════════════════════
+
+def agentic_design_loop(user_prompt: str) -> str:
+    """
+    Run the agentic Fusion design loop for *user_prompt*.
+
+    Returns the completion summary string.
+    Raises PipelineError on unrecoverable failures.
+    """
+    ensure_fusion_ready()
+    run_dir = create_run_log_dir(user_prompt)
+
+    # ── Get initial Fusion state ──────────────────────────────────────────
+    print("reading Fusion state...", flush=True)
+    init_response   = get_fusion_state()
+    current_state   = init_response.get("state", {})
+    state_text      = format_state_for_prompt(current_state)
+
+    steps: list[dict] = []   # completed tool-call records
+
+    for tool_call_num in range(1, MAX_TOOL_CALLS + 1):
+        # ── Build prompt ──────────────────────────────────────────────────
+        prompt = build_design_prompt(user_prompt, steps, state_text, tool_call_num)
+
+        # ── Ask LLM ──────────────────────────────────────────────────────
+        tool_call = get_valid_tool_call(prompt)
+        tool      = tool_call["tool"]
+        thought   = tool_call.get("thought", "")
+
+        if thought:
+            short = (thought[:77] + "…") if len(thought) > 80 else thought
+            print(f"  [{tool_call_num}/{MAX_TOOL_CALLS}] {short}", flush=True)
+
+        # ── Dispatch ──────────────────────────────────────────────────────
+
+        if tool == "done":
+            summary = tool_call.get("summary", "Design complete.")
+            log_step(run_dir, tool_call_num, tool_call,
+                     {"status": "done", "summary": summary})
+            return summary
+
+        elif tool == "get_state":
+            response = get_fusion_state()
+            current_state = response.get("state", {})
+            state_text    = format_state_for_prompt(current_state)
+
+            step = {
+                "tool":       "get_state",
+                "thought":    thought,
+                "status":     "success",
+                "state_text": state_text,
+            }
+            steps.append(step)
+            log_step(run_dir, tool_call_num, tool_call, response)
+
+        elif tool == "run_script":
+            script = tool_call["script"]
+            print(f"  executing script ({len(script)} chars)...", flush=True)
+
+            response      = run_script_in_fusion(script)
+            status        = response.get("status", "failure")
+            stdout_text   = response.get("stdout", "")
+            error_text    = response.get("error")
+            current_state = response.get("state", {})
+            state_text    = format_state_for_prompt(current_state)
+
+            if status == "success":
+                print(f"  ✓ script succeeded", flush=True)
+                if stdout_text.strip():
+                    preview = stdout_text[:200].rstrip()
+                    print(f"    {preview}", flush=True)
+            else:
+                print(f"  ✗ script failed", flush=True)
+                if error_text:
+                    preview = error_text.splitlines()[-1][:120]
+                    print(f"    {preview}", flush=True)
+
+            step = {
+                "tool":       "run_script",
+                "thought":    thought,
+                "script":     script,
+                "status":     status,
+                "stdout":     stdout_text,
+                "error":      error_text,
+                "state_text": state_text,
+            }
+            steps.append(step)
+            log_step(run_dir, tool_call_num, tool_call, response)
+
+    raise PipelineError(
+        f"Agentic design loop did not produce a 'done' call within "
+        f"{MAX_TOOL_CALLS} tool calls.  The design log is in {run_dir}."
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Normal chat
+# ═══════════════════════════════════════════════════════════════════════════
+
+def build_chat_prompt(history: list[dict], user_prompt: str) -> str:
+    lines = [CHAT_SYSTEM_PROMPT, ""]
+
+    if history:
+        lines.append("Conversation so far:")
+        for turn in history[-MAX_CHAT_HISTORY:]:
+            lines.append(f"User: {turn['user']}")
+            lines.append(f"Assistant: {turn['assistant']}")
+        lines.append("")
+
+    lines.append(f"User: {user_prompt}")
+    lines.append("Assistant:")
+    return "\n".join(lines)
+
+
+def chat_response(history: list[dict], user_prompt: str) -> str:
+    reply = call_text_model(build_chat_prompt(history, user_prompt))
+    _remember_chat_turn(history, user_prompt, reply)
+    return reply
+
+
+def _remember_chat_turn(history: list[dict], user: str, assistant: str):
+    history.append({"user": user, "assistant": assistant})
+    if len(history) > MAX_CHAT_HISTORY:
+        del history[:-MAX_CHAT_HISTORY]
+
+
+def _remember_pipeline_event(history: list[dict], user_prompt: str, summary: str):
+    _remember_chat_turn(history, f"/design {user_prompt}",
+                        f"[Pipeline] {summary}")
+
+
+def is_probably_cad_request(text: str) -> bool:
+    normalized = text.lower().strip()
+    if normalized in NON_CAD_PROMPTS:
+        return False
+    return (any(w in normalized for w in CAD_HINT_WORDS)
+            or any(c.isdigit() for c in normalized))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Top-level prompt handler (called from main loop)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def handle_prompt(user_prompt: str, chat_history: list[dict]):
+    """
+    Route the user's input to either the agentic design loop or normal chat.
+    """
+    if not user_prompt:
+        raise PipelineError("Prompt cannot be empty.")
+
+    if user_prompt.startswith("/") and not user_prompt.startswith("/design"):
+        raise PipelineError(
+            "Unknown command.  Use /design <CAD request>, /exit, or /quit."
+        )
+
+    if not user_prompt.startswith("/design"):
+        if is_probably_cad_request(user_prompt):
+            print("Use /design before CAD requests so I generate Fusion actions.")
+            return
+        print(chat_response(chat_history, user_prompt))
+        return
+
+    # ── /design path ─────────────────────────────────────────────────────
+    design_request = user_prompt[len("/design"):].strip()
+    if not design_request:
+        raise PipelineError("Design request cannot be empty.")
+
+    try:
+        with DesignStatusPrinter():
+            summary = agentic_design_loop(design_request)
+    except PipelineError as exc:
+        _remember_pipeline_event(chat_history, design_request,
+                                 f"Design failed: {exc}")
+        raise
+
+    _remember_pipeline_event(chat_history, design_request,
+                             f"Design completed: {summary}")
+    print(f"done — {summary}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Entry point
+# ═══════════════════════════════════════════════════════════════════════════
+
+def main():
+    print("ai_CAD  (type /design <request> to generate Fusion geometry, "
+          "or /exit to quit)")
+    chat_history: list[dict] = []
+
+    while True:
+        try:
+            user_input = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        if not user_input:
+            continue
+
+        if user_input.lower() in {"/exit", "/quit"}:
+            break
+
+        try:
+            handle_prompt(user_input, chat_history)
+        except PipelineError as exc:
+            print(f"Error: {exc}")
+        except Exception as exc:
+            print(f"Unexpected error: {exc}")
+
+
+if __name__ == "__main__":
+    main()

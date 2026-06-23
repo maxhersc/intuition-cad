@@ -1,45 +1,86 @@
-import json
+"""
+ai_CAD Action Runner — Fusion 360 add-in.
+
+Dual-protocol watcher:
+
+  NEW (agentic)  fusion_request.json  →  execute_script | get_state
+                 fusion_response.json  ←  state + stdout + render
+
+  LEGACY         latest_actions.json  →  flat action list (backward compat)
+                 execution_result.json ←  success/failure result
+
+The new protocol drives the LLM agentic loop; the legacy protocol keeps
+test_fusion_watch.py working without changes.
+"""
+
+import adsk.core
+import adsk.fusion
 import importlib.util
+import io
+import json
 import os
 import sys
 import threading
 import time
 import traceback
+from contextlib import redirect_stdout
 
-import adsk.core
 
+# ─── Event IDs ──────────────────────────────────────────────────────────────
+EVENT_REQUEST   = "ai_CAD_handle_request"       # new agentic event
+EVENT_ACTIONS   = "ai_CAD_action_runner_execute"  # legacy action event
 
-EVENT_ID = "ai_CAD_action_runner_execute"
-POLL_SECONDS = 1.0
-RENDER_WIDTH = 1280
+POLL_SECONDS  = 0.5
+RENDER_WIDTH  = 1280
 RENDER_HEIGHT = 720
 
+# ─── Paths ───────────────────────────────────────────────────────────────────
 ADDIN_DIR = os.path.dirname(__file__)
 PROJECT_PATH_FILE = os.path.join(ADDIN_DIR, "project_path.txt")
 
 if os.path.exists(PROJECT_PATH_FILE):
-    with open(PROJECT_PATH_FILE, "r", encoding="utf-8") as project_path_file:
-        PROJECT_ROOT = project_path_file.read().strip()
+    with open(PROJECT_PATH_FILE, "r", encoding="utf-8") as _f:
+        PROJECT_ROOT = _f.read().strip()
 else:
     PROJECT_ROOT = os.path.abspath(os.path.join(ADDIN_DIR, "..", ".."))
 
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-ACTIONS_PATH = os.path.join(PROJECT_ROOT, "latest_actions.json")
-ACTIONS_TMP_PATH = ACTIONS_PATH + ".tmp"
-RESULT_PATH = os.path.join(PROJECT_ROOT, "execution_result.json")
-RESULT_TMP_PATH = RESULT_PATH + ".tmp"
-RENDER_PATH = os.path.join(PROJECT_ROOT, "latest_render.png")
-STATUS_PATH = os.path.join(PROJECT_ROOT, "ai_cad_action_runner.log")
+# New protocol
+REQUEST_PATH      = os.path.join(PROJECT_ROOT, "fusion_request.json")
+REQUEST_TMP_PATH  = REQUEST_PATH + ".tmp"
+RESPONSE_PATH     = os.path.join(PROJECT_ROOT, "fusion_response.json")
+RESPONSE_TMP_PATH = RESPONSE_PATH + ".tmp"
+
+# Legacy protocol (kept for backward compat)
+ACTIONS_PATH      = os.path.join(PROJECT_ROOT, "latest_actions.json")
+ACTIONS_TMP_PATH  = ACTIONS_PATH + ".tmp"
+RESULT_PATH       = os.path.join(PROJECT_ROOT, "execution_result.json")
+RESULT_TMP_PATH   = RESULT_PATH + ".tmp"
+
+# Shared
+RENDER_PATH  = os.path.join(PROJECT_ROOT, "latest_render.png")
+STATUS_PATH  = os.path.join(PROJECT_ROOT, "ai_cad_action_runner.log")
 COMMAND_VARIABLES_PATH = os.path.join(PROJECT_ROOT, "command_variables.py")
 
-app = None
-ui = None
-stop_event = None
+# ─── Module-level Fusion handles ─────────────────────────────────────────────
+app          = None
+ui           = None
+stop_event   = None
 watcher_thread = None
-handlers = []
+handlers     = []
 
+# State shared between background watcher thread and event handlers
+_pending_request     = None          # dict: the request to process next
+_pending_request_lock = threading.Lock()
+_last_seen_request_id = None         # avoids re-processing same request
+_last_actions_mtime  = None          # legacy: tracks latest_actions.json mtime
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Logging
+# ═══════════════════════════════════════════════════════════════════════════
 
 def timestamp():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -47,13 +88,11 @@ def timestamp():
 
 def log(message):
     line = f"{timestamp()} {message}"
-
     try:
-        with open(STATUS_PATH, "a", encoding="utf-8") as status_file:
-            status_file.write(line + "\n")
+        with open(STATUS_PATH, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
     except Exception:
         pass
-
     try:
         if app:
             app.log(f"ai_CAD_action_runner: {line}")
@@ -61,160 +100,529 @@ def log(message):
         pass
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# Atomic JSON I/O
+# ═══════════════════════════════════════════════════════════════════════════
+
 def write_json_atomic(path, tmp_path, payload):
-    with open(tmp_path, "w", encoding="utf-8") as output_file:
-        json.dump(payload, output_file, indent=2)
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
     os.replace(tmp_path, path)
 
 
-def write_result(status, error=None, failed_action_index=None, failed_action=None, actions_executed=0, render_path=None):
+def read_json_safe(path):
+    """Return parsed JSON or None on any error."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Design state export
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _body_info(body):
+    """Serialise one BRep body to a state dict."""
+    bb = body.boundingBox
+    return {
+        "name":          body.name,
+        "volume_cm3":    round(body.volume, 4),
+        "is_solid":      body.isSolid,
+        "face_count":    body.faces.count,
+        "edge_count":    body.edges.count,
+        "bounding_box_mm": {
+            "min": [round(bb.minPoint.x * 10, 3),
+                    round(bb.minPoint.y * 10, 3),
+                    round(bb.minPoint.z * 10, 3)],
+            "max": [round(bb.maxPoint.x * 10, 3),
+                    round(bb.maxPoint.y * 10, 3),
+                    round(bb.maxPoint.z * 10, 3)],
+        },
+    }
+
+
+def _sketch_info(sketch):
+    """Serialise one sketch to a state dict."""
+    try:
+        plane_name = sketch.referencePlane.name if sketch.referencePlane else "Unknown"
+    except Exception:
+        plane_name = "Unknown"
+    return {
+        "name":          sketch.name,
+        "plane":         plane_name,
+        "profile_count": sketch.profiles.count,
+        "curve_count":   sketch.sketchCurves.count,
+        "is_visible":    sketch.isVisible,
+    }
+
+
+def _param_info(param):
+    """Serialise one user parameter to a state dict."""
+    return {
+        "name":       param.name,
+        "value_mm":   round(param.value * 10, 4),   # cm → mm
+        "expression": param.expression,
+        "unit":       param.unit,
+        "comment":    param.comment or "",
+    }
+
+
+def _timeline_info(item, index):
+    try:
+        entity_type = type(item.entity).__name__
+    except Exception:
+        entity_type = "Unknown"
+    return {
+        "index":          index,
+        "name":           item.name,
+        "entity_type":    entity_type,
+        "is_rolled_back": item.isRolledBack,
+    }
+
+
+def export_design_state(design):
+    """
+    Return a dict describing the current Fusion design state: bodies,
+    sketches, user parameters, and timeline.  Never raises — errors on
+    individual items are embedded in the result as {"error": "..."}.
+    """
+    state = {}
+
+    # Design name
+    try:
+        state["design_name"] = design.rootComponent.name
+    except Exception:
+        state["design_name"] = "Unknown"
+
+    root = design.rootComponent
+
+    # Bodies
+    bodies = []
+    try:
+        for body in root.bRepBodies:
+            try:
+                bodies.append(_body_info(body))
+            except Exception as exc:
+                bodies.append({"name": getattr(body, "name", "?"), "error": str(exc)})
+    except Exception:
+        pass
+    state["bodies"] = bodies
+
+    # Sketches
+    sketches = []
+    try:
+        for sketch in root.sketches:
+            try:
+                sketches.append(_sketch_info(sketch))
+            except Exception as exc:
+                sketches.append({"name": getattr(sketch, "name", "?"), "error": str(exc)})
+    except Exception:
+        pass
+    state["sketches"] = sketches
+
+    # User parameters
+    params = []
+    try:
+        for param in design.userParameters:
+            try:
+                params.append(_param_info(param))
+            except Exception as exc:
+                params.append({"name": getattr(param, "name", "?"), "error": str(exc)})
+    except Exception:
+        pass
+    state["parameters"] = params
+
+    # Timeline
+    timeline = []
+    try:
+        tl = design.timeline
+        for i in range(tl.count):
+            try:
+                timeline.append(_timeline_info(tl.item(i), i))
+            except Exception:
+                timeline.append({"index": i, "name": "?", "entity_type": "?"})
+    except Exception:
+        pass
+    state["timeline"] = timeline
+
+    return state
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Script execution
+# ═══════════════════════════════════════════════════════════════════════════
+
+def execute_user_script(script_str, design):
+    """
+    Execute *script_str* in a sandboxed environment that already contains
+    the standard Fusion objects and mm-helper functions.
+
+    Returns (stdout_text, error_text).  stdout_text is always a str;
+    error_text is None on success or a formatted traceback string.
+    """
+    root = design.rootComponent
+
+    # Pre-inject helpers so the LLM script never has to import or redefine them
+    def _mm(v):
+        return float(v) / 10.0
+
+    def _p3d(x, y, z=0):
+        return adsk.core.Point3D.create(float(x) / 10.0,
+                                        float(y) / 10.0,
+                                        float(z) / 10.0)
+
+    def _val_mm(v):
+        return adsk.core.ValueInput.createByString(f"{float(v)} mm")
+
+    def _val_deg(d):
+        return adsk.core.ValueInput.createByString(f"{float(d)} deg")
+
+    exec_globals = {
+        # Fusion modules
+        "adsk":   adsk,
+        # Live objects
+        "app":    app,
+        "ui":     ui,
+        "design": design,
+        "root":   root,
+        # Helpers
+        "mm":      _mm,
+        "p3d":     _p3d,
+        "val_mm":  _val_mm,
+        "val_deg": _val_deg,
+    }
+
+    stdout_buf = io.StringIO()
+    error_text = None
+
+    try:
+        # Compile first to get a useful SyntaxError if the script is bad
+        code = compile(script_str, "<fusion_script>", "exec")
+        with redirect_stdout(stdout_buf):
+            exec(code, exec_globals)    # noqa: S102
+    except Exception:
+        error_text = traceback.format_exc()
+
+    return stdout_buf.getvalue(), error_text
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Viewport render capture
+# ═══════════════════════════════════════════════════════════════════════════
+
+def save_render():
+    """Save the active viewport to RENDER_PATH.  Returns True on success."""
+    viewport = app.activeViewport
+    if not viewport:
+        log("save_render: no active viewport")
+        return False
+    saved = viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
+    if saved is False:
+        log(f"save_render: Fusion did not save image to {RENDER_PATH}")
+        return False
+    return True
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# New-protocol response writer
+# ═══════════════════════════════════════════════════════════════════════════
+
+def write_response(request_id, status, stdout="", state=None, error=None,
+                   render_updated=False):
     payload = {
-        "status": status,
-        "success": status == "success",
-        "timestamp": timestamp(),
-        "actions_path": ACTIONS_PATH,
-        "actions_executed": actions_executed,
-        "render_path": render_path,
-        "error": error,
+        "request_id":     request_id,
+        "status":         status,
+        "stdout":         stdout or "",
+        "error":          error,
+        "render_updated": render_updated,
+        "state":          state or {},
+        "timestamp":      timestamp(),
+    }
+    write_json_atomic(RESPONSE_PATH, RESPONSE_TMP_PATH, payload)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# New-protocol request handlers (run on Fusion main thread)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def handle_execute_script(request, design):
+    request_id = request.get("request_id", "?")
+    script = request.get("script", "")
+    log(f"execute_script: {len(script)} chars, request_id={request_id}")
+
+    stdout_text, error_text = execute_user_script(script, design)
+
+    if error_text:
+        log(f"script error: {error_text[:200]}")
+        state = export_design_state(design)
+        write_response(request_id, "failure",
+                       stdout=stdout_text, state=state, error=error_text,
+                       render_updated=False)
+        return
+
+    # Export state and render after successful execution
+    state = export_design_state(design)
+    render_ok = save_render()
+    write_response(request_id, "success",
+                   stdout=stdout_text, state=state, error=None,
+                   render_updated=render_ok)
+    log(f"execute_script succeeded: {len(state.get('bodies', []))} bodies, "
+        f"render={'saved' if render_ok else 'skipped'}")
+
+
+def handle_get_state(request, design):
+    request_id = request.get("request_id", "?")
+    log(f"get_state: request_id={request_id}")
+    state = export_design_state(design)
+    write_response(request_id, "success",
+                   stdout="", state=state, error=None, render_updated=False)
+    log(f"get_state: returned {len(state.get('bodies', []))} bodies, "
+        f"{len(state.get('sketches', []))} sketches")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# New-protocol Custom Event Handler
+# ═══════════════════════════════════════════════════════════════════════════
+
+class HandleRequestEventHandler(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        global _pending_request
+
+        with _pending_request_lock:
+            request = _pending_request
+            _pending_request = None
+
+        if request is None:
+            return
+
+        try:
+            design = adsk.fusion.Design.cast(app.activeProduct)
+            if not design:
+                write_response(
+                    request.get("request_id", "?"), "failure",
+                    error="No active Fusion design. Open or create a design first."
+                )
+                return
+
+            req_type = request.get("type")
+            if req_type == "execute_script":
+                handle_execute_script(request, design)
+            elif req_type == "get_state":
+                handle_get_state(request, design)
+            else:
+                write_response(
+                    request.get("request_id", "?"), "failure",
+                    error=f"Unknown request type: {req_type!r}"
+                )
+        except Exception as exc:
+            log(f"HandleRequestEventHandler error: {exc}\n{traceback.format_exc()}")
+            try:
+                write_response(
+                    request.get("request_id", "?") if request else "?",
+                    "failure",
+                    error=f"Unhandled add-in error: {exc}"
+                )
+            except Exception:
+                pass
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Legacy protocol (latest_actions.json) — kept for backward compat
+# ═══════════════════════════════════════════════════════════════════════════
+
+def write_legacy_result(status, error=None, failed_action_index=None,
+                        failed_action=None, actions_executed=0, render_path=None):
+    payload = {
+        "status":              status,
+        "success":             status == "success",
+        "timestamp":           timestamp(),
+        "actions_path":        ACTIONS_PATH,
+        "actions_executed":    actions_executed,
+        "render_path":         render_path,
+        "error":               error,
         "failed_action_index": failed_action_index,
-        "failed_action": failed_action,
+        "failed_action":       failed_action,
     }
     write_json_atomic(RESULT_PATH, RESULT_TMP_PATH, payload)
 
 
-def load_actions():
-    with open(ACTIONS_PATH, "r", encoding="utf-8") as actions_file:
-        actions = json.load(actions_file)
-
+def load_legacy_actions():
+    with open(ACTIONS_PATH, "r", encoding="utf-8") as fh:
+        actions = json.load(fh)
     if not isinstance(actions, list):
         raise ValueError("latest_actions.json must contain a JSON array.")
-
     return actions
 
 
-def save_render():
-    viewport = app.activeViewport
-    if not viewport:
-        raise RuntimeError("Fusion has no active viewport to capture.")
-
-    saved = viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
-    if saved is False:
-        raise RuntimeError(f"Fusion did not save the viewport image to {RENDER_PATH}.")
-
-    return RENDER_PATH
-
-
-def execute_actions_with_stop_on_failure(actions):
-    spec = importlib.util.spec_from_file_location("ai_cad_command_variables_live", COMMAND_VARIABLES_PATH)
+def execute_legacy_actions(actions):
+    """Execute old-style flat action list via command_variables.COMMANDS."""
+    spec = importlib.util.spec_from_file_location(
+        "ai_cad_command_variables_live", COMMAND_VARIABLES_PATH
+    )
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load command variables from {COMMAND_VARIABLES_PATH}")
+        raise RuntimeError(f"Could not load {COMMAND_VARIABLES_PATH}")
 
-    command_variables = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(command_variables)
-    COMMANDS = command_variables.COMMANDS
-    log(f"loaded commands from {COMMAND_VARIABLES_PATH}: {', '.join(sorted(COMMANDS))}")
+    cv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cv)
+    COMMANDS = cv.COMMANDS
+    log(f"legacy: loaded commands: {', '.join(sorted(COMMANDS))}")
 
-    if command_variables and hasattr(command_variables, "STATE"):
-        command_variables.STATE["current_sketch"] = None
-        command_variables.STATE["last_body"] = None
+    if hasattr(cv, "STATE"):
+        cv.STATE["current_sketch"] = None
+        cv.STATE["last_body"]      = None
 
     for index, action in enumerate(actions):
         try:
             if not isinstance(action, dict):
                 raise ValueError("Action must be a JSON object.")
-
-            command_name = action.get("command")
-            if command_name not in COMMANDS:
-                raise ValueError(f"Unknown command: {command_name}")
-
-            COMMANDS[command_name](action)
-        except Exception as error:
-            message = f"Action {index} failed: {error}"
-            log(f"{message}\n{traceback.format_exc()}")
-            write_result(
-                "failure",
-                error=message,
-                failed_action_index=index,
-                failed_action=action,
-                actions_executed=index,
-            )
+            cmd = action.get("command")
+            if cmd not in COMMANDS:
+                raise ValueError(f"Unknown command: {cmd}")
+            COMMANDS[cmd](action)
+        except Exception as exc:
+            msg = f"Action {index} failed: {exc}"
+            log(f"legacy: {msg}\n{traceback.format_exc()}")
+            write_legacy_result("failure", error=msg,
+                                failed_action_index=index, failed_action=action,
+                                actions_executed=index)
             return False
-
     return True
 
 
-class ExecuteActionsHandler(adsk.core.CustomEventHandler):
+class LegacyExecuteActionsHandler(adsk.core.CustomEventHandler):
     def notify(self, args):
         try:
-            log(f"detected update: {ACTIONS_PATH}")
-            actions = load_actions()
-
-            if not execute_actions_with_stop_on_failure(actions):
+            log(f"legacy: detected update to {ACTIONS_PATH}")
+            actions = load_legacy_actions()
+            if not execute_legacy_actions(actions):
                 return
-
-            render_path = save_render()
-            write_result(
-                "success",
-                actions_executed=len(actions),
-                render_path=render_path,
-            )
-            log(f"successfully executed {len(actions)} actions and saved {render_path}")
-        except Exception as error:
-            message = str(error)
-            log(f"execution failed: {message}\n{traceback.format_exc()}")
-            write_result("failure", error=message)
+            render_path = RENDER_PATH if save_render() else None
+            write_legacy_result("success", actions_executed=len(actions),
+                                render_path=render_path)
+            log(f"legacy: executed {len(actions)} actions")
+        except Exception as exc:
+            msg = str(exc)
+            log(f"legacy execution failed: {msg}\n{traceback.format_exc()}")
+            write_legacy_result("failure", error=msg)
 
 
-def watch_actions_file():
-    last_mtime_ns = None
+# ═══════════════════════════════════════════════════════════════════════════
+# Background watcher thread
+# ═══════════════════════════════════════════════════════════════════════════
 
-    if os.path.exists(ACTIONS_PATH):
+def watcher():
+    """Poll both request files and fire the appropriate custom event."""
+    global _last_seen_request_id, _last_actions_mtime, _pending_request
+
+    # Initialise legacy mtime
+    if os.path.exists(ACTIONS_PATH) and not os.path.exists(ACTIONS_TMP_PATH):
         try:
-            last_mtime_ns = os.stat(ACTIONS_PATH).st_mtime_ns
+            _last_actions_mtime = os.stat(ACTIONS_PATH).st_mtime_ns
         except Exception:
-            last_mtime_ns = None
+            _last_actions_mtime = None
 
     while not stop_event.is_set():
-        try:
-            if os.path.exists(ACTIONS_PATH) and not os.path.exists(ACTIONS_TMP_PATH):
+        # ── New protocol: fusion_request.json ────────────────────────────
+        if (os.path.exists(REQUEST_PATH)
+                and not os.path.exists(REQUEST_TMP_PATH)):
+            request = read_json_safe(REQUEST_PATH)
+            if isinstance(request, dict):
+                request_id = request.get("request_id")
+                if (request_id
+                        and request_id != _last_seen_request_id):
+                    _last_seen_request_id = request_id
+                    with _pending_request_lock:
+                        _pending_request = request
+                    try:
+                        app.fireCustomEvent(EVENT_REQUEST, "{}")
+                    except Exception as exc:
+                        log(f"watcher: fireCustomEvent(request) failed: {exc}")
+
+        # ── Legacy protocol: latest_actions.json ─────────────────────────
+        if (os.path.exists(ACTIONS_PATH)
+                and not os.path.exists(ACTIONS_TMP_PATH)):
+            try:
                 mtime_ns = os.stat(ACTIONS_PATH).st_mtime_ns
-                if last_mtime_ns is None:
-                    last_mtime_ns = mtime_ns
-                elif mtime_ns != last_mtime_ns:
-                    last_mtime_ns = mtime_ns
-                    app.fireCustomEvent(EVENT_ID, "{}")
-        except Exception as error:
-            log(f"watcher error: {error}")
+                if _last_actions_mtime is None:
+                    _last_actions_mtime = mtime_ns
+                elif mtime_ns != _last_actions_mtime:
+                    _last_actions_mtime = mtime_ns
+                    try:
+                        app.fireCustomEvent(EVENT_ACTIONS, "{}")
+                    except Exception as exc:
+                        log(f"watcher: fireCustomEvent(actions) failed: {exc}")
+            except Exception as exc:
+                log(f"watcher: legacy stat error: {exc}")
 
         stop_event.wait(POLL_SECONDS)
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Add-in lifecycle
+# ═══════════════════════════════════════════════════════════════════════════
 
 def run(context):
     global app, ui, stop_event, watcher_thread
 
     app = adsk.core.Application.get()
-    ui = app.userInterface
+    ui  = app.userInterface
 
-    try:
-        app.unregisterCustomEvent(EVENT_ID)
-    except Exception:
-        pass
+    # ── Register custom events ──────────────────────────────────────────
+    for event_id in (EVENT_REQUEST, EVENT_ACTIONS):
+        try:
+            app.unregisterCustomEvent(event_id)
+        except Exception:
+            pass
 
-    custom_event = app.registerCustomEvent(EVENT_ID)
-    handler = ExecuteActionsHandler()
-    custom_event.add(handler)
-    handlers.append(handler)
+    req_event = app.registerCustomEvent(EVENT_REQUEST)
+    req_handler = HandleRequestEventHandler()
+    req_event.add(req_handler)
+    handlers.append(req_handler)
 
-    stop_event = threading.Event()
-    watcher_thread = threading.Thread(target=watch_actions_file, daemon=True)
+    act_event = app.registerCustomEvent(EVENT_ACTIONS)
+    act_handler = LegacyExecuteActionsHandler()
+    act_event.add(act_handler)
+    handlers.append(act_handler)
+
+    # ── Start background watcher ────────────────────────────────────────
+    stop_event     = threading.Event()
+    watcher_thread = threading.Thread(target=watcher, daemon=True)
     watcher_thread.start()
 
-    write_result("idle", error=None)
-    log(f"watching {ACTIONS_PATH}")
+    # ── Write startup response so llm.py knows Fusion is ready ─────────
+    write_response("startup", "ready",
+                   stdout="ai_CAD Action Runner started.",
+                   state={}, error=None, render_updated=False)
 
-    if os.path.exists(ACTIONS_PATH) and not os.path.exists(ACTIONS_TMP_PATH):
-        log("existing latest_actions.json found on startup; executing it once")
-        app.fireCustomEvent(EVENT_ID, "{}")
+    # Legacy startup result (backward compat for test_fusion_watch.py)
+    write_legacy_result("idle")
+
+    log(f"started — watching {REQUEST_PATH} and {ACTIONS_PATH}")
+
+    # Execute any pre-existing request file on startup
+    if (os.path.exists(REQUEST_PATH)
+            and not os.path.exists(REQUEST_TMP_PATH)):
+        existing = read_json_safe(REQUEST_PATH)
+        if isinstance(existing, dict) and existing.get("request_id"):
+            global _last_seen_request_id, _pending_request
+            _last_seen_request_id = existing["request_id"]
+            _pending_request      = existing
+            try:
+                app.fireCustomEvent(EVENT_REQUEST, "{}")
+                log("startup: fired event for pre-existing request")
+            except Exception:
+                pass
+
+    # Execute any pre-existing legacy actions on startup
+    if (os.path.exists(ACTIONS_PATH)
+            and not os.path.exists(ACTIONS_TMP_PATH)):
+        log("startup: found existing latest_actions.json; executing")
+        try:
+            app.fireCustomEvent(EVENT_ACTIONS, "{}")
+        except Exception:
+            pass
 
 
 def stop(context):
@@ -222,15 +630,15 @@ def stop(context):
 
     if stop_event:
         stop_event.set()
-
     if watcher_thread:
         watcher_thread.join(timeout=2)
 
-    try:
-        if app:
-            app.unregisterCustomEvent(EVENT_ID)
-    except Exception:
-        pass
+    for event_id in (EVENT_REQUEST, EVENT_ACTIONS):
+        try:
+            if app:
+                app.unregisterCustomEvent(event_id)
+        except Exception:
+            pass
 
     handlers.clear()
     log("stopped")

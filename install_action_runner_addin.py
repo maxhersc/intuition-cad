@@ -40,9 +40,15 @@ def main():
         (destination / "project_path.txt").write_text(str(PROJECT_ROOT), encoding="utf-8")
         print(f"Installed Fusion add-in to: {destination}")
 
-    print(f"Watching actions file at: {PROJECT_ROOT / 'latest_actions.json'}")
-    print(f"Writing execution result to: {PROJECT_ROOT / 'execution_result.json'}")
-    print(f"Writing viewport render to: {PROJECT_ROOT / 'latest_render.png'}")
+    print()
+    print("New agentic protocol:")
+    print(f"  Request file:   {PROJECT_ROOT / 'fusion_request.json'}")
+    print(f"  Response file:  {PROJECT_ROOT / 'fusion_response.json'}")
+    print(f"  Render output:  {PROJECT_ROOT / 'latest_render.png'}")
+    print()
+    print("Legacy protocol (backward compat):")
+    print(f"  Actions file:   {PROJECT_ROOT / 'latest_actions.json'}")
+    print(f"  Result file:    {PROJECT_ROOT / 'execution_result.json'}")
 
 
 if __name__ == "__main__":
