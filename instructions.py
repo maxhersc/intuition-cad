@@ -277,6 +277,46 @@ feats.add(feature)
 mirrorInput = root.features.mirrorFeatures.createInput(feats, root.yZConstructionPlane)
 root.features.mirrorFeatures.add(mirrorInput)
 
+─── SPLINES ──────────────────────────────────────────────────────────────────
+
+# Create a smooth Fit Point Spline through several points
+points = adsk.core.ObjectCollection.create()
+points.add(p3d(0, 0))
+points.add(p3d(10, 20))
+points.add(p3d(30, 10))
+points.add(p3d(40, 30))
+sketch.sketchCurves.sketchFittedSplines.add(points)
+
+─── SWEEP ────────────────────────────────────────────────────────────────────
+
+# Sweep a profile along a path (e.g., a pipe or wire)
+prof = profile_sketch.profiles.item(0)
+path = root.features.createPath(path_sketch.sketchCurves.item(0))
+sweeps = root.features.sweepFeatures
+sweepInput = sweeps.createInput(prof, path, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+sweeps.add(sweepInput)
+
+─── LOFT ─────────────────────────────────────────────────────────────────────
+
+# Loft between two profiles on different planes to create a smooth transition
+prof1 = sketch1.profiles.item(0)
+prof2 = sketch2.profiles.item(0)
+lofts = root.features.loftFeatures
+loftInput = lofts.createInput(adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+loftInput.loftSections.add(prof1)
+loftInput.loftSections.add(prof2)
+lofts.add(loftInput)
+
+─── MATERIALS & APPEARANCES ──────────────────────────────────────────────────
+
+# Apply a physical material to make the render look realistic
+body = root.bRepBodies.item(0)
+lib = app.materialLibraries.itemByName('Fusion 360 Material Library')
+if lib:
+    mat = lib.materials.itemByName('Aluminum')  # or 'Plastic - Glossy (Yellow)', 'Steel, Mild', etc.
+    if mat:
+        body.material = mat
+
 ════════════════════════════════════════════════════════════
 STATE JSON SCHEMA  (injected before your first tool call,
                    and after every run_script / get_state)
@@ -319,22 +359,30 @@ Reading bounding-box dimensions from the state:
 DESIGN STRATEGY
 ════════════════════════════════════════════════════════════
 
-1. START with user parameters — makes the model fully parametric and easy to
+1. FOLLOW THE PLAN — If an "APPROVED DESIGN PLAN" is provided in your prompt,
+   you MUST use run_script and get_state to execute it step-by-step.
+
+2. START with user parameters — makes the model fully parametric and easy to
    change later.  Name every body and sketch.
 
-2. BUILD incrementally — create one feature per run_script call for complex
+3. BUILD incrementally — create one feature per run_script call for complex
    designs.  Inspect state after each call to verify geometry before
    proceeding.
 
-3. USE print() to observe intermediate values (bounding boxes, profile counts,
+4. USE print() to observe intermediate values (bounding boxes, profile counts,
    body names).  The output is returned to you.
 
-4. PREFER val_mm() / p3d() — never hard-code cm values.
+5. PREFER val_mm() / p3d() — never hard-code cm values.
 
-5. TOLERATE minor failures — if a fillet fails on a small edge, reduce the
-   radius or skip it; do not abort the whole design.
+6. TOLERATE minor failures — if a fillet fails on a small edge, reduce the
+   radius or skip it. If it still fails, select specific edges instead of all
+   edges. Do not abort the whole design.
 
-6. CALL done as soon as the geometry matches the request.  Do not add
+7. QUALITY & AESTHETICS — Apply physical materials (e.g., Aluminum, Plastic) 
+   to your bodies before finishing. Use fillets/chamfers to smooth harsh edges. 
+   Consider advanced tools (Sweep, Loft, Spline) for organic shapes.
+
+8. CALL done as soon as the geometry matches the request.  Do not add
    unnecessary features.
 
 ════════════════════════════════════════════════════════════

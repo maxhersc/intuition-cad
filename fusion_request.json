@@ -1,5 +1,4 @@
 {
-  "request_id": "8cf43853-e7f5-4766-8dc2-a5cd3d3b31b7",
-  "type": "execute_script",
-  "script": "# Parameters\nuserParams = design.userParameters\nbase_diam_param = userParams.add('base_diam', val_mm(80), 'mm', 'Base diameter')\ntop_diam_param = userParams.add('top_diam', val_mm(60), 'mm', 'Top diameter')\nwall_thick_param = userParams.add('wall_thick', val_mm(3), 'mm', 'Wall thickness')\n\n# Sketch\nsketch = root.sketches.add(root.xYConstructionPlane)\nsketch.name = 'BaseCircle'\ncircle = sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(40))"
+  "request_id": "93da422d-5701-418a-8037-951383f3e35f",
+  "type": "get_state"
 }

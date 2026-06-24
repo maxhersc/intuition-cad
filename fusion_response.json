@@ -1,8 +1,8 @@
 {
-  "request_id": "8cf43853-e7f5-4766-8dc2-a5cd3d3b31b7",
-  "status": "failure",
+  "request_id": "93da422d-5701-418a-8037-951383f3e35f",
+  "status": "success",
   "stdout": "",
-  "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 304, in execute_user_script\n    exec(code, exec_globals)    # noqa: S102\n    ~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 3, in <module>\n  File \"/Users/Max/Library/Application Support/Autodesk/webdeploy/production/42b8d7cb7630f307bd514d9fc6eca5f495fa798c/Autodesk Fusion.app/Contents/Api/Python/packages/adsk/fusion.py\", line 75272, in add\n    return _fusion.UserParameters_add(self, name, value, units, comment)\n           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: 3 : param name is not valid\n",
+  "error": null,
   "render_updated": false,
   "state": {
     "design_name": "(Unsaved)",
@@ -10,35 +10,63 @@
     "sketches": [],
     "parameters": [
       {
-        "name": "height",
-        "value_mm": 120.0,
-        "expression": "120.0 mm",
+        "name": "screw_diameter",
+        "value_mm": 6.0,
+        "expression": "6.0 mm",
         "unit": "mm",
-        "comment": "Vase height"
+        "comment": "Screw diameter"
       },
       {
-        "name": "base_diam",
-        "value_mm": 80.0,
-        "expression": "80.0 mm",
+        "name": "screw_length",
+        "value_mm": 50.0,
+        "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Base diameter"
+        "comment": "Screw length"
       },
       {
-        "name": "top_diam",
-        "value_mm": 60.0,
-        "expression": "60.0 mm",
+        "name": "pitch",
+        "value_mm": 1.0,
+        "expression": "1.0 mm",
         "unit": "mm",
-        "comment": "Top diameter"
+        "comment": "Thread pitch"
       },
       {
-        "name": "wall_thick",
-        "value_mm": 3.0,
-        "expression": "3.0 mm",
+        "name": "bottle_height",
+        "value_mm": 200.0,
+        "expression": "200.0 mm",
         "unit": "mm",
-        "comment": "Wall thickness"
+        "comment": "Total height of the bottle"
+      },
+      {
+        "name": "bottle_diameter",
+        "value_mm": 70.0,
+        "expression": "70.0 mm",
+        "unit": "mm",
+        "comment": "Diameter of the main body"
+      },
+      {
+        "name": "neck_diameter",
+        "value_mm": 30.0,
+        "expression": "30.0 mm",
+        "unit": "mm",
+        "comment": "Diameter of the neck"
+      },
+      {
+        "name": "neck_height",
+        "value_mm": 20.0,
+        "expression": "20.0 mm",
+        "unit": "mm",
+        "comment": "Height of the neck"
+      },
+      {
+        "name": "wall_thickness",
+        "value_mm": 2.0,
+        "expression": "2.0 mm",
+        "unit": "mm",
+        "comment": "Thickness of the bottle walls"
       }
     ],
     "timeline": []
   },
-  "timestamp": "2026-06-23T14:19:05"
+  "timestamp": "2026-06-23T20:16:35"
 }

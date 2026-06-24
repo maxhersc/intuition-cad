@@ -199,7 +199,7 @@ self_correction_logs/
 |---|---|---|
 | (none required) | — | — |
 
-The model is set in `llm.py`:  `MODEL = "qwen2.5-coder:7b"`
+The model is set in `llm.py`:  `MODEL = "qwen3-coder:480b-cloud"`
 
 ---
 

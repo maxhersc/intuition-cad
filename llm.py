@@ -40,7 +40,7 @@ RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
-MODEL                    = "qwen2.5-coder:7b"
+MODEL                    = "qwen3-coder:480b-cloud"
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -302,11 +302,38 @@ def _format_step_for_history(index: int, step: dict) -> str:
     return "\n".join(parts)
 
 
+def build_planning_prompt(user_request: str, current_state_text: str) -> str:
+    """Build a prompt asking the LLM to output a step-by-step plan."""
+    parts = [INSTRUCTIONS]
+    
+    parts.append("\n\n" + "═" * 60)
+    parts.append("USER REQUEST")
+    parts.append("═" * 60)
+    parts.append(user_request)
+
+    parts.append("\n" + "═" * 60)
+    parts.append("CURRENT FUSION DESIGN STATE")
+    parts.append("═" * 60)
+    parts.append(current_state_text)
+    
+    parts.append("\n" + "═" * 60)
+    parts.append("YOUR TASK: CREATE A PLAN")
+    parts.append("═" * 60)
+    parts.append(
+        "Before writing any code, analyze the request and the current state.\n"
+        "Output a clear, step-by-step numbered plan of the Fusion API actions you intend to take.\n"
+        "Do NOT output JSON. Just output the text plan."
+    )
+    
+    return "\n".join(parts)
+
+
 def build_design_prompt(
     user_request: str,
     steps: list[dict],
     current_state_text: str,
     tool_call_number: int,
+    plan: str = None,
 ) -> str:
     """
     Build the full prompt for one LLM tool-call turn.
@@ -316,6 +343,7 @@ def build_design_prompt(
         steps:              List of completed step dicts (tool calls + results)
         current_state_text: Formatted Fusion state string
         tool_call_number:   Which tool call this is (1-indexed)
+        plan:               The approved step-by-step plan to follow
     """
     parts = [INSTRUCTIONS]
 
@@ -323,6 +351,12 @@ def build_design_prompt(
     parts.append("USER REQUEST")
     parts.append("═" * 60)
     parts.append(user_request)
+
+    if plan:
+        parts.append("\n" + "═" * 60)
+        parts.append("APPROVED DESIGN PLAN")
+        parts.append("═" * 60)
+        parts.append(plan)
 
     parts.append("\n" + "═" * 60)
     parts.append("CURRENT FUSION DESIGN STATE")
@@ -508,11 +542,20 @@ def agentic_design_loop(user_prompt: str) -> str:
     current_state   = init_response.get("state", {})
     state_text      = format_state_for_prompt(current_state)
 
+    # ── Planning Phase ────────────────────────────────────────────────────
+    print("planning...", flush=True)
+    planning_prompt = build_planning_prompt(user_prompt, state_text)
+    plan_text = call_text_model(planning_prompt)
+    print("\n" + "═" * 40)
+    print("PLAN:")
+    print(plan_text)
+    print("═" * 40 + "\n", flush=True)
+
     steps: list[dict] = []   # completed tool-call records
 
     for tool_call_num in range(1, MAX_TOOL_CALLS + 1):
         # ── Build prompt ──────────────────────────────────────────────────
-        prompt = build_design_prompt(user_prompt, steps, state_text, tool_call_num)
+        prompt = build_design_prompt(user_prompt, steps, state_text, tool_call_num, plan_text)
 
         # ── Ask LLM ──────────────────────────────────────────────────────
         tool_call = get_valid_tool_call(prompt)

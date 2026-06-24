@@ -297,6 +297,8 @@ def execute_user_script(script_str, design):
     stdout_buf = io.StringIO()
     error_text = None
 
+    marker_before = design.timeline.count
+
     try:
         # Compile first to get a useful SyntaxError if the script is bad
         code = compile(script_str, "<fusion_script>", "exec")
@@ -304,6 +306,21 @@ def execute_user_script(script_str, design):
             exec(code, exec_globals)    # noqa: S102
     except Exception:
         error_text = traceback.format_exc()
+        
+        # Rollback partial work if the script failed midway
+        try:
+            marker_after = design.timeline.count
+            if marker_after > marker_before:
+                log(f"execute_user_script: rollback removing timeline items {marker_before} to {marker_after - 1}")
+                # Iterate backward to delete new features without shifting indices of items we haven't deleted yet
+                for i in range(marker_after - 1, marker_before - 1, -1):
+                    try:
+                        timeline_item = design.timeline.item(i)
+                        timeline_item.deleteMe()
+                    except Exception as e:
+                        log(f"execute_user_script: failed to rollback timeline item {i}: {e}")
+        except Exception as e:
+            log(f"execute_user_script: fatal error during rollback: {e}")
 
     return stdout_buf.getvalue(), error_text
 
@@ -318,6 +335,16 @@ def save_render():
     if not viewport:
         log("save_render: no active viewport")
         return False
+
+    try:
+        camera = viewport.camera
+        camera.viewOrientation = adsk.core.ViewOrientations.IsoTopRightViewOrientation
+        camera.isFitView = True
+        viewport.camera = camera
+        viewport.visualStyle = adsk.core.VisualStyles.ShadedWithEdgesVisualStyle
+    except Exception as e:
+        log(f"save_render: camera setup failed: {e}")
+
     saved = viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
     if saved is False:
         log(f"save_render: Fusion did not save image to {RENDER_PATH}")
