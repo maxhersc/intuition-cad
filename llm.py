@@ -40,7 +40,7 @@ RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
-MODEL                    = "qwen3-coder:480b-cloud"
+MODEL                    = "qwen2.5-coder:7b"
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
