@@ -1,4 +1,5 @@
 {
-  "request_id": "d873b4df-1483-4511-a353-e8c19301557e",
-  "type": "get_state"
+  "request_id": "e50d37a9-30ee-4d25-b33a-2ef5dc67dc75",
+  "type": "execute_script",
+  "script": "# Extrude\nprof = sketch.profiles.item(0)\nextrudes = root.features.extrudeFeatures\nextInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\nextInput.setDistanceExtent(False, val_mm(50))\nextrude = extrudes.add(extInput)\nbody = extrude.bodies.item(0)\nbody.name = 'Cube'\nprint('Cube created')"
 }

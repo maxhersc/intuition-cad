@@ -1,49 +1,13 @@
 {
-  "request_id": "d873b4df-1483-4511-a353-e8c19301557e",
-  "status": "success",
+  "request_id": "e50d37a9-30ee-4d25-b33a-2ef5dc67dc75",
+  "status": "failure",
   "stdout": "",
-  "error": null,
+  "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 306, in execute_user_script\n    new_params = _snapshot_param_names(design) - param_names_before\n        ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 2, in <module>\nNameError: name 'sketch' is not defined\n",
   "render_updated": false,
   "state": {
     "design_name": "(Unsaved)",
     "bodies": [],
-    "sketches": [
-      {
-        "name": "BaseRectangle",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": true
-      },
-      {
-        "name": "BaseRectangle (1)",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": true
-      },
-      {
-        "name": "BaseRectangle (2)",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": true
-      },
-      {
-        "name": "BaseRectangle (3)",
-        "plane": "XY",
-        "profile_count": 0,
-        "curve_count": 0,
-        "is_visible": true
-      },
-      {
-        "name": "BaseRectangle (4)",
-        "plane": "XY",
-        "profile_count": 1,
-        "curve_count": 1,
-        "is_visible": true
-      }
-    ],
+    "sketches": [],
     "parameters": [
       {
         "name": "diameter",
@@ -88,38 +52,7 @@
         "comment": "Cube depth"
       }
     ],
-    "timeline": [
-      {
-        "index": 0,
-        "name": "BaseRectangle",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 1,
-        "name": "BaseRectangle (1)",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 2,
-        "name": "BaseRectangle (2)",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 3,
-        "name": "BaseRectangle (3)",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      },
-      {
-        "index": 4,
-        "name": "BaseRectangle (4)",
-        "entity_type": "Sketch",
-        "is_rolled_back": false
-      }
-    ]
+    "timeline": []
   },
-  "timestamp": "2026-06-26T14:34:52"
+  "timestamp": "2026-06-26T14:42:13"
 }
