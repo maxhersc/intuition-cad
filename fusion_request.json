@@ -1,5 +1,4 @@
 {
-  "request_id": "b61c4e5b-8e7a-4e37-84b8-626055ba62d4",
-  "type": "execute_script",
-  "script": "# Parameters\nuserParams = design.userParameters\ndesign.userParameters.add('width', val_mm(50), 'mm', 'Cube width')\ndesign.userParameters.add('height', val_mm(50), 'mm', 'Cube height')\ndesign.userParameters.add('depth', val_mm(50), 'mm', 'Cube depth')"
+  "request_id": "d873b4df-1483-4511-a353-e8c19301557e",
+  "type": "get_state"
 }

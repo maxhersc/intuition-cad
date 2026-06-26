@@ -254,13 +254,111 @@ def export_design_state(design):
 # Script execution
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _snapshot_param_names(design):
+    """Return the set of user-parameter names currently in the design."""
+    names = set()
+    try:
+        for param in design.userParameters:
+            try:
+                names.add(param.name)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return names
+
+
+def _rollback_script_changes(design, timeline_before, param_names_before):
+    """
+    Undo timeline features and user parameters added since *timeline_before* /
+    *param_names_before*.  Returns a rollback report dict.
+    """
+    rollback_info = {
+        "attempted":        True,
+        "complete":         True,
+        "timeline_removed": 0,
+        "params_removed":   0,
+        "remaining":        [],
+    }
+
+    # 1. Timeline features (reverse order)
+    try:
+        marker_after = design.timeline.count
+        if marker_after > timeline_before:
+            log(f"execute_user_script: rollback removing timeline items "
+                f"{timeline_before} to {marker_after - 1}")
+            for i in range(marker_after - 1, timeline_before - 1, -1):
+                try:
+                    timeline_item = design.timeline.item(i)
+                    item_name = timeline_item.name
+                    if timeline_item.deleteMe():
+                        rollback_info["timeline_removed"] += 1
+                    else:
+                        rollback_info["remaining"].append(f"timeline:{item_name}")
+                except Exception as e:
+                    log(f"execute_user_script: failed to rollback timeline item {i}: {e}")
+                    rollback_info["remaining"].append(f"timeline:index_{i}")
+    except Exception as e:
+        log(f"execute_user_script: fatal error during timeline rollback: {e}")
+
+    # 2. User parameters added during the script
+    try:
+        new_params = _snapshot_param_names(design) - param_names_before
+        for name in sorted(new_params):
+            try:
+                param = design.userParameters.itemByName(name)
+                if param is None:
+                    continue
+                if param.isDeletable and param.deleteMe():
+                    rollback_info["params_removed"] += 1
+                else:
+                    rollback_info["remaining"].append(f"param:{name}")
+            except Exception as e:
+                log(f"execute_user_script: failed to rollback param {name!r}: {e}")
+                rollback_info["remaining"].append(f"param:{name}")
+    except Exception as e:
+        log(f"execute_user_script: fatal error during param rollback: {e}")
+
+    # 3. Verify cleanup
+    if design.timeline.count > timeline_before:
+        rollback_info["complete"] = False
+        for i in range(timeline_before, design.timeline.count):
+            try:
+                item_name = design.timeline.item(i).name
+                tag = f"timeline:{item_name}"
+                if tag not in rollback_info["remaining"]:
+                    rollback_info["remaining"].append(tag)
+            except Exception:
+                tag = f"timeline:index_{i}"
+                if tag not in rollback_info["remaining"]:
+                    rollback_info["remaining"].append(tag)
+
+    remaining_params = _snapshot_param_names(design) - param_names_before
+    if remaining_params:
+        rollback_info["complete"] = False
+        for name in remaining_params:
+            tag = f"param:{name}"
+            if tag not in rollback_info["remaining"]:
+                rollback_info["remaining"].append(tag)
+
+    if rollback_info["remaining"]:
+        rollback_info["complete"] = False
+
+    log(f"execute_user_script: rollback "
+        f"timeline_removed={rollback_info['timeline_removed']} "
+        f"params_removed={rollback_info['params_removed']} "
+        f"complete={rollback_info['complete']}")
+    return rollback_info
+
+
 def execute_user_script(script_str, design):
     """
     Execute *script_str* in a sandboxed environment that already contains
     the standard Fusion objects and mm-helper functions.
 
-    Returns (stdout_text, error_text).  stdout_text is always a str;
-    error_text is None on success or a formatted traceback string.
+    Returns (stdout_text, error_text, rollback_info).
+    stdout_text is always a str; error_text is None on success;
+    rollback_info is a dict on failure (or None on success).
     """
     root = design.rootComponent
 
@@ -296,8 +394,10 @@ def execute_user_script(script_str, design):
 
     stdout_buf = io.StringIO()
     error_text = None
+    rollback_info = None
 
-    marker_before = design.timeline.count
+    timeline_before = design.timeline.count
+    param_names_before = _snapshot_param_names(design)
 
     try:
         # Compile first to get a useful SyntaxError if the script is bad
@@ -306,23 +406,11 @@ def execute_user_script(script_str, design):
             exec(code, exec_globals)    # noqa: S102
     except Exception:
         error_text = traceback.format_exc()
-        
-        # Rollback partial work if the script failed midway
-        try:
-            marker_after = design.timeline.count
-            if marker_after > marker_before:
-                log(f"execute_user_script: rollback removing timeline items {marker_before} to {marker_after - 1}")
-                # Iterate backward to delete new features without shifting indices of items we haven't deleted yet
-                for i in range(marker_after - 1, marker_before - 1, -1):
-                    try:
-                        timeline_item = design.timeline.item(i)
-                        timeline_item.deleteMe()
-                    except Exception as e:
-                        log(f"execute_user_script: failed to rollback timeline item {i}: {e}")
-        except Exception as e:
-            log(f"execute_user_script: fatal error during rollback: {e}")
+        rollback_info = _rollback_script_changes(
+            design, timeline_before, param_names_before
+        )
 
-    return stdout_buf.getvalue(), error_text
+    return stdout_buf.getvalue(), error_text, rollback_info
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -357,7 +445,7 @@ def save_render():
 # ═══════════════════════════════════════════════════════════════════════════
 
 def write_response(request_id, status, stdout="", state=None, error=None,
-                   render_updated=False):
+                   render_updated=False, rollback=None):
     payload = {
         "request_id":     request_id,
         "status":         status,
@@ -367,6 +455,8 @@ def write_response(request_id, status, stdout="", state=None, error=None,
         "state":          state or {},
         "timestamp":      timestamp(),
     }
+    if rollback is not None:
+        payload["rollback"] = rollback
     write_json_atomic(RESPONSE_PATH, RESPONSE_TMP_PATH, payload)
 
 
@@ -379,14 +469,14 @@ def handle_execute_script(request, design):
     script = request.get("script", "")
     log(f"execute_script: {len(script)} chars, request_id={request_id}")
 
-    stdout_text, error_text = execute_user_script(script, design)
+    stdout_text, error_text, rollback_info = execute_user_script(script, design)
 
     if error_text:
         log(f"script error: {error_text[:200]}")
         state = export_design_state(design)
         write_response(request_id, "failure",
                        stdout=stdout_text, state=state, error=error_text,
-                       render_updated=False)
+                       render_updated=False, rollback=rollback_info)
         return
 
     # Export state and render after successful execution

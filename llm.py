@@ -371,6 +371,19 @@ def _format_step_for_history(index: int, step: dict) -> str:
             preview += " ...(truncated)"
         parts.append(f"  Error:   {preview}")
 
+    rollback = step.get("rollback")
+    if rollback and rollback.get("attempted"):
+        if rollback.get("complete"):
+            parts.append(
+                "  Rollback: complete — safe to retry the failed operation"
+            )
+        else:
+            remaining = ", ".join(rollback.get("remaining", []))
+            parts.append(
+                "  Rollback: partial — these items remain: "
+                f"{remaining}. Do NOT recreate them; write only the remaining delta."
+            )
+
     state_text = step.get("state_text", "")
     if state_text:
         parts.append("  State after:")
@@ -692,6 +705,7 @@ def agentic_design_loop(user_prompt: str) -> str:
                 "stdout":     stdout_text,
                 "error":      error_text,
                 "state_text": state_text,
+                "rollback":   response.get("rollback"),
             }
             steps.append(step)
             log_step(run_dir, tool_call_num, tool_call, response)

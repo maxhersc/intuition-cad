@@ -378,11 +378,16 @@ DESIGN STRATEGY
    radius or skip it. If it still fails, select specific edges instead of all
    edges. Do not abort the whole design.
 
-7. QUALITY & AESTHETICS — Apply physical materials (e.g., Aluminum, Plastic) 
+7. ATOMIC RETRY — If a script fails, Fusion rolls back to its pre-script state.
+   Retry only the failed operation — never resubmit a multi-step script that
+   repeats earlier steps.  Before creating a parameter, sketch, or body, check
+   itemByName and skip if it already exists.
+
+8. QUALITY & AESTHETICS — Apply physical materials (e.g., Aluminum, Plastic) 
    to your bodies before finishing. Use fillets/chamfers to smooth harsh edges. 
    Consider advanced tools (Sweep, Loft, Spline) for organic shapes.
 
-8. CALL done as soon as the geometry matches the request.  Do not add
+9. CALL done as soon as the geometry matches the request.  Do not add
    unnecessary features.
 
 ════════════════════════════════════════════════════════════
@@ -391,15 +396,29 @@ COMPLETE EXAMPLE — parametric cylinder
 
 User request: "Create a 100 mm diameter cylinder 50 mm tall with 2 mm fillets"
 
-Step 1 — parameters + geometry:
+Step 1 — user parameters:
 {
-  "thought": "Create user parameters, sketch a circle, extrude, and fillet in one script",
+  "thought": "Create diameter and height user parameters",
   "tool": "run_script",
-  "script": "# Parameters\\nuserParams = design.userParameters\\nuserParams.add(\'diameter\', val_mm(100), \'mm\', \'Cylinder diameter\')\\nuserParams.add(\'height\', val_mm(50), \'mm\', \'Cylinder height\')\\n\\n# Sketch\\nsketch = root.sketches.add(root.xYConstructionPlane)\\nsketch.name = \'BaseCircle\'\\nsketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(50))\\n\\n# Extrude\\nprof = sketch.profiles.item(0)\\nextrudes = root.features.extrudeFeatures\\nextInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\\nextInput.setDistanceExtent(False, val_mm(50))\\nextrude = extrudes.add(extInput)\\nbody = extrude.bodies.item(0)\\nbody.name = \'Cylinder\'\\n\\n# Fillet\\nedge_coll = adsk.core.ObjectCollection.create()\\nfor edge in body.edges:\\n    edge_coll.add(edge)\\nfInput = root.features.filletFeatures.createInput()\\nfInput.addConstantRadiusEdgeSet(edge_coll, val_mm(2), True)\\nroot.features.filletFeatures.add(fInput)\\nprint(\'Cylinder created\')"
+  "script": "# Parameters\\nuserParams = design.userParameters\\nif userParams.itemByName(\'diameter\') is None:\\n    userParams.add(\'diameter\', val_mm(100), \'mm\', \'Cylinder diameter\')\\nif userParams.itemByName(\'height\') is None:\\n    userParams.add(\'height\', val_mm(50), \'mm\', \'Cylinder height\')\\nprint(\'Parameters ready\')"
 }
 
-Step 2 — verify and finish:
-(After run_script returns state showing Body1 with ~392 cm³ and 100×100×50 mm BB)
+Step 2 — sketch and extrude:
+{
+  "thought": "Sketch a circle on XY and extrude to create the cylinder body",
+  "tool": "run_script",
+  "script": "# Sketch\\nsketch = root.sketches.add(root.xYConstructionPlane)\\nsketch.name = \'BaseCircle\'\\nsketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(50))\\n\\n# Extrude\\nprof = sketch.profiles.item(0)\\nextrudes = root.features.extrudeFeatures\\nextInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\\nextInput.setDistanceExtent(False, val_mm(50))\\nextrude = extrudes.add(extInput)\\nbody = extrude.bodies.item(0)\\nbody.name = \'Cylinder\'\\nprint(f\'Extruded: {body.name}\')"
+}
+
+Step 3 — fillet all edges:
+{
+  "thought": "Apply 2 mm fillets to all cylinder edges",
+  "tool": "run_script",
+  "script": "body = root.bRepBodies.itemByName(\'Cylinder\')\\nedge_coll = adsk.core.ObjectCollection.create()\\nfor edge in body.edges:\\n    edge_coll.add(edge)\\nfInput = root.features.filletFeatures.createInput()\\nfInput.addConstantRadiusEdgeSet(edge_coll, val_mm(2), True)\\nroot.features.filletFeatures.add(fInput)\\nprint(\'Fillets applied\')"
+}
+
+Step 4 — verify and finish:
+(After run_script returns state showing Cylinder with ~392 cm³ and 100×100×50 mm BB)
 {
   "thought": "State confirms a 100mm diameter × 50mm tall cylinder. Design is correct.",
   "tool": "done",

@@ -1,44 +1,125 @@
 {
-  "request_id": "b61c4e5b-8e7a-4e37-84b8-626055ba62d4",
-  "status": "failure",
+  "request_id": "d873b4df-1483-4511-a353-e8c19301557e",
+  "status": "success",
   "stdout": "",
-  "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 306, in execute_user_script\n    exec(code, exec_globals)    # noqa: S102\n    ~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 3, in <module>\n  File \"/Users/Max/Library/Application Support/Autodesk/webdeploy/production/42b8d7cb7630f307bd514d9fc6eca5f495fa798c/Autodesk Fusion.app/Contents/Api/Python/packages/adsk/fusion.py\", line 75272, in add\n    return _fusion.UserParameters_add(self, name, value, units, comment)\n           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: 3 : param name is not valid\n",
+  "error": null,
   "render_updated": false,
   "state": {
     "design_name": "(Unsaved)",
     "bodies": [],
-    "sketches": [],
+    "sketches": [
+      {
+        "name": "BaseRectangle",
+        "plane": "XY",
+        "profile_count": 1,
+        "curve_count": 1,
+        "is_visible": true
+      },
+      {
+        "name": "BaseRectangle (1)",
+        "plane": "XY",
+        "profile_count": 1,
+        "curve_count": 1,
+        "is_visible": true
+      },
+      {
+        "name": "BaseRectangle (2)",
+        "plane": "XY",
+        "profile_count": 1,
+        "curve_count": 1,
+        "is_visible": true
+      },
+      {
+        "name": "BaseRectangle (3)",
+        "plane": "XY",
+        "profile_count": 0,
+        "curve_count": 0,
+        "is_visible": true
+      },
+      {
+        "name": "BaseRectangle (4)",
+        "plane": "XY",
+        "profile_count": 1,
+        "curve_count": 1,
+        "is_visible": true
+      }
+    ],
     "parameters": [
-      {
-        "name": "width",
-        "value_mm": 50.0,
-        "expression": "50.0 mm",
-        "unit": "mm",
-        "comment": "Cube width"
-      },
-      {
-        "name": "height",
-        "value_mm": 50.0,
-        "expression": "50.0 mm",
-        "unit": "mm",
-        "comment": "Cube height"
-      },
-      {
-        "name": "depth",
-        "value_mm": 50.0,
-        "expression": "50.0 mm",
-        "unit": "mm",
-        "comment": "Cube depth"
-      },
       {
         "name": "diameter",
         "value_mm": 50.0,
         "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Bottle diameter"
+        "comment": "Cube diameter"
+      },
+      {
+        "name": "width",
+        "value_mm": 3.535,
+        "expression": "3.5349999999999997 mm",
+        "unit": "mm",
+        "comment": "Width"
+      },
+      {
+        "name": "height",
+        "value_mm": 3.535,
+        "expression": "3.5349999999999997 mm",
+        "unit": "mm",
+        "comment": "Height"
+      },
+      {
+        "name": "thickness",
+        "value_mm": 5.0,
+        "expression": "5.0 mm",
+        "unit": "mm",
+        "comment": "Wall thickness"
+      },
+      {
+        "name": "test_width",
+        "value_mm": 10.0,
+        "expression": "10.0 mm",
+        "unit": "mm",
+        "comment": "test"
+      },
+      {
+        "name": "depth",
+        "value_mm": 100.0,
+        "expression": "100.0 mm",
+        "unit": "mm",
+        "comment": "Cube depth"
       }
     ],
-    "timeline": []
+    "timeline": [
+      {
+        "index": 0,
+        "name": "BaseRectangle",
+        "entity_type": "Sketch",
+        "is_rolled_back": false
+      },
+      {
+        "index": 1,
+        "name": "BaseRectangle (1)",
+        "entity_type": "Sketch",
+        "is_rolled_back": false
+      },
+      {
+        "index": 2,
+        "name": "BaseRectangle (2)",
+        "entity_type": "Sketch",
+        "is_rolled_back": false
+      },
+      {
+        "index": 3,
+        "name": "BaseRectangle (3)",
+        "entity_type": "Sketch",
+        "is_rolled_back": false
+      },
+      {
+        "index": 4,
+        "name": "BaseRectangle (4)",
+        "entity_type": "Sketch",
+        "is_rolled_back": false
+      }
+    ]
   },
-  "timestamp": "2026-06-26T04:49:29"
+  "timestamp": "2026-06-26T14:34:52"
 }
