@@ -20,18 +20,37 @@ knows what geometry exists.
 """
 
 import json
-import os
-import random
 import shutil
-import threading
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import ollama
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
+from rich.table import Table
 
 from instructions import INSTRUCTIONS
+
+# ─── Rich console + theme ─────────────────────────────────────────────────────
+console = Console()
+
+STYLE_ACCENT  = "bold cyan"
+STYLE_DIM     = "dim"
+STYLE_SUCCESS = "bold green"
+STYLE_FAILURE = "bold red"
+STYLE_WARNING = "yellow"
+
+TOOL_COLORS = {
+    "run_script": "cyan",
+    "get_state":  "blue",
+    "done":       "green",
+}
+
+SCRIPT_DISPLAY_CHARS = 1200   # max chars shown in the script panel
+_active_status_printer = None
 
 # ─── File paths ───────────────────────────────────────────────────────────────
 REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
@@ -46,17 +65,6 @@ RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
 SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history
 STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
-
-DESIGN_STATUS_LINES = [
-    "squinting...",
-    "frogging...",
-    "polishing...",
-    "discombobulating...",
-    "judging...",
-    "nudging...",
-]
-random.shuffle(DESIGN_STATUS_LINES)
-DESIGN_STATUS_INTERVAL_SECONDS = 10.0
 
 CHAT_SYSTEM_PROMPT = """
 You are ai_CAD, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
@@ -93,29 +101,99 @@ class PipelineError(ValueError):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Presentation helpers
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _set_status(message: str):
+    """Update the active design-loop spinner text, if any."""
+    if _active_status_printer is not None:
+        _active_status_printer.set_message(message)
+
+
+def _print_step_header(tool_call_num: int, tool: str, thought: str):
+    tool_color = TOOL_COLORS.get(tool, "white")
+    console.print(
+        f"  [{tool_call_num}/{MAX_TOOL_CALLS}] "
+        f"[{tool_color} bold]{tool}[/]"
+    )
+    if thought:
+        console.print(f"  [{STYLE_DIM} italic]{thought}[/]")
+
+
+def _print_script_panel(script: str):
+    display = script
+    if len(script) > SCRIPT_DISPLAY_CHARS:
+        display = script[:SCRIPT_DISPLAY_CHARS] + "\n...(truncated)"
+    syntax = Syntax(display, "python", theme="monokai", line_numbers=False)
+    console.print(Panel(syntax, border_style=STYLE_DIM, padding=(0, 1)))
+
+
+def _print_script_result(success: bool, preview: str):
+    if success:
+        console.print(f"[{STYLE_SUCCESS}]✓[/] [green]script succeeded[/]")
+        if preview:
+            console.print(f"  [green]{preview}[/]")
+    else:
+        console.print(f"[{STYLE_FAILURE}]✗[/] [red]script failed[/]")
+        if preview:
+            console.print(f"  [red]{preview}[/]")
+
+
+def _print_banner():
+    console.print()
+    console.print(f"[{STYLE_ACCENT}]ai_CAD[/]")
+    console.print(f"[{STYLE_DIM}]Local AI-powered parametric CAD for Fusion 360[/]")
+    console.print(
+        f"[{STYLE_DIM}]/design <request>[/]  generate geometry  ·  "
+        f"[{STYLE_DIM}]/exit[/]  quit"
+    )
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Ollama")
+    console.print()
+
+
+def _print_model_menu(models: list[tuple[str, str, str]]) -> None:
+    """Show an interactive model-selection table (number, name, description)."""
+    table = Table(show_header=True, header_style=STYLE_ACCENT, border_style=STYLE_DIM)
+    table.add_column("#", style=STYLE_DIM, width=4)
+    table.add_column("Model", style="bold")
+    table.add_column("Description", style=STYLE_DIM)
+    for num, name, desc in models:
+        table.add_row(str(num), name, desc)
+    console.print()
+    console.print(f"[{STYLE_ACCENT}]Select a model[/]")
+    console.print(table)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Status printer (shown while design loop is running)
 # ═══════════════════════════════════════════════════════════════════════════
 
 class DesignStatusPrinter:
-    def __init__(self, interval=DESIGN_STATUS_INTERVAL_SECONDS):
-        self.interval  = interval
-        self.stop_flag = threading.Event()
-        self.thread    = threading.Thread(target=self._run, daemon=True)
+    def __init__(self, message: str = "designing..."):
+        self._message = message
+        self._status = None
+
+    def set_message(self, message: str):
+        self._message = message
+        if self._status is not None:
+            self._status.update(f"[{STYLE_ACCENT}]{message}[/]")
 
     def __enter__(self):
-        self.thread.start()
+        global _active_status_printer
+        _active_status_printer = self
+        self._status = console.status(
+            f"[{STYLE_ACCENT}]{self._message}[/]",
+            spinner="dots",
+        )
+        self._status.__enter__()
         return self
 
     def __exit__(self, *args):
-        self.stop_flag.set()
-        self.thread.join(timeout=1)
-
-    def _run(self):
-        idx = 0
-        while not self.stop_flag.is_set():
-            print(DESIGN_STATUS_LINES[idx % len(DESIGN_STATUS_LINES)], flush=True)
-            idx += 1
-            self.stop_flag.wait(self.interval)
+        global _active_status_printer
+        _active_status_printer = None
+        if self._status is not None:
+            self._status.__exit__(*args)
+            self._status = None
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -480,7 +558,7 @@ def get_valid_tool_call(prompt: str) -> dict:
     try:
         return parse_tool_call(raw)
     except PipelineError as first_error:
-        print("repairing tool call...", flush=True)
+        console.print(f"[{STYLE_WARNING}]repairing tool call...[/]")
         repaired = repair_tool_call(raw, first_error)
         try:
             return parse_tool_call(repaired)
@@ -537,19 +615,18 @@ def agentic_design_loop(user_prompt: str) -> str:
     run_dir = create_run_log_dir(user_prompt)
 
     # ── Get initial Fusion state ──────────────────────────────────────────
-    print("reading Fusion state...", flush=True)
+    _set_status("reading Fusion state...")
     init_response   = get_fusion_state()
     current_state   = init_response.get("state", {})
     state_text      = format_state_for_prompt(current_state)
 
     # ── Planning Phase ────────────────────────────────────────────────────
-    print("planning...", flush=True)
+    _set_status("planning...")
     planning_prompt = build_planning_prompt(user_prompt, state_text)
     plan_text = call_text_model(planning_prompt)
-    print("\n" + "═" * 40)
-    print("PLAN:")
-    print(plan_text)
-    print("═" * 40 + "\n", flush=True)
+    console.print()
+    console.print(Panel(plan_text, title="Plan", border_style=STYLE_DIM))
+    console.print()
 
     steps: list[dict] = []   # completed tool-call records
 
@@ -558,13 +635,12 @@ def agentic_design_loop(user_prompt: str) -> str:
         prompt = build_design_prompt(user_prompt, steps, state_text, tool_call_num, plan_text)
 
         # ── Ask LLM ──────────────────────────────────────────────────────
+        _set_status(f"step {tool_call_num}/{MAX_TOOL_CALLS} — thinking...")
         tool_call = get_valid_tool_call(prompt)
         tool      = tool_call["tool"]
         thought   = tool_call.get("thought", "")
 
-        if thought:
-            short = (thought[:77] + "…") if len(thought) > 80 else thought
-            print(f"  [{tool_call_num}/{MAX_TOOL_CALLS}] {short}", flush=True)
+        _print_step_header(tool_call_num, tool, thought)
 
         # ── Dispatch ──────────────────────────────────────────────────────
 
@@ -575,6 +651,7 @@ def agentic_design_loop(user_prompt: str) -> str:
             return summary
 
         elif tool == "get_state":
+            _set_status("reading Fusion state...")
             response = get_fusion_state()
             current_state = response.get("state", {})
             state_text    = format_state_for_prompt(current_state)
@@ -590,7 +667,8 @@ def agentic_design_loop(user_prompt: str) -> str:
 
         elif tool == "run_script":
             script = tool_call["script"]
-            print(f"  executing script ({len(script)} chars)...", flush=True)
+            _print_script_panel(script)
+            _set_status("executing script in Fusion...")
 
             response      = run_script_in_fusion(script)
             status        = response.get("status", "failure")
@@ -600,15 +678,11 @@ def agentic_design_loop(user_prompt: str) -> str:
             state_text    = format_state_for_prompt(current_state)
 
             if status == "success":
-                print(f"  ✓ script succeeded", flush=True)
-                if stdout_text.strip():
-                    preview = stdout_text[:200].rstrip()
-                    print(f"    {preview}", flush=True)
+                preview = stdout_text[:200].rstrip() if stdout_text.strip() else ""
+                _print_script_result(True, preview)
             else:
-                print(f"  ✗ script failed", flush=True)
-                if error_text:
-                    preview = error_text.splitlines()[-1][:120]
-                    print(f"    {preview}", flush=True)
+                preview = error_text.splitlines()[-1][:120] if error_text else ""
+                _print_script_result(False, preview)
 
             step = {
                 "tool":       "run_script",
@@ -690,9 +764,12 @@ def handle_prompt(user_prompt: str, chat_history: list[dict]):
 
     if not user_prompt.startswith("/design"):
         if is_probably_cad_request(user_prompt):
-            print("Use /design before CAD requests so I generate Fusion actions.")
+            console.print(
+                f"[{STYLE_WARNING}]Use /design before CAD requests "
+                "so I generate Fusion actions.[/]"
+            )
             return
-        print(chat_response(chat_history, user_prompt))
+        console.print(chat_response(chat_history, user_prompt))
         return
 
     # ── /design path ─────────────────────────────────────────────────────
@@ -710,7 +787,7 @@ def handle_prompt(user_prompt: str, chat_history: list[dict]):
 
     _remember_pipeline_event(chat_history, design_request,
                              f"Design completed: {summary}")
-    print(f"done — {summary}")
+    console.print(Panel(summary, title="Done", border_style="green", style="green"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -718,15 +795,14 @@ def handle_prompt(user_prompt: str, chat_history: list[dict]):
 # ═══════════════════════════════════════════════════════════════════════════
 
 def main():
-    print("ai_CAD  (type /design <request> to generate Fusion geometry, "
-          "or /exit to quit)")
+    _print_banner()
     chat_history: list[dict] = []
 
     while True:
         try:
-            user_input = input("> ").strip()
+            user_input = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
         except (EOFError, KeyboardInterrupt):
-            print()
+            console.print()
             break
 
         if not user_input:
@@ -738,9 +814,11 @@ def main():
         try:
             handle_prompt(user_input, chat_history)
         except PipelineError as exc:
-            print(f"Error: {exc}")
+            console.print(Panel(str(exc), title="Error", border_style="red", style="red"))
         except Exception as exc:
-            print(f"Unexpected error: {exc}")
+            console.print(
+                Panel(str(exc), title="Unexpected Error", border_style="red", style="red")
+            )
 
 
 if __name__ == "__main__":

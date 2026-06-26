@@ -1,5 +1,5 @@
 {
-  "request_id": "409ed312-ee5d-4b2a-92b7-7dd6f7de3e65",
+  "request_id": "b61c4e5b-8e7a-4e37-84b8-626055ba62d4",
   "status": "failure",
   "stdout": "",
   "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 306, in execute_user_script\n    exec(code, exec_globals)    # noqa: S102\n    ~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 3, in <module>\n  File \"/Users/Max/Library/Application Support/Autodesk/webdeploy/production/42b8d7cb7630f307bd514d9fc6eca5f495fa798c/Autodesk Fusion.app/Contents/Api/Python/packages/adsk/fusion.py\", line 75272, in add\n    return _fusion.UserParameters_add(self, name, value, units, comment)\n           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: 3 : param name is not valid\n",
@@ -40,5 +40,5 @@
     ],
     "timeline": []
   },
-  "timestamp": "2026-06-26T03:47:13"
+  "timestamp": "2026-06-26T04:49:29"
 }

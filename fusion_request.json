@@ -1,5 +1,5 @@
 {
-  "request_id": "409ed312-ee5d-4b2a-92b7-7dd6f7de3e65",
+  "request_id": "b61c4e5b-8e7a-4e37-84b8-626055ba62d4",
   "type": "execute_script",
-  "script": "# Parameters\nuserParams = design.userParameters\nd_userParam = userParams.add('diameter', val_mm(50), 'mm', 'Bottle diameter')\nh_userParam = userParams.add('height', val_mm(70), 'mm', 'Bottle height')\nd_param = userParams.add('depth', val_mm(30), 'mm', 'Bottle depth')"
+  "script": "# Parameters\nuserParams = design.userParameters\ndesign.userParameters.add('width', val_mm(50), 'mm', 'Cube width')\ndesign.userParameters.add('height', val_mm(50), 'mm', 'Cube height')\ndesign.userParameters.add('depth', val_mm(50), 'mm', 'Cube depth')"
 }
