@@ -7,3 +7,11 @@ execution_result.json
 latest_render.png
 ai_cad_action_runner.log
 self_correction_logs/
+project_path.txt
+fusion_response.json
+fusion_request.json
+execution_result.json
+latest_actions.json
+latest_render.png
+__pycache__/
+*.pyc
