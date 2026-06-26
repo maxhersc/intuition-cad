@@ -1,8 +1,8 @@
 {
-  "request_id": "cc0b63bc-848e-414b-9006-6c67fbdb4206",
-  "status": "success",
+  "request_id": "409ed312-ee5d-4b2a-92b7-7dd6f7de3e65",
+  "status": "failure",
   "stdout": "",
-  "error": null,
+  "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 306, in execute_user_script\n    exec(code, exec_globals)    # noqa: S102\n    ~~~~^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 3, in <module>\n  File \"/Users/Max/Library/Application Support/Autodesk/webdeploy/production/42b8d7cb7630f307bd514d9fc6eca5f495fa798c/Autodesk Fusion.app/Contents/Api/Python/packages/adsk/fusion.py\", line 75272, in add\n    return _fusion.UserParameters_add(self, name, value, units, comment)\n           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nRuntimeError: 3 : param name is not valid\n",
   "render_updated": false,
   "state": {
     "design_name": "(Unsaved)",
@@ -10,63 +10,35 @@
     "sketches": [],
     "parameters": [
       {
-        "name": "screw_diameter",
-        "value_mm": 6.0,
-        "expression": "6.0 mm",
-        "unit": "mm",
-        "comment": "Screw diameter"
-      },
-      {
-        "name": "screw_length",
+        "name": "width",
         "value_mm": 50.0,
         "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Screw length"
+        "comment": "Cube width"
       },
       {
-        "name": "pitch",
-        "value_mm": 1.0,
-        "expression": "1.0 mm",
+        "name": "height",
+        "value_mm": 50.0,
+        "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Thread pitch"
+        "comment": "Cube height"
       },
       {
-        "name": "bottle_height",
-        "value_mm": 200.0,
-        "expression": "200.0 mm",
+        "name": "depth",
+        "value_mm": 50.0,
+        "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Total height of the bottle"
+        "comment": "Cube depth"
       },
       {
-        "name": "bottle_diameter",
-        "value_mm": 70.0,
-        "expression": "70.0 mm",
+        "name": "diameter",
+        "value_mm": 50.0,
+        "expression": "50.0 mm",
         "unit": "mm",
-        "comment": "Diameter of the main body"
-      },
-      {
-        "name": "neck_diameter",
-        "value_mm": 30.0,
-        "expression": "30.0 mm",
-        "unit": "mm",
-        "comment": "Diameter of the neck"
-      },
-      {
-        "name": "neck_height",
-        "value_mm": 20.0,
-        "expression": "20.0 mm",
-        "unit": "mm",
-        "comment": "Height of the neck"
-      },
-      {
-        "name": "wall_thickness",
-        "value_mm": 2.0,
-        "expression": "2.0 mm",
-        "unit": "mm",
-        "comment": "Thickness of the bottle walls"
+        "comment": "Bottle diameter"
       }
     ],
     "timeline": []
   },
-  "timestamp": "2026-06-23T21:05:41"
+  "timestamp": "2026-06-26T03:47:13"
 }
