@@ -20,19 +20,23 @@ knows what geometry exists.
 """
 
 import json
+import os
 import shutil
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-import ollama
+from dotenv import load_dotenv
+from google import genai
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 
 from instructions import INSTRUCTIONS
+
+load_dotenv(Path(__file__).with_name(".env"))
 
 # ─── Rich console + theme ─────────────────────────────────────────────────────
 console = Console()
@@ -51,6 +55,7 @@ TOOL_COLORS = {
 
 SCRIPT_DISPLAY_CHARS = 1200   # max chars shown in the script panel
 _active_status_printer = None
+_gemini_client = None
 
 # ─── File paths ───────────────────────────────────────────────────────────────
 REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
@@ -59,7 +64,7 @@ RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
-MODEL                    = "qwen2.5-coder:7b"
+MODEL                    = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -67,7 +72,7 @@ SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history
 STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
 
 CHAT_SYSTEM_PROMPT = """
-You are ai_CAD, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
+You are ai_CAD, an assistant for an AI-to-Autodesk-Fusion CAD pipeline.
 
 You can chat normally, answer questions about the project, and help the user
 use the tool.
@@ -147,7 +152,7 @@ def _print_banner():
         f"[{STYLE_DIM}]/design <request>[/]  generate geometry  ·  "
         f"[{STYLE_DIM}]/exit[/]  quit"
     )
-    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Ollama")
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Gemini")
     console.print()
 
 
@@ -477,16 +482,35 @@ def build_design_prompt(
 # LLM call + tool-call parsing
 # ═══════════════════════════════════════════════════════════════════════════
 
-def call_text_model(prompt: str) -> str:
-    """Call the Ollama text model and return the stripped response string."""
-    try:
-        response = ollama.generate(model=MODEL, prompt=prompt)
-    except Exception as exc:
-        raise PipelineError(f"Ollama text model request failed: {exc}") from exc
+def _get_gemini_client() -> genai.Client:
+    """Return a lazily initialized Gemini client."""
+    global _gemini_client
+    if _gemini_client is None:
+        api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if not api_key:
+            raise PipelineError(
+                "Gemini API key not set.\n"
+                "  Export GEMINI_API_KEY or create a .env file — see .env.example"
+            )
+        _gemini_client = genai.Client(api_key=api_key)
+    return _gemini_client
 
-    raw = response.get("response")
+
+def call_text_model(prompt: str) -> str:
+    """Call the Gemini model and return the stripped response string."""
+    try:
+        response = _get_gemini_client().models.generate_content(
+            model=MODEL,
+            contents=prompt,
+        )
+    except PipelineError:
+        raise
+    except Exception as exc:
+        raise PipelineError(f"Gemini API request failed: {exc}") from exc
+
+    raw = response.text
     if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("Ollama text model returned an empty response.")
+        raise PipelineError("Gemini API returned an empty response.")
 
     return raw.strip()
 
