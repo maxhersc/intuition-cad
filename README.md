@@ -1,10 +1,8 @@
 # ai_CAD
 
-Natural-language CAD with an agentic Fusion 360 loop.
+Natural-language CAD with an agentic Fusion 360 loop powered by a local LLM.
 
-Describe what you want, and an LLM generates real Autodesk Fusion API Python
-scripts, executes them inside Fusion, reads back the resulting geometry, and
-iterates until the design is correct.
+Describe what you want, and an LLM generates real Autodesk Fusion API Python scripts, executes them inside Fusion, reads back the resulting geometry, and iterates until the design is correct.
 
 ---
 
@@ -16,37 +14,41 @@ User prompt (/design)
       ▼
   llm.py — agentic_design_loop()
       │
-      ├── get_fusion_state()      ← reads live geometry + parameters
-      │         │
-      │   fusion_request.json  →  Fusion add-in
-      │   fusion_response.json ←  state (bodies/sketches/params/timeline)
+      ├── Planning Phase: LLM creates a step-by-step plan
       │
-      ├── LLM picks a tool:  run_script | get_state | done
+      ├── Iterative Tool-Calling Loop (max 100 calls):
+      │   │
+      │   ├── run_script(python_code)      ← LLM generates Fusion API Python
+      │   │         │
+      │   │   fusion_request.json  →  ai_CAD_action_runner add-in
+      │   │   fusion_response.json ←  (state + stdout + render.png)
+      │   │
+      │   ├── get_state()                  ← Query current geometry/parameters
+      │   │         │
+      │   │   fusion_request.json  →  add-in
+      │   │   fusion_response.json ←  (bodies/sketches/params/timeline)
+      │   │
+      │   └── done(summary)                ← LLM signals completion
       │
-      ├── run_script(script)      ← Fusion executes Fusion API Python
-      │         │
-      │   fusion_request.json  →  Fusion add-in (exec + stdout capture)
-      │   fusion_response.json ←  updated state + stdout + latest_render.png
-      │
-      └── done  ←  LLM signals design is complete
+      └── Results saved in self_correction_logs/{timestamp}/
 ```
 
-The LLM has access to the full Autodesk Fusion 360 API through Python scripts,
-with helpful mm-unit wrappers pre-injected so it can stay in millimeters.
+The LLM has access to the full Autodesk Fusion 360 API through Python scripts, with pre-injected mm-unit wrappers so it stays in millimeters throughout.
 
 ---
 
 ## How It Works
 
-1. Run `python llm.py` and prefix a prompt with `/design`.
-2. `llm.py` queries Fusion for the current design state.
-3. The LLM receives the state (bodies, sketches, user parameters, timeline)
-   and writes a Fusion API Python script.
-4. The Fusion add-in executes the script, captures stdout/stderr, exports
-   updated state, and saves a render.
-5. The LLM sees the result and decides to run another script, request a state
-   refresh, or declare completion.
-6. Repeats for up to 12 tool calls per design session.
+1. Run `python llm.py` and enter a prompt prefixed with `/design`.
+2. The LLM first creates a step-by-step plan (text output).
+3. `llm.py` queries Fusion for the current design state (bodies, sketches, parameters, timeline).
+4. The LLM calls one of three tools iteratively:
+   - **run_script**: LLM writes Fusion API Python code; the add-in executes it, captures stdout/stderr, exports updated state, and saves a render.
+   - **get_state**: Refresh the current design state without executing code.
+   - **done**: LLM declares the design complete with a summary.
+5. Each iteration shows you the LLM's thought, the script (if run), and the result.
+6. Repeats for up to 100 tool calls per design session (configurable).
+7. All steps logged to `self_correction_logs/{timestamp}/` for inspection.
 
 Prompts without `/design` are treated as normal chat.
 
@@ -54,64 +56,72 @@ Prompts without `/design` are treated as normal chat.
 
 ## Quick Start
 
-```bash
-python llm.py
-```
-
-```
-> /design Create a 100 mm diameter cylinder that is 50 mm tall
-```
-
-The LLM will:
-- Create user parameters (`diameter = 100 mm`, `height = 50 mm`)
-- Generate a sketch + circle on the XY plane
-- Extrude it
-- Add fillets
-- Verify geometry from the returned state
-- Call `done` with a summary
-
----
-
-## Autodesk Fusion Setup
-
-Install the add-in:
+### 1. Install the Fusion Add-in
 
 ```bash
 python install_action_runner_addin.py
 ```
 
-Enable it in Fusion:
+Then enable it in Fusion:
 
-1. Go to `Utilities > Add-Ins > Scripts and Add-Ins`.
-2. Open the `Add-Ins` tab.
-3. Select `ai_CAD_action_runner`.
-4. Enable `Run on Startup` and click `Run`.
+1. Open Autodesk Fusion and open or create a design.
+2. Go to **Utilities > Add-Ins > Scripts and Add-Ins**.
+3. Open the **Add-Ins** tab.
+4. Select `ai_CAD_action_runner`.
+5. Enable **Run on Startup** and click **Run**.
 
-The add-in writes `fusion_response.json` on startup.  `llm.py` will check for
-this file and raise a clear error if it doesn't exist.
+The add-in writes `fusion_response.json` on startup. `llm.py` will check for this file and raise a clear error if it doesn't exist.
+
+### 2. Start the CLI
+
+```bash
+python llm.py
+```
+
+```
+ai_CAD  (type /design <request> to generate Fusion geometry, or /exit to quit)
+> /design Create a 100 mm diameter cylinder that is 50 mm tall with 2 mm fillets
+```
+
+The LLM will:
+- Create user parameters (`diameter = 100 mm`, `height = 50 mm`)
+- Generate a sketch + circle on the XY plane
+- Extrude it upward
+- Add 2 mm fillets to all edges
+- Verify the geometry
+- Call `done` with a summary
 
 ---
 
-## IPC Protocol
-
-### New (agentic) protocol
+## IPC Protocol (New Agentic)
 
 | File | Direction | Description |
 |---|---|---|
-| `fusion_request.json` | Python → Fusion | `execute_script` or `get_state` request |
-| `fusion_response.json` | Fusion → Python | State, stdout, render flag, error |
-| `latest_render.png` | Fusion → Python | Viewport screenshot after each script |
+| `fusion_request.json` | Python → Fusion | Request object (execute_script or get_state) |
+| `fusion_response.json` | Fusion → Python | State dict, stdout, error, render flag |
+| `latest_render.png` | Fusion → Python | Viewport screenshot after script execution |
 
-**Request format:**
+### Request Format
+
 ```json
 {
   "request_id": "uuid4",
   "type": "execute_script",
-  "script": "# Python code\nbody = root.bRepBodies.item(0)\n..."
+  "script": "# Python code\nuserParams = design.userParameters\nuserParams.add('diameter', val_mm(100), 'mm')"
 }
 ```
 
-**Response format:**
+or
+
+```json
+{
+  "request_id": "uuid4",
+  "type": "get_state"
+}
+```
+
+### Response Format
+
 ```json
 {
   "request_id": "uuid4",
@@ -121,31 +131,51 @@ this file and raise a clear error if it doesn't exist.
   "render_updated": true,
   "state": {
     "design_name": "Untitled",
-    "bodies": [...],
+    "bodies": [
+      {
+        "name": "Body1",
+        "volume_cm3": 392.70,
+        "is_solid": true,
+        "face_count": 3,
+        "edge_count": 2,
+        "bounding_box_mm": {
+          "min": [0.0, 0.0, 0.0],
+          "max": [100.0, 100.0, 50.0]
+        }
+      }
+    ],
     "sketches": [...],
     "parameters": [...],
     "timeline": [...]
-  }
+  },
+  "timestamp": "2026-06-26T12:34:56"
 }
 ```
-
-### Legacy protocol (backward compat)
-
-`latest_actions.json` / `execution_result.json` still work for `test_fusion_watch.py`.
 
 ---
 
 ## LLM Tool-Call Format
 
-Each LLM response is a single JSON object:
+Each LLM response is a single JSON object (no markdown fences):
 
 ```json
 {
   "thought": "I'll create a parametric sketch and extrude it",
   "tool": "run_script",
-  "script": "userParams = design.userParameters\n..."
+  "script": "userParams = design.userParameters\nuserParams.add('diameter', val_mm(100), 'mm')\n..."
 }
 ```
+
+or
+
+```json
+{
+  "thought": "Let me check the current geometry state before proceeding",
+  "tool": "get_state"
+}
+```
+
+or
 
 ```json
 {
@@ -168,63 +198,263 @@ Every script runs with these already available (no imports needed):
 | `ui` | UserInterface | Fusion UI handle |
 | `design` | Design | Active Fusion design |
 | `root` | Component | Root component |
-| `mm(v)` | function | mm → cm (Fusion internal) |
-| `p3d(x,y,z)` | function | Point3D from mm coords |
-| `val_mm(v)` | function | ValueInput from mm value |
-| `val_deg(d)` | function | ValueInput from degrees |
+| `mm(v)` | function | mm → cm (Fusion internal): `mm(50) == 0.5` |
+| `p3d(x,y,z=0)` | function | Point3D from mm coords: `p3d(25, 0) → Point3D(0.25,0,0)` |
+| `val_mm(v)` | function | ValueInput from mm: `val_mm(50) → "50 mm"` |
+| `val_deg(d)` | function | ValueInput from degrees: `val_deg(360) → "360 deg"` |
+
+**CRITICAL**: Fusion internal units are **centimeters**. Always use the helpers (`mm()`, `p3d()`, `val_mm()`, `val_deg()`).
 
 ---
 
-## Self-Correction Logs
+## Design Examples
+
+### Simple Cylinder (100 mm diameter, 50 mm tall)
+
+```python
+# Create parameters
+userParams = design.userParameters
+userParams.add('diameter', val_mm(100), 'mm', 'Cylinder diameter')
+userParams.add('height', val_mm(50), 'mm', 'Cylinder height')
+
+# Sketch on XY plane
+sketch = root.sketches.add(root.xYConstructionPlane)
+sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(50))
+
+# Extrude
+prof = sketch.profiles.item(0)
+extrudes = root.features.extrudeFeatures
+extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+extInput.setDistanceExtent(False, val_mm(50))
+extrude = extrudes.add(extInput)
+
+# Fillet all edges
+body = extrude.bodies.item(0)
+body.name = 'Cylinder'
+edge_coll = adsk.core.ObjectCollection.create()
+for edge in body.edges:
+    edge_coll.add(edge)
+fInput = root.features.filletFeatures.createInput()
+fInput.addConstantRadiusEdgeSet(edge_coll, val_mm(2), True)
+root.features.filletFeatures.add(fInput)
+
+print("Cylinder created: 100mm diameter × 50mm tall with 2mm fillets")
+```
+
+### Bracket with Mounting Holes
+
+```python
+# Base sketch
+sketch = root.sketches.add(root.xYConstructionPlane)
+sketch.sketchCurves.sketchLines.addTwoPointRectangle(p3d(-25, -20), p3d(25, 20))
+
+# Extrude
+prof = sketch.profiles.item(0)
+extrudes = root.features.extrudeFeatures
+extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+extInput.setDistanceExtent(False, val_mm(5))
+extrudes.add(extInput)
+
+# Holes at (±15, 0) with 4 mm diameter
+for x in [-15, 15]:
+    hole_sketch = root.sketches.add(root.xYConstructionPlane)
+    hole_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(x, 0), mm(2))
+    hole_prof = hole_sketch.profiles.item(0)
+    
+    cutInput = extrudes.createInput(hole_prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
+    cutInput.setDistanceExtent(False, val_mm(200))
+    extrudes.add(cutInput)
+
+print("Bracket created with mounting holes")
+```
+
+### Hollow Cylinder (Shell)
+
+```python
+# Solid cylinder first
+sketch = root.sketches.add(root.xYConstructionPlane)
+sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(30))
+
+prof = sketch.profiles.item(0)
+extrudes = root.features.extrudeFeatures
+extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+extInput.setDistanceExtent(False, val_mm(60))
+extrude = extrudes.add(extInput)
+body = extrude.bodies.item(0)
+
+# Shell: hollow it, keep 3mm walls
+top_z = max(f.boundingBox.maxPoint.z for f in body.faces)
+top_face = None
+for face in body.faces:
+    bbox = face.boundingBox
+    face_z = (bbox.minPoint.z + bbox.maxPoint.z) / 2.0
+    if abs(face_z - top_z) < 0.01:
+        top_face = face
+        break
+
+face_coll = adsk.core.ObjectCollection.create()
+if top_face:
+    face_coll.add(top_face)
+
+shell_input = root.features.shellFeatures.createInput(face_coll, False)
+shell_input.insideThickness = val_mm(3)
+root.features.shellFeatures.add(shell_input)
+
+print("Hollow cylinder created: 60mm tall, 3mm walls")
+```
+
+---
+
+## Configuration
+
+Edit `llm.py` to adjust:
+
+| Setting | Default | Description |
+|---|---|---|
+| `MODEL` | `"qwen2.5-coder:7b"` | Ollama model name |
+| `MAX_TOOL_CALLS` | 100 | Max LLM iterations per /design |
+| `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
+| `MAX_CHAT_HISTORY` | 8 | Chat turns kept in memory |
+| `DESIGN_STATUS_INTERVAL_SECONDS` | 10.0 | Status message interval |
+
+---
+
+## Logging
 
 Each `/design` run creates a timestamped directory in `self_correction_logs/`:
 
 ```
 self_correction_logs/
-  20260623_010000/
-    request.txt
+  20260626_153045/
+    request.txt              (original user prompt)
     step_01/
-      tool_call.json
-      response.json
-      render.png
+      tool_call.json         (LLM tool call)
+      response.json          (Fusion response)
+      render.png             (viewport screenshot)
     step_02/
       ...
 ```
 
----
-
-## Environment Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| (none required) | — | — |
-
-The model is set in `llm.py`:  `MODEL = "qwen2.5-coder:7b"`
+Inspect these to debug the LLM's reasoning and Fusion execution.
 
 ---
 
-## Testing Without Fusion
+## System Requirements
 
-Test the legacy watcher (creates a cylinder via flat action list):
+- **Python 3.10+**
+- **Ollama** running locally with a code model (`qwen2.5-coder:7b` recommended)
+- **Autodesk Fusion 360** (2024+)
+- macOS or Windows (Linux not tested with Fusion)
 
-```bash
-python test_fusion_watch.py
-```
+### Installation
+
+1. Install Ollama from https://ollama.ai
+2. Pull the model:
+   ```bash
+   ollama pull qwen2.5-coder:7b
+   ```
+3. Install Python dependencies:
+   ```bash
+   pip install ollama
+   ```
 
 ---
 
 ## Supported Fusion API Operations
 
-The LLM can use the full Fusion 360 API.  The system prompt (`instructions.py`)
-includes working code examples for:
+The system prompt (`instructions.py`) includes working code examples for:
 
-- User parameters with expressions
-- Sketches on standard and offset planes
-- Circles, rectangles, line segments
-- Extrude (new body, join, cut)
-- Revolve
-- Shell (hollow out)
-- Fillet / chamfer
-- Hole (circle sketch + cut extrude)
-- Rectangular and circular patterns
-- Mirror
+- **Sketching**: Standard planes (XY, XZ, YZ), offset planes, sketch operations
+- **2D Geometry**: Circles, rectangles, lines, splines, fitted splines
+- **3D Operations**: Extrude (new body, join, cut), revolve, shell
+- **Edge & Surface**: Fillet, chamfer, draft, thread
+- **Patterns**: Rectangular and circular patterns
+- **Boolean**: Combine (union, subtract, intersect)
+- **Advanced**: Sweep, loft, mirrors
+- **Materials**: Apply physical materials and appearances
+
+See `instructions.py` for the complete cheatsheet injected into every LLM prompt.
+
+---
+
+## Normal Chat
+
+For non-design queries, prompt without `/design`:
+
+```
+> What's your name?
+I'm ai_CAD, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
+> How do I create a hole?
+You can create a hole by sketching a circle and using extrude with the "cut" operation.
+> /design Create a box with a 5mm hole in the center
+(agentic design loop runs)
+```
+
+---
+
+## Troubleshooting
+
+### "Fusion has not started the ai_CAD Action Runner add-in yet"
+- Ensure Fusion is open with an active design.
+- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > ai_CAD_action_runner > Run**.
+- Check that `fusion_response.json` exists in the project root.
+
+### Script execution fails with "Timed out after 90s"
+- Fusion may be busy or the add-in crashed.
+- Check Fusion's error logs.
+- Increase `RESPONSE_TIMEOUT_SECONDS` in `llm.py`.
+
+### LLM produces invalid JSON
+- The system automatically attempts one repair.
+- If it fails, check the `self_correction_logs/` for the problematic output.
+- Consider a larger model or rephrasing the design request.
+
+### Geometry doesn't look right
+- Inspect the render in `self_correction_logs/{timestamp}/step_XX/render.png`.
+- Review the Fusion state in `response.json`.
+- The LLM will often iterate to fix issues if you let it continue.
+
+---
+
+## Development
+
+### File Structure
+
+- **llm.py** – Main agentic loop, IPC, prompt building
+- **instructions.py** – System prompt with API cheatsheet
+- **fusion_addin/ai_CAD_action_runner/** – Fusion add-in (new protocol)
+  - `ai_CAD_action_runner.py` – Request handler, state export, script execution
+- **fusion_addin/ai_CAD/** – Legacy add-in (backward compat, not recommended)
+- **install_action_runner_addin.py** – Installation script
+
+### Key Functions
+
+**llm.py**:
+- `agentic_design_loop(user_prompt)` – Main loop
+- `send_request_to_fusion(type, script)` – IPC helper
+- `format_state_for_prompt(state)` – State → LLM-readable text
+- `call_text_model(prompt)` – LLM call via Ollama
+- `parse_tool_call(json_str)` – Tool-call validation
+
+**ai_CAD_action_runner.py**:
+- `execute_user_script(script, design)` – Script execution + rollback
+- `export_design_state(design)` – State serialization
+- `save_render()` – Viewport screenshot
+- `handle_execute_script(request, design)` – Main request handler
+
+---
+
+## License
+
+MIT
+
+---
+
+## Future Enhancements
+
+- [ ] Multi-design session context
+- [ ] Parametric model editing (modify existing parameters)
+- [ ] Assembly support (multiple components)
+- [ ] Export to STEP/STL
+- [ ] Web UI for easier interaction
+- [ ] Support for other CAD systems (FreeCAD, Fusion on Linux)
