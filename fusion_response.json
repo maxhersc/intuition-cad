@@ -1,58 +1,9 @@
 {
-  "request_id": "e50d37a9-30ee-4d25-b33a-2ef5dc67dc75",
+  "request_id": "dcd0a3d0-4de1-45fa-828f-6acc2a3ad4cd",
   "status": "failure",
   "stdout": "",
-  "error": "Traceback (most recent call last):\n  File \"/Users/Max/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/ai_CAD_action_runner/ai_CAD_action_runner.py\", line 306, in execute_user_script\n    new_params = _snapshot_param_names(design) - param_names_before\n        ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<fusion_script>\", line 2, in <module>\nNameError: name 'sketch' is not defined\n",
+  "error": "No active Fusion design. Open or create a design first.",
   "render_updated": false,
-  "state": {
-    "design_name": "(Unsaved)",
-    "bodies": [],
-    "sketches": [],
-    "parameters": [
-      {
-        "name": "diameter",
-        "value_mm": 50.0,
-        "expression": "50.0 mm",
-        "unit": "mm",
-        "comment": "Cube diameter"
-      },
-      {
-        "name": "width",
-        "value_mm": 3.535,
-        "expression": "3.5349999999999997 mm",
-        "unit": "mm",
-        "comment": "Width"
-      },
-      {
-        "name": "height",
-        "value_mm": 3.535,
-        "expression": "3.5349999999999997 mm",
-        "unit": "mm",
-        "comment": "Height"
-      },
-      {
-        "name": "thickness",
-        "value_mm": 5.0,
-        "expression": "5.0 mm",
-        "unit": "mm",
-        "comment": "Wall thickness"
-      },
-      {
-        "name": "test_width",
-        "value_mm": 10.0,
-        "expression": "10.0 mm",
-        "unit": "mm",
-        "comment": "test"
-      },
-      {
-        "name": "depth",
-        "value_mm": 100.0,
-        "expression": "100.0 mm",
-        "unit": "mm",
-        "comment": "Cube depth"
-      }
-    ],
-    "timeline": []
-  },
-  "timestamp": "2026-06-26T14:42:13"
+  "state": {},
+  "timestamp": "2026-06-27T12:54:09"
 }
