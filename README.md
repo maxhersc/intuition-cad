@@ -420,13 +420,21 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 
 ### File Structure
 
-**Current pipeline** — what actually runs when you type `python llm.py`:
-- **llm.py** – Main agentic loop, IPC, prompt building
-- **instructions.py** – System prompt with API cheatsheet, injected into every LLM turn
+**Single-agent loop** — one LLM drives the whole build (`python llm.py`):
+- **llm.py** – Agentic loop, Fusion IPC, prompt building, logging
+- **instructions.py** – System prompt with API cheatsheet, injected every turn
 
-**Planned multi-agent pipeline** — not wired into `llm.py` yet, see `agents/__init__.py` for the full flow diagram:
-- **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`, `designPlannerAgent.py`, `geometryAgent.py`, `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`, `materialsAgent.py`), each holding a blank `INSTRUCTIONS` string to fill in
-  - `__init__.py` – Documents the exact pipeline order and exposes an `AGENTS` registry
+**Multi-agent pipeline** — eight specialized agents (`python pipeline.py`):
+- **pipeline.py** – The harness. Drives the agents through the full flow, parses
+  each agent's output, handles pauses, runs the two review loops with iteration
+  caps, and does multimodal (render-aware) review. Reuses llm.py's IPC/state/
+  Gemini/logging.
+- **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`,
+  `designPlannerAgent.py`, `geometryAgent.py`, `analysisAgent.py`,
+  `critiqueAgent.py`, `materialsPlanningAgent.py`, `materialsAgent.py`); each
+  holds the `INSTRUCTIONS` string that teaches that agent its job
+  - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
+    registry the harness dispatches through
 
 **Fusion add-ins** — install one, run it inside Fusion:
 - **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`
@@ -445,6 +453,14 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `format_state_for_prompt(state)` – State → LLM-readable text
 - `call_text_model(prompt)` – LLM call via Gemini
 - `parse_tool_call(json_str)` – Tool-call validation
+
+**pipeline.py** (multi-agent harness):
+- `run_pipeline(brief)` – Runs all eight agents through the full flow
+- `build_and_review(agent, ctx, phase, log)` – Build + analysis/critique loop with an iteration cap
+- `run_builder(agent, ctx, phase, critique, log)` – One builder's run_script/get_state/done loop
+- `get_agent_decision(agent, prompt, image)` – LLM call + validate + one repair attempt
+- `parse_agent_output(raw, agent)` – Per-agent output validation
+- `call_vision_model(prompt, image_path)` – Multimodal call so reviewers see the render
 
 **ai_CAD_action_runner.py**:
 - `execute_user_script(script, design)` – Script execution + rollback
