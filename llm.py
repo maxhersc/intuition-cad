@@ -68,6 +68,11 @@ LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
                                           "https://integrate.api.nvidia.com/v1")
 MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+# Code-specialized model for the agents that write Fusion API Python
+# (geometryAgent, materialsAgent). A general chat model makes far more API
+# mistakes here. Override with NVIDIA_CODE_MODEL.
+CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL",
+                                          "qwen/qwen2.5-coder-32b-instruct")
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
@@ -498,15 +503,19 @@ def _get_client() -> OpenAI:
                 "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
                 "  Export NVIDIA_API_KEY or create a .env file — see .env.example"
             )
-        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key)
+        # NVIDIA's free tier is flaky; retry transient 5xx/429/timeouts with
+        # the SDK's exponential backoff (default is only 2) and allow a long
+        # per-request wait for big models.
+        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key,
+                         max_retries=4, timeout=300.0)
     return _client
 
 
-def call_text_model(prompt: str) -> str:
-    """Call the NVIDIA text model and return the stripped response string."""
+def call_text_model(prompt: str, model: str | None = None) -> str:
+    """Call an NVIDIA text model and return the stripped response string."""
     try:
         response = _get_client().chat.completions.create(
-            model=MODEL,
+            model=model or MODEL,
             messages=[{"role": "user", "content": prompt}],
         )
     except PipelineError:

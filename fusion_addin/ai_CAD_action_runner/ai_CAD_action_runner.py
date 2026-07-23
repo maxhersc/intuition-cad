@@ -429,7 +429,7 @@ def save_render():
         camera.viewOrientation = adsk.core.ViewOrientations.IsoTopRightViewOrientation
         camera.isFitView = True
         viewport.camera = camera
-        viewport.visualStyle = adsk.core.VisualStyles.ShadedWithEdgesVisualStyle
+        viewport.visualStyle = adsk.core.VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle
     except Exception as e:
         log(f"save_render: camera setup failed: {e}")
 

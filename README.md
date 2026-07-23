@@ -347,7 +347,8 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | Env var | Default | Description |
 |---|---|---|
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`) |
-| `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | Text/code model for the reasoning + builder agents |
+| `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | General model for the reasoning agents |
+| `NVIDIA_CODE_MODEL` | `qwen/qwen2.5-coder-32b-instruct` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 
