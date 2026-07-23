@@ -1,0 +1,80 @@
+"""
+ai_CAD agent package.
+
+One module per teachable agent in the /design pipeline. Each module exposes:
+    NAME          — the agent's id (exact name from the pipeline diagram)
+    INSTRUCTIONS  — the system message sent to that agent (blank until you
+                    fill it in, mirroring `instructions.py`)
+
+Teach an agent by editing the INSTRUCTIONS string in its own file.
+
+Mechanical nodes in the diagram (fusionBridge, fusion360Model,
+screenshotCapture, partPlan, parameters, improvementProposals, iterate,
+finishDesign, returnToOrchestrator) are not agents and have no instructions —
+they appear in PIPELINE below for reference only.
+
+────────────────────────────────────────────────────────────────────────────
+PIPELINE — exact flow as drawn
+────────────────────────────────────────────────────────────────────────────
+
+    userPrompt
+        → orchestrator
+        → requirementsAgent            (may pause to query the user)
+        → designPlannerAgent → partPlan + parameters
+        → geometryAgent
+        → fusionBridge → fusion360Model → screenshotCapture
+        → analysisAgent  [pass? y/n]
+              │
+              ├─ N ─► GEOMETRY REVIEW LOOP
+              │         critiqueAgent → improvementProposals → iterate
+              │         → fusionBridge → screenshotCapture
+              │         → analysisAgent [pass? y/n]
+              │               ├─ N ─► back to critiqueAgent
+              │               └─ Y ─► materialsPlanningAgent
+              │
+              └─ Y ─► materialsPlanningAgent
+        → materialsAgent
+        → fusionBridge → fusion360Model → screenshotCapture
+        → analysisAgent  [pass? y/n]
+              │
+              ├─ N ─► MATERIALS REVIEW LOOP
+              │         critiqueAgent → improvementProposals → iterate
+              │         → fusionBridge → screenshotCapture
+              │         → analysisAgent [pass? y/n]
+              │               ├─ N ─► back to critiqueAgent
+              │               └─ Y ─► finishDesign
+              │
+              └─ Y ─► finishDesign
+        → returnToOrchestrator
+
+Any agent can pause the process to query the user; the user always messages
+with the orchestrator.
+"""
+
+from . import (
+    orchestrator,
+    requirementsAgent,
+    designPlannerAgent,
+    geometryAgent,
+    analysisAgent,
+    critiqueAgent,
+    materialsPlanningAgent,
+    materialsAgent,
+)
+
+# name → module, in pipeline order
+AGENTS = {
+    orchestrator.NAME: orchestrator,
+    requirementsAgent.NAME: requirementsAgent,
+    designPlannerAgent.NAME: designPlannerAgent,
+    geometryAgent.NAME: geometryAgent,
+    analysisAgent.NAME: analysisAgent,
+    critiqueAgent.NAME: critiqueAgent,
+    materialsPlanningAgent.NAME: materialsPlanningAgent,
+    materialsAgent.NAME: materialsAgent,
+}
+
+# name → INSTRUCTIONS string, for quick lookup when dispatching
+INSTRUCTIONS = {name: mod.INSTRUCTIONS for name, mod in AGENTS.items()}
+
+__all__ = ["AGENTS", "INSTRUCTIONS", *AGENTS.keys()]
