@@ -1,0 +1,318 @@
+"""
+ai_CAD — web GUI server.
+
+A local, Cursor/Antigravity-style front end for the multi-agent pipeline. It
+wraps `pipeline.py` without changing its logic: pipeline events are streamed to
+the browser over Server-Sent Events, and agent pauses are answered from the UI.
+
+Run it:
+    python gui_server.py              # real pipeline (needs NVIDIA key + Fusion)
+    python gui_server.py --demo       # scripted run, no backend needed — preview
+
+Then open http://127.0.0.1:5000
+
+Transport:
+  GET  /                serves the single-page app
+  GET  /api/events      SSE stream of pipeline events
+  POST /api/message     {text}  — start a design / chat
+  POST /api/answer      {text}  — answer the agent's current pause
+  GET  /api/render      latest Fusion render (PNG) or 204
+  GET  /api/status      model + agent roster + busy flag
+"""
+
+import argparse
+import json
+import queue
+import threading
+import time
+from pathlib import Path
+
+from flask import Flask, Response, jsonify, request, send_file
+
+import pipeline
+import llm
+import agents
+
+HERE = Path(__file__).parent
+INDEX_HTML = HERE / "gui" / "index.html"
+
+app = Flask(__name__)
+
+# ─── Broadcast plumbing ───────────────────────────────────────────────────────
+_subscribers: list[queue.Queue] = []
+_subscribers_lock = threading.Lock()
+
+_busy_lock = threading.Lock()
+_busy = False
+
+_pending_pause: dict = {"event": None, "answer": None}
+
+DEMO = False
+_history: list[dict] = []
+
+
+def _broadcast(event: dict) -> None:
+    """Fan an event out to every connected browser."""
+    with _subscribers_lock:
+        subs = list(_subscribers)
+    for q in subs:
+        q.put(event)
+
+
+def _gui_ask(question: str) -> str:
+    """Pause handler: block the worker until the browser POSTs an answer."""
+    ev = threading.Event()
+    _pending_pause["event"] = ev
+    _pending_pause["answer"] = None
+    ev.wait(timeout=3600)          # up to an hour for the user to respond
+    answer = _pending_pause["answer"] or ""
+    _pending_pause["event"] = None
+    return answer
+
+
+# Wire the pipeline to the browser (real mode).
+pipeline.set_event_sink(_broadcast)
+pipeline.set_ask_handler(_gui_ask)
+
+
+# ─── Worker: run one message to completion in the background ──────────────────
+
+def _set_busy(value: bool) -> None:
+    global _busy
+    with _busy_lock:
+        _busy = value
+    _broadcast({"kind": "busy" if value else "idle"})
+
+
+def _run_message(text: str) -> None:
+    """Triage the message and run either chat or the full design pipeline."""
+    try:
+        if DEMO:
+            _run_demo(text)
+            return
+        decision = pipeline.orchestrator_triage(text, _history)
+        if decision["tool"] == "chat":
+            message = decision.get("message", "")
+            _broadcast({"kind": "chat", "message": message})
+            _history.append({"user": text, "assistant": message})
+        else:
+            brief = decision.get("brief", text)
+            summary = pipeline.run_pipeline(brief)
+            _history.append({"user": text, "assistant": f"[pipeline] {summary}"})
+    except pipeline.PipelineError as exc:
+        _broadcast({"kind": "error", "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001 — surface anything to the UI
+        _broadcast({"kind": "error", "message": f"Unexpected error: {exc}"})
+    finally:
+        _set_busy(False)
+
+
+# ─── Demo mode: a scripted run so the UI can be seen without a live backend ───
+
+def _run_demo(text: str) -> None:
+    def step(delay, event):
+        time.sleep(delay)
+        _broadcast(event)
+
+    state1 = {"design_name": "ai_CAD Demo", "bodies": [], "sketches": [],
+              "parameters": [], "timeline": []}
+    state2 = {
+        "design_name": "ai_CAD Demo",
+        "bodies": [{"name": "Bracket", "volume_cm3": 12.4, "is_solid": True,
+                    "face_count": 14, "edge_count": 24,
+                    "bounding_box_mm": {"min": [0, 0, 0], "max": [40, 20, 5]}}],
+        "sketches": [{"name": "Base", "plane": "XY", "profile_count": 1,
+                      "curve_count": 4, "is_visible": True}],
+        "parameters": [{"name": "length", "value_mm": 40, "expression": "40 mm"},
+                       {"name": "width", "value_mm": 20, "expression": "20 mm"},
+                       {"name": "thick", "value_mm": 5, "expression": "5 mm"}],
+        "timeline": [{"name": "Base", "entity_type": "Sketch"},
+                     {"name": "Extrude1", "entity_type": "ExtrudeFeature"}],
+    }
+
+    step(0.2, {"kind": "pipeline_start", "brief": text})
+    step(0.3, {"kind": "state", "state": state1, "state_text": ""})
+
+    step(0.6, {"kind": "stage", "label": "Requirements", "agent": "requirementsAgent"})
+    step(0.5, {"kind": "thought", "text": "The brief is under-specified — I'll ask for the mounting spec."})
+    step(0.4, {"kind": "requirements", "spec": {
+        "part": "L-bracket", "process": "3d_print",
+        "dimensions_mm": {"length": 40, "width": 20, "thickness": 5},
+        "features": [{"type": "hole", "diameter_mm": 4,
+                      "positions_mm": [[15, 0], [-15, 0]]}],
+        "assumptions": ["thickness assumed 5 mm"]}})
+
+    step(0.6, {"kind": "stage", "label": "Planning", "agent": "designPlannerAgent"})
+    step(0.5, {"kind": "plan",
+               "parameters": [{"name": "length", "value_mm": 40},
+                              {"name": "width", "value_mm": 20},
+                              {"name": "thick", "value_mm": 5}],
+               "steps": ["1. Create parameters length, width, thick.",
+                         "2. Sketch 40x20 rectangle on XY; extrude 5 mm -> Bracket.",
+                         "3. Cut two Ø4 holes at (15,0) and (-15,0).",
+                         "4. Fillet the four vertical edges at 2 mm."]})
+
+    step(0.6, {"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
+    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
+    step(0.3, {"kind": "thought", "text": "Sketch the base rectangle and extrude it."})
+    step(0.3, {"kind": "script", "agent": "geometryAgent",
+               "code": "sk = root.sketches.add(root.xYConstructionPlane)\n"
+                       "sk.sketchCurves.sketchLines.addTwoPointRectangle(p3d(0,0), p3d(40,20))\n"
+                       "prof = sk.profiles.item(0)\n"
+                       "ext = root.features.extrudeFeatures\n"
+                       "ei = ext.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+                       "ei.setDistanceExtent(False, val_mm(5))\n"
+                       "ext.add(ei).bodies.item(0).name = 'Bracket'"})
+    step(0.8, {"kind": "script_result", "ok": True, "stdout": "Extruded: Bracket", "error": None})
+    step(0.2, {"kind": "state", "state": state2, "state_text": ""})
+    step(0.2, {"kind": "render"})
+    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "done", "step": 2})
+    step(0.2, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
+               "summary": "Bracket body built: 40x20x5 mm with 2 mm fillets."})
+
+    step(0.6, {"kind": "stage", "label": "Reviewing geometry", "agent": "analysisAgent"})
+    step(0.6, {"kind": "verdict", "phase": "geometry", "passed": False,
+               "issues": ["Only 1 mounting hole present; spec requires 2 at (15,0) and (-15,0)."]})
+
+    step(0.5, {"kind": "stage", "label": "Critiquing geometry", "agent": "critiqueAgent"})
+    step(0.5, {"kind": "proposals", "phase": "geometry",
+               "items": ["Add the missing Ø4 mm hole at (-15,0) as a cut-extrude through the base."]})
+
+    step(0.6, {"kind": "stage", "label": "Re-building geometry", "agent": "geometryAgent"})
+    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
+    step(0.3, {"kind": "script", "agent": "geometryAgent",
+               "code": "hs = root.sketches.add(root.xYConstructionPlane)\n"
+                       "hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(-15,0), mm(2))\n"
+                       "ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
+                       "ci.setDistanceExtent(False, val_mm(200)); ext.add(ci)"})
+    step(0.7, {"kind": "script_result", "ok": True, "stdout": "Second hole cut.", "error": None})
+    step(0.3, {"kind": "render"})
+    step(0.3, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
+               "summary": "Added the second mounting hole."})
+    step(0.5, {"kind": "stage", "label": "Reviewing geometry", "agent": "analysisAgent"})
+    step(0.6, {"kind": "verdict", "phase": "geometry", "passed": True, "issues": []})
+
+    step(0.6, {"kind": "stage", "label": "Material planning", "agent": "materialsPlanningAgent"})
+    step(0.5, {"kind": "materials_plan", "material": "PLA Plastic", "process": "3d_print",
+               "rationale": "Light non-structural bracket; PLA prints cleanly at 5 mm walls."})
+
+    step(0.6, {"kind": "stage", "label": "Building materials", "agent": "materialsAgent"})
+    step(0.4, {"kind": "tool", "agent": "materialsAgent", "tool": "run_script", "step": 1})
+    step(0.3, {"kind": "script", "agent": "materialsAgent",
+               "code": "lib = app.materialLibraries.itemByName('Fusion 360 Material Library')\n"
+                       "mat = lib.materials.itemByName('ABS Plastic')\n"
+                       "for b in root.bRepBodies: b.material = mat"})
+    step(0.6, {"kind": "script_result", "ok": True, "stdout": "Applied PLA Plastic to Bracket", "error": None})
+    step(0.3, {"kind": "render"})
+    step(0.3, {"kind": "build_done", "agent": "materialsAgent", "phase": "materials",
+               "summary": "Material applied."})
+    step(0.5, {"kind": "stage", "label": "Reviewing materials", "agent": "analysisAgent"})
+    step(0.5, {"kind": "verdict", "phase": "materials", "passed": True, "issues": []})
+
+    step(0.5, {"kind": "pipeline_done",
+               "summary": "Built L-bracket in PLA Plastic. 1 body in the design."})
+
+
+# ─── Routes ───────────────────────────────────────────────────────────────────
+
+@app.route("/")
+def index():
+    return send_file(INDEX_HTML)
+
+
+@app.route("/api/status")
+def status():
+    return jsonify({
+        "model": llm.MODEL,
+        "vision_model": llm.VISION_MODEL,
+        "demo": DEMO,
+        "busy": _busy,
+        "agents": list(agents.AGENTS.keys()),
+    })
+
+
+@app.route("/api/events")
+def events():
+    def stream():
+        q: queue.Queue = queue.Queue()
+        with _subscribers_lock:
+            _subscribers.append(q)
+        try:
+            yield _sse({"kind": "connected", "demo": DEMO})
+            while True:
+                try:
+                    event = q.get(timeout=15)
+                    yield _sse(event)
+                except queue.Empty:
+                    yield ": ping\n\n"
+        finally:
+            with _subscribers_lock:
+                if q in _subscribers:
+                    _subscribers.remove(q)
+
+    return Response(stream(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache",
+                             "X-Accel-Buffering": "no",
+                             "Connection": "keep-alive"})
+
+
+@app.route("/api/message", methods=["POST"])
+def message():
+    global _busy
+    text = (request.get_json(silent=True) or {}).get("text", "").strip()
+    if not text:
+        return jsonify({"error": "empty message"}), 400
+    with _busy_lock:
+        if _busy:
+            return jsonify({"error": "a run is already in progress"}), 409
+        _busy = True
+    _broadcast({"kind": "busy"})
+    _broadcast({"kind": "user_message", "text": text})
+    threading.Thread(target=_run_message, args=(text,), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/answer", methods=["POST"])
+def answer():
+    text = (request.get_json(silent=True) or {}).get("text", "").strip()
+    ev = _pending_pause.get("event")
+    if ev is None:
+        return jsonify({"error": "no pause is waiting"}), 400
+    _pending_pause["answer"] = text
+    ev.set()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/render")
+def render():
+    if llm.RENDER_PATH.exists():
+        resp = send_file(llm.RENDER_PATH, mimetype="image/png")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    return ("", 204)
+
+
+def _sse(obj: dict) -> str:
+    return f"data: {json.dumps(obj)}\n\n"
+
+
+# ─── Entry point ──────────────────────────────────────────────────────────────
+
+def main():
+    global DEMO
+    parser = argparse.ArgumentParser(description="ai_CAD web GUI")
+    parser.add_argument("--demo", action="store_true",
+                        help="scripted run — no NVIDIA key or Fusion needed")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=5000)
+    args = parser.parse_args()
+    DEMO = args.demo
+
+    banner = "DEMO" if DEMO else llm.MODEL
+    print(f"\n  ai_CAD GUI  ·  {banner}")
+    print(f"  → http://{args.host}:{args.port}\n")
+    app.run(host=args.host, port=args.port, threaded=True, debug=False)
+
+
+if __name__ == "__main__":
+    main()
