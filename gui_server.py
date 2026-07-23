@@ -84,21 +84,24 @@ def _set_busy(value: bool) -> None:
     _broadcast({"kind": "busy" if value else "idle"})
 
 
-def _run_message(text: str) -> None:
-    """Triage the message and run either chat or the full design pipeline."""
+def _run_message(text: str, history: list[dict] | None = None) -> None:
+    """Triage the message and run either chat or the full design pipeline.
+
+    *history* is the active chat's prior turns, sent by the browser so each
+    chat carries its own context. Falls back to the process-global history.
+    """
+    hist = history if history is not None else _history
     try:
         if DEMO:
             _run_demo(text)
             return
-        decision = pipeline.orchestrator_triage(text, _history)
+        decision = pipeline.orchestrator_triage(text, hist)
         if decision["tool"] == "chat":
             message = decision.get("message", "")
             _broadcast({"kind": "chat", "message": message})
-            _history.append({"user": text, "assistant": message})
         else:
             brief = decision.get("brief", text)
-            summary = pipeline.run_pipeline(brief)
-            _history.append({"user": text, "assistant": f"[pipeline] {summary}"})
+            pipeline.run_pipeline(brief)
     except pipeline.PipelineError as exc:
         _broadcast({"kind": "error", "message": str(exc)})
     except Exception as exc:  # noqa: BLE001 — surface anything to the UI
@@ -259,7 +262,11 @@ def events():
 @app.route("/api/message", methods=["POST"])
 def message():
     global _busy
-    text = (request.get_json(silent=True) or {}).get("text", "").strip()
+    payload = request.get_json(silent=True) or {}
+    text = payload.get("text", "").strip()
+    history = payload.get("history")
+    if not isinstance(history, list):
+        history = None
     if not text:
         return jsonify({"error": "empty message"}), 400
     with _busy_lock:
@@ -268,7 +275,7 @@ def message():
         _busy = True
     _broadcast({"kind": "busy"})
     _broadcast({"kind": "user_message", "text": text})
-    threading.Thread(target=_run_message, args=(text,), daemon=True).start()
+    threading.Thread(target=_run_message, args=(text, history), daemon=True).start()
     return jsonify({"ok": True})
 
 
