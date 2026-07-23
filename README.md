@@ -420,12 +420,22 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 
 ### File Structure
 
+**Current pipeline** — what actually runs when you type `python llm.py`:
 - **llm.py** – Main agentic loop, IPC, prompt building
-- **instructions.py** – System prompt with API cheatsheet
-- **fusion_addin/ai_CAD_action_runner/** – Fusion add-in (new protocol)
+- **instructions.py** – System prompt with API cheatsheet, injected into every LLM turn
+
+**Planned multi-agent pipeline** — not wired into `llm.py` yet, see `agents/__init__.py` for the full flow diagram:
+- **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`, `designPlannerAgent.py`, `geometryAgent.py`, `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`, `materialsAgent.py`), each holding a blank `INSTRUCTIONS` string to fill in
+  - `__init__.py` – Documents the exact pipeline order and exposes an `AGENTS` registry
+
+**Fusion add-ins** — install one, run it inside Fusion:
+- **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`
   - `ai_CAD_action_runner.py` – Request handler, state export, script execution
-- **fusion_addin/ai_CAD/** – Legacy add-in (backward compat, not recommended)
-- **install_action_runner_addin.py** – Installation script
+- **fusion_addin/ai_CAD/** – Legacy add-in, installed by `install_fusion_addin.py` (backward compat, not recommended)
+
+**Legacy protocol support** — kept only for `fusion_addin/ai_CAD`'s `latest_actions.json` flow:
+- **command_variables.py** – Old-style flat command registry
+- **test_fusion_watch.py** – Manual test script for the legacy `latest_actions.json` watcher
 
 ### Key Functions
 
@@ -433,7 +443,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `agentic_design_loop(user_prompt)` – Main loop
 - `send_request_to_fusion(type, script)` – IPC helper
 - `format_state_for_prompt(state)` – State → LLM-readable text
-- `call_text_model(prompt)` – LLM call via Ollama
+- `call_text_model(prompt)` – LLM call via Gemini
 - `parse_tool_call(json_str)` – Tool-call validation
 
 **ai_CAD_action_runner.py**:

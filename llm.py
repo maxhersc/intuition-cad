@@ -357,7 +357,7 @@ def _format_step_for_history(index: int, step: dict) -> str:
         preview = step["script"]
         if len(preview) > SCRIPT_PREVIEW_CHARS:
             preview = preview[:SCRIPT_PREVIEW_CHARS] + "\n  ...(truncated)"
-        parts.append(f"  Script:\n    " + preview.replace("\n", "\n    "))
+        parts.append("  Script:\n    " + preview.replace("\n", "\n    "))
 
     status = step.get("status", "?")
     parts.append(f"  Result:  {status.upper()}")
