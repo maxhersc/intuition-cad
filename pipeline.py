@@ -19,7 +19,7 @@ Run it:
     python pipeline.py
 
 It reuses everything reusable from llm.py (Fusion IPC, state formatting, the
-Gemini client, logging, the Rich console) so the single-agent loop in llm.py
+NVIDIA client, logging, the Rich console) so the single-agent loop in llm.py
 stays untouched and still works on its own.
 
 Design decisions the harness commits to (documented so they're easy to change):
@@ -31,12 +31,12 @@ Design decisions the harness commits to (documented so they're easy to change):
     (latest_render.png) plus the JSON state, so review is real, not text-only.
 """
 
+import base64
 import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from google.genai import types
 from rich.panel import Panel
 
 import llm
@@ -58,8 +58,9 @@ STYLE_SUCCESS = llm.STYLE_SUCCESS
 STYLE_FAILURE = llm.STYLE_FAILURE
 STYLE_WARNING = llm.STYLE_WARNING
 
-RENDER_PATH = llm.RENDER_PATH
-MODEL       = llm.MODEL
+RENDER_PATH  = llm.RENDER_PATH
+MODEL        = llm.MODEL
+VISION_MODEL = llm.VISION_MODEL
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
 MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
@@ -136,30 +137,36 @@ class PipelineContext:
 
 def call_vision_model(prompt: str, image_path: Path | None = None) -> str:
     """
-    Call Gemini with *prompt* and, if it exists, the render at *image_path*.
-    Falls back to text-only when no image is available.
+    Call NVIDIA with *prompt* and, if it exists, the render at *image_path*.
+    Uses the vision model when an image is attached, otherwise the text model.
     """
-    contents: list = [prompt]
+    content: str | list = prompt
+    model = MODEL
     if image_path is not None and Path(image_path).exists():
         try:
-            data = Path(image_path).read_bytes()
-            contents.append(types.Part.from_bytes(data=data, mime_type="image/png"))
+            b64 = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+            content = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            ]
+            model = VISION_MODEL
         except OSError:
-            pass  # unreadable render — degrade to text-only
+            content, model = prompt, MODEL  # unreadable render — text-only
 
     try:
-        response = llm._get_gemini_client().models.generate_content(
-            model=MODEL,
-            contents=contents,
+        response = llm._get_client().chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": content}],
         )
     except PipelineError:
         raise
     except Exception as exc:
-        raise PipelineError(f"Gemini vision request failed: {exc}") from exc
+        raise PipelineError(f"NVIDIA vision request failed: {exc}") from exc
 
-    raw = response.text
+    raw = response.choices[0].message.content
     if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("Gemini returned an empty response.")
+        raise PipelineError("NVIDIA returned an empty response.")
     return raw.strip()
 
 
@@ -735,7 +742,7 @@ def _print_banner():
     console.print(f"[{STYLE_ACCENT}]ai_CAD[/] [{STYLE_DIM}]· multi-agent pipeline[/]")
     console.print(f"[{STYLE_DIM}]Describe a part to design it, chat normally, "
                   f"or /exit to quit[/]")
-    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Gemini  ·  "
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via NVIDIA  ·  "
                   f"[{STYLE_DIM}]{len(agents.AGENTS)} agents[/]")
     console.print()
 

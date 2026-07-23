@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from google import genai
+from openai import OpenAI
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
@@ -55,7 +55,7 @@ TOOL_COLORS = {
 
 SCRIPT_DISPLAY_CHARS = 1200   # max chars shown in the script panel
 _active_status_printer = None
-_gemini_client = None
+_client = None
 
 # ─── File paths ───────────────────────────────────────────────────────────────
 REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
@@ -64,7 +64,12 @@ RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────
-MODEL                    = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+# NVIDIA build.nvidia.com hosted endpoint is OpenAI-compatible.
+NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
+                                          "https://integrate.api.nvidia.com/v1")
+MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
+                                          "meta/llama-3.2-90b-vision-instruct")
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -152,7 +157,7 @@ def _print_banner():
         f"[{STYLE_DIM}]/design <request>[/]  generate geometry  ·  "
         f"[{STYLE_DIM}]/exit[/]  quit"
     )
-    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Gemini")
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via NVIDIA")
     console.print()
 
 
@@ -482,35 +487,36 @@ def build_design_prompt(
 # LLM call + tool-call parsing
 # ═══════════════════════════════════════════════════════════════════════════
 
-def _get_gemini_client() -> genai.Client:
-    """Return a lazily initialized Gemini client."""
-    global _gemini_client
-    if _gemini_client is None:
-        api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+def _get_client() -> OpenAI:
+    """Return a lazily initialized OpenAI-compatible client for NVIDIA NIM."""
+    global _client
+    if _client is None:
+        api_key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVIDIA_API_TOKEN")
         if not api_key:
             raise PipelineError(
-                "Gemini API key not set.\n"
-                "  Export GEMINI_API_KEY or create a .env file — see .env.example"
+                "NVIDIA API key not set.\n"
+                "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
+                "  Export NVIDIA_API_KEY or create a .env file — see .env.example"
             )
-        _gemini_client = genai.Client(api_key=api_key)
-    return _gemini_client
+        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key)
+    return _client
 
 
 def call_text_model(prompt: str) -> str:
-    """Call the Gemini model and return the stripped response string."""
+    """Call the NVIDIA text model and return the stripped response string."""
     try:
-        response = _get_gemini_client().models.generate_content(
+        response = _get_client().chat.completions.create(
             model=MODEL,
-            contents=prompt,
+            messages=[{"role": "user", "content": prompt}],
         )
     except PipelineError:
         raise
     except Exception as exc:
-        raise PipelineError(f"Gemini API request failed: {exc}") from exc
+        raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
 
-    raw = response.text
+    raw = response.choices[0].message.content
     if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("Gemini API returned an empty response.")
+        raise PipelineError("NVIDIA API returned an empty response.")
 
     return raw.strip()
 

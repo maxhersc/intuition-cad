@@ -1,6 +1,6 @@
 # ai_CAD
 
-Natural-language CAD with an agentic Fusion 360 loop powered by a local LLM.
+Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
 
 Describe what you want, and an LLM generates real Autodesk Fusion API Python scripts, executes them inside Fusion, reads back the resulting geometry, and iterates until the design is correct.
 
@@ -307,15 +307,25 @@ print("Hollow cylinder created: 60mm tall, 3mm walls")
 
 ## Configuration
 
-Edit `llm.py` to adjust:
+The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://build.nvidia.com) endpoint. Configure it in `.env` (see `.env.example`):
+
+| Env var | Default | Description |
+|---|---|---|
+| `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`) |
+| `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | Text/code model for the reasoning + builder agents |
+| `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
+| `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
+
+> Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `qwen/qwen2.5-coder-32b-instruct` (code-focused) or `deepseek-ai/deepseek-r1` (reasoning).
+
+Other knobs (edit `llm.py` / `pipeline.py`):
 
 | Setting | Default | Description |
 |---|---|---|
-| `MODEL` | `"qwen2.5-coder:7b"` | Ollama model name |
-| `MAX_TOOL_CALLS` | 100 | Max LLM iterations per /design |
+| `MAX_TOOL_CALLS` | 100 | Max LLM iterations per single-agent `/design` |
+| `MAX_REVIEW_ITERATIONS` | 5 | Analysis passes per review loop before escalating |
+| `MAX_BUILDER_STEPS` | 40 | Build steps per builder attempt |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
-| `MAX_CHAT_HISTORY` | 8 | Chat turns kept in memory |
-| `DESIGN_STATUS_INTERVAL_SECONDS` | 10.0 | Status message interval |
 
 ---
 
@@ -342,20 +352,20 @@ Inspect these to debug the LLM's reasoning and Fusion execution.
 ## System Requirements
 
 - **Python 3.10+**
-- **Ollama** running locally with a code model (`qwen2.5-coder:7b` recommended)
+- A free **NVIDIA build.nvidia.com API key** (`nvapi-...`)
 - **Autodesk Fusion 360** (2024+)
 - macOS or Windows (Linux not tested with Fusion)
 
 ### Installation
 
-1. Install Ollama from https://ollama.ai
-2. Pull the model:
+1. Get a free API key at https://build.nvidia.com (open any model → "Get API Key").
+2. Configure it:
    ```bash
-   ollama pull qwen2.5-coder:7b
+   cp .env.example .env      # then set NVIDIA_API_KEY=nvapi-...
    ```
 3. Install Python dependencies:
    ```bash
-   pip install ollama
+   pip install -r requirements.txt
    ```
 
 ---
@@ -428,7 +438,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - **pipeline.py** – The harness. Drives the agents through the full flow, parses
   each agent's output, handles pauses, runs the two review loops with iteration
   caps, and does multimodal (render-aware) review. Reuses llm.py's IPC/state/
-  Gemini/logging.
+  NVIDIA client/logging.
 - **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`,
   `designPlannerAgent.py`, `geometryAgent.py`, `analysisAgent.py`,
   `critiqueAgent.py`, `materialsPlanningAgent.py`, `materialsAgent.py`); each
@@ -451,7 +461,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `agentic_design_loop(user_prompt)` – Main loop
 - `send_request_to_fusion(type, script)` – IPC helper
 - `format_state_for_prompt(state)` – State → LLM-readable text
-- `call_text_model(prompt)` – LLM call via Gemini
+- `call_text_model(prompt)` – LLM call via NVIDIA (OpenAI-compatible)
 - `parse_tool_call(json_str)` – Tool-call validation
 
 **pipeline.py** (multi-agent harness):
