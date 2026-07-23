@@ -1,9 +1,0 @@
-{
-  "request_id": "dcd0a3d0-4de1-45fa-828f-6acc2a3ad4cd",
-  "status": "failure",
-  "stdout": "",
-  "error": "No active Fusion design. Open or create a design first.",
-  "render_updated": false,
-  "state": {},
-  "timestamp": "2026-06-27T12:54:09"
-}
