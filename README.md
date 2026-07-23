@@ -93,6 +93,33 @@ The LLM will:
 
 ---
 
+## Web GUI
+
+A local, Cursor-style front end for the multi-agent pipeline: describe a part on
+the left and watch the eight agents plan, model, review the render, pick a
+material, and review again — streamed live as agent-activity cards, with a
+model viewer (render + state + plan) on the right. Agent pauses are answered
+right in the composer.
+
+```bash
+python gui_server.py          # real pipeline (needs an NVIDIA key + Fusion running)
+python gui_server.py --demo   # scripted run — no key or Fusion needed, preview the UI
+```
+
+Then open **http://127.0.0.1:5000**.
+
+- **Left** — conversation + a live stream of agent cards (each agent's thought,
+  tool calls, scripts, script results, pass/fail verdicts, and critique fixes),
+  color-coded per agent, with a phase stepper up top.
+- **Right** — the live Fusion render, a **State** tab (bodies, parameters,
+  timeline) and a **Plan** tab (requirements spec, build steps, material).
+- **Pauses** — when an agent needs input, the composer switches to answer mode.
+
+The GUI is a thin layer over `pipeline.py` (via structured events over SSE); the
+pipeline logic and the `python pipeline.py` CLI are unchanged.
+
+---
+
 ## IPC Protocol (New Agentic)
 
 | File | Direction | Description |
@@ -445,6 +472,13 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   holds the `INSTRUCTIONS` string that teaches that agent its job
   - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
     registry the harness dispatches through
+
+**Web GUI** — Cursor-style front end (`python gui_server.py`):
+- **gui_server.py** – Flask server: streams pipeline events to the browser over
+  SSE, relays agent pauses, serves the render. `--demo` runs a scripted pipeline
+  with no backend needed.
+- **gui/index.html** – The single-page app (agent-activity stream, model viewer,
+  phase stepper, pause composer). Self-contained; no build step.
 
 **Fusion add-ins** — install one, run it inside Fusion:
 - **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`

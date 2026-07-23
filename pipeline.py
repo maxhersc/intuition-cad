@@ -266,29 +266,67 @@ def get_agent_decision(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Event hooks — let a GUI observe the pipeline and answer pauses.
+# The CLI leaves these unset, and everything prints to the console as before.
+# ═══════════════════════════════════════════════════════════════════════════
+
+_event_sink = None    # callable(dict) -> None
+_ask_handler = None   # callable(question: str) -> str
+
+
+def set_event_sink(fn) -> None:
+    """Register a callback that receives every pipeline event as a dict."""
+    global _event_sink
+    _event_sink = fn
+
+
+def set_ask_handler(fn) -> None:
+    """Register a handler that answers pauses in place of console input."""
+    global _ask_handler
+    _ask_handler = fn
+
+
+def emit(kind: str, **data) -> None:
+    """Send a structured event to the registered sink, if any."""
+    if _event_sink is not None:
+        try:
+            _event_sink({"kind": kind, **data})
+        except Exception:  # noqa: BLE001 — UI plumbing must never break the run
+            pass
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Presentation + user interaction
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _stage_banner(label: str, agent_name: str):
     console.print()
     console.print(f"[{STYLE_ACCENT}]▸ {label}[/] [{STYLE_DIM}]({agent_name})[/]")
+    emit("stage", label=label, agent=agent_name)
 
 
 def _thought(thought: str):
     if thought:
         console.print(f"  [{STYLE_DIM} italic]{thought}[/]")
+        emit("thought", text=thought)
 
 
 def ask_user(question: str) -> str:
     """Surface an agent's question to the user (the orchestrator's channel)."""
-    console.print()
-    console.print(Panel(question, title="ai_CAD needs your input",
-                        border_style=STYLE_WARNING, style=STYLE_WARNING))
-    try:
-        answer = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
-    except (EOFError, KeyboardInterrupt):
-        answer = ""
-    return answer or "(no answer given — use your best engineering judgement)"
+    emit("pause", question=question)
+    if _ask_handler is not None:
+        answer = (_ask_handler(question) or "").strip()
+    else:
+        console.print()
+        console.print(Panel(question, title="ai_CAD needs your input",
+                            border_style=STYLE_WARNING, style=STYLE_WARNING))
+        try:
+            answer = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+    answer = answer or "(no answer given — use your best engineering judgement)"
+    emit("pause_answered", answer=answer)
+    return answer
 
 
 def run_stage_with_pause(
@@ -370,6 +408,7 @@ def stage_requirements(ctx: PipelineContext) -> dict:
     ctx.requirements = decision["spec"]
     console.print(f"  [{STYLE_SUCCESS}]✓[/] spec captured "
                   f"[{STYLE_DIM}]({len(ctx.requirements.get('features', []))} feature(s))[/]")
+    emit("requirements", spec=ctx.requirements)
     return ctx.requirements
 
 
@@ -394,6 +433,7 @@ def stage_plan(ctx: PipelineContext) -> dict:
     for i, step in enumerate(ctx.plan["steps"], 1):
         text = step if isinstance(step, str) else json.dumps(step)
         console.print(f"  [{STYLE_DIM}]{i}.[/] {text}")
+    emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"])
     return ctx.plan
 
 
@@ -459,6 +499,7 @@ def run_builder(
         thought = decision["thought"]
         console.print(f"  [{STYLE_DIM}][{step_num}][/] "
                       f"[{llm.TOOL_COLORS.get(tool, 'white')} bold]{tool}[/]")
+        emit("tool", agent=agent_name, tool=tool, step=step_num)
         _thought(thought)
 
         if tool == "pause":
@@ -472,18 +513,23 @@ def run_builder(
             summary = decision.get("summary", f"{phase} build complete.")
             log(agent_name, decision, {"status": "done", "summary": summary})
             console.print(f"  [{STYLE_SUCCESS}]✓[/] {summary}")
+            emit("build_done", agent=agent_name, phase=phase, summary=summary)
             return summary
 
         if tool == "get_state":
             response = ctx.refresh_state()
             steps.append({"tool": "get_state", "thought": thought,
                           "status": "success", "state_text": ctx.state_text})
+            emit("state", state=ctx.state, state_text=ctx.state_text)
+            if response.get("render_updated"):
+                emit("render")
             log(agent_name, decision, response)
             continue
 
         # tool == "run_script"
         script = decision["script"]
         llm._print_script_panel(script)
+        emit("script", agent=agent_name, code=script)
         with console.status(f"[{STYLE_ACCENT}]executing in Fusion...[/]", spinner="dots"):
             response = run_script_in_fusion(script)
         status      = response.get("status", "failure")
@@ -497,6 +543,12 @@ def run_builder(
         else:
             tail = error_text.splitlines()[-1][:120] if error_text else ""
             llm._print_script_result(False, tail)
+
+        emit("script_result", ok=status == "success",
+             stdout=stdout_text, error=error_text)
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
 
         steps.append({
             "tool": "run_script", "thought": thought, "script": script,
@@ -535,12 +587,15 @@ def stage_analysis(ctx: PipelineContext, phase: str, log) -> dict:
                                    status="inspecting...")
     log("analysisAgent", verdict, {"phase": phase})
 
-    if verdict.get("pass"):
+    passed = bool(verdict.get("pass"))
+    issues = verdict.get("issues", [])
+    if passed:
         console.print(f"  [{STYLE_SUCCESS}]✓ PASS[/]")
     else:
         console.print(f"  [{STYLE_FAILURE}]✗ FAIL[/]")
-        for issue in verdict.get("issues", []):
+        for issue in issues:
             console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
+    emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
 
 
@@ -565,24 +620,21 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
     log("critiqueAgent", decision, {"phase": phase})
     for p in proposals:
         console.print(f"  [{STYLE_ACCENT}]→[/] {p}")
+    emit("proposals", phase=phase, items=proposals)
     return proposals
 
 
 def _escalate_cap(phase: str, issues: list[str]) -> str:
     """Ask the user how to proceed after a review loop exhausts its budget."""
-    console.print()
+    emit("escalation", phase=phase, issues=issues)
     body = (
         f"The {phase} review did not pass after {MAX_REVIEW_ITERATIONS} attempts.\n"
         "Outstanding issues:\n" + "\n".join(f"  • {i}" for i in issues)
         + "\n\nType 'accept' to keep it as-is, 'abort' to cancel, or describe "
           "how you'd like it fixed for one more attempt."
     )
-    console.print(Panel(body, title=f"{phase.capitalize()} review stalled",
-                        border_style=STYLE_WARNING, style=STYLE_WARNING))
-    try:
-        return console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
-    except (EOFError, KeyboardInterrupt):
-        return "accept"
+    answer = ask_user(body)
+    return "" if answer.startswith("(no answer") else answer
 
 
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> None:
@@ -645,6 +697,7 @@ def stage_materials_planning(ctx: PipelineContext) -> dict:
                   f"[{STYLE_DIM}]({ctx.materials_plan['process']})[/]")
     if ctx.materials_plan["rationale"]:
         console.print(f"    [{STYLE_DIM}]{ctx.materials_plan['rationale']}[/]")
+    emit("materials_plan", **ctx.materials_plan)
     return ctx.materials_plan
 
 
@@ -669,8 +722,10 @@ def run_pipeline(brief: str) -> str:
         if response.get("render_updated") and RENDER_PATH.exists():
             shutil.copy2(RENDER_PATH, step_dir / "render.png")
 
+    emit("pipeline_start", brief=brief)
     ctx = PipelineContext(brief=brief)
     ctx.refresh_state()
+    emit("state", state=ctx.state, state_text=ctx.state_text)
 
     stage_requirements(ctx)
     stage_plan(ctx)
@@ -684,6 +739,8 @@ def run_pipeline(brief: str) -> str:
     material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
     summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
     (run_dir / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+    emit("state", state=ctx.state, state_text=ctx.state_text)
+    emit("pipeline_done", summary=summary)
     return summary
 
 
