@@ -1,0 +1,766 @@
+"""
+ai_CAD — multi-agent design pipeline harness.
+
+This is the runtime that drives the eight agents in `agents/` through the exact
+pipeline they were written for:
+
+    userPrompt
+      -> orchestrator            (chat vs. design triage; user-facing channel)
+      -> requirementsAgent       (brief  -> spec)          [may pause]
+      -> designPlannerAgent      (spec   -> plan)          [may pause]
+      -> geometryAgent           (plan   -> Fusion build)  [run_script loop]
+      -> GEOMETRY REVIEW LOOP     analysisAgent -> critiqueAgent -> rebuild
+      -> materialsPlanningAgent  (spec   -> material)      [may pause]
+      -> materialsAgent          (material -> Fusion build)[run_script loop]
+      -> MATERIALS REVIEW LOOP    analysisAgent -> critiqueAgent -> rebuild
+      -> finishDesign            (summary -> returnToOrchestrator)
+
+Run it:
+    python pipeline.py
+
+It reuses everything reusable from llm.py (Fusion IPC, state formatting, the
+Gemini client, logging, the Rich console) so the single-agent loop in llm.py
+stays untouched and still works on its own.
+
+Design decisions the harness commits to (documented so they're easy to change):
+  * Every agent may emit {"tool": "pause", "question": ...}. Pauses are surfaced
+    to the user through the console, which is the orchestrator's channel.
+  * The harness — not the agents — owns the iteration cap. A review loop runs at
+    most MAX_REVIEW_ITERATIONS analysis passes, then escalates to the user.
+  * analysisAgent and critiqueAgent are multimodal: they see the Fusion render
+    (latest_render.png) plus the JSON state, so review is real, not text-only.
+"""
+
+import json
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from google.genai import types
+from rich.panel import Panel
+
+import llm
+from llm import (
+    PipelineError,
+    console,
+    ensure_fusion_ready,
+    format_state_for_prompt,
+    get_fusion_state,
+    run_script_in_fusion,
+    strip_json_fence,
+)
+import agents
+
+# ─── Styles (reuse llm's theme) ───────────────────────────────────────────────
+STYLE_ACCENT  = llm.STYLE_ACCENT
+STYLE_DIM     = llm.STYLE_DIM
+STYLE_SUCCESS = llm.STYLE_SUCCESS
+STYLE_FAILURE = llm.STYLE_FAILURE
+STYLE_WARNING = llm.STYLE_WARNING
+
+RENDER_PATH = llm.RENDER_PATH
+MODEL       = llm.MODEL
+
+# ─── Tunables ─────────────────────────────────────────────────────────────────
+MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
+MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
+MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
+MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
+
+# ─── Per-agent output contract: tool -> required fields ───────────────────────
+AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
+    "orchestrator": {
+        "chat":         ["message"],
+        "start_design": ["brief"],
+        "resume":       ["answer"],
+    },
+    "requirementsAgent": {
+        "requirements": ["spec"],
+        "pause":        ["question"],
+    },
+    "designPlannerAgent": {
+        "plan":  ["parameters", "steps"],
+        "pause": ["question"],
+    },
+    "geometryAgent": {
+        "run_script": ["script"],
+        "get_state":  [],
+        "done":       [],
+        "pause":      ["question"],
+    },
+    "analysisAgent": {
+        "verdict": ["pass"],
+        "pause":   ["question"],
+    },
+    "critiqueAgent": {
+        "proposals": ["proposals"],
+        "pause":     ["question"],
+    },
+    "materialsPlanningAgent": {
+        "materials_plan": ["material"],
+        "pause":          ["question"],
+    },
+    "materialsAgent": {
+        "run_script": ["script"],
+        "get_state":  [],
+        "done":       [],
+        "pause":      ["question"],
+    },
+}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Pipeline context — carried stage to stage
+# ═══════════════════════════════════════════════════════════════════════════
+
+@dataclass
+class PipelineContext:
+    brief: str
+    requirements: dict | None = None
+    plan: dict | None = None
+    materials_plan: dict | None = None
+    state: dict = field(default_factory=dict)
+    state_text: str = "(no state read yet)"
+
+    def refresh_state(self):
+        """Pull the current Fusion design state into the context."""
+        response = get_fusion_state()
+        self.state = response.get("state", {})
+        self.state_text = format_state_for_prompt(self.state)
+        return response
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# LLM calls (text + vision) and agent-output parsing
+# ═══════════════════════════════════════════════════════════════════════════
+
+def call_vision_model(prompt: str, image_path: Path | None = None) -> str:
+    """
+    Call Gemini with *prompt* and, if it exists, the render at *image_path*.
+    Falls back to text-only when no image is available.
+    """
+    contents: list = [prompt]
+    if image_path is not None and Path(image_path).exists():
+        try:
+            data = Path(image_path).read_bytes()
+            contents.append(types.Part.from_bytes(data=data, mime_type="image/png"))
+        except OSError:
+            pass  # unreadable render — degrade to text-only
+
+    try:
+        response = llm._get_gemini_client().models.generate_content(
+            model=MODEL,
+            contents=contents,
+        )
+    except PipelineError:
+        raise
+    except Exception as exc:
+        raise PipelineError(f"Gemini vision request failed: {exc}") from exc
+
+    raw = response.text
+    if not isinstance(raw, str) or not raw.strip():
+        raise PipelineError("Gemini returned an empty response.")
+    return raw.strip()
+
+
+def _loads_lenient(text: str) -> dict:
+    """Parse JSON, tolerating prose around a single top-level object."""
+    text = strip_json_fence(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end   = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            return json.loads(text[start:end + 1])
+        raise
+
+
+def parse_agent_output(raw: str, agent_name: str) -> dict:
+    """
+    Validate an agent's JSON output against AGENT_TOOL_SPECS[agent_name].
+    Raises PipelineError on any violation.
+    """
+    spec = AGENT_TOOL_SPECS[agent_name]
+
+    try:
+        obj = _loads_lenient(raw)
+    except json.JSONDecodeError as exc:
+        raise PipelineError(f"{agent_name} output was not valid JSON: {exc}") from exc
+
+    if not isinstance(obj, dict):
+        raise PipelineError(f"{agent_name} output must be a JSON object.")
+
+    tool = obj.get("tool")
+    if tool not in spec:
+        raise PipelineError(
+            f"{agent_name} used invalid tool {tool!r}. "
+            f"Allowed: {', '.join(sorted(spec))}."
+        )
+
+    missing = [f for f in spec[tool] if f not in obj]
+    if missing:
+        raise PipelineError(
+            f"{agent_name} '{tool}' call is missing required field(s): "
+            f"{', '.join(missing)}."
+        )
+
+    obj.setdefault("thought", "")
+    return obj
+
+
+def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
+    """Ask the model to repair an invalid agent output."""
+    spec = AGENT_TOOL_SPECS[agent_name]
+    tool_lines = "\n".join(
+        f'  "{tool}" -> requires: {fields or "(no extra fields)"}'
+        for tool, fields in spec.items()
+    )
+    repair_prompt = (
+        f"The output below was meant to be a single JSON tool call from the "
+        f"'{agent_name}' agent, but it failed validation.\n\n"
+        f"Validation error:\n{error}\n\n"
+        f"Bad output:\n{raw}\n\n"
+        f"Return ONLY a corrected JSON object — no markdown, no explanation.\n"
+        f'It must have "thought" (string), "tool" (one of the below), and that '
+        f"tool's required fields:\n{tool_lines}\n"
+    )
+    return llm.call_text_model(repair_prompt)
+
+
+def get_agent_decision(
+    agent_name: str,
+    prompt: str,
+    image_path: Path | None = None,
+    status: str = "thinking...",
+) -> dict:
+    """
+    Call an agent, parse+validate its output, and make one repair attempt if the
+    first response is malformed. The status spinner exits before returning so a
+    following pause can read user input cleanly.
+    """
+    with console.status(f"[{STYLE_ACCENT}]{agent_name}: {status}[/]", spinner="dots"):
+        raw = call_vision_model(prompt, image_path)
+
+    try:
+        return parse_agent_output(raw, agent_name)
+    except PipelineError as first_error:
+        console.print(f"[{STYLE_WARNING}]  repairing {agent_name} output...[/]")
+        with console.status(f"[{STYLE_ACCENT}]{agent_name}: repairing...[/]", spinner="dots"):
+            repaired = _repair_agent_output(raw, first_error, agent_name)
+        try:
+            return parse_agent_output(repaired, agent_name)
+        except PipelineError as second_error:
+            raise PipelineError(
+                f"{agent_name} failed to produce valid output after repair.\n"
+                f"  first:  {first_error}\n"
+                f"  repair: {second_error}"
+            ) from second_error
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Presentation + user interaction
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _stage_banner(label: str, agent_name: str):
+    console.print()
+    console.print(f"[{STYLE_ACCENT}]▸ {label}[/] [{STYLE_DIM}]({agent_name})[/]")
+
+
+def _thought(thought: str):
+    if thought:
+        console.print(f"  [{STYLE_DIM} italic]{thought}[/]")
+
+
+def ask_user(question: str) -> str:
+    """Surface an agent's question to the user (the orchestrator's channel)."""
+    console.print()
+    console.print(Panel(question, title="ai_CAD needs your input",
+                        border_style=STYLE_WARNING, style=STYLE_WARNING))
+    try:
+        answer = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    return answer or "(no answer given — use your best engineering judgement)"
+
+
+def run_stage_with_pause(
+    agent_name: str,
+    build_prompt,
+    image_path: Path | None = None,
+    status: str = "thinking...",
+) -> dict:
+    """
+    Drive a non-builder agent to a real decision, looping while it pauses to ask
+    the user. *build_prompt* is a callable taking the accumulated Q&A list and
+    returning the prompt string.
+    """
+    qa: list[tuple[str, str]] = []
+    for _ in range(MAX_PAUSE_ROUNDS + 1):
+        decision = get_agent_decision(agent_name, build_prompt(qa), image_path, status)
+        if decision["tool"] != "pause":
+            _thought(decision["thought"])
+            return decision
+        answer = ask_user(decision["question"])
+        qa.append((decision["question"], answer))
+    raise PipelineError(
+        f"{agent_name} kept asking questions past {MAX_PAUSE_ROUNDS} rounds."
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Prompt section helpers
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _hr(title: str) -> str:
+    return "\n" + "═" * 60 + f"\n{title}\n" + "═" * 60
+
+
+def _qa_block(qa: list[tuple[str, str]]) -> str:
+    if not qa:
+        return ""
+    lines = [_hr("CLARIFICATIONS FROM THE USER")]
+    for q, a in qa:
+        lines.append(f"Q: {q}\nA: {a}")
+    return "\n".join(lines)
+
+
+def _instructions(agent_name: str) -> str:
+    return agents.AGENTS[agent_name].INSTRUCTIONS
+
+
+def _intent_block(ctx: PipelineContext, phase: str) -> str:
+    """What the current build is supposed to satisfy, for reviewers/builders."""
+    if phase == "materials":
+        return (
+            _hr("WHAT THIS SHOULD BE (material plan)")
+            + "\n" + json.dumps(ctx.materials_plan, indent=2)
+            + "\n\nThe geometry is already approved; the chosen material must be "
+              "applied to the bodies."
+        )
+    return _hr("WHAT THIS SHOULD BE (requirements)") + "\n" + json.dumps(
+        ctx.requirements, indent=2
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Stage: requirementsAgent
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_requirements(ctx: PipelineContext) -> dict:
+    _stage_banner("Requirements", "requirementsAgent")
+
+    def build(qa):
+        return (
+            _instructions("requirementsAgent")
+            + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nProduce the requirements JSON now, or pause to ask a question."
+        )
+
+    decision = run_stage_with_pause("requirementsAgent", build, status="specifying...")
+    ctx.requirements = decision["spec"]
+    console.print(f"  [{STYLE_SUCCESS}]✓[/] spec captured "
+                  f"[{STYLE_DIM}]({len(ctx.requirements.get('features', []))} feature(s))[/]")
+    return ctx.requirements
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Stage: designPlannerAgent
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_plan(ctx: PipelineContext) -> dict:
+    _stage_banner("Planning", "designPlannerAgent")
+
+    def build(qa):
+        return (
+            _instructions("designPlannerAgent")
+            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nProduce the plan JSON (parameters + ordered steps) now."
+        )
+
+    decision = run_stage_with_pause("designPlannerAgent", build, status="planning...")
+    ctx.plan = {"parameters": decision["parameters"], "steps": decision["steps"]}
+    for i, step in enumerate(ctx.plan["steps"], 1):
+        text = step if isinstance(step, str) else json.dumps(step)
+        console.print(f"  [{STYLE_DIM}]{i}.[/] {text}")
+    return ctx.plan
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Builder loop (geometryAgent / materialsAgent)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _plan_block(ctx: PipelineContext, phase: str) -> str:
+    if phase == "materials":
+        return _hr("APPROVED MATERIAL PLAN") + "\n" + json.dumps(ctx.materials_plan, indent=2)
+    params = json.dumps(ctx.plan.get("parameters", []), indent=2)
+    steps  = "\n".join(
+        f"{i}. {s if isinstance(s, str) else json.dumps(s)}"
+        for i, s in enumerate(ctx.plan.get("steps", []), 1)
+    )
+    return _hr("APPROVED BUILD PLAN") + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
+
+
+def _critique_block(critique: list[str] | None) -> str:
+    if not critique:
+        return ""
+    lines = [_hr("REVIEW FEEDBACK — FIX EXACTLY THESE, DO NOT REBUILD FROM SCRATCH")]
+    for i, item in enumerate(critique, 1):
+        lines.append(f"{i}. {item}")
+    return "\n".join(lines)
+
+
+def run_builder(
+    agent_name: str,
+    ctx: PipelineContext,
+    phase: str,
+    critique: list[str] | None,
+    log,
+) -> str:
+    """
+    Drive a builder agent (geometryAgent/materialsAgent) through its
+    run_script/get_state/done loop until it finishes or hits the step cap.
+    Returns the agent's completion summary.
+    """
+    label = "Re-building" if critique else "Building"
+    _stage_banner(f"{label} {phase}", agent_name)
+
+    steps: list[dict] = []
+    for step_num in range(1, MAX_BUILDER_STEPS + 1):
+        history = ""
+        if steps:
+            history = _hr(f"STEPS SO FAR ({len(steps)})") + "\n" + "\n".join(
+                llm._format_step_for_history(i, s) for i, s in enumerate(steps, 1)
+            )
+        prompt = (
+            _instructions(agent_name)
+            + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _plan_block(ctx, phase)
+            + _critique_block(critique)
+            + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
+            + history
+            + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {MAX_BUILDER_STEPS})")
+            + "\nEmit exactly one JSON tool call."
+        )
+
+        decision = get_agent_decision(agent_name, prompt, status=f"step {step_num}...")
+        tool    = decision["tool"]
+        thought = decision["thought"]
+        console.print(f"  [{STYLE_DIM}][{step_num}][/] "
+                      f"[{llm.TOOL_COLORS.get(tool, 'white')} bold]{tool}[/]")
+        _thought(thought)
+
+        if tool == "pause":
+            answer = ask_user(decision["question"])
+            steps.append({"tool": "pause", "thought": thought,
+                          "status": "answered",
+                          "state_text": f"User answered: {answer}"})
+            continue
+
+        if tool == "done":
+            summary = decision.get("summary", f"{phase} build complete.")
+            log(agent_name, decision, {"status": "done", "summary": summary})
+            console.print(f"  [{STYLE_SUCCESS}]✓[/] {summary}")
+            return summary
+
+        if tool == "get_state":
+            response = ctx.refresh_state()
+            steps.append({"tool": "get_state", "thought": thought,
+                          "status": "success", "state_text": ctx.state_text})
+            log(agent_name, decision, response)
+            continue
+
+        # tool == "run_script"
+        script = decision["script"]
+        llm._print_script_panel(script)
+        with console.status(f"[{STYLE_ACCENT}]executing in Fusion...[/]", spinner="dots"):
+            response = run_script_in_fusion(script)
+        status      = response.get("status", "failure")
+        stdout_text = response.get("stdout", "")
+        error_text  = response.get("error")
+        ctx.state      = response.get("state", {})
+        ctx.state_text = format_state_for_prompt(ctx.state)
+
+        if status == "success":
+            llm._print_script_result(True, stdout_text[:200].rstrip())
+        else:
+            tail = error_text.splitlines()[-1][:120] if error_text else ""
+            llm._print_script_result(False, tail)
+
+        steps.append({
+            "tool": "run_script", "thought": thought, "script": script,
+            "status": status, "stdout": stdout_text, "error": error_text,
+            "state_text": ctx.state_text, "rollback": response.get("rollback"),
+        })
+        log(agent_name, decision, response)
+
+    console.print(f"  [{STYLE_WARNING}]! {agent_name} hit the "
+                  f"{MAX_BUILDER_STEPS}-step build cap[/]")
+    return f"{phase} build stopped at the {MAX_BUILDER_STEPS}-step cap."
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Review loop (analysisAgent + critiqueAgent), with iteration cap
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_analysis(ctx: PipelineContext, phase: str, log) -> dict:
+    _stage_banner(f"Reviewing {phase}", "analysisAgent")
+    ctx.refresh_state()
+    render = RENDER_PATH if RENDER_PATH.exists() else None
+    if render is None:
+        console.print(f"  [{STYLE_DIM}](no render available — judging from state only)[/]")
+
+    def build(qa):
+        return (
+            _instructions("analysisAgent")
+            + _intent_block(ctx, phase)
+            + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nInspect the render (if attached) and state, then emit the verdict JSON."
+        )
+
+    verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
+                                   status="inspecting...")
+    log("analysisAgent", verdict, {"phase": phase})
+
+    if verdict.get("pass"):
+        console.print(f"  [{STYLE_SUCCESS}]✓ PASS[/]")
+    else:
+        console.print(f"  [{STYLE_FAILURE}]✗ FAIL[/]")
+        for issue in verdict.get("issues", []):
+            console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
+    return verdict
+
+
+def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
+    _stage_banner(f"Critiquing {phase}", "critiqueAgent")
+    render = RENDER_PATH if RENDER_PATH.exists() else None
+
+    def build(qa):
+        return (
+            _instructions("critiqueAgent")
+            + _intent_block(ctx, phase)
+            + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
+            + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nTurn the issues into concrete fixes and emit the proposals JSON."
+        )
+
+    decision = run_stage_with_pause("critiqueAgent", build, image_path=render,
+                                    status="proposing fixes...")
+    proposals = decision["proposals"]
+    log("critiqueAgent", decision, {"phase": phase})
+    for p in proposals:
+        console.print(f"  [{STYLE_ACCENT}]→[/] {p}")
+    return proposals
+
+
+def _escalate_cap(phase: str, issues: list[str]) -> str:
+    """Ask the user how to proceed after a review loop exhausts its budget."""
+    console.print()
+    body = (
+        f"The {phase} review did not pass after {MAX_REVIEW_ITERATIONS} attempts.\n"
+        "Outstanding issues:\n" + "\n".join(f"  • {i}" for i in issues)
+        + "\n\nType 'accept' to keep it as-is, 'abort' to cancel, or describe "
+          "how you'd like it fixed for one more attempt."
+    )
+    console.print(Panel(body, title=f"{phase.capitalize()} review stalled",
+                        border_style=STYLE_WARNING, style=STYLE_WARNING))
+    try:
+        return console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return "accept"
+
+
+def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> None:
+    """Build, then loop analysis -> critique -> rebuild until pass or cap."""
+    run_builder(agent_name, ctx, phase, critique=None, log=log)
+
+    issues: list[str] = []
+    for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
+        verdict = stage_analysis(ctx, phase, log)
+        if verdict.get("pass"):
+            return
+        issues = verdict.get("issues", [])
+        if attempt >= MAX_REVIEW_ITERATIONS:
+            break
+        proposals = stage_critique(ctx, phase, issues, log)
+        run_builder(agent_name, ctx, phase, critique=proposals, log=log)
+
+    # ── cap exceeded — escalate to the user ───────────────────────────────
+    choice = _escalate_cap(phase, issues)
+    low = choice.lower()
+    if low in {"accept", "keep", "ok", "yes", ""}:
+        console.print(f"  [{STYLE_WARNING}]accepting {phase} as-is at user request[/]")
+        return
+    if low in {"abort", "cancel", "stop", "no"}:
+        raise PipelineError(f"Pipeline aborted by user during {phase} review.")
+
+    # treat anything else as guidance for one final attempt
+    proposals = [f"User guidance: {choice}"]
+    run_builder(agent_name, ctx, phase, critique=proposals, log=log)
+    stage_analysis(ctx, phase, log)  # logged for the record; accepted regardless
+    console.print(f"  [{STYLE_WARNING}]accepting {phase} after final guided attempt[/]")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Stage: materialsPlanningAgent
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_materials_planning(ctx: PipelineContext) -> dict:
+    _stage_banner("Material planning", "materialsPlanningAgent")
+    ctx.refresh_state()
+
+    def build(qa):
+        return (
+            _instructions("materialsPlanningAgent")
+            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nChoose one material and emit the materials_plan JSON."
+        )
+
+    decision = run_stage_with_pause("materialsPlanningAgent", build,
+                                    status="choosing material...")
+    ctx.materials_plan = {
+        "material":  decision["material"],
+        "process":   decision.get("process", "unspecified"),
+        "rationale": decision.get("rationale", ""),
+    }
+    console.print(f"  [{STYLE_SUCCESS}]✓[/] {ctx.materials_plan['material']} "
+                  f"[{STYLE_DIM}]({ctx.materials_plan['process']})[/]")
+    if ctx.materials_plan["rationale"]:
+        console.print(f"    [{STYLE_DIM}]{ctx.materials_plan['rationale']}[/]")
+    return ctx.materials_plan
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Full pipeline
+# ═══════════════════════════════════════════════════════════════════════════
+
+def run_pipeline(brief: str) -> str:
+    """Run the eight-agent pipeline for *brief*. Returns a summary string."""
+    ensure_fusion_ready()
+    run_dir = llm.create_run_log_dir(brief)
+    seq = {"n": 0}
+
+    def log(agent_name: str, decision: dict, response: dict):
+        seq["n"] += 1
+        step_dir = run_dir / f"{seq['n']:02d}_{agent_name}"
+        step_dir.mkdir(exist_ok=True)
+        (step_dir / "decision.json").write_text(
+            json.dumps(decision, indent=2, default=str), encoding="utf-8")
+        (step_dir / "response.json").write_text(
+            json.dumps(response, indent=2, default=str), encoding="utf-8")
+        if response.get("render_updated") and RENDER_PATH.exists():
+            shutil.copy2(RENDER_PATH, step_dir / "render.png")
+
+    ctx = PipelineContext(brief=brief)
+    ctx.refresh_state()
+
+    stage_requirements(ctx)
+    stage_plan(ctx)
+    build_and_review("geometryAgent", ctx, "geometry", log)
+    stage_materials_planning(ctx)
+    build_and_review("materialsAgent", ctx, "materials", log)
+
+    # ── finishDesign ─────────────────────────────────────────────────────
+    ctx.refresh_state()
+    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
+    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
+    summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    (run_dir / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+    return summary
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Orchestrator + REPL
+# ═══════════════════════════════════════════════════════════════════════════
+
+def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
+    """Ask the orchestrator whether this is chat or a design request."""
+    hist_text = ""
+    if history:
+        hist_text = _hr("CONVERSATION SO FAR") + "\n" + "\n".join(
+            f"User: {t['user']}\nAssistant: {t['assistant']}"
+            for t in history[-MAX_ORCH_HISTORY:]
+        )
+    prompt = (
+        _instructions("orchestrator")
+        + hist_text
+        + _hr("USER MESSAGE") + "\n" + user_input
+        + _hr("YOUR TASK")
+        + "\nDecide: is this ordinary conversation ('chat') or a request to "
+          "design/modify a CAD part ('start_design')? Emit one JSON object."
+    )
+    decision = get_agent_decision("orchestrator", prompt, status="triaging...")
+    # 'resume' is meaningless at the top level; treat it as chat.
+    if decision["tool"] == "resume":
+        decision = {"tool": "chat", "message": decision.get("answer", ""),
+                    "thought": decision.get("thought", "")}
+    return decision
+
+
+def handle_input(user_input: str, history: list[dict]) -> None:
+    decision = orchestrator_triage(user_input, history)
+
+    if decision["tool"] == "chat":
+        message = decision.get("message", "")
+        console.print(message)
+        history.append({"user": user_input, "assistant": message})
+        return
+
+    # start_design
+    brief = decision.get("brief", user_input)
+    console.print(f"[{STYLE_DIM}]Brief: {brief}[/]")
+    try:
+        summary = run_pipeline(brief)
+    except PipelineError as exc:
+        history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
+        raise
+    console.print()
+    console.print(Panel(summary, title="Done", border_style="green", style="green"))
+    history.append({"user": user_input, "assistant": f"[pipeline] {summary}"})
+
+
+def _print_banner():
+    console.print()
+    console.print(f"[{STYLE_ACCENT}]ai_CAD[/] [{STYLE_DIM}]· multi-agent pipeline[/]")
+    console.print(f"[{STYLE_DIM}]Describe a part to design it, chat normally, "
+                  f"or /exit to quit[/]")
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via Gemini  ·  "
+                  f"[{STYLE_DIM}]{len(agents.AGENTS)} agents[/]")
+    console.print()
+
+
+def main():
+    _print_banner()
+    history: list[dict] = []
+    while True:
+        try:
+            user_input = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print()
+            break
+        if not user_input:
+            continue
+        if user_input.lower() in {"/exit", "/quit"}:
+            break
+        try:
+            handle_input(user_input, history)
+        except PipelineError as exc:
+            console.print(Panel(str(exc), title="Error", border_style="red", style="red"))
+        except Exception as exc:  # noqa: BLE001 — top-level REPL guard
+            console.print(Panel(str(exc), title="Unexpected Error",
+                                border_style="red", style="red"))
+
+
+if __name__ == "__main__":
+    main()
