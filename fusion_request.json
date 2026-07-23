@@ -1,5 +1,0 @@
-{
-  "request_id": "dcd0a3d0-4de1-45fa-828f-6acc2a3ad4cd",
-  "type": "execute_script",
-  "script": "sketch = root.sketches.itemByName('CubeBase')\nif sketch is None:\n    ui.messageBox('Error: CubeBase sketch not found for extrusion.')\nelse:\n    side_length_param = design.userParameters.itemByName('side_length')\n    if side_length_param is None:\n        ui.messageBox('Error: side_length parameter not found for extrusion.')\n    else:\n        prof = sketch.profiles.item(0)\n        extrudes = root.features.extrudeFeatures\n        extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n        extInput.setDistanceExtent(False, val_mm(side_length_param.value * 10)) # Use val_mm for ValueInput\n        extrude = extrudes.add(extInput)\n        body = extrude.bodies.item(0)\n        body.name = 'CubeBody'\n        print(f'Extruded {body.name} with height {side_length_param.value * 10:.1f} mm.')"
-}
