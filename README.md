@@ -93,29 +93,37 @@ The LLM will:
 
 ---
 
-## Web GUI
+## Desktop app
 
-A local, Cursor-style front end for the multi-agent pipeline: describe a part on
-the left and watch the eight agents plan, model, review the render, pick a
-material, and review again — streamed live as agent-activity cards, with a
-model viewer (render + state + plan) on the right. Agent pauses are answered
-right in the composer.
+A native desktop app (Codex-style) for the multi-agent pipeline. Describe a part
+and watch the eight agents plan, model, review the render, pick a material, and
+review again — the whole run folds into one collapsible "Worked for Ns" line and
+the finished part appears inline.
 
 ```bash
-python gui_server.py          # real pipeline (needs an NVIDIA key + Fusion running)
-python gui_server.py --demo   # scripted run — no key or Fusion needed, preview the UI
+python desktop.py            # real pipeline (needs an NVIDIA key + Fusion running)
+python desktop.py --demo     # scripted run — no key or Fusion needed
 ```
 
-Then open **http://127.0.0.1:5000**.
+This opens a native window (macOS WKWebView / Windows WebView2 / Linux GTK
+WebKit — no browser, no bundled Chromium). Inside:
 
-- **Left** — conversation + a live stream of agent cards (each agent's thought,
-  tool calls, scripts, script results, pass/fail verdicts, and critique fixes),
-  color-coded per agent, with a phase stepper up top.
-- **Right** — the live Fusion render, a **State** tab (bodies, parameters,
-  timeline) and a **Plan** tab (requirements spec, build steps, material).
+- **Sidebar** — past chats with New chat, rename, and delete; collapses open/closed.
+  Chats persist locally and survive restarts.
+- **Conversation** — your request, then a compact collapsible activity log
+  (expand it for every agent step: thoughts, scripts, pass/fail verdicts,
+  critique fixes), then the inline result (render + summary).
 - **Pauses** — when an agent needs input, the composer switches to answer mode.
 
-The GUI is a thin layer over `pipeline.py` (via structured events over SSE); the
+### Run it in a browser instead (optional)
+
+The same UI is also served as a plain web app if you'd rather not use the window:
+
+```bash
+python gui_server.py --demo   # then open http://127.0.0.1:5000
+```
+
+Both are a thin layer over `pipeline.py` (structured events over SSE); the
 pipeline logic and the `python pipeline.py` CLI are unchanged.
 
 ---
@@ -473,12 +481,14 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
     registry the harness dispatches through
 
-**Web GUI** — Cursor-style front end (`python gui_server.py`):
-- **gui_server.py** – Flask server: streams pipeline events to the browser over
-  SSE, relays agent pauses, serves the render. `--demo` runs a scripted pipeline
-  with no backend needed.
-- **gui/index.html** – The single-page app (agent-activity stream, model viewer,
-  phase stepper, pause composer). Self-contained; no build step.
+**Desktop app / GUI** (`python desktop.py`):
+- **desktop.py** – Desktop launcher: starts the backend on a localhost port and
+  opens a native pywebview window pointed at it.
+- **gui_server.py** – Flask backend: streams pipeline events over SSE, relays
+  agent pauses, serves the render and the app. `--demo` runs a scripted pipeline
+  with no NVIDIA key or Fusion needed. Also runnable standalone as a web server.
+- **gui/index.html** – The single-page app (Codex-style: chat sidebar, collapsible
+  activity log, inline result, pause composer). Self-contained; no build step.
 
 **Fusion add-ins** — install one, run it inside Fusion:
 - **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`
