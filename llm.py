@@ -498,7 +498,11 @@ def _get_client() -> OpenAI:
                 "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
                 "  Export NVIDIA_API_KEY or create a .env file — see .env.example"
             )
-        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key)
+        # NVIDIA's free tier is flaky; retry transient 5xx/429/timeouts with
+        # the SDK's exponential backoff (default is only 2) and allow a long
+        # per-request wait for big models.
+        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key,
+                         max_retries=4, timeout=300.0)
     return _client
 
 

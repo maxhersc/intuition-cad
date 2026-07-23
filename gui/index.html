@@ -398,6 +398,7 @@ function handle(ev){
       break;
     case "stage": mutate(r => { r.stage = STAGE_VERB[ev.agent]||ev.label; r.log.push({label: ev.label, text: ev.agent, dim:true}); }); break;
     case "thought": mutate(r => r.log.push({text: ev.text, dim:true})); break;
+    case "note": mutate(r => r.log.push({label:"note", text: ev.text, dim:true})); break;
     case "tool": mutate(r => r.log.push({text: ev.tool, chip:true})); break;
     case "script": mutate(r => r.log.push({label:"script", code: ev.code})); break;
     case "script_result": mutate(r => r.log.push({cls: ev.ok?"ok":"bad", mark: ev.ok?"✓ ":"✗ ", text: (ev.ok?(ev.stdout||"ran"):(ev.error||"failed").split("\n").pop()).slice(0,120)})); break;

@@ -137,12 +137,14 @@ class PipelineContext:
 
 def call_vision_model(prompt: str, image_path: Path | None = None) -> str:
     """
-    Call NVIDIA with *prompt* and, if it exists, the render at *image_path*.
-    Uses the vision model when an image is attached, otherwise the text model.
+    Ask NVIDIA to review *prompt*, attaching the render at *image_path* when one
+    exists. If the vision model call fails — e.g. the free-tier gateway times out
+    with a 504 — fall back to a text-only review from the state already in the
+    prompt, rather than aborting the whole design. The review agents know how to
+    judge from state alone when no render is available.
     """
-    content: str | list = prompt
-    model = MODEL
-    if image_path is not None and Path(image_path).exists():
+    has_image = image_path is not None and Path(image_path).exists()
+    if has_image:
         try:
             b64 = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
             content = [
@@ -150,24 +152,23 @@ def call_vision_model(prompt: str, image_path: Path | None = None) -> str:
                 {"type": "image_url",
                  "image_url": {"url": f"data:image/png;base64,{b64}"}},
             ]
-            model = VISION_MODEL
-        except OSError:
-            content, model = prompt, MODEL  # unreadable render — text-only
+            response = llm._get_client().chat.completions.create(
+                model=VISION_MODEL,
+                messages=[{"role": "user", "content": content}],
+            )
+            raw = response.choices[0].message.content
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+            raise PipelineError("empty vision response")
+        except Exception as exc:  # noqa: BLE001 — degrade to text-only, don't abort
+            console.print(
+                f"[{STYLE_WARNING}]  vision model unavailable "
+                f"({str(exc)[:80]}); reviewing from state only[/]"
+            )
+            emit("note", text="Vision model unavailable — reviewing from state only")
 
-    try:
-        response = llm._get_client().chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": content}],
-        )
-    except PipelineError:
-        raise
-    except Exception as exc:
-        raise PipelineError(f"NVIDIA vision request failed: {exc}") from exc
-
-    raw = response.choices[0].message.content
-    if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("NVIDIA returned an empty response.")
-    return raw.strip()
+    # text-only review (no image) via the text model
+    return llm.call_text_model(prompt)
 
 
 def _loads_lenient(text: str) -> dict:
