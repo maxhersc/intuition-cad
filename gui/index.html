@@ -155,6 +155,7 @@
   .inputwrap { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 26px; padding: 8px; transition: border-color .15s, box-shadow .15s; }
   .inputwrap:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
   .inputwrap.pause { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .inputwrap.dragover { border-color: var(--accent); border-style: dashed; background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
   .attach { flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: var(--dim); display: grid; place-items: center; }
   .attach:hover { background: var(--hover); color: var(--text); }
   .attach:disabled { opacity: .35; cursor: default; }
@@ -574,6 +575,14 @@ function pickImage(file){
   reader.onload = () => { pendingImage = { dataURL: reader.result, name: file.name }; renderAttachPreview(); updateSend(); };
   reader.readAsDataURL(file);
 }
+// pull the first image out of a drop/paste payload (DataTransfer or ClipboardData)
+function imageFileFrom(dt){
+  if (!dt) return null;
+  for (const f of dt.files || []){ if (f.type.startsWith("image/")) return f; }
+  for (const it of dt.items || []){ if (it.kind === "file" && it.type.startsWith("image/")) return it.getAsFile(); }
+  return null;
+}
+function canAttach(){ return !busy && !paused; }
 function autoGrow(){ const t=$("input"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,200)+"px"; }
 
 async function send(){
@@ -612,6 +621,27 @@ $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.
 $("send").addEventListener("click", send);
 $("attachBtn").addEventListener("click", ()=>{ if(!busy && !paused) $("fileInput").click(); });
 $("fileInput").addEventListener("change", e=>{ pickImage(e.target.files && e.target.files[0]); });
+// paste an image straight into the composer (e.g. a screenshot)
+document.addEventListener("paste", e=>{
+  if (!canAttach()) return;
+  const file = imageFileFrom(e.clipboardData);
+  if (file){ e.preventDefault(); pickImage(file); }
+});
+// drag & drop an image onto the composer
+(function(){
+  const wrap = $("inputwrap");
+  let depth = 0;
+  const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes("Files");
+  wrap.addEventListener("dragenter", e=>{ if(!canAttach()||!hasFiles(e)) return; e.preventDefault(); depth++; wrap.classList.add("dragover"); });
+  wrap.addEventListener("dragover", e=>{ if(!canAttach()||!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  wrap.addEventListener("dragleave", ()=>{ if(--depth <= 0){ depth = 0; wrap.classList.remove("dragover"); } });
+  wrap.addEventListener("drop", e=>{
+    if(!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; wrap.classList.remove("dragover");
+    if (!canAttach()) return;
+    pickImage(imageFileFrom(e.dataTransfer));
+  });
+})();
 $("newBtn").addEventListener("click", ()=>{ if(!busy) newChat(); });
 $("collapseBtn").addEventListener("click", toggleSidebar);
 $("openBtn").addEventListener("click", toggleSidebar);
