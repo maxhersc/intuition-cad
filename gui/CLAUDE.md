@@ -18,8 +18,9 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
   `busy`/`idle`/`connected`. **If you add an event kind in `pipeline.py`, add a
   case in `handle()` here** or it's silently ignored.
 - **User input goes back** via `POST /api/message` `{text, history, image?}`,
-  pauses via `POST /api/answer` `{text}`, and a running pipeline is stopped via
-  `POST /api/cancel` `{}`. `GET /api/render` serves the latest render. `image`
+  pauses via `POST /api/answer` `{text}`, a running pipeline is stopped via
+  `POST /api/cancel` `{}`, and geometry is rolled back via `POST /api/revert`
+  `{marker, params}`. `GET /api/render` serves the latest render. `image`
   is an optional reference photo the user attaches with the `+` button in the
   composer, sent as a `data:` URL; the server decodes it to
   `llm.REFERENCE_PATH`, forces the design path (skipping triage), and shows it to
@@ -39,8 +40,8 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
 The thread is rendered from a **per-chat item model** (not by appending to the
 DOM as events arrive), so a chat's transcript can be saved and re-rendered.
 Items: `user`, `assistant`, `run` (with a `log[]`, a `status` of `running` /
-`done` / `cancelled` / `error`, and once finished, `summary` / `meta` /
-`renderURL`), `error`.
+`done` / `cancelled` / `error`, a `baseline`, and once finished, `summary` /
+`meta` / `renderURL`), `error`.
 
 - **Chats persist in `localStorage`** under key `aicad.v2`
   (`{chats, activeId, sidebarOpen}`). They survive reload/restart, per browser
@@ -52,6 +53,28 @@ Items: `user`, `assistant`, `run` (with a `log[]`, a `status` of `running` /
 - Rendering re-renders the active chat from items on each event; expand state and
   scroll position are preserved. Keep that in mind before switching to
   incremental DOM mutation.
+
+## Editing a user message (and undoing the design)
+
+Each user message has hover-revealed **copy** and **edit** actions. Editing
+resends the turn, which means everything after it in the transcript is
+discarded — and if any of that was a design run, the geometry it built has to
+come off the Fusion design too, or the next run would build on top of work the
+user just retracted.
+
+That's what a run's **`baseline`** is for: `{marker, params}`, captured in
+`handle()` from the **first** `state` event of that run. `run_pipeline` emits
+that one before any building starts, so it describes the design as it was
+*before* the run — timeline length plus the user-parameter names that already
+existed.
+
+On save, `submitEdit()` takes the **earliest** baseline among the discarded
+runs and `POST`s it to `/api/revert`, which reaches the add-in's `revert`
+request type and reuses the same `_rollback_script_changes()` the add-in
+already uses to undo a failed script. The revert happens **before** the
+transcript is truncated — if it fails, nothing is resent, so the conversation
+and the design stay in agreement. A partial rollback (`complete: false`) still
+proceeds but reports what it couldn't remove.
 
 ## Testing the UI
 

@@ -15,7 +15,7 @@ directly. They talk through files in the project root:
 
 | File | Direction | Contents |
 |---|---|---|
-| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state, script?}` |
+| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?}` |
 | `fusion_response.json` | Fusion → Python | `{request_id, status, stdout, error, state, render_updated}` |
 | `latest_render.png` | Fusion → Python | viewport screenshot after a script |
 
@@ -50,6 +50,16 @@ helpers convert from mm; scripts that skip them get 10× errors.
   supposed to make the body, not the bridge.
 - On exception, the add-in **rolls back** the timeline/params the script added,
   so the LLM can safely retry just the failed operation.
+
+## `revert` — undoing a whole run, not one script
+
+`handle_revert` takes `{timeline_marker, param_names}` (a baseline the GUI
+recorded before a design run started) and reuses the *same*
+`_rollback_script_changes()` as the per-script failure path — deleting timeline
+features past the marker and any user parameter not in the baseline set. It's
+what backs "edit an earlier message": the transcript drops that run, so the
+geometry it built has to go too. No-ops cleanly when nothing was added since
+the baseline, and reports partial failures via the same `rollback` dict.
 
 ## Debugging
 

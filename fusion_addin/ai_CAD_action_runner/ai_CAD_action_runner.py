@@ -499,6 +499,48 @@ def handle_get_state(request, design):
         f"{len(state.get('sketches', []))} sketches")
 
 
+def handle_revert(request, design):
+    """
+    Undo everything built since a recorded baseline.
+
+    The GUI records a baseline (timeline length + user-parameter names) at the
+    start of every design run; when the user edits an earlier message, that run
+    is discarded and this rolls the design back to match. Same machinery as the
+    per-script failure rollback, just spanning a whole run instead of one script.
+    """
+    request_id = request.get("request_id", "?")
+    marker = request.get("timeline_marker")
+    param_names = set(request.get("param_names") or [])
+
+    if not isinstance(marker, int) or marker < 0:
+        write_response(request_id, "failure", state=export_design_state(design),
+                       error=f"revert: invalid timeline_marker {marker!r}")
+        return
+
+    current = design.timeline.count
+    log(f"revert: timeline {current} -> {marker}, "
+        f"{len(param_names)} baseline params, request_id={request_id}")
+
+    # Nothing built since the baseline — succeed without touching the design.
+    if current <= marker and not (_snapshot_param_names(design) - param_names):
+        state = export_design_state(design)
+        write_response(request_id, "success", stdout="Nothing to revert.",
+                       state=state, error=None, render_updated=False,
+                       rollback={"attempted": False, "complete": True,
+                                 "timeline_removed": 0, "params_removed": 0,
+                                 "remaining": []})
+        return
+
+    rollback_info = _rollback_script_changes(design, marker, param_names)
+    state = export_design_state(design)
+    render_ok = save_render()
+    write_response(request_id, "success",
+                   stdout=(f"Reverted {rollback_info['timeline_removed']} feature(s) "
+                           f"and {rollback_info['params_removed']} parameter(s)."),
+                   state=state, error=None, render_updated=render_ok,
+                   rollback=rollback_info)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # New-protocol Custom Event Handler
 # ═══════════════════════════════════════════════════════════════════════════
@@ -528,6 +570,8 @@ class HandleRequestEventHandler(adsk.core.CustomEventHandler):
                 handle_execute_script(request, design)
             elif req_type == "get_state":
                 handle_get_state(request, design)
+            elif req_type == "revert":
+                handle_revert(request, design)
             else:
                 write_response(
                     request.get("request_id", "?"), "failure",
