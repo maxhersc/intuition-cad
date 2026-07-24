@@ -93,6 +93,8 @@
   .menu button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 8px 10px; background: none; border: none; color: var(--text); font-size: 13.5px; border-radius: 7px; cursor: pointer; }
   .menu button:hover { background: var(--hover); }
   .menu button.danger { color: var(--red); }
+  .menu button.danger.confirm { background: var(--red); color: #fff; }
+  .menu button.danger.confirm:hover { filter: brightness(1.08); }
   .menu button svg { width: 15px; height: 15px; }
   .sb-foot { padding: 10px 16px; font-size: 12px; color: var(--faint); border-top: 1px solid var(--border); font-family: var(--mono); }
 
@@ -397,7 +399,17 @@ function openMenu(anchor, c){
   rename.onclick = (e)=>{ e.stopPropagation(); closeMenu(); startRename(c); };
   const del = elt("button","danger"); del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Delete';
   del.disabled = (c.id === runningId);
-  del.onclick = (e)=>{ e.stopPropagation(); closeMenu(); if (c.id===runningId) return; deleteChat(c.id); };
+  let armed = false, armTimer = null;
+  del.onclick = (e)=>{
+    e.stopPropagation();
+    if (c.id === runningId) return;
+    if (!armed){
+      armed = true; del.classList.add("confirm"); del.lastChild.textContent = "Click to confirm";
+      armTimer = setTimeout(()=>{ armed = false; del.classList.remove("confirm"); del.lastChild.textContent = "Delete"; }, 3000);
+      return;
+    }
+    clearTimeout(armTimer); closeMenu(); deleteChat(c.id);
+  };
   m.appendChild(rename); m.appendChild(del);
   document.body.appendChild(m);
   const r = anchor.getBoundingClientRect();
