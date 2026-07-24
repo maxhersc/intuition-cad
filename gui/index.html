@@ -102,8 +102,6 @@
   header { display: flex; align-items: center; gap: 8px; padding: 10px 16px; flex: none; }
   header .toggle { display: none; }
   .layout.collapsed .toggle, .narrow .toggle { display: grid; }
-  .logo { width: 22px; height: 22px; border-radius: 7px; flex: none; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; }
-  .logo svg { width: 13px; height: 13px; }
   header .name { font-weight: 600; font-size: 15px; letter-spacing: .02em; }
   header .model { margin-left: auto; font-size: 12.5px; color: var(--faint); font-family: var(--mono); }
 
@@ -112,8 +110,6 @@
   .thread-inner { max-width: var(--col); margin: 0 auto; padding: 8px 18px 24px; display: flex; flex-direction: column; gap: 20px; min-height: 100%; }
   .thread.empty .thread-inner { justify-content: center; }
   .hero { text-align: center; padding: 28px 0 48px; }
-  .hero .logo { width: 46px; height: 46px; border-radius: 14px; margin: 0 auto 22px; }
-  .hero .logo svg { width: 26px; height: 26px; }
   .hero h1 { font-size: 26px; font-weight: 500; letter-spacing: .005em; margin: 0; }
 
   .msg { display: flex; flex-direction: column; }
@@ -301,8 +297,6 @@ function renderThread(){
   if (!c || c.items.length === 0){
     threadEl.classList.add("empty");
     const hero = elt("div","hero");
-    const heroLogo = elt("span","logo"); heroLogo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#faf9f5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 3v18M4 7.5l8 4.5 8-4.5"/></svg>';
-    hero.appendChild(heroLogo);
     hero.appendChild(elt("h1",null,"What should we build?"));
     threadInner.appendChild(hero);
     maybeStartType();
