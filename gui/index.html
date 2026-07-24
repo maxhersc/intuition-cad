@@ -119,6 +119,9 @@
   .activity-head .ico { width: 15px; height: 15px; flex: none; display: grid; place-items: center; }
   .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.18); border-top-color: var(--dim); animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .thinking { display: inline-flex; align-items: center; gap: 9px; color: var(--dim); font-size: 14px; padding: 3px 0; }
+  .thinking .dots::after { content: ""; animation: ellipsis 1.4s steps(1,end) infinite; }
+  @keyframes ellipsis { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75%, 100% { content: "..."; } }
   .activity-head .caret { color: var(--faint); font-size: 11px; }
   .activity-head .live b { color: var(--dim); font-weight: 500; }
   .log { margin: 6px 0 2px; padding: 4px 0 4px 15px; border-left: 1px solid var(--border); margin-left: 7px; font-size: 13px; color: var(--dim); }
@@ -289,6 +292,16 @@ function renderThread(){
   }
   threadEl.classList.remove("empty");
   c.items.forEach(it => threadInner.appendChild(renderItem(it)));
+  // Bridge the gap between sending and the first pipeline event (triage runs on
+  // the slow free tier) so the user sees the system is working immediately.
+  const last = c.items[c.items.length - 1];
+  if (c.id === runningId && busy && !curRun && last && last.type === "user"){
+    const t = elt("div","thinking");
+    t.appendChild(elt("span","spinner"));
+    t.appendChild(document.createTextNode("Thinking"));
+    t.appendChild(elt("span","dots"));
+    threadInner.appendChild(t);
+  }
   if (near) requestAnimationFrame(() => { threadEl.scrollTop = threadEl.scrollHeight; });
 }
 
