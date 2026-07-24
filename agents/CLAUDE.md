@@ -48,6 +48,11 @@ instructions, update that dict too, or output will be rejected.
   `pipeline.py` stops the loop and escalates to the user.
 - Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
   `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
+- **`designPlannerAgent`** is the only agent that decides the part's actual
+  design (shape, feature order, finishing) rather than just its mechanics or
+  manufacturability — its instructions carry Dieter Rams' ten principles of
+  good design, adapted as CAD tie-breakers. Don't duplicate them into other
+  agents; they'd be noise for a stage that isn't making design calls.
 
 ## Fusion API notes for the builder agents
 
