@@ -348,17 +348,26 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 |---|---|---|
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`) |
 | `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | General model for the reasoning agents |
-| `NVIDIA_CODE_MODEL` | `moonshotai/kimi-k2.6` | Code model for the agents that write Fusion Python (geometry, materials) |
+| `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 
-> Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `moonshotai/kimi-k2.6` (code-focused) or `deepseek-ai/deepseek-r1` (reasoning).
+> Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
 >
 > NVIDIA's hosted catalog periodically retires models outright (an EOL model
 > returns HTTP 410 Gone rather than just disappearing). If a request starts
 > failing with a 410, the model named in the error has been retired — check
 > https://build.nvidia.com for its replacement and update the corresponding
-> env var.
+> env var. A 404 mentioning a "Function" and "account" means the model exists
+> but isn't enabled for your account — pick a different one from your own
+> build.nvidia.com dashboard rather than assuming any documented model works
+> for every account.
+>
+> `NVIDIA_CODE_MODEL` doesn't have a hardcoded coder-model default for this
+> reason: two different "flagship coder" defaults were retired outright
+> within months of being set, and a third turned out to require account
+> access this project's testing key didn't have. It now defaults to
+> `NVIDIA_MODEL` — known to work — rather than guessing again.
 
 Other knobs (edit `llm.py` / `pipeline.py`):
 

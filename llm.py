@@ -73,9 +73,14 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
 # Code-specialized model for the agents that write Fusion API Python
 # (geometryAgent, materialsAgent). A general chat model makes far more API
-# mistakes here. Override with NVIDIA_CODE_MODEL.
-CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL",
-                                          "moonshotai/kimi-k2.6")
+# mistakes here — but NVIDIA's hosted "flagship coder" models have proven
+# unreliable as a hardcoded default (two retired outright within months, a
+# third returned "Function ... Not found for account", i.e. not enabled for
+# every account despite being publicly documented). Defaulting to the same
+# general model as NVIDIA_MODEL instead, since it's known to work; override
+# with NVIDIA_CODE_MODEL to point at a coder model your account can actually
+# reach (check https://build.nvidia.com for what's enabled for you).
+CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
