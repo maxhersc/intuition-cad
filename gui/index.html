@@ -95,8 +95,6 @@
   header .toggle { display: none; }
   .layout.collapsed .toggle, .narrow .toggle { display: grid; }
   header .name { font-weight: 600; font-size: 15px; }
-  header .name .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6b6b6b; margin-right: 7px; vertical-align: middle; }
-  header .name .dot.on { background: #19c37d; }
   header .model { margin-left: auto; font-size: 12.5px; color: var(--faint); font-family: var(--mono); }
 
   .thread { flex: 1; overflow-y: auto; }
@@ -184,7 +182,7 @@
   <div class="main">
     <header>
       <button class="icon-btn toggle" id="openBtn" title="Open sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
-      <span class="name"><span class="dot" id="dot"></span>ai_CAD</span>
+      <span class="name">ai_CAD</span>
       <span class="model" id="model"></span>
     </header>
 
@@ -410,7 +408,7 @@ function record(fn){ const c = runningChat(); if (!c) return; fn(c); touch(c); i
 
 function handle(ev){
   switch(ev.kind){
-    case "connected": $("dot").classList.add("on"); break;
+    case "connected": break;
     case "busy": break;   // client-driven
     case "idle": endRun(); break;
     case "user_message": break;  // client adds optimistically
@@ -548,7 +546,7 @@ window.addEventListener("resize", applySidebar);
 
 load(); renderAll();
 fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||8)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
-(function connect(){ const es=new EventSource("/api/events"); es.onmessage=m=>{ try{ handle(JSON.parse(m.data)); }catch(e){} }; es.onerror=()=>$("dot").classList.remove("on"); })();
+(function connect(){ const es=new EventSource("/api/events"); es.onmessage=m=>{ try{ handle(JSON.parse(m.data)); }catch(e){} }; })();
 updateSend();
 </script>
 </body>
