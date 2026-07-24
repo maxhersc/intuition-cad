@@ -206,7 +206,18 @@
   .send:not(:disabled):active { transform: scale(.94); }
   .send:disabled { opacity: .4; cursor: default; background: var(--send); color: var(--dim); }
   .send svg { width: 18px; height: 18px; }
+  /* queue send: sits beside Stop while a run is active, so both stay reachable */
+  .send.queue { background: transparent; border: 1.5px solid var(--accent-border); color: var(--accent); }
+  .send.queue:hover { background: var(--accent-soft); }
+  .send.queue[hidden] { display: none; }
   .foot { text-align: center; color: var(--faint); font-size: 11px; margin-top: 9px; }
+
+  /* a message waiting for the current run to finish */
+  .msg.user.queued .body { opacity: .6; border-style: dashed; }
+  .msg.user.queued .qtag {
+    align-self: center; font-family: var(--mono); font-size: 10px; text-transform: uppercase;
+    letter-spacing: .1em; color: var(--faint); padding-right: 2px;
+  }
 
   .scrim { display: none; }
   .narrow.open .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 20; }
@@ -248,6 +259,9 @@
           </button>
           <textarea id="input" rows="1" placeholder="Describe a part…"></textarea>
           <button class="send" id="send" disabled title="Send">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>
+          </button>
+          <button class="send queue" id="queueBtn" hidden title="Queue — sends when the current run finishes">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>
           </button>
         </div>
@@ -332,7 +346,7 @@ function renderThread(){
   const c = activeChat();
   const near = atBottom();
   threadInner.innerHTML = "";
-  if (!c || c.items.length === 0){
+  if (!c || (c.items.length === 0 && !(c.queue||[]).length)){
     threadEl.classList.add("empty");
     const hero = elt("div","hero");
     hero.appendChild(elt("h1",null,"What should we build?"));
@@ -353,6 +367,8 @@ function renderThread(){
     t.appendChild(elt("span","dots"));
     threadInner.appendChild(t);
   }
+  // Messages waiting on the current run, shown where they'll land.
+  (c.queue || []).forEach((q, i) => threadInner.appendChild(renderQueued(c, q, i)));
   if (near) requestAnimationFrame(() => { threadEl.scrollTop = threadEl.scrollHeight; });
 }
 
@@ -414,6 +430,43 @@ function renderLog(l){
   return line;
 }
 function escapeHtml(s){ return (s||"").replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m])); }
+
+// ── queued messages ──────────────────────────────────────
+// A run holds the server (a second /api/message gets a 409), so anything the
+// user sends meanwhile is parked on its chat and dispatched on "idle". The
+// queue lives on the chat object rather than in items[] so draining one can't
+// interleave it with the user turn dispatchMessage() appends — and because
+// save() persists only an explicit key list, it's session-only for free.
+const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+function renderQueued(c, q, i){
+  const m = elt("div","msg user queued");
+  const body = elt("div","body");
+  if (q.imageURL){ const img=elt("img"); img.className="ref"; img.alt="reference photo"; img.src=q.imageURL; img.onerror=()=>img.remove(); body.appendChild(img); }
+  if (q.text) body.appendChild(document.createTextNode(q.text));
+  m.appendChild(body);
+
+  const row = elt("div","msg-actions show");
+  row.appendChild(elt("span","qtag","Queued"));
+  const rm = elt("button"); rm.type = "button";
+  rm.innerHTML = ICON_X; rm.title = "Remove from queue";
+  rm.setAttribute("aria-label","Remove queued message");
+  rm.onclick = () => { c.queue.splice(i, 1); touch(c); renderThread(); updateSend(); save(); };
+  row.appendChild(rm);
+  m.appendChild(row);
+  return m;
+}
+
+// Send the next queued message, preferring the chat whose run just ended.
+function drainQueue(preferred){
+  if (busy || paused) return;
+  const c = (preferred && (preferred.queue||[]).length)
+    ? preferred
+    : store.chats.find(x => (x.queue||[]).length);
+  if (!c) return;
+  const q = c.queue.shift();
+  dispatchMessage(c, q.text, q.imageURL || null);
+}
 
 // ── user message actions: copy + edit ────────────────────
 async function copyText(text){
@@ -709,7 +762,11 @@ async function finalizeRun(summary, status = "done"){
   if (wasActive) renderThread();
   save();
 }
-function endRun(){ curRun = null; runningId = null; busy = false; updateSend(); renderSidebar(); }
+function endRun(){
+  const finished = runningChat();          // capture before clearing runningId
+  curRun = null; runningId = null; busy = false; updateSend(); renderSidebar();
+  drainQueue(finished);
+}
 
 // ── composer ─────────────────────────────────────────────
 function buildHistory(c){
@@ -737,9 +794,12 @@ function updateSend(){
     btn.innerHTML = stopMode ? STOP_ICON : SEND_ICON;
     btn.title = stopMode ? "Stop" : "Send";
   }
+  const has = $("input").value.trim().length>0 || (!!pendingImage && !paused);
   if (stopMode) btn.disabled = false;
-  else { const has = $("input").value.trim().length>0 || (!!pendingImage && !paused); btn.disabled = !has; }
-  $("attachBtn").disabled = busy || paused;
+  else btn.disabled = !has;
+  // While a run is active, Stop stays put and a second button queues instead.
+  $("queueBtn").hidden = !(stopMode && has);
+  $("attachBtn").disabled = paused;   // a queued message may carry a photo too
 }
 async function stopRun(){
   try { await fetch("/api/cancel", {method:"POST"}); } catch {}
@@ -816,10 +876,14 @@ async function send(){
     await fetch("/api/answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
     return;
   }
-  if (busy) return;
   let c = activeChat(); if (!c) c = newChat();
   input.value=""; autoGrow();
   if (image) clearPendingImage();
+  if (busy){                    // a run holds the server — park it until "idle"
+    (c.queue ||= []).push({text, imageURL: image ? image.dataURL : undefined});
+    touch(c); renderThread(); renderSidebar(); updateSend(); save();
+    return;
+  }
   await dispatchMessage(c, text, image ? image.dataURL : null);
 }
 
@@ -846,7 +910,8 @@ $("input").addEventListener("focus", ()=>{ stopType(); $("input").placeholder = 
 $("input").addEventListener("blur", maybeStartType);
 $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } });
 $("send").addEventListener("click", ()=>{ if (busy && !paused) stopRun(); else send(); });
-$("attachBtn").addEventListener("click", ()=>{ if(!busy && !paused) $("fileInput").click(); });
+$("queueBtn").addEventListener("click", send);
+$("attachBtn").addEventListener("click", ()=>{ if(!paused) $("fileInput").click(); });
 $("fileInput").addEventListener("change", e=>{ pickImage(e.target.files && e.target.files[0]); });
 // paste an image straight into the composer (e.g. a screenshot)
 document.addEventListener("paste", e=>{
