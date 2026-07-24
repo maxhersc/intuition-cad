@@ -39,7 +39,7 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_API_KEY` — required, `nvapi-...`
 - `NVIDIA_MODEL` — reasoning agents (default `meta/llama-3.3-70b-instruct`)
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
-  materialsAgent), default `qwen/qwen2.5-coder-32b-instruct`
+  materialsAgent), default `qwen/qwen3-coder-480b-a35b-instruct`
 - `NVIDIA_VISION_MODEL` — review agents that see the render
   (default `meta/llama-3.2-90b-vision-instruct`)
 - `NVIDIA_BASE_URL` — override the endpoint
@@ -48,6 +48,13 @@ The free tier is **flaky and slow**: requests can queue for minutes and the
 gateway sometimes returns 504. The code already handles this — client retries
 are bumped, and a failed vision call **falls back to a text-only review** rather
 than aborting the run. Don't treat slowness as a bug by default.
+
+NVIDIA also **retires models outright** — a retired model returns HTTP 410
+Gone with an explicit end-of-life date, not a slow/flaky response. If you see
+a 410, the model itself is gone, not just unreachable: pick a replacement from
+https://build.nvidia.com and update the relevant env var default in `llm.py`
+(and `.env.example` / README). This already happened once to `NVIDIA_CODE_MODEL`
+(`qwen/qwen2.5-coder-32b-instruct` → `qwen/qwen3-coder-480b-a35b-instruct`).
 
 ## The Fusion bridge (critical mental model)
 
