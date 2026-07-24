@@ -1,0 +1,95 @@
+# ai_CAD
+
+Natural-language → parametric CAD. A user describes a part in plain English; a
+pipeline of LLM agents plans it, writes Autodesk Fusion 360 API Python, executes
+it inside Fusion, reads back the resulting geometry + a render, and iterates
+until the design is correct.
+
+## The two runtimes
+
+There are **two independent pipelines** that both drive the same Fusion bridge:
+
+1. **Single-agent loop** — `llm.py`. One LLM iterates with three tools
+   (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
+2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Eight specialized agents.
+   This is the primary system. Run via the desktop app / web GUI / CLI (below).
+
+`llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
+formatting, the NVIDIA client, logging, the Rich console. `pipeline.py` imports
+these from `llm.py`; don't duplicate them.
+
+## Entry points
+
+| Command | What it is |
+|---|---|
+| `python desktop.py [--demo]` | **Native desktop app** (pywebview window). Primary UX. |
+| `python gui_server.py [--demo]` | Flask web server for the same UI at http://127.0.0.1:5000 |
+| `python pipeline.py` | Multi-agent pipeline in the terminal |
+| `python llm.py` | Original single-agent loop (`/design ...`) |
+
+`--demo` runs a **scripted pipeline with no NVIDIA key or Fusion needed** — use it
+to exercise/verify the GUI. The desktop app and web server are thin layers over
+`pipeline.py`; the GUI talks to it via structured events over SSE (see `gui/`).
+
+## LLM provider — NVIDIA (not Gemini/Ollama)
+
+Provider is NVIDIA's free, OpenAI-compatible endpoint (`build.nvidia.com`), via
+the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
+
+- `NVIDIA_API_KEY` — required, `nvapi-...`
+- `NVIDIA_MODEL` — reasoning agents (default `meta/llama-3.3-70b-instruct`)
+- `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
+  materialsAgent), default `qwen/qwen2.5-coder-32b-instruct`
+- `NVIDIA_VISION_MODEL` — review agents that see the render
+  (default `meta/llama-3.2-90b-vision-instruct`)
+- `NVIDIA_BASE_URL` — override the endpoint
+
+The free tier is **flaky and slow**: requests can queue for minutes and the
+gateway sometimes returns 504. The code already handles this — client retries
+are bumped, and a failed vision call **falls back to a text-only review** rather
+than aborting the run. Don't treat slowness as a bug by default.
+
+## The Fusion bridge (critical mental model)
+
+`pipeline.py`/`llm.py` never call Fusion directly. They write
+`fusion_request.json`; a Fusion **add-in** (`fusion_addin/ai_CAD_action_runner/`)
+watches for it, runs the script on Fusion's main thread, and writes
+`fusion_response.json` + `latest_render.png`. See `fusion_addin/CLAUDE.md`.
+
+Two gotchas that bite constantly:
+- **Fusion internal units are centimetres.** Scripts must use the injected
+  helpers `mm()`, `p3d()`, `val_mm()`, `val_deg()` (all take mm). This is
+  drilled into the agent instructions.
+- **The add-in that runs is the *installed* copy**, not the repo copy. After
+  editing anything under `fusion_addin/`, run `python install_action_runner_addin.py`
+  and re-run the add-in in Fusion, or your change has no effect.
+
+## Layout
+
+- `llm.py` — single-agent loop **+ shared infra** (IPC, state, NVIDIA client, logging)
+- `instructions.py` — the single-agent system prompt (Fusion API cheatsheet)
+- `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
+- `agents/` — one file per agent, each an `INSTRUCTIONS` string. See `agents/CLAUDE.md`.
+- `gui_server.py` / `gui/index.html` — web backend + single-page app. See `gui/CLAUDE.md`.
+- `desktop.py` — wraps the GUI in a native window
+- `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
+- `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
+  `latest_actions.json` protocol, kept only for backward compat. Don't build on it.
+- `install_action_runner_addin.py` — installs the current add-in into Fusion
+- `self_correction_logs/{timestamp}/` — per-run logs (scripts, responses, renders)
+
+## Conventions & workflow
+
+- **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
+  `flask`, `pywebview`.
+- **Lint before done:** `python -m ruff check . --select F,E9 --exclude fusion_addin`
+  (the add-in `import adsk`, which only exists inside Fusion, so it can't be
+  imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).
+- **No formal test suite in-repo.** Verify pipeline changes with `--demo` mode
+  and by mocking the LLM/Fusion layers; the pipeline is event-driven so it's
+  mockable at `get_agent_decision` / `get_fusion_state` / `run_script_in_fusion`.
+- **Git:** work on a branch, PR to `main`. Commit messages end with a
+  `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
+  `fusion_*.json` / `latest_render.png` runtime files (all gitignored).
+- When touching anything LLM/model-related, keep it provider-agnostic through the
+  `openai` client in `llm.py` — there is no Gemini/Ollama code left; don't reintroduce it.
