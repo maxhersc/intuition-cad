@@ -41,7 +41,7 @@
   ::-webkit-scrollbar-thumb { background: #d0cbbc; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
   ::-webkit-scrollbar-thumb:hover { background: #beb9a8; background-clip: padding-box; }
   button { font-family: inherit; }
-  button:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   textarea:focus-visible { outline: none; }
 
   .layout { display: flex; height: 100vh; overflow: hidden; }
@@ -114,10 +114,7 @@
   .hero { text-align: center; padding: 28px 0 48px; }
   .hero .logo { width: 46px; height: 46px; border-radius: 14px; margin: 0 auto 22px; }
   .hero .logo svg { width: 26px; height: 26px; }
-  .hero h1 { font-size: 26px; font-weight: 500; letter-spacing: .005em; margin: 0 0 30px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 560px; margin: 0 auto; }
-  .chip { border: 1px solid var(--border); background: transparent; color: var(--dim); padding: 8px 14px; border-radius: 18px; font-size: 13.5px; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
-  .chip:hover { background: var(--accent-soft); color: var(--text); border-color: var(--accent-border); }
+  .hero h1 { font-size: 26px; font-weight: 500; letter-spacing: .005em; margin: 0; }
 
   .msg { display: flex; flex-direction: column; }
   .msg.user { align-items: flex-end; }
@@ -233,10 +230,12 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const KEY = "aicad.v2";
-const CHIPS = [
-  "Design a 40×20×5 mm L-bracket with two M4 mounting holes",
-  "A 100 mm cylinder, 50 mm tall, 2 mm fillets",
-  "A hollow box 60×40×30 mm, 3 mm walls, open top",
+const EXAMPLES = [
+  "Design a water bottle",
+  "Design a phone stand",
+  "Design a desk organizer",
+  "Design a coffee mug",
+  "Design a wall hook",
 ];
 const STAGE_VERB = {
   requirementsAgent:"Understanding the request", designPlannerAgent:"Planning the build",
@@ -305,12 +304,12 @@ function renderThread(){
     const heroLogo = elt("span","logo"); heroLogo.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#faf9f5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 3v18M4 7.5l8 4.5 8-4.5"/></svg>';
     hero.appendChild(heroLogo);
     hero.appendChild(elt("h1",null,"What should we build?"));
-    const chips = elt("div","chips");
-    CHIPS.forEach(t => { const b=elt("button","chip",t); b.onclick=()=>{ $("input").value=t; autoGrow(); $("input").focus(); updateSend(); }; chips.appendChild(b); });
-    hero.appendChild(chips); threadInner.appendChild(hero);
+    threadInner.appendChild(hero);
+    maybeStartType();
     return;
   }
   threadEl.classList.remove("empty");
+  stopType(); $("input").placeholder = paused ? "Type your answer…" : "Describe a part…";
   c.items.forEach(it => threadInner.appendChild(renderItem(it)));
   // Bridge the gap between sending and the first pipeline event (triage runs on
   // the slow free tier) so the user sees the system is working immediately.
@@ -512,11 +511,43 @@ function buildHistory(c){
 }
 function setPauseUI(on){
   $("inputwrap").classList.toggle("pause", on);
-  $("input").placeholder = on ? "Type your answer…" : "Describe a part…";
-  if (on) $("input").focus();
+  if (on){ stopType(); $("input").placeholder = "Type your answer…"; $("input").focus(); }
+  else { $("input").placeholder = "Describe a part…"; maybeStartType(); }
   updateSend();
 }
 function updateSend(){ const has = $("input").value.trim().length>0 || (!!pendingImage && !paused); $("send").disabled = !has || (busy && !paused); $("attachBtn").disabled = busy || paused; }
+
+// ── typewriter placeholder ───────────────────────────────
+// On the empty/hero screen, the composer placeholder types out example
+// prompts (type → hold → delete → next), styled like "Describe a part…".
+// It pauses whenever the field is focused, has text, or a pause is active.
+let typer = null;
+function heroActive(){ const c = activeChat(); return !c || c.items.length === 0; }
+function typeIdle(){ return !paused && heroActive() && !$("input").value && document.activeElement !== $("input"); }
+function stopType(){ if (typer){ clearInterval(typer.timer); typer = null; } }
+function maybeStartType(){
+  if (typeIdle()) startType();
+  else { stopType(); $("input").placeholder = paused ? "Type your answer…" : "Describe a part…"; }
+}
+function startType(){
+  if (typer) return;                         // already animating
+  const input = $("input");
+  const st = { i: Math.floor(Math.random()*EXAMPLES.length), pos: 0, phase: "type", wait: 0, tick: 0 };
+  typer = st;
+  st.timer = setInterval(() => {
+    if (!typeIdle()){ stopType(); input.placeholder = "Describe a part…"; return; }
+    const phrase = EXAMPLES[st.i];
+    if (st.phase === "type"){
+      if (++st.pos >= phrase.length){ st.pos = phrase.length; st.phase = "hold"; st.wait = 30; }
+    } else if (st.phase === "hold"){
+      if (--st.wait <= 0) st.phase = "del";
+    } else if (st.phase === "del"){
+      st.pos -= 2; if (st.pos <= 0){ st.pos = 0; st.phase = "pause"; st.wait = 5; }
+    } else if (--st.wait <= 0){ st.i = (st.i + 1) % EXAMPLES.length; st.phase = "type"; }
+    const caret = Math.floor(st.tick++ / 9) % 2 === 0 ? "▏" : "";
+    input.placeholder = phrase.slice(0, st.pos) + caret;
+  }, 55);
+}
 
 // ── reference photo ──────────────────────────────────────
 function renderAttachPreview(){
@@ -569,6 +600,8 @@ function renderAll(){ renderSidebar(); renderThread(); applySidebar(); }
 
 // ── wiring ───────────────────────────────────────────────
 $("input").addEventListener("input", ()=>{ autoGrow(); updateSend(); });
+$("input").addEventListener("focus", ()=>{ stopType(); $("input").placeholder = paused ? "Type your answer…" : "Describe a part…"; });
+$("input").addEventListener("blur", maybeStartType);
 $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } });
 $("send").addEventListener("click", send);
 $("attachBtn").addEventListener("click", ()=>{ if(!busy && !paused) $("fileInput").click(); });
