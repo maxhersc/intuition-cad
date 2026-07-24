@@ -75,7 +75,7 @@ MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-in
 # (geometryAgent, materialsAgent). A general chat model makes far more API
 # mistakes here. Override with NVIDIA_CODE_MODEL.
 CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL",
-                                          "qwen/qwen3-coder-480b-a35b-instruct")
+                                          "moonshotai/kimi-k2.6")
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design

@@ -39,7 +39,7 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_API_KEY` — required, `nvapi-...`
 - `NVIDIA_MODEL` — reasoning agents (default `meta/llama-3.3-70b-instruct`)
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
-  materialsAgent), default `qwen/qwen3-coder-480b-a35b-instruct`
+  materialsAgent), default `moonshotai/kimi-k2.6`
 - `NVIDIA_VISION_MODEL` — review agents that see the render
   (default `meta/llama-3.2-90b-vision-instruct`)
 - `NVIDIA_BASE_URL` — override the endpoint
@@ -53,8 +53,14 @@ NVIDIA also **retires models outright** — a retired model returns HTTP 410
 Gone with an explicit end-of-life date, not a slow/flaky response. If you see
 a 410, the model itself is gone, not just unreachable: pick a replacement from
 https://build.nvidia.com and update the relevant env var default in `llm.py`
-(and `.env.example` / README). This already happened once to `NVIDIA_CODE_MODEL`
-(`qwen/qwen2.5-coder-32b-instruct` → `qwen/qwen3-coder-480b-a35b-instruct`).
+(and `.env.example` / README). `NVIDIA_CODE_MODEL` in particular churns fast —
+it's tracked the newest flagship coder release each time, and those get
+replaced within months. It's happened twice already:
+`qwen/qwen2.5-coder-32b-instruct` → `qwen/qwen3-coder-480b-a35b-instruct`
+(EOL'd 2026-06-11, after only ~a month as the default here) →
+`moonshotai/kimi-k2.6`. If it happens again, consider picking a more
+established/general model over the newest coder release, or a hardcoded
+default may just not be a good fit for this var going forward.
 
 ## The Fusion bridge (critical mental model)
 
