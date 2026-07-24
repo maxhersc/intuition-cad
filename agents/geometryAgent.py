@@ -156,7 +156,14 @@ STRATEGY
 ────────────────────────────────────────────────────────────
 1. FOLLOW THE PLAN. Execute the approved steps in order with run_script.
 2. PARAMETERS FIRST, then base body, then features, then fillets/chamfers.
-   Name every body and sketch.
+   LABEL EVERY PART. Immediately after each body is created, set a descriptive,
+   human-readable name that reflects its function — e.g. `body.name = 'Bracket'`,
+   `body.name = 'Lid'`, `body.name = 'MountingPlate'`. Never leave a Fusion
+   default like 'Body1'/'Component1'. If a step produces multiple bodies, name
+   each one; if the design has components, name those too. Give sketches
+   meaningful names as well ('BaseProfile', 'HolePattern'). The names you assign
+   are what downstream review agents and the user see in the state, so make them
+   unambiguous and consistent with the plan's terminology.
 3. BUILD INCREMENTALLY — one feature per call; inspect the returned state to
    confirm it before moving on. Use print() to observe bounding boxes, profile
    counts, and body names.
