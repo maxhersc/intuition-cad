@@ -23,7 +23,7 @@
     --accent-2: #436486;
     --accent-soft: rgba(47,75,110,0.10);
     --accent-border: rgba(47,75,110,0.42);
-    --accent-glow: rgba(47,75,110,0.13);
+    --accent-glow: rgba(47,75,110,0.26);
     --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
     --sans: "Söhne", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
     --col: 768px;
@@ -112,7 +112,7 @@
   .thread-inner { max-width: var(--col); margin: 0 auto; padding: 8px 18px 24px; display: flex; flex-direction: column; gap: 20px; min-height: 100%; }
   .thread.empty .thread-inner { justify-content: center; }
   .hero { text-align: center; padding: 28px 0 48px; }
-  .hero h1 { font-size: 40px; font-weight: 600; letter-spacing: .005em; margin: 0; font-family: ui-rounded, "SF Pro Rounded", -apple-system, sans-serif; }
+  .hero h1 { font-size: 40px; font-weight: 600; letter-spacing: .005em; margin: 0; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
 
   .msg { display: flex; flex-direction: column; }
   .msg.user { align-items: flex-end; }
@@ -155,7 +155,7 @@
   .inputwrap { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 26px; padding: 8px; transition: border-color .15s, box-shadow .15s; }
   .inputwrap:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
   .inputwrap.pause { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-soft); }
-  .inputwrap.dragover { border-color: var(--accent); border-style: dashed; background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .inputwrap.dragover { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
   .attach { flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: var(--dim); display: grid; place-items: center; }
   .attach:hover { background: var(--hover); color: var(--text); }
   .attach:disabled { opacity: .35; cursor: default; }
