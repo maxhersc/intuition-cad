@@ -230,10 +230,12 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const KEY = "aicad.v2";
-const CHIPS = [
-  "Design a 40×20×5 mm L-bracket with two M4 mounting holes",
-  "A 100 mm cylinder, 50 mm tall, 2 mm fillets",
-  "A hollow box 60×40×30 mm, 3 mm walls, open top",
+const EXAMPLES = [
+  "Design a water bottle",
+  "Design a phone stand",
+  "Design a desk organizer",
+  "Design a coffee mug",
+  "Design a wall hook",
 ];
 const STAGE_VERB = {
   requirementsAgent:"Understanding the request", designPlannerAgent:"Planning the build",
@@ -530,18 +532,18 @@ function maybeStartType(){
 function startType(){
   if (typer) return;                         // already animating
   const input = $("input");
-  const st = { i: Math.floor(Math.random()*CHIPS.length), pos: 0, phase: "type", wait: 0, tick: 0 };
+  const st = { i: Math.floor(Math.random()*EXAMPLES.length), pos: 0, phase: "type", wait: 0, tick: 0 };
   typer = st;
   st.timer = setInterval(() => {
     if (!typeIdle()){ stopType(); input.placeholder = "Describe a part…"; return; }
-    const phrase = CHIPS[st.i];
+    const phrase = EXAMPLES[st.i];
     if (st.phase === "type"){
       if (++st.pos >= phrase.length){ st.pos = phrase.length; st.phase = "hold"; st.wait = 30; }
     } else if (st.phase === "hold"){
       if (--st.wait <= 0) st.phase = "del";
     } else if (st.phase === "del"){
       st.pos -= 2; if (st.pos <= 0){ st.pos = 0; st.phase = "pause"; st.wait = 5; }
-    } else if (--st.wait <= 0){ st.i = (st.i + 1) % CHIPS.length; st.phase = "type"; }
+    } else if (--st.wait <= 0){ st.i = (st.i + 1) % EXAMPLES.length; st.phase = "type"; }
     const caret = Math.floor(st.tick++ / 9) % 2 === 0 ? "▏" : "";
     input.placeholder = phrase.slice(0, st.pos) + caret;
   }, 55);
