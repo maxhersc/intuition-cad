@@ -39,7 +39,7 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_API_KEY` — required, `nvapi-...`
 - `NVIDIA_MODEL` — reasoning agents (default `meta/llama-3.3-70b-instruct`)
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
-  materialsAgent), default `moonshotai/kimi-k2.6`
+  materialsAgent), default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
   (default `meta/llama-3.2-90b-vision-instruct`)
 - `NVIDIA_BASE_URL` — override the endpoint
@@ -53,14 +53,27 @@ NVIDIA also **retires models outright** — a retired model returns HTTP 410
 Gone with an explicit end-of-life date, not a slow/flaky response. If you see
 a 410, the model itself is gone, not just unreachable: pick a replacement from
 https://build.nvidia.com and update the relevant env var default in `llm.py`
-(and `.env.example` / README). `NVIDIA_CODE_MODEL` in particular churns fast —
-it's tracked the newest flagship coder release each time, and those get
-replaced within months. It's happened twice already:
-`qwen/qwen2.5-coder-32b-instruct` → `qwen/qwen3-coder-480b-a35b-instruct`
-(EOL'd 2026-06-11, after only ~a month as the default here) →
-`moonshotai/kimi-k2.6`. If it happens again, consider picking a more
-established/general model over the newest coder release, or a hardcoded
-default may just not be a good fit for this var going forward.
+(and `.env.example` / README).
+
+A **different** failure looks like `404 - {"detail": "Function '<uuid>': Not
+found for account '<id>'"}`. This means the model exists and is documented,
+but isn't enabled for the calling account — being listed on
+build.nvidia.com/docs doesn't guarantee every free-tier account can actually
+invoke it. Don't treat this the same as a 410; the fix isn't "find the
+successor," it's "find a model this account can actually reach" (check the
+account's own build.nvidia.com dashboard).
+
+`NVIDIA_CODE_MODEL` **no longer has a hardcoded coder-model default**, because
+chasing NVIDIA's newest flagship coder release for it kept failing: 
+`qwen/qwen2.5-coder-32b-instruct` (EOL) → `qwen/qwen3-coder-480b-a35b-instruct`
+(EOL'd 2026-06-11 after only ~a month as the default here) →
+`moonshotai/kimi-k2.6` (documented, but 404'd — not enabled for the account
+this was tested against). It now defaults to whatever `NVIDIA_MODEL` is set
+to, since that one is known to work. If you want code-specialization back,
+set `NVIDIA_CODE_MODEL` to a coder model *you've confirmed your own account
+can reach* — don't just swap in another new-looking name from the catalog
+without a way to verify it actually works, since docs existence isn't
+sufficient (see above).
 
 ## The Fusion bridge (critical mental model)
 
