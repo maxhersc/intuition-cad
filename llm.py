@@ -19,9 +19,11 @@ injects the current Fusion design state into every prompt so the LLM always
 knows what geometry exists.
 """
 
+import concurrent.futures
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -114,6 +116,62 @@ CAD_HINT_WORDS  = {
 
 class PipelineError(ValueError):
     """Raised for recoverable pipeline errors shown to the user."""
+
+
+class PipelineCancelled(Exception):
+    """Raised when the user stops an in-progress run (the GUI's Stop button)."""
+
+
+# ─── Cancellation ─────────────────────────────────────────────────────────────
+# A single in-process flag: only one run is ever active at a time (gui_server
+# rejects a second /api/message with 409 while busy), so a module-level Event
+# is enough — no per-run token needed.
+_cancel_flag = threading.Event()
+# Runs blocking calls (LLM requests) off-thread purely so we can stop *waiting*
+# on one without needing to kill it — see call_interruptibly().
+_cancel_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="ai_cad-call"
+)
+
+
+def request_cancel() -> None:
+    """Ask the current run to stop at its next checkpoint (GUI Stop button)."""
+    _cancel_flag.set()
+
+
+def reset_cancel() -> None:
+    """Clear any previous stop request. Call this before starting a new run."""
+    _cancel_flag.clear()
+
+
+def cancel_requested() -> bool:
+    return _cancel_flag.is_set()
+
+
+def raise_if_cancelled() -> None:
+    """Call at loop/stage boundaries; raises PipelineCancelled if stopped."""
+    if _cancel_flag.is_set():
+        raise PipelineCancelled("Stopped by user.")
+
+
+def call_interruptibly(fn, *args, **kwargs):
+    """
+    Run a blocking call (an LLM request) in a worker thread and return its
+    result as soon as it completes, or raise PipelineCancelled as soon as a
+    stop is requested — whichever happens first.
+
+    Python has no safe way to kill a thread, so a cancelled call keeps running
+    to completion in the background and its result is simply discarded. This
+    only stops *waiting* on it — which is what actually matters: Stop feels
+    immediate even during a long or hung request, instead of only taking
+    effect once that request eventually finishes or times out.
+    """
+    future = _cancel_executor.submit(fn, *args, **kwargs)
+    while True:
+        try:
+            return future.result(timeout=0.25)
+        except concurrent.futures.TimeoutError:
+            raise_if_cancelled()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -242,11 +300,12 @@ def send_request_to_fusion(request_type: str, script: str | None = None) -> dict
 def _wait_for_response(request_id: str) -> dict:
     """
     Poll fusion_response.json until its request_id matches *request_id*.
-    Raises PipelineError on timeout.
+    Raises PipelineError on timeout, PipelineCancelled if the user hits Stop.
     """
     deadline = time.monotonic() + RESPONSE_TIMEOUT_SECONDS
 
     while time.monotonic() < deadline:
+        raise_if_cancelled()
         if RESPONSE_PATH.exists():
             try:
                 text = RESPONSE_PATH.read_text(encoding="utf-8")
@@ -514,12 +573,14 @@ def _get_client() -> OpenAI:
 
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
-    try:
-        response = _get_client().chat.completions.create(
+    def _do_call():
+        return _get_client().chat.completions.create(
             model=model or MODEL,
             messages=[{"role": "user", "content": prompt}],
         )
-    except PipelineError:
+    try:
+        response = call_interruptibly(_do_call)
+    except (PipelineError, PipelineCancelled):
         raise
     except Exception as exc:
         raise PipelineError(f"NVIDIA API request failed: {exc}") from exc

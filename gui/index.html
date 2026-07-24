@@ -336,10 +336,12 @@ function renderItem(it){
   const ico = elt("span","ico");
   if (it.status === "running") ico.appendChild(elt("span","spinner"));
   else if (it.status === "error"){ ico.textContent = "✗"; ico.style.color = "var(--red)"; }
+  else if (it.status === "cancelled"){ ico.textContent = "■"; ico.style.color = "var(--faint)"; }
   else { ico.textContent = "✓"; ico.style.color = "var(--green)"; }
   const live = elt("span","live");
   if (it.status === "running") live.innerHTML = "Working… <b>"+escapeHtml(it.stage||"")+"</b>";
   else if (it.status === "error") live.textContent = "Failed";
+  else if (it.status === "cancelled") live.textContent = "Stopped";
   else live.textContent = "Worked for " + (it.duration||1) + "s";
   const caret = elt("span","caret", it.expanded ? "▼" : "▶");
   head.appendChild(ico); head.appendChild(live); head.appendChild(caret);
@@ -478,6 +480,10 @@ function handle(ev){
     case "pause_answered": break;
 
     case "pipeline_done": finalizeRun(ev.summary); break;
+    case "cancelled":
+      if (curRun) { finalizeRun(null, "cancelled"); }
+      else { record(c => c.items.push({type:"assistant", text:"Stopped."})); }
+      break;
     case "error":
       if (curRun) { mutate(r => r.status = "error"); }
       record(c => c.items.push({type:"error", message: ev.message}));
@@ -486,12 +492,19 @@ function handle(ev){
 }
 function mutate(fn){ const c = runningChat(); if (!c || !curRun) return; fn(curRun); touch(c); if (runningId === store.activeId) renderThread(); save(); }
 
-async function finalizeRun(summary){
+async function finalizeRun(summary, status = "done"){
   if (!curRun){ return; }
   const run = curRun;
-  run.status = "done";
+  // Capture the owning chat and whether it's the active one *before* the
+  // await below — the "idle" event (which nulls runningId) can arrive and be
+  // processed while this function is suspended on the render fetch, so
+  // re-deriving from runningId afterward would wrongly see no active chat
+  // and skip the re-render, leaving the thread stuck showing "Working…".
+  const c = runningChat();
+  const wasActive = !!c && c.id === store.activeId;
+  run.status = status;
   run.duration = Math.max(1, Math.round((Date.now() - run.startedAt)/1000));
-  run.summary = summary;
+  if (summary) run.summary = summary;
   run.meta = [run.meta, run.counts].filter(Boolean).join(" · ") || null;
   // snapshot the render so it survives later overwrites (this session only)
   if (run.hasRender){
@@ -500,8 +513,8 @@ async function finalizeRun(summary){
       if (resp.ok){ const blob = await resp.blob(); run.renderURL = URL.createObjectURL(blob); }
     } catch {}
   }
-  const c = runningChat(); if (c) touch(c);
-  if (runningId === store.activeId) renderThread();
+  if (c) touch(c);
+  if (wasActive) renderThread();
   save();
 }
 function endRun(){ curRun = null; runningId = null; busy = false; updateSend(); renderSidebar(); }
@@ -522,7 +535,23 @@ function setPauseUI(on){
   else { $("input").placeholder = "Describe a part…"; maybeStartType(); }
   updateSend();
 }
-function updateSend(){ const has = $("input").value.trim().length>0 || (!!pendingImage && !paused); $("send").disabled = !has || (busy && !paused); $("attachBtn").disabled = busy || paused; }
+const SEND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>';
+const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>';
+function updateSend(){
+  const stopMode = busy && !paused;
+  const btn = $("send");
+  if (btn.classList.contains("stop") !== stopMode){
+    btn.classList.toggle("stop", stopMode);
+    btn.innerHTML = stopMode ? STOP_ICON : SEND_ICON;
+    btn.title = stopMode ? "Stop" : "Send";
+  }
+  if (stopMode) btn.disabled = false;
+  else { const has = $("input").value.trim().length>0 || (!!pendingImage && !paused); btn.disabled = !has; }
+  $("attachBtn").disabled = busy || paused;
+}
+async function stopRun(){
+  try { await fetch("/api/cancel", {method:"POST"}); } catch {}
+}
 
 // ── typewriter placeholder ───────────────────────────────
 // On the empty/hero screen, the composer placeholder types out example
@@ -618,7 +647,7 @@ $("input").addEventListener("input", ()=>{ autoGrow(); updateSend(); });
 $("input").addEventListener("focus", ()=>{ stopType(); $("input").placeholder = paused ? "Type your answer…" : "Describe a part…"; });
 $("input").addEventListener("blur", maybeStartType);
 $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } });
-$("send").addEventListener("click", send);
+$("send").addEventListener("click", ()=>{ if (busy && !paused) stopRun(); else send(); });
 $("attachBtn").addEventListener("click", ()=>{ if(!busy && !paused) $("fileInput").click(); });
 $("fileInput").addEventListener("change", e=>{ pickImage(e.target.files && e.target.files[0]); });
 // paste an image straight into the composer (e.g. a screenshot)

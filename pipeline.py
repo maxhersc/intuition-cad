@@ -41,11 +41,13 @@ from rich.panel import Panel
 
 import llm
 from llm import (
+    PipelineCancelled,
     PipelineError,
     console,
     ensure_fusion_ready,
     format_state_for_prompt,
     get_fusion_state,
+    raise_if_cancelled,
     run_script_in_fusion,
     strip_json_fence,
 )
@@ -161,14 +163,18 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
                 {"type": "image_url",
                  "image_url": {"url": f"data:image/png;base64,{b64}"}},
             ]
-            response = llm._get_client().chat.completions.create(
-                model=VISION_MODEL,
-                messages=[{"role": "user", "content": content}],
-            )
+            def _do_call():
+                return llm._get_client().chat.completions.create(
+                    model=VISION_MODEL,
+                    messages=[{"role": "user", "content": content}],
+                )
+            response = llm.call_interruptibly(_do_call)
             raw = response.choices[0].message.content
             if isinstance(raw, str) and raw.strip():
                 return raw.strip()
             raise PipelineError("empty vision response")
+        except PipelineCancelled:
+            raise  # a stop request is not a vision failure — don't degrade, propagate
         except Exception as exc:  # noqa: BLE001 — degrade to text-only, don't abort
             console.print(
                 f"[{STYLE_WARNING}]  vision model unavailable "
@@ -353,11 +359,13 @@ def run_stage_with_pause(
     """
     qa: list[tuple[str, str]] = []
     for _ in range(MAX_PAUSE_ROUNDS + 1):
+        raise_if_cancelled()
         decision = get_agent_decision(agent_name, build_prompt(qa), image_path, status)
         if decision["tool"] != "pause":
             _thought(decision["thought"])
             return decision
         answer = ask_user(decision["question"])
+        raise_if_cancelled()
         qa.append((decision["question"], answer))
     raise PipelineError(
         f"{agent_name} kept asking questions past {MAX_PAUSE_ROUNDS} rounds."
@@ -505,6 +513,7 @@ def run_builder(
 
     steps: list[dict] = []
     for step_num in range(1, MAX_BUILDER_STEPS + 1):
+        raise_if_cancelled()
         history = ""
         if steps:
             history = _hr(f"STEPS SO FAR ({len(steps)})") + "\n" + "\n".join(
@@ -531,6 +540,7 @@ def run_builder(
 
         if tool == "pause":
             answer = ask_user(decision["question"])
+            raise_if_cancelled()
             steps.append({"tool": "pause", "thought": thought,
                           "status": "answered",
                           "state_text": f"User answered: {answer}"})
@@ -661,6 +671,7 @@ def _escalate_cap(phase: str, issues: list[str]) -> str:
           "how you'd like it fixed for one more attempt."
     )
     answer = ask_user(body)
+    raise_if_cancelled()
     return "" if answer.startswith("(no answer") else answer
 
 
@@ -670,6 +681,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
 
     issues: list[str] = []
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
+        raise_if_cancelled()
         verdict = stage_analysis(ctx, phase, log)
         if verdict.get("pass"):
             return
@@ -686,7 +698,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
         console.print(f"  [{STYLE_WARNING}]accepting {phase} as-is at user request[/]")
         return
     if low in {"abort", "cancel", "stop", "no"}:
-        raise PipelineError(f"Pipeline aborted by user during {phase} review.")
+        raise PipelineCancelled(f"Pipeline stopped by user during {phase} review.")
 
     # treat anything else as guidance for one final attempt
     proposals = [f"User guidance: {choice}"]
@@ -761,9 +773,13 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
     stage_requirements(ctx)
+    raise_if_cancelled()
     stage_plan(ctx)
+    raise_if_cancelled()
     build_and_review("geometryAgent", ctx, "geometry", log)
+    raise_if_cancelled()
     stage_materials_planning(ctx)
+    raise_if_cancelled()
     build_and_review("materialsAgent", ctx, "materials", log)
 
     # ── finishDesign ─────────────────────────────────────────────────────

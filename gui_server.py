@@ -16,6 +16,7 @@ Transport:
   GET  /api/events      SSE stream of pipeline events
   POST /api/message     {text}  — start a design / chat
   POST /api/answer      {text}  — answer the agent's current pause
+  POST /api/cancel      {}      — stop the in-progress run
   GET  /api/render      latest Fusion render (PNG) or 204
   GET  /api/status      model + agent roster + busy flag
 """
@@ -96,6 +97,7 @@ def _run_message(text: str, history: list[dict] | None = None,
     it forces the design path and is shown to the requirements agent.
     """
     hist = history if history is not None else _history
+    llm.reset_cancel()
     try:
         if DEMO:
             _run_demo(text)
@@ -106,12 +108,17 @@ def _run_message(text: str, history: list[dict] | None = None,
                                   reference_image=reference_image)
             return
         decision = pipeline.orchestrator_triage(text, hist)
+        if llm.cancel_requested():
+            _broadcast({"kind": "cancelled"})
+            return
         if decision["tool"] == "chat":
             message = decision.get("message", "")
             _broadcast({"kind": "chat", "message": message})
         else:
             brief = decision.get("brief", text)
             pipeline.run_pipeline(brief)
+    except pipeline.PipelineCancelled:
+        _broadcast({"kind": "cancelled"})
     except pipeline.PipelineError as exc:
         _broadcast({"kind": "error", "message": str(exc)})
     except Exception as exc:  # noqa: BLE001 — surface anything to the UI
@@ -125,6 +132,8 @@ def _run_message(text: str, history: list[dict] | None = None,
 def _run_demo(text: str) -> None:
     def step(delay, event):
         time.sleep(delay)
+        if llm.cancel_requested():
+            raise pipeline.PipelineCancelled("Stopped by user.")
         _broadcast(event)
 
     state1 = {"design_name": "ai_CAD Demo", "bodies": [], "sketches": [],
@@ -319,6 +328,21 @@ def answer():
         return jsonify({"error": "no pause is waiting"}), 400
     _pending_pause["answer"] = text
     ev.set()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/cancel", methods=["POST"])
+def cancel():
+    with _busy_lock:
+        if not _busy:
+            return jsonify({"error": "nothing is running"}), 400
+    llm.request_cancel()
+    # If a pause is waiting on the user's answer, unblock it immediately so
+    # ask_user() returns right away instead of waiting out its hour-long timeout.
+    ev = _pending_pause.get("event")
+    if ev is not None:
+        _pending_pause["answer"] = ""
+        ev.set()
     return jsonify({"ok": True})
 
 
