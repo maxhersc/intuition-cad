@@ -17,8 +17,12 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
   `pause_answered`, `pipeline_done`, `error`, plus `busy`/`idle`/`connected`.
   **If you add an event kind in `pipeline.py`, add a case in `handle()` here** or
   it's silently ignored.
-- **User input goes back** via `POST /api/message` `{text, history}` and pauses
-  via `POST /api/answer` `{text}`. `GET /api/render` serves the latest render.
+- **User input goes back** via `POST /api/message` `{text, history, image?}` and
+  pauses via `POST /api/answer` `{text}`. `GET /api/render` serves the latest
+  render. `image` is an optional reference photo the user attaches with the `+`
+  button in the composer, sent as a `data:` URL; the server decodes it to
+  `llm.REFERENCE_PATH`, forces the design path (skipping triage), and shows it to
+  the requirements agent's vision model.
 - One run at a time server-side; a second message while busy gets a 409.
 
 ## Client data model & persistence
@@ -32,7 +36,9 @@ Items: `user`, `assistant`, `run` (with a `log[]` and, when done, `summary` /
   (`{chats, activeId, sidebarOpen}`). They survive reload/restart, per browser
   (or per WKWebView data store in the desktop app).
 - Render images are **not** persisted (too big for localStorage) — a completed
-  run keeps its render only for the current session, via a blob URL.
+  run keeps its render only for the current session, via a blob URL. A `user`
+  item's attached reference photo (`imageURL`) is stripped on save for the same
+  reason, so it too shows only for the current session.
 - Rendering re-renders the active chat from items on each event; expand state and
   scroll position are preserved. Keep that in mind before switching to
   incremental DOM mutation.

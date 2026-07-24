@@ -61,6 +61,7 @@ _client = None
 REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
 RESPONSE_PATH = Path(__file__).with_name("fusion_response.json")
 RENDER_PATH   = Path(__file__).with_name("latest_render.png")
+REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # ─── Constants ────────────────────────────────────────────────────────────────

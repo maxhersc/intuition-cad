@@ -126,6 +126,7 @@ class PipelineContext:
     materials_plan: dict | None = None
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
+    reference_image: Path | None = None
 
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
@@ -405,16 +406,32 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
 def stage_requirements(ctx: PipelineContext) -> dict:
     _stage_banner("Requirements", "requirementsAgent")
 
+    has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
+
     def build(qa):
+        ref_note = ""
+        if has_ref:
+            ref_note = (
+                _hr("REFERENCE PHOTO")
+                + "\nThe user attached the reference photo shown to you as an image. "
+                  "Treat it as the primary visual description of the part: infer its "
+                  "shape, proportions, and features from the photo, and use the text "
+                  "brief to resolve exact dimensions, units, and anything the photo "
+                  "cannot convey."
+            )
         return (
             _instructions("requirementsAgent")
             + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
+            + ref_note
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nProduce the requirements JSON now, or pause to ask a question."
         )
 
-    decision = run_stage_with_pause("requirementsAgent", build, status="specifying...")
+    decision = run_stage_with_pause(
+        "requirementsAgent", build,
+        image_path=ctx.reference_image if has_ref else None,
+        status="specifying...")
     ctx.requirements = decision["spec"]
     console.print(f"  [{STYLE_SUCCESS}]✓[/] spec captured "
                   f"[{STYLE_DIM}]({len(ctx.requirements.get('features', []))} feature(s))[/]")
@@ -715,8 +732,12 @@ def stage_materials_planning(ctx: PipelineContext) -> dict:
 # Full pipeline
 # ═══════════════════════════════════════════════════════════════════════════
 
-def run_pipeline(brief: str) -> str:
-    """Run the eight-agent pipeline for *brief*. Returns a summary string."""
+def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
+    """Run the eight-agent pipeline for *brief*. Returns a summary string.
+
+    *reference_image*, when given, is a photo the user attached; the
+    requirements stage shows it to the vision model to read the part's shape.
+    """
     ensure_fusion_ready()
     run_dir = llm.create_run_log_dir(brief)
     seq = {"n": 0}
@@ -733,7 +754,9 @@ def run_pipeline(brief: str) -> str:
             shutil.copy2(RENDER_PATH, step_dir / "render.png")
 
     emit("pipeline_start", brief=brief)
-    ctx = PipelineContext(brief=brief)
+    ctx = PipelineContext(brief=brief, reference_image=reference_image)
+    if reference_image is not None and Path(reference_image).exists():
+        emit("note", text="Using the attached reference photo.")
     ctx.refresh_state()
     emit("state", state=ctx.state, state_text=ctx.state_text)
 

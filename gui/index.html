@@ -111,6 +111,8 @@
   .msg { display: flex; flex-direction: column; }
   .msg.user { align-items: flex-end; }
   .msg.user .body { background: var(--surface); border-radius: 20px; padding: 10px 16px; max-width: 80%; white-space: pre-wrap; word-break: break-word; }
+  .msg.user .body img.ref { display: block; max-width: 260px; max-height: 260px; border-radius: 12px; margin: 0 0 8px; }
+  .msg.user .body img.ref:only-child { margin-bottom: 0; }
   .msg.assistant .body { padding: 2px; white-space: pre-wrap; word-break: break-word; }
 
   .activity { display: flex; flex-direction: column; }
@@ -140,8 +142,18 @@
 
   .composer { flex: none; padding: 6px 18px 18px; }
   .composer-inner { max-width: var(--col); margin: 0 auto; }
-  .inputwrap { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 26px; padding: 8px 8px 8px 18px; }
+  .inputwrap { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 26px; padding: 8px; }
   .inputwrap.pause { border-color: rgba(255,255,255,0.28); }
+  .attach { flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; background: transparent; color: var(--dim); display: grid; place-items: center; }
+  .attach:hover { background: var(--hover); color: var(--text); }
+  .attach:disabled { opacity: .35; cursor: default; }
+  .attach svg { width: 20px; height: 20px; }
+  .attach-preview { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 6px 10px; }
+  .attach-preview[hidden] { display: none; }
+  .thumb { position: relative; width: 58px; height: 58px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #1a1a1a; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb .rm { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; border: none; background: rgba(0,0,0,.62); color: #fff; cursor: pointer; display: grid; place-items: center; font-size: 13px; line-height: 1; padding: 0; }
+  .thumb .rm:hover { background: rgba(0,0,0,.85); }
   textarea { flex: 1; background: none; border: none; resize: none; color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; max-height: 200px; outline: none; padding: 6px 0; }
   textarea::placeholder { color: var(--faint); }
   .send { flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; background: var(--send); color: #1a1a1a; display: grid; place-items: center; }
@@ -182,12 +194,17 @@
 
     <div class="composer">
       <div class="composer-inner">
+        <div class="attach-preview" id="attachPreview" hidden></div>
         <div class="inputwrap" id="inputwrap">
+          <button class="attach" id="attachBtn" title="Add reference photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
           <textarea id="input" rows="1" placeholder="Describe a part…"></textarea>
           <button class="send" id="send" disabled title="Send">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>
           </button>
         </div>
+        <input type="file" id="fileInput" accept="image/*" hidden>
         <div class="foot">ai_CAD runs eight agents to design your part.</div>
       </div>
     </div>
@@ -215,6 +232,7 @@ let store = { chats: [], activeId: null, sidebarOpen: true };
 let runningId = null;     // chat id with an in-flight run
 let curRun = null;        // reference to the in-flight run item
 let busy = false, paused = false;
+let pendingImage = null;  // {dataURL, name} — a reference photo staged in the composer
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function activeChat(){ return store.chats.find(c => c.id === store.activeId) || null; }
@@ -231,7 +249,7 @@ function save(){
   saveTimer = setTimeout(() => {
     const clean = { activeId: store.activeId, sidebarOpen: store.sidebarOpen,
       chats: store.chats.map(c => ({ id:c.id, title:c.title, createdAt:c.createdAt, updatedAt:c.updatedAt,
-        items: c.items.map(it => { const {renderURL, ...rest} = it; return rest; }) })) };
+        items: c.items.map(it => { const {renderURL, imageURL, ...rest} = it; return rest; }) })) };
     try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch {}
   }, 250);
 }
@@ -277,7 +295,12 @@ function renderThread(){
 }
 
 function renderItem(it){
-  if (it.type === "user"){ const m=elt("div","msg user"); m.appendChild(elt("div","body",it.text)); return m; }
+  if (it.type === "user"){
+    const m=elt("div","msg user"); const body=elt("div","body");
+    if (it.imageURL){ const img=elt("img"); img.className="ref"; img.alt="reference photo"; img.src=it.imageURL; img.onerror=()=>img.remove(); body.appendChild(img); }
+    if (it.text) body.appendChild(document.createTextNode(it.text));
+    m.appendChild(body); return m;
+  }
   if (it.type === "assistant"){ const m=elt("div","msg assistant"); m.appendChild(elt("div","body",it.text)); return m; }
   if (it.type === "error"){ const b=elt("div","banner-error"); b.appendChild(elt("b",null,"Something went wrong")); b.appendChild(document.createTextNode(it.message)); return b; }
   // run
@@ -460,12 +483,33 @@ function setPauseUI(on){
   if (on) $("input").focus();
   updateSend();
 }
-function updateSend(){ const has = $("input").value.trim().length>0; $("send").disabled = !has || (busy && !paused); }
+function updateSend(){ const has = $("input").value.trim().length>0 || (!!pendingImage && !paused); $("send").disabled = !has || (busy && !paused); $("attachBtn").disabled = busy || paused; }
+
+// ── reference photo ──────────────────────────────────────
+function renderAttachPreview(){
+  const box = $("attachPreview");
+  box.innerHTML = "";
+  if (!pendingImage){ box.hidden = true; return; }
+  box.hidden = false;
+  const thumb = elt("div","thumb");
+  const img = elt("img"); img.src = pendingImage.dataURL; img.alt = pendingImage.name || "reference photo";
+  const rm = elt("button","rm","×"); rm.title = "Remove"; rm.type = "button";
+  rm.onclick = clearPendingImage;
+  thumb.appendChild(img); thumb.appendChild(rm); box.appendChild(thumb);
+}
+function clearPendingImage(){ pendingImage = null; $("fileInput").value = ""; renderAttachPreview(); updateSend(); }
+function pickImage(file){
+  if (!file || !file.type.startsWith("image/")) return;
+  const reader = new FileReader();
+  reader.onload = () => { pendingImage = { dataURL: reader.result, name: file.name }; renderAttachPreview(); updateSend(); };
+  reader.readAsDataURL(file);
+}
 function autoGrow(){ const t=$("input"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,200)+"px"; }
 
 async function send(){
   const input = $("input"); const text = input.value.trim();
-  if (!text) return;
+  const image = pendingImage;   // a reference photo only rides along on a fresh design
+  if (!text && (paused || !image)) return;
   if (paused){
     input.value=""; autoGrow(); paused=false; setPauseUI(false);
     const c = runningChat(); if (c){ c.items.push({type:"user", text}); if (runningId===store.activeId) renderThread(); save(); }
@@ -475,13 +519,16 @@ async function send(){
   if (busy) return;
   let c = activeChat(); if (!c) c = newChat();
   input.value=""; autoGrow();
-  c.items.push({type:"user", text});
-  if (c.title === "New chat") c.title = text.slice(0,42);
+  if (image) clearPendingImage();
+  c.items.push({type:"user", text, imageURL: image ? image.dataURL : undefined});
+  if (c.title === "New chat") c.title = (text || "Reference photo").slice(0,42);
   touch(c);
   const history = buildHistory(c);
   runningId = c.id; busy = true; curRun = null;
   renderThread(); renderSidebar(); updateSend(); save();
-  const res = await fetch("/api/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text, history})});
+  const body = {text, history};
+  if (image) body.image = image.dataURL;
+  const res = await fetch("/api/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   if (res.status === 409){ busy=false; runningId=null; updateSend(); renderSidebar(); record(cc => cc.items.push({type:"assistant", text:"A design is already running — one moment."})); }
 }
 
@@ -491,6 +538,8 @@ function renderAll(){ renderSidebar(); renderThread(); applySidebar(); }
 $("input").addEventListener("input", ()=>{ autoGrow(); updateSend(); });
 $("input").addEventListener("keydown", e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); } });
 $("send").addEventListener("click", send);
+$("attachBtn").addEventListener("click", ()=>{ if(!busy && !paused) $("fileInput").click(); });
+$("fileInput").addEventListener("change", e=>{ pickImage(e.target.files && e.target.files[0]); });
 $("newBtn").addEventListener("click", ()=>{ if(!busy) newChat(); });
 $("collapseBtn").addEventListener("click", toggleSidebar);
 $("openBtn").addEventListener("click", toggleSidebar);

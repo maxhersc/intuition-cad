@@ -21,6 +21,8 @@ Transport:
 """
 
 import argparse
+import base64
+import binascii
 import json
 import queue
 import threading
@@ -84,16 +86,24 @@ def _set_busy(value: bool) -> None:
     _broadcast({"kind": "busy" if value else "idle"})
 
 
-def _run_message(text: str, history: list[dict] | None = None) -> None:
+def _run_message(text: str, history: list[dict] | None = None,
+                 reference_image: Path | None = None) -> None:
     """Triage the message and run either chat or the full design pipeline.
 
     *history* is the active chat's prior turns, sent by the browser so each
     chat carries its own context. Falls back to the process-global history.
+    *reference_image*, when given, is a photo the user attached in the composer;
+    it forces the design path and is shown to the requirements agent.
     """
     hist = history if history is not None else _history
     try:
         if DEMO:
             _run_demo(text)
+            return
+        # A reference photo is only meaningful for a design, so skip triage.
+        if reference_image is not None:
+            pipeline.run_pipeline(text or "Design the part shown in the reference photo.",
+                                  reference_image=reference_image)
             return
         decision = pipeline.orchestrator_triage(text, hist)
         if decision["tool"] == "chat":
@@ -259,6 +269,26 @@ def events():
                              "Connection": "keep-alive"})
 
 
+def _save_reference_image(data_url: str) -> Path | None:
+    """Decode a ``data:image/...;base64,...`` URL from the composer to a file.
+
+    Returns the saved path, or None if the payload is missing/malformed.
+    """
+    if not isinstance(data_url, str) or "," not in data_url:
+        return None
+    header, _, b64 = data_url.partition(",")
+    if "base64" not in header:
+        return None
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not raw:
+        return None
+    llm.REFERENCE_PATH.write_bytes(raw)
+    return llm.REFERENCE_PATH
+
+
 @app.route("/api/message", methods=["POST"])
 def message():
     global _busy
@@ -267,7 +297,8 @@ def message():
     history = payload.get("history")
     if not isinstance(history, list):
         history = None
-    if not text:
+    reference_image = _save_reference_image(payload.get("image", ""))
+    if not text and reference_image is None:
         return jsonify({"error": "empty message"}), 400
     with _busy_lock:
         if _busy:
@@ -275,7 +306,8 @@ def message():
         _busy = True
     _broadcast({"kind": "busy"})
     _broadcast({"kind": "user_message", "text": text})
-    threading.Thread(target=_run_message, args=(text, history), daemon=True).start()
+    threading.Thread(target=_run_message, args=(text, history, reference_image),
+                     daemon=True).start()
     return jsonify({"ok": True})
 
 
