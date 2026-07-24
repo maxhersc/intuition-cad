@@ -279,19 +279,21 @@ class DesignStatusPrinter:
 # Fusion IPC helpers
 # ═══════════════════════════════════════════════════════════════════════════
 
-def send_request_to_fusion(request_type: str, script: str | None = None) -> dict:
+def send_request_to_fusion(request_type: str, script: str | None = None,
+                           **extra) -> dict:
     """
     Write a request to fusion_request.json, then block until Fusion writes a
     matching response to fusion_response.json.
 
     Args:
-        request_type: "execute_script" or "get_state"
+        request_type: "execute_script", "get_state", or "revert"
         script:       Python source string (required for execute_script)
+        **extra:      additional request fields (e.g. revert's timeline_marker)
 
     Returns the full response dict.
     """
     request_id = str(uuid.uuid4())
-    request: dict = {"request_id": request_id, "type": request_type}
+    request: dict = {"request_id": request_id, "type": request_type, **extra}
     if script is not None:
         request["script"] = script
 
@@ -335,6 +337,18 @@ def get_fusion_state() -> dict:
 def run_script_in_fusion(script: str) -> dict:
     """Execute *script* in Fusion. Returns the full response dict."""
     return send_request_to_fusion("execute_script", script=script)
+
+
+def revert_design_to(timeline_marker: int, param_names: list[str]) -> dict:
+    """
+    Roll the design back to a baseline recorded at the start of a design run:
+    delete timeline features past *timeline_marker* and any user parameter not
+    in *param_names*. Used when the user edits an earlier message, discarding
+    the run that produced the geometry. Returns the full response dict.
+    """
+    return send_request_to_fusion("revert",
+                                  timeline_marker=int(timeline_marker),
+                                  param_names=list(param_names))
 
 
 def ensure_fusion_ready():

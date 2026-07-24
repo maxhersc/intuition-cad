@@ -121,6 +121,39 @@
   .msg.user .body img.ref:only-child { margin-bottom: 0; }
   .msg.assistant .body { padding: 2px; white-space: pre-wrap; word-break: break-word; }
 
+  /* hover-revealed copy/edit actions under a user message */
+  .msg-actions { display: flex; gap: 2px; margin: 4px 2px 0; opacity: 0; transition: opacity .12s; }
+  .msg.user:hover .msg-actions, .msg-actions:focus-within, .msg-actions.show { opacity: 1; }
+  .msg-actions button {
+    display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: none; border-radius: 7px; background: transparent; color: var(--faint);
+    cursor: pointer; transition: background .12s, color .12s;
+  }
+  .msg-actions button:hover { background: var(--hover); color: var(--text); }
+  .msg-actions button:disabled { opacity: .35; cursor: default; }
+  .msg-actions button:disabled:hover { background: transparent; color: var(--faint); }
+  .msg-actions button.ok { color: var(--green); }
+  .msg-actions svg { width: 15px; height: 15px; }
+
+  /* inline edit form, sized to match the bubble it replaces */
+  .msg-edit { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 80%; }
+  .msg-edit textarea {
+    width: 100%; background: var(--bg); border: 1px solid var(--accent-border);
+    border-radius: 16px; padding: 10px 14px; color: var(--text);
+    font-family: var(--sans); font-size: 15px; line-height: 1.5; resize: none;
+    outline: none; box-shadow: 0 0 0 3px var(--accent-soft); max-height: 320px;
+  }
+  .msg-edit .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .msg-edit .row button {
+    border: 1px solid var(--border); border-radius: 16px; padding: 6px 14px;
+    background: transparent; color: var(--dim); font-size: 13.5px; cursor: pointer;
+  }
+  .msg-edit .row button:hover { background: var(--hover); color: var(--text); }
+  .msg-edit .row button.primary { background: var(--accent); border-color: var(--accent); color: #faf9f5; }
+  .msg-edit .row button.primary:hover { filter: brightness(1.1); }
+  .msg-edit .row button:disabled { opacity: .4; cursor: default; }
+  .msg-edit .note { font-size: 12px; color: var(--faint); text-align: right; }
+
   .activity { display: flex; flex-direction: column; }
   .activity-head { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; color: var(--dim); font-size: 14px; width: fit-content; padding: 3px 0; }
   .activity-head:hover { color: var(--text); }
@@ -249,6 +282,7 @@ let runningId = null;     // chat id with an in-flight run
 let curRun = null;        // reference to the in-flight run item
 let busy = false, paused = false;
 let pendingImage = null;  // {dataURL, name} — a reference photo staged in the composer
+let editing = null;       // index into the active chat's items being edited, or null
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function activeChat(){ return store.chats.find(c => c.id === store.activeId) || null; }
@@ -272,13 +306,14 @@ function save(){
 
 // ── chat ops ─────────────────────────────────────────────
 function newChat(){
+  editing = null;                       // an item index only means something per-chat
   const a = activeChat();
   if (a && a.items.length === 0) { store.activeId = a.id; renderAll(); return a; } // reuse empty
   const c = { id: uid(), title: "New chat", createdAt: Date.now(), updatedAt: Date.now(), items: [] };
   store.chats.unshift(c); store.activeId = c.id; save(); renderAll(); $("input").focus();
   return c;
 }
-function selectChat(id){ store.activeId = id; if (isNarrow()) closeSidebar(); renderAll(); }
+function selectChat(id){ editing = null; store.activeId = id; if (isNarrow()) closeSidebar(); renderAll(); }
 function deleteChat(id){
   if (id === runningId) return;
   store.chats = store.chats.filter(c => c.id !== id);
@@ -307,7 +342,7 @@ function renderThread(){
   }
   threadEl.classList.remove("empty");
   stopType(); $("input").placeholder = paused ? "Type your answer…" : "Describe a part…";
-  c.items.forEach(it => threadInner.appendChild(renderItem(it)));
+  c.items.forEach((it, i) => threadInner.appendChild(renderItem(it, i)));
   // Bridge the gap between sending and the first pipeline event (triage runs on
   // the slow free tier) so the user sees the system is working immediately.
   const last = c.items[c.items.length - 1];
@@ -321,12 +356,17 @@ function renderThread(){
   if (near) requestAnimationFrame(() => { threadEl.scrollTop = threadEl.scrollHeight; });
 }
 
-function renderItem(it){
+const ICON_COPY  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg>';
+const ICON_EDIT  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18 10l-4-4L4 16v4zM14 6l4 4"/></svg>';
+
+function renderItem(it, idx){
   if (it.type === "user"){
+    if (editing === idx) return renderUserEdit(it, idx);
     const m=elt("div","msg user"); const body=elt("div","body");
     if (it.imageURL){ const img=elt("img"); img.className="ref"; img.alt="reference photo"; img.src=it.imageURL; img.onerror=()=>img.remove(); body.appendChild(img); }
     if (it.text) body.appendChild(document.createTextNode(it.text));
-    m.appendChild(body); return m;
+    m.appendChild(body); m.appendChild(renderMsgActions(it, idx)); return m;
   }
   if (it.type === "assistant"){ const m=elt("div","msg assistant"); m.appendChild(elt("div","body",it.text)); return m; }
   if (it.type === "error"){ const b=elt("div","banner-error"); b.appendChild(elt("b",null,"Something went wrong")); b.appendChild(document.createTextNode(it.message)); return b; }
@@ -374,6 +414,147 @@ function renderLog(l){
   return line;
 }
 function escapeHtml(s){ return (s||"").replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m])); }
+
+// ── user message actions: copy + edit ────────────────────
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    // navigator.clipboard needs a secure context — fall back for plain http://
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove(); return ok;
+    } catch { return false; }
+  }
+}
+
+function renderMsgActions(it, idx){
+  const row = elt("div","msg-actions");
+
+  const copy = elt("button"); copy.type = "button";
+  copy.innerHTML = ICON_COPY; copy.title = "Copy"; copy.setAttribute("aria-label","Copy message");
+  copy.disabled = !it.text;                       // nothing to copy on an image-only turn
+  copy.onclick = async () => {
+    const ok = await copyText(it.text || "");
+    if (!ok) { copy.title = "Copy failed"; return; }
+    copy.innerHTML = ICON_CHECK; copy.classList.add("ok"); copy.title = "Copied";
+    row.classList.add("show");                    // keep visible after the pointer leaves
+    setTimeout(() => {
+      copy.innerHTML = ICON_COPY; copy.classList.remove("ok"); copy.title = "Copy";
+      row.classList.remove("show");
+    }, 1400);
+  };
+  row.appendChild(copy);
+
+  const edit = elt("button"); edit.type = "button";
+  edit.innerHTML = ICON_EDIT; edit.setAttribute("aria-label","Edit message");
+  edit.disabled = busy || paused;
+  edit.title = edit.disabled ? "Can't edit while a run is in progress" : "Edit";
+  edit.onclick = () => { editing = idx; renderThread(); };
+  row.appendChild(edit);
+
+  return row;
+}
+
+// The earliest design baseline among *items* — the point to roll Fusion back
+// to if all of them are discarded. Runs record it from their first state event.
+function earliestBaseline(items){
+  let best = null;
+  for (const it of items){
+    if (it.type !== "run" || !it.baseline) continue;
+    if (!best || it.baseline.marker < best.marker) best = it.baseline;
+  }
+  return best;
+}
+
+function renderUserEdit(it, idx){
+  const c = activeChat();
+  const wrap = elt("div","msg user");
+  const form = elt("div","msg-edit");
+
+  const ta = elt("textarea"); ta.value = it.text || ""; ta.rows = 1;
+  ta.setAttribute("aria-label","Edit message");
+  form.appendChild(ta);
+
+  const discarded = c ? c.items.slice(idx + 1) : [];
+  const baseline  = earliestBaseline(discarded);
+  const runs      = discarded.filter(x => x.type === "run").length;
+  if (discarded.length){
+    form.appendChild(elt("div","note", baseline
+      ? `Resending discards ${runs} design run${runs===1?"":"s"} and removes the geometry ${runs===1?"it":"they"} built from your Fusion design.`
+      : `Resending discards ${discarded.length} later message${discarded.length===1?"":"s"}.`));
+  }
+
+  const row = elt("div","row");
+  const cancel = elt("button", null, "Cancel"); cancel.type = "button";
+  cancel.onclick = () => { editing = null; renderThread(); };
+  const save = elt("button","primary", baseline ? "Discard & resend" : "Resend");
+  save.type = "button";
+  save.onclick = () => submitEdit(idx, ta.value);
+  row.appendChild(cancel); row.appendChild(save);
+  form.appendChild(row);
+  wrap.appendChild(form);
+
+  const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };
+  ta.addEventListener("input", grow);
+  ta.addEventListener("keydown", e => {
+    if (e.key === "Escape"){ e.preventDefault(); editing = null; renderThread(); }
+    else if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); submitEdit(idx, ta.value); }
+  });
+  requestAnimationFrame(() => { grow(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  return wrap;
+}
+
+async function revertDesign(baseline){
+  try {
+    const r = await fetch("/api/revert", {
+      method: "POST", headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({marker: baseline.marker, params: baseline.params || []}),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return { error: data.error || ("HTTP " + r.status) };
+    return data;
+  } catch (e){ return { error: String((e && e.message) || e) }; }
+}
+
+async function submitEdit(idx, newText){
+  const c = activeChat();
+  if (!c || busy || paused) return;
+  const orig = c.items[idx];
+  if (!orig || orig.type !== "user") return;
+  const text = (newText || "").trim();
+  if (!text && !orig.imageURL) return;           // don't resend an empty turn
+
+  const discarded = c.items.slice(idx + 1);
+  const baseline  = earliestBaseline(discarded);
+  editing = null;
+
+  // Undo the geometry *before* touching the transcript: if the revert fails we
+  // want the conversation left intact rather than half-rewound.
+  let partialNote = null;
+  if (baseline){
+    const res = await revertDesign(baseline);
+    if (res.error){
+      c.items.push({type:"error",
+        message: "Couldn't revert the Fusion design: " + res.error +
+                 "\nYour message was not resent, so the transcript still matches the design."});
+      touch(c); renderThread(); save(); return;
+    }
+    const rb = res.rollback || {};
+    if (rb.complete === false){
+      partialNote = "Note: some of the previous design couldn't be removed automatically" +
+                    (rb.remaining?.length ? " (" + rb.remaining.join(", ") + ")" : "") +
+                    ". You may want to clean those up in Fusion.";
+    }
+  }
+
+  c.items = c.items.slice(0, idx);               // drop this turn and everything after
+  // Added after the truncation above, or it would be sliced straight back off.
+  if (partialNote) c.items.push({type:"assistant", text: partialNote});
+  await dispatchMessage(c, text, orig.imageURL || null);
+}
 
 // ── rendering: sidebar ───────────────────────────────────
 function renderSidebar(){
@@ -458,7 +639,7 @@ function handle(ev){
     case "chat": record(c => c.items.push({type:"assistant", text: ev.message})); break;
 
     case "pipeline_start":
-      record(c => { curRun = {type:"run", status:"running", stage:"", log:[], expanded:false, startedAt:Date.now(), hasRender:false, counts:null, meta:null}; c.items.push(curRun); });
+      record(c => { curRun = {type:"run", status:"running", stage:"", log:[], expanded:false, startedAt:Date.now(), hasRender:false, counts:null, meta:null, baseline:null}; c.items.push(curRun); });
       break;
     case "stage": mutate(r => { r.stage = STAGE_VERB[ev.agent]||ev.label; r.log.push({label: ev.label, text: ev.agent, dim:true}); }); break;
     case "thought": mutate(r => r.log.push({text: ev.text, dim:true})); break;
@@ -472,7 +653,18 @@ function handle(ev){
     case "proposals": mutate(r => (ev.items||[]).forEach(i => r.log.push({label:"fix", text:"→ "+i, dim:true}))); break;
     case "materials_plan": mutate(r => { r.meta = ev.material + (ev.process?" · "+ev.process:""); r.log.push({label:"material", text: ev.material}); }); break;
     case "build_done": mutate(r => r.log.push({cls:"ok", mark:"✓ ", text: ev.summary})); break;
-    case "state": mutate(r => { if (ev.state){ const b=ev.state.bodies?.length||0, p=ev.state.parameters?.length||0; r.counts = `${b} body${b===1?"":"ies"} · ${p} params`; } }); break;
+    case "state": mutate(r => {
+      if (!ev.state) return;
+      const b=ev.state.bodies?.length||0, p=ev.state.parameters?.length||0;
+      r.counts = `${b} body${b===1?"":"ies"} · ${p} params`;
+      // The first state of a run is emitted by run_pipeline before anything is
+      // built, so it *is* the pre-run baseline: what to roll back to if this
+      // run is later discarded by editing an earlier message.
+      if (!r.baseline){
+        r.baseline = { marker: ev.state.timeline?.length || 0,
+                       params: (ev.state.parameters||[]).map(x => x.name).filter(Boolean) };
+      }
+    }); break;
     case "render": mutate(r => r.hasRender = true); break;
     case "escalation": mutate(r => r.log.push({label:"review", text:`${ev.phase} review stalled — answer below`, dim:true})); break;
 
@@ -628,14 +820,20 @@ async function send(){
   let c = activeChat(); if (!c) c = newChat();
   input.value=""; autoGrow();
   if (image) clearPendingImage();
-  c.items.push({type:"user", text, imageURL: image ? image.dataURL : undefined});
+  await dispatchMessage(c, text, image ? image.dataURL : null);
+}
+
+// Append a user turn to *c* and start a run for it. Shared by the composer and
+// by resending an edited message.
+async function dispatchMessage(c, text, imageDataURL){
+  c.items.push({type:"user", text, imageURL: imageDataURL || undefined});
   if (c.title === "New chat") c.title = (text || "Reference photo").slice(0,42);
   touch(c);
   const history = buildHistory(c);
   runningId = c.id; busy = true; curRun = null;
   renderThread(); renderSidebar(); updateSend(); save();
   const body = {text, history};
-  if (image) body.image = image.dataURL;
+  if (imageDataURL) body.image = imageDataURL;
   const res = await fetch("/api/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   if (res.status === 409){ busy=false; runningId=null; updateSend(); renderSidebar(); record(cc => cc.items.push({type:"assistant", text:"A design is already running — one moment."})); }
 }

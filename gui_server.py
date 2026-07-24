@@ -17,6 +17,7 @@ Transport:
   POST /api/message     {text}  — start a design / chat
   POST /api/answer      {text}  — answer the agent's current pause
   POST /api/cancel      {}      — stop the in-progress run
+  POST /api/revert      {marker, params} — undo geometry back to a baseline
   GET  /api/render      latest Fusion render (PNG) or 204
   GET  /api/status      model + agent roster + busy flag
 """
@@ -344,6 +345,39 @@ def cancel():
         _pending_pause["answer"] = ""
         ev.set()
     return jsonify({"ok": True})
+
+
+@app.route("/api/revert", methods=["POST"])
+def revert():
+    """Undo geometry back to a baseline recorded at the start of a design run.
+
+    Called when the user edits an earlier message: the runs after it are being
+    discarded from the transcript, so the geometry they built is discarded too.
+    """
+    payload = request.get_json(silent=True) or {}
+    marker = payload.get("marker")
+    params = payload.get("params") or []
+    if not isinstance(marker, int) or marker < 0:
+        return jsonify({"error": "marker must be a non-negative integer"}), 400
+    if not isinstance(params, list):
+        return jsonify({"error": "params must be a list"}), 400
+    with _busy_lock:
+        if _busy:
+            return jsonify({"error": "a run is in progress"}), 409
+    if DEMO:
+        # No Fusion in demo mode — report success so the UI flow stays testable.
+        return jsonify({"ok": True, "demo": True,
+                        "rollback": {"attempted": False, "complete": True,
+                                     "timeline_removed": 0, "params_removed": 0,
+                                     "remaining": []}})
+    try:
+        response = llm.revert_design_to(marker, params)
+    except llm.PipelineError as exc:
+        return jsonify({"error": str(exc)}), 502
+    if response.get("status") != "success":
+        return jsonify({"error": response.get("error") or "revert failed"}), 502
+    return jsonify({"ok": True, "rollback": response.get("rollback") or {},
+                    "stdout": response.get("stdout", "")})
 
 
 @app.route("/api/render")
