@@ -15,9 +15,13 @@
     --border: rgba(31,29,25,0.10);
     --text: #1f1d1a;
     --dim: #57544d;
-    --faint: #8d897f;
-    --red: #b24a3b;
-    --green: #5c7d4f;
+    /* --faint/--green/--red are darkened to clear WCAG AA (4.5:1) on every
+       surface in the palette, not just --bg. They carry small text (10–13px
+       labels, status words, metadata), so the large-text 3:1 allowance
+       doesn't apply. Hue and saturation are unchanged — lightness only. */
+    --faint: #68655d;
+    --red: #a94638;
+    --green: #506d45;
     --send: #d8d4c9;
     --accent: #2f4b6e;
     --accent-2: #436486;
