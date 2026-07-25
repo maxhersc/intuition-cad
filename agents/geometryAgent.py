@@ -90,6 +90,15 @@ USER PARAMETERS
 
 SKETCHES
   s = root.sketches.add(root.xYConstructionPlane)   # or xZ / yZ construction plane
+
+  PICK THE PLANE FROM THE PART'S UPRIGHT ORIENTATION. An extrude goes
+  PERPENDICULAR to its sketch plane, so:
+    xY  -> extrudes along +Z (UP).  Use this for anything that stands upright:
+           mugs, cups, bottles, vases, boxes, plates, brackets on a table.
+    xZ  -> extrudes along Y, i.e. the part comes out LYING ON ITS SIDE.
+    yZ  -> extrudes along X, likewise on its side.
+  Sketching a mug on xZ gives a cylinder lying down — almost never what is
+  wanted. Default to xY unless the part is genuinely meant to lie horizontally.
   s.name = 'BaseProfile'
   # offset plane 50 mm up:
   pin = root.constructionPlanes.createInput()
@@ -111,6 +120,21 @@ EXTRUDE
   # JoinFeatureOperation to union, CutFeatureOperation to subtract (use a
   # generous depth like val_mm(200) to cut clean through). setSymmetricExtent(
   # val_mm(25), True) extrudes equally both ways.
+
+COMBINE / BOOLEAN (join, cut or intersect two EXISTING bodies)
+  There is no unionFeatures or joinFeatures — it is combineFeatures, and the
+  tool bodies MUST be an ObjectCollection, never a bare body:
+  target = root.bRepBodies.itemByName('Mug')
+  tools  = adsk.core.ObjectCollection.create()
+  tools.add(root.bRepBodies.itemByName('Handle'))
+  comb = root.features.combineFeatures
+  ci = comb.createInput(target, tools)
+  ci.operation = adsk.fusion.FeatureOperations.JoinFeatureOperation   # or Cut/Intersect
+  ci.isKeepToolBodies = False
+  comb.add(ci)
+  # NOTE: FeatureOperations.JoinFeatureOperation passed to an EXTRUDE input
+  # fuses that extrusion into an existing body as it is created — that is a
+  # different thing from combining two bodies that already exist.
 
 REVOLVE (vases, bottles, shafts — sketch the half-profile with the axis at x=0)
   rev = root.features.revolveFeatures
@@ -190,6 +214,18 @@ STRATEGY
    itemByName and skip if it already exists.
 5. TOLERATE minor failures — if a fillet fails on a tiny edge, reduce the radius
    or select specific edges instead of all edges; do not abort the whole design.
+6. MAKE THE PART ACTUALLY FUNCTIONAL, not just a set of solids that exist.
+   - Hollow vessels (mug, cup, bottle, vase, box, bin) MUST be hollowed — shell
+     the top face, or cut an inner pocket. A solid cylinder is not a mug.
+   - Parts described as one object must END UP as one body: extrude with
+     JoinFeatureOperation onto the existing body, or combineFeatures afterwards.
+     A handle floating beside the cup is a failed design, not a finished one.
+   - A handle/grip is a loop you can get fingers through, not a flat plate:
+     sweep a profile along an arc, revolve a torus section, or cut the inside
+     out of a solid tab. Make sure it physically touches the body it joins.
+   - Before calling done, check the state: body count, and whether the bounding
+     box matches the intended upright proportions. If there are still several
+     bodies that were meant to be one, combine them first.
 6. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
    implement exactly those fixes on top of the current geometry — do not rebuild
    from scratch.
