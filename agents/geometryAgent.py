@@ -58,8 +58,25 @@ PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
   val_mm(v)     ValueInput from mm:        val_mm(50)
   val_deg(d)    ValueInput from degrees:   val_deg(360)
 
-CRITICAL — Fusion internal units are CENTIMETRES. Always go through the helpers:
-coordinates via p3d(), distances via val_mm() or mm(), angles via val_deg().
+CRITICAL — Fusion internal units are CENTIMETRES. Always go through the helpers.
+
+mm() and val_mm() are NOT interchangeable — they return different TYPES, and
+picking the wrong one is a hard TypeError, not a wrong size:
+  mm(v)      -> a plain float in cm. Use for RAW NUMBER arguments, which is
+                everything in sketch geometry:
+                  s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(30))
+  val_mm(v)  -> a ValueInput object. Use ONLY where the API wants a ValueInput:
+                  ei.setDistanceExtent(False, val_mm(50))
+                  design.userParameters.add('w', val_mm(100), 'mm', 'Width')
+                  fInput.addConstantRadiusEdgeSet(edges, val_mm(2), True)
+  p3d()      -> coordinates.   val_deg() -> angles (a ValueInput).
+
+If you see "TypeError: ... argument N of type 'double'", you passed val_mm()
+where a plain number was wanted — switch that argument to mm().
+
+User parameters live on `design`, NOT on `root`: use design.userParameters.
+`root` is a Component and has no .userParameters (it has .modelParameters,
+which is a different thing — don't substitute it).
 Use print() freely; its output is captured and returned to you.
 
 ────────────────────────────────────────────────────────────
