@@ -41,6 +41,10 @@
   ::-webkit-scrollbar-thumb { background: #d0cbbc; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
   ::-webkit-scrollbar-thumb:hover { background: #beb9a8; background-clip: padding-box; }
   button { font-family: inherit; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   textarea:focus-visible { outline: none; }
 
@@ -230,7 +234,7 @@
   <aside class="sidebar" id="sidebar">
     <div class="sb-top">
       <button class="new-btn" id="newBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
-      <button class="icon-btn" id="collapseBtn" title="Close sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      <button class="icon-btn" id="collapseBtn" title="Close sidebar" aria-label="Close sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
     </div>
     <div class="sb-label">Chats</div>
     <div class="chats" id="chats"></div>
@@ -241,7 +245,7 @@
 
   <div class="main">
     <header>
-      <button class="icon-btn toggle" id="openBtn" title="Open sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+      <button class="icon-btn toggle" id="openBtn" title="Open sidebar" aria-label="Open sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
       <span class="name">ai_CAD</span>
       <span class="model" id="model"></span>
     </header>
@@ -250,18 +254,22 @@
       <div class="thread-inner" id="threadInner"></div>
     </div>
 
+    <!-- Run progress for screen readers. The activity log is collapsed by
+         default and updates purely visually, so without this a run is silent. -->
+    <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
+
     <div class="composer">
       <div class="composer-inner">
         <div class="attach-preview" id="attachPreview" hidden></div>
         <div class="inputwrap" id="inputwrap">
-          <button class="attach" id="attachBtn" title="Add reference photo">
+          <button class="attach" id="attachBtn" title="Add reference photo" aria-label="Add reference photo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           </button>
           <textarea id="input" rows="1" placeholder="Describe a part…"></textarea>
-          <button class="send" id="send" disabled title="Send">
+          <button class="send" id="send" disabled title="Send" aria-label="Send">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>
           </button>
-          <button class="send queue" id="queueBtn" hidden title="Queue — sends when the current run finishes">
+          <button class="send queue" id="queueBtn" hidden title="Queue — sends when the current run finishes" aria-label="Queue message — sends when the current run finishes">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11l5-5 5 5M12 6v13"/></svg>
           </button>
         </div>
@@ -429,6 +437,10 @@ function renderLog(l){
   line.appendChild(txt);
   return line;
 }
+// Screen-reader announcements. Deliberately coarse — stage changes, pauses and
+// terminal states only. Announcing every log line would be unusable noise.
+function announce(msg){ if (msg) $("srStatus").textContent = msg; }
+
 function escapeHtml(s){ return (s||"").replace(/[&<>"]/g, m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m])); }
 
 // ── queued messages ──────────────────────────────────────
@@ -619,6 +631,7 @@ function renderSidebar(){
     row.appendChild(elt("span","title", c.title));
     if (c.items.length){
       const dots = elt("button","dots","⋯"); dots.title = "Options";
+      dots.setAttribute("aria-label", `Options for chat "${c.title}"`);
       dots.onclick = (e) => { e.stopPropagation(); openMenu(e.currentTarget, c); };
       row.appendChild(dots);
     }
@@ -694,7 +707,7 @@ function handle(ev){
     case "pipeline_start":
       record(c => { curRun = {type:"run", status:"running", stage:"", log:[], expanded:false, startedAt:Date.now(), hasRender:false, counts:null, meta:null, baseline:null}; c.items.push(curRun); });
       break;
-    case "stage": mutate(r => { r.stage = STAGE_VERB[ev.agent]||ev.label; r.log.push({label: ev.label, text: ev.agent, dim:true}); }); break;
+    case "stage": mutate(r => { r.stage = STAGE_VERB[ev.agent]||ev.label; r.log.push({label: ev.label, text: ev.agent, dim:true}); announce(r.stage); }); break;
     case "thought": mutate(r => r.log.push({text: ev.text, dim:true})); break;
     case "note": mutate(r => r.log.push({label:"note", text: ev.text, dim:true})); break;
     case "tool": mutate(r => r.log.push({text: ev.tool, chip:true})); break;
@@ -721,7 +734,7 @@ function handle(ev){
     case "render": mutate(r => r.hasRender = true); break;
     case "escalation": mutate(r => r.log.push({label:"review", text:`${ev.phase} review stalled — answer below`, dim:true})); break;
 
-    case "pause": paused = true; setPauseUI(true); record(c => c.items.push({type:"assistant", text: ev.question})); break;
+    case "pause": paused = true; setPauseUI(true); announce("ai_CAD needs your input: " + ev.question); record(c => c.items.push({type:"assistant", text: ev.question})); break;
     case "pause_answered": break;
 
     case "pipeline_done": finalizeRun(ev.summary); break;
@@ -731,6 +744,7 @@ function handle(ev){
       break;
     case "error":
       if (curRun) { mutate(r => r.status = "error"); }
+      announce("Run failed: " + ev.message);
       record(c => c.items.push({type:"error", message: ev.message}));
       break;
   }
@@ -750,6 +764,9 @@ async function finalizeRun(summary, status = "done"){
   run.status = status;
   run.duration = Math.max(1, Math.round((Date.now() - run.startedAt)/1000));
   if (summary) run.summary = summary;
+  announce(status === "cancelled"
+    ? "Run stopped."
+    : `Run finished in ${run.duration} seconds. ${summary || ""}`.trim());
   run.meta = [run.meta, run.counts].filter(Boolean).join(" · ") || null;
   // snapshot the render so it survives later overwrites (this session only)
   if (run.hasRender){
@@ -793,6 +810,8 @@ function updateSend(){
     btn.classList.toggle("stop", stopMode);
     btn.innerHTML = stopMode ? STOP_ICON : SEND_ICON;
     btn.title = stopMode ? "Stop" : "Send";
+    // the icon carries no text, so the accessible name has to change with it
+    btn.setAttribute("aria-label", stopMode ? "Stop the current run" : "Send");
   }
   const has = $("input").value.trim().length>0 || (!!pendingImage && !paused);
   if (stopMode) btn.disabled = false;
@@ -846,6 +865,7 @@ function renderAttachPreview(){
   const thumb = elt("div","thumb");
   const img = elt("img"); img.src = pendingImage.dataURL; img.alt = pendingImage.name || "reference photo";
   const rm = elt("button","rm","×"); rm.title = "Remove"; rm.type = "button";
+  rm.setAttribute("aria-label","Remove reference photo");
   rm.onclick = clearPendingImage;
   thumb.appendChild(img); thumb.appendChild(rm); box.appendChild(thumb);
 }
