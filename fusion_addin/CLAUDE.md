@@ -50,6 +50,10 @@ helpers convert from mm; scripts that skip them get 10× errors.
   supposed to make the body, not the bridge.
 - On exception, the add-in **rolls back** the timeline/params the script added,
   so the LLM can safely retry just the failed operation.
+- The rollback deletes a timeline entry's **`.entity`**, not the
+  `TimelineObject` itself — that handle has no `deleteMe()` in this API, and
+  calling it made every rollback fail silently, so failed scripts left their
+  partial work (usually an empty sketch) behind and each retry added another.
 
 ## `revert` — undoing a whole run, not one script
 
