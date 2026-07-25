@@ -132,6 +132,30 @@ transcript is truncated — if it fails, nothing is resent, so the conversation
 and the design stay in agreement. A partial rollback (`complete: false`) still
 proceeds but reports what it couldn't remove.
 
+## The dot-wave background
+
+`#waves` is a decorative canvas filling `.main`, painting a grid of dots that
+bob on three summed sine waves. It's `aria-hidden` + `pointer-events:none` and
+owns no state anything else reads, so it can be deleted without touching the
+rest of the file. Because it's absolutely positioned, `.main`'s in-flow
+children carry `position:relative; z-index:1` to stay above it.
+
+Things that were deliberate:
+
+- Dots are batched into **alpha buckets** — one `Path2D` and one `fill()` per
+  bucket, rather than a fillStyle change per dot. A full-screen field is ~0.2ms
+  a frame that way.
+- It sizes off a **`ResizeObserver`**, not `window.resize`: collapsing the
+  sidebar changes `.main`'s width without a window resize.
+- The loop stops on `visibilitychange`, and the per-frame step is capped, so
+  coming back from a long background stint resumes the wave instead of
+  teleporting it forward.
+- `prefers-reduced-motion` paints a **single still frame** — the dots stay, the
+  motion doesn't.
+- `.main` gets a `chatting` class (set alongside `.thread`'s `empty` in
+  `renderThread`) that drops the canvas to 38% opacity once there's a
+  transcript, so a moving field never competes with text.
+
 ## Testing the UI
 
 `python gui_server.py --demo` (or `desktop.py --demo`) runs a scripted pipeline —
