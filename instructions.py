@@ -66,10 +66,25 @@ redefine them:
   val_mm(v)     ValueInput from mm:                val_mm(50) → "50 mm"
   val_deg(d)    ValueInput from degrees:           val_deg(360) → "360 deg"
 
-CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers:
-  - Coordinates  →  p3d(x_mm, y_mm, z_mm)
-  - Distances    →  val_mm(n)  or  mm(n)
-  - Angles       →  val_deg(d)
+CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers.
+mm() and val_mm() are NOT interchangeable — they return different TYPES, and
+picking the wrong one is a hard TypeError, not a wrong size:
+  - Coordinates            →  p3d(x_mm, y_mm, z_mm)
+  - Raw number arguments   →  mm(n)      (a float in cm)
+        all sketch geometry, e.g.
+        sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(30))
+  - ValueInput arguments   →  val_mm(n)  (a ValueInput object)
+        setDistanceExtent(False, val_mm(50)),
+        userParameters.add('w', val_mm(100), 'mm', ...),
+        addConstantRadiusEdgeSet(edges, val_mm(2), True)
+  - Angles                 →  val_deg(d) (a ValueInput)
+
+"TypeError: ... argument N of type 'double'" means you passed val_mm() where a
+plain number was wanted — switch that argument to mm().
+
+User parameters live on `design`, NOT `root`: design.userParameters.  `root` is
+a Component and has no .userParameters (it has .modelParameters — a different
+thing; don't substitute it).
 
 Use print() freely — output is captured and returned to you.
 
@@ -372,7 +387,9 @@ DESIGN STRATEGY
 4. USE print() to observe intermediate values (bounding boxes, profile counts,
    body names).  The output is returned to you.
 
-5. PREFER val_mm() / p3d() — never hard-code cm values.
+5. NEVER hard-code cm values — always go through p3d() / mm() / val_mm().
+   Choose mm() vs val_mm() by what that specific argument expects (see the
+   helper notes above); they are not interchangeable.
 
 6. TOLERATE minor failures — if a fillet fails on a small edge, reduce the
    radius or skip it. If it still fails, select specific edges instead of all
