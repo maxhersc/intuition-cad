@@ -175,6 +175,24 @@ revInput.setAngleExtent(False, val_deg(360))
 revolve = revolves.add(revInput)
 body = revolve.bodies.item(0)
 
+─── COMBINE / BOOLEAN ────────────────────────────────────────────────────────
+
+# Join, cut or intersect two EXISTING bodies.
+# There is no unionFeatures / joinFeatures — it is combineFeatures, and the
+# tool bodies must be an ObjectCollection, not a bare body.
+target = root.bRepBodies.itemByName('Mug')
+tools  = adsk.core.ObjectCollection.create()
+tools.add(root.bRepBodies.itemByName('Handle'))
+combines  = root.features.combineFeatures
+combInput = combines.createInput(target, tools)
+combInput.operation = adsk.fusion.FeatureOperations.JoinFeatureOperation  # or Cut/Intersect
+combInput.isKeepToolBodies = False
+combines.add(combInput)
+
+# (Passing JoinFeatureOperation to an EXTRUDE input fuses that extrusion into an
+#  existing body as it is made — a different operation from combining two
+#  bodies that already exist.)
+
 ─── SHELL ────────────────────────────────────────────────────────────────────
 
 # Hollow out the last body; open the topmost face (highest average Z)
