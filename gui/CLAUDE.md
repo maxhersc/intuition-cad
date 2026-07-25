@@ -25,7 +25,8 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
   composer, sent as a `data:` URL; the server decodes it to
   `llm.REFERENCE_PATH`, forces the design path (skipping triage), and shows it to
   the requirements agent's vision model.
-- One run at a time server-side; a second message while busy gets a 409.
+- One run at a time server-side; a second message while busy gets a 409. The
+  client never provokes that — it **queues** instead (see below).
 - **Stopping a run** is cooperative, not instant: `llm.request_cancel()` sets a
   flag that `pipeline.py` checks at loop/stage boundaries (`raise_if_cancelled()`),
   and blocking LLM calls run through `llm.call_interruptibly()` so a stop
@@ -53,6 +54,30 @@ Items: `user`, `assistant`, `run` (with a `log[]`, a `status` of `running` /
 - Rendering re-renders the active chat from items on each event; expand state and
   scroll position are preserved. Keep that in mind before switching to
   incremental DOM mutation.
+
+## Queued messages
+
+A run holds the server, so anything sent while one is in flight is parked on
+`chat.queue` (`[{text, imageURL}]`) instead of being POSTed. `endRun()` — which
+fires on `idle`, however the run ended — calls `drainQueue()` to dispatch the
+next one. Because the server clears its own busy flag *before* broadcasting
+`idle`, the follow-up POST never races into a 409.
+
+- The queue lives on the **chat object, not in `items[]`**. Draining shifts one
+  off and `dispatchMessage()` appends the user turn to `items[]`; if the queue
+  shared that array, the remaining entries would end up rendered *after* the
+  turn that was supposed to follow them.
+- It's **session-only for free**: `save()` persists an explicit key list
+  (`id/title/createdAt/updatedAt/items`), so `queue` is never written, and a
+  reload can't resurrect a queue whose run no longer exists.
+- The composer keeps **Stop** as the main button during a run and shows a
+  *second* send button (`#queueBtn`) only when there's text to queue — so
+  stopping never requires clearing the input first. Enter queues too.
+- Queued entries render as dimmed dashed bubbles with a `QUEUED` tag and an ✕.
+- Draining prefers the chat whose run just ended, then falls back to any chat
+  with a queue, so queueing from a different chat still works.
+- A **cancelled** run drains too. Stopping aborts the current run, not the
+  independent instruction the user typed after it; the ✕ is there to drop it.
 
 ## Editing a user message (and undoing the design)
 
