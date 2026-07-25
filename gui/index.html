@@ -428,7 +428,7 @@ function renderItem(it, idx){
   else live.textContent = "Worked for " + (it.duration||1) + "s";
   const caret = elt("span","caret", it.expanded ? "▼" : "▶");
   head.appendChild(ico); head.appendChild(live); head.appendChild(caret);
-  head.onclick = () => { it.expanded = !it.expanded; save(); renderThread(); };
+  head.onclick = () => { it.expanded = !it.expanded; it.autoExpanded = false; save(); renderThread(); };
   wrap.appendChild(head);
 
   if (it.expanded && it.log.length){
@@ -724,7 +724,7 @@ function handle(ev){
     case "chat": record(c => c.items.push({type:"assistant", text: ev.message})); break;
 
     case "pipeline_start":
-      record(c => { curRun = {type:"run", status:"running", stage:"", log:[], expanded:false, startedAt:Date.now(), hasRender:false, counts:null, meta:null, baseline:null}; c.items.push(curRun); });
+      record(c => { curRun = {type:"run", status:"running", stage:"", log:[], expanded:true, autoExpanded:true, startedAt:Date.now(), hasRender:false, counts:null, meta:null, baseline:null}; c.items.push(curRun); });
       break;
     case "stage": mutate(r => { r.stage = STAGE_VERB[ev.agent]||ev.label; r.log.push({label: ev.label, text: ev.agent, dim:true}); announce(r.stage); }); break;
     case "thought": mutate(r => r.log.push({text: ev.text, dim:true})); break;
@@ -781,6 +781,10 @@ async function finalizeRun(summary, status = "done"){
   const c = runningChat();
   const wasActive = !!c && c.id === store.activeId;
   run.status = status;
+  // Auto-collapse now that there's a summary to read instead — but only if the
+  // user never touched the toggle themselves. A failed run doesn't reach here,
+  // so its log stays open where the error context is useful.
+  if (run.autoExpanded){ run.expanded = false; run.autoExpanded = false; }
   run.duration = Math.max(1, Math.round((Date.now() - run.startedAt)/1000));
   if (summary) run.summary = summary;
   announce(status === "cancelled"
