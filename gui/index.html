@@ -329,20 +329,65 @@ function uid(){ return Date.now().toString(36) + Math.random().toString(36).slic
 function activeChat(){ return store.chats.find(c => c.id === store.activeId) || null; }
 function runningChat(){ return store.chats.find(c => c.id === runningId) || null; }
 
-function load(){
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.chats) store = s; } catch {}
-  // any run left "running" from a previous session is stale
+// Strip the things that can't be serialised: blob URLs and inlined images are
+// per-session, and `queue` is deliberately never persisted.
+function serializable(){
+  return { activeId: store.activeId, sidebarOpen: store.sidebarOpen,
+    chats: store.chats.map(c => ({ id:c.id, title:c.title, createdAt:c.createdAt, updatedAt:c.updatedAt,
+      items: c.items.map(it => { const {renderURL, imageURL, ...rest} = it; return rest; }) })) };
+}
+
+function markStaleRuns(){
+  // any run left "running" from a previous session can never resume
   store.chats.forEach(c => c.items.forEach(it => { if (it.type==="run" && it.status==="running") it.status="error"; }));
 }
+
+function load(){
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.chats) store = s; } catch {}
+  markStaleRuns();
+}
+
+// Chats live on the server (see gui_server's /api/chats) so they survive a
+// browser data clear and are shared between the desktop app and a browser tab.
+// localStorage stays as a local mirror: it paints instantly on boot and keeps
+// working if the server is down.
+async function loadFromServer(){
+  let doc;
+  try {
+    const r = await fetch("/api/chats");
+    if (!r.ok) return false;
+    doc = await r.json();
+  } catch { return false; }                       // offline — keep the local copy
+  if (!doc || !Array.isArray(doc.chats)) return false;
+  // Nothing stored server-side yet but we have local chats: this is the first
+  // run since chats moved to the server, so push them up rather than wiping them.
+  if (!doc.chats.length){
+    if (store.chats.length) saveToServer();
+    return false;
+  }
+  store = { chats: doc.chats, activeId: doc.activeId ?? null, sidebarOpen: store.sidebarOpen };
+  markStaleRuns();
+  return true;
+}
+
+let serverSaveTimer = null;
+function saveToServer(){
+  clearTimeout(serverSaveTimer);
+  // Longer debounce than localStorage: save() fires on nearly every pipeline
+  // event, and there's no need to hit the disk that often.
+  serverSaveTimer = setTimeout(() => {
+    fetch("/api/chats", {method:"PUT", headers:{"Content-Type":"application/json"},
+                         body: JSON.stringify(serializable())}).catch(()=>{});
+  }, 1000);
+}
+
 let saveTimer = null;
 function save(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const clean = { activeId: store.activeId, sidebarOpen: store.sidebarOpen,
-      chats: store.chats.map(c => ({ id:c.id, title:c.title, createdAt:c.createdAt, updatedAt:c.updatedAt,
-        items: c.items.map(it => { const {renderURL, imageURL, ...rest} = it; return rest; }) })) };
-    try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch {}
+    try { localStorage.setItem(KEY, JSON.stringify(serializable())); } catch {}
   }, 250);
+  saveToServer();
 }
 
 // ── chat ops ─────────────────────────────────────────────
@@ -990,6 +1035,7 @@ $("scrim").addEventListener("click", closeSidebar);
 window.addEventListener("resize", applySidebar);
 
 load(); renderAll();
+loadFromServer().then(ok => { if (ok) renderAll(); });
 fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||8)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
 // ── event stream ─────────────────────────────────────────
 // EventSource retries by itself, but two gaps still bite. The user gets no

@@ -18,6 +18,8 @@ Transport:
   POST /api/answer      {text}  — answer the agent's current pause
   POST /api/cancel      {}      — stop the in-progress run
   POST /api/revert      {marker, params} — undo geometry back to a baseline
+  GET  /api/chats       saved chat transcripts
+  PUT  /api/chats       {chats, activeId} — persist chat transcripts
   GET  /api/render      latest Fusion render (PNG) or 204
   GET  /api/status      model + agent roster + busy flag
 """
@@ -39,6 +41,18 @@ import agents
 
 HERE = Path(__file__).parent
 INDEX_HTML = HERE / "gui" / "index.html"
+
+# Chat transcripts live here so they survive a browser data clear and are shared
+# between the desktop app and a browser tab. Demo runs get their own file so
+# scripted chats never mix into real ones.
+CHATS_PATH = HERE / "chats.json"
+CHATS_DEMO_PATH = HERE / "chats.demo.json"
+MAX_CHATS_BYTES = 8 * 1024 * 1024   # refuse absurd payloads rather than fill the disk
+_chats_lock = threading.Lock()
+
+
+def _chats_path() -> Path:
+    return CHATS_DEMO_PATH if DEMO else CHATS_PATH
 
 app = Flask(__name__)
 
@@ -378,6 +392,51 @@ def revert():
         return jsonify({"error": response.get("error") or "revert failed"}), 502
     return jsonify({"ok": True, "rollback": response.get("rollback") or {},
                     "stdout": response.get("stdout", "")})
+
+
+@app.route("/api/chats", methods=["GET"])
+def get_chats():
+    """Return the saved transcripts, or an empty set if nothing is stored yet."""
+    empty = {"chats": [], "activeId": None}
+    with _chats_lock:
+        path = _chats_path()
+        if not path.exists():
+            return jsonify(empty)
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            # A corrupt store shouldn't wedge the app — the client still has its
+            # own copy and will push it back up on the next save.
+            print(f"  ! could not read {path.name}: {exc}")
+            return jsonify(empty)
+    if not isinstance(doc, dict) or not isinstance(doc.get("chats"), list):
+        return jsonify(empty)
+    return jsonify(doc)
+
+
+@app.route("/api/chats", methods=["PUT"])
+def put_chats():
+    """Replace the saved transcripts wholesale."""
+    raw = request.get_data()
+    if len(raw) > MAX_CHATS_BYTES:
+        return jsonify({"error": "payload too large"}), 413
+    payload = request.get_json(silent=True) or {}
+    chats = payload.get("chats")
+    if not isinstance(chats, list):
+        return jsonify({"error": "chats must be a list"}), 400
+    doc = {"chats": chats, "activeId": payload.get("activeId"),
+           "savedAt": time.time()}
+    path = _chats_path()
+    with _chats_lock:
+        try:
+            # Write-then-rename so a crash mid-write can't truncate the store —
+            # same approach as the Fusion request/response files.
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            tmp.replace(path)
+        except OSError as exc:
+            return jsonify({"error": f"could not save chats: {exc}"}), 500
+    return jsonify({"ok": True, "count": len(chats)})
 
 
 @app.route("/api/render")
