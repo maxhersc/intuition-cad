@@ -191,6 +191,13 @@
   .log-line .lbl { font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--faint); line-height: 1.5; padding-top: 2px; }
   .log-line .txt { color: var(--dim); word-break: break-word; }
   .log-line .txt.dim { color: var(--faint); font-style: italic; }
+  /* +/- design deltas, like a diff stat */
+  .delta { font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+           padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+  .delta.up   { color: var(--green); background: rgba(80,109,69,.11); }
+  .delta.down { color: var(--red);   background: rgba(169,70,56,.11); }
+  .log-line .txt .delta + .delta { margin-left: 5px; }
+  .head-delta { display: inline-flex; gap: 4px; margin-left: 2px; }
   .log-line .txt .ok { color: var(--green); font-weight: 600; } .log-line .txt .bad { color: var(--red); font-weight: 600; }
   .log-line .txt code { font-family: var(--mono); font-size: 12px; background: var(--surface); padding: 1px 5px; border-radius: 4px; }
   details.mini summary { cursor: pointer; color: var(--faint); font-family: var(--mono); font-size: 12px; list-style: none; transition: color .15s; }
@@ -427,7 +434,16 @@ function renderItem(it, idx){
   else if (it.status === "cancelled") live.textContent = "Stopped";
   else live.textContent = "Worked for " + (it.duration||1) + "s";
   const caret = elt("span","caret", it.expanded ? "▼" : "▶");
-  head.appendChild(ico); head.appendChild(live); head.appendChild(caret);
+  head.appendChild(ico); head.appendChild(live);
+  if (it.added || it.removed){
+    const d = elt("span","head-delta");
+    d.title = "Design entities added / removed across this run "
+            + "(bodies, sketches, parameters, timeline features)";
+    if (it.added)   d.appendChild(elt("span","delta up",   "+" + it.added));
+    if (it.removed) d.appendChild(elt("span","delta down", "−" + it.removed));
+    head.appendChild(d);
+  }
+  head.appendChild(caret);
   head.onclick = () => { it.expanded = !it.expanded; it.autoExpanded = false; save(); renderThread(); };
   wrap.appendChild(head);
 
@@ -445,11 +461,39 @@ function renderItem(it, idx){
   }
   return wrap;
 }
+// What the design gained or lost, diff-stat style. Counted per state event —
+// i.e. per script the builder ran — so each step shows its own effect, and the
+// run header sums the churn across all of them.
+const DELTA_KINDS = [
+  {key:"bodies",     one:"body",    many:"bodies"},
+  {key:"sketches",   one:"sketch",  many:"sketches"},
+  {key:"parameters", one:"param",   many:"params"},
+  {key:"timeline",   one:"feature", many:"features"},
+];
+function stateCounts(st){
+  const c = {};
+  for (const k of DELTA_KINDS) c[k.key] = (st?.[k.key] || []).length;
+  return c;
+}
+function countsDelta(before, after){
+  const d = {};
+  for (const k of DELTA_KINDS){
+    const n = (after[k.key]||0) - (before[k.key]||0);
+    if (n) d[k.key] = n;
+  }
+  return d;
+}
+function deltaChip(n, kind){
+  const label = `${n > 0 ? "+" : "−"}${Math.abs(n)} ${Math.abs(n) === 1 ? kind.one : kind.many}`;
+  return elt("span", "delta " + (n > 0 ? "up" : "down"), label);
+}
+
 function renderLog(l){
   const line = elt("div","log-line");
   line.appendChild(elt("span","lbl", l.label||""));
   const txt = elt("span","txt"+(l.dim?" dim":""));
-  if (l.code != null){ const d=elt("details","mini"); d.appendChild(elt("summary",null,"view script")); d.appendChild(elt("pre",null,l.code)); txt.appendChild(d); }
+  if (l.delta){ for (const k of DELTA_KINDS) if (l.delta[k.key]) txt.appendChild(deltaChip(l.delta[k.key], k)); }
+  else if (l.code != null){ const d=elt("details","mini"); d.appendChild(elt("summary",null,"view script")); d.appendChild(elt("pre",null,l.code)); txt.appendChild(d); }
   else if (l.chip){ txt.appendChild(elt("code",null,l.text)); }
   else if (l.cls){ const s=elt("span",l.cls,l.mark||""); txt.appendChild(s); txt.appendChild(document.createTextNode(l.text)); }
   else txt.textContent = l.text || "";
@@ -749,6 +793,19 @@ function handle(ev){
         r.baseline = { marker: ev.state.timeline?.length || 0,
                        params: (ev.state.parameters||[]).map(x => x.name).filter(Boolean) };
       }
+      // Diff against the previous state to show what this step actually changed.
+      const counts = stateCounts(ev.state);
+      if (r.prevCounts){
+        const d = countsDelta(r.prevCounts, counts);
+        if (Object.keys(d).length){
+          r.log.push({label:"changed", delta: d});
+          for (const n of Object.values(d)){
+            if (n > 0) r.added = (r.added || 0) + n;
+            else r.removed = (r.removed || 0) - n;
+          }
+        }
+      }
+      r.prevCounts = counts;
     }); break;
     case "render": mutate(r => r.hasRender = true); break;
     case "escalation": mutate(r => r.log.push({label:"review", text:`${ev.phase} review stalled — answer below`, dim:true})); break;
