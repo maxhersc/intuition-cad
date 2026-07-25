@@ -107,6 +107,19 @@
   header .name { font-weight: 600; font-size: 15px; letter-spacing: .02em; }
   header .model { margin-left: auto; font-size: 12.5px; color: var(--faint); font-family: var(--mono); }
 
+  .conn-banner {
+    flex: none; align-self: center; display: flex; align-items: center; gap: 7px;
+    margin: 0 18px 6px; padding: 6px 14px; border-radius: 16px; font-size: 13px;
+    color: #933729; background: rgba(178,74,59,0.08); border: 1px solid rgba(178,74,59,0.28);
+  }
+  .conn-banner[hidden] { display: none; }
+  .conn-banner::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--red); animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .conn-banner::before { animation: none; } }
+
   .thread { flex: 1; overflow-y: auto; position: relative; }
   .thread::before { content: ""; position: sticky; top: 0; display: block; height: 18px; margin-bottom: -18px; background: linear-gradient(var(--bg), transparent); pointer-events: none; z-index: 1; }
   .thread-inner { max-width: var(--col); margin: 0 auto; padding: 8px 18px 24px; display: flex; flex-direction: column; gap: 20px; min-height: 100%; }
@@ -245,6 +258,8 @@
       <span class="name">ai_CAD</span>
       <span class="model" id="model"></span>
     </header>
+
+    <div class="conn-banner" id="connLost" role="status" hidden>Connection lost — reconnecting…</div>
 
     <div class="thread empty" id="thread">
       <div class="thread-inner" id="threadInner"></div>
@@ -898,7 +913,17 @@ async function dispatchMessage(c, text, imageDataURL){
   renderThread(); renderSidebar(); updateSend(); save();
   const body = {text, history};
   if (imageDataURL) body.image = imageDataURL;
-  const res = await fetch("/api/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  let res;
+  try {
+    res = await fetch("/api/message",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  } catch {
+    // Server unreachable — nothing will ever emit "idle", so release the UI
+    // here instead of leaving it stuck mid-run.
+    busy = false; runningId = null; updateSend(); renderSidebar();
+    c.items.push({type:"error", message:"Couldn't reach the ai_CAD server. Check that it's still running, then try again."});
+    touch(c); renderThread(); save();
+    return;
+  }
   if (res.status === 409){ busy=false; runningId=null; updateSend(); renderSidebar(); record(cc => cc.items.push({type:"assistant", text:"A design is already running — one moment."})); }
 }
 
@@ -942,7 +967,39 @@ window.addEventListener("resize", applySidebar);
 
 load(); renderAll();
 fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||8)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
-(function connect(){ const es=new EventSource("/api/events"); es.onmessage=m=>{ try{ handle(JSON.parse(m.data)); }catch(e){} }; })();
+// ── event stream ─────────────────────────────────────────
+// EventSource retries by itself, but two gaps still bite. The user gets no
+// signal that events have stopped arriving, and — the real problem — if a run
+// finishes while we're disconnected we never see its "idle", so `busy` stays
+// true forever and the composer is stuck on Stop until a reload. So: show the
+// disconnect, retry ourselves if the stream goes fully CLOSED, and reconcile
+// against /api/status on every (re)connect.
+let esRetries = 0;
+
+async function resyncStatus(){
+  let s;
+  try { s = await (await fetch("/api/status")).json(); } catch { return; }
+  if (busy && !s.busy){          // a run ended while we weren't listening
+    if (curRun) finalizeRun(null, "cancelled");
+    endRun();
+  }
+}
+
+function connect(){
+  const es = new EventSource("/api/events");
+  es.onopen = () => { esRetries = 0; $("connLost").hidden = true; resyncStatus(); };
+  es.onmessage = m => { try { handle(JSON.parse(m.data)); } catch(e){} };
+  es.onerror = () => {
+    $("connLost").hidden = false;
+    // CONNECTING means the browser is already retrying; CLOSED means it gave
+    // up and only we can restart it.
+    if (es.readyState === EventSource.CLOSED){
+      es.close();
+      setTimeout(connect, Math.min(1000 * 2 ** esRetries++, 15000));
+    }
+  };
+}
+connect();
 updateSend();
 </script>
 </body>

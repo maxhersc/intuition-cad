@@ -55,6 +55,24 @@ Items: `user`, `assistant`, `run` (with a `log[]`, a `status` of `running` /
   scroll position are preserved. Keep that in mind before switching to
   incremental DOM mutation.
 
+## Losing the event stream
+
+`EventSource` retries on its own, but two gaps needed handling. The user got no
+signal that events had stopped arriving, and — the one that actually strands
+the UI — if a run finished while disconnected, the client never saw its `idle`,
+so `busy` stayed true and the composer sat on Stop until a reload.
+
+So `connect()` now: shows a `#connLost` banner on `onerror`; restarts the stream
+itself with exponential backoff *only* when `readyState` is `CLOSED` (on
+`CONNECTING` the browser is already retrying, and racing it would open
+duplicate streams); and on every `onopen` calls `resyncStatus()`, which
+reconciles against `/api/status` and releases the UI if the server says it's
+idle while we think it's busy. Any run left mid-flight is marked `cancelled`
+rather than left `running` forever.
+
+`dispatchMessage()` also catches a failed POST — otherwise nothing would ever
+emit `idle` for a message the server never received, and the UI would hang.
+
 ## Queued messages
 
 A run holds the server, so anything sent while one is in flight is parked on
