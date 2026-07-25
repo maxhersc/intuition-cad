@@ -220,7 +220,7 @@
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .thumb .rm { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; border: none; background: rgba(0,0,0,.62); color: #fff; cursor: pointer; display: grid; place-items: center; font-size: 13px; line-height: 1; padding: 0; }
   .thumb .rm:hover { background: rgba(0,0,0,.85); }
-  textarea { flex: 1; background: none; border: none; resize: none; color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; max-height: 200px; outline: none; padding: 6px 0; }
+  textarea { flex: 1; background: none; border: none; resize: none; color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; max-height: 160px; outline: none; padding: 6px 0; }
   textarea::placeholder { color: var(--faint); }
   .send { flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #faf9f5; display: grid; place-items: center; transition: box-shadow .15s, transform .1s; }
   .send:not(:disabled):hover { box-shadow: 0 0 0 4px var(--accent-soft); }
@@ -903,7 +903,22 @@ function imageFileFrom(dt){
   return null;
 }
 function canAttach(){ return !busy && !paused; }
-function autoGrow(){ const t=$("input"); t.style.height="auto"; t.style.height=Math.min(t.scrollHeight,200)+"px"; }
+// Grow the composer to fit its content, capped. The height is written as an
+// inline style, so a single bad measurement would stick permanently — hence the
+// two guards below.
+const INPUT_MAX_H = 160;   // ~6 lines; longer messages scroll inside the box
+function autoGrow(){
+  const t = $("input");
+  // Empty box is always exactly one row. Clear the inline height rather than
+  // measuring, so a stale value can never survive an empty composer.
+  if (!t.value){ t.style.height = ""; return; }
+  // Measuring with no width — webview still laying out, window hidden or
+  // minimised — makes the text wrap to a huge scrollHeight. Skip it; the
+  // resize listener re-runs this once there's a real layout.
+  if (!t.clientWidth) return;
+  t.style.height = "auto";
+  t.style.height = Math.min(t.scrollHeight, INPUT_MAX_H) + "px";
+}
 
 async function send(){
   const input = $("input"); const text = input.value.trim();
@@ -987,7 +1002,7 @@ $("newBtn").addEventListener("click", ()=>{ if(!busy) newChat(); });
 $("collapseBtn").addEventListener("click", toggleSidebar);
 $("openBtn").addEventListener("click", toggleSidebar);
 $("scrim").addEventListener("click", closeSidebar);
-window.addEventListener("resize", applySidebar);
+window.addEventListener("resize", ()=>{ applySidebar(); autoGrow(); });
 
 load(); renderAll();
 fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||8)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
