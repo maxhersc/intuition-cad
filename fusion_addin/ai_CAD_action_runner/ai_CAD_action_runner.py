@@ -268,6 +268,31 @@ def _snapshot_param_names(design):
     return names
 
 
+MAX_ROLLBACK_STEPS = 500   # stop a pathological rollback from spinning forever
+
+
+def _delete_timeline_entry(item):
+    """Delete whatever a timeline entry represents.
+
+    A TimelineObject is only a *handle* — in this Fusion API it has no
+    deleteMe(); the deletable thing is the entity it wraps (a Sketch, an
+    ExtrudeFeature, ...). Calling item.deleteMe() raised AttributeError on
+    every single rollback, so failed scripts silently left their partial work
+    (typically an empty sketch) in the design and each retry piled on another.
+    """
+    entity = None
+    try:
+        entity = item.entity
+    except Exception:
+        entity = None
+    if entity is not None and hasattr(entity, "deleteMe"):
+        return bool(entity.deleteMe())
+    # Some Fusion builds do expose it on the timeline object — try as fallback.
+    if hasattr(item, "deleteMe"):
+        return bool(item.deleteMe())
+    return False
+
+
 def _rollback_script_changes(design, timeline_before, param_names_before):
     """
     Undo timeline features and user parameters added since *timeline_before* /
@@ -281,23 +306,34 @@ def _rollback_script_changes(design, timeline_before, param_names_before):
         "remaining":        [],
     }
 
-    # 1. Timeline features (reverse order)
+    # 1. Timeline features (newest first)
     try:
-        marker_after = design.timeline.count
-        if marker_after > timeline_before:
+        if design.timeline.count > timeline_before:
             log(f"execute_user_script: rollback removing timeline items "
-                f"{timeline_before} to {marker_after - 1}")
-            for i in range(marker_after - 1, timeline_before - 1, -1):
+                f"{timeline_before} to {design.timeline.count - 1}")
+            # Deleting an entity can take more than one timeline entry with it
+            # (a feature and its sketch, say), so re-read the count each pass
+            # instead of walking fixed indices.
+            guard = 0
+            while design.timeline.count > timeline_before and guard < MAX_ROLLBACK_STEPS:
+                guard += 1
+                before_count = design.timeline.count
+                item = design.timeline.item(before_count - 1)
                 try:
-                    timeline_item = design.timeline.item(i)
-                    item_name = timeline_item.name
-                    if timeline_item.deleteMe():
-                        rollback_info["timeline_removed"] += 1
-                    else:
-                        rollback_info["remaining"].append(f"timeline:{item_name}")
+                    item_name = item.name
+                except Exception:
+                    item_name = f"index_{before_count - 1}"
+                try:
+                    _delete_timeline_entry(item)
                 except Exception as e:
-                    log(f"execute_user_script: failed to rollback timeline item {i}: {e}")
-                    rollback_info["remaining"].append(f"timeline:index_{i}")
+                    log(f"execute_user_script: failed to rollback {item_name}: {e}")
+                removed_now = before_count - design.timeline.count
+                if removed_now > 0:
+                    rollback_info["timeline_removed"] += removed_now
+                else:
+                    # Nothing came off — stop rather than spin on the same entry.
+                    rollback_info["remaining"].append(f"timeline:{item_name}")
+                    break
     except Exception as e:
         log(f"execute_user_script: fatal error during timeline rollback: {e}")
 
