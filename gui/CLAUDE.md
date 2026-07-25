@@ -44,9 +44,22 @@ Items: `user`, `assistant`, `run` (with a `log[]`, a `status` of `running` /
 `done` / `cancelled` / `error`, a `baseline`, and once finished, `summary` /
 `meta` / `renderURL`), `error`.
 
-- **Chats persist in `localStorage`** under key `aicad.v2`
-  (`{chats, activeId, sidebarOpen}`). They survive reload/restart, per browser
-  (or per WKWebView data store in the desktop app).
+- **Chats persist server-side** in `chats.json` (`chats.demo.json` under
+  `--demo`, so scripted runs never mix into real ones; both gitignored) via
+  `GET`/`PUT /api/chats`. That's what makes them survive a browser data clear
+  and stay shared between the desktop app and a browser tab.
+- **`localStorage` (key `aicad.v2`) remains as a local mirror**, not the source
+  of truth. Boot paints from it immediately, then `loadFromServer()` adopts the
+  server copy. Two deliberate exceptions to adopting it: if the fetch fails the
+  local copy is kept (offline), and if the server has *no* chats while the
+  client does, the client pushes its own up instead — that's the one-time
+  migration for anyone whose chats predate this, and it stops a fresh install
+  from wiping them.
+- The server is authoritative, so concurrent editors are **last-write-wins**.
+  Fine for a local single-user app; worth knowing before pointing two windows
+  at it. Server writes are debounced at 1s (vs 250ms for localStorage), since
+  `save()` fires on nearly every pipeline event, and are written
+  write-then-rename so a crash can't truncate the store.
 - Render images are **not** persisted (too big for localStorage) — a completed
   run keeps its render only for the current session, via a blob URL. A `user`
   item's attached reference photo (`imageURL`) is stripped on save for the same

@@ -16,3 +16,5 @@ latest_render.png
 reference_photo.png
 __pycache__/
 *.pyc
+chats.json
+chats.demo.json
