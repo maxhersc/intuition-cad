@@ -88,6 +88,7 @@ RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
 SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history
 STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
+ERROR_PREVIEW_CHARS      = 600      # how much of a condensed error to echo
 
 CHAT_SYSTEM_PROMPT = """
 You are ai_CAD, an assistant for an AI-to-Autodesk-Fusion CAD pipeline.
@@ -435,6 +436,38 @@ def format_state_for_prompt(state: dict | None) -> str:
 # Prompt builders
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _condense_error(error: str) -> str:
+    """Reduce a Fusion traceback to the part the agent can actually act on.
+
+    A Python traceback puts the exception message LAST, and every frame above
+    it here belongs to the add-in itself, behind a ~110-character absolute
+    path. Keeping the first 300 characters — which is what history used to do —
+    therefore fed back nothing but that boilerplate and reliably cut the
+    message off, so a failing step got retried verbatim.
+
+    Keep the frames pointing at the agent's own script (<fusion_script>) plus
+    the final exception line, and truncate from the FRONT if it's still long,
+    since the end is the informative part.
+    """
+    if not error:
+        return ""
+    text = str(error).rstrip()
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+
+    if lines[0].lstrip().startswith("Traceback"):
+        script_frames = [ln.strip() for ln in lines if "<fusion_script>" in ln]
+        parts = script_frames[-2:] + [lines[-1].strip()]
+        out = " | ".join(dict.fromkeys(parts))   # dedupe, keep order
+    else:
+        out = text.strip()                       # not a traceback — keep as-is
+
+    if len(out) > ERROR_PREVIEW_CHARS:
+        out = "...(truncated) " + out[-ERROR_PREVIEW_CHARS:]
+    return out
+
+
 def _format_step_for_history(index: int, step: dict) -> str:
     """Format one conversation step for the history section of the prompt."""
     parts = [f"Step {index}:"]
@@ -460,10 +493,7 @@ def _format_step_for_history(index: int, step: dict) -> str:
 
     error = step.get("error")
     if error:
-        preview = error[:300]
-        if len(error) > 300:
-            preview += " ...(truncated)"
-        parts.append(f"  Error:   {preview}")
+        parts.append(f"  Error:   {_condense_error(error)}")
 
     rollback = step.get("rollback")
     if rollback and rollback.get("attempted"):

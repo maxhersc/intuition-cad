@@ -46,6 +46,12 @@ instructions, update that dict too, or output will be rejected.
 - **The harness owns the iteration cap**, not the agents. `analysisAgent` judges
   honestly and `critiqueAgent` proposes fixes without counting attempts;
   `pipeline.py` stops the loop and escalates to the user.
+- After a failed script the builder prompt gets a **`_retry_block`**: the
+  condensed error plus an instruction not to re-send the same call, escalating
+  if the identical error repeats. Errors reaching the agent go through
+  `llm._condense_error()`, which keeps the *end* of a traceback (the exception
+  message and the `<fusion_script>` frame) — truncating from the front used to
+  cut the message off entirely and left the agent retrying blind.
 - Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
   `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
 - **`designPlannerAgent`** is the only agent that decides the part's actual

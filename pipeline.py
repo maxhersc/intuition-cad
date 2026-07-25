@@ -487,6 +487,37 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
     return _hr("APPROVED BUILD PLAN") + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
 
 
+def _retry_block(steps: list[dict]) -> str:
+    """Tell the builder what to do differently after a failed script.
+
+    The history already lists the failure, but nothing in the prompt actually
+    instructs the agent to change course — so it tends to re-emit a near
+    identical script. Surface the error at the point of decision instead of
+    leaving it buried mid-history, and escalate if the same error repeats.
+    """
+    if not steps or steps[-1].get("status") != "failure":
+        return ""
+    failures = [s for s in steps if s.get("status") == "failure"]
+    signature = llm._condense_error(steps[-1].get("error") or "")
+
+    out = _hr("YOUR LAST ATTEMPT FAILED") + "\n" + (signature or "(no error text)")
+    repeated = sum(
+        1 for f in failures if llm._condense_error(f.get("error") or "") == signature
+    )
+    if repeated >= 2:
+        out += (
+            f"\n\nYou have now hit this SAME error {repeated} times. Re-sending a "
+            "similar script will fail again — the problem is the API call itself, "
+            "not the values. Change the actual call: re-read the helper notes and "
+            "cheatsheet for the correct form, or use get_state to check what "
+            "already exists before writing more."
+        )
+    else:
+        out += ("\n\nFix this specific cause before retrying. Do not re-send the same "
+                "call unchanged.")
+    return out + "\n"
+
+
 def _critique_block(critique: list[str] | None) -> str:
     if not critique:
         return ""
@@ -526,6 +557,7 @@ def run_builder(
             + _critique_block(critique)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
+            + _retry_block(steps)
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {MAX_BUILDER_STEPS})")
             + "\nEmit exactly one JSON tool call."
         )
