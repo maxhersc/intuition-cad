@@ -97,4 +97,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=11))

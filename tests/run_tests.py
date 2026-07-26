@@ -9,6 +9,7 @@ as subprocesses so one crash cannot take the rest down. No pytest — the
 project has no test dependencies and these need none.
 """
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,11 +33,17 @@ def main(argv: list[str]) -> int:
         out = proc.stdout + proc.stderr
         print(out.rstrip())
         skipped = out.lstrip().startswith("SKIP")
-        results.append((module.stem, proc.returncode, "SKIP" if skipped else ""))
+        # Surface the assertion count: a module whose number quietly drops is
+        # a check that stopped running, which is how this suite once passed
+        # while validating nothing.
+        found = re.search(r"\((\d+) assertions?(?: ran)?\)", out)
+        count = found.group(1) if found else "?"
+        results.append((module.stem, proc.returncode,
+                        "SKIP" if skipped else "", count))
 
     print(f"\n{'━' * 70}\nSUMMARY\n{'━' * 70}")
-    failed = 0
-    for name, code, note in results:
+    failed = total_checks = 0
+    for name, code, note, count in results:
         if note == "SKIP":
             label = "SKIP"
         elif code == 0:
@@ -44,8 +51,11 @@ def main(argv: list[str]) -> int:
         else:
             label = "FAIL"
             failed += 1
-        print(f"  {label}  {name}")
-    print(f"\n{len(results) - failed}/{len(results)} modules passed")
+        if count.isdigit():
+            total_checks += int(count)
+        print(f"  {label}  {name:<26} {count:>4} assertions")
+    print(f"\n{len(results) - failed}/{len(results)} modules passed, "
+          f"{total_checks} assertions")
     return 1 if failed else 0
 
 

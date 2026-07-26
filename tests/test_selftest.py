@@ -123,4 +123,4 @@ check("does NOT claim the cylinder has no base",
       "a cylinder reports a real flat base" not in out.replace(
           "base_footprint_mm2 could not be measured", ""))
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=15))

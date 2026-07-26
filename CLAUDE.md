@@ -203,6 +203,12 @@ inspector at all. Two guards, both with tests:
   went unchecked. **When adding a check here, break the thing on purpose and
   confirm the test fails** — four checks in this file passed vacuously at
   first, and a test that cannot fail on its own subject is worse than none.
+- **Every module declares an assertion floor** via `report(min_checks=N)`, and
+  `run_tests.py` prints the per-module count. This exists because the vacuity
+  above was *silent*: a check driven by a loop over something the extractor
+  stopped finding runs zero times, so it cannot fail and the module still
+  reports ALL PASSED. If a floor trips, find what stopped being found — do not
+  lower the floor.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end. `--demo` now **pauses for an answer** partway through, on
   purpose: the pause composer drives `setPauseUI()` and an a11y

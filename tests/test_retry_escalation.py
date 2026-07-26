@@ -73,4 +73,4 @@ out_pre = pipeline._retry_block(pre)
 check(f"{STUCK} preflight rejections escalate too",
       "SAME error" in out_pre or "in a row" in out_pre)
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=13))

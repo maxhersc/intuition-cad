@@ -234,4 +234,4 @@ for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=95))

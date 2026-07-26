@@ -130,4 +130,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report())
+raise SystemExit(report(min_checks=16))

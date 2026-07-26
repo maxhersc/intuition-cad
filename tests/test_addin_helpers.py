@@ -211,4 +211,4 @@ no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zm
 check("planar faces present but none at the bottom → a true 0",
       footprint(no_base) == 0.0, repr(footprint(no_base)))
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=25))

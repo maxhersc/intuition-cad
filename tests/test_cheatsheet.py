@@ -229,4 +229,4 @@ for name, prompt in (("geometryAgent", geo),
     check(f"  {name} says to re-fetch from the document",
           "re-fetch" in prompt.lower())
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=110))

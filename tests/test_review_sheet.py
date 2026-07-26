@@ -78,4 +78,4 @@ try:
 finally:
     cleanup()
 
-raise SystemExit(report())
+raise SystemExit(report(min_checks=8))
