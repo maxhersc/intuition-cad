@@ -66,6 +66,13 @@ argued with: get it right, and state the axes the way the part actually stands.
 For a Ø85 mug 95 tall with a handle sticking out 30, that is
 {"width": 115, "depth": 85, "height": 95} — not {"width": 85, ...}, because the
 handle is part of the envelope.
+
+CROSS-CHECK IT AGAINST YOUR OWN STANCE before you emit. Whichever dimension the
+stance calls VERTICAL is the HEIGHT — this is the mistake that actually happens.
+An L-bracket whose stance reads "leg_a (60) vertical, leg_b (40) horizontal,
+30 wide" has envelope {"width": 30, "depth": 40, "height": 60}; writing
+{"width": 60, ..., "height": 30} contradicts the stance you just wrote, and the
+automatic check then reports a fault in geometry that is actually correct.
 """ + f"""
 ────────────────────────────────────────────────────────────
 DESIGN KNOWLEDGE

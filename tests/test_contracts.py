@@ -294,6 +294,27 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
 
+section("the envelope/stance contradiction is guarded on both sides")
+# Observed from the real model on an L-bracket: stance said leg_a (60) was
+# vertical while envelope_mm said height 30 and width 60. _envelope_check
+# measures against that number, so a wrong one raises a false alarm on correct
+# geometry and costs a rebuild — the planner must cross-check it and the gate
+# must catch it.
+planner = agents.designPlannerAgent.INSTRUCTIONS
+gate = agents.designReviewAgent.INSTRUCTIONS
+check("the planner is told to cross-check the envelope against its stance",
+      "CROSS-CHECK IT AGAINST YOUR OWN STANCE" in planner)
+check("  ...naming the vertical dimension as the height",
+      "calls VERTICAL is the HEIGHT" in planner)
+check("  ...with the observed L-bracket case worked through",
+      "leg_a (60) vertical" in planner)
+check("the gate checks the envelope agrees with the stance",
+      "ENVELOPE AGREES WITH STANCE" in gate)
+check("  ...and explains the cost of getting it wrong",
+      "false alarm on correct geometry" in gate)
+check("  ...with the wrong and right numbers spelled out",
+      '"height": 30' in gate and '"height": 60' in gate)
+
 section("reviewer prompts carry only what a reviewer acts on")
 # Prompt size is a real constraint: the reviewer rubric is most of three
 # prompts, and a 17.6 KB planner prompt was measured returning HTTP 504 from the
@@ -415,4 +436,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=160))
+raise SystemExit(report(min_checks=166))
