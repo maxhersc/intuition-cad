@@ -20,9 +20,20 @@ from _harness import check, report, section
 import agents
 from llm import _ANGLE_TYPOS, _BARE_HELPERS
 
-#: Minimum parseable code blocks per builder. geometryAgent carries the whole
-#: Fusion cheatsheet; materialsAgent has one narrow job and one snippet.
-MIN_BLOCKS = {"geometryAgent": 5, "materialsAgent": 1}
+#: Minimum parseable code blocks per script-writing prompt. geometryAgent
+#: carries the pipeline's Fusion cheatsheet, instructions.py the single-agent
+#: loop's, and materialsAgent has one narrow job and one snippet.
+#:
+#: instructions.py is here because leaving it out is what let it fall behind:
+#: poly() and profile_of() were added to the add-in and to geometryAgent while
+#: the single-agent cheatsheet kept describing the old namespace, and no test
+#: covered it. Both cheatsheets teach the same API, so both get checked.
+MIN_BLOCKS = {"geometryAgent": 5, "instructions.py": 5, "materialsAgent": 1}
+
+
+#: Cap on how many lines one candidate block may span. Bounds the cost of the
+#: search and is comfortably longer than any recipe in either cheatsheet.
+MAX_RUN = 40
 
 
 def _parse(lines):
@@ -33,49 +44,65 @@ def _parse(lines):
         return None
 
 
-def code_blocks(text):
-    """Every run of lines in the prompt that parses as Python.
+def _is_real_code(tree):
+    """A parsed block that actually calls the Fusion API, not a data literal.
 
-    Telling code from prose in a prompt is a heuristic, and the obvious one —
-    "take each indented region and parse it" — silently drops the blocks that
-    matter most here. The cheatsheet interleaves prose and code at the same
-    indent (a heading, two lines of explanation, then the example), so a whole
-    region fails to parse and gets skipped, taking the REVOLVE example with
-    it. That is a test that cannot fail on the code it exists to check.
-
-    So: within each region, find the longest contiguous run that parses,
-    then keep searching the remainder. Prose is skipped; code is not.
+    Without this, JSON fragments from the state-schema examples parse cleanly
+    and get treated as code to be validated.
     """
-    regions, current = [], []
-    for line in text.splitlines() + [""]:
-        if line.strip() and line.startswith("  "):
-            current.append(line)
-        elif current:
-            regions.append(current)
-            current = []
+    if not any(isinstance(n, (ast.Assign, ast.Expr, ast.For, ast.If,
+                             ast.FunctionDef, ast.With))
+               for n in tree.body):
+        return False
+    return any(isinstance(n, (ast.Call, ast.Attribute)) for n in ast.walk(tree))
 
-    blocks = []
-    for region in regions:
-        start = 0
-        while start < len(region):
-            best = None
-            for end in range(len(region), start + 1, -1):   # longest first
-                found = _parse(region[start:end])
-                if found and any(isinstance(n, (ast.Assign, ast.Expr, ast.For,
-                                                ast.If, ast.FunctionDef))
-                                 for n in found[1].body):
-                    best = (found, end)
-                    break
-            if best:
-                blocks.append(best[0])
-                start = best[1]
-            else:
-                start += 1
+
+def code_blocks(text):
+    """Every run of lines in a prompt that parses as real Python.
+
+    Deliberately indentation-agnostic, because indentation has been the wrong
+    signal twice. Grouping by "indented region" first dropped geometryAgent's
+    REVOLVE example — prose and code share an indent there, so the region never
+    parsed — and then silently found almost nothing in instructions.py, whose
+    cheatsheet sits at column 0: MIN_BLOCKS passed on JSON fragments while the
+    actual code went unchecked. A test that cannot fail on its own subject is
+    worse than no test.
+
+    So the only signal used is: does this run of lines parse as Python that
+    calls something? For each starting line, take the longest run that does,
+    then continue after it. Prose fails to parse and is skipped.
+    """
+    lines = text.splitlines()
+    blocks, i = [], 0
+    while i < len(lines):
+        if not lines[i].strip() or lines[i].lstrip().startswith("#"):
+            i += 1
+            continue
+        best = None
+        for end in range(min(i + MAX_RUN, len(lines)), i, -1):   # longest first
+            found = _parse(lines[i:end])
+            if found and _is_real_code(found[1]):
+                best = (found, end)
+                break
+        if best:
+            blocks.append(best[0])
+            i = best[1]
+        else:
+            i += 1
     return blocks
 
 
+from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
+
+
+def prompt_for(name):
+    if name == "instructions.py":
+        return SINGLE_AGENT
+    return agents.AGENTS[name].INSTRUCTIONS
+
+
 for name, minimum in MIN_BLOCKS.items():
-    text = agents.AGENTS[name].INSTRUCTIONS
+    text = prompt_for(name)
     blocks = code_blocks(text)
 
     section(f"{name}: code blocks")
@@ -145,14 +172,18 @@ def poly_points(args):
 
 # Calls with no numeric coordinates are the signature line — `poly(sketch,
 # [(x,y), ...])` — not examples, so they carry nothing to validate.
-poly_calls = [pts for pts in
-              (poly_points(a) for a in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", geo))
-              if pts]
+# Both cheatsheets, since both now show a revolve half-profile.
+poly_calls = []
+for sheet in MIN_BLOCKS:
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt_for(sheet)):
+        pts = poly_points(args)
+        if pts:
+            poly_calls.append((sheet, pts))
 check("poly() examples with real coordinates are present",
-      len(poly_calls) >= 2, f"{len(poly_calls)} examples")
+      len(poly_calls) >= 3, f"{len(poly_calls)} examples")
 
-for i, coords in enumerate(poly_calls, 1):
-    label = f"example {i} {coords}"
+for i, (sheet, coords) in enumerate(poly_calls, 1):
+    label = f"{sheet} example {i} {coords}"
     if not check(f"  {label}: has at least 3 points", len(coords) >= 3):
         continue
     check(f"  {label}: no repeated point (a zero-length segment)",
@@ -175,14 +206,17 @@ section("a feature-creating recipe must fetch its own collection")
 # The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
 # copying it got NameError: ext. Every run_script gets a fresh namespace, which
 # makes any cross-block shorthand a trap — and holes are the most-copied recipe
-# in the sheet. The rule: if a block calls ext.createInput / ext.add, it has to
-# assign `ext` itself.
-for body, _ in code_blocks(geo):
-    if not re.search(r"\bext\.(createInput|add)\b", body):
-        continue
-    first = body.strip().splitlines()[0][:56]
-    check(f"  block gets its own `ext`: {first}",
-          re.search(r"^\s*ext\s*=", body, re.M) is not None)
+# in the sheet. The rule: a block calling <name>.createInput / .add has to
+# assign <name> itself. Applied to both cheatsheets, since both teach the API.
+SHORTHANDS = ("ext", "extrudes", "rev", "revolves", "comb", "feats")
+for sheet in MIN_BLOCKS:
+    for body, _ in code_blocks(prompt_for(sheet)):
+        for shorthand in SHORTHANDS:
+            if not re.search(rf"\b{shorthand}\.(createInput|add)\b", body):
+                continue
+            first = body.strip().splitlines()[0][:48]
+            check(f"  {sheet}: `{shorthand}` assigned in-block — {first}",
+                  re.search(rf"^\s*{shorthand}\s*=", body, re.M) is not None)
 
 section("every runtime says variables do not survive a script")
 # exec_globals is rebuilt per call in the add-in, so nothing assigned in one

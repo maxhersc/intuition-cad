@@ -191,14 +191,18 @@ inspector at all. Two guards, both with tests:
   `AGENT_TOOL_SPECS` vs the registry, contact-sheet cell order vs what
   `analysisAgent` is told to expect. Each was verified to fail when the
   contract is deliberately broken.
-- **`test_cheatsheet` checks the code the builder copies.** The snippets in
-  `geometryAgent.INSTRUCTIONS` get reproduced almost verbatim, so a mistake
-  there is a bug in every build. Note its extractor finds the *longest
-  parseable run* inside each indented region rather than parsing whole
-  regions: the cheatsheet interleaves prose and code at one indent, and the
-  naive version silently skipped the REVOLVE example — the very block that
-  produced the cone. When adding a check here, break the thing on purpose and
-  confirm the test fails; two of these passed vacuously at first.
+- **`test_cheatsheet` checks the code the builders copy**, in both
+  `geometryAgent.INSTRUCTIONS` and `instructions.py` — the snippets get
+  reproduced almost verbatim, so a mistake there is a bug in every build.
+  Its extractor is **deliberately indentation-agnostic**: it takes the longest
+  run of lines that parses as Python *and calls something*. Indentation was
+  the wrong signal twice — grouping by indented region dropped
+  geometryAgent's REVOLVE example (prose and code share an indent there), and
+  then found almost nothing in `instructions.py`, whose cheatsheet sits at
+  column 0, so the block count passed on JSON fragments while the real code
+  went unchecked. **When adding a check here, break the thing on purpose and
+  confirm the test fails** — four checks in this file passed vacuously at
+  first, and a test that cannot fail on its own subject is worse than none.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end. `--demo` now **pauses for an answer** partway through, on
   purpose: the pause composer drives `setPauseUI()` and an a11y
