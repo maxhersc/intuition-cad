@@ -57,6 +57,14 @@ PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
   p3d(x,y,z=0)  Point3D from mm coords:    p3d(25, 0) -> Point3D(0.25, 0, 0)
   val_mm(v)     ValueInput from mm:        val_mm(50)
   val_deg(d)    ValueInput from degrees:   val_deg(360)
+  poly(sketch, [(x,y), ...])   draw a GUARANTEED-CLOSED polyline (mm)
+  profile_of(sketch, i=0)      that sketch's profile, or a clear error saying
+                               why it has none
+
+val_deg IS the only way to give an angle. There is no adsk.core.degrees and no
+adsk.core.val_deg — these helpers are bare names in your namespace, never
+attributes of adsk.core. And never use ValueInput.createByReal() for an angle:
+it takes RADIANS, so createByReal(360) is 57 revolutions, not one.
 
 CRITICAL — Fusion internal units are CENTIMETRES. Always go through the helpers.
 
@@ -136,12 +144,53 @@ COMBINE / BOOLEAN (join, cut or intersect two EXISTING bodies)
   # fuses that extrusion into an existing body as it is created — that is a
   # different thing from combining two bodies that already exist.
 
-REVOLVE (vases, bottles, shafts — sketch the half-profile with the axis at x=0)
-  rev = root.features.revolveFeatures
-  ri = rev.createInput(s.profiles.item(0), root.zConstructionAxis,
-                       adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
-  ri.setAngleExtent(False, val_deg(360))
-  rev.add(ri)
+CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
+  A profile exists only when the curves form ONE closed loop: every curve must
+  END exactly where the next one BEGINS, and the last must return to the first.
+  Independent addByTwoPoints calls with a gap between them produce
+  profile_count = 0, and the feature then fails with the unhelpful
+  "RuntimeError: 3 : Bad index parameter".
+  Use poly() and the loop cannot be open:
+      s = root.sketches.add(root.xZConstructionPlane)
+      s.name = 'BaseProfile'
+      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # mm, closes itself
+      print('profiles:', s.profiles.count)              # ALWAYS check: must be > 0
+  Then take the profile through profile_of(), which explains the failure
+  instead of raising an index error:
+      prof = profile_of(s)
+
+  IF profile_count IS 0, THE FIX IS TO CORRECT AN ENDPOINT — never to add an
+  extra line across the shape until something closes. A line drawn corner to
+  corner will produce a closed region, but it is the WRONG region: that is how
+  a mug profile becomes a triangle and revolves into a cone.
+
+  Mixing arcs into a closed loop: give the arc the SAME endpoints as the
+  straight segments either side of it, and draw the straights with
+  addByTwoPoints so you control both ends.
+      arc = s.sketchCurves.sketchArcs.addByThreePoints(
+                p3d(30, 0), p3d(34, 50), p3d(30, 100))   # start, mid, end
+      lines = s.sketchCurves.sketchLines
+      lines.addByTwoPoints(p3d(30, 100), p3d(0, 100))    # rim, from the arc END
+      lines.addByTwoPoints(p3d(0, 100), p3d(0, 0))       # axis
+      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))        # base, back to arc START
+
+REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
+  The half-profile is the SECTION THROUGH THE WALL, and its shape decides the
+  object. For a vessel it is a tall closed loop: up the axis, across the base,
+  up the outer wall, back across the rim. It must have a FLAT BOTTOM segment
+  (from the axis out to the wall) or the part revolves to a point and cannot
+  stand up.
+      s = root.sketches.add(root.xZConstructionPlane)
+      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # Ø60 x 100 tall
+      rev = root.features.revolveFeatures
+      ri = rev.createInput(profile_of(s), root.zConstructionAxis,
+                           adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+      ri.setAngleExtent(False, val_deg(360))
+      body = rev.add(ri).bodies.item(0)
+      body.name = 'MugBody'
+  A taper means the base is NARROWER THAN THE RIM BUT STILL WIDE — e.g.
+  (0,0), (24,0), (30,100), (0,100) for a Ø48 foot under a Ø60 rim. Taking the
+  base to x=0 makes a cone, not a taper.
 
 SHELL (hollow the body, open the top face)
   body = root.bRepBodies.item(0)
@@ -204,11 +253,25 @@ DESIGN STATE (returned after every run_script / get_state)
 ────────────────────────────────────────────────────────────
 {"design_name": "...",
  "bodies": [{"name": "...", "volume_cm3": 0, "is_solid": true,
+             "bbox_fill": 0.52, "base_footprint_mm2": 2827,
              "bounding_box_mm": {"min": [0,0,0], "max": [100,100,50]}}],
  "sketches": [{"name": "...", "plane": "...", "profile_count": 1}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
 Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
+
+Two fields tell you the SHAPE, which the bounding box cannot — a mug and a
+cone can share an envelope:
+  bbox_fill            fraction of its own bounding box the body occupies.
+                       ~1.0 block, ~0.79 cylinder, ~0.26 cone, and a properly
+                       shelled vessel is far below the solid of the same size.
+                       A value near 0.26 for something meant to be a vessel
+                       means you revolved a triangle and built a cone.
+  base_footprint_mm2   flat area on the bottom. This is "can it stand up".
+                       Near 0 means the part balances on a point or an edge —
+                       for anything meant to sit on a surface, that is broken.
+
+profile_count on a sketch is your closure check: 0 means the loop is open.
 
 ────────────────────────────────────────────────────────────
 STRATEGY
@@ -260,17 +323,24 @@ STRATEGY
      never abandon the pass.
    - Keep to ONE radius family (R, 2R, 3R derived from the wall thickness)
      rather than a different radius per feature.
-8. SELF-CHECK BEFORE "done" — read the state and confirm, in your thought:
+8. CHECK EACH FEATURE AS YOU GO, not just at the end. After a sketch, print
+   profiles.count. After a body-creating feature, read the new body's
+   bbox_fill and base_footprint_mm2 from the returned state. Catching a cone
+   at step 3 costs one retry; discovering it at step 13 has already wasted the
+   shell, the handle and the fillets that were built on top of it.
+9. SELF-CHECK BEFORE "done" — read the state and confirm, in your thought:
    - body count is what the design intends (usually 1);
    - the bounding box matches the intended proportions and the part stands the
      right way up (height on Z for an upright part);
-   - a vessel's volume is a shell, not a solid — a body whose volume is close
-     to its full bounding box was never hollowed;
+   - base_footprint_mm2 is a real area for anything meant to sit on a surface;
+   - bbox_fill is consistent with the intended form — a vessel that was
+     actually shelled is far lighter than the solid of the same envelope, and
+     a value near 0.26 means you built a cone;
    - the timeline contains the fillet/chamfer features.
    If any check fails, fix it and re-check instead of calling done.
-9. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
-   implement exactly those fixes on top of the current geometry — do not rebuild
-   from scratch.
-10. Call "done" as soon as the geometry matches the plan and the design intent.
+10. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
+    implement exactly those fixes on top of the current geometry — do not
+    rebuild from scratch.
+11. Call "done" as soon as the geometry matches the plan and the design intent.
     Do NOT apply materials and do NOT add features the plan did not ask for.
 """

@@ -142,6 +142,9 @@ class PipelineContext:
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
     reference_image: Path | None = None
+    # Design-gate findings that survived the replan budget — carried to the
+    # builder so an unresolved defect is never silently dropped.
+    design_notes: list[str] = field(default_factory=list)
 
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
@@ -563,18 +566,30 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                                        status="reviewing the design...")
         log("designReviewAgent", verdict, {"phase": "design", "revision": revision})
 
-        passed = bool(verdict.get("pass"))
         issues = verdict.get("issues", []) or []
+        # A reviewer that approves while listing fixable defects gets its own
+        # findings thrown away — observed in practice ("minor issues that do
+        # not significantly impact the design", handle 10 mm too small to use,
+        # passed). If it was worth writing down, it is worth a replan, so the
+        # harness decides that rather than trusting the flag.
+        passed = bool(verdict.get("pass")) and not issues
         if passed:
             console.print(f"  [{STYLE_SUCCESS}]✓ design approved[/]")
         else:
-            console.print(f"  [{STYLE_FAILURE}]✗ design rejected[/]")
+            if verdict.get("pass"):
+                console.print(f"  [{STYLE_WARNING}]✗ approved with unresolved "
+                              f"issues — treating as rework[/]")
+            else:
+                console.print(f"  [{STYLE_FAILURE}]✗ design rejected[/]")
             for issue in issues:
                 console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
         if passed or last:
             if not passed:
+                # Out of replans, but the findings still stand — hand them to
+                # the builder rather than dropping them on the floor.
+                ctx.design_notes = issues
                 console.print(f"  [{STYLE_WARNING}]building anyway — design "
                               f"revision cap reached[/]")
             return verdict
@@ -600,8 +615,12 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
     if intent:
         intent += ("\n\nThe geometry you build must deliver that intent, not just "
                    "the steps' letter — proportions, stance and finishing included.")
+    notes = ""
+    if ctx.design_notes:
+        notes = (_hr("UNRESOLVED DESIGN-REVIEW NOTES — APPLY THESE AS YOU BUILD")
+                 + "\n" + "\n".join(f"- {n}" for n in ctx.design_notes))
     return (
-        intent
+        intent + notes
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
     )

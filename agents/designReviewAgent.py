@@ -52,6 +52,13 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
   Reject   ->  {"thought": "...", "tool": "verdict", "pass": false,
                 "issues": ["...", "..."]}
 
+PASSING WITH ISSUES IS NOT AN OPTION. "pass": true means the plan needs no
+changes, so its "issues" MUST be empty. If you find yourself writing "minor
+issues that do not significantly impact the design" — that is a rejection.
+A named, fixable defect costs one cheap replan now; waved through, it is built
+into the part and the expensive review loop has to catch it later. When you
+have written an issue, reject.
+
   Pause only if the SPEC itself is contradictory and no plan could satisfy it
     {"thought": "...", "tool": "pause", "question": "..."}
 

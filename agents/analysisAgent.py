@@ -50,6 +50,19 @@ Read dimensions from the state (all millimetres):
   depth  = bounding_box_mm.max[1] - bounding_box_mm.min[1]
   height = bounding_box_mm.max[2] - bounding_box_mm.min[2]
 
+Two state fields tell you the SHAPE, which the bounding box cannot — a mug and
+a cone are both Ø60 x 100. Check them on every geometry review; they are hard
+evidence and you do not need the render to trust them:
+  bbox_fill            fraction of its bounding box the body fills. ~1.0 is a
+                       block, ~0.79 a cylinder, ~0.26 a CONE, and a shelled
+                       vessel is far below the solid of the same envelope.
+                       A vessel sitting near 0.26 was revolved from a triangle.
+                       A vessel near its solid value was never hollowed (D4).
+  base_footprint_mm2   flat area on the bottom face. Anything meant to sit on
+                       a surface needs a real one; ~0 means it balances on a
+                       point or an edge and falls over — that is D6, and it is
+                       a fail regardless of how good the render looks.
+
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL
 ────────────────────────────────────────────────────────────

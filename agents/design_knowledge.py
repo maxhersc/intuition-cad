@@ -95,6 +95,13 @@ user gave always wins; use these only where the brief is silent)
 
 If the part is not on this list, reason by analogy from the nearest entry
 rather than picking round numbers — 100 × 50 × 25 for everything is a tell.
+
+DEFINING FEATURES ARE NOT OPTIONAL. Each family has features without which
+the object is not that object: a mug has a handle and a flat base, a vase has
+an opening, a bracket has mounting holes, a lid has a lip. If the brief names
+the object, those features are required even when the brief never lists them —
+and if the brief names one explicitly, dropping it is a build failure, not a
+simplification.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -188,7 +195,9 @@ meets the spec but exhibits any of them is NOT done:
   D5 DISJOINT      Parts described as one object left as separate bodies, or
                    geometry floating without touching what it attaches to.
   D6 WRONG STANCE  Lying on its side when it should stand up, or a base too
-                   small to keep it upright.
+                   small to keep it upright. A part with no flat bottom face
+                   at all — a cone or wedge balanced on its point — fails
+                   here outright; check base_footprint_mm2, not the render.
   D7 INCOHERENT    Dimensions with no relationship to each other; a scatter of
                    unrelated radii; wall thickness varying at random.
   D8 UNMAKEABLE    Violates the process rules — sharp internal corners for
