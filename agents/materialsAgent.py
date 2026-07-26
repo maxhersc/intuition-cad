@@ -39,7 +39,8 @@ No markdown fences, no prose before or after. "thought" is always required.
   Signal the material is applied and verified
     {"thought": "...", "tool": "done", "summary": "one sentence"}
 
-  Pause to ask the user (routes through the orchestrator)
+  Pause to ask the user (your question is shown to them VERBATIM — write
+  it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
 
 "script" must be a single JSON string; encode newlines as \\n.

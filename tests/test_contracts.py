@@ -26,6 +26,8 @@ import pipeline
 
 ADDIN_SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
              / "ai_CAD_action_runner.py").read_text()
+PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
+geo = agents.geometryAgent.INSTRUCTIONS
 ADDIN_TREE = ast.parse(ADDIN_SRC)
 
 
@@ -121,6 +123,46 @@ for name, module in agents.AGENTS.items():
     for tool in pipeline.AGENT_TOOL_SPECS[name]:
         check(f"  {name} is told about its `{tool}` tool", f'"{tool}"' in text)
 
+section("the orchestrator's prompt matches what the harness calls it for")
+# It is invoked at exactly ONE place — triage — yet its prompt used to claim it
+# relayed pauses, handled escalations and delivered the summary. All three are
+# done by the harness without it, so most of the prompt described a role it
+# never had, and it was told to use a `resume` tool that is discarded.
+orch = agents.orchestrator.INSTRUCTIONS
+invocations = re.findall(r'get_agent_decision\(\s*"orchestrator"', PIPELINE_SRC_REF)
+check("the orchestrator is called from exactly one place", len(invocations) == 1,
+      f"{len(invocations)} call sites")
+check("  ...and that place is triage",
+      "def orchestrator_triage" in PIPELINE_SRC_REF)
+check("the prompt says it is not called again during a design",
+      "NOT\ncalled again" in orch or "not\ncalled again" in orch
+      or "NOT called again" in orch)
+check("the prompt tells it agent questions are not routed through it",
+      "not routed through you" in orch)
+check("  ...nor reworded", "not reworded" in orch)
+check("the prompt says the escalation is not its job", "escalates to the user itself" in orch)
+check("the prompt says the summary is not its job",
+      "composed by the harness" in orch)
+check("the prompt tells it not to emit resume", 'Do NOT emit "resume"' in orch)
+check("  ...which is what the harness does with it anyway",
+      "'resume' is meaningless at the top level" in PIPELINE_SRC_REF)
+
+section("no agent claims its pause is relayed or polished")
+# ask_user() hands the question to the user VERBATIM. An agent that believes
+# something will reword it writes for an internal reader, and the user sees that.
+for name, module in agents.AGENTS.items():
+    text = module.INSTRUCTIONS
+    if '"tool": "pause"' not in text:
+        continue
+    check(f"{name} does not claim pauses route through the orchestrator",
+          "routes through the orchestrator" not in text)
+verbatim = [n for n, m in agents.AGENTS.items()
+            if "VERBATIM" in m.INSTRUCTIONS]
+check("the agents that describe the pause tool say it is shown verbatim",
+      len(verbatim) >= 3, f"{sorted(verbatim)}")
+check("ask_user really does pass the question straight through",
+      "_ask_handler(question)" in PIPELINE_SRC_REF)
+
 section("builders are routed to the code model")
 check("BUILDER_AGENTS all exist", pipeline.BUILDER_AGENTS <= registry,
       f"unknown: {sorted(pipeline.BUILDER_AGENTS - registry)}")
@@ -132,8 +174,6 @@ section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
 order = ["ISO", *llm.RENDER_VIEW_PATHS]
 inspector = agents.analysisAgent.INSTRUCTIONS
-geo = agents.geometryAgent.INSTRUCTIONS
-PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
 positions = ["top-left", "top-right", "bottom-left", "bottom-right"]
 for label, position in zip(order, positions):
     check(f"{label} is described as {position}",
@@ -317,4 +357,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=118))
+raise SystemExit(report(min_checks=128))
