@@ -20,6 +20,26 @@ directly. They talk through files in the project root:
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
 
+### Testing an add-in change WITHOUT installing it
+
+The reload gotcha above means a change cannot be exercised by copying files —
+Fusion keeps the old module loaded until it is stopped and re-run from the UI,
+and there is no scripting path to that. But the helpers here are pure functions,
+so lift their source out of this file and send it as a preamble to a script
+through the *running* (old) add-in. That runs the NEW code against live Fusion
+geometry with nothing installed. Build in
+`app.documents.add(...)` and `close(False)` so the user's design is untouched.
+
+Verified that way on 2026-07-26, with the shipped implementations lifted verbatim:
+
+```
+Cylinder  profiles=1 zmin=0.0 zmax=100.0 foot=2827.43   # right way up, real base
+Cone      profiles=1 zmin=0.0 zmax=100.0 foot=0.0       # apex down, no base
+OPEN: explains closure                                   # profile_of, not an index error
+ENUM front=True bogus=True                               # _enum resolves and degrades
+IS_PLANAR found 2 planar faces on the cylinder           # _is_planar
+```
+
 ### Verified against live Fusion, 2026-07-26
 
 A read-only probe through the bridge (attribute introspection only — `hasattr`
