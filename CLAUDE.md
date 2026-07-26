@@ -174,6 +174,22 @@ inspector at all. Two guards, both with tests:
   one. `test_addin_helpers` exec's helper bodies out of the add-in **source**
   (it can't be imported outside Fusion), so it breaks if you rename them.
   `test_review_sheet` skips without Pillow.
+- **`test_contracts` is the one that earns its keep without Fusion.** The
+  add-in and the Python side can never run together in a test, but their
+  agreements are facts about the source: injected globals vs
+  `FUSION_SCRIPT_GLOBALS` (drift makes `check_script` reject *valid* scripts),
+  render filenames (drift silently disables the contact sheet forever),
+  `AGENT_TOOL_SPECS` vs the registry, contact-sheet cell order vs what
+  `analysisAgent` is told to expect. Each was verified to fail when the
+  contract is deliberately broken.
+- **`test_cheatsheet` checks the code the builder copies.** The snippets in
+  `geometryAgent.INSTRUCTIONS` get reproduced almost verbatim, so a mistake
+  there is a bug in every build. Note its extractor finds the *longest
+  parseable run* inside each indented region rather than parsing whole
+  regions: the cheatsheet interleaves prose and code at one indent, and the
+  naive version silently skipped the REVOLVE example — the very block that
+  produced the cone. When adding a check here, break the thing on purpose and
+  confirm the test fails; two of these passed vacuously at first.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a

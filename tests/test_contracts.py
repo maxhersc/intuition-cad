@@ -1,0 +1,128 @@
+"""Contracts between components that cannot be tested together.
+
+The add-in only runs inside Fusion, so nothing here can execute the real
+thing — but the agreements between it and the Python side are plain facts
+about the source, and those are checkable. Each one below fails silently in
+production if it drifts, which is the worst kind:
+
+  * injected globals vs FUSION_SCRIPT_GLOBALS — drift makes check_script
+    reject VALID scripts, blocking builds outright;
+  * render filenames — drift means the contact sheet quietly never assembles
+    and every review falls back to one ISO view, with nothing logged;
+  * AGENT_TOOL_SPECS vs the agent registry — a missing entry is a KeyError
+    mid-run, an extra one is a tool the agent is never told it may use;
+  * the sheet layout vs what analysisAgent is told to expect — swap two cells
+    and every judgement about stance is made from the wrong view.
+"""
+
+import ast
+import re
+
+from _harness import ROOT, check, report, section
+
+import agents
+import llm
+import pipeline
+
+ADDIN_SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+             / "ai_CAD_action_runner.py").read_text()
+ADDIN_TREE = ast.parse(ADDIN_SRC)
+
+
+def addin_assignment(name):
+    """The AST value node assigned to a module-level or nested `name`."""
+    for node in ast.walk(ADDIN_TREE):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    return node.value
+    return None
+
+
+section("script namespace — drift here rejects valid scripts")
+exec_globals = addin_assignment("exec_globals")
+if check("the add-in's exec_globals dict was found", exec_globals is not None):
+    injected = {k.value for k in exec_globals.keys if isinstance(k, ast.Constant)}
+    declared = set(llm.FUSION_SCRIPT_GLOBALS)
+    check("llm.FUSION_SCRIPT_GLOBALS matches what the add-in injects",
+          injected == declared,
+          f"add-in only: {sorted(injected - declared)}  "
+          f"llm only: {sorted(declared - injected)}")
+    # Every helper must actually be defined, not just listed in the dict.
+    for helper in sorted(injected - {"adsk", "app", "ui", "design", "root"}):
+        check(f"  helper `{helper}` is defined in the add-in",
+              re.search(rf"\bdef _{re.escape(helper)}\(", ADDIN_SRC) is not None)
+
+section("render filenames — drift silently disables the contact sheet")
+addin_views = addin_assignment("RENDER_VIEW_PATHS")
+if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
+    addin_files = {
+        node.args[-1].value
+        for node in ast.walk(addin_views)
+        if isinstance(node, ast.Call) and node.args
+        and isinstance(node.args[-1], ast.Constant)
+    }
+    llm_files = {p.name for p in llm.RENDER_VIEW_PATHS.values()}
+    check("filenames agree end to end", addin_files == llm_files,
+          f"add-in: {sorted(addin_files)}  llm: {sorted(llm_files)}")
+    check("the add-in saves every view it declares",
+          all(f'RENDER_VIEW_PATHS["{k}"]' in ADDIN_SRC or "RENDER_VIEW_PATHS[name]" in ADDIN_SRC
+              for k in ("front", "right", "top")))
+
+section("state fields the prompts promise are the ones the add-in writes")
+body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
+body_info = body_info[:body_info.index("\ndef ")]
+for field in ("bbox_fill", "base_footprint_mm2", "bounding_box_mm", "volume_cm3"):
+    check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
+    check("  ...and format_state_for_prompt or a prompt references it",
+          field in (ROOT / "llm.py").read_text()
+          or any(field in m.INSTRUCTIONS for m in agents.AGENTS.values()))
+
+section("agent registry vs the output contract")
+registry = set(agents.AGENTS)
+specs = set(pipeline.AGENT_TOOL_SPECS)
+check("every registered agent has an output contract", registry <= specs,
+      f"missing: {sorted(registry - specs)}")
+check("no contract for an agent that does not exist", specs <= registry,
+      f"orphaned: {sorted(specs - registry)}")
+
+for name, module in agents.AGENTS.items():
+    text = module.INSTRUCTIONS
+    check(f"{name} has non-trivial instructions", len(text.strip()) > 200,
+          f"{len(text.strip())} chars")
+    for tool in pipeline.AGENT_TOOL_SPECS[name]:
+        check(f"  {name} is told about its `{tool}` tool", f'"{tool}"' in text)
+
+section("builders are routed to the code model")
+check("BUILDER_AGENTS all exist", pipeline.BUILDER_AGENTS <= registry,
+      f"unknown: {sorted(pipeline.BUILDER_AGENTS - registry)}")
+for name in sorted(pipeline.BUILDER_AGENTS):
+    check(f"  {name} can run scripts",
+          "run_script" in pipeline.AGENT_TOOL_SPECS[name])
+
+section("contact sheet layout vs what the inspector is told")
+# llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
+order = ["ISO", *llm.RENDER_VIEW_PATHS]
+inspector = agents.analysisAgent.INSTRUCTIONS
+positions = ["top-left", "top-right", "bottom-left", "bottom-right"]
+for label, position in zip(order, positions):
+    check(f"{label} is described as {position}",
+          re.search(rf"{label}\s+{position}", inspector) is not None)
+check("the cell size is a 16:9 match for the Fusion render",
+      abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
+      f"{llm._SHEET_CELL}")
+
+section("the defect rubric the reviewers share")
+from agents.design_knowledge import DESIGN_DEFECTS, DESIGN_REVIEW_RUBRIC  # noqa: E402
+
+codes = re.findall(r"\bD(\d)\b", DESIGN_DEFECTS)
+check("rubric defines D1-D9 in order",
+      [int(c) for c in dict.fromkeys(codes)] == list(range(1, 10)),
+      f"found {sorted(set(codes))}")
+for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
+    check(f"{agent_name} carries the rubric",
+          DESIGN_REVIEW_RUBRIC in agents.AGENTS[agent_name].INSTRUCTIONS)
+check("the rubric names what is NOT a defect, to bound churn",
+      "NOT defects" in DESIGN_DEFECTS)
+
+raise SystemExit(report())
