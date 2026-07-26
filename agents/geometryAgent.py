@@ -175,11 +175,29 @@ REFERENCE / INSPECT EXISTING GEOMETRY
   print(f"size mm: {(bb.maxPoint.x-bb.minPoint.x)*10:.1f} x {(bb.maxPoint.y-bb.minPoint.y)*10:.1f} x {(bb.maxPoint.z-bb.minPoint.z)*10:.1f}")
   # sketch.profiles: index 0 = outermost loop, higher = inner loops (holes)
 
-PATTERNS / MIRROR / SPLINE / SWEEP / LOFT are available too
+SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
+       make a handle you can actually get fingers through)
+  # 1. the path, on a plane that contains the handle's arc (yZ for a handle on
+  #    the +X side of an upright body):
+  ps = root.sketches.add(root.yZConstructionPlane)
+  arc = ps.sketchCurves.sketchArcs.addByThreePoints(
+            p3d(20, 42), p3d(70, 60), p3d(20, 78))   # start, mid, end
+  path = root.features.createPath(arc)
+  # 2. the profile, on a plane perpendicular to the path start:
+  cs = root.sketches.add(root.xYConstructionPlane)
+  cs.sketchCurves.sketchCircles.addByCenterRadius(p3d(42, 0), mm(5.5))
+  si = root.features.sweepFeatures.createInput(
+           cs.profiles.item(0), path,
+           adsk.fusion.FeatureOperations.JoinFeatureOperation)
+  root.features.sweepFeatures.add(si)
+  # Join fuses it to the body it touches. Bury the arc ends 1-2 mm inside the
+  # wall so the sweep genuinely intersects the body rather than grazing it.
+
+PATTERNS / MIRROR / SPLINE / LOFT are available too
   feats = adsk.core.ObjectCollection.create(); feats.add(some_feature)
   # rectangularPatternFeatures / circularPatternFeatures / mirrorFeatures
   # sketchFittedSplines.add(points_collection) for smooth curves
-  # sweepFeatures (profile along a path) and loftFeatures (between profiles)
+  # loftFeatures (between profiles) for shapes that change section
 
 ────────────────────────────────────────────────────────────
 DESIGN STATE (returned after every run_script / get_state)
@@ -195,7 +213,11 @@ Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2]
 ────────────────────────────────────────────────────────────
 STRATEGY
 ────────────────────────────────────────────────────────────
-1. FOLLOW THE PLAN. Execute the approved steps in order with run_script.
+1. FOLLOW THE PLAN. Execute the approved steps in order with run_script. The
+   plan comes with a DESIGN INTENT — the archetype, stance, proportions and
+   finishing the planner committed to. The steps are how; the intent is what
+   the result must actually be. Where a step is ambiguous, resolve it the way
+   the intent says, and keep the proportions it states.
 2. PARAMETERS FIRST, then base body, then features, then fillets/chamfers.
    LABEL EVERY PART. Immediately after each body is created, set a descriptive,
    human-readable name that reflects its function — e.g. `body.name = 'Bracket'`,
@@ -223,12 +245,32 @@ STRATEGY
    - A handle/grip is a loop you can get fingers through, not a flat plate:
      sweep a profile along an arc, revolve a torus section, or cut the inside
      out of a solid tab. Make sure it physically touches the body it joins.
-   - Before calling done, check the state: body count, and whether the bounding
-     box matches the intended upright proportions. If there are still several
-     bodies that were meant to be one, combine them first.
-6. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
+   - Bodies must INTERSECT to be joined. Push a mating feature 1-2 mm INTO the
+     wall it attaches to rather than landing it exactly on the surface — a
+     tangent touch produces a failed combine or a hairline seam.
+7. NEVER SKIP THE FINISHING PASS. The plan's last step breaks the edges; run
+   it. An all-sharp model is an unfinished model, and it is the most visible
+   difference between a designed part and a machine-generated one.
+   - Fillet what a hand touches and the outside vertical corners; chamfer hole
+     entries, assembly lead-ins, and the bottom face of a printed part (a
+     bottom fillet needs support, a 45 deg chamfer does not).
+   - Filleting every edge at once often fails on one bad edge and takes the
+     whole feature with it. Prefer selecting the edges you mean; if a
+     select-all fillet fails, halve the radius or drop to the specific edges —
+     never abandon the pass.
+   - Keep to ONE radius family (R, 2R, 3R derived from the wall thickness)
+     rather than a different radius per feature.
+8. SELF-CHECK BEFORE "done" — read the state and confirm, in your thought:
+   - body count is what the design intends (usually 1);
+   - the bounding box matches the intended proportions and the part stands the
+     right way up (height on Z for an upright part);
+   - a vessel's volume is a shell, not a solid — a body whose volume is close
+     to its full bounding box was never hollowed;
+   - the timeline contains the fillet/chamfer features.
+   If any check fails, fix it and re-check instead of calling done.
+9. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
    implement exactly those fixes on top of the current geometry — do not rebuild
    from scratch.
-7. Call "done" as soon as the geometry matches the plan. Do NOT apply materials
-   and do NOT add features the plan did not ask for.
+10. Call "done" as soon as the geometry matches the plan and the design intent.
+    Do NOT apply materials and do NOT add features the plan did not ask for.
 """

@@ -66,6 +66,15 @@ RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
+# Orthographic companions to RENDER_PATH, written by the same save_render() in
+# the add-in. Order is the reading order of the contact sheet built from them.
+RENDER_VIEW_PATHS = {
+    "FRONT": Path(__file__).with_name("latest_render_front.png"),
+    "RIGHT": Path(__file__).with_name("latest_render_right.png"),
+    "TOP":   Path(__file__).with_name("latest_render_top.png"),
+}
+REVIEW_SHEET_PATH = Path(__file__).with_name("latest_review_sheet.png")
+
 # ─── Constants ────────────────────────────────────────────────────────────────
 # NVIDIA build.nvidia.com hosted endpoint is OpenAI-compatible.
 NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
@@ -366,6 +375,87 @@ def ensure_fusion_ready():
             "  3. Select 'ai_CAD_action_runner', enable 'Run on Startup', click Run.\n"
             "  4. The add-in will create fusion_response.json when it starts."
         )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Review imagery (ISO render → multi-view contact sheet)
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Ortho views older than this relative to the ISO render are treated as
+# leftovers from an earlier run rather than companions of the current one.
+_VIEW_SYNC_TOLERANCE_S = 120
+
+#: 2x2 layout the reviewers are told to expect. Keep in sync with the
+#: "WHAT YOU RECEIVE" section of agents/analysisAgent.py.
+_SHEET_CELL = (640, 360)
+
+
+def _fresh_views() -> dict[str, Path]:
+    """Ortho renders written alongside the current ISO render, if any."""
+    if not RENDER_PATH.exists():
+        return {}
+    iso_mtime = RENDER_PATH.stat().st_mtime
+    fresh = {}
+    for label, path in RENDER_VIEW_PATHS.items():
+        if path.exists() and abs(path.stat().st_mtime - iso_mtime) <= _VIEW_SYNC_TOLERANCE_S:
+            fresh[label] = path
+    return fresh
+
+
+def build_review_sheet() -> Path | None:
+    """Composite ISO + orthographic renders into one labelled 2x2 image.
+
+    A single ISO screenshot hides exactly what a design review needs to see —
+    true proportions, stance, symmetry, and whether edges are broken. Fusion
+    can only save one viewport at a time, and the vision endpoint takes one
+    image per call, so the four views are stitched here.
+
+    Returns the sheet, or None when it cannot be built — a missing Pillow, an
+    add-in too old to write the ortho views, or any compositing failure. Every
+    caller falls back to RENDER_PATH, so this is always an enhancement and
+    never a dependency.
+    """
+    views = _fresh_views()
+    if not views:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+
+    try:
+        cells = [("ISO", RENDER_PATH)] + [(k, views[k]) for k in RENDER_VIEW_PATHS
+                                          if k in views]
+        cw, ch = _SHEET_CELL
+        gutter = 4
+        sheet = Image.new("RGB", (cw * 2 + gutter, ch * 2 + gutter), (32, 34, 38))
+
+        try:
+            font = ImageFont.load_default(size=26)
+        except TypeError:      # Pillow < 10.1 — no scalable default font
+            font = ImageFont.load_default()
+
+        for i, (label, path) in enumerate(cells[:4]):
+            with Image.open(path) as img:
+                tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
+            draw = ImageDraw.Draw(tile)
+            try:
+                text_w = draw.textlength(label, font=font)
+            except (AttributeError, TypeError):   # very old Pillow
+                text_w = 13 * len(label)
+            draw.rectangle((0, 0, text_w + 20, 34), fill=(20, 22, 26))
+            draw.text((10, 5), label, fill=(255, 255, 255), font=font)
+            sheet.paste(tile, ((i % 2) * (cw + gutter), (i // 2) * (ch + gutter)))
+
+        sheet.save(REVIEW_SHEET_PATH)
+        return REVIEW_SHEET_PATH
+    except Exception:  # noqa: BLE001 — a review image is never worth aborting for
+        return None
+
+
+def review_image() -> Path | None:
+    """The best image available for a design review: sheet > ISO > nothing."""
+    return build_review_sheet() or (RENDER_PATH if RENDER_PATH.exists() else None)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

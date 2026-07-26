@@ -61,6 +61,14 @@ RESULT_TMP_PATH   = RESULT_PATH + ".tmp"
 
 # Shared
 RENDER_PATH  = os.path.join(PROJECT_ROOT, "latest_render.png")
+# Orthographic companions to RENDER_PATH. The Python side stitches these into
+# a contact sheet for design review; keep the filenames in sync with
+# llm.RENDER_VIEW_PATHS.
+RENDER_VIEW_PATHS = {
+    "front": os.path.join(PROJECT_ROOT, "latest_render_front.png"),
+    "right": os.path.join(PROJECT_ROOT, "latest_render_right.png"),
+    "top":   os.path.join(PROJECT_ROOT, "latest_render_top.png"),
+}
 STATUS_PATH  = os.path.join(PROJECT_ROOT, "ai_cad_action_runner.log")
 COMMAND_VARIABLES_PATH = os.path.join(PROJECT_ROOT, "command_variables.py")
 
@@ -453,24 +461,55 @@ def execute_user_script(script_str, design):
 # Viewport render capture
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _save_view(viewport, orientation, path):
+    """Point the camera at *orientation*, fit, and save to *path*."""
+    camera = viewport.camera
+    camera.viewOrientation = orientation
+    camera.isFitView = True
+    viewport.camera = camera
+    return viewport.saveAsImageFile(path, RENDER_WIDTH, RENDER_HEIGHT) is not False
+
+
 def save_render():
-    """Save the active viewport to RENDER_PATH.  Returns True on success."""
+    """Save the active viewport to RENDER_PATH.  Returns True on success.
+
+    Also saves front/right/top orthographic views alongside it — a single ISO
+    screenshot hides the proportions and symmetry a design review has to
+    judge. The ortho pass is strictly best-effort: it runs first so the
+    viewport ends up back on the ISO view the user expects, and any failure
+    there leaves the primary render untouched.
+    """
     viewport = app.activeViewport
     if not viewport:
         log("save_render: no active viewport")
         return False
 
     try:
-        camera = viewport.camera
-        camera.viewOrientation = adsk.core.ViewOrientations.IsoTopRightViewOrientation
-        camera.isFitView = True
-        viewport.camera = camera
         viewport.visualStyle = adsk.core.VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle
     except Exception as e:
-        log(f"save_render: camera setup failed: {e}")
+        log(f"save_render: visual style setup failed: {e}")
 
-    saved = viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
-    if saved is False:
+    try:
+        orientations = {
+            "front": adsk.core.ViewOrientations.FrontViewOrientation,
+            "right": adsk.core.ViewOrientations.RightViewOrientation,
+            "top":   adsk.core.ViewOrientations.TopViewOrientation,
+        }
+        for name, orientation in orientations.items():
+            if not _save_view(viewport, orientation, RENDER_VIEW_PATHS[name]):
+                log(f"save_render: Fusion did not save the {name} view")
+    except Exception as e:
+        log(f"save_render: ortho views failed: {e}")
+
+    try:
+        saved = _save_view(
+            viewport, adsk.core.ViewOrientations.IsoTopRightViewOrientation,
+            RENDER_PATH)
+    except Exception as e:
+        log(f"save_render: iso view failed: {e}")
+        return False
+
+    if not saved:
         log(f"save_render: Fusion did not save image to {RENDER_PATH}")
         return False
     return True

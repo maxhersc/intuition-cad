@@ -316,7 +316,7 @@
           </button>
         </div>
         <input type="file" id="fileInput" accept="image/*" hidden>
-        <div class="foot">ai_CAD runs eight agents to design your part.</div>
+        <div class="foot">ai_CAD runs nine agents to design your part.</div>
       </div>
     </div>
   </div>
@@ -335,7 +335,8 @@ const EXAMPLES = [
 ];
 const STAGE_VERB = {
   requirementsAgent:"Understanding the request", designPlannerAgent:"Planning the build",
-  geometryAgent:"Modeling geometry", analysisAgent:"Reviewing the model",
+  designReviewAgent:"Reviewing the design", geometryAgent:"Modeling geometry",
+  analysisAgent:"Reviewing the model",
   critiqueAgent:"Working out fixes", materialsPlanningAgent:"Choosing a material",
   materialsAgent:"Applying the material", orchestrator:"Thinking",
 };
@@ -848,7 +849,15 @@ function handle(ev){
     case "script": mutate(r => r.log.push({label:"script", code: ev.code})); break;
     case "script_result": mutate(r => r.log.push({cls: ev.ok?"ok":"bad", mark: ev.ok?"✓ ":"✗ ", text: (ev.ok?(ev.stdout||"ran"):(ev.error||"failed").split("\n").pop()).slice(0,120)})); break;
     case "requirements": mutate(r => r.log.push({label:"spec", text: ev.spec.part||"captured"})); break;
-    case "plan": mutate(r => r.log.push({label:"plan", text: (ev.steps?.length||0)+" steps"})); break;
+    case "plan": mutate(r => {
+      const intent = ev.design_intent;
+      if (intent?.archetype) r.log.push({label:"intent", text: intent.archetype, dim:true});
+      r.log.push({label:"plan", text: (ev.steps?.length||0)+" steps"});
+    }); break;
+    case "design_verdict": mutate(r => {
+      r.log.push({label:"design", cls: ev.passed?"ok":"bad", mark: ev.passed?"APPROVED":"REWORK", text: (!ev.passed && ev.issues?.length) ? " · "+ev.issues[0] : ""});
+      (ev.passed ? [] : (ev.issues||[]).slice(1)).forEach(i => r.log.push({text: i, dim:true}));
+    }); break;
     case "verdict": mutate(r => r.log.push({label:"review", cls: ev.passed?"ok":"bad", mark: ev.passed?"PASS":"FAIL", text: (!ev.passed && ev.issues?.length) ? " · "+ev.issues[0] : ""})); break;
     case "proposals": mutate(r => (ev.items||[]).forEach(i => r.log.push({label:"fix", text:"→ "+i, dim:true}))); break;
     case "materials_plan": mutate(r => { r.meta = ev.material + (ev.process?" · "+ev.process:""); r.log.push({label:"material", text: ev.material}); }); break;
@@ -1233,7 +1242,7 @@ window.addEventListener("resize", ()=>{ applySidebar(); autoGrow(); });
 
 load(); renderAll();
 loadFromServer().then(ok => { if (ok) renderAll(); });
-fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||8)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
+fetch("/api/status").then(r=>r.json()).then(s=>{ $("model").textContent = s.demo?"demo":s.model; $("sbFoot").textContent = (s.demo?"demo · ":"")+(s.agents?.length||9)+" agents"; }).catch(()=>{ $("model").textContent="offline"; });
 // ── event stream ─────────────────────────────────────────
 // EventSource retries by itself, but two gaps still bite. The user gets no
 // signal that events have stopped arriving, and — the real problem — if a run

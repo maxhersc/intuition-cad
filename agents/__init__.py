@@ -20,7 +20,10 @@ PIPELINE — exact flow as drawn
     userPrompt
         → orchestrator
         → requirementsAgent            (may pause to query the user)
-        → designPlannerAgent → partPlan + parameters
+        → designPlannerAgent → designIntent + partPlan + parameters
+        → designReviewAgent  [design ok? y/n]
+              ├─ N ─► back to designPlannerAgent (revise, before any build)
+              └─ Y ─► geometryAgent
         → geometryAgent
         → fusionBridge → fusion360Model → screenshotCapture
         → analysisAgent  [pass? y/n]
@@ -55,6 +58,7 @@ from . import (
     orchestrator,
     requirementsAgent,
     designPlannerAgent,
+    designReviewAgent,
     geometryAgent,
     analysisAgent,
     critiqueAgent,
@@ -67,6 +71,7 @@ AGENTS = {
     orchestrator.NAME: orchestrator,
     requirementsAgent.NAME: requirementsAgent,
     designPlannerAgent.NAME: designPlannerAgent,
+    designReviewAgent.NAME: designReviewAgent,
     geometryAgent.NAME: geometryAgent,
     analysisAgent.NAME: analysisAgent,
     critiqueAgent.NAME: critiqueAgent,

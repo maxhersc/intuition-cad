@@ -179,15 +179,38 @@ def _run_demo(text: str) -> None:
                       "positions_mm": [[15, 0], [-15, 0]]}],
         "assumptions": ["thickness assumed 5 mm"]}})
 
+    intent = {
+        "archetype": "L-bracket: a stiff right-angle plate that bolts a shelf to a wall.",
+        "stance": "Stands on XY, 40 long x 20 wide x 5 thick (L/t = 8).",
+        "key_move": "One constant 5 mm plate thickness carried through both legs.",
+        "finishing": "R2 on the four vertical corners, 0.5x45 chamfer on the hole entries.",
+    }
+    plan_steps = ["1. Create parameters length, width, thick.",
+                  "2. Sketch 40x20 rectangle on XY; extrude 5 mm -> Bracket.",
+                  "3. Cut two Ø4 holes at (15,0) and (-15,0).",
+                  "4. Fillet the four vertical edges at 2 mm."]
+
     step(0.6, {"kind": "stage", "label": "Planning", "agent": "designPlannerAgent"})
-    step(0.5, {"kind": "plan",
+    step(0.5, {"kind": "plan", "design_intent": intent,
                "parameters": [{"name": "length", "value_mm": 40},
                               {"name": "width", "value_mm": 20},
                               {"name": "thick", "value_mm": 5}],
-               "steps": ["1. Create parameters length, width, thick.",
-                         "2. Sketch 40x20 rectangle on XY; extrude 5 mm -> Bracket.",
-                         "3. Cut two Ø4 holes at (15,0) and (-15,0).",
-                         "4. Fillet the four vertical edges at 2 mm."]})
+               "steps": plan_steps[:3]})
+
+    step(0.6, {"kind": "stage", "label": "Design review", "agent": "designReviewAgent"})
+    step(0.6, {"kind": "design_verdict", "passed": False, "revision": 0,
+               "issues": ["D1: no finishing step. Add a final pass — R2 on the "
+                          "four vertical corners, 0.5x45 on the hole entries."]})
+
+    step(0.5, {"kind": "stage", "label": "Re-planning", "agent": "designPlannerAgent"})
+    step(0.5, {"kind": "plan", "design_intent": intent,
+               "parameters": [{"name": "length", "value_mm": 40},
+                              {"name": "width", "value_mm": 20},
+                              {"name": "thick", "value_mm": 5}],
+               "steps": plan_steps})
+
+    step(0.5, {"kind": "stage", "label": "Design review", "agent": "designReviewAgent"})
+    step(0.5, {"kind": "design_verdict", "passed": True, "revision": 1, "issues": []})
 
     step(0.6, {"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
     step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})

@@ -8,12 +8,20 @@ prompt). `__init__.py` exposes the `AGENTS` registry (name → module) and an
 prompts. To change how an agent behaves, edit its `INSTRUCTIONS` — do not add
 logic here.
 
+**`design_knowledge.py` is the one file that is not an agent.** It holds the
+design facts several agents have to agree on (ergonomic clearances, typical
+dimensions per object family, process rules, edge treatment, and the failable
+defect rubric), and they compose it into their `INSTRUCTIONS` with an f-string.
+That is still prompt text, not logic — put a number there once rather than
+retyping it into four prompts that then drift apart.
+
 ## The pipeline (exact order)
 
 ```
 orchestrator (chat vs. design triage; the only agent that talks to the user)
-  → requirementsAgent   brief → spec            [may pause]
-  → designPlannerAgent  spec → parameters+steps [may pause]
+  → requirementsAgent   brief → spec            [may pause]  ← dimension tables
+  → designPlannerAgent  spec → intent+params+steps [may pause] ← full knowledge
+  → DESIGN GATE  designReviewAgent → replan (≤ MAX_DESIGN_REVISIONS)
   → geometryAgent       plan → Fusion build     [run_script loop]  ← CODE model
   → GEOMETRY REVIEW LOOP  analysisAgent → critiqueAgent → rebuild
   → materialsPlanningAgent  spec → material      [may pause]
@@ -31,8 +39,11 @@ instructions, update that dict too, or output will be rejected.
 
 - Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
   `done` / `pause`.
-- `analysisAgent`: `verdict` (pass/fail). `critiqueAgent`: `proposals`.
-- `requirementsAgent`: `requirements`. `designPlannerAgent`: `plan`.
+- `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
+  `critiqueAgent`: `proposals`.
+- `requirementsAgent`: `requirements`. `designPlannerAgent`: `plan`, which
+  requires **`design_intent`** (archetype / stance / key_move / finishing)
+  alongside `parameters` and `steps`.
 - `materialsPlanningAgent`: `materials_plan`. `orchestrator`: `chat` /
   `start_design` / `resume`.
 - **`pause`** is available to every agent — the universal way to ask the user a
@@ -55,10 +66,26 @@ instructions, update that dict too, or output will be rejected.
 - Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
   `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
 - **`designPlannerAgent`** is the only agent that decides the part's actual
-  design (shape, feature order, finishing) rather than just its mechanics or
-  manufacturability — its instructions carry Dieter Rams' ten principles of
-  good design, adapted as CAD tie-breakers. Don't duplicate them into other
-  agents; they'd be noise for a stage that isn't making design calls.
+  design (form, proportions, feature order, finishing) rather than just its
+  mechanics or manufacturability, so it gets the whole of `DESIGN_KNOWLEDGE`.
+  Its `design_intent` is what makes that decision *checkable*: the gate reads
+  it before the build, and the builder and inspector are both held to it
+  afterwards. Rams' ten principles live in `DESIGN_METHOD` as tie-breakers
+  behind a concrete five-step method — don't paste them into other agents,
+  they'd be noise for a stage that isn't making design calls.
+- **The design gate is deliberately cheap and bounded.** `designReviewAgent`
+  runs on plan text alone — no Fusion, no render — because every other review
+  here happens after a 40-step build and can therefore only patch geometry,
+  never redesign it. `MAX_DESIGN_REVISIONS` caps it, and the final round tells
+  the reviewer it is the last so two agents can't argue about taste forever.
+- **Design quality is a failable axis, not a footnote.** `analysisAgent`
+  judges compliance *and* design, and may fail a spec-conformant part for a
+  rubric defect (D1–D9 in `design_knowledge.py`). Before that split existed,
+  the inspector was told to ignore "cosmetic details", so a bounding box with
+  holes passed every gate. The rubric ends with an explicit not-a-defect list
+  (lighting, camera angle, taste) to keep that from becoming churn, and the
+  harness passes the attempt number in so the last round only blocks on
+  genuinely broken results.
 
 ## Fusion API notes for the builder agents
 
