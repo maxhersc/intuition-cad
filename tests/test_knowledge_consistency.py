@@ -157,6 +157,42 @@ if min_wall:
         check(f"  wall {lo}–{hi} clears the {floor_w} mm minimum", ok_wall,
               "" if ok_wall else f"{lo} is under the {floor_w} minimum")
 
+section("the derivation rules produce what the families actually state")
+# The fifth contradiction of the same shape: "wall = Ø/25" gave 5.6–7.2 mm for a
+# 140–180 mm bowl against a table entry of 3–5. Wall is set by material and
+# process, not diameter, so it stops scaling — the rule now caps it, and this
+# checks the cap against every family that states both a diameter and a wall.
+WALLED = {                       # family: (Ø min, Ø max), (wall min, wall max)
+    "Coffee mug":    ((80, 95),   (3, 6)),
+    "Tumbler / cup": ((70, 80),   (2.5, 4)),
+    "Bowl":          ((140, 180), (3, 5)),
+    "Pen cup":       ((70, 90),   (2, 3)),
+}
+cap = re.search(r"hold it at (\d+)[–-](\d+)", PROPORTION)
+knee = re.search(r"up to about Ø(\d+)", PROPORTION)
+check("the wall rule states where it stops scaling", knee is not None,
+      f"Ø{knee.group(1)}" if knee else "none")
+check("  ...and what it holds at beyond that", cap is not None,
+      f"{cap.group(1)}–{cap.group(2)}" if cap else "none")
+check("  ...and says wall is set by material, not diameter",
+      "not by diameter" in PROPORTION)
+
+if cap and knee:
+    knee_d, c_lo, c_hi = float(knee.group(1)), float(cap.group(1)), float(cap.group(2))
+
+    def derived(dia):
+        return dia / 25 if dia <= knee_d else None      # None => use the cap
+
+    for name, ((d_lo, d_hi), (w_lo, w_hi)) in WALLED.items():
+        vals = [derived(d) for d in (d_lo, d_hi)]
+        lo = vals[0] if vals[0] is not None else c_lo
+        hi = vals[1] if vals[1] is not None else c_hi
+        ok = not (hi < w_lo or lo > w_hi)
+        check(f"  {name}: rule gives {lo:.1f}–{hi:.1f}, table says {w_lo}–{w_hi}",
+              ok, "" if ok else "the derivation and the table disagree — fix the RULE")
+
+check("the un-capped form is gone", "(wall = Ø/25," not in PROPORTION)
+
 section("no family is left ungoverned")
 listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))
 check("the table still lists the families this file checks",
@@ -165,4 +201,4 @@ check("the table still lists the families this file checks",
 check("tip-prone is defined by a number, not a feeling",
       "Below ~0.2" in PROPORTION or "below ~0.2" in PROPORTION)
 
-raise SystemExit(report(min_checks=32))
+raise SystemExit(report(min_checks=40))

@@ -189,11 +189,18 @@ inspector at all. Two guards, both with tests:
   first missed the worse case entirely.
 
 **The knowledge must agree with itself.** `tests/test_knowledge_consistency.py`
-checks the family table arithmetically against the proportion rules that govern
-it, because a disagreement makes the planner and the reviewer reach opposite
-conclusions from the same source and a correct part gets rejected. Where they
-conflict, **the family table wins** — it holds measured ranges; the rule is what
-gets fixed.
+checks the family table arithmetically against the rules that govern it —
+proportion ratios, stability, corner radii, wall thickness, and the derivation
+formulas — because a disagreement makes the planner and the reviewer reach
+opposite conclusions from the same source and a correct part gets rejected.
+
+Where they conflict, **the family table wins** — it holds measured ranges; the
+rule is what gets fixed. That is not a preference, it is the observed record:
+five contradictions have been found this way and the general rule was wrong in
+all five (base ≥ 0.5 × height, the H/Ø bands, the two-finger opening, corner
+R = 0.15–0.25 × face, wall = Ø/25). The tables came from real objects; the rules
+were inferred over them, and inference lost every time. Check a new rule against
+every family it governs before trusting it.
 
 **How good is it, measurably?** `python tests/design_coverage.py` prints the
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (harness

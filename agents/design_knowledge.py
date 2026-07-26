@@ -87,8 +87,13 @@ PROPORTION AND STANCE
   derive the rest as R, 2R, 3R. Five unrelated radii is the clearest tell of
   a machine-assembled model.
 - Relate dimensions to each other rather than inventing each one: derive
-  features from the primary dimension (wall = Ø/25, handle section = wall × 3)
-  so the part scales coherently and the parameters mean something.
+  features from the primary dimension (handle section = wall × 3) so the part
+  scales coherently and the parameters mean something.
+  WALL THICKNESS IS THE EXCEPTION — it does not scale with size. Wall ≈ Ø/25
+  holds only up to about Ø100; past that, hold it at 4–5. Wall is set by the
+  material and the process, not by diameter, so a 180 mm bowl has the same
+  ~4 mm wall as a 90 mm mug rather than twice it. Scaling it linearly is how a
+  large vessel ends up looking moulded from a solid block.
 - Symmetry is the default. Break it only where a function requires it, and
   then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
   intent.
