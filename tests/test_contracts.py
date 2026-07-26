@@ -53,6 +53,30 @@ if check("the add-in's exec_globals dict was found", exec_globals is not None):
         check(f"  helper `{helper}` is defined in the add-in",
               re.search(rf"\bdef _{re.escape(helper)}\(", ADDIN_SRC) is not None)
 
+section("every runtime that writes scripts is told what it has")
+# There are two runtimes sharing one add-in, and only one of them was updated
+# when poly()/profile_of() were added — the single-agent loop in llm.py kept a
+# cheatsheet with no mention of them, so it would have walked into the same
+# open-profile failure the pipeline was just fixed for. Nothing caught that,
+# because the contract was only checked against the add-in. Check the prompts.
+from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
+
+SCRIPT_WRITERS = {
+    "instructions.py (single-agent loop)": SINGLE_AGENT,
+    "agents/geometryAgent.py": agents.geometryAgent.INSTRUCTIONS,
+}
+HELPERS = sorted(set(llm.FUSION_SCRIPT_GLOBALS)
+                 - {"adsk", "app", "ui", "design", "root"})
+for where, prompt in SCRIPT_WRITERS.items():
+    for helper in HELPERS:
+        check(f"{where} documents {helper}()", f"{helper}(" in prompt)
+    check(f"{where} warns internal units are centimetres",
+          "CENTIMETRES" in prompt.upper())
+    check(f"{where} warns against a corner-to-corner profile fix",
+          "cone" in prompt.lower())
+    for field in ("bbox_fill", "base_footprint_mm2"):
+        check(f"{where} explains the {field} state field", field in prompt)
+
 section("render filenames — drift silently disables the contact sheet")
 addin_views = addin_assignment("RENDER_VIEW_PATHS")
 if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
