@@ -156,6 +156,21 @@ what it was load-bearing for.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
   build. Bounded by `MAX_DESIGN_REVISIONS`.
+- **`_brief_block`** — the user's own words go to **every** stage. The brief
+  used to reach `requirementsAgent` and stop there, becoming a spec
+  (`part` / `process` / `dimensions_mm` / `features` / `constraints` /
+  `assumptions`) that carries the numbers and drops the reason for them.
+  "Design a standard coffee mug" survives as `part: "Standard coffee mug"`;
+  "a mug my father can hold, he has arthritis" has no field to land in — and
+  the one number that follows from it, the handle opening, then gets picked off
+  the typical-dimensions table like any other. Exactly the loss the reference
+  photo had before `ctx.ref_photo()`. **The spec stays authoritative for WHAT
+  to build and the block says so**, because a brief is ambiguous by nature and
+  `requirementsAgent` resolves it once with the user available to answer; an
+  agent re-deriving dimensions from raw text would reopen a closed question.
+  Unlike the photo it goes to the builders too — that exclusion is about an
+  attached *image* forcing the vision model off `NVIDIA_CODE_MODEL`, and text
+  costs nothing.
 - **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
   front/right/top, plus the user's photo as a `WANTED` cell when they attached
   one) instead of one ISO screenshot, since proportion, stance and edge

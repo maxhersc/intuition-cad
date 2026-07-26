@@ -135,6 +135,33 @@ check("inspector gets the design intent",
       "DESIGN INTENT THE PLANNER COMMITTED TO" in PROMPTS["analysisAgent"][0])
 check("inspector gets the defect rubric", "D4 HOLLOW MISSING" in PROMPTS["analysisAgent"][0])
 
+section("the user's own words reach every stage, not just requirementsAgent")
+# The brief used to stop at requirementsAgent and become a spec — part,
+# process, dimensions_mm, features — which carries the numbers and drops the
+# reason for them. Anything without a field to land in ("for my father, who has
+# arthritic hands") was gone by the time the planner chose the handle opening.
+# The same loss the reference photo had before ctx.ref_photo() existed.
+BRIEF = "make me a mug"
+for agent in ("requirementsAgent", "designPlannerAgent", "designReviewAgent",
+              "geometryAgent", "analysisAgent", "critiqueAgent",
+              "materialsPlanningAgent", "materialsAgent"):
+    check(f"{agent} is given the brief verbatim",
+          all(BRIEF in p for p in PROMPTS[agent]),
+          f"missing from {sum(BRIEF not in p for p in PROMPTS[agent])} "
+          f"of {len(PROMPTS[agent])} prompt(s)")
+
+# The precedence wording is the whole safety argument. A brief is ambiguous by
+# nature and requirementsAgent resolves it once, with the user available to
+# answer; an agent that re-derived dimensions from the raw text would reopen a
+# question the pipeline had already closed.
+planner_prompt = PROMPTS["designPlannerAgent"][0]
+check("the spec is named as authoritative over the brief's own numbers",
+      "do not re-derive dimensions from this text" in planner_prompt)
+check("  ...and the brief is scoped to what a spec cannot hold",
+      "the purpose, the emphasis, who it is for" in planner_prompt)
+check("an empty brief adds nothing rather than an empty heading",
+      pipeline._brief_block(pipeline.PipelineContext(brief="   ")) == "")
+
 section("the envelope measurement reaches the reviewer in a real run")
 # Verified in isolation elsewhere; this confirms it actually flows through the
 # pipeline, which is where a new intent field is easiest to wire up and forget.
@@ -286,4 +313,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=47))
+raise SystemExit(report(min_checks=58))

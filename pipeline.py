@@ -32,6 +32,15 @@ Design decisions the harness commits to (documented so they're easy to change):
     plus the JSON state, so review is real, not text-only. The image is the
     four-view contact sheet when the add-in can produce one (see
     llm.review_image), falling back to the single ISO render.
+  * The user's own brief goes to EVERY stage, not just requirementsAgent.
+    It used to stop there, becoming a spec (part/process/dimensions/features)
+    that carried the numbers and dropped the reason for them — the same loss
+    the reference photo had before ctx.ref_photo(). The spec stays
+    authoritative for WHAT to build, and _brief_block() says so in the prompt,
+    because re-deriving dimensions from raw text would undo a clarification
+    the user already gave. Unlike the photo it also goes to the BUILDERS: the
+    exclusion below is about attaching an IMAGE forcing the vision model, and
+    text costs nothing.
   * A reference photo goes to every stage that DECIDES or JUDGES the form —
     requirements, planner, design gate, materials planner, and the reviewers
     (composited into the contact sheet as a WANTED cell) — but deliberately
@@ -423,6 +432,45 @@ def _instructions(agent_name: str) -> str:
     return agents.AGENTS[agent_name].INSTRUCTIONS
 
 
+def _brief_block(ctx: PipelineContext) -> str:
+    """The user's own words, for every stage that decides or judges the form.
+
+    The brief used to reach `requirementsAgent` and nothing else. It became a
+    spec — part, process, dimensions_mm, features, constraints, assumptions —
+    and every later agent saw only that. This is the same loss the reference
+    photo had before `ctx.ref_photo()` existed: compressed at stage one, then
+    dropped, so nothing downstream could check the part against what was
+    actually asked for.
+
+    What a spec schema cannot carry is most of why someone wants an object:
+    who it is for, what it is for, which quality matters most, and the words
+    they chose. "A standard coffee mug" survives as `part: "Standard coffee
+    mug"`; "a mug my father can hold with arthritic hands" has no field to
+    land in, and the one number that follows from it — the handle opening —
+    is then chosen from the typical-dimensions table like any other.
+
+    THE SPEC STAYS AUTHORITATIVE, and the wording below says so. A brief is
+    ambiguous by nature; resolving it once, with the user available to answer,
+    is exactly requirementsAgent's job. An agent that re-derives dimensions
+    from the raw text would undo a clarification the user already gave and
+    reopen a question the pipeline had closed — churn, which is the failure
+    mode the spec exists to prevent.
+    """
+    if not (ctx.brief or "").strip():
+        return ""
+    return (
+        _hr("WHAT THE USER ACTUALLY ASKED FOR (their own words)")
+        + "\n" + ctx.brief.strip()
+        + "\n\nThe requirements spec is the resolved, authoritative statement "
+          "of WHAT to build: it already incorporates any answers the user gave, "
+          "so do not re-derive dimensions from this text and do not treat a "
+          "number here as overriding the spec. This is here for what a spec "
+          "cannot hold — the purpose, the emphasis, who it is for, and the "
+          "words they chose. Where the spec is silent and the choice is yours, "
+          "choose what these words point to."
+    )
+
+
 def _design_intent_block(ctx: PipelineContext) -> str:
     """The form the planner committed to — reviewers check the part against it."""
     intent = (ctx.plan or {}).get("design_intent")
@@ -544,10 +592,12 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
             + "\n" + json.dumps(ctx.materials_plan, indent=2)
             + "\n\nThe geometry is already approved; the chosen material must be "
               "applied to the bodies."
+            + _brief_block(ctx)
         )
     return (
         _hr("WHAT THIS SHOULD BE (requirements)")
         + "\n" + json.dumps(ctx.requirements, indent=2)
+        + _brief_block(ctx)
         + _design_intent_block(ctx)
         + _envelope_check(ctx)
         + _geometry_check_block(ctx)
@@ -687,6 +737,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
         return (
             _instructions("designPlannerAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _brief_block(ctx)
             + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
@@ -754,6 +805,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
             return (
                 _instructions("designReviewAgent")
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+                + _brief_block(ctx)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
                 + _plan_check_block(_findings)
                 + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
@@ -944,6 +996,7 @@ def run_builder(
         prompt = (
             _instructions(agent_name)
             + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _brief_block(ctx)
             + _plan_block(ctx, phase)
             + _critique_block(critique)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
@@ -1207,6 +1260,7 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
         return (
             _instructions("materialsPlanningAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _brief_block(ctx)
             + _design_intent_block(ctx)
             + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
             + (_hr("REFERENCE PHOTO")
