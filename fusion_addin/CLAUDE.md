@@ -20,6 +20,16 @@ directly. They talk through files in the project root:
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
 
+**adsk enum member names are not stable across Fusion builds.** This add-in's
+own log carries 41 failures of `VisualStyles has no attribute
+'ShadedWithEdgesVisualStyle'` and 58 of `has no attribute 'deleteMe'` — both
+since fixed, but they establish the pattern. So `save_render` resolves every
+enum member through `_enum(holder, *names)`, which returns the first that
+exists or None, and each view is saved in **its own `try`**: they previously
+shared one, so a single unknown `ViewOrientations` member took all three ortho
+views down together and the contact sheet silently never assembled. Add a
+hardcoded `adsk.*` enum member here only through `_enum`.
+
 `save_render()` saves the three ortho views *before* the ISO one, so the
 viewport is left on ISO the way the user expects. The ortho pass is best-effort
 and wrapped in its own `try` — a failure there logs and moves on rather than

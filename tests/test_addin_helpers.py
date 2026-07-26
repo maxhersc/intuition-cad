@@ -211,6 +211,33 @@ no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zm
 check("planar faces present but none at the bottom → a true 0",
       footprint(no_base) == 0.0, repr(footprint(no_base)))
 
+section("_enum survives an adsk build that renames a member")
+# Not defensive theory: this add-in's own log has 41 failures of
+# "VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'" and 58 of
+# "has no attribute 'deleteMe'". Enum member names are not stable across Fusion
+# builds, so a hardcoded one is a liability.
+exec(extract(r"(def _enum\(holder, \*candidate_names\):.*?)(?=\ndef _save_view)"), ns)
+_enum = ns["_enum"]
+
+holder = types.SimpleNamespace(Second="second-value", Third="third-value")
+check("returns the first name that exists",
+      _enum(holder, "Second", "Third") == "second-value")
+check("falls through a missing first choice",
+      _enum(holder, "Missing", "Third") == "third-value")
+check("returns None when no candidate exists — caller skips the step",
+      _enum(holder, "Nope", "AlsoNope") is None)
+check("the real historical failure would now fall through",
+      _enum(types.SimpleNamespace(ShadedWithEdgesVisualStyle="ok"),
+            "ShadedWithVisibleEdgesOnlyVisualStyle",
+            "ShadedWithEdgesVisualStyle") == "ok")
+check("a holder with nothing at all does not raise",
+      _enum(types.SimpleNamespace()) is None)
+
+exec(extract(r"(def _save_view\(viewport, orientation, path\):.*?)(?=\ndef save_render)"), ns)
+_save_view = ns["_save_view"]
+check("_save_view refuses a None orientation instead of raising",
+      _save_view(None, None, "/tmp/x") is False)
+
 section("revert refuses a document it was not recorded in")
 # The timeline_marker is only an index. Run a build, switch documents, then edit
 # that earlier message, and without this guard the revert deletes whatever sits
@@ -249,4 +276,4 @@ check("an unidentifiable design does not block on that alone",
 check("a blank active name does not block either",
       mismatch({"design_name": "MugProject"}, design_named("")) is None)
 
-raise SystemExit(report(min_checks=33))
+raise SystemExit(report(min_checks=39))

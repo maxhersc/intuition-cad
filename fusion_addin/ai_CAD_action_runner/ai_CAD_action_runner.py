@@ -576,8 +576,27 @@ def execute_user_script(script_str, design):
 # Viewport render capture
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _enum(holder, *candidate_names):
+    """First attribute of *holder* that exists, or None.
+
+    adsk enum member names are NOT stable across Fusion builds, and this is not
+    a theory: this add-in's own log carries 41 failures of
+    `VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'` and 58 of
+    `has no attribute 'deleteMe'`. A hardcoded member name is therefore a
+    liability, so ask for the ones we know of and let the caller skip the step
+    rather than take the whole render pass down with an AttributeError.
+    """
+    for name in candidate_names:
+        member = getattr(holder, name, None)
+        if member is not None:
+            return member
+    return None
+
+
 def _save_view(viewport, orientation, path):
     """Point the camera at *orientation*, fit, and save to *path*."""
+    if orientation is None:
+        return False
     camera = viewport.camera
     camera.viewOrientation = orientation
     camera.isFitView = True
@@ -599,27 +618,47 @@ def save_render():
         log("save_render: no active viewport")
         return False
 
-    try:
-        viewport.visualStyle = adsk.core.VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle
-    except Exception as e:
-        log(f"save_render: visual style setup failed: {e}")
+    styles = adsk.core.VisualStyles
+    style = _enum(styles, "ShadedWithVisibleEdgesOnlyVisualStyle",
+                  "ShadedWithEdgesVisualStyle", "ShadedVisualStyle")
+    if style is None:
+        log("save_render: no known VisualStyles member available; using the "
+            "viewport's current style")
+    else:
+        try:
+            viewport.visualStyle = style
+        except Exception as e:
+            log(f"save_render: visual style setup failed: {e}")
 
-    try:
-        orientations = {
-            "front": adsk.core.ViewOrientations.FrontViewOrientation,
-            "right": adsk.core.ViewOrientations.RightViewOrientation,
-            "top":   adsk.core.ViewOrientations.TopViewOrientation,
-        }
-        for name, orientation in orientations.items():
+    # Each view gets its OWN try. They used to share one, so a single unknown
+    # ViewOrientations member took all three down together and the contact sheet
+    # silently never assembled — with 99 enum-name failures already in this
+    # add-in's log, that was a question of when, not if.
+    views = adsk.core.ViewOrientations
+    for name, candidates in (
+        ("front", ("FrontViewOrientation",)),
+        ("right", ("RightViewOrientation",)),
+        ("top",   ("TopViewOrientation",)),
+    ):
+        try:
+            orientation = _enum(views, *candidates)
+            if orientation is None:
+                log(f"save_render: ViewOrientations has no {candidates[0]}; "
+                    f"skipping the {name} view")
+                continue
             if not _save_view(viewport, orientation, RENDER_VIEW_PATHS[name]):
                 log(f"save_render: Fusion did not save the {name} view")
-    except Exception as e:
-        log(f"save_render: ortho views failed: {e}")
+        except Exception as e:
+            log(f"save_render: {name} view failed: {e}")
 
+    iso = _enum(views, "IsoTopRightViewOrientation", "IsoTopLeftViewOrientation")
+    if iso is None:
+        log("save_render: no known iso ViewOrientations member; saving the "
+            "viewport as it stands")
     try:
-        saved = _save_view(
-            viewport, adsk.core.ViewOrientations.IsoTopRightViewOrientation,
-            RENDER_PATH)
+        saved = _save_view(viewport, iso, RENDER_PATH) if iso is not None else (
+            viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
+            is not False)
     except Exception as e:
         log(f"save_render: iso view failed: {e}")
         return False
