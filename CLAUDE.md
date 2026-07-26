@@ -232,6 +232,17 @@ not whether the parts are good; only a live run shows that.
   one. `test_addin_helpers` exec's helper bodies out of the add-in **source**
   (it can't be imported outside Fusion), so it breaks if you rename them.
   `test_review_sheet` skips without Pillow.
+- **Prompts are checked against the harness, not just against each other.**
+  A prompt is the only place a claim about the system can be wrong without
+  anything failing: the orchestrator's said it relayed pauses, wrote summaries
+  and had a `resume` tool, and none of that was true. `test_contracts` now
+  checks systematically that every tool a prompt describes is one
+  `AGENT_TOOL_SPECS` allows (otherwise the model is taught to emit output that
+  gets rejected), that every `*Agent` name a prompt mentions exists, and that
+  no prompt repeats a claim from the known-false list. That last one is a
+  blocklist of claims that were actually wrong here — there is no mechanical way
+  to verify prose against a harness, so it guards regressions rather than
+  proving correctness.
 - **`test_contracts` is the one that earns its keep without Fusion.** The
   add-in and the Python side can never run together in a test, but their
   agreements are facts about the source: injected globals vs

@@ -123,6 +123,45 @@ for name, module in agents.AGENTS.items():
     for tool in pipeline.AGENT_TOOL_SPECS[name]:
         check(f"  {name} is told about its `{tool}` tool", f'"{tool}"' in text)
 
+section("no prompt describes a tool the harness would reject")
+# Systematic, replacing the one-off checks that caught the orchestrator's dead
+# `resume`. A prompt describing a tool outside AGENT_TOOL_SPECS teaches the model
+# to emit output that parse_agent_output rejects — a wasted call plus a repair
+# attempt, every time it takes the suggestion.
+for name, module in agents.AGENTS.items():
+    described = set(re.findall(r'"tool":\s*"(\w+)"', module.INSTRUCTIONS))
+    allowed = set(pipeline.AGENT_TOOL_SPECS[name])
+    stray = sorted(described - allowed)
+    check(f"{name}: every tool it describes is allowed", not stray,
+          f"harness would reject: {stray}")
+    check(f"  {name}: it describes at least one", bool(described))
+
+section("no prompt names an agent that does not exist")
+# Agents refer to each other by name to explain hand-offs. A stale name after a
+# rename teaches the model about a stage that is not there — which is how the
+# orchestrator ended up describing a pipeline without the design gate.
+for name, module in agents.AGENTS.items():
+    referenced = set(re.findall(r"\b(\w+Agent)\b", module.INSTRUCTIONS)) - {name}
+    ghosts = sorted(referenced - set(agents.AGENTS))
+    check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
+
+section("no prompt claims a hand-off the harness does not perform")
+# A blocklist of claims that were ACTUALLY FALSE here, not a general proof —
+# there is no mechanical way to verify prose against a harness. Each entry
+# earned its place by having been wrong and having cost something.
+FALSE_CLAIMS = {
+    "routes through the orchestrator":
+        "ask_user() shows the question verbatim; nothing relays it",
+    "you relay the question":
+        "the orchestrator is never called again during a run",
+    "relay a question":
+        "same — there is no relay step",
+}
+for name, module in agents.AGENTS.items():
+    for claim, why in FALSE_CLAIMS.items():
+        check(f"{name}: does not claim {claim!r}",
+              claim not in module.INSTRUCTIONS, why)
+
 section("the orchestrator's prompt matches what the harness calls it for")
 # It is invoked at exactly ONE place — triage — yet its prompt used to claim it
 # relayed pauses, handled escalations and delivered the summary. All three are
@@ -357,4 +396,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=128))
+raise SystemExit(report(min_checks=155))
