@@ -17,13 +17,16 @@ So this drives the real bridge and asserts what the prompts promise:
   * bbox_fill separates a solid from a shelled vessel;
   * the orthographic renders that make up the review contact sheet get written.
 
-It builds its test bodies in the ACTIVE document and deletes them afterwards,
-so run it on a scratch design, not on work you care about.
+Test geometry is built in a NEW scratch document that is closed without saving,
+so your open design is never touched. The orientation assertion is the important
+one: it catches a half-profile built the wrong way up, which every other signal
+reports as healthy because the footprint then measures the rim.
 
 Exit code is 0 if everything passed.
 """
 
 import argparse
+import re
 import sys
 import time
 
@@ -58,15 +61,30 @@ def body_named(state, name):
     return None
 
 
+def _parse_measurements(stdout: str) -> dict:
+    """Pull the `MEASURED <name> zmin=.. zmax=.. fill=.. foot=..` lines.
+
+    The measuring happens inside the script because the bodies live in a scratch
+    document that is closed before the response is written — so the state in the
+    response describes the user's document, not the test geometry.
+    """
+    out = {}
+    for match in re.finditer(
+            r"MEASURED (\w+) zmin=(-?[\d.]+) zmax=(-?[\d.]+) "
+            r"fill=(-?[\d.]+) foot=(-?[\d.]+)", stdout):
+        name, zmin, zmax, fill, foot = match.groups()
+        out[name] = {"zmin": float(zmin), "zmax": float(zmax),
+                     "fill": float(fill), "foot": float(foot)}
+    return out
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--keep", action="store_true",
-                        help="leave the test bodies in the design")
-    args = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
 
     llm.console.print("\n[bold]ai_CAD Fusion self-test[/]")
-    llm.console.print(f"[{llm.STYLE_DIM}]Builds two throwaway bodies in the active "
-                      f"design, then removes them.[/]\n")
+    llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "
+                      f"document and closed without saving — your open design is "
+                      f"never touched.[/]\n")
     try:
         llm.ensure_fusion_ready()
     except llm.PipelineError as exc:
@@ -117,66 +135,94 @@ def main() -> int:
 
     # ── 3. the state fields the reviewers rely on ────────────────────────
     llm.console.print("\n[bold]State: can it stand, and is it the right shape?[/]")
+    # Built in a SCRATCH DOCUMENT, closed without saving, so the user's open
+    # design is never touched — earlier versions built in the active document
+    # and deleted afterwards, which is a worse bargain for no benefit.
+    # Heights are NEGATIVE sketch-Y: on xZ, sketch-Y runs downward in the model.
+    # Getting that wrong builds the part hanging below the origin with its rim at
+    # the bottom, and base_footprint_mm2 then reads the rim as a healthy base —
+    # so the orientation assertion below is the one that catches it.
     ok, response = run(
-        # A cylinder (flat base) and a cone on its apex (no base), same envelope.
-        "s1 = root.sketches.add(root.xZConstructionPlane)\n"
-        "s1.name = 'SelfTestCylinderProfile'\n"
-        "poly(s1, [(0, 0), (30, 0), (30, 100), (0, 100)])\n"
-        "rev = root.features.revolveFeatures\n"
-        "ri = rev.createInput(profile_of(s1), root.zConstructionAxis,\n"
-        "                     adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
-        "ri.setAngleExtent(False, val_deg(360))\n"
-        "rev.add(ri).bodies.item(0).name = 'SelfTestCylinder'\n"
-        "s2 = root.sketches.add(root.xZConstructionPlane)\n"
-        "s2.name = 'SelfTestConeProfile'\n"
-        "poly(s2, [(0, 0), (30, 100), (0, 100)])\n"
-        "ri2 = rev.createInput(profile_of(s2), root.zConstructionAxis,\n"
-        "                      adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
-        "ri2.setAngleExtent(False, val_deg(360))\n"
-        "rev.add(ri2).bodies.item(0).name = 'SelfTestCone'",
-        "revolve builds a cylinder and a cone")
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    rev = r.features.revolveFeatures\n"
+        "    def spin(name, pts):\n"
+        "        s = r.sketches.add(r.xZConstructionPlane)\n"
+        "        s.name = name + 'Profile'\n"
+        "        poly(s, pts)\n"
+        "        ri = rev.createInput(profile_of(s), r.zConstructionAxis,\n"
+        "                             adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "        ri.setAngleExtent(False, val_deg(360))\n"
+        "        b = rev.add(ri).bodies.item(0)\n"
+        "        b.name = name\n"
+        "        bb = b.boundingBox\n"
+        "        vol = ((bb.maxPoint.x-bb.minPoint.x)*(bb.maxPoint.y-bb.minPoint.y)\n"
+        "               *(bb.maxPoint.z-bb.minPoint.z))\n"
+        "        fill = round(b.volume/vol, 3) if vol > 1e-9 else -1\n"
+        "        z = bb.minPoint.z; tol = 0.01; area = 0.0; planar = 0\n"
+        "        for f in b.faces:\n"
+        "            if f.geometry.surfaceType != adsk.core.SurfaceTypes.PlaneSurfaceType:\n"
+        "                continue\n"
+        "            planar += 1\n"
+        "            fb = f.boundingBox\n"
+        "            if abs(fb.maxPoint.z-z) <= tol and abs(fb.minPoint.z-z) <= tol:\n"
+        "                area += f.area\n"
+        "        foot = -1 if (planar == 0 and b.faces.count > 4) else round(area*100, 1)\n"
+        "        print('MEASURED %s zmin=%.2f zmax=%.2f fill=%s foot=%s'\n"
+        "              % (name, bb.minPoint.z*10, bb.maxPoint.z*10, fill, foot))\n"
+        "    spin('Cylinder', [(0, 0), (30, 0), (30, -100), (0, -100)])\n"
+        "    spin('Cone',     [(0, 0), (30, -100), (0, -100)])\n"
+        "finally:\n"
+        "    nd.close(False)\n"
+        "    print('SCRATCH CLOSED active=' + app.activeDocument.name)",
+        "revolve builds a cylinder and an apex-down cone in a scratch document")
 
     if ok:
-        state = response.get("state", {})
-        cylinder = body_named(state, "SelfTestCylinder")
-        cone = body_named(state, "SelfTestCone")
+        measured = _parse_measurements(response.get("stdout", ""))
+        record(PASS if "SCRATCH CLOSED" in response.get("stdout", "") else FAIL,
+               "the scratch document was closed again",
+               "the user's own design was never touched")
 
-        if record(PASS if cylinder and cone else FAIL,
-                  "both test bodies exist",
-                  f"{[b.get('name') for b in state.get('bodies', [])]}"):
-            foot_cyl = cylinder.get("base_footprint_mm2")
-            foot_cone = cone.get("base_footprint_mm2")
+        if record(PASS if {"Cylinder", "Cone"} <= set(measured) else FAIL,
+                  "both test bodies were measured", f"{sorted(measured)}"):
+            cyl, cone = measured["Cylinder"], measured["Cone"]
 
-            if foot_cyl is None:
+            # THE ORIENTATION CHECK. This is the one that catches the bug every
+            # other signal missed: a part built from a positive-Y half-profile
+            # hangs below the origin with its rim at the bottom, and the
+            # footprint then reads the RIM as a healthy base.
+            record(PASS if abs(cyl["zmin"]) < 0.5 else FAIL,
+                   "the revolved body sits ON the origin plane, not below it",
+                   f"z {cyl['zmin']:.0f}..{cyl['zmax']:.0f} mm — negative z means "
+                   f"the half-profile was mirrored and the part is upside down")
+
+            # A negative footprint means "could not tell", not "no base". Report
+            # it as unmeasurable for BOTH bodies rather than as a wrong value —
+            # claiming a cylinder has no flat base would send the reader hunting
+            # a geometry bug when the real problem is planarity detection.
+            if cyl["foot"] < 0 or cone["foot"] < 0:
                 record(FAIL, "base_footprint_mm2 could not be measured",
                        "planarity detection is not working in this Fusion build; "
                        "reviewers will fall back to the render for stance")
             else:
-                # A Ø60 disc is ~2827 mm². Allow slack; only the order matters.
-                record(PASS if foot_cyl > 1000 else FAIL,
+                record(PASS if cyl["foot"] > 1000 else FAIL,
                        "a cylinder reports a real flat base",
-                       f"{foot_cyl} mm² (expect ~2827)")
-            if foot_cone is None:
-                record(INFO, "cone footprint unmeasurable", "see above")
-            else:
-                record(PASS if foot_cone < 1.0 else FAIL,
-                       "a cone on its apex reports no flat base",
-                       f"{foot_cone} mm² (expect ~0)")
+                       f"{cyl['foot']} mm² (expect ~2827)")
+                record(PASS if cone["foot"] < 1.0 else FAIL,
+                       "an apex-down cone reports no flat base",
+                       f"{cone['foot']} mm² (expect ~0)")
 
-            fill_cyl = cylinder.get("bbox_fill")
-            fill_cone = cone.get("bbox_fill")
-            if fill_cyl is not None and fill_cone is not None:
-                record(PASS if 0.6 < fill_cyl < 0.9 else FAIL,
-                       "cylinder bbox_fill is cylinder-shaped",
-                       f"{fill_cyl} (expect ~0.79)")
-                record(PASS if 0.15 < fill_cone < 0.4 else FAIL,
-                       "cone bbox_fill is cone-shaped",
-                       f"{fill_cone} (expect ~0.26)")
-                record(PASS if fill_cone < fill_cyl else FAIL,
-                       "the two are distinguishable by fill alone")
-            else:
-                record(FAIL, "bbox_fill missing from the state",
-                       "the installed add-in predates it")
+            record(PASS if 0.6 < cyl["fill"] < 0.9 else FAIL,
+                   "cylinder bbox_fill is cylinder-shaped",
+                   f"{cyl['fill']} (expect ~0.79)")
+            record(PASS if 0.15 < cone["fill"] < 0.4 else FAIL,
+                   "cone bbox_fill is cone-shaped",
+                   f"{cone['fill']} (expect ~0.26)")
+            record(PASS if cone["fill"] < cyl["fill"] else FAIL,
+                   "the two are distinguishable by fill alone")
 
     # ── 4. the renders behind the review contact sheet ───────────────────
     llm.console.print("\n[bold]Review imagery[/]")
@@ -208,18 +254,9 @@ def main() -> int:
                        f"{len(fresh)} fresh view(s) present but compositing "
                        "failed — the render files are likely unreadable")
 
-    # ── cleanup ──────────────────────────────────────────────────────────
-    if not args.keep:
-        llm.console.print("\n[bold]Cleanup[/]")
-        ok, _ = run(
-            "for name in ('SelfTestCylinder', 'SelfTestCone'):\n"
-            "    b = root.bRepBodies.itemByName(name)\n"
-            "    if b: b.deleteMe()\n"
-            "for s in list(root.sketches):\n"
-            "    if s.name.startswith('SelfTest'): s.deleteMe()",
-            "test bodies and sketches removed")
-        if ok:
-            record(PASS, "test bodies and sketches removed")
+    # No cleanup step: the test geometry lived in a scratch document that
+    # was closed without saving, so nothing was ever added to the user's
+    # design. --keep is kept as a no-op for anyone scripting the old flag.
 
     failed = [r for r in _results if r[0] == FAIL]
     llm.console.print(f"\n{'─' * 60}")

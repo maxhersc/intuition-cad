@@ -50,14 +50,23 @@ class Bridge:
         if "PROFILES:" in script:
             return {"status": "success", "stdout": "PROFILES:1",
                     "state": {}, "error": None}
-        if "SelfTestCylinder" in script and "deleteMe" not in script:
-            cyl, cone = dict(CYLINDER), dict(CONE)
+        if "spin(" in script:
+            # The self-test measures inside the script and prints MEASURED lines,
+            # because the bodies live in a scratch document that is closed before
+            # the response is written.
+            foot_cyl, foot_cone = 2827.4, 0.0
+            zmin = 0.00
             if self.flavour == "no_planarity":
-                # _is_planar failing inside Fusion: unmeasurable, NOT zero
-                cyl["base_footprint_mm2"] = None
-                cone["base_footprint_mm2"] = None
-            return {"status": "success", "stdout": "", "error": None,
-                    "state": {"bodies": [cyl, cone]}}
+                foot_cyl = foot_cone = -1        # unmeasurable, NOT zero
+            if self.flavour == "inverted":
+                zmin = -100.0                    # half-profile built upside down
+                foot_cone = 2827.4               # the rim reads as a healthy base
+            out = (f"MEASURED Cylinder zmin={zmin:.2f} zmax={zmin + 100:.2f} "
+                   f"fill=0.785 foot={foot_cyl}\n"
+                   f"MEASURED Cone zmin={zmin:.2f} zmax={zmin + 100:.2f} "
+                   f"fill=0.262 foot={foot_cone}\n"
+                   "SCRATCH CLOSED active=Untitled\n")
+            return {"status": "success", "stdout": out, "error": None, "state": {}}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
 
@@ -139,4 +148,19 @@ check("does NOT claim the cylinder has no base",
       "a cylinder reports a real flat base" not in out.replace(
           "base_footprint_mm2 could not be measured", ""))
 
-raise SystemExit(report(min_checks=15))
+section("a half-profile built the wrong way up")
+# The bug that evaded every static check and every deterministic state signal:
+# a positive-Y half-profile on xZ builds the part hanging below the origin with
+# its rim at the bottom, and base_footprint_mm2 then measures the RIM as a
+# healthy base — so fill, footprint and envelope all read fine. Only the z range
+# gives it away, which is why the self-test asserts it.
+code, out = run_selftest("inverted")
+check("an inverted build is reported as a failure", code == 1, f"exit {code}")
+check("  ...naming the origin plane as the test", "origin plane" in out)
+check("  ...showing the negative z range", "-100" in out)
+check("  ...and explaining what it means",
+      "upside down" in out and "mirrored" in out)
+check("  ...while the footprint still looks healthy, which is the trap",
+      "real flat base" in out)
+
+raise SystemExit(report(min_checks=19))
