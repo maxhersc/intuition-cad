@@ -31,7 +31,11 @@ STATE = {
 PLAN_V1 = {
     "thought": "first pass", "tool": "plan",
     "design_intent": {"archetype": "Mug", "stance": "upright H95 x D85",
-                      "key_move": "single revolved taper", "finishing": "R2 rim"},
+                      "key_move": "single revolved taper", "finishing": "R2 rim",
+                      # The built body below is 84x84x95, so this is within
+                      # tolerance on depth/height and off on width — the
+                      # envelope report has to reach the reviewer either way.
+                      "envelope_mm": {"width": 115, "depth": 85, "height": 95}},
     "parameters": [{"name": "body_dia", "value_mm": 85, "description": "OD"}],
     "steps": ["1. params", "2. extrude a straight cylinder", "3. fillet"],
 }
@@ -120,6 +124,20 @@ check("inspector is told its review budget",
 check("inspector gets the design intent",
       "DESIGN INTENT THE PLANNER COMMITTED TO" in PROMPTS["analysisAgent"][0])
 check("inspector gets the defect rubric", "D4 HOLLOW MISSING" in PROMPTS["analysisAgent"][0])
+
+section("the envelope measurement reaches the reviewer in a real run")
+# Verified in isolation elsewhere; this confirms it actually flows through the
+# pipeline, which is where a new intent field is easiest to wire up and forget.
+inspector_prompt = PROMPTS["analysisAgent"][0]
+check("the declared-vs-built table is in the inspector's prompt",
+      "ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY" in inspector_prompt)
+check("  ...with the axis that is off flagged",
+      "OFF by" in inspector_prompt, "declared 115 wide, built 84")
+check("  ...and the axes that match not flagged",
+      "declared 95 mm   built 95.0 mm\n" in inspector_prompt
+      or "declared 95 mm   built 95.0 mm" in inspector_prompt)
+check("the builder is handed the same measurement",
+      "ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY" in PROMPTS["geometryAgent"][-1])
 check("critic gets the rubric codes", "D1 UNFINISHED" in PROMPTS["critiqueAgent"][0])
 
 section("run log")
@@ -130,4 +148,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=16))
+raise SystemExit(report(min_checks=20))
