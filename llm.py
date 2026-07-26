@@ -411,13 +411,19 @@ def _fresh_views() -> dict[str, Path]:
     return fresh
 
 
-def build_review_sheet() -> Path | None:
-    """Composite ISO + orthographic renders into one labelled 2x2 image.
+def build_review_sheet(reference: Path | None = None) -> Path | None:
+    """Composite the renders — and the user's reference photo — into one image.
 
     A single ISO screenshot hides exactly what a design review needs to see —
     true proportions, stance, symmetry, and whether edges are broken. Fusion
     can only save one viewport at a time, and the vision endpoint takes one
-    image per call, so the four views are stitched here.
+    image per call, so the views are stitched here.
+
+    *reference*, when given, is added as a final labelled cell. Without it the
+    photo a user attached reaches only the requirements stage, where it is
+    compressed into a text spec and then discarded — so on a "make me this"
+    request nothing ever compares the built part to the picture, which is the
+    single judgement that request is asking for.
 
     Returns the sheet, or None when it cannot be built — a missing Pillow, an
     add-in too old to write the ortho views, or any compositing failure. Every
@@ -435,16 +441,20 @@ def build_review_sheet() -> Path | None:
     try:
         cells = [("ISO", RENDER_PATH)] + [(k, views[k]) for k in RENDER_VIEW_PATHS
                                           if k in views]
+        if reference is not None and Path(reference).exists():
+            cells.append(("WANTED", Path(reference)))
         cw, ch = _SHEET_CELL
         gutter = 4
-        sheet = Image.new("RGB", (cw * 2 + gutter, ch * 2 + gutter), (32, 34, 38))
+        rows = (len(cells) + 1) // 2
+        sheet = Image.new("RGB", (cw * 2 + gutter, ch * rows + gutter * (rows - 1)),
+                          (32, 34, 38))
 
         try:
             font = ImageFont.load_default(size=26)
         except TypeError:      # Pillow < 10.1 — no scalable default font
             font = ImageFont.load_default()
 
-        for i, (label, path) in enumerate(cells[:4]):
+        for i, (label, path) in enumerate(cells):
             with Image.open(path) as img:
                 tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
             draw = ImageDraw.Draw(tile)
@@ -462,9 +472,10 @@ def build_review_sheet() -> Path | None:
         return None
 
 
-def review_image() -> Path | None:
+def review_image(reference: Path | None = None) -> Path | None:
     """The best image available for a design review: sheet > ISO > nothing."""
-    return build_review_sheet() or (RENDER_PATH if RENDER_PATH.exists() else None)
+    return (build_review_sheet(reference)
+            or (RENDER_PATH if RENDER_PATH.exists() else None))
 
 
 # ═══════════════════════════════════════════════════════════════════════════

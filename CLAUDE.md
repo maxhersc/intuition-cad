@@ -125,9 +125,15 @@ what it was load-bearing for.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
   build. Bounded by `MAX_DESIGN_REVISIONS`.
-- **`llm.review_image()`** — reviewers get a four-view contact sheet (ISO +
-  front/right/top) instead of one ISO screenshot, since proportion, stance and
-  edge treatment are not judgeable from a single camera angle. Needs Pillow and
+- **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
+  front/right/top, plus the user's photo as a `WANTED` cell when they attached
+  one) instead of one ISO screenshot, since proportion, stance and edge
+  treatment are not judgeable from a single camera angle. The reference cell
+  matters because the photo otherwise reached only `requirementsAgent`, was
+  compressed into a text spec and dropped — so on a "make me this" request
+  nothing ever compared the built part to the picture, which is the one
+  judgement that request is asking for. `ctx.ref_photo()` also feeds the
+  planner and the design gate, the two stages that decide and vet the form. Needs Pillow and
   a current add-in; **falls back to the single ISO render** whenever either is
   missing, so it is always an enhancement, never a dependency.
 - **The state text elides the MIDDLE of the timeline, never the end**

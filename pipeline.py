@@ -146,6 +146,12 @@ class PipelineContext:
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
 
+    def ref_photo(self) -> Path | None:
+        """The user's reference photo, if one was attached and still exists."""
+        if self.reference_image and Path(self.reference_image).exists():
+            return Path(self.reference_image)
+        return None
+
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
         response = get_fusion_state()
@@ -503,6 +509,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
         return (
             _instructions("designPlannerAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
             + _design_feedback_block(feedback)
@@ -512,7 +519,9 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
               "steps) now."
         )
 
-    decision = run_stage_with_pause("designPlannerAgent", build, status="planning...")
+    decision = run_stage_with_pause("designPlannerAgent", build,
+                                    image_path=ctx.ref_photo(),
+                                    status="planning...")
     ctx.plan = {
         "design_intent": decision["design_intent"],
         "parameters":    decision["parameters"],
@@ -562,6 +571,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 _instructions("designReviewAgent")
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
+                + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
                 + "\nJudge whether this plan will produce a well-designed part, "
@@ -569,6 +579,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
             )
 
         verdict = run_stage_with_pause("designReviewAgent", build,
+                                       image_path=ctx.ref_photo(),
                                        status="reviewing the design...")
         log("designReviewAgent", verdict, {"phase": "design", "revision": revision})
 
@@ -856,7 +867,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
                    attempt: int = 1) -> dict:
     _stage_banner(f"Reviewing {phase}", "analysisAgent")
     ctx.refresh_state()
-    render = review_image()
+    render = review_image(ctx.ref_photo())
     if render is None:
         console.print(f"  [{STYLE_DIM}](no render available — judging from state only)[/]")
 
@@ -902,7 +913,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
 
 def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
     _stage_banner(f"Critiquing {phase}", "critiqueAgent")
-    render = review_image()
+    render = review_image(ctx.ref_photo())
 
     def build(qa):
         return (

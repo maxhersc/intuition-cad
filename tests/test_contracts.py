@@ -132,10 +132,29 @@ section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
 order = ["ISO", *llm.RENDER_VIEW_PATHS]
 inspector = agents.analysisAgent.INSTRUCTIONS
+PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
 positions = ["top-left", "top-right", "bottom-left", "bottom-right"]
 for label, position in zip(order, positions):
     check(f"{label} is described as {position}",
           re.search(rf"{label}\s+{position}", inspector) is not None)
+# The reference photo used to reach only requirementsAgent, where it was
+# compressed to a text spec and dropped — so nothing compared the built part to
+# the picture on a "make me this" request. It is now a sheet cell, and the
+# inspector has to know that cell is the goal, not one of its own renders.
+check("the inspector is told what the WANTED cell is",
+      "WANTED" in inspector)
+check("  ...and that it is not a render of the part",
+      "NOT a render" in inspector)
+check("  ...and to fail a part that does not read as it",
+      "fail the part" in inspector)
+check("  ...but not to fault it for lighting or background",
+      "lighting, background" in inspector)
+check("the stages that decide or judge the form get the photo",
+      PIPELINE_SRC_REF.count("image_path=ctx.ref_photo()") >= 2,
+      f"{PIPELINE_SRC_REF.count('image_path=ctx.ref_photo()')} stages")
+check("the reviewers composite it into the sheet",
+      PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2)
+
 check("the cell size is a 16:9 match for the Fusion render",
       abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
       f"{llm._SHEET_CELL}")
@@ -234,4 +253,4 @@ for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=95))
+raise SystemExit(report(min_checks=100))

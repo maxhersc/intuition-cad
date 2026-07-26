@@ -63,6 +63,34 @@ try:
     check("ISO + one ortho view still makes a sheet",
           llm.build_review_sheet() == llm.REVIEW_SHEET_PATH)
 
+    section("the reference photo becomes a WANTED cell")
+    # Without this the photo reaches only the requirements stage, is compressed
+    # into a text spec, and is then discarded — so on a "make me this" request
+    # nothing ever compares the built part to the picture.
+    now = time.time()
+    for path in llm.RENDER_VIEW_PATHS.values():
+        os.utime(path, (now, now))
+    ref = llm.REFERENCE_PATH
+    stub(ref, "reference")
+    try:
+        with_ref = llm.build_review_sheet(ref)
+        if check("a sheet is still produced with a reference", with_ref is not None):
+            with Image.open(with_ref) as im:
+                ref_size = im.size
+            without = llm.build_review_sheet(None)
+            with Image.open(without) as im:
+                plain_size = im.size
+            check("the sheet grows a row to hold it",
+                  ref_size[1] > plain_size[1], f"{plain_size} -> {ref_size}")
+            check("width is unchanged, so cells stay the same size",
+                  ref_size[0] == plain_size[0])
+        check("a missing reference path is ignored, not fatal",
+              llm.build_review_sheet(ref.with_name("nope.png")) is not None)
+        check("review_image passes the reference through",
+              llm.review_image(ref) == llm.REVIEW_SHEET_PATH)
+    finally:
+        ref.unlink(missing_ok=True)
+
     section("no renders at all")
     for path in ALL_PATHS:
         path.unlink(missing_ok=True)
@@ -78,4 +106,4 @@ try:
 finally:
     cleanup()
 
-raise SystemExit(report(min_checks=8))
+raise SystemExit(report(min_checks=12))

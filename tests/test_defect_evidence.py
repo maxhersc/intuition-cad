@@ -119,7 +119,9 @@ check("the inspector is handed the review image",
 check("the critic is handed it too",
       "run_stage_with_pause(\"critiqueAgent\", build, image_path=render" in PIPELINE_SRC)
 check("both source it from review_image(), so they get the contact sheet",
-      PIPELINE_SRC.count("render = review_image()") >= 2)
+      PIPELINE_SRC.count("render = review_image(") >= 2)
+check("...with the user's reference photo composited in for comparison",
+      PIPELINE_SRC.count("review_image(ctx.ref_photo())") >= 2)
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 

@@ -62,6 +62,22 @@ class Bridge:
                 "error": None}
 
 
+def _write_stub_render(path):
+    """A stand-in render that is a REAL image when Pillow is around.
+
+    Writing arbitrary bytes made this suite pass without Pillow and fail with
+    it: the self-test could not composite an unreadable file, and reported it
+    as a genuine failure — correctly. The fixture was the problem, so it now
+    produces something Pillow can actually open.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        path.write_bytes(b"stub")       # no compositing will be attempted
+        return
+    Image.new("RGB", (64, 36), (80, 90, 110)).save(path, "PNG")
+
+
 def run_selftest(flavour):
     """Run the self-test against a fake add-in; return (exit_code, output)."""
     bridge = Bridge(flavour)
@@ -78,7 +94,7 @@ def run_selftest(flavour):
     try:
         for path, existed in original_views.items():
             if not existed:
-                path.write_bytes(b"stub")
+                _write_stub_render(path)
                 made.append(path)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

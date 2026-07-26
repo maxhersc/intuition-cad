@@ -187,16 +187,26 @@ def main() -> int:
         record(PASS if path.exists() else FAIL,
                f"the {label} view was written", path.name)
     sheet = llm.build_review_sheet()
-    if sheet is None:
+    if sheet is not None:
+        record(PASS, "the four-view contact sheet assembled", sheet.name)
+    else:
         try:
             import PIL  # noqa: F401
-            record(FAIL, "the contact sheet did not assemble",
-                   "Pillow is present, so the ortho views are missing or stale")
         except ImportError:
             record(INFO, "contact sheet skipped — Pillow not installed",
                    "reviewers will use the single ISO render")
-    else:
-        record(PASS, "the four-view contact sheet assembled", sheet.name)
+        else:
+            # Don't guess at the cause: build_review_sheet returns None for
+            # missing/stale views AND for any compositing failure, so ask which.
+            fresh = llm._fresh_views()
+            if not fresh:
+                record(FAIL, "the contact sheet did not assemble",
+                       "no ortho view is fresh alongside the ISO render — the "
+                       "add-in did not write them, or wrote them long before it")
+            else:
+                record(FAIL, "the contact sheet did not assemble",
+                       f"{len(fresh)} fresh view(s) present but compositing "
+                       "failed — the render files are likely unreadable")
 
     # ── cleanup ──────────────────────────────────────────────────────────
     if not args.keep:
