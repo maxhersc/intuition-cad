@@ -20,6 +20,22 @@ directly. They talk through files in the project root:
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
 
+### Verified against live Fusion, 2026-07-26
+
+A read-only probe through the bridge (attribute introspection only — `hasattr`
+and `print`, creating no geometry), against Fusion build `42b8d7cb…`:
+
+| member | present |
+|---|---|
+| `VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle` | yes |
+| `VisualStyles.ShadedWithEdgesVisualStyle` | **no** — the 41 logged failures were real |
+| `ViewOrientations.{Front,Right,Top,IsoTopRight,IsoTopLeft}ViewOrientation` | all yes |
+| `SurfaceTypes.PlaneSurfaceType`, `Plane.cast`, `Plane.classType` | all yes |
+
+So the contact sheet's ortho views and `base_footprint_mm2`'s planarity check
+both rest on members that exist here. Re-probe rather than assume after a Fusion
+update; the `_enum` fallbacks stay as insurance, not because a name is suspect.
+
 **adsk enum member names are not stable across Fusion builds.** This add-in's
 own log carries 41 failures of `VisualStyles has no attribute
 'ShadedWithEdgesVisualStyle'` and 58 of `has no attribute 'deleteMe'` — both

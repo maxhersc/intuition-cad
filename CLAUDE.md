@@ -172,6 +172,11 @@ The build loop, not the design reasoning, is what makes runs fail to finish.
 One observed build spent 8 of 13 steps flailing and never reached the
 inspector at all. Two guards, both with tests:
 
+- **A read-only probe beats an assumption.** The bridge accepts any script, so
+  attribute introspection — `hasattr` and `print`, creating nothing — answers
+  "does this API member exist in the user's Fusion?" without building geometry.
+  That is how the ortho-view and planarity assumptions were finally settled (see
+  `fusion_addin/CLAUDE.md`); reach for it before writing another fallback chain.
 - **`fusion_selftest.py`** is the answer to "the add-in can't be tested here."
   It drives the real bridge and asserts what the prompts promise — helpers
   injected, `poly()` closing a profile, a cylinder reporting a real base and a
