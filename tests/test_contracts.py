@@ -173,6 +173,50 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
 
+section("configuration and dependencies are documented")
+# Three cheap seams, each of which breaks a fresh install rather than a run,
+# so nothing in the pipeline would ever surface them: an env var the code
+# honours but no one knows about, an import missing from requirements, and a
+# documented command whose file has been renamed.
+ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
+read_vars = set()
+for py in ROOT.glob("*.py"):
+    read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
+                                py.read_text()))
+check("every env var the code reads is in .env.example",
+      not (read_vars - documented_vars),
+      f"undocumented: {sorted(read_vars - documented_vars)}")
+check("no .env.example var the code never reads",
+      not (documented_vars - read_vars),
+      f"unread: {sorted(documented_vars - read_vars)}")
+
+REQS = {line.split(">=")[0].split("==")[0].strip().lower()
+        for line in (ROOT / "requirements.txt").read_text().splitlines()
+        if line.strip() and not line.startswith("#")}
+DIST_ALIAS = {"pil": "pillow", "dotenv": "python-dotenv", "webview": "pywebview"}
+LOCAL = {p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "_harness"}
+import sys as _sys  # noqa: E402
+
+unlisted = set()
+for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
+    for node in ast.walk(ast.parse(py.read_text())):
+        names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                 else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+        for name in names:
+            top = name.split(".")[0]
+            if (top and top not in _sys.stdlib_module_names and top not in LOCAL
+                    and DIST_ALIAS.get(top.lower(), top.lower()) not in REQS):
+                unlisted.add(f"{top} ({py.name})")
+check("every third-party import is in requirements.txt", not unlisted,
+      f"missing: {sorted(unlisted)}")
+
+for doc in ("README.md", "CLAUDE.md"):
+    referenced = set(re.findall(r"python3? ([\w/]+\.py)", (ROOT / doc).read_text()))
+    absent = sorted(m for m in referenced if not (ROOT / m).exists())
+    check(f"every `python ...` command in {doc} points at a real file",
+          not absent, f"missing: {absent}")
+
 section("the defect rubric the reviewers share")
 from agents.design_knowledge import DESIGN_DEFECTS, DESIGN_REVIEW_RUBRIC  # noqa: E402
 
