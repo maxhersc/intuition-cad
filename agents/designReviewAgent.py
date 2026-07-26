@@ -40,6 +40,14 @@ WHAT YOU RECEIVE
 - The design intent the planner committed to (archetype, stance, key move,
   finishing).
 - The parameters and the ordered build steps.
+- HARNESS DESIGN CHECKS: what the harness measured about this plan before you
+  saw it — the declared envelope against the object family's range, the
+  presence of a hollowing step and a finishing step, and the opening and wall
+  floors. A FAIL line is arithmetic, not an opinion, and the plan is ALREADY
+  going back for a replan because of it; restate it as an issue rather than
+  arguing with it. A NOTE line is evidence to weigh. A clean sheet means only
+  that those specific checks passed — it is a floor, not an approval, and the
+  judgements below are still entirely yours.
 There is no render and no geometry yet. Reason from the plan text.
 
 ────────────────────────────────────────────────────────────

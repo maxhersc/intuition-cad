@@ -101,6 +101,8 @@ Two gotchas that bite constantly:
   the multi-view review sheet)
 - `instructions.py` — the single-agent system prompt (Fusion API cheatsheet)
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
+- `design_checks.py` — the design rules as arithmetic, not prose: pure functions
+  over a plan dict and a state dict, no Fusion and no model. See below.
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `gui_server.py` / `gui/index.html` — web backend + single-page app. See `gui/CLAUDE.md`.
@@ -124,6 +126,24 @@ what it was load-bearing for.
   clearances, typical dimensions per object family, process rules, edge
   treatment, the D1–D9 defect rubric). Agents compose it into their prompts.
   Without it, an LLM invents dimensions that are plausible and wrong.
+  `FAMILIES` is the checkable subset of the object table **as data**, because
+  prose only a model ever reads is a rule nothing enforces. It is a second copy
+  of numbers that exist as prose, so `test_knowledge_consistency` parses the
+  table and asserts they match — and where they disagree the **prose wins**,
+  for the same reason the table beats the general rules.
+- **`design_checks.py`** — those rules as arithmetic the harness performs
+  itself. `check_plan()` runs at the design gate on the planner's own numbers;
+  `check_geometry()` runs after a build on what Fusion reports. A **blocking**
+  finding is merged into the review's issues and the harness refuses to record
+  a pass while it stands (`stage_design_gate`, `stage_analysis`) — that is what
+  separates it from the prompt text that came before, which a reviewer could
+  and did weigh away. It matters that the plan side exists at all: the gate is
+  the only review that can redesign rather than patch, and it used to judge a
+  plan's numbers entirely by reading them, on the *same model that wrote them*.
+  The blocking set is deliberately small and the margins wide — a false
+  positive reports a fault in a correct part, and nothing here can permanently
+  block a build (both loops are capped and fall through to the user), so the
+  worst case for a wrong finding is a wasted replan.
 - **`design_intent`** — the planner must commit to archetype, stance, key move,
   finishing and `envelope_mm`, which makes the design *checkable* downstream
   instead of implicit in a list of steps. `envelope_mm` is the one part that is
@@ -161,10 +181,14 @@ what it was load-bearing for.
   balances on a point". These make stance and shape *measurable*, so review
   does not depend on a weak vision model noticing.
 
-Two review flaws worth not reintroducing: the design gate must never approve
+Three review flaws worth not reintroducing: the design gate must never approve
 while listing issues (`stage_design_gate` enforces this in code, because the
-prompt alone did not hold), and unresolved gate findings are carried to the
-builder via `ctx.design_notes` rather than dropped.
+prompt alone did not hold); unresolved gate findings are carried to the builder
+via `ctx.design_notes` rather than dropped; and **a reviewer's verdict is not
+the last word on anything the harness can measure** — `designReviewAgent` runs
+on the same `NVIDIA_MODEL` as the planner whose numbers it is judging, so it
+shares that model's blind spots by construction. A measurement does not, which
+is the only reason the gate can now catch what it approves.
 
 ## Builder reliability
 
@@ -200,27 +224,45 @@ inspector at all. Two guards, both with tests:
 
 **The knowledge must agree with itself.** `tests/test_knowledge_consistency.py`
 checks the family table arithmetically against the rules that govern it —
-proportion ratios, stability, corner radii, wall thickness, and the derivation
-formulas — because a disagreement makes the planner and the reviewer reach
-opposite conclusions from the same source and a correct part gets rejected.
+proportion ratios, stability, corner radii, wall thickness, the derivation
+formulas, and now `FAMILIES` against the prose it duplicates — because a
+disagreement makes the planner and the reviewer reach opposite conclusions from
+the same source and a correct part gets rejected.
 
 Where they conflict, **the family table wins** — it holds measured ranges; the
 rule is what gets fixed. That is not a preference, it is the observed record:
-five contradictions have been found this way and the general rule was wrong in
-all five (base ≥ 0.5 × height, the H/Ø bands, the two-finger opening, corner
-R = 0.15–0.25 × face, wall = Ø/25). The tables came from real objects; the rules
-were inferred over them, and inference lost every time. Check a new rule against
-every family it governs before trusting it.
+six contradictions have been found this way and the general rule was wrong in
+all six (base ≥ 0.5 × height, the H/Ø bands, the two-finger opening, corner
+R = 0.15–0.25 × face, wall = Ø/25, and the accidental-cube rule — which flags a
+mug at Ø95 × H90, 6% apart and squarely inside the Coffee mug entry). The
+tables came from real objects; the rules were inferred over them, and inference
+lost every time. Check a new rule against every family it governs before
+trusting it.
+
+The cube one was found by **making a rule executable** — `design_checks.py`
+drives every corner of every family range through `check_plan` and demands
+silence, which is a stronger test than reading the rule. Expect more of these
+when a rule moves from prose into code; the fix is always the rule.
 
 **How good is it, measurably?** `python tests/design_coverage.py` prints the
-scorecard: for each D1–D9 defect, whether the catch is MEASURED (harness
-computes it from state — cannot be missed), VISION (a reviewer must notice it in
-the render) or PROMPTED (only an instruction; nothing detects a miss). Today
+scorecard: for each D1–D9 defect, whether the catch is MEASURED (the harness
+computes a verdict and acts on it), VISION (a reviewer must notice it in the
+render) or PROMPTED (only an instruction; nothing detects a miss). Today
 that is **5 MEASURED / 2 VISION / 2 PROMPTED**, and each non-measured entry
-records what would upgrade it. It fails if coverage regresses, and a MEASURED
-claim must be backed by a signal the file actually verifies — otherwise the
-score would be trivially inflatable. This measures *detection* of bad design,
-not whether the parts are good; only a live run shows that.
+records what would upgrade it.
+
+**The score did not go up when `design_checks.py` landed — it became true.**
+The file previously accepted as proof of MEASURED that a number appeared in
+`llm.py`'s state formatter and that the word appeared in the inspector's
+prompt. That is PROMPTED with better evidence attached: nothing computed
+anything, so the honest score was 0/9 while it reported 5/9. D1 was the
+clearest case — the "signal" was that the timeline's tail is no longer elided,
+which still leaves a model to notice the *absence* of a fillet among 24
+entries. A MEASURED claim is now proved by **driving the check**: a defective
+input must come back blocking *and* a correct one must come back silent. Both
+halves are required, because a check that blocks everything detects nothing and
+would otherwise score full marks. This measures *detection* of bad design, not
+whether the parts are good; only a live run shows that.
 
 ## Conventions & workflow
 
@@ -234,7 +276,10 @@ not whether the parts are good; only a live run shows that.
   need none. They mock the LLM/Fusion layers at `get_agent_decision` /
   `get_fusion_state` / `run_script_in_fusion`, and every case in them is a
   regression that actually happened; read the module docstring before changing
-  one. `test_addin_helpers` exec's helper bodies out of the add-in **source**
+  one. `test_design_checks` is the exception to "every case actually happened":
+  half of it is **false-positive** coverage, driving every corner of every
+  family range through `check_plan` and demanding silence — because a check
+  that rejects correct geometry is the failure mode that matters most there. `test_addin_helpers` exec's helper bodies out of the add-in **source**
   (it can't be imported outside Fusion), so it breaks if you rename them.
   `test_review_sheet` skips without Pillow.
 - **Prompts are checked against the harness, not just against each other.**

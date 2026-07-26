@@ -14,6 +14,7 @@ from pathlib import Path
 from _harness import check, report, section
 
 import llm
+import design_checks
 import pipeline
 
 CALLS: list[str] = []
@@ -25,7 +26,16 @@ STATE = {
                 "face_count": 12, "edge_count": 20, "bbox_fill": 0.31,
                 "base_footprint_mm2": 2827.4,
                 "bounding_box_mm": {"min": [-42, -42, 0], "max": [42, 42, 95]}}],
-    "sketches": [], "parameters": [], "timeline": [],
+    "sketches": [], "parameters": [],
+    # A finished build: base, hollow, then the finishing pass last. The harness
+    # measures this timeline for D1, so an empty one would make every review in
+    # this run fail on a mock detail rather than on what it is testing.
+    "timeline": [{"index": 0, "name": "BaseProfile", "entity_type": "Sketch"},
+                 {"index": 1, "name": "Revolve1", "entity_type": "RevolveFeature"},
+                 {"index": 2, "name": "Shell1", "entity_type": "ShellFeature"},
+                 {"index": 3, "name": "Sweep1", "entity_type": "SweepFeature"},
+                 {"index": 4, "name": "Fillet1", "entity_type": "FilletFeature"},
+                 {"index": 5, "name": "Chamfer1", "entity_type": "ChamferFeature"}],
 }
 
 PLAN_V1 = {
@@ -140,6 +150,37 @@ check("the builder is handed the same measurement",
       "ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY" in PROMPTS["geometryAgent"][-1])
 check("critic gets the rubric codes", "D1 UNFINISHED" in PROMPTS["critiqueAgent"][0])
 
+section("the harness design checks reach every stage that acts on them")
+# Wiring a check up and forgetting one consumer is the easy failure here: the
+# gate can reject a plan the builder then never hears about, and a reviewer
+# can be handed facts the critic writing the fix cannot see.
+check("the gate is handed the measured PLAN checks",
+      pipeline.DESIGN_CHECK_TITLE in PROMPTS["designReviewAgent"][0])
+check("the inspector is handed the measured GEOMETRY checks",
+      pipeline.DESIGN_CHECK_TITLE in inspector_prompt)
+check("the critic is handed them too, so it can fix what they name",
+      pipeline.DESIGN_CHECK_TITLE in PROMPTS["critiqueAgent"][0])
+check("the builder is handed them on a rebuild",
+      pipeline.DESIGN_CHECK_TITLE in PROMPTS["geometryAgent"][-1])
+# Asserted directly rather than off the run: this mock returns the finished
+# STATE from the very first get_fusion_state, so it cannot represent the empty
+# document a real first build starts from.
+empty = pipeline.PipelineContext(brief="mug")
+empty.plan, empty.state = PLAN_V2, {"bodies": []}
+check("an empty document is told nothing — a clean sheet there is a false "
+      "reassurance", pipeline._geometry_check_block(empty) == "")
+check("a clean run reports the checks as a floor, not an approval",
+      "floor, not an approval" in inspector_prompt)
+
+# The two plans in this run differ by exactly the defect the gate rejected V1
+# for, so the arithmetic and the scripted reviewer have to agree about them.
+SPEC = SCRIPT["requirementsAgent"][0]["spec"]
+v1 = design_checks.blocking_texts(design_checks.check_plan(PLAN_V1, SPEC))
+v2 = design_checks.blocking_texts(design_checks.check_plan(PLAN_V2, SPEC))
+check("the rejected plan is blocked by measurement as well",
+      any(t.startswith("D4") for t in v1), f"{len(v1)} blocking")
+check("the approved plan is clean by measurement", v2 == [], str(v2))
+
 section("run log")
 logged = sorted(p.name.split("_", 1)[1] for p in tmp.iterdir() if p.is_dir())
 check("the spec is recorded", "requirementsAgent" in logged)
@@ -148,4 +189,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=28))

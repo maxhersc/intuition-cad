@@ -53,6 +53,7 @@ from pathlib import Path
 
 from rich.panel import Panel
 
+import design_checks
 import llm
 from llm import (
     PipelineCancelled,
@@ -513,7 +514,71 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
         + "\n" + json.dumps(ctx.requirements, indent=2)
         + _design_intent_block(ctx)
         + _envelope_check(ctx)
+        + _geometry_check_block(ctx)
     )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Harness design checks — the rules, measured rather than asked about
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# design_knowledge states proportions, clearances, hollowing and finishing as
+# prose, and every one of them used to be enforced by asking a language model
+# whether the plan obeyed it. design_checks does the arithmetic instead; these
+# two helpers put the result in front of the agent that acts on it. What makes
+# them different from advice is that the stages below refuse to record a pass
+# while a blocking finding stands — the same reason the design gate stopped
+# trusting `pass: true` next to a list of defects.
+
+DESIGN_CHECK_TITLE = "HARNESS DESIGN CHECKS — MEASURED, NOT JUDGED"
+
+#: Said when nothing was found. Deliberately claims only that the checks ran
+#: clean, never that the design is good: a prompt is the one place a claim
+#: about this system can be wrong with nothing failing.
+PLAN_CHECKS_CLEAN = (
+    "No measured check found a fault. These settle only what arithmetic can — "
+    "the declared envelope against the object family's range, the presence of "
+    "a hollowing step and a finishing step, and the opening and wall floors. "
+    "That is a floor, not an approval: judge everything they cannot see."
+)
+
+GEOMETRY_CHECKS_CLEAN = (
+    "No measured check found a fault. These cover body count, the finishing "
+    "features in the timeline, fill ratio and base footprint, wherever the "
+    "state reported enough to measure them. That is a floor, not an approval: "
+    "judge the form, which no arithmetic here can see."
+)
+
+
+def _plan_check_block(findings: list) -> str:
+    return (_hr(DESIGN_CHECK_TITLE) + "\n"
+            + design_checks.render(findings, PLAN_CHECKS_CLEAN))
+
+
+def _geometry_check_block(ctx: PipelineContext) -> str:
+    """Measured facts about the built part — silent until there is one.
+
+    Staying silent before the first body matters: the builder's own prompt
+    carries this block, and telling it "no measured check found a fault" about
+    an empty document would be a false reassurance at exactly the moment it is
+    deciding what to build.
+    """
+    if not (ctx.state or {}).get("bodies"):
+        return ""
+    findings = design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
+    return (_hr(DESIGN_CHECK_TITLE) + "\n"
+            + design_checks.render(findings, GEOMETRY_CHECKS_CLEAN))
+
+
+def _merge_measured(measured: list[str], issues: list[str]) -> list[str]:
+    """Put the harness's findings at the head of the reviewer's issue list.
+
+    Not deduplicated against the reviewer's own wording: a paraphrase is not
+    reliably detectable, and losing the measured text — which names the number
+    and the fix — is worse than the same defect appearing twice in a replan
+    prompt.
+    """
+    return [m for m in measured if m not in issues] + list(issues)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -634,7 +699,13 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         _stage_banner("Design review", "designReviewAgent")
         last = revision >= MAX_DESIGN_REVISIONS
 
-        def build(qa, _last=last):
+        # The arithmetic runs first and independently of the reviewer. This is
+        # the only stage that can still change the part's form, and until now
+        # it judged a plan's numbers entirely by reading them.
+        findings = design_checks.check_plan(ctx.plan, ctx.requirements)
+        measured = design_checks.blocking_texts(findings)
+
+        def build(qa, _last=last, _findings=findings):
             budget = (
                 "\nThis is the FINAL design review — no further replans are "
                 "available. Approve unless the plan has a defect that would "
@@ -645,6 +716,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 _instructions("designReviewAgent")
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
+                + _plan_check_block(_findings)
                 + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
@@ -655,9 +727,16 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         verdict = run_stage_with_pause("designReviewAgent", build,
                                        image_path=ctx.ref_photo(),
                                        status="reviewing the design...")
-        log("designReviewAgent", verdict, {"phase": "design", "revision": revision})
+        log("designReviewAgent", verdict,
+            {"phase": "design", "revision": revision, "measured": measured})
 
-        issues = verdict.get("issues", []) or []
+        # The measured findings go in at the head of the list, so a plan the
+        # arithmetic rejects is replanned whatever the reviewer concluded. A
+        # reviewer that shares the planner's model also shares its blind spots:
+        # both run on NVIDIA_MODEL, so asking it whether its own numbers are
+        # plausible is close to a tautology, and it is the arithmetic — not a
+        # second opinion — that breaks the correlation.
+        issues = _merge_measured(measured, verdict.get("issues", []) or [])
         # A reviewer that approves while listing fixable defects gets its own
         # findings thrown away — observed in practice ("minor issues that do
         # not significantly impact the design", handle 10 mm too small to use,
@@ -667,13 +746,18 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         if passed:
             console.print(f"  [{STYLE_SUCCESS}]✓ design approved[/]")
         else:
-            if verdict.get("pass"):
+            if measured and verdict.get("pass"):
+                console.print(f"  [{STYLE_WARNING}]✗ approved by the reviewer, "
+                              f"rejected by measurement — treating as rework[/]")
+            elif verdict.get("pass"):
                 console.print(f"  [{STYLE_WARNING}]✗ approved with unresolved "
                               f"issues — treating as rework[/]")
             else:
                 console.print(f"  [{STYLE_FAILURE}]✗ design rejected[/]")
             for issue in issues:
-                console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
+                marker = "measured" if issue in measured else "reviewer"
+                console.print(f"    [{STYLE_FAILURE}]•[/] "
+                              f"[{STYLE_DIM}]({marker})[/] {issue}")
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
         if passed or last:
@@ -711,7 +795,7 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         notes = (_hr("UNRESOLVED DESIGN-REVIEW NOTES — APPLY THESE AS YOU BUILD")
                  + "\n" + "\n".join(f"- {n}" for n in ctx.design_notes))
     return (
-        intent + notes + _envelope_check(ctx)
+        intent + notes + _envelope_check(ctx) + _geometry_check_block(ctx)
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
     )
@@ -971,16 +1055,30 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
 
     verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
                                    status="inspecting...")
-    log("analysisAgent", verdict, {"phase": phase})
 
-    passed = bool(verdict.get("pass"))
-    issues = verdict.get("issues", [])
+    # Only the geometry phase. Materials cannot change the shape, and a part
+    # the user already accepted after the geometry cap must not be re-blocked
+    # for the same defect while a material is being applied to it.
+    measured = design_checks.blocking_texts(
+        design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
+        if phase == "geometry" else [])
+    log("analysisAgent", verdict, {"phase": phase, "measured": measured})
+
+    # A measured defect fails the review whatever the inspector concluded. The
+    # inspector's own pass is otherwise the last word on D1/D4/D5/D6, all of
+    # which are absences — no fillet, no shell, no flat base — and noticing an
+    # absence in a wall of state text is the least reliable thing it does.
+    passed = bool(verdict.get("pass")) and not measured
+    issues = _merge_measured(measured, verdict.get("issues", []) or [])
+    verdict = {**verdict, "pass": passed, "issues": issues}
     if passed:
         console.print(f"  [{STYLE_SUCCESS}]✓ PASS[/]")
     else:
         console.print(f"  [{STYLE_FAILURE}]✗ FAIL[/]")
         for issue in issues:
-            console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
+            marker = "measured" if issue in measured else "inspector"
+            console.print(f"    [{STYLE_FAILURE}]•[/] "
+                          f"[{STYLE_DIM}]({marker})[/] {issue}")
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
 

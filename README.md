@@ -502,6 +502,14 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   each agent's output, handles pauses, runs the two review loops with iteration
   caps, and does multimodal (render-aware) review. Reuses llm.py's IPC/state/
   NVIDIA client/logging.
+- **design_checks.py** – The design rules as arithmetic the harness performs
+  itself, rather than prose it asks a model about. `check_plan()` measures a
+  plan before anything is built (envelope against the object family's range,
+  hollowing and finishing steps present, opening and wall floors);
+  `check_geometry()` measures the built part (finishing features in the
+  timeline, body count, fill ratio, base footprint). A blocking finding is
+  merged into the review's issues and the harness refuses to record a pass
+  while it stands.
 - **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`,
   `designPlannerAgent.py`, `designReviewAgent.py`, `geometryAgent.py`,
   `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`,
@@ -510,7 +518,8 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   - `design_knowledge.py` – Not an agent: the shared design facts (ergonomic
     clearances, typical dimensions by object family, process rules, edge
     treatment, the D1–D9 defect rubric) that several agents compose into their
-    own instructions
+    own instructions, plus `FAMILIES` — the checkable subset of the object
+    table as data, so `design_checks.py` can measure against it
   - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
     registry the harness dispatches through
 
@@ -547,8 +556,11 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 
 **pipeline.py** (multi-agent harness):
 - `run_pipeline(brief)` – Runs all nine agents through the full flow
-- `stage_design_gate(ctx, log)` – Reviews the plan and replans until the design
-  passes, before any Fusion work happens
+- `stage_design_gate(ctx, log)` – Measures the plan with `design_checks`, then
+  reviews it and replans until the design passes, before any Fusion work happens
+- `_envelope_check(ctx)` / `_geometry_check_block(ctx)` – The measured facts
+  handed to reviewers and builders: declared envelope vs built bounding box, and
+  the D1/D4/D5/D6 checks computed from the state
 - `build_and_review(agent, ctx, phase, log)` – Build + analysis/critique loop with an iteration cap
 - `run_builder(agent, ctx, phase, critique, log)` – One builder's run_script/get_state/done loop
 - `get_agent_decision(agent, prompt, image)` – LLM call + validate + one repair attempt

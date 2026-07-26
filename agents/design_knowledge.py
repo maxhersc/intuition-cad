@@ -17,8 +17,14 @@ Composition (import these, don't retype them):
     DESIGN_REVIEW_RUBRIC for the agents that JUDGE it
                          (designReviewAgent, analysisAgent, critiqueAgent)
 
+FAMILIES is the same object table as data, for `design_checks.py` to do
+arithmetic with. Prose that only a language model ever reads is a rule nothing
+enforces; see the comment above FAMILIES for why both forms exist.
+
 All dimensions are millimetres.
 """
+
+from dataclasses import dataclass
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Human factors — the hand is the one dimension that is never negotiable
@@ -76,7 +82,10 @@ PROPORTION AND STANCE
   range; do not report it as off-proportion for that alone.
 - Avoid accidental cubes. When three dimensions land within ~10% of each other
   and nothing in the brief demanded it, the form reads as unresolved — commit
-  to a dominant axis.
+  to a dominant axis. THE FAMILY TABLE OVERRIDES THIS, as it does the stability
+  and wall rules: a mug at Ø95 x H90 is three dimensions within 6% and a legal
+  Coffee mug entry at the same time, so a part inside its family's range is not
+  a cube defect and must not be reported as one.
 - STABILITY, honestly: base width ÷ height ≥ 0.4 for anything that should
   shrug off a knock (a mug is ~0.8, a pen cup ~0.65). Tall vessels legitimately
   go lower — a bottle is ~0.25, a vase is ~0.35 — and that is not a defect,
@@ -157,6 +166,91 @@ the object, those features are required even when the brief never lists them —
 and if the brief names one explicitly, dropping it is a build failure, not a
 simplification.
 """
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The same families as DATA — so the harness can check a plan, not just ask
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# PROPORTION_LIBRARY above is what an agent reads. This is the checkable subset
+# of it in a form `design_checks.py` can do arithmetic with.
+#
+# Why both exist: every number in this file used to be enforced by putting the
+# prose in a prompt and asking a language model whether the plan obeyed it —
+# including "is H/Ø really 1.12", which is the comparison a language model does
+# least reliably. A rule only a model ever reads is a rule nothing enforces.
+#
+# This IS a second copy of numbers that already exist as prose, which is the
+# duplication the rest of this file exists to prevent. So
+# tests/test_knowledge_consistency.py parses the prose table and asserts these
+# match it. Where they disagree the PROSE wins and this is what gets fixed, for
+# the same reason the family table wins over the general rules: those entries
+# were measured from real objects, everything else was inferred over them.
+#
+# Only families with a number worth checking are here. An entry whose
+# dimensions are relational rather than absolute (L-bracket, washer, gear)
+# belongs in the prose alone — inventing a band for it would be exactly the
+# made-up rule this file keeps having to delete.
+
+
+@dataclass(frozen=True)
+class Family:
+    """One object family, in millimetres.
+
+    *keywords* are matched against a planner's archetype text. *dia* and
+    *height* are the table's ranges; *ratio* overrides the H/Ø band derived
+    from them, for a family whose diameter is defined relative to its height.
+    *vessel* means a solid one is D4; *stands* means no flat base is D6.
+    """
+
+    keywords: tuple[str, ...]
+    dia: tuple[float, float] | None = None
+    height: tuple[float, float] | None = None
+    wall: tuple[float, float] | None = None
+    ratio: tuple[float, float] | None = None
+    vessel: bool = False
+    stands: bool = False
+
+    def ratio_band(self) -> tuple[float, float] | None:
+        """The H/Ø range this family's own table entry permits.
+
+        Widest legitimate reading — shortest over widest to tallest over
+        narrowest — because both ends of both ranges are simultaneously valid
+        choices. Anything tighter would reject a part the table endorses.
+        """
+        if self.ratio is not None:
+            return self.ratio
+        if self.dia and self.height:
+            return (self.height[0] / self.dia[1], self.height[1] / self.dia[0])
+        return None
+
+
+#: Keyword lists are deliberately literal. A family that fails to resolve costs
+#: nothing (its checks are skipped); one that resolves WRONGLY reports a fault
+#: in a correct part, so no keyword here is a guess at what a user might say.
+FAMILIES: dict[str, Family] = {
+    "Coffee mug":      Family(("mug",), dia=(80, 95), height=(90, 105),
+                              wall=(3, 6), vessel=True, stands=True),
+    "Tumbler / cup":   Family(("tumbler", "cup"), dia=(70, 80), height=(100, 140),
+                              wall=(2.5, 4), vessel=True, stands=True),
+    "Bowl":            Family(("bowl",), dia=(140, 180), height=(60, 80),
+                              wall=(3, 5), vessel=True, stands=True),
+    # Widest Ø = 0.35–0.5 × H, so the ratio holds at any size and cannot be
+    # derived from independent dia/height pairs the way the others can.
+    "Vase":            Family(("vase",), height=(150, 300), ratio=(1 / 0.5, 1 / 0.35),
+                              vessel=True, stands=True),
+    "Bottle":          Family(("bottle",), dia=(60, 75), height=(200, 250),
+                              vessel=True, stands=True),
+    "Pen cup":         Family(("pen cup", "pen pot", "pen holder", "pencil holder"),
+                              dia=(70, 90), height=(90, 110), wall=(2, 3),
+                              vessel=True, stands=True),
+    "Coaster":         Family(("coaster",), dia=(90, 100), height=(6, 10),
+                              stands=True),
+    "Knob":            Family(("knob",), dia=(25, 40), height=(15, 25)),
+    "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
+                              vessel=True, stands=True),
+    "Phone stand":     Family(("phone stand", "phone holder"), stands=True),
+}
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Manufacturing — the constraints that decide what the shape may be
@@ -307,6 +401,8 @@ DESIGN_REVIEW_RUBRIC = "\n".join([
 ])
 
 __all__ = [
+    "FAMILIES",
+    "Family",
     "DESIGN_KNOWLEDGE",
     "DESIGN_REVIEW_RUBRIC",
     "DESIGN_METHOD",
