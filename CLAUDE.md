@@ -104,7 +104,10 @@ Two gotchas that bite constantly:
 - `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
   `latest_actions.json` protocol, kept only for backward compat. Don't build on it.
 - `install_action_runner_addin.py` — installs the current add-in into Fusion
-- `self_correction_logs/{timestamp}/` — per-run logs (scripts, responses, renders)
+- `tests/` — standalone regression scripts + `run_tests.py`
+- `self_correction_logs/{timestamp}/` — per-run logs (spec, plan, design verdict,
+  scripts, responses, renders). These are the primary debugging tool: a build
+  that goes wrong is almost always readable straight off this trail.
 
 ## Design quality (the thing this system is actually for)
 
@@ -138,6 +141,24 @@ while listing issues (`stage_design_gate` enforces this in code, because the
 prompt alone did not hold), and unresolved gate findings are carried to the
 builder via `ctx.design_notes` rather than dropped.
 
+## Builder reliability
+
+The build loop, not the design reasoning, is what makes runs fail to finish.
+One observed build spent 8 of 13 steps flailing and never reached the
+inspector at all. Two guards, both with tests:
+
+- **`llm.check_script()`** runs before every Fusion round-trip and rejects what
+  cannot possibly work — syntax errors, undefined names (with a "did you mean",
+  since a `_s` typo cost a whole step), and helpers reached for as
+  `adsk.core.val_deg` instead of bare `val_deg`. Nothing is sent, nothing in
+  the design changes, and the agent gets a precise correction. It only flags
+  what is *certainly* wrong: a false positive would block a valid build, so the
+  name scan deliberately over-approximates what counts as defined.
+- **`_retry_block` escalates on two different patterns** — the same error
+  repeating (agent re-sending one bad call) *and* a run of `STUCK_AFTER_FAILURES`
+  failures with different errors (agent guessing at the API). Only checking the
+  first missed the worse case entirely.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
@@ -145,9 +166,16 @@ builder via `ctx.design_notes` rather than dropped.
 - **Lint before done:** `python -m ruff check . --select F,E9 --exclude fusion_addin`
   (the add-in `import adsk`, which only exists inside Fusion, so it can't be
   imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).
-- **No formal test suite in-repo.** Verify pipeline changes with `--demo` mode
-  and by mocking the LLM/Fusion layers; the pipeline is event-driven so it's
-  mockable at `get_agent_decision` / `get_fusion_state` / `run_script_in_fusion`.
+- **Tests:** `python tests/run_tests.py` (or `... run_tests.py preflight` to
+  filter). Plain scripts, no pytest — the project has no test deps and these
+  need none. They mock the LLM/Fusion layers at `get_agent_decision` /
+  `get_fusion_state` / `run_script_in_fusion`, and every case in them is a
+  regression that actually happened; read the module docstring before changing
+  one. `test_addin_helpers` exec's helper bodies out of the add-in **source**
+  (it can't be imported outside Fusion), so it breaks if you rename them.
+  `test_review_sheet` skips without Pillow.
+- Still verify UI changes with `--demo` mode; the tests cover the harness, not
+  the front end.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a
   `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
   `fusion_*.json` / `latest_render.png` runtime files (all gitignored).

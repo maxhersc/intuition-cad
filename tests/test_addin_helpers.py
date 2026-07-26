@@ -1,0 +1,140 @@
+"""The add-in's poly() / profile_of() / _base_footprint_mm2(), without Fusion.
+
+The add-in `import adsk`, so it cannot be imported outside Fusion. The helper
+bodies are extracted from source and exec'd against fakes that mimic only the
+API surface they touch. That is weaker than a live run but strong enough to
+catch the regressions these helpers exist to prevent:
+
+  * a half-profile drawn as disconnected segments revolving into a cone;
+  * "RuntimeError: 3 : Bad index parameter" telling the agent nothing;
+  * a cone-on-its-apex being indistinguishable from a mug in the state.
+"""
+
+import re
+import types
+
+from _harness import ROOT, check, report, section
+
+SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+       / "ai_CAD_action_runner.py").read_text()
+
+
+class Pt:
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+    def __repr__(self):
+        return f"({self.x:.3f},{self.y:.3f},{self.z:.3f})"
+
+    def __eq__(self, o):
+        return (self.x, self.y, self.z) == (o.x, o.y, o.z)
+
+    def __hash__(self):
+        return hash((self.x, self.y, self.z))
+
+
+adsk = types.SimpleNamespace(core=types.SimpleNamespace(
+    Point3D=types.SimpleNamespace(create=lambda x, y, z: Pt(x, y, z)),
+    Plane=types.SimpleNamespace(classType=staticmethod(lambda: "adsk::core::Plane")),
+))
+
+
+class Lines:
+    def __init__(self):
+        self.drawn = []
+
+    def addByTwoPoints(self, a, b):
+        self.drawn.append((a, b))
+        return object()
+
+
+class Sketch:
+    def __init__(self, name="S", n_profiles=0, n_curves=0):
+        self.name = name
+        self.sketchCurves = types.SimpleNamespace(sketchLines=Lines(), count=n_curves)
+        self.profiles = types.SimpleNamespace(count=n_profiles,
+                                              item=lambda i: f"profile{i}")
+
+
+def extract(pattern, source=SRC, dedent=0):
+    m = re.search(pattern, source, re.S)
+    assert m, f"could not find {pattern!r} in the add-in source"
+    return "\n".join(ln[dedent:] for ln in m.group(1).splitlines())
+
+
+ns = {"adsk": adsk}
+exec(extract(r"(    def _poly\(.*?)(?=\n    def )", dedent=4), ns)
+exec(extract(r"(    def _profile_of\(.*?)(?=\n    exec_globals)", dedent=4), ns)
+exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
+poly, profile_of, footprint = ns["_poly"], ns["_profile_of"], ns["_base_footprint_mm2"]
+
+section("poly() cannot produce an open loop")
+s = Sketch()
+poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])
+drawn = s.sketchCurves.sketchLines.drawn
+check("4 points → 4 segments", len(drawn) == 4, f"{len(drawn)}")
+check("mm → cm conversion", drawn[1][0] == Pt(3.0, 0.0, 0.0), repr(drawn[1][0]))
+check("closes back to the first point", drawn[-1][1] == drawn[0][0])
+check("each segment starts where the last ended",
+      all(drawn[i + 1][0] == drawn[i][1] for i in range(len(drawn) - 1)))
+s2 = Sketch()
+poly(s2, [(0, 0), (10, 0), (10, 10)], close=False)
+check("close=False leaves it open", len(s2.sketchCurves.sketchLines.drawn) == 2)
+try:
+    poly(Sketch(), [(0, 0)])
+    check("rejects a single point", False)
+except ValueError:
+    check("rejects a single point", True)
+
+section("profile_of() explains the real failure")
+try:
+    profile_of(Sketch("BaseProfile", n_profiles=0, n_curves=3))
+    check("raises on 0 profiles", False)
+except RuntimeError as exc:
+    msg = str(exc)
+    check("raises on 0 profiles", True)
+    check("  names the sketch and its curve count",
+          "BaseProfile" in msg and "3 curve" in msg)
+    check("  says the loop is not closed", "closed loop" in msg)
+    check("  warns against the corner-to-corner 'fix' that made the cone",
+          "extra line across the shape" in msg)
+    check("  is not the opaque original", "Bad index" not in msg)
+try:
+    profile_of(Sketch("S", n_profiles=1), 5)
+    check("raises on an out-of-range index", False)
+except RuntimeError as exc:
+    check("raises on an out-of-range index", "out of range" in str(exc))
+check("returns the profile when one exists",
+      profile_of(Sketch("S", n_profiles=2), 1) == "profile1")
+
+
+class Face:
+    def __init__(self, zmin, zmax, area, planar=True):
+        self.geometry = types.SimpleNamespace(
+            objectType="adsk::core::Plane" if planar else "adsk::core::Cone")
+        self.boundingBox = types.SimpleNamespace(
+            minPoint=types.SimpleNamespace(z=zmin),
+            maxPoint=types.SimpleNamespace(z=zmax))
+        self.area = area
+
+
+class Body:
+    def __init__(self, faces, zmin):
+        self.faces = faces
+        self.boundingBox = types.SimpleNamespace(minPoint=types.SimpleNamespace(z=zmin))
+
+
+section("base_footprint_mm2 — can it stand up?")
+cone = Body([Face(0, 10, 50, planar=False), Face(10, 10, 12.0)], zmin=0)
+check("a cone on its apex reports no footprint", footprint(cone) == 0.0,
+      f"{footprint(cone)} mm²")
+mug = Body([Face(0, 0, 28.274), Face(0, 10, 188.0, planar=False)], zmin=0)
+check("a mug reports its base disc", footprint(mug) == 2827.4, f"{footprint(mug)} mm²")
+check("curved faces at the bottom do not count",
+      footprint(Body([Face(0, 0, 9.0, planar=False)], zmin=0)) == 0.0)
+check("a face above the base does not count",
+      footprint(Body([Face(5, 5, 9.0)], zmin=0)) == 0.0)
+check("returns None rather than raising on an unexpected body",
+      footprint(types.SimpleNamespace()) is None)
+
+raise SystemExit(report())
