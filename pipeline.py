@@ -433,6 +433,72 @@ def _design_intent_block(ctx: PipelineContext) -> str:
     )
 
 
+#: Fraction by which a built envelope may differ from the declared one before
+#: it is called out. Generous, because fillets, chamfers and the planner's own
+#: rounding all move the box a little — this is for catching a part built at
+#: the wrong size or in the wrong orientation, not for policing a millimetre.
+ENVELOPE_TOLERANCE = 0.10
+
+
+def _envelope_check(ctx: PipelineContext) -> str:
+    """Measure the built bounding box against the intent's declared envelope.
+
+    The design intent is otherwise advisory: it states proportions in prose and
+    a reviewer has to eyeball them against a bounding box, which is exactly the
+    comparison a language model does least reliably. Doing the arithmetic here
+    turns the planner's commitment into a fact the reviewer is handed, with no
+    vision model in the loop.
+
+    Silent when the planner declared no envelope or nothing is built yet, so an
+    older plan shape degrades to the previous behaviour rather than failing.
+    """
+    intent = (ctx.plan or {}).get("design_intent") or {}
+    declared = intent.get("envelope_mm") if isinstance(intent, dict) else None
+    # Bodies without a bounding box cannot be measured. Filtering them out
+    # BEFORE the min()/max() matters: a state whose bodies all lack one would
+    # otherwise leave min() with an empty iterable and raise mid-review, taking
+    # the run down over a report that is only ever advisory.
+    boxed = [b for b in (ctx.state.get("bodies") or [])
+             if isinstance(b.get("bounding_box_mm"), dict)]
+    if not isinstance(declared, dict) or not boxed:
+        return ""
+
+    lo = [min(b["bounding_box_mm"]["min"][i] for b in boxed) for i in range(3)]
+    hi = [max(b["bounding_box_mm"]["max"][i] for b in boxed) for i in range(3)]
+    actual = {"width": hi[0] - lo[0], "depth": hi[1] - lo[1], "height": hi[2] - lo[2]}
+
+    rows, off = [], []
+    for axis in ("width", "depth", "height"):
+        want = declared.get(axis)
+        got = actual[axis]
+        if not isinstance(want, (int, float)) or want <= 0:
+            rows.append(f"  {axis:<7} built {got:.1f} mm  (none declared)")
+            continue
+        delta = (got - want) / want
+        flag = ""
+        if abs(delta) > ENVELOPE_TOLERANCE:
+            flag = f"   <-- OFF by {delta:+.0%}"
+            off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
+        rows.append(f"  {axis:<7} declared {want:.0f} mm   built {got:.1f} mm{flag}")
+
+    out = _hr("ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY") + "\n" + "\n".join(rows)
+    if off:
+        out += (
+            "\n\nThe part is NOT the size its own design intent commits to: "
+            + "; ".join(off)
+            + f".\nMeasured from the state, not judged by eye. Anything beyond "
+              f"±{ENVELOPE_TOLERANCE:.0%} is a real deviation — a swapped axis "
+              "means the part was built in the wrong orientation, and a factor "
+              "of ten means a millimetre/centimetre mistake. Report it as an "
+              "issue unless the requirements plainly override the intent."
+        )
+    else:
+        out += ("\n\nWithin tolerance on every axis — the part is the size and "
+                "orientation the intent commits to. Do not raise size as an "
+                "issue unless the requirements themselves are unmet.")
+    return out
+
+
 def _intent_block(ctx: PipelineContext, phase: str) -> str:
     """What the current build is supposed to satisfy, for reviewers/builders."""
     if phase == "materials":
@@ -446,6 +512,7 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
         _hr("WHAT THIS SHOULD BE (requirements)")
         + "\n" + json.dumps(ctx.requirements, indent=2)
         + _design_intent_block(ctx)
+        + _envelope_check(ctx)
     )
 
 
@@ -644,7 +711,7 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         notes = (_hr("UNRESOLVED DESIGN-REVIEW NOTES — APPLY THESE AS YOU BUILD")
                  + "\n" + "\n".join(f"- {n}" for n in ctx.design_notes))
     return (
-        intent + notes
+        intent + notes + _envelope_check(ctx)
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
     )

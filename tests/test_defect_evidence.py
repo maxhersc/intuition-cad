@@ -98,6 +98,74 @@ check("unmeasurable footprint is NOT reported as zero",
 section("D9 OFF-PROPORTION — dimensions against the family")
 check("all three dimensions are shown", "84.0×84.0×95.0" in state_text([body()]))
 
+section("the declared envelope is measured, not eyeballed")
+# design_intent was advisory: it states proportions in prose and the reviewer
+# had to compare them to a bounding box by eye — the comparison a language
+# model does least reliably. The harness now does the arithmetic.
+import pipeline  # noqa: E402
+
+
+def ctx_with(envelope, box):
+    c = pipeline.PipelineContext(brief="mug")
+    c.requirements = {"part": "mug"}
+    c.plan = {"design_intent": {"archetype": "Mug", "envelope_mm": envelope},
+              "parameters": [], "steps": []}
+    c.state = {"bodies": [{"name": "MugBody", "bounding_box_mm": box}]}
+    return c
+
+
+GOOD_BOX = {"min": [-42.5, -42.5, 0], "max": [72.5, 42.5, 95]}   # 115x85x95
+DECLARED = {"width": 115, "depth": 85, "height": 95}
+
+ok_text = pipeline._envelope_check(ctx_with(DECLARED, GOOD_BOX))
+check("a matching envelope is confirmed", "Within tolerance" in ok_text)
+check("  ...and says not to raise size as an issue",
+      "Do not raise size as an issue" in ok_text)
+check("  ...showing declared and built side by side",
+      "declared 115 mm" in ok_text and "built 115.0 mm" in ok_text)
+
+# The failure this catches: built at the wrong scale.
+half = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [57.5, 42.5, 47.5]}))
+check("a part built at half size is flagged", "OFF by" in half)
+check("  ...named as a real deviation", "NOT the size" in half)
+check("  ...with the axis and both numbers", "height 47.5 vs 95 mm" in half)
+
+# The other failure: right dimensions, wrong orientation — the cone/lying-down
+# class, which a bounding box alone does not reveal.
+swapped = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [95, 85, 115]}))
+check("a swapped axis is flagged even though the numbers all appear",
+      "OFF by" in swapped, "95x85x115 built vs 115x85x95 declared")
+check("  ...and the orientation reading is offered",
+      "wrong orientation" in swapped)
+
+check("a 10% difference is tolerated — fillets move the box",
+      "OFF by" not in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 101]})))
+
+section("the envelope check degrades rather than breaks")
+check("no envelope declared → silent", pipeline._envelope_check(
+    ctx_with(None, GOOD_BOX)) == "")
+check("a body with no bounding box → silent, not a crash",
+      pipeline._envelope_check(ctx_with(DECLARED, None)) == "")
+mixed = pipeline.PipelineContext(brief="x")
+mixed.plan = {"design_intent": {"envelope_mm": DECLARED}}
+mixed.state = {"bodies": [{"name": "NoBox"},
+                          {"name": "MugBody", "bounding_box_mm": GOOD_BOX}]}
+check("one measurable body among unmeasurable ones is still used",
+      "Within tolerance" in pipeline._envelope_check(mixed))
+empty = pipeline.PipelineContext(brief="x")
+empty.plan = {"design_intent": {"envelope_mm": DECLARED}}
+check("no state at all → silent", pipeline._envelope_check(empty) == "")
+partial = pipeline._envelope_check(
+    ctx_with({"height": 95}, GOOD_BOX))
+check("a partly declared envelope still reports the rest",
+      "none declared" in partial and "declared 95 mm" in partial)
+
+check("the reviewers receive the measurement",
+      "_envelope_check(ctx)" in (ROOT / "pipeline.py").read_text())
+
 section("vision-only defects have a delivery mechanism")
 # D3 (unusable grip), D7 (unrelated radii) and D8 (unmakeable walls) cannot be
 # seen in the state — no field carries a clear opening, a per-feature radius or
@@ -125,4 +193,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=18))
+raise SystemExit(report(min_checks=30))

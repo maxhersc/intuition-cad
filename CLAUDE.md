@@ -119,9 +119,15 @@ what it was load-bearing for.
   clearances, typical dimensions per object family, process rules, edge
   treatment, the D1–D9 defect rubric). Agents compose it into their prompts.
   Without it, an LLM invents dimensions that are plausible and wrong.
-- **`design_intent`** — the planner must commit to archetype, stance, key move
-  and finishing, which makes the design *checkable* downstream instead of
-  implicit in a list of steps.
+- **`design_intent`** — the planner must commit to archetype, stance, key move,
+  finishing and `envelope_mm`, which makes the design *checkable* downstream
+  instead of implicit in a list of steps. `envelope_mm` is the one part that is
+  checked **arithmetically**: `_envelope_check()` measures the built bounding
+  box against it and hands the reviewer the comparison, because "is H/Ø really
+  1.12" is the judgement a language model does least reliably. It catches a
+  part built at the wrong scale and, more usefully, a swapped axis — the same
+  numbers in the wrong order, which a bounding box alone does not reveal.
+  Silent when no envelope is declared, so older plans degrade rather than fail.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
   build. Bounded by `MAX_DESIGN_REVISIONS`.

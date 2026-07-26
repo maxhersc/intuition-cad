@@ -44,7 +44,8 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
        "archetype":  "what this object is, and what the good version of it is",
        "stance":     "which way is up, and the overall proportion (with ratios)",
        "key_move":   "the one organising idea of the form",
-       "finishing":  "the edge treatment: which edges, filleted or chamfered, radii"
+       "finishing":  "the edge treatment: which edges, filleted or chamfered, radii",
+       "envelope_mm": {"width": 0, "depth": 0, "height": 0}
      },
      "parameters": [ {"name": "...", "value_mm": 0, "description": "..."} ],
      "steps": [ "1. ...", "2. ...", ... ]}
@@ -56,6 +57,15 @@ design_intent is REQUIRED and is not decoration — write it FIRST, then derive
 the parameters and steps from it. A reviewer checks the built part against it,
 so make every field specific and checkable ("H/Ø = 1.15, widest at the rim,
 tapering 4° to a Ø60 foot"), never a mood ("sleek and modern").
+
+envelope_mm is the finished part's OVERALL bounding box, in the part's upright
+orientation — width (X) x depth (Y) x height (Z), including handles, spouts and
+every protruding feature. It is measured automatically against the built
+geometry and any mismatch is reported, so it is the one field that cannot be
+argued with: get it right, and state the axes the way the part actually stands.
+For a Ø85 mug 95 tall with a handle sticking out 30, that is
+{"width": 115, "depth": 85, "height": 95} — not {"width": 85, ...}, because the
+handle is part of the envelope.
 """ + f"""
 ────────────────────────────────────────────────────────────
 DESIGN KNOWLEDGE
@@ -110,7 +120,8 @@ Example:
    "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
    "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 3 deg taper narrowing to a Ø72 foot.",
    "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
-   "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing."
+   "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
+   "envelope_mm": {"width": 115, "depth": 85, "height": 95}
  },
  "parameters": [
    {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
