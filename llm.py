@@ -478,11 +478,24 @@ def format_state_for_prompt(state: dict | None) -> str:
             hi    = bb.get("max", [0, 0, 0])
             dims  = [f"{hi[i] - lo[i]:.1f}" for i in range(3)]
             solid = "solid" if b.get("is_solid") else "surface"
+            # bbox_fill and base_footprint are what make "is it the right
+            # shape?" and "can it stand?" answerable from state alone — a
+            # bounding box cannot tell a mug from a cone.
+            extra = ""
+            fill = b.get("bbox_fill")
+            if fill is not None:
+                extra += f"  fills {fill:.0%} of its box"
+            foot = b.get("base_footprint_mm2")
+            if foot is not None:
+                extra += f"  base {foot:.0f} mm²"
+                if foot < 1.0:
+                    extra += " (NO FLAT BASE — cannot stand)"
             lines.append(
                 f"  • {b.get('name', '?')} ({solid}): "
                 f"{b.get('volume_cm3', 0):.2f} cm³  "
                 f"BB {dims[0]}×{dims[1]}×{dims[2]} mm  "
                 f"{b.get('face_count', 0)} faces / {b.get('edge_count', 0)} edges"
+                f"{extra}"
             )
     else:
         lines.append("Bodies: none")

@@ -131,15 +131,49 @@ def read_json_safe(path):
 # Design state export
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _base_footprint_mm2(body):
+    """Area (mm²) of planar faces lying on the body's lowest Z.
+
+    A bounding box cannot tell a mug from a cone — both are Ø60 x 100. What
+    distinguishes them is whether the thing can stand up, which is exactly
+    this number: a cone balanced on its apex has a footprint of ~0. Reviewers
+    get a deterministic stance check instead of having to infer it from a
+    render.
+    """
+    try:
+        bottom_z = body.boundingBox.minPoint.z
+        tol = 0.01                      # cm — planar-face coplanarity slack
+        area = 0.0
+        for face in body.faces:
+            if face.geometry.objectType != adsk.core.Plane.classType():
+                continue
+            fbb = face.boundingBox
+            if abs(fbb.maxPoint.z - bottom_z) <= tol and abs(fbb.minPoint.z - bottom_z) <= tol:
+                area += face.area
+        return round(area * 100, 2)     # cm² -> mm²
+    except Exception:
+        return None
+
+
 def _body_info(body):
     """Serialise one BRep body to a state dict."""
     bb = body.boundingBox
+    dims = [(bb.maxPoint.x - bb.minPoint.x),
+            (bb.maxPoint.y - bb.minPoint.y),
+            (bb.maxPoint.z - bb.minPoint.z)]
+    bbox_vol = dims[0] * dims[1] * dims[2]
     return {
         "name":          body.name,
         "volume_cm3":    round(body.volume, 4),
         "is_solid":      body.isSolid,
         "face_count":    body.faces.count,
         "edge_count":    body.edges.count,
+        # How much of its own bounding box the body fills. ~1.0 is a block,
+        # ~0.5 a cylinder, ~0.17 a cone; a shelled vessel is well under a
+        # solid one of the same size, which is how "was it ever hollowed?"
+        # becomes a number rather than a guess.
+        "bbox_fill":     round(body.volume / bbox_vol, 3) if bbox_vol > 1e-9 else None,
+        "base_footprint_mm2": _base_footprint_mm2(body),
         "bounding_box_mm": {
             "min": [round(bb.minPoint.x * 10, 3),
                     round(bb.minPoint.y * 10, 3),
@@ -421,6 +455,48 @@ def execute_user_script(script_str, design):
     def _val_deg(d):
         return adsk.core.ValueInput.createByString(f"{float(d)} deg")
 
+    def _poly(sketch, points, close=True):
+        """Draw a polyline through *points* (mm (x, y) pairs) that is CLOSED.
+
+        Drawing a profile as independent addByTwoPoints calls is the single
+        most common way a generated script fails: one endpoint is off, the
+        loop never closes, sketch.profiles stays empty, and the revolve dies
+        with an opaque "Bad index parameter". Chaining consecutive points and
+        wrapping back to the first makes an open loop impossible.
+        """
+        pts = [adsk.core.Point3D.create(float(x) / 10.0, float(y) / 10.0, 0.0)
+               for x, y in points]
+        if len(pts) < 2:
+            raise ValueError("poly() needs at least 2 points")
+        lines = sketch.sketchCurves.sketchLines
+        pairs = list(zip(pts, pts[1:]))
+        if close:
+            pairs.append((pts[-1], pts[0]))
+        for a, b in pairs:
+            lines.addByTwoPoints(a, b)
+        return sketch
+
+    def _profile_of(sketch, index=0):
+        """The sketch's profile, with an error that says what to actually fix."""
+        count = sketch.profiles.count
+        if count == 0:
+            raise RuntimeError(
+                f"Sketch '{sketch.name}' has {sketch.sketchCurves.count} curve(s) "
+                "but 0 profiles: the curves do not form a closed loop, so there "
+                "is nothing to extrude or revolve. Fix the endpoints so each "
+                "curve ENDS exactly where the next one BEGINS (use poly() for "
+                "straight-sided loops, and give arcs the same start/end points "
+                "as their neighbours). Do NOT try to close it by adding an "
+                "extra line across the shape — that makes a different, wrong "
+                "profile."
+            )
+        if index >= count:
+            raise RuntimeError(
+                f"Sketch '{sketch.name}' has {count} profile(s); index {index} "
+                "is out of range. Index 0 is the outermost loop."
+            )
+        return sketch.profiles.item(index)
+
     exec_globals = {
         # Fusion modules
         "adsk":   adsk,
@@ -434,6 +510,8 @@ def execute_user_script(script_str, design):
         "p3d":     _p3d,
         "val_mm":  _val_mm,
         "val_deg": _val_deg,
+        "poly":       _poly,
+        "profile_of": _profile_of,
     }
 
     stdout_buf = io.StringIO()

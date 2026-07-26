@@ -47,9 +47,20 @@ If you skip this, your edit does nothing and the behaviour looks unchanged.
 ## Script execution model
 
 `execute_user_script` pre-injects the namespace so LLM scripts need no imports:
-`adsk`, `app`, `ui`, `design`, `root`, and the unit helpers `mm(v)`, `p3d(x,y,z)`,
-`val_mm(v)`, `val_deg(d)`. **Fusion's internal units are centimetres** — the
-helpers convert from mm; scripts that skip them get 10× errors.
+`adsk`, `app`, `ui`, `design`, `root`, the unit helpers `mm(v)`, `p3d(x,y,z)`,
+`val_mm(v)`, `val_deg(d)`, and the sketch helpers `poly()` / `profile_of()`.
+**Fusion's internal units are centimetres** — the helpers convert from mm;
+scripts that skip them get 10× errors.
+
+`poly(sketch, points)` and `profile_of(sketch)` exist because of one specific,
+repeated failure: a profile drawn as independent `addByTwoPoints` calls left a
+gap, `profiles.count` stayed 0, and the revolve died with `RuntimeError: 3 :
+Bad index parameter`. That message names neither the sketch nor the real cause,
+so the agent "fixed" it by adding a line corner-to-corner — which *does* close a
+loop, just the wrong one, and revolved a mug profile into a cone. `poly` chains
+consecutive points and wraps to the first so an open loop is impossible;
+`profile_of` replaces the index error with one that says the loop isn't closed
+and explicitly warns against the corner-to-corner "fix".
 
 - Success = the script ran with **no exception**. So a script that only creates
   parameters or a sketch legitimately reports "success" with **0 bodies** — that

@@ -127,6 +127,16 @@ what it was load-bearing for.
   edge treatment are not judgeable from a single camera angle. Needs Pillow and
   a current add-in; **falls back to the single ISO render** whenever either is
   missing, so it is always an enhancement, never a dependency.
+- **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
+  cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
+  revolved a triangle" and "this was never hollowed"; footprint catches "it
+  balances on a point". These make stance and shape *measurable*, so review
+  does not depend on a weak vision model noticing.
+
+Two review flaws worth not reintroducing: the design gate must never approve
+while listing issues (`stage_design_gate` enforces this in code, because the
+prompt alone did not hold), and unresolved gate findings are carried to the
+builder via `ctx.design_notes` rather than dropped.
 
 ## Conventions & workflow
 
