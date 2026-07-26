@@ -17,7 +17,15 @@ directly. They talk through files in the project root:
 |---|---|---|
 | `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?}` |
 | `fusion_response.json` | Fusion → Python | `{request_id, status, stdout, error, state, render_updated}` |
-| `latest_render.png` | Fusion → Python | viewport screenshot after a script |
+| `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
+| `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
+
+`save_render()` saves the three ortho views *before* the ISO one, so the
+viewport is left on ISO the way the user expects. The ortho pass is best-effort
+and wrapped in its own `try` — a failure there logs and moves on rather than
+costing you the primary render. The Python side stitches whatever it finds into
+a contact sheet (`llm.build_review_sheet`) and falls back to the lone ISO image,
+so an **older installed add-in still works** — it just gets the single view.
 
 The add-in watches for a new `request_id`, runs the work on Fusion's **main
 thread** (via a custom event), and writes the response. `handle_execute_script`

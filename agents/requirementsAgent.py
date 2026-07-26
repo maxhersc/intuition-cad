@@ -11,9 +11,12 @@ Node schema
     dependencies        : orchestrator
     can pause the user  : yes — may pause the process to query the user
 
-INSTRUCTIONS below is the system message sent to this agent. It is left blank
-on purpose — fill it in to teach requirementsAgent its job.
+This agent picks the part's actual numbers, so it gets the shared dimension
+tables (see design_knowledge.py) — without them it invents plausible-looking
+sizes that are wrong for the object.
 """
+
+from .design_knowledge import HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY
 
 NAME = "requirementsAgent"
 
@@ -63,6 +66,24 @@ Example:
 }}
 
 ────────────────────────────────────────────────────────────
+WHERE THE NUMBERS COME FROM
+────────────────────────────────────────────────────────────
+A dimension you invented is the most expensive mistake in this pipeline —
+every later stage faithfully builds it. In priority order:
+  1. A number the user gave. It always wins, even if it looks unusual.
+  2. A number the user's constraint forces ("must fit a 20 mm shaft").
+  3. The typical range for this object family, below.
+  4. Derived from a dimension you already have (wall = Ø/25), so the part
+     stays coherent — never a fresh round number per feature.
+Round numbers repeated across unrelated features (100 x 50 x 25 for
+everything) mean you skipped steps 3 and 4. Record every choice in
+"assumptions" with its source.
+""" + f"""
+{PROPORTION_LIBRARY}
+{HUMAN_FACTORS}
+{PROCESS_RULES}
+""" + """
+────────────────────────────────────────────────────────────
 PAUSE vs. ASSUME
 ────────────────────────────────────────────────────────────
 - PAUSE when a missing value changes the SHAPE or whether the part can be
@@ -73,6 +94,9 @@ PAUSE vs. ASSUME
   record each one in "assumptions". Reasonable defaults: 3-5 mm walls, standard
   metric holes (M3-M5), 1-2 mm fillets on printed parts. NEVER silently assume
   a primary dimension.
+- Do NOT pause for a dimension the tables above already answer — an object
+  family with a typical size is an ASSUME, not a question. Save pauses for
+  what genuinely changes the part.
 
 Do NOT plan build steps and do NOT write Fusion code — later agents do that.
 Your only job is to nail down what to build.

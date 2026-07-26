@@ -13,6 +13,8 @@ fusion_request.json
 execution_result.json
 latest_actions.json
 latest_render.png
+latest_render_*.png
+latest_review_sheet.png
 reference_photo.png
 __pycache__/
 *.pyc

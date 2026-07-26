@@ -1,13 +1,14 @@
 """
 ai_CAD — multi-agent design pipeline harness.
 
-This is the runtime that drives the eight agents in `agents/` through the exact
+This is the runtime that drives the nine agents in `agents/` through the exact
 pipeline they were written for:
 
     userPrompt
       -> orchestrator            (chat vs. design triage; user-facing channel)
       -> requirementsAgent       (brief  -> spec)          [may pause]
       -> designPlannerAgent      (spec   -> plan)          [may pause]
+      -> designReviewAgent       (plan   -> design gate)   [replan loop]
       -> geometryAgent           (plan   -> Fusion build)  [run_script loop]
       -> GEOMETRY REVIEW LOOP     analysisAgent -> critiqueAgent -> rebuild
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
@@ -28,7 +29,13 @@ Design decisions the harness commits to (documented so they're easy to change):
   * The harness — not the agents — owns the iteration cap. A review loop runs at
     most MAX_REVIEW_ITERATIONS analysis passes, then escalates to the user.
   * analysisAgent and critiqueAgent are multimodal: they see the Fusion render
-    (latest_render.png) plus the JSON state, so review is real, not text-only.
+    plus the JSON state, so review is real, not text-only. The image is the
+    four-view contact sheet when the add-in can produce one (see
+    llm.review_image), falling back to the single ISO render.
+  * The design gate runs BEFORE the build, on the plan text alone. Every other
+    review here is remedial — it patches built geometry. This one is the only
+    place a weak design can still be redesigned rather than patched, and it
+    costs one LLM call instead of a Fusion build.
 """
 
 import base64
@@ -48,6 +55,7 @@ from llm import (
     format_state_for_prompt,
     get_fusion_state,
     raise_if_cancelled,
+    review_image,
     run_script_in_fusion,
     strip_json_fence,
 )
@@ -71,6 +79,7 @@ BUILDER_AGENTS = {"geometryAgent", "materialsAgent"}
 # ─── Tunables ─────────────────────────────────────────────────────────────────
 MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
 MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
+MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 
@@ -86,8 +95,12 @@ AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
         "pause":        ["question"],
     },
     "designPlannerAgent": {
-        "plan":  ["parameters", "steps"],
+        "plan":  ["parameters", "steps", "design_intent"],
         "pause": ["question"],
+    },
+    "designReviewAgent": {
+        "verdict": ["pass"],
+        "pause":   ["question"],
     },
     "geometryAgent": {
         "run_script": ["script"],
@@ -393,6 +406,17 @@ def _instructions(agent_name: str) -> str:
     return agents.AGENTS[agent_name].INSTRUCTIONS
 
 
+def _design_intent_block(ctx: PipelineContext) -> str:
+    """The form the planner committed to — reviewers check the part against it."""
+    intent = (ctx.plan or {}).get("design_intent")
+    if not intent:
+        return ""
+    return (
+        _hr("DESIGN INTENT THE PLANNER COMMITTED TO")
+        + "\n" + json.dumps(intent, indent=2)
+    )
+
+
 def _intent_block(ctx: PipelineContext, phase: str) -> str:
     """What the current build is supposed to satisfy, for reviewers/builders."""
     if phase == "materials":
@@ -402,8 +426,10 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
             + "\n\nThe geometry is already approved; the chosen material must be "
               "applied to the bodies."
         )
-    return _hr("WHAT THIS SHOULD BE (requirements)") + "\n" + json.dumps(
-        ctx.requirements, indent=2
+    return (
+        _hr("WHAT THIS SHOULD BE (requirements)")
+        + "\n" + json.dumps(ctx.requirements, indent=2)
+        + _design_intent_block(ctx)
     )
 
 
@@ -451,25 +477,111 @@ def stage_requirements(ctx: PipelineContext) -> dict:
 # Stage: designPlannerAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_plan(ctx: PipelineContext) -> dict:
-    _stage_banner("Planning", "designPlannerAgent")
+def _design_feedback_block(feedback: list[str] | None) -> str:
+    if not feedback:
+        return ""
+    lines = [_hr("DESIGN REVIEW REJECTED YOUR PREVIOUS PLAN — FIX THESE")]
+    lines += [f"{i}. {item}" for i, item in enumerate(feedback, 1)]
+    lines.append(
+        "\nRevise the plan to resolve every point above. Keep what was already "
+        "good; do not restart from a blank sheet, and do not re-emit the same "
+        "plan with different wording."
+    )
+    return "\n".join(lines)
+
+
+def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None) -> dict:
+    _stage_banner("Re-planning" if feedback else "Planning", "designPlannerAgent")
 
     def build(qa):
         return (
             _instructions("designPlannerAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
+               if feedback and ctx.plan else "")
+            + _design_feedback_block(feedback)
             + _qa_block(qa)
             + _hr("YOUR TASK")
-            + "\nProduce the plan JSON (parameters + ordered steps) now."
+            + "\nProduce the plan JSON (design intent + parameters + ordered "
+              "steps) now."
         )
 
     decision = run_stage_with_pause("designPlannerAgent", build, status="planning...")
-    ctx.plan = {"parameters": decision["parameters"], "steps": decision["steps"]}
+    ctx.plan = {
+        "design_intent": decision["design_intent"],
+        "parameters":    decision["parameters"],
+        "steps":         decision["steps"],
+    }
+    intent = ctx.plan["design_intent"]
+    if isinstance(intent, dict):
+        for key in ("archetype", "stance", "key_move", "finishing"):
+            if intent.get(key):
+                console.print(f"  [{STYLE_DIM}]{key}:[/] {intent[key]}")
     for i, step in enumerate(ctx.plan["steps"], 1):
         text = step if isinstance(step, str) else json.dumps(step)
         console.print(f"  [{STYLE_DIM}]{i}.[/] {text}")
-    emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"])
+    emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
+         design_intent=ctx.plan["design_intent"])
     return ctx.plan
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Stage: designReviewAgent — the design gate, before anything is built
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_design_gate(ctx: PipelineContext, log) -> dict:
+    """Review the plan, replanning until the design passes or the cap is hit.
+
+    This runs on text alone — no Fusion, no render — which is the point: it is
+    the only place a weak design can be fixed before a 40-step build makes it
+    expensive. The cap matters as much as the gate; an unbounded loop here
+    would let two agents argue about taste forever.
+    """
+    for revision in range(MAX_DESIGN_REVISIONS + 1):
+        raise_if_cancelled()
+        _stage_banner("Design review", "designReviewAgent")
+        last = revision >= MAX_DESIGN_REVISIONS
+
+        def build(qa, _last=last):
+            budget = (
+                "\nThis is the FINAL design review — no further replans are "
+                "available. Approve unless the plan has a defect that would "
+                "make the built part wrong or unusable."
+                if _last else ""
+            )
+            return (
+                _instructions("designReviewAgent")
+                + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+                + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
+                + _qa_block(qa)
+                + _hr("YOUR TASK")
+                + "\nJudge whether this plan will produce a well-designed part, "
+                  "then emit the verdict JSON." + budget
+            )
+
+        verdict = run_stage_with_pause("designReviewAgent", build,
+                                       status="reviewing the design...")
+        log("designReviewAgent", verdict, {"phase": "design", "revision": revision})
+
+        passed = bool(verdict.get("pass"))
+        issues = verdict.get("issues", []) or []
+        if passed:
+            console.print(f"  [{STYLE_SUCCESS}]✓ design approved[/]")
+        else:
+            console.print(f"  [{STYLE_FAILURE}]✗ design rejected[/]")
+            for issue in issues:
+                console.print(f"    [{STYLE_FAILURE}]•[/] {issue}")
+        emit("design_verdict", passed=passed, issues=issues, revision=revision)
+
+        if passed or last:
+            if not passed:
+                console.print(f"  [{STYLE_WARNING}]building anyway — design "
+                              f"revision cap reached[/]")
+            return verdict
+
+        stage_plan(ctx, feedback=issues)
+
+    return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -484,7 +596,15 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         f"{i}. {s if isinstance(s, str) else json.dumps(s)}"
         for i, s in enumerate(ctx.plan.get("steps", []), 1)
     )
-    return _hr("APPROVED BUILD PLAN") + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
+    intent = _design_intent_block(ctx)
+    if intent:
+        intent += ("\n\nThe geometry you build must deliver that intent, not just "
+                   "the steps' letter — proportions, stance and finishing included.")
+    return (
+        intent
+        + _hr("APPROVED BUILD PLAN")
+        + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
+    )
 
 
 def _retry_block(steps: list[dict]) -> str:
@@ -635,21 +755,36 @@ def run_builder(
 # Review loop (analysisAgent + critiqueAgent), with iteration cap
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_analysis(ctx: PipelineContext, phase: str, log) -> dict:
+def stage_analysis(ctx: PipelineContext, phase: str, log,
+                   attempt: int = 1) -> dict:
     _stage_banner(f"Reviewing {phase}", "analysisAgent")
     ctx.refresh_state()
-    render = RENDER_PATH if RENDER_PATH.exists() else None
+    render = review_image()
     if render is None:
         console.print(f"  [{STYLE_DIM}](no render available — judging from state only)[/]")
 
     def build(qa):
+        remaining = MAX_REVIEW_ITERATIONS - attempt
+        if remaining <= 0:
+            budget = (
+                f"\nThis is review attempt {attempt} of {MAX_REVIEW_ITERATIONS} — "
+                "the LAST one. There is no further rebuild, so fail only for "
+                "defects that leave the part wrong or unusable, not for "
+                "refinements."
+            )
+        else:
+            budget = (
+                f"\nThis is review attempt {attempt} of {MAX_REVIEW_ITERATIONS}; "
+                f"{remaining} rebuild(s) remain after this one."
+            )
         return (
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _qa_block(qa)
             + _hr("YOUR TASK")
-            + "\nInspect the render (if attached) and state, then emit the verdict JSON."
+            + "\nInspect the render (if attached) and state, then emit the "
+              "verdict JSON." + budget
         )
 
     verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
@@ -670,7 +805,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log) -> dict:
 
 def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
     _stage_banner(f"Critiquing {phase}", "critiqueAgent")
-    render = RENDER_PATH if RENDER_PATH.exists() else None
+    render = review_image()
 
     def build(qa):
         return (
@@ -714,7 +849,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
     issues: list[str] = []
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
         raise_if_cancelled()
-        verdict = stage_analysis(ctx, phase, log)
+        verdict = stage_analysis(ctx, phase, log, attempt=attempt)
         if verdict.get("pass"):
             return
         issues = verdict.get("issues", [])
@@ -735,7 +870,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
     # treat anything else as guidance for one final attempt
     proposals = [f"User guidance: {choice}"]
     run_builder(agent_name, ctx, phase, critique=proposals, log=log)
-    stage_analysis(ctx, phase, log)  # logged for the record; accepted regardless
+    # logged for the record; accepted regardless — hence the final-attempt budget
+    stage_analysis(ctx, phase, log, attempt=MAX_REVIEW_ITERATIONS)
     console.print(f"  [{STYLE_WARNING}]accepting {phase} after final guided attempt[/]")
 
 
@@ -777,7 +913,7 @@ def stage_materials_planning(ctx: PipelineContext) -> dict:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
-    """Run the eight-agent pipeline for *brief*. Returns a summary string.
+    """Run the nine-agent pipeline for *brief*. Returns a summary string.
 
     *reference_image*, when given, is a photo the user attached; the
     requirements stage shows it to the vision model to read the part's shape.
@@ -807,6 +943,8 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     stage_requirements(ctx)
     raise_if_cancelled()
     stage_plan(ctx)
+    raise_if_cancelled()
+    stage_design_gate(ctx, log)
     raise_if_cancelled()
     build_and_review("geometryAgent", ctx, "geometry", log)
     raise_if_cancelled()

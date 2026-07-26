@@ -1,0 +1,238 @@
+"""
+design_knowledge — the shared design vocabulary, not an agent.
+
+Every other file in this package is one agent = NAME + INSTRUCTIONS. This one
+is different on purpose: it holds the design facts that several agents must
+agree on, so a number only ever has to be right once.
+
+Why it exists: an LLM asked for "a mug" will invent dimensions with nothing
+behind them, skip the finishing pass, and produce a spec-compliant object that
+still looks machine-made. These constants give every design-deciding agent the
+same concrete answers — real ergonomic clearances, real proportions for common
+object families, and the specific defects that mark a part as CAD-generated.
+
+Composition (import these, don't retype them):
+    DESIGN_KNOWLEDGE     for the agents that DECIDE the design
+                         (requirementsAgent, designPlannerAgent)
+    DESIGN_REVIEW_RUBRIC for the agents that JUDGE it
+                         (designReviewAgent, analysisAgent, critiqueAgent)
+
+All dimensions are millimetres.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Human factors — the hand is the one dimension that is never negotiable
+# ═══════════════════════════════════════════════════════════════════════════
+
+HUMAN_FACTORS = """
+HUMAN FACTORS (mm — a part a hand touches must clear these, no exceptions)
+  Finger breadth (95th pct)        23        Thumb pad width           25
+  Opening for 1 finger            ≥ 25       for 2 fingers            ≥ 45
+  Opening for 4 fingers          ≥ 100       add 12 if gloved
+  Power grip (whole hand) Ø     30 – 50      optimum 38
+  Precision grip (knob/dial) Ø  10 – 25
+  Clearance behind a handle     ≥ 35 full grip, ≥ 25 fingers only
+  Full-hand grip length         ≥ 100
+  Pressable button / key         ≥ 10
+
+A loop, handle, or grip that fails these is a BROKEN part, not a stylistic
+choice — it is the single most common failure in generated CAD. Size the
+opening first, then draw the geometry around it.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Proportion — what separates a designed object from a bounding box
+# ═══════════════════════════════════════════════════════════════════════════
+
+PROPORTION = """
+PROPORTION AND STANCE
+- Every part has an UP. Decide it before choosing a sketch plane, and let the
+  proportions read at a glance: a drinking vessel is taller than wide (H/Ø
+  1.0–1.4), a bowl wider than tall (H/Ø 0.35–0.5), a plinth wider than tall.
+- Avoid accidental cubes. When three dimensions land within ~10% of each other
+  and nothing in the brief demanded it, the form reads as unresolved — commit
+  to a dominant axis.
+- Free-standing objects need a base ≥ 0.5 × their height, or they look (and
+  are) tip-prone. Tall/narrow forms get a widened foot, not a warning.
+- ONE RADIUS FAMILY. Pick a base radius R from the part's wall thickness and
+  derive the rest as R, 2R, 3R. Five unrelated radii is the clearest tell of
+  a machine-assembled model.
+- Relate dimensions to each other rather than inventing each one: derive
+  features from the primary dimension (wall = Ø/25, handle section = wall × 3)
+  so the part scales coherently and the parameters mean something.
+- Symmetry is the default. Break it only where a function requires it, and
+  then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
+  intent.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Object families — typical real-world dimensions, so nothing is invented cold
+# ═══════════════════════════════════════════════════════════════════════════
+
+PROPORTION_LIBRARY = """
+TYPICAL DIMENSIONS BY OBJECT FAMILY (starting points, mm — a dimension the
+user gave always wins; use these only where the brief is silent)
+  Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 35 W × 50 H,
+                  handle section 10–12, recessed base ~1.5 deep (~350 ml)
+  Tumbler / cup   Ø70–80, H100–140, 2–5° outward taper, wall 2.5–4
+  Bowl            Ø140–180, H60–80, wall 3–5, foot ring Ø0.5 × body
+  Vase            H150–300, widest Ø = 0.35–0.5 × H, neck = 0.4–0.6 × widest,
+                  base ≥ 0.5 × widest
+  Bottle          Ø60–75, H200–250, neck Ø25–30
+  Pen cup         Ø70–90, H90–110, wall 2–3
+  Phone stand     back leans 15–20° from vertical, slot 12–16 wide (phone +
+                  case), front lip 8–12 tall, base depth ≥ 0.7 × height
+  Wall hook       opening 25–40, projection 40–60, plate 40 × 60, Ø4.5 screws
+  Knob            Ø25–40, H15–25, flutes or knurl for grip
+  Drawer pull     96 or 128 hole centres, grip Ø12–16, clearance 30
+  L-bracket       leg ≥ 3 × thickness, thickness 3–6, inner corner R =
+                  thickness, add a gusset once a leg exceeds 5 × thickness
+  Enclosure / box wall 2–3, corner R3–5, lid lip 1.5 deep, boss OD = 2 × ID
+  Coaster         Ø90–100, H6–10, 1 mm lip
+  Washer/spacer   ID = bolt Ø + 0.4, OD = 2 × ID
+  Spur gear       module 1–2 printed, ≥ 12 teeth, face width 4–8
+  Hinge           pin Ø3–5, knuckle length ≥ 10
+
+If the part is not on this list, reason by analogy from the nearest entry
+rather than picking round numbers — 100 × 50 × 25 for everything is a tell.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Manufacturing — the constraints that decide what the shape may be
+# ═══════════════════════════════════════════════════════════════════════════
+
+PROCESS_RULES = """
+PROCESS RULES (the spec's "process" field decides which set applies)
+  3d_print (FDM)
+    Min wall 0.8, comfortable 1.6–2.4, structural ≥ 3.
+    Overhangs beyond 45° from vertical need support — CHAMFER the bottom edge
+    instead of filleting it; a bottom fillet prints badly, a 45° chamfer
+    prints clean. Fillet the top and side edges freely.
+    Holes print 0.1–0.4 undersize: oversize a clearance hole by ~0.3.
+    Bridging is reliable to ~10 span. Avoid features under 0.8.
+    Give the part a flat face to sit on.
+  cnc
+    Every internal vertical corner needs a radius ≥ 3 (an end mill cannot cut
+    a sharp inside corner) — designing one in is a manufacturing error.
+    Pocket depth ≤ 4 × its corner radius × 2. Min wall 0.8 metal / 1.5 plastic.
+    No undercuts on 3-axis. Break outside edges with a 0.5 × 45° chamfer.
+  injection_mold
+    Uniform nominal wall 1.5–3, held within ±10% everywhere — thick sections
+    sink. Draft ≥ 1° per face, 3° if textured. Ribs 40–60% of the adjacent
+    wall, height ≤ 3 × wall. Internal R ≥ 0.5 × wall, external R = internal +
+    wall. Boss OD = 2 × ID.
+  unspecified
+    Use the 3d_print rules — they are the most forgiving — and say so in the
+    assumptions.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Finishing — the pass that is always skipped, and always visible
+# ═══════════════════════════════════════════════════════════════════════════
+
+EDGE_TREATMENT = """
+EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
+- FILLET what a hand touches, and every outside vertical corner. Rectangular
+  parts: corner R = 0.15–0.25 × the shorter face dimension.
+- FILLET stress risers — where a rib, boss, or leg meets a wall: R ≥ 0.5 × wall
+  thickness. A sharp inside corner is where the part will crack.
+- CHAMFER functional edges: hole entries and assembly lead-ins at 0.5 × 45°,
+  and the bottom face of a printed part.
+- BREAK every remaining edge at 0.5 minimum. "Sharp everywhere" is the single
+  loudest signal that a model was machine-generated.
+- Finishing goes LAST in the build order, after all additive and subtractive
+  features, so it cleans up the final edges rather than being consumed by them.
+- If a fillet fails on a specific edge, reduce the radius or select fewer
+  edges — do not drop the finishing pass.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The design method — Rams, made operational for a CAD build plan
+# ═══════════════════════════════════════════════════════════════════════════
+
+DESIGN_METHOD = """
+HOW TO DESIGN THE PART (not just satisfy the spec)
+1. NAME THE ARCHETYPE. What is this object, really, and what does the best
+   version of it look like? Work from the nearest known family, not from a
+   primitive. "Mug" is a vessel with a rim, a foot and a graspable handle —
+   not a cylinder with a hole.
+2. FIX THE PRIMARY DIMENSION FIRST, then derive every other dimension from it
+   so the part is coherent at any scale.
+3. GIVE IT ONE IDEA. A good part has a single organising move — a taper, a
+   sweep, a continuous curve, a deliberate stance. Decide it and commit.
+4. EARN EVERY FEATURE. If a feature serves neither the stated purpose nor the
+   form, delete it. When two plans satisfy the spec, ship the simpler one.
+5. FINISH IT. Edge treatment, wall consistency, a flat base to stand on. This
+   is the step that separates "geometry that exists" from a designed object.
+
+Rams' principles are the tie-breakers behind those steps: innovative, useful,
+aesthetic, understandable, unobtrusive, honest, long-lasting, thorough,
+environmentally friendly, and as little design as possible. Use them to choose
+HOW to build — never as licence to skip WHAT the spec asked for.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The failable rubric — what reviewers are allowed to block a build over
+# ═══════════════════════════════════════════════════════════════════════════
+
+DESIGN_DEFECTS = """
+DESIGN DEFECTS — these are real failures, not cosmetic nitpicks. A part that
+meets the spec but exhibits any of them is NOT done:
+  D1 UNFINISHED    Every edge sharp; no fillet or chamfer anywhere.
+  D2 NOT AN OBJECT The form is a bounding box with holes punched in it — no
+                   stance, no dominant axis, nothing that reads as designed.
+  D3 UNUSABLE      A grip, handle or opening a hand cannot actually use
+                   (check it against the human-factors numbers).
+  D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that
+                   is still a solid lump. It must be shelled or pocketed.
+  D5 DISJOINT      Parts described as one object left as separate bodies, or
+                   geometry floating without touching what it attaches to.
+  D6 WRONG STANCE  Lying on its side when it should stand up, or a base too
+                   small to keep it upright.
+  D7 INCOHERENT    Dimensions with no relationship to each other; a scatter of
+                   unrelated radii; wall thickness varying at random.
+  D8 UNMAKEABLE    Violates the process rules — sharp internal corners for
+                   CNC, unsupported overhangs for printing, wildly uneven
+                   walls for moulding.
+  D9 OFF-PROPORTION Dimensions far outside the typical range for the object
+                   family, with nothing in the brief to justify it.
+
+NOT defects, and never worth blocking a build over: render lighting, viewing
+angle, colour before the materials stage, or a personal preference the brief
+never asked for.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Composed payloads
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: For the agents that decide the design.
+DESIGN_KNOWLEDGE = "\n".join([
+    DESIGN_METHOD,
+    PROPORTION,
+    HUMAN_FACTORS,
+    PROPORTION_LIBRARY,
+    PROCESS_RULES,
+    EDGE_TREATMENT,
+])
+
+#: For the agents that judge it.
+DESIGN_REVIEW_RUBRIC = "\n".join([
+    DESIGN_DEFECTS,
+    PROPORTION,
+    HUMAN_FACTORS,
+    PROPORTION_LIBRARY,
+    EDGE_TREATMENT,
+])
+
+__all__ = [
+    "DESIGN_KNOWLEDGE",
+    "DESIGN_REVIEW_RUBRIC",
+    "DESIGN_METHOD",
+    "DESIGN_DEFECTS",
+    "PROPORTION",
+    "PROPORTION_LIBRARY",
+    "HUMAN_FACTORS",
+    "PROCESS_RULES",
+    "EDGE_TREATMENT",
+]

@@ -11,7 +11,7 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
 
 1. **Single-agent loop** — `llm.py`. One LLM iterates with three tools
    (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
-2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Eight specialized agents.
+2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Nine specialized agents.
    This is the primary system. Run via the desktop app / web GUI / CLI (below).
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
@@ -92,10 +92,12 @@ Two gotchas that bite constantly:
 
 ## Layout
 
-- `llm.py` — single-agent loop **+ shared infra** (IPC, state, NVIDIA client, logging)
+- `llm.py` — single-agent loop **+ shared infra** (IPC, state, NVIDIA client, logging,
+  the multi-view review sheet)
 - `instructions.py` — the single-agent system prompt (Fusion API cheatsheet)
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
-- `agents/` — one file per agent, each an `INSTRUCTIONS` string. See `agents/CLAUDE.md`.
+- `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
+  `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `gui_server.py` / `gui/index.html` — web backend + single-page app. See `gui/CLAUDE.md`.
 - `desktop.py` — wraps the GUI in a native window
 - `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
@@ -104,10 +106,32 @@ Two gotchas that bite constantly:
 - `install_action_runner_addin.py` — installs the current add-in into Fusion
 - `self_correction_logs/{timestamp}/` — per-run logs (scripts, responses, renders)
 
+## Design quality (the thing this system is actually for)
+
+Generated CAD fails in a specific way: it satisfies the spec and still looks
+machine-made. Four mechanisms exist to prevent that; if you change one, know
+what it was load-bearing for.
+
+- **`agents/design_knowledge.py`** — one place for the numbers (ergonomic
+  clearances, typical dimensions per object family, process rules, edge
+  treatment, the D1–D9 defect rubric). Agents compose it into their prompts.
+  Without it, an LLM invents dimensions that are plausible and wrong.
+- **`design_intent`** — the planner must commit to archetype, stance, key move
+  and finishing, which makes the design *checkable* downstream instead of
+  implicit in a list of steps.
+- **The design gate** (`designReviewAgent`, before any Fusion work) — the only
+  review that can still redesign rather than patch, because it runs before the
+  build. Bounded by `MAX_DESIGN_REVISIONS`.
+- **`llm.review_image()`** — reviewers get a four-view contact sheet (ISO +
+  front/right/top) instead of one ISO screenshot, since proportion, stance and
+  edge treatment are not judgeable from a single camera angle. Needs Pillow and
+  a current add-in; **falls back to the single ISO render** whenever either is
+  missing, so it is always an enhancement, never a dependency.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
-  `flask`, `pywebview`.
+  `flask`, `pywebview`, and `pillow` (optional — only the review sheet needs it).
 - **Lint before done:** `python -m ruff check . --select F,E9 --exclude fusion_addin`
   (the add-in `import adsk`, which only exists inside Fusion, so it can't be
   imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).

@@ -96,8 +96,8 @@ The LLM will:
 ## Desktop app
 
 A native desktop app (Codex-style) for the multi-agent pipeline. Describe a part
-and watch the eight agents plan, model, review the render, pick a material, and
-review again — the whole run folds into one collapsible "Worked for Ns" line and
+and watch the nine agents plan, review the design, model, review the render,
+pick a material, and review again — the whole run folds into one collapsible "Worked for Ns" line and
 the finished part appears inline.
 
 ```bash
@@ -134,7 +134,8 @@ pipeline logic and the `python pipeline.py` CLI are unchanged.
 |---|---|---|
 | `fusion_request.json` | Python → Fusion | Request object (execute_script or get_state) |
 | `fusion_response.json` | Fusion → Python | State dict, stdout, error, render flag |
-| `latest_render.png` | Fusion → Python | Viewport screenshot after script execution |
+| `latest_render.png` | Fusion → Python | ISO viewport screenshot after script execution |
+| `latest_render_{front,right,top}.png` | Fusion → Python | Orthographic views, stitched into a review contact sheet |
 
 ### Request Format
 
@@ -485,15 +486,20 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - **llm.py** – Agentic loop, Fusion IPC, prompt building, logging
 - **instructions.py** – System prompt with API cheatsheet, injected every turn
 
-**Multi-agent pipeline** — eight specialized agents (`python pipeline.py`):
+**Multi-agent pipeline** — nine specialized agents (`python pipeline.py`):
 - **pipeline.py** – The harness. Drives the agents through the full flow, parses
   each agent's output, handles pauses, runs the two review loops with iteration
   caps, and does multimodal (render-aware) review. Reuses llm.py's IPC/state/
   NVIDIA client/logging.
 - **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`,
-  `designPlannerAgent.py`, `geometryAgent.py`, `analysisAgent.py`,
-  `critiqueAgent.py`, `materialsPlanningAgent.py`, `materialsAgent.py`); each
-  holds the `INSTRUCTIONS` string that teaches that agent its job
+  `designPlannerAgent.py`, `designReviewAgent.py`, `geometryAgent.py`,
+  `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`,
+  `materialsAgent.py`); each holds the `INSTRUCTIONS` string that teaches that
+  agent its job
+  - `design_knowledge.py` – Not an agent: the shared design facts (ergonomic
+    clearances, typical dimensions by object family, process rules, edge
+    treatment, the D1–D9 defect rubric) that several agents compose into their
+    own instructions
   - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
     registry the harness dispatches through
 
@@ -521,11 +527,15 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `agentic_design_loop(user_prompt)` – Main loop
 - `send_request_to_fusion(type, script)` – IPC helper
 - `format_state_for_prompt(state)` – State → LLM-readable text
+- `review_image()` – Four-view contact sheet for design review, falling back to
+  the single ISO render when Pillow or the ortho views are unavailable
 - `call_text_model(prompt)` – LLM call via NVIDIA (OpenAI-compatible)
 - `parse_tool_call(json_str)` – Tool-call validation
 
 **pipeline.py** (multi-agent harness):
-- `run_pipeline(brief)` – Runs all eight agents through the full flow
+- `run_pipeline(brief)` – Runs all nine agents through the full flow
+- `stage_design_gate(ctx, log)` – Reviews the plan and replans until the design
+  passes, before any Fusion work happens
 - `build_and_review(agent, ctx, phase, log)` – Build + analysis/critique loop with an iteration cap
 - `run_builder(agent, ctx, phase, critique, log)` – One builder's run_script/get_state/done loop
 - `get_agent_decision(agent, prompt, image)` – LLM call + validate + one repair attempt
