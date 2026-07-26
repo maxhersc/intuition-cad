@@ -269,11 +269,36 @@ check("rubric defines D1-D9 in order",
 for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
     check(f"{agent_name} carries the rubric",
           DESIGN_REVIEW_RUBRIC in agents.AGENTS[agent_name].INSTRUCTIONS)
+section("the knowledge cannot be misread against itself")
+# Observed in a real run: the gate reported "handle opening is under the 45 mm
+# needed for two fingers" about a mug whose handle was correct. The table said
+# "35 W x 50 H" and the rule said "2 fingers >= 45" without saying which
+# dimension it governed, so 35 was compared to 45. With pass-with-issues now
+# forcing rework, that ambiguity costs two replans before any build — so an
+# ambiguous number is not a documentation nit, it is wasted work.
+from agents.design_knowledge import (  # noqa: E402
+    HUMAN_FACTORS, PROPORTION_LIBRARY)
+
+check("the opening rule names the dimension it governs",
+      "SPAN" in HUMAN_FACTORS and "DEPTH" in HUMAN_FACTORS)
+check("  ...and says which is vertical on an upright handle",
+      "VERTICAL" in HUMAN_FACTORS)
+check("  ...and warns that swapping them is what causes a false report",
+      "wrong way round" in HUMAN_FACTORS)
+check("  ...and works the specific case that was misread",
+      "35 wide x 50 tall is CORRECT" in HUMAN_FACTORS)
+check("the finger counts sit under SPAN, not loose",
+      HUMAN_FACTORS.index("SPAN") < HUMAN_FACTORS.index("2 fingers"))
+check("the mug entry labels its two handle dimensions",
+      "50 span" in PROPORTION_LIBRARY and "35 depth" in PROPORTION_LIBRARY)
+check("no unlabelled 'opening N' remains in the family table",
+      not re.search(r"opening \d+ ?[WxX×]", PROPORTION_LIBRARY))
+
 section("the knowledge does not demand what the builder cannot do")
 # PROCESS_RULES required draft >= 1 deg for injection_mold while no cheatsheet
 # had any way to apply draft — the system demanded a feature it could not
 # build, so such a plan was unbuildable as written.
-from agents.design_knowledge import PROCESS_RULES, PROPORTION_LIBRARY  # noqa: E402
+from agents.design_knowledge import PROCESS_RULES  # noqa: E402
 
 check("draft is required for injection moulding", "Draft" in PROCESS_RULES)
 check("  ...and the knowledge says how it is actually achieved",
@@ -292,4 +317,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=112))
+raise SystemExit(report(min_checks=118))

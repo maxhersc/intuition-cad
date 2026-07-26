@@ -27,17 +27,32 @@ All dimensions are millimetres.
 HUMAN_FACTORS = """
 HUMAN FACTORS (mm — a part a hand touches must clear these, no exceptions)
   Finger breadth (95th pct)        23        Thumb pad width           25
-  Opening for 1 finger            ≥ 25       for 2 fingers            ≥ 45
-  Opening for 4 fingers          ≥ 100       add 12 if gloved
   Power grip (whole hand) Ø     30 – 50      optimum 38
   Precision grip (knob/dial) Ø  10 – 25
-  Clearance behind a handle     ≥ 35 full grip, ≥ 25 fingers only
   Full-hand grip length         ≥ 100
   Pressable button / key         ≥ 10
 
-A loop, handle, or grip that fails these is a BROKEN part, not a stylistic
-choice — it is the single most common failure in generated CAD. Size the
-opening first, then draw the geometry around it.
+A HANDLE OPENING HAS TWO INDEPENDENT DIMENSIONS, and each has its own rule.
+Getting them the wrong way round is why a correct handle gets reported as too
+small — check each number against the matching rule, not against both:
+
+  SPAN — the length the fingers lie along (for an upright mug handle, this is
+  the VERTICAL dimension of the opening). This is what the finger count buys:
+      1 finger ≥ 25      2 fingers ≥ 45      4 fingers ≥ 100
+      (add 12 throughout if the part will be used with gloves)
+
+  DEPTH — the gap between the handle and the body the fingers reach through
+  (for an upright mug handle, the HORIZONTAL dimension):
+      ≥ 25 for fingers only        ≥ 35 for a whole-hand grip
+
+So a mug handle opening of 35 wide x 50 tall is CORRECT for two fingers: 50 is
+the span (≥ 45) and 35 is the depth (≥ 25). It is not a 35 mm two-finger
+opening. When a spec gives one number for an opening, say which of the two it
+is before judging it.
+
+A loop, handle, or grip that fails the matching rule is a BROKEN part, not a
+stylistic choice — it is the single most common failure in generated CAD. Size
+both dimensions of the opening first, then draw the geometry around them.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -72,7 +87,8 @@ PROPORTION AND STANCE
 PROPORTION_LIBRARY = """
 TYPICAL DIMENSIONS BY OBJECT FAMILY (starting points, mm — a dimension the
 user gave always wins; use these only where the brief is silent)
-  Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 35 W × 50 H,
+  Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 50 span
+                  (vertical) × 35 depth (body to handle) for two fingers,
                   handle section 10–12, recessed base ~1.5 deep (~350 ml)
   Tumbler / cup   Ø70–80, H100–140, 2–5° outward taper, wall 2.5–4
   Bowl            Ø140–180, H60–80, wall 3–5, foot ring Ø0.5 × body
@@ -82,7 +98,8 @@ user gave always wins; use these only where the brief is silent)
   Pen cup         Ø70–90, H90–110, wall 2–3
   Phone stand     back leans 15–20° from vertical, slot 12–16 wide (phone +
                   case), front lip 8–12 tall, base depth ≥ 0.7 × height
-  Wall hook       opening 25–40, projection 40–60, plate 40 × 60, Ø4.5 screws
+  Wall hook       opening 25–40 (depth, for fingers or a strap), projection
+                  40–60, plate 40 × 60, Ø4.5 screws
   Knob            Ø25–40, H15–25, flutes or knurl for grip
   Drawer pull     96 or 128 hole centres, grip Ø12–16, clearance 30
   L-bracket       leg ≥ 3 × thickness, thickness 3–6, inner corner R =
