@@ -99,6 +99,27 @@ def run_selftest(flavour):
     llm.run_script_in_fusion = bridge
     llm.ensure_fusion_ready = lambda: None
     selftest.llm = llm
+    # Never hit the network from the suite: supply a key and substitute the
+    # model lister. The "dead_model" flavour drops the vision model to prove a
+    # retired model is reported rather than surfacing later as an opaque
+    # mid-run failure; "no_key" proves the missing-key path.
+    import os as _os
+    live = {llm.MODEL, llm.CODE_MODEL, llm.VISION_MODEL, "other/model"}
+    if flavour == "dead_model":
+        live.discard(llm.VISION_MODEL)
+    key_before = _os.environ.get("NVIDIA_API_KEY")
+    if flavour == "no_key":
+        _os.environ.pop("NVIDIA_API_KEY", None)
+        _os.environ.pop("NVIDIA_API_TOKEN", None)
+    else:
+        _os.environ["NVIDIA_API_KEY"] = "nvapi-test-key-not-real"
+    _orig_provider = selftest.check_provider
+    selftest.check_provider = lambda lister=None: _orig_provider(lambda k: live)
+    # Booby-trap the real network path: if anything reaches it, the suite fails
+    # loudly rather than quietly spending the user's API quota on a unit test.
+    def _no_network(_key):
+        raise AssertionError("the suite must never call list_models()")
+    selftest.list_models = _no_network
     made = []
     try:
         for path, existed in original_views.items():
@@ -114,6 +135,10 @@ def run_selftest(flavour):
         for path in made:
             path.unlink(missing_ok=True)
         llm.REVIEW_SHEET_PATH.unlink(missing_ok=True)
+        if key_before is None:
+            _os.environ.pop("NVIDIA_API_KEY", None)
+        else:
+            _os.environ["NVIDIA_API_KEY"] = key_before
 
 
 import sys  # noqa: E402
@@ -147,6 +172,24 @@ check("explains the consequence for reviewers",
 check("does NOT claim the cylinder has no base",
       "a cylinder reports a real flat base" not in out.replace(
           "base_footprint_mm2 could not be measured", ""))
+
+section("a retired model is caught before it looks like a broken pipeline")
+# NVIDIA retires models outright; this project lost three coder models that way.
+# Unchecked, it surfaces mid-run as an opaque error and sends you debugging the
+# pipeline instead of the config.
+code, out = run_selftest("dead_model")
+check("a missing model fails the self-test", code == 1, f"exit {code}")
+check("  ...naming the model", llm.VISION_MODEL in out)
+check("  ...saying it may be retired", "may be" in out and "retired" in out)
+check("  ...and where to find a replacement", "build.nvidia.com" in out)
+check("  ...while the models that DO exist still pass", "is available" in out)
+
+check("no key configured is reported plainly, not as a model failure",
+      "an NVIDIA API key is configured" in run_selftest("no_key")[1])
+_, nk = run_selftest("no_key")
+check("  ...and it says where to set it", ".env.example" in nk)
+check("  ...and skips the model check rather than erroring",
+      "skipping the model check" in nk)
 
 section("the probe scripts are valid where the mock cannot see them")
 # The mocked bridge matches on a substring and returns canned stdout, so it never
@@ -192,4 +235,4 @@ check("  ...and explaining what it means",
 check("  ...while the footprint still looks healthy, which is the trap",
       "real flat base" in out)
 
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=30))

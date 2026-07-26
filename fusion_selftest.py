@@ -10,6 +10,8 @@ and no amount of source analysis reaches them.
 
 So this drives the real bridge and asserts what the prompts promise:
 
+  * the configured NVIDIA models still exist — they get retired, and a 410
+    mid-run looks like a broken pipeline rather than a dead model;
   * the helpers the agents are told they have are actually injected;
   * poly() closes a profile, and profile_of() explains an empty one;
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
@@ -26,6 +28,7 @@ Exit code is 0 if everything passed.
 """
 
 import argparse
+import os
 import re
 import sys
 import time
@@ -92,6 +95,45 @@ def _parse_measurements(stdout: str) -> dict:
     return out
 
 
+def list_models(key: str) -> set:
+    """Model ids the endpoint offers. Separate so tests can substitute it.
+
+    Kept out of check_provider() so the test suite never makes a real network
+    call — it would be slow, flaky, and spend the user's API quota to assert
+    something about our own reporting.
+    """
+    from openai import OpenAI
+    client = OpenAI(base_url=llm.NVIDIA_BASE_URL, api_key=key)
+    return {m.id for m in client.models.list().data}
+
+
+def check_provider(lister=None) -> None:
+    """Confirm a key is set and the three configured models still exist."""
+    lister = lister or list_models
+    key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVIDIA_API_TOKEN")
+    if not record(PASS if key else FAIL, "an NVIDIA API key is configured",
+                  "" if key else "set NVIDIA_API_KEY in .env — see .env.example"):
+        record(INFO, "skipping the model check", "no key to check with")
+        return
+    wanted = {
+        "NVIDIA_MODEL (reasoning agents)": llm.MODEL,
+        "NVIDIA_CODE_MODEL (builders)":    llm.CODE_MODEL,
+        "NVIDIA_VISION_MODEL (review)":    llm.VISION_MODEL,
+    }
+    try:
+        available = lister(key)
+    except Exception as exc:                # noqa: BLE001 — report, don't abort
+        record(FAIL, "could not list models from the endpoint", str(exc)[:120])
+        return
+    record(PASS, "the endpoint is reachable", f"{len(available)} models listed")
+    for label, model in wanted.items():
+        ok = model in available
+        record(PASS if ok else FAIL, f"{label} is available",
+               model if ok else f"{model} is NOT in the catalogue — it may be "
+                                "retired; pick a replacement at "
+                                "https://build.nvidia.com")
+
+
 def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
 
@@ -105,8 +147,16 @@ def main() -> int:
         llm.console.print(f"[{llm.STYLE_FAILURE}]{exc}[/]")
         return 1
 
+    # ── 0. the provider, because a retired model looks like a broken pipeline ──
+    # NVIDIA retires models outright (410 Gone with an EOL date), and this
+    # project has already lost three coder models in succession that way. Left
+    # unchecked, that failure surfaces mid-run as an opaque error and sends you
+    # debugging the pipeline instead of the config, so it is checked first.
+    llm.console.print("[bold]Provider[/]")
+    check_provider()
+
     # ── 1. the injected namespace the agents are promised ────────────────
-    llm.console.print("[bold]Injected helpers[/]")
+    llm.console.print("\n[bold]Injected helpers[/]")
     names = sorted(llm.FUSION_SCRIPT_GLOBALS)
     ok, response = run(HELPER_PROBE % (names,),
                        "helpers are available to scripts")
