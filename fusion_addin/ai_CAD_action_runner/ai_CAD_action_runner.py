@@ -131,6 +131,30 @@ def read_json_safe(path):
 # Design state export
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _is_planar(face):
+    """Whether *face* is planar, tolerating API-surface differences.
+
+    Three ways to ask, tried in order of how well-specified they are. This is
+    layered rather than picking one because the check runs only inside Fusion
+    and cannot be exercised by the repo's tests — a single strict form that
+    turned out to read differently in some build would silently report every
+    body as having no flat base.
+    """
+    geom = face.geometry
+    try:
+        return geom.surfaceType == adsk.core.SurfaceTypes.PlaneSurfaceType
+    except Exception:
+        pass
+    try:
+        return adsk.core.Plane.cast(geom) is not None
+    except Exception:
+        pass
+    try:
+        return geom.objectType == adsk.core.Plane.classType()
+    except Exception:
+        return False
+
+
 def _base_footprint_mm2(body):
     """Area (mm²) of planar faces lying on the body's lowest Z.
 
@@ -145,7 +169,7 @@ def _base_footprint_mm2(body):
         tol = 0.01                      # cm — planar-face coplanarity slack
         area = 0.0
         for face in body.faces:
-            if face.geometry.objectType != adsk.core.Plane.classType():
+            if not _is_planar(face):
                 continue
             fbb = face.boundingBox
             if abs(fbb.maxPoint.z - bottom_z) <= tol and abs(fbb.minPoint.z - bottom_z) <= tol:

@@ -33,9 +33,25 @@ class Pt:
         return hash((self.x, self.y, self.z))
 
 
+PLANE_TYPE = "adsk::core::Plane"
+
+
+class FakePlane:
+    """Stands in for adsk.core.Plane: cast() succeeds only for planar geometry."""
+
+    @staticmethod
+    def classType():
+        return PLANE_TYPE
+
+    @staticmethod
+    def cast(geom):
+        return geom if getattr(geom, "objectType", None) == PLANE_TYPE else None
+
+
 adsk = types.SimpleNamespace(core=types.SimpleNamespace(
     Point3D=types.SimpleNamespace(create=lambda x, y, z: Pt(x, y, z)),
-    Plane=types.SimpleNamespace(classType=staticmethod(lambda: "adsk::core::Plane")),
+    Plane=FakePlane,
+    SurfaceTypes=types.SimpleNamespace(PlaneSurfaceType="PlaneSurfaceType"),
 ))
 
 
@@ -65,8 +81,10 @@ def extract(pattern, source=SRC, dedent=0):
 ns = {"adsk": adsk}
 exec(extract(r"(    def _poly\(.*?)(?=\n    def )", dedent=4), ns)
 exec(extract(r"(    def _profile_of\(.*?)(?=\n    exec_globals)", dedent=4), ns)
+exec(extract(r"(def _is_planar\(face\):.*?)(?=\ndef _base_footprint_mm2)"), ns)
 exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
-poly, profile_of, footprint = ns["_poly"], ns["_profile_of"], ns["_base_footprint_mm2"]
+poly, profile_of = ns["_poly"], ns["_profile_of"]
+footprint, is_planar = ns["_base_footprint_mm2"], ns["_is_planar"]
 
 section("poly() cannot produce an open loop")
 s = Sketch()
@@ -108,10 +126,25 @@ check("returns the profile when one exists",
       profile_of(Sketch("S", n_profiles=2), 1) == "profile1")
 
 
+def geometry(planar, *, expose):
+    """Face geometry exposing only *expose* — one of the three planarity APIs.
+
+    _is_planar tries surfaceType, then Plane.cast, then objectType, because the
+    check only ever runs inside Fusion and cannot be exercised for real here.
+    Each path has to work on its own, or a build where one reads differently
+    would silently report every body as having no flat base.
+    """
+    geom = types.SimpleNamespace()
+    if expose == "surfaceType":
+        geom.surfaceType = "PlaneSurfaceType" if planar else "ConeSurfaceType"
+    elif expose in ("cast", "objectType"):
+        geom.objectType = PLANE_TYPE if planar else "adsk::core::Cone"
+    return geom
+
+
 class Face:
-    def __init__(self, zmin, zmax, area, planar=True):
-        self.geometry = types.SimpleNamespace(
-            objectType="adsk::core::Plane" if planar else "adsk::core::Cone")
+    def __init__(self, zmin, zmax, area, planar=True, expose="surfaceType"):
+        self.geometry = geometry(planar, expose=expose)
         self.boundingBox = types.SimpleNamespace(
             minPoint=types.SimpleNamespace(z=zmin),
             maxPoint=types.SimpleNamespace(z=zmax))
@@ -123,6 +156,15 @@ class Body:
         self.faces = faces
         self.boundingBox = types.SimpleNamespace(minPoint=types.SimpleNamespace(z=zmin))
 
+
+section("_is_planar works through any one of the three APIs")
+for api in ("surfaceType", "cast", "objectType"):
+    check(f"planar face detected via {api}",
+          is_planar(Face(0, 0, 1.0, planar=True, expose=api)))
+    check(f"curved face rejected via {api}",
+          not is_planar(Face(0, 0, 1.0, planar=False, expose=api)))
+check("geometry exposing none of them is not treated as planar",
+      not is_planar(Face(0, 0, 1.0, expose="nothing")))
 
 section("base_footprint_mm2 — can it stand up?")
 cone = Body([Face(0, 10, 50, planar=False), Face(10, 10, 12.0)], zmin=0)
