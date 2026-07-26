@@ -481,13 +481,55 @@ def _stance_findings(bodies, fam, intent) -> list[Finding]:
 # Rendering findings into a prompt block
 # ═══════════════════════════════════════════════════════════════════════════
 
-def render(findings: list[Finding], clean_note: str) -> str:
+#: What to do about a FAIL, per audience. The same measured fact reaches a
+#: reviewer, who records verdicts, and a builder, which writes scripts — and
+#: only one of them can "report an issue" or "pass". A real run showed why this
+#: matters: the builder spent nineteen steps chasing a fillet while carrying a
+#: FAIL D5 whose closing instruction was "do not pass while they stand", an
+#: action it has no tool for. An instruction the reader cannot perform is not a
+#: weaker instruction, it is noise sitting where the strongest signal should be.
+_BLOCKING_ACTION = {
+    "reviewer": (
+        "Every FAIL above was measured by the harness, not judged by eye, and "
+        "this review is ALREADY failed because of them. Report each one as an "
+        "issue in your own words; do not argue them away, and do not pass "
+        "while they stand."
+    ),
+    # A builder reads this MID-BUILD, where several of these are the expected
+    # state of a correct part: there is no fillet until the finishing pass, no
+    # cavity until the shell step, and a swept handle is its own body until the
+    # join. Telling it to stop and fix them would report a fault in correct
+    # work — the failure mode this project has hit six times by trusting a
+    # general rule over the specific case. So the builder is told what the
+    # measurement means at ITS position in the plan, not what a reviewer would
+    # conclude from it at the end.
+    "builder": (
+        "Every FAIL above was measured on the part AS IT STANDS RIGHT NOW, "
+        "part-way through your build — not judged by eye. If the step that "
+        "resolves it is still ahead of you in the plan (the shell, the join "
+        "onto the body, the finishing pass), that is the expected state: carry "
+        "on and it clears itself. If you have ALREADY run that step, then it "
+        "did not take, and re-running the steps after it will not help — fix "
+        "that step before adding anything else. Either way this cannot be left "
+        "standing at the end: the review fails automatically on a FAIL, so "
+        "calling done with one live sends the build straight back to you."
+    ),
+}
+
+
+def render(findings: list[Finding], clean_note: str,
+           audience: str = "reviewer") -> str:
     """Format findings for a prompt. The caller supplies the section header.
 
     FAIL lines are facts the harness has already acted on — saying so matters,
     because a reviewer told to weigh a finding will sometimes weigh it away,
     which is the failure the design gate's approve-with-issues rule exists for.
+
+    *audience* selects what the reader is told to DO about a FAIL; the measured
+    facts themselves are identical either way. See `_BLOCKING_ACTION`.
     """
+    if audience not in _BLOCKING_ACTION:
+        raise ValueError(f"unknown audience {audience!r}")
     if not findings:
         return clean_note
     lines = []
@@ -496,12 +538,7 @@ def render(findings: list[Finding], clean_note: str) -> str:
         lines.append(f"{marker}  {finding.code}  {finding.text}")
     body = "\n".join(lines)
     if any(f.blocking for f in findings):
-        body += (
-            "\n\nEvery FAIL above was measured by the harness, not judged by "
-            "eye, and this review is ALREADY failed because of them. Report "
-            "each one as an issue in your own words; do not argue them away, "
-            "and do not pass while they stand."
-        )
+        body += "\n\n" + _BLOCKING_ACTION[audience]
     if any(not f.blocking for f in findings):
         body += ("\n\nNOTE lines are evidence, not verdicts — weigh them with "
                  "everything else you can see.")

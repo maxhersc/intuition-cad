@@ -440,8 +440,15 @@ def _design_intent_block(ctx: PipelineContext) -> str:
 #: the wrong size or in the wrong orientation, not for policing a millimetre.
 ENVELOPE_TOLERANCE = 0.10
 
+#: Ratio between declared and built at which a deviation stops being explicable
+#: by an unbuilt feature and can only be a unit mistake. A builder reads this
+#: mid-build, where being under the declared envelope is normal — a mug without
+#: its handle yet is ~26% narrow — so only the gross case gets told to stop and
+#: fix. Set at 4x: far above any missing feature, far below the 10x it catches.
+SCALE_ERROR_FACTOR = 4.0
 
-def _envelope_check(ctx: PipelineContext) -> str:
+
+def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
     """Measure the built bounding box against the intent's declared envelope.
 
     The design intent is otherwise advisory: it states proportions in prose and
@@ -468,7 +475,7 @@ def _envelope_check(ctx: PipelineContext) -> str:
     hi = [max(b["bounding_box_mm"]["max"][i] for b in boxed) for i in range(3)]
     actual = {"width": hi[0] - lo[0], "depth": hi[1] - lo[1], "height": hi[2] - lo[2]}
 
-    rows, off = [], []
+    rows, off, gross = [], [], False
     for axis in ("width", "depth", "height"):
         want = declared.get(axis)
         got = actual[axis]
@@ -480,18 +487,47 @@ def _envelope_check(ctx: PipelineContext) -> str:
         if abs(delta) > ENVELOPE_TOLERANCE:
             flag = f"   <-- OFF by {delta:+.0%}"
             off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
+            if got / want >= SCALE_ERROR_FACTOR or want / got >= SCALE_ERROR_FACTOR:
+                gross = True
         rows.append(f"  {axis:<7} declared {want:.0f} mm   built {got:.1f} mm{flag}")
 
     out = _hr("ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY") + "\n" + "\n".join(rows)
     if off:
+        # Same measurement, different marching orders — a builder cannot
+        # "report an issue", and telling it to was how a run carrying a -92%
+        # width spent nineteen steps on a fillet instead of on the size.
+        if audience == "reviewer":
+            act = ("Report it as an issue unless the requirements plainly "
+                   "override the intent.")
+        elif gross:
+            act = (
+                "This is a factor of several, which no unbuilt feature can "
+                "explain — the part itself is the wrong size. STOP building "
+                "new features and fix it now: every later feature is being "
+                "added to the wrong part, and detail sized for the intended "
+                "part fails outright on this one (an R2 fillet cannot go on a "
+                "wall that is thinner than 2 mm). Re-read the numbers you "
+                "passed to the sketch. The helpers take plain MILLIMETRES and "
+                "convert once, so a factor of ten means a value was converted "
+                "twice — poly(s, [(mm(43.5), 0)]) instead of "
+                "poly(s, [(43.5, 0)]) — or was never converted at all."
+            )
+        else:
+            act = (
+                "This is measured MID-BUILD, so being under the declared "
+                "envelope is expected while features are still to come — a mug "
+                "without its handle yet is legitimately narrow. Carry on if "
+                "the missing size is a feature still ahead of you in the plan; "
+                "fix it now if it is not, because the finished part is checked "
+                "against these same numbers."
+            )
         out += (
             "\n\nThe part is NOT the size its own design intent commits to: "
             + "; ".join(off)
             + f".\nMeasured from the state, not judged by eye. Anything beyond "
               f"±{ENVELOPE_TOLERANCE:.0%} is a real deviation — a swapped axis "
               "means the part was built in the wrong orientation, and a factor "
-              "of ten means a millimetre/centimetre mistake. Report it as an "
-              "issue unless the requirements plainly override the intent."
+              "of ten means a millimetre/centimetre mistake. " + act
         )
     else:
         out += ("\n\nWithin tolerance on every axis — the part is the size and "
@@ -555,19 +591,22 @@ def _plan_check_block(findings: list) -> str:
             + design_checks.render(findings, PLAN_CHECKS_CLEAN))
 
 
-def _geometry_check_block(ctx: PipelineContext) -> str:
+def _geometry_check_block(ctx: PipelineContext, audience: str = "reviewer") -> str:
     """Measured facts about the built part — silent until there is one.
 
     Staying silent before the first body matters: the builder's own prompt
     carries this block, and telling it "no measured check found a fault" about
     an empty document would be a false reassurance at exactly the moment it is
     deciding what to build.
+
+    The builder and the reviewers get the same facts and different marching
+    orders — see design_checks._BLOCKING_ACTION for why that split exists.
     """
     if not (ctx.state or {}).get("bodies"):
         return ""
     findings = design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
     return (_hr(DESIGN_CHECK_TITLE) + "\n"
-            + design_checks.render(findings, GEOMETRY_CHECKS_CLEAN))
+            + design_checks.render(findings, GEOMETRY_CHECKS_CLEAN, audience))
 
 
 def _merge_measured(measured: list[str], issues: list[str]) -> list[str]:
@@ -795,7 +834,8 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         notes = (_hr("UNRESOLVED DESIGN-REVIEW NOTES — APPLY THESE AS YOU BUILD")
                  + "\n" + "\n".join(f"- {n}" for n in ctx.design_notes))
     return (
-        intent + notes + _envelope_check(ctx) + _geometry_check_block(ctx)
+        intent + notes
+        + _envelope_check(ctx, "builder") + _geometry_check_block(ctx, "builder")
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
     )

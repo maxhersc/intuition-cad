@@ -238,8 +238,15 @@ check("the inspector's pass is overridden by a measured finding",
 check("the plan checks run before the reviewer is asked",
       PIPE_SRC.index("design_checks.check_plan")
       < PIPE_SRC.index('run_stage_with_pause("designReviewAgent"'))
+# Named audience, not the bare call: `_geometry_check_block(ctx)` also appears
+# in the REVIEWERS' block, so the loose form kept passing with the builder's
+# call deleted — an assertion weaker than its own label.
 check("the builder is handed the measured geometry facts too",
-      "_geometry_check_block(ctx)" in PIPE_SRC)
+      '_geometry_check_block(ctx, "builder")' in PIPE_SRC)
+check("  ...worded as something a builder can do, not as a verdict",
+      "AS IT STANDS RIGHT NOW" in design_checks._BLOCKING_ACTION["builder"]
+      and "Report each one as an issue"
+          in design_checks._BLOCKING_ACTION["reviewer"])
 check("materials reviews are exempt — they cannot change the shape",
       'if phase == "geometry" else []' in PIPE_SRC)
 
@@ -258,4 +265,4 @@ check("the state text that feeds the measurements is still built",
 check("the built-envelope arithmetic is still wired in",
       hasattr(pipeline, "_envelope_check") and "_envelope_check(ctx)" in PIPE_SRC)
 
-raise SystemExit(report(min_checks=38))
+raise SystemExit(report(min_checks=40))

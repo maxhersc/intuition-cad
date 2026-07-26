@@ -181,6 +181,27 @@ what it was load-bearing for.
   balances on a point". These make stance and shape *measurable*, so review
   does not depend on a weak vision model noticing.
 
+**A measured finding must be worded for the agent that receives it.** The same
+`design_checks` output reaches a reviewer, which records verdicts, and the
+builder, which writes scripts — and only one of them can "report an issue" or
+"pass". Both used to get the reviewer's wording, so the builder in the run above
+carried a `FAIL D5` and a −92% envelope for nineteen steps under an instruction
+it had no tool to obey. `render(..., audience=)` and `_BLOCKING_ACTION` now split
+them, and an unknown audience raises rather than defaulting.
+
+The builder's wording is the harder half, because **it reads these mid-build,
+where several findings are the correct state of a correct part**: there is no
+fillet until the finishing pass, no cavity until the shell, and a swept handle
+is its own body until the join. So the builder is told what the measurement
+means at *its* position in the plan — a step still ahead of it clears itself, a
+step already run that did not take must be fixed first. The envelope split is
+numeric for the same reason: being *under* the declared box mid-build is normal
+(a mug without its handle is ~26% narrow), so only a deviation past
+`SCALE_ERROR_FACTOR` — which no unbuilt feature can explain — stops the build.
+Getting this wrong would have reported a fault in correct work, which is the
+mistake this codebase has now made six times by trusting a general rule over the
+specific case.
+
 Three review flaws worth not reintroducing: the design gate must never approve
 while listing issues (`stage_design_gate` enforces this in code, because the
 prompt alone did not hold); unresolved gate findings are carried to the builder
@@ -208,10 +229,25 @@ inspector at all. Two guards, both with tests:
   that covers Fusion's actual API surface. `tests/test_selftest.py` drives it
   against fake healthy/stale/broken-planarity add-ins so the reporter itself
   is trustworthy.
+- **The unit helpers are not composable, and that was the most expensive bug
+  in the system.** `mm()` returns internal cm; `p3d()`, `poly()`, `val_mm()`
+  and `val_deg()` take **mm** and convert themselves. So `poly(s, [(mm(87/2),
+  0), ...])` divides by ten twice — and unlike every other unit mistake here,
+  which raises a `TypeError`, **it succeeds**. The run that found this
+  (`20260726_125623`, "Design a standard coffee mug") built a Ø87 × 97 mug at
+  8.7 × 9.7 mm, shelled the 8.7 mm body at 3.5 mm, then spent its last
+  **nineteen steps** failing to fillet R2 onto a part smaller than the fillet,
+  hit the 40-step cap, and never reached the inspector, the materials stage or
+  the user. The whole design apparatus below sits downstream of `done`, so a
+  build that cannot finish gets none of it. `check_script` now rejects any
+  helper nested in another (`_double_conversions`), both cheatsheets forbid it
+  by name, and `test_cheatsheet` drives the sheets' own WRONG/RIGHT lines
+  through the check so the prompt and the harness cannot drift apart.
 - **`llm.check_script()`** runs before every Fusion round-trip and rejects what
   cannot possibly work — syntax errors, undefined names (with a "did you mean",
-  since a `_s` typo cost a whole step), and helpers reached for as
-  `adsk.core.val_deg` instead of bare `val_deg`. Nothing is sent, nothing in
+  since a `_s` typo cost a whole step), helpers reached for as
+  `adsk.core.val_deg` instead of bare `val_deg`, and the nested-helper double
+  conversion above. Nothing is sent, nothing in
   the design changes, and the agent gets a precise correction. It only flags
   what is *certainly* wrong: a false positive would block a valid build, so the
   name scan deliberately over-approximates what counts as defined — and after

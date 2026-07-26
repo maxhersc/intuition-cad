@@ -85,7 +85,21 @@ re-fetch it from the document:
 The sketches, bodies and parameters persist — the Python variables pointing at
 them do not.
 
-CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers.
+CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers, and
+use them exactly ONCE.
+
+NEVER NEST ONE HELPER INSIDE ANOTHER.  Every helper takes plain MILLIMETRES and
+converts them itself, so a helper's output must never be fed to another helper.
+This is the one unit mistake that does not raise — it succeeds, and builds the
+part at a TENTH of its size:
+  WRONG:  poly(s, [(0, 0), (mm(87/2), 0), (mm(87/2), -mm(97)), (0, -mm(97))])
+  RIGHT:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])
+  WRONG:  p3d(mm(42), 0)
+  RIGHT:  p3d(42, 0)
+  WRONG:  val_mm(mm(3.5))
+  RIGHT:  val_mm(3.5)
+Pass the millimetre figures from the plan straight in, unwrapped.
+
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
 picking the wrong one is a hard TypeError, not a wrong size:
   - Coordinates            →  p3d(x_mm, y_mm, z_mm)
