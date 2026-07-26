@@ -689,6 +689,34 @@ def handle_get_state(request, design):
         f"{len(state.get('sketches', []))} sketches")
 
 
+def _revert_document_mismatch(request, design):
+    """Why this revert must not run, or None if it is safe.
+
+    The timeline_marker is only an INDEX. Applied to a document other than the
+    one the baseline came from, it deletes whatever happens to sit past that
+    index — which can be work this system never created. Run a build, switch
+    documents, then edit that earlier message, and the revert would otherwise
+    fire against the newly active design.
+
+    A request with no design_name comes from a client older than this check;
+    that is allowed through so the feature keeps working, and logged by the
+    caller rather than silently ignored.
+    """
+    expected = (request.get("design_name") or "").strip()
+    if not expected:
+        return None
+    try:
+        actual = (design.rootComponent.name or "").strip()
+    except Exception:
+        return None            # cannot identify it — do not block on that alone
+    if not actual or expected == actual:
+        return None
+    return (f"revert refused: this baseline was recorded in '{expected}' but "
+            f"the active design is '{actual}'. Nothing was changed. Open "
+            f"'{expected}' and retry, or discard the chat history without "
+            f"reverting.")
+
+
 def handle_revert(request, design):
     """
     Undo everything built since a recorded baseline.
@@ -705,6 +733,13 @@ def handle_revert(request, design):
     if not isinstance(marker, int) or marker < 0:
         write_response(request_id, "failure", state=export_design_state(design),
                        error=f"revert: invalid timeline_marker {marker!r}")
+        return
+
+    refusal = _revert_document_mismatch(request, design)
+    if refusal:
+        log(f"revert: REFUSED — {refusal}")
+        write_response(request_id, "failure",
+                       state=export_design_state(design), error=refusal)
         return
 
     current = design.timeline.count

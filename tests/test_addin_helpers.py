@@ -211,4 +211,42 @@ no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zm
 check("planar faces present but none at the bottom → a true 0",
       footprint(no_base) == 0.0, repr(footprint(no_base)))
 
-raise SystemExit(report(min_checks=25))
+section("revert refuses a document it was not recorded in")
+# The timeline_marker is only an index. Run a build, switch documents, then edit
+# that earlier message, and without this guard the revert deletes whatever sits
+# past that index in the NEWLY active design — work this system never created.
+exec(extract(r"(def _revert_document_mismatch\(request, design\):.*?)(?=\ndef handle_revert)"), ns)
+mismatch = ns["_revert_document_mismatch"]
+
+
+def design_named(name):
+    if name is None:                       # identity unavailable
+        class Broken:
+            @property
+            def rootComponent(self):
+                raise RuntimeError("no active design")
+        return Broken()
+    return types.SimpleNamespace(rootComponent=types.SimpleNamespace(name=name))
+
+
+refused = mismatch({"design_name": "MugProject"}, design_named("SomeoneElsesWork"))
+if check("a different document is refused", refused is not None):
+    check("  ...naming both documents", "MugProject" in refused
+          and "SomeoneElsesWork" in refused)
+    check("  ...stating nothing was changed", "Nothing was changed" in refused)
+    check("  ...and telling the user how to proceed", "Open 'MugProject'" in refused)
+
+check("the same document is allowed",
+      mismatch({"design_name": "MugProject"}, design_named("MugProject")) is None)
+check("whitespace differences do not block a real match",
+      mismatch({"design_name": " MugProject "}, design_named("MugProject")) is None)
+check("an older client with no design_name is allowed through",
+      mismatch({}, design_named("Anything")) is None)
+check("an empty design_name is treated as absent",
+      mismatch({"design_name": "   "}, design_named("Anything")) is None)
+check("an unidentifiable design does not block on that alone",
+      mismatch({"design_name": "MugProject"}, design_named(None)) is None)
+check("a blank active name does not block either",
+      mismatch({"design_name": "MugProject"}, design_named("")) is None)
+
+raise SystemExit(report(min_checks=33))

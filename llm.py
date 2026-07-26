@@ -352,16 +352,23 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script)
 
 
-def revert_design_to(timeline_marker: int, param_names: list[str]) -> dict:
+def revert_design_to(timeline_marker: int, param_names: list[str],
+                     design_name: str = "") -> dict:
     """
     Roll the design back to a baseline recorded at the start of a design run:
     delete timeline features past *timeline_marker* and any user parameter not
     in *param_names*. Used when the user edits an earlier message, discarding
     the run that produced the geometry. Returns the full response dict.
+
+    *design_name* is the document the baseline was recorded in. The add-in
+    refuses to revert a different one: the marker is only an index, so applied
+    to another design it would delete whatever happened to sit past it — which
+    could be work this system never created.
     """
     return send_request_to_fusion("revert",
                                   timeline_marker=int(timeline_marker),
-                                  param_names=list(param_names))
+                                  param_names=list(param_names),
+                                  design_name=str(design_name))
 
 
 def ensure_fusion_ready():

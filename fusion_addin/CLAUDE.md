@@ -15,7 +15,7 @@ directly. They talk through files in the project root:
 
 | File | Direction | Contents |
 |---|---|---|
-| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?}` |
+| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?, design_name?}` |
 | `fusion_response.json` | Fusion → Python | `{request_id, status, stdout, error, state, render_updated}` |
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
@@ -76,13 +76,22 @@ and explicitly warns against the corner-to-corner "fix".
 
 ## `revert` — undoing a whole run, not one script
 
-`handle_revert` takes `{timeline_marker, param_names}` (a baseline the GUI
-recorded before a design run started) and reuses the *same*
+`handle_revert` takes `{timeline_marker, param_names, design_name}` (a baseline
+the GUI recorded before a design run started) and reuses the *same*
 `_rollback_script_changes()` as the per-script failure path — deleting timeline
 features past the marker and any user parameter not in the baseline set. It's
 what backs "edit an earlier message": the transcript drops that run, so the
 geometry it built has to go too. No-ops cleanly when nothing was added since
 the baseline, and reports partial failures via the same `rollback` dict.
+
+**It refuses a document it was not recorded in.** `timeline_marker` is only an
+index, so run against another design it deletes whatever sits past that index —
+work this system never made. Open a design, build something, switch documents,
+then edit that earlier message, and without the guard the revert fires on the
+newly active one. `_revert_document_mismatch()` compares the baseline's
+`design_name` to the active design and rejects a mismatch without touching
+anything. Requests with no `design_name` (a client older than the check) pass
+through and are logged rather than silently trusted.
 
 ## Debugging
 

@@ -17,7 +17,9 @@ Transport:
   POST /api/message     {text}  — start a design / chat
   POST /api/answer      {text}  — answer the agent's current pause
   POST /api/cancel      {}      — stop the in-progress run
-  POST /api/revert      {marker, params} — undo geometry back to a baseline
+  POST /api/revert      {marker, params, design} — undo geometry back to a
+                        baseline; `design` identifies the document it was
+                        recorded in and the add-in refuses a mismatch
   GET  /api/chats       saved chat transcripts
   PUT  /api/chats       {chats, activeId} — persist chat transcripts
   GET  /api/render      latest Fusion render (PNG) or 204
@@ -421,7 +423,8 @@ def revert():
                                      "timeline_removed": 0, "params_removed": 0,
                                      "remaining": []}})
     try:
-        response = llm.revert_design_to(marker, params)
+        response = llm.revert_design_to(marker, params,
+                                        design_name=payload.get("design") or "")
     except llm.PipelineError as exc:
         return jsonify({"error": str(exc)}), 502
     if response.get("status") != "success":
