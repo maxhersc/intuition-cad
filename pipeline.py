@@ -32,6 +32,13 @@ Design decisions the harness commits to (documented so they're easy to change):
     plus the JSON state, so review is real, not text-only. The image is the
     four-view contact sheet when the add-in can produce one (see
     llm.review_image), falling back to the single ISO render.
+  * A reference photo goes to every stage that DECIDES or JUDGES the form —
+    requirements, planner, design gate, materials planner, and the reviewers
+    (composited into the contact sheet as a WANTED cell) — but deliberately
+    NOT to the builders. Attaching an image makes call_vision_model use
+    VISION_MODEL and ignore text_model entirely, which would silently take
+    geometryAgent/materialsAgent off NVIDIA_CODE_MODEL; a vision model writes
+    worse Fusion API code, and the builders work from the plan anyway.
   * The design gate runs BEFORE the build, on the plan text alone. Every other
     review here is remedial — it patches built geometry. This one is the only
     place a weak design can still be redesigned rather than patched, and it
@@ -995,13 +1002,21 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
         return (
             _instructions("materialsPlanningAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _design_intent_block(ctx)
             + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
+            + (_hr("REFERENCE PHOTO")
+               + "\nThe user attached the photo shown to you as an image. What "
+                 "the pictured object is MADE OF is direct evidence of the "
+                 "material they want — read it from the photo rather than "
+                 "inferring from the text alone, and say so in your rationale."
+               if ctx.ref_photo() else "")
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nChoose one material and emit the materials_plan JSON."
         )
 
     decision = run_stage_with_pause("materialsPlanningAgent", build,
+                                    image_path=ctx.ref_photo(),
                                     status="choosing material...")
     ctx.materials_plan = {
         "material":  decision["material"],

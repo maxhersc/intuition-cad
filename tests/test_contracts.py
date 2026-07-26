@@ -155,6 +155,24 @@ check("the stages that decide or judge the form get the photo",
 check("the reviewers composite it into the sheet",
       PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2)
 
+# Handing a builder an image would silently move it off NVIDIA_CODE_MODEL,
+# because call_vision_model switches to VISION_MODEL and ignores text_model.
+# So "which stages see the photo" is a correctness constraint, not a taste call.
+for stage in ("designPlannerAgent", "designReviewAgent", "materialsPlanningAgent"):
+    call = re.search(rf'run_stage_with_pause\(\s*"{stage}",.*?\)',
+                     PIPELINE_SRC_REF, re.S)
+    check(f"{stage} is given the reference photo",
+          call is not None and "image_path=ctx.ref_photo()" in call.group(0))
+builder_loop = PIPELINE_SRC_REF[PIPELINE_SRC_REF.index("def run_builder"):]
+builder_loop = builder_loop[:builder_loop.index("\ndef ")]
+check("the builder loop never attaches an image — it must stay on the code model",
+      "image_path" not in builder_loop)
+check("  ...and it is the only path the builders are driven through",
+      all(f'get_agent_decision("{b}"' not in PIPELINE_SRC_REF
+          for b in sorted(pipeline.BUILDER_AGENTS)))
+check("call_vision_model does drop text_model when an image is present",
+      "model=VISION_MODEL" in PIPELINE_SRC_REF)
+
 check("the cell size is a 16:9 match for the Fusion render",
       abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
       f"{llm._SHEET_CELL}")
@@ -253,4 +271,4 @@ for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=100))
+raise SystemExit(report(min_checks=105))
