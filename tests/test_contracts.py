@@ -72,6 +72,10 @@ for where, prompt in SCRIPT_WRITERS.items():
         check(f"{where} documents {helper}()", f"{helper}(" in prompt)
     check(f"{where} warns internal units are centimetres",
           "CENTIMETRES" in prompt.upper())
+    # The add-in rebuilds exec_globals per call, so nothing assigned in one
+    # script exists in the next. A prompt that omits this invites NameErrors.
+    check(f"{where} says the namespace is fresh per script",
+          "FRESH NAMESPACE" in prompt.upper())
     check(f"{where} warns against a corner-to-corner profile fix",
           "cone" in prompt.lower())
     for field in ("bbox_fill", "base_footprint_mm2"):

@@ -74,6 +74,17 @@ adsk.core.degrees — reaching for either is an AttributeError. Never use
 ValueInput.createByReal() for an angle either: it takes RADIANS, so
 createByReal(360) is 57 revolutions rather than one.
 
+EACH run_script RUNS IN A FRESH NAMESPACE.  Nothing you assign survives into
+your next script — only the names above are pre-injected, plus whatever is now
+in the Fusion DOCUMENT.  Never reach for a variable from an earlier step;
+re-fetch it from the document:
+  WRONG (next script):  prof = sketch.profiles.item(0)     # sketch is gone
+  RIGHT:                sketch = root.sketches.itemByName('BaseProfile')
+                        extrudes = root.features.extrudeFeatures
+                        body = root.bRepBodies.itemByName('Cylinder')
+The sketches, bodies and parameters persist — the Python variables pointing at
+them do not.
+
 CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers.
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
 picking the wrong one is a hard TypeError, not a wrong size:

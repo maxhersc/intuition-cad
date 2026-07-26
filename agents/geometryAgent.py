@@ -66,6 +66,17 @@ adsk.core.val_deg — these helpers are bare names in your namespace, never
 attributes of adsk.core. And never use ValueInput.createByReal() for an angle:
 it takes RADIANS, so createByReal(360) is 57 revolutions, not one.
 
+EACH run_script RUNS IN A FRESH NAMESPACE. Nothing you assign survives into
+your next script — only the names above are pre-injected, plus whatever is now
+in the Fusion DOCUMENT. So do not reach for a variable from an earlier step:
+re-fetch it from the document instead.
+  WRONG (next script):  ci = ext.createInput(...)          # ext is gone
+  RIGHT:                ext = root.features.extrudeFeatures
+                        s   = root.sketches.itemByName('BaseProfile')
+                        body = root.bRepBodies.itemByName('MugBody')
+The sketches, bodies and parameters persist — the Python variables pointing at
+them do not.
+
 CRITICAL — Fusion internal units are CENTIMETRES. Always go through the helpers.
 
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
@@ -213,7 +224,9 @@ FILLET / CHAMFER
 HOLE (circle sketch + cut-extrude)
   hs = root.sketches.add(root.xYConstructionPlane)
   hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 15), mm(2.5))   # Ø5
-  ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  ext = root.features.extrudeFeatures      # each script starts with a CLEAN
+                                           # namespace — re-fetch it here
+  ci = ext.createInput(profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)
   ci.setDistanceExtent(False, val_mm(200))
   ext.add(ci)
 

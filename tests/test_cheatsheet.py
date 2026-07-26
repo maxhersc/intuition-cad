@@ -171,4 +171,28 @@ section("units guidance survives")
 check("states internal units are centimetres", "CENTIMETRES" in geo.upper())
 check("distinguishes mm() from val_mm()", "NOT interchangeable" in geo)
 
+section("a feature-creating recipe must fetch its own collection")
+# The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
+# copying it got NameError: ext. Every run_script gets a fresh namespace, which
+# makes any cross-block shorthand a trap — and holes are the most-copied recipe
+# in the sheet. The rule: if a block calls ext.createInput / ext.add, it has to
+# assign `ext` itself.
+for body, _ in code_blocks(geo):
+    if not re.search(r"\bext\.(createInput|add)\b", body):
+        continue
+    first = body.strip().splitlines()[0][:56]
+    check(f"  block gets its own `ext`: {first}",
+          re.search(r"^\s*ext\s*=", body, re.M) is not None)
+
+section("every runtime says variables do not survive a script")
+# exec_globals is rebuilt per call in the add-in, so nothing assigned in one
+# script exists in the next. An agent that assumes otherwise writes NameError
+# scripts; only one prompt used to mention it.
+for name, prompt in (("geometryAgent", geo),
+                     ("materialsAgent", agents.materialsAgent.INSTRUCTIONS)):
+    check(f"{name} states the namespace is fresh per script",
+          "FRESH NAMESPACE" in prompt.upper())
+    check(f"  {name} says to re-fetch from the document",
+          "re-fetch" in prompt.lower())
+
 raise SystemExit(report())

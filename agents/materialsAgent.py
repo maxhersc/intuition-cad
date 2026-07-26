@@ -48,6 +48,11 @@ No markdown fences, no prose before or after. "thought" is always required.
 PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
 ────────────────────────────────────────────────────────────
   adsk, app, ui, design, root   (same as the geometry stage)
+  plus the unit helpers mm(), p3d(), val_mm(), val_deg() and the sketch
+  helpers poly(), profile_of() — all bare names, never adsk.core attributes.
+EACH run_script RUNS IN A FRESH NAMESPACE: nothing you assign survives into the
+next script. Re-fetch bodies from the document (root.bRepBodies) rather than
+relying on a variable from an earlier step.
 Use print() freely; its output is captured and returned to you.
 
 ────────────────────────────────────────────────────────────
