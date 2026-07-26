@@ -62,6 +62,9 @@ evidence and you do not need the render to trust them:
                        a surface needs a real one; ~0 means it balances on a
                        point or an edge and falls over — that is D6, and it is
                        a fail regardless of how good the render looks.
+                       If the state does not report this field at all, it
+                       could not be measured. Judge stance from the render
+                       instead, and do NOT treat a missing value as zero.
 
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL

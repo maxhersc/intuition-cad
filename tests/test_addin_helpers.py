@@ -151,9 +151,23 @@ class Face:
         self.area = area
 
 
+class FaceCollection(list):
+    """Fusion collections expose `.count` as an int property, not list.count.
+
+    Using a bare list here made `body.faces.count > 4` compare a bound method
+    to an int, which raised and was swallowed by the helper's except — so the
+    fake, not the code, was producing None. Fakes have to match the API shape
+    they stand in for or they test the wrong thing.
+    """
+
+    @property
+    def count(self):
+        return len(self)
+
+
 class Body:
     def __init__(self, faces, zmin):
-        self.faces = faces
+        self.faces = FaceCollection(faces)
         self.boundingBox = types.SimpleNamespace(minPoint=types.SimpleNamespace(z=zmin))
 
 
@@ -178,5 +192,23 @@ check("a face above the base does not count",
       footprint(Body([Face(5, 5, 9.0)], zmin=0)) == 0.0)
 check("returns None rather than raising on an unexpected body",
       footprint(types.SimpleNamespace()) is None)
+
+section("'could not tell' must never be reported as 'no base'")
+# If planarity detection silently fails inside some Fusion build, every body
+# looks like it has a 0 mm² base and the inspector fails every part for D6 —
+# a false alarm on exactly the parts this check protects.
+undetectable = Body([Face(0, 0, 9.0, expose="nothing") for _ in range(8)], zmin=0)
+check("many faces, none detected planar → None, not 0",
+      footprint(undetectable) is None, repr(footprint(undetectable)))
+# A genuinely planar-free solid is a different thing: few faces, and 0 is right.
+sphere = Body([Face(0, 10, 50.0, planar=False)], zmin=0)
+check("a real planar-free solid (few faces) still reports 0",
+      footprint(sphere) == 0.0, repr(footprint(sphere)))
+mixed = Body([Face(0, 0, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zmin=0)
+check("a body with some planar faces reports a real number",
+      footprint(mixed) == 2827.4, repr(footprint(mixed)))
+no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zmin=0)
+check("planar faces present but none at the bottom → a true 0",
+      footprint(no_base) == 0.0, repr(footprint(no_base)))
 
 raise SystemExit(report())

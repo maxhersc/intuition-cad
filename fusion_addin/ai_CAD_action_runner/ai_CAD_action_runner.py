@@ -156,24 +156,37 @@ def _is_planar(face):
 
 
 def _base_footprint_mm2(body):
-    """Area (mm²) of planar faces lying on the body's lowest Z.
+    """Area (mm²) of planar faces on the body's lowest Z, or None if unknown.
 
     A bounding box cannot tell a mug from a cone — both are Ø60 x 100. What
     distinguishes them is whether the thing can stand up, which is exactly
     this number: a cone balanced on its apex has a footprint of ~0. Reviewers
-    get a deterministic stance check instead of having to infer it from a
-    render.
+    get a deterministic stance check instead of inferring it from a render.
+
+    None means "could not tell", and is deliberately NOT 0. If _is_planar ever
+    fails to recognise anything inside a given Fusion build, every body would
+    report 0 and the inspector would fail every part for having no base —
+    a false alarm on exactly the parts this is meant to protect. So a body
+    with several faces and not one planar face anywhere is treated as
+    undetectable rather than as a spike.
     """
     try:
         bottom_z = body.boundingBox.minPoint.z
         tol = 0.01                      # cm — planar-face coplanarity slack
         area = 0.0
+        planar_seen = 0
         for face in body.faces:
             if not _is_planar(face):
                 continue
+            planar_seen += 1
             fbb = face.boundingBox
             if abs(fbb.maxPoint.z - bottom_z) <= tol and abs(fbb.minPoint.z - bottom_z) <= tol:
                 area += face.area
+        if planar_seen == 0 and body.faces.count > 4:
+            # Genuinely planar-free solids exist (a sphere, a torus) but they
+            # have few faces. Many faces and none planar means the detection
+            # is not working here, not that the part is exotic.
+            return None
         return round(area * 100, 2)     # cm² -> mm²
     except Exception:
         return None

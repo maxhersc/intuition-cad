@@ -635,6 +635,10 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
 #: Consecutive failed scripts before the builder is told to stop guessing.
 STUCK_AFTER_FAILURES = 3
 
+#: Times the SAME script may be rejected by check_script before it is sent to
+#: Fusion regardless. check_script is a heuristic; Fusion is the ground truth.
+PREFLIGHT_OVERRIDE_AFTER = 2
+
 
 def _retry_block(steps: list[dict]) -> str:
     """Tell the builder what to do differently after a failed script.
@@ -782,6 +786,20 @@ def run_builder(
         # to learn the script had a typo is pure waste. Fail it here instead,
         # with a precise correction and without touching the design.
         preflight = llm.check_script(script)
+        # ...but check_script is a heuristic and Fusion is the ground truth.
+        # If the agent insists on a script this rejects, let it through: a
+        # false positive that cannot be overridden would burn the whole step
+        # cap without the script ever running, which is far worse than the
+        # round-trip this check exists to save.
+        if preflight and sum(
+            1 for s in steps
+            if s.get("preflight") and s.get("script") == script
+        ) >= PREFLIGHT_OVERRIDE_AFTER:
+            console.print(f"  [{STYLE_WARNING}]! pre-flight still objects; "
+                          f"sending to Fusion anyway[/]")
+            emit("note", text="Pre-flight override — letting Fusion judge the script")
+            preflight = None
+
         if preflight:
             console.print(f"  [{STYLE_WARNING}]! rejected before Fusion[/]")
             for line in preflight.splitlines()[1:]:

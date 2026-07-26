@@ -147,13 +147,22 @@ The build loop, not the design reasoning, is what makes runs fail to finish.
 One observed build spent 8 of 13 steps flailing and never reached the
 inspector at all. Two guards, both with tests:
 
+- **`fusion_selftest.py`** is the answer to "the add-in can't be tested here."
+  It drives the real bridge and asserts what the prompts promise — helpers
+  injected, `poly()` closing a profile, a cylinder reporting a real base and a
+  cone reporting none. Run it after any add-in change; it is the only check
+  that covers Fusion's actual API surface. `tests/test_selftest.py` drives it
+  against fake healthy/stale/broken-planarity add-ins so the reporter itself
+  is trustworthy.
 - **`llm.check_script()`** runs before every Fusion round-trip and rejects what
   cannot possibly work — syntax errors, undefined names (with a "did you mean",
   since a `_s` typo cost a whole step), and helpers reached for as
   `adsk.core.val_deg` instead of bare `val_deg`. Nothing is sent, nothing in
   the design changes, and the agent gets a precise correction. It only flags
   what is *certainly* wrong: a false positive would block a valid build, so the
-  name scan deliberately over-approximates what counts as defined.
+  name scan deliberately over-approximates what counts as defined — and after
+  `PREFLIGHT_OVERRIDE_AFTER` rejections of the same script it steps aside and
+  lets Fusion judge, so the heuristic can never permanently block a build.
 - **`_retry_block` escalates on two different patterns** — the same error
   repeating (agent re-sending one bad call) *and* a run of `STUCK_AFTER_FAILURES`
   failures with different errors (agent guessing at the API). Only checking the

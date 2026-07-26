@@ -93,4 +93,47 @@ print(f"size {(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}")
 for i, b in enumerate(root.bRepBodies):
     print(i, b.name)""")
 
+section("a false positive must not be able to block a build forever")
+# check_script is a heuristic; Fusion is the ground truth. If the agent keeps
+# insisting on a script this rejects, it has to reach Fusion — otherwise one
+# bad heuristic burns the entire step cap with the script never running.
+import json  # noqa: E402
+
+import pipeline  # noqa: E402
+
+REJECTED = "totally_undefined_name.doSomething()"
+sent_to_fusion = []
+
+
+def always_same_script(agent, prompt, image_path=None, status=None):
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "I still want this", "tool": "run_script",
+         "script": REJECTED}), agent)
+
+
+def fake_fusion(script):
+    sent_to_fusion.append(script)
+    return {"status": "success", "stdout": "ran", "state": {}, "error": None}
+
+
+pipeline.get_agent_decision = always_same_script
+pipeline.run_script_in_fusion = fake_fusion
+pipeline.emit = lambda kind, **kw: None
+pipeline.MAX_BUILDER_STEPS = pipeline.PREFLIGHT_OVERRIDE_AFTER + 3
+
+check("the script under test really is rejected",
+      check_script(REJECTED) is not None)
+
+ctx = pipeline.PipelineContext(brief="x")
+ctx.requirements = {"part": "x"}
+ctx.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
+pipeline.run_builder("geometryAgent", ctx, "geometry", None, lambda *a, **k: None)
+
+check("the insisted-on script eventually reached Fusion", bool(sent_to_fusion),
+      f"{len(sent_to_fusion)} script(s) sent")
+check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
+      len(sent_to_fusion) == pipeline.MAX_BUILDER_STEPS - pipeline.PREFLIGHT_OVERRIDE_AFTER,
+      f"{pipeline.MAX_BUILDER_STEPS} steps, "
+      f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
+
 raise SystemExit(report())

@@ -423,6 +423,13 @@ Inspect these to debug the LLM's reasoning and Fusion execution.
    ```bash
    python tests/run_tests.py
    ```
+5. After installing the Fusion add-in, check it actually works:
+   ```bash
+   python fusion_selftest.py
+   ```
+   Builds two throwaway bodies in the active design and verifies the
+   injected helpers and the state fields the review agents rely on,
+   then removes them. Run it on a scratch design.
 
 ---
 

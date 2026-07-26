@@ -1,0 +1,126 @@
+"""fusion_selftest.py — does it actually tell a working add-in from a broken one?
+
+The self-test exists so the user can validate what these tests cannot: the
+add-in's behaviour inside Fusion. That only helps if it reports correctly, and
+a self-test that passes against a broken add-in is worse than none — so drive
+it against a fake bridge in three states and check the verdict each time.
+
+Fusion is replaced at llm.run_script_in_fusion, the same seam the pipeline
+mocks.
+"""
+
+import importlib
+import io
+import contextlib
+
+from _harness import check, report, section
+
+import llm
+
+CYLINDER = {"name": "SelfTestCylinder", "volume_cm3": 282.7, "is_solid": True,
+            "face_count": 3, "edge_count": 2, "bbox_fill": 0.785,
+            "base_footprint_mm2": 2827.4,
+            "bounding_box_mm": {"min": [-30, -30, 0], "max": [30, 30, 100]}}
+CONE = {"name": "SelfTestCone", "volume_cm3": 94.2, "is_solid": True,
+        "face_count": 2, "edge_count": 1, "bbox_fill": 0.262,
+        "base_footprint_mm2": 0.0,
+        "bounding_box_mm": {"min": [-30, -30, 0], "max": [30, 30, 100]}}
+
+
+class Bridge:
+    """Stands in for the add-in. *flavour* picks which one is installed."""
+
+    def __init__(self, flavour):
+        self.flavour = flavour
+        self.scripts = []
+
+    def __call__(self, script):
+        self.scripts.append(script)
+        if "MISSING:" in script:
+            missing = "" if self.flavour != "stale" else "poly,profile_of"
+            return {"status": "success", "stdout": f"MISSING:{missing}",
+                    "state": {}, "error": None}
+        if "profile_of(s)" in script and "poly" not in script:
+            # the deliberately-open sketch: the add-in should explain itself
+            msg = ("Sketch 'SelfTestOpen' has 1 curve(s) but 0 profiles: the "
+                   "curves do not form a closed loop"
+                   if self.flavour != "stale"
+                   else "RuntimeError: 3 : Bad index parameter")
+            return {"status": "failure", "stdout": "", "state": {}, "error": msg}
+        if "PROFILES:" in script:
+            return {"status": "success", "stdout": "PROFILES:1",
+                    "state": {}, "error": None}
+        if "SelfTestCylinder" in script and "deleteMe" not in script:
+            cyl, cone = dict(CYLINDER), dict(CONE)
+            if self.flavour == "no_planarity":
+                # _is_planar failing inside Fusion: unmeasurable, NOT zero
+                cyl["base_footprint_mm2"] = None
+                cone["base_footprint_mm2"] = None
+            return {"status": "success", "stdout": "", "error": None,
+                    "state": {"bodies": [cyl, cone]}}
+        return {"status": "success", "stdout": "", "state": {"bodies": []},
+                "error": None}
+
+
+def run_selftest(flavour):
+    """Run the self-test against a fake add-in; return (exit_code, output)."""
+    bridge = Bridge(flavour)
+    selftest = importlib.import_module("fusion_selftest")
+    importlib.reload(selftest)
+
+    original_run, original_ready = llm.run_script_in_fusion, llm.ensure_fusion_ready
+    original_views = {p: p.exists() for p in
+                      [llm.RENDER_PATH, *llm.RENDER_VIEW_PATHS.values()]}
+    llm.run_script_in_fusion = bridge
+    llm.ensure_fusion_ready = lambda: None
+    selftest.llm = llm
+    made = []
+    try:
+        for path, existed in original_views.items():
+            if not existed:
+                path.write_bytes(b"stub")
+                made.append(path)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = selftest.main()
+        return code, buf.getvalue()
+    finally:
+        llm.run_script_in_fusion, llm.ensure_fusion_ready = original_run, original_ready
+        for path in made:
+            path.unlink(missing_ok=True)
+        llm.REVIEW_SHEET_PATH.unlink(missing_ok=True)
+
+
+import sys  # noqa: E402
+sys.argv = ["fusion_selftest.py"]
+
+section("a correctly installed add-in")
+code, out = run_selftest("healthy")
+check("reports success", code == 0, f"exit {code}")
+check("confirms the helpers are injected", "is injected" in out)
+check("confirms poly() closes a profile", "usable profile" in out)
+check("confirms the cylinder has a real base", "real flat base" in out)
+check("confirms the cone has none", "no flat base" in out)
+check("distinguishes the two by fill alone", "distinguishable by fill" in out)
+check("no FAIL lines", "FAIL" not in out, out if "FAIL" in out else "")
+
+section("a stale add-in — the failure the user is most likely to hit")
+code, out = run_selftest("stale")
+check("reports failure", code == 1, f"exit {code}")
+check("names the missing helpers", "poly" in out and "profile_of" in out)
+check("says the add-in is out of date", "out of date" in out)
+check("gives the exact fix", "install_action_runner_addin.py" in out)
+check("catches the opaque index error coming back",
+      "index error" in out or "Bad index" in out)
+
+section("planarity detection not working in this Fusion build")
+code, out = run_selftest("no_planarity")
+check("reports failure rather than passing quietly", code == 1, f"exit {code}")
+check("says it could not be measured", "could not be measured" in out)
+check("explains the consequence for reviewers",
+      "fall back to the render" in out)
+check("does NOT claim the cylinder has no base",
+      "a cylinder reports a real flat base" not in out.replace(
+          "base_footprint_mm2 could not be measured", ""))
+
+raise SystemExit(report())
