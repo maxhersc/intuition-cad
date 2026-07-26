@@ -18,6 +18,7 @@ import textwrap
 from _harness import check, report, section
 
 import agents
+import llm
 from llm import _ANGLE_TYPOS, _BARE_HELPERS
 
 #: Minimum parseable code blocks per script-writing prompt. geometryAgent
@@ -170,12 +171,42 @@ def poly_points(args):
             re.findall(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)", args)]
 
 
+#: A line the cheatsheet marks as the WRONG way to do something. These are
+#: deliberately broken, so scraping them as examples asserts the opposite of
+#: what the sheet teaches. Kept deliberately narrow — only a line whose own
+#: text begins with the marker — so it cannot become a way to hide bad code
+#: from the checks below. The WRONG lines are not merely skipped: the section
+#: on nesting drives them through check_script and requires a rejection.
+_COUNTEREXAMPLE = re.compile(r"^\s*(?:#\s*)?WRONG\b", re.I)
+
+
+def example_text(prompt):
+    """The prompt with its counter-example lines removed."""
+    return "\n".join(ln for ln in prompt.splitlines()
+                     if not _COUNTEREXAMPLE.match(ln))
+
+
+def nesting_problems(snippet):
+    """`llm._double_conversions` on one marked line, or None if it won't parse.
+
+    Returning None rather than raising is deliberate: an unparseable snippet is
+    a failure of that one check, not a reason for the module to die and take
+    every remaining assertion with it. That silent-vacuity failure is exactly
+    what the per-module floor in run_tests.py exists to catch.
+    """
+    try:
+        return llm._double_conversions(ast.parse(snippet))
+    except SyntaxError:
+        return None
+
+
 # Calls with no numeric coordinates are the signature line — `poly(sketch,
 # [(x,y), ...])` — not examples, so they carry nothing to validate.
 # Both cheatsheets, since both now show a revolve half-profile.
 poly_calls = []
 for sheet in MIN_BLOCKS:
-    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt_for(sheet)):
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]",
+                           example_text(prompt_for(sheet))):
         pts = poly_points(args)
         if pts:
             poly_calls.append((sheet, pts))
@@ -209,7 +240,8 @@ for sheet in MIN_BLOCKS:
           "runs DOWNWARD" in prompt or "runs DOWNWARD" in prompt.upper()
           or "DOWNWARD" in prompt.upper())
     # Every revolve half-profile must carry its height as NEGATIVE sketch-Y.
-    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt):
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]",
+                           example_text(prompt)):
         pts = poly_points(args)
         if len(pts) < 4:
             continue
@@ -232,6 +264,52 @@ check("it warns that a base at x=0 makes a cone",
 section("units guidance survives")
 check("states internal units are centimetres", "CENTIMETRES" in geo.upper())
 check("distinguishes mm() from val_mm()", "NOT interchangeable" in geo)
+
+section("nested unit helpers — the 10x error that reports SUCCESS")
+# A real run wrote poly(s, [(mm(87/2), 0), ...]) for a Ø87 mug. mm() returns
+# internal cm and poly() divides by ten itself, so Fusion built the body at
+# 8.7 mm and reported success. Every other unit mistake in these sheets raises;
+# this one does not, so the part is simply wrong and the build continues on it.
+# Both halves are checked: the sheet must WARN, and the harness must REJECT.
+#: A sheet that teaches DIMENSIONED geometry — it shows a real poly() profile
+#: with an argument list. materialsAgent only names the helpers in its
+#: namespace table and never passes a dimension through one, so requiring the
+#: warning there would be prompt weight guarding a mistake it cannot make.
+TEACHES_DIMENSIONS = re.compile(r"poly\(\s*\w+\s*,\s*\[")
+
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    check(f"{sheet}: forbids nesting one helper inside another",
+          "NEVER NEST" in prompt.upper())
+    check(f"  {sheet}: says the mistake succeeds rather than raising",
+          "TENTH" in prompt.upper())
+
+    # The WRONG lines are not decoration — check_script must actually reject
+    # each one, and must NOT reject the RIGHT line beside it. Without the
+    # second half a check that rejects everything would score full marks.
+    wrong = [ln for ln in prompt.splitlines()
+             if _COUNTEREXAMPLE.match(ln) and re.search(r"\b(mm|p3d|val_mm)\(", ln)]
+    check(f"  {sheet}: shows nested-helper counter-examples",
+          len(wrong) >= 2, f"{len(wrong)} found")
+    for line in wrong:
+        snippet = line.split(":", 1)[1].strip()
+        problems = nesting_problems(snippet)
+        check(f"  {sheet}: check_script rejects `{snippet[:52]}`",
+              bool(problems),
+              "(does not parse)" if problems is None else
+              "" if problems else "(the sheet warns; nothing enforces it)")
+
+    right = [ln.split(":", 1)[1].strip() for ln in prompt.splitlines()
+             if re.match(r"^\s*RIGHT\b", ln, re.I)
+             and re.search(r"\b(poly|p3d|val_mm)\(", ln)]
+    check(f"  {sheet}: shows the corrected form beside each", len(right) >= 2,
+          f"{len(right)} found")
+    for snippet in right:
+        problems = nesting_problems(snippet)
+        check(f"  {sheet}: and accepts `{snippet[:52]}`", problems == [],
+              "(does not parse)" if problems is None else "; ".join(problems)[:80])
 
 section("a feature-creating recipe must fetch its own collection")
 # The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent

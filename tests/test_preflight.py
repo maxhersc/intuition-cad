@@ -38,6 +38,55 @@ rejects("adsk.core.val_deg (helper is a bare name)",
         "ri.setAngleExtent(False, adsk.core.val_deg(360))",
         "does not exist", "bare helper")
 
+section("the silent 10x error — nested unit helpers")
+# From self_correction_logs/20260726_125623 ("Design a standard coffee mug").
+# mm() returns internal cm; poly()/p3d() take mm and convert themselves. The
+# line below built a Ø87 x 97 mug at 8.7 x 9.7 mm and Fusion reported SUCCESS,
+# so the wrong-size part flowed downstream unremarked: a 3.5 mm shell swallowed
+# the 8.7 mm body, and the run then spent its last nineteen steps failing to
+# fillet R2 onto a part smaller than the fillet, hit the 40-step cap and never
+# reached the inspector. Every other unit mistake in the cheatsheet raises.
+rejects("the mug built at a tenth of its size (poly + mm)",
+        "s = root.sketches.add(root.xZConstructionPlane)\n"
+        "poly(s, [(0, 0), (mm(87/2), 0), (mm(87/2), -mm(97)), (0, -mm(97))])",
+        "converts twice", "TENTH", "reports SUCCESS")
+rejects("p3d(mm(x)) — coordinates converted twice",
+        "pt = p3d(mm(42), 0)", "converts twice", "p3d(87)")
+rejects("val_mm(mm(x)) — a ValueInput built from centimetres",
+        "si.insideThickness = val_mm(mm(3.5))", "converts twice")
+rejects("mm(mm(x)) — a hundredth of the intended size",
+        "r = mm(mm(50))", "converts twice")
+rejects("val_deg(mm(x))", "ri.setAngleExtent(False, val_deg(mm(360)))",
+        "converts twice")
+rejects("nested in a keyword argument", "pt = p3d(0, 0, z=mm(10))",
+        "converts twice")
+
+# One mistake, one paragraph. The profile line above nests the same pair four
+# times, and four identical paragraphs bury the other problems underneath.
+_dup = check_script("poly(s, [(mm(1), 0), (mm(2), 0), (mm(3), -mm(4))])")
+check("the same nesting is reported once, not once per occurrence",
+      _dup.count("converts twice") == 1,
+      f"{_dup.count('converts twice')} paragraph(s)")
+
+section("...but the correct forms must still pass")
+# The other half of the check. One that rejects every use of mm() would catch
+# the bug above and be useless, so the unnested forms are held to silence.
+accepts("plain millimetres in poly()",
+        "s = root.sketches.add(root.xZConstructionPlane)\n"
+        "poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])")
+accepts("mm() as a radius, p3d() as a centre",
+        "s = root.sketches.item(0)\n"
+        "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(42, 0), mm(5.5))")
+accepts("mm() in arithmetic outside a helper",
+        "body = root.bRepBodies.item(0)\n"
+        "print(body.boundingBox.maxPoint.z - mm(97))")
+accepts("two helpers as siblings, not nested",
+        "s = root.sketches.item(0)\n"
+        "s.sketchCurves.sketchLines.addByTwoPoints(p3d(0, 0), p3d(30, 0))")
+accepts("profile_of(poly(...)) — neither one converts a unit",
+        "s = root.sketches.add(root.xZConstructionPlane)\n"
+        "prof = profile_of(poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)]))")
+
 section("other certain failures")
 rejects("syntax error", "for e in body.edges\n    ec.add(e)",
         "SyntaxError", "NOT sent")
@@ -136,4 +185,4 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
 
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=34))

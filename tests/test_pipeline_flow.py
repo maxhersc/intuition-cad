@@ -148,6 +148,17 @@ check("  ...and the axes that match not flagged",
       or "declared 95 mm   built 95.0 mm" in inspector_prompt)
 check("the builder is handed the same measurement",
       "ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY" in PROMPTS["geometryAgent"][-1])
+# ...and is wired to the BUILDER audience. Asserted off the real run rather
+# than by calling the helper with "builder" by hand, because the bug being
+# guarded is a miswiring in pipeline.py, which calling it by hand cannot see.
+builder_prompt = PROMPTS["geometryAgent"][-1]
+check("  ...worded for a builder, which cannot report an issue",
+      "Report it as an issue" not in builder_prompt)
+check("  ...and told the box is still growing as it builds",
+      "still to come" in builder_prompt)
+check("  ...while the inspector still gets the reviewer wording",
+      "Report it as an issue" in inspector_prompt
+      and "still to come" not in inspector_prompt)
 check("critic gets the rubric codes", "D1 UNFINISHED" in PROMPTS["critiqueAgent"][0])
 
 section("the harness design checks reach every stage that acts on them")
@@ -172,6 +183,92 @@ check("an empty document is told nothing — a clean sheet there is a false "
 check("a clean run reports the checks as a floor, not an approval",
       "floor, not an approval" in inspector_prompt)
 
+section("a measured FAIL tells each reader something it can actually do")
+# The same fact reaches a reviewer, which records verdicts, and a builder,
+# which writes scripts. A real run (self_correction_logs/20260726_125623)
+# carried a FAIL D5 and a -51% envelope into the BUILDER's prompt, both ending
+# in "report it as an issue" — an action the builder has no tool for. It spent
+# its last nineteen steps on a fillet and never fixed either. An instruction
+# the reader cannot perform is noise sitting where the strongest signal should.
+broken = pipeline.PipelineContext(brief="mug")
+broken.plan = PLAN_V2
+broken.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+broken.state = {"bodies": [
+    {"name": "Body", "volume_cm3": 9.0, "bbox_fill": 0.2,
+     "base_footprint_mm2": 500.0,
+     "bounding_box_mm": {"min": [0, 0, 0], "max": [8.7, 8.7, 9.7]}},
+    {"name": "Body (1)", "volume_cm3": 1.0, "bbox_fill": 0.2,
+     "base_footprint_mm2": 10.0,
+     "bounding_box_mm": {"min": [0, 0, 0], "max": [5, 5, 5]}},
+]}
+for_builder = pipeline._geometry_check_block(broken, "builder")
+for_reviewer = pipeline._geometry_check_block(broken, "reviewer")
+
+check("the fixture really does trip a blocking check", "FAIL" in for_builder,
+      for_builder.splitlines()[-1][:60] if for_builder else "(silent)")
+check("both audiences get the identical measured facts",
+      [ln for ln in for_builder.splitlines() if ln.startswith(("FAIL", "NOTE"))]
+      == [ln for ln in for_reviewer.splitlines() if ln.startswith(("FAIL", "NOTE"))])
+check("the builder is not told to report an issue it cannot report",
+      "Report each one as an issue" not in for_builder)
+check("  ...it is told the measurement describes the part as it stands now",
+      "AS IT STANDS RIGHT NOW" in for_builder)
+check("  ...and that a step still ahead of it in the plan clears itself",
+      "still ahead of you in the plan" in for_builder,
+      "no fillet exists until the finishing pass — a builder mid-build must "
+      "not be told to stop and fix that")
+check("  ...but that a step already run and not taken must be fixed first",
+      "did not take" in for_builder)
+check("  ...and that it cannot be left standing at the end",
+      "sends the build straight back to you" in for_builder)
+check("the reviewer is still told to report and not to pass",
+      "do not pass while they stand" in for_reviewer)
+check("  ...and is not given the builder's mid-build caveat, having none",
+      "AS IT STANDS RIGHT NOW" not in for_reviewer)
+
+section("an envelope miss: a missing feature reads differently from a unit error")
+# The builder sees this mid-build, where being UNDER the declared envelope is
+# the normal state of a correct part — the handle is not on yet. Only a
+# deviation no unbuilt feature can explain gets told to stop.
+partial = pipeline.PipelineContext(brief="mug")
+partial.plan = PLAN_V2      # declares 115 x 85 x 95
+partial.state = {"bodies": [{"name": "MugBody", "volume_cm3": 90.0,
+                             "bounding_box_mm": {"min": [-42, -42, 0],
+                                                 "max": [42, 42, 95]}}]}
+partial_text = pipeline._envelope_check(partial, "builder")
+check("a mug still missing its handle is flagged as off", "OFF by" in partial_text,
+      "84 wide vs 115 declared = -27%")
+check("  ...but the builder is NOT told to stop building",
+      "STOP building new features" not in partial_text)
+check("  ...it is told an unbuilt feature explains it",
+      "still to come" in partial_text)
+
+# The same part at a tenth of its size — the observed bug. No feature explains
+# a factor of ten, so this one does stop the build.
+tenth = pipeline.PipelineContext(brief="mug")
+tenth.plan = PLAN_V2
+tenth.state = {"bodies": [{"name": "MugBody", "volume_cm3": 0.57,
+                           "bounding_box_mm": {"min": [-4.35, -4.35, 0],
+                                               "max": [4.35, 4.35, 9.7]}}]}
+tenth_text = pipeline._envelope_check(tenth, "builder")
+check("a part built at a tenth of its size DOES stop the build",
+      "STOP building new features" in tenth_text, "8.7 mm vs 115 declared")
+check("  ...and is told the double conversion that causes it",
+      "converted twice" in tenth_text and "poly(s, [(mm(43.5), 0)])" in tenth_text)
+check("the reviewer's envelope wording is unchanged either way",
+      "Report it as an issue" in pipeline._envelope_check(tenth, "reviewer")
+      and "STOP building" not in pipeline._envelope_check(tenth, "reviewer"))
+
+# A typo'd audience must not quietly fall back to the reviewer wording — that
+# would reintroduce the exact bug, silently, at the next call site added.
+try:
+    design_checks.render([design_checks.Finding("D5", "x", blocking=True)],
+                         "clean", "nobdy")
+    refused = False
+except ValueError:
+    refused = True
+check("an unknown audience is refused, not silently defaulted", refused)
+
 # The two plans in this run differ by exactly the defect the gate rejected V1
 # for, so the arithmetic and the scripted reviewer have to agree about them.
 SPEC = SCRIPT["requirementsAgent"][0]["spec"]
@@ -189,4 +286,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=28))
+raise SystemExit(report(min_checks=47))

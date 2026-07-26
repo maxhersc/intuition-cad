@@ -595,6 +595,13 @@ _BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly", "profile_of
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
 
+#: Helpers that CONSUME a millimetre (or degree) figure. Every one of them
+#: converts exactly once, so a value handed to any of them must still be in mm.
+_MM_CONSUMERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly"})
+#: Helpers that PRODUCE something already converted out of millimetres.
+#: `poly` and `profile_of` return a sketch, so nesting them is not this bug.
+_MM_PRODUCERS = frozenset({"mm", "p3d", "val_mm", "val_deg"})
+
 
 class _BoundNames(ast.NodeVisitor):
     """Every name the script binds anywhere — deliberately scope-insensitive.
@@ -639,6 +646,68 @@ class _BoundNames(ast.NodeVisitor):
     visit_Global = visit_Nonlocal = _visit_scope_decl
 
 
+def _called_name(node: ast.AST) -> str | None:
+    """The bare function name of a Call, or None if it is not a plain call."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id
+    return None
+
+
+def _double_conversions(tree: ast.AST) -> list[str]:
+    """Find a unit helper nested inside another — always a 10x error.
+
+    THE ONLY UNIT MISTAKE HERE THAT DOES NOT RAISE. Every other one in the
+    cheatsheet is a loud TypeError; this one succeeds and silently builds the
+    part at a tenth of its size, so nothing downstream is looking at the object
+    that was designed. An observed run wrote
+
+        poly(s, [(0, 0), (mm(87/2), 0), (mm(87/2), -mm(97)), (0, -mm(97))])
+
+    for a Ø87 x 97 mug. `mm()` returns internal cm and `poly()` divides by ten
+    itself, so Fusion built a body 8.7 x 9.7 mm and reported success. A 3.5 mm
+    shell then swallowed the 8.7 mm body, and the run spent its last nineteen
+    steps failing to put an R2 fillet on a part smaller than the fillet — never
+    reaching the inspector, the materials stage or the user.
+
+    The helpers convert exactly once, so a converted value handed back to one
+    of them is wrong on every combination: mm(mm(x)) is x/100, p3d(mm(x)) and
+    val_mm(mm(x)) are x/10, and mm(val_mm(x)) is a TypeError. There is no
+    reading of a nested helper that is correct, which is what lets this sit in
+    a check whose whole rule is to flag only what is certainly wrong.
+    """
+    # Deduped by (outer, inner): one profile line can nest the same pair four
+    # times, and four identical paragraphs bury the other problems under it.
+    pairs: dict[tuple[str, str], None] = {}
+    for node in ast.walk(tree):
+        outer = _called_name(node)
+        if outer not in _MM_CONSUMERS:
+            continue
+        # Walk the ARGUMENTS only. Scanning the whole Call would re-find the
+        # outer call itself and report every nesting twice.
+        for arg in list(node.args) + [kw.value for kw in node.keywords]:
+            for inner_node in ast.walk(arg):
+                inner = _called_name(inner_node)
+                if inner in _MM_PRODUCERS:
+                    pairs[(outer, inner)] = None
+    return [_double_conversion_text(outer, inner) for outer, inner in pairs]
+
+
+def _double_conversion_text(outer: str, inner: str) -> str:
+    unit = "degrees" if outer == "val_deg" else "MILLIMETRES"
+    # Only ever a tenth when exactly one extra conversion happened; mm(mm(x))
+    # is a hundredth. Naming the wrong factor in an error the agent is meant to
+    # reason from is the kind of small wrongness that costs a step.
+    scale = ("a HUNDREDTH of its size" if outer == inner == "mm"
+             else "a TENTH of its size")
+    return (
+        f"`{outer}(... {inner}(...) ...)` converts twice — the part comes out at "
+        f"{scale} and Fusion reports SUCCESS, so nothing downstream catches it. "
+        f"{inner}() already returns Fusion's internal centimetres; {outer}() "
+        f"takes plain {unit} and converts them itself. Pass the figure straight "
+        f"in: {outer}(87), never {outer}({inner}(87))."
+    )
+
+
 def check_script(script: str) -> str | None:
     """Reject a script that cannot possibly run, before Fusion is involved.
 
@@ -681,6 +750,8 @@ def check_script(script: str) -> str | None:
                 f"`adsk.{base.attr}.{node.attr}` does not exist. Use "
                 f"{_ANGLE_TYPOS[node.attr]}() for angles, e.g. val_deg(360)."
             )
+
+    problems += _double_conversions(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
