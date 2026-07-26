@@ -35,6 +35,20 @@ import llm
 PASS, FAIL, INFO = "PASS", "FAIL", "····"
 _results: list[tuple[str, str, str]] = []
 
+#: Sent to Fusion to list which injected names are missing. A module constant so
+#: the test suite can EXECUTE it, rather than only asserting on its text: the
+#: mocked bridge matches this script by substring and returns canned output, so
+#: it never runs the logic. That blind spot hid a real bug — `dir()` was called
+#: inside the comprehension, which has its own scope in Python 3, so it returned
+#: the comprehension's locals and reported every name missing, including `adsk`
+#: and `root`. It told the user a perfectly fresh add-in was out of date.
+#: `present` must therefore be captured OUTSIDE the comprehension.
+HELPER_PROBE = (
+    "present = set(globals()) | set(dir())\n"
+    "missing = [n for n in %r if n not in present]\n"
+    "print('MISSING:' + ','.join(missing))"
+)
+
 
 def record(status, label, detail=""):
     _results.append((status, label, detail))
@@ -94,10 +108,8 @@ def main() -> int:
     # ── 1. the injected namespace the agents are promised ────────────────
     llm.console.print("[bold]Injected helpers[/]")
     names = sorted(llm.FUSION_SCRIPT_GLOBALS)
-    ok, response = run(
-        "missing = [n for n in %r if n not in dir()]\n"
-        "print('MISSING:' + ','.join(missing))" % (names,),
-        "helpers are available to scripts")
+    ok, response = run(HELPER_PROBE % (names,),
+                       "helpers are available to scripts")
     if ok:
         line = next((ln for ln in response.get("stdout", "").splitlines()
                      if ln.startswith("MISSING:")), "MISSING:")

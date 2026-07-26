@@ -148,6 +148,35 @@ check("does NOT claim the cylinder has no base",
       "a cylinder reports a real flat base" not in out.replace(
           "base_footprint_mm2 could not be measured", ""))
 
+section("the probe scripts are valid where the mock cannot see them")
+# The mocked bridge matches on a substring and returns canned stdout, so it never
+# EXECUTES the probe scripts — and that hid a real bug: dir() was called inside a
+# list comprehension, which has its own scope in Python 3, so the helper check
+# reported every name missing including adsk and root. It told the user a fresh
+# add-in was stale. Executing the scripts here closes that blind spot.
+import fusion_selftest as _st  # noqa: E402
+
+probe = _st.HELPER_PROBE
+check("the probe captures `present` before the comprehension",
+      probe.index("present = set(") < probe.index("for n in"))
+check("  ...and does not call dir() inside it",
+      "in dir()]" not in probe and "dir()]" not in probe)
+
+# Execute it for real against a namespace that HAS every helper: it must report
+# none missing. The old dir()-in-comprehension form printed them all.
+NAMES = sorted(llm.FUSION_SCRIPT_GLOBALS)
+for label, ns_names, expect in (
+        ("every helper present", NAMES, ""),
+        ("two helpers absent", [n for n in NAMES if n not in ("poly", "profile_of")],
+         "poly,profile_of"),
+):
+    ns = {n: object() for n in ns_names}
+    captured = []
+    ns["print"] = captured.append
+    exec(probe % (NAMES,), ns)
+    line = next((c for c in captured if c.startswith("MISSING:")), "")
+    check(f"  {label} -> {expect!r}", line == f"MISSING:{expect}", f"got {line!r}")
+
 section("a half-profile built the wrong way up")
 # The bug that evaded every static check and every deterministic state signal:
 # a positive-Y half-profile on xZ builds the part hanging below the origin with
@@ -163,4 +192,4 @@ check("  ...and explaining what it means",
 check("  ...while the footprint still looks healthy, which is the trap",
       "real flat base" in out)
 
-raise SystemExit(report(min_checks=19))
+raise SystemExit(report(min_checks=22))
