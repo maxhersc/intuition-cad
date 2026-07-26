@@ -200,7 +200,12 @@ inspector at all. Two guards, both with tests:
   produced the cone. When adding a check here, break the thing on purpose and
   confirm the test fails; two of these passed vacuously at first.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
-  the front end.
+  the front end. `--demo` now **pauses for an answer** partway through, on
+  purpose: the pause composer drives `setPauseUI()` and an a11y
+  announcement, and was the one significant UI surface demo mode could not
+  reach, so a regression there was invisible to the documented way of
+  checking the GUI. It goes through the real `pipeline.ask_user`, not faked
+  events, so the whole path runs. Cancel unblocks it.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a
   `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
   `fusion_*.json` / `latest_render.png` runtime files (all gitignored).

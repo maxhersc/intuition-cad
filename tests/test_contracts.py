@@ -136,6 +136,43 @@ check("the cell size is a 16:9 match for the Fusion render",
       abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
       f"{llm._SHEET_CELL}")
 
+section("every event the backend emits is handled by the GUI")
+# An event kind the GUI has no case for does not error — it vanishes. The
+# stage never appears in the activity log and nothing anywhere says why, so
+# this seam fails silently in exactly the way that is hardest to notice.
+GUI_SRC = (ROOT / "gui" / "index.html").read_text()
+SERVER_SRC = (ROOT / "gui_server.py").read_text()
+PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
+
+emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', PIPELINE_SRC))
+# Server-side kinds include conditional forms like
+# {"kind": "busy" if value else "idle"}, so take every string literal that
+# follows a "kind": key rather than only the simple case.
+broadcast = set()
+for match in re.finditer(r'"kind":\s*([^,}\n]+)', SERVER_SRC):
+    broadcast.update(re.findall(r'"([a-z_]+)"', match.group(1)))
+handled = set(re.findall(r'case\s+"([a-z_]+)"', GUI_SRC))
+
+check("pipeline emits a non-trivial number of kinds", len(emitted) >= 15,
+      f"{len(emitted)}")
+missing = sorted((emitted | broadcast) - handled)
+check("every emitted kind has a GUI case", not missing, f"unhandled: {missing}")
+dead = sorted(handled - (emitted | broadcast))
+check("no GUI case for an event nothing sends", not dead, f"dead: {dead}")
+
+section("--demo covers the flows it is meant to verify")
+demo_src = SERVER_SRC[SERVER_SRC.index("def _run_demo"):]
+demo_src = demo_src[:demo_src.index("\n# ─── Routes")]
+demo_kinds = set(re.findall(r'"kind":\s*"([a-z_]+)"', demo_src))
+if "ask_user" in demo_src:                 # the real pause path, not faked
+    demo_kinds |= {"pause", "pause_answered"}
+for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
+             "script", "script_result", "verdict", "proposals", "render",
+             "materials_plan", "pipeline_done", "pause"):
+    check(f"  demo exercises `{kind}`", kind in demo_kinds)
+check("  demo drives the real ask_user, so the answer path runs too",
+      "pipeline.ask_user" in demo_src)
+
 section("the defect rubric the reviewers share")
 from agents.design_knowledge import DESIGN_DEFECTS, DESIGN_REVIEW_RUBRIC  # noqa: E402
 
