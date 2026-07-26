@@ -38,7 +38,8 @@ No markdown fences, no prose before or after. "thought" is always required.
   Signal the geometry is complete and matches the plan
     {"thought": "...", "tool": "done", "summary": "one sentence on what was built"}
 
-  Pause to ask the user (routes through the orchestrator)
+  Pause to ask the user (your question is shown to them VERBATIM — write
+  it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
 
 "script" must be a single JSON string; encode newlines as \\n. Build ONE
@@ -65,6 +66,17 @@ val_deg IS the only way to give an angle. There is no adsk.core.degrees and no
 adsk.core.val_deg — these helpers are bare names in your namespace, never
 attributes of adsk.core. And never use ValueInput.createByReal() for an angle:
 it takes RADIANS, so createByReal(360) is 57 revolutions, not one.
+
+EACH run_script RUNS IN A FRESH NAMESPACE. Nothing you assign survives into
+your next script — only the names above are pre-injected, plus whatever is now
+in the Fusion DOCUMENT. So do not reach for a variable from an earlier step:
+re-fetch it from the document instead.
+  WRONG (next script):  ci = ext.createInput(...)          # ext is gone
+  RIGHT:                ext = root.features.extrudeFeatures
+                        s   = root.sketches.itemByName('BaseProfile')
+                        body = root.bRepBodies.itemByName('MugBody')
+The sketches, bodies and parameters persist — the Python variables pointing at
+them do not.
 
 CRITICAL — Fusion internal units are CENTIMETRES. Always go through the helpers.
 
@@ -153,7 +165,8 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   Use poly() and the loop cannot be open:
       s = root.sketches.add(root.xZConstructionPlane)
       s.name = 'BaseProfile'
-      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # mm, closes itself
+      # NOTE the negative height — on xZ, sketch-Y runs DOWNWARD in the model.
+      poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
       print('profiles:', s.profiles.count)              # ALWAYS check: must be > 0
   Then take the profile through profile_of(), which explains the failure
   instead of raising an index error:
@@ -168,11 +181,11 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   straight segments either side of it, and draw the straights with
   addByTwoPoints so you control both ends.
       arc = s.sketchCurves.sketchArcs.addByThreePoints(
-                p3d(30, 0), p3d(34, 50), p3d(30, 100))   # start, mid, end
+                p3d(30, 0), p3d(34, -50), p3d(30, -100))  # start, mid, end
       lines = s.sketchCurves.sketchLines
-      lines.addByTwoPoints(p3d(30, 100), p3d(0, 100))    # rim, from the arc END
-      lines.addByTwoPoints(p3d(0, 100), p3d(0, 0))       # axis
-      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))        # base, back to arc START
+      lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))   # rim, from the arc END
+      lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))       # axis
+      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))         # base, back to arc START
 
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   The half-profile is the SECTION THROUGH THE WALL, and its shape decides the
@@ -180,17 +193,34 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   up the outer wall, back across the rim. It must have a FLAT BOTTOM segment
   (from the axis out to the wall) or the part revolves to a point and cannot
   stand up.
+
+  ON THE xZ PLANE, SKETCH-Y RUNS DOWNWARD IN THE MODEL. Sketch-Y +100 becomes
+  world z = -100, verified against Fusion. So HEIGHT IS NEGATIVE SKETCH-Y: put
+  the base at y=0 and the rim at y=-height. Get this backwards and the part
+  hangs below the origin with its rim at the bottom — an upside-down mug whose
+  open end faces the table, and whose base_footprint_mm2 reads the RIM area, so
+  the stance check passes on a part that is inverted.
+
       s = root.sketches.add(root.xZConstructionPlane)
-      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # Ø60 x 100 tall
+      # base at y=0, rim at y=-100  ->  the body stands from z=0 up to z=100
+      poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)])   # Ø60 x 100 tall
       rev = root.features.revolveFeatures
       ri = rev.createInput(profile_of(s), root.zConstructionAxis,
                            adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
       ri.setAngleExtent(False, val_deg(360))
       body = rev.add(ri).bodies.item(0)
       body.name = 'MugBody'
+      bb = body.boundingBox   # ALWAYS check: min z ~0, and the narrow end down
+      print(f"z {bb.minPoint.z*10:.0f}..{bb.maxPoint.z*10:.0f} mm")
+
   A taper means the base is NARROWER THAN THE RIM BUT STILL WIDE — e.g.
-  (0,0), (24,0), (30,100), (0,100) for a Ø48 foot under a Ø60 rim. Taking the
+  (0,0), (24,0), (30,-100), (0,-100) for a Ø48 foot under a Ø60 rim. Taking the
   base to x=0 makes a cone, not a taper.
+  VERIFY IT LANDED THE RIGHT WAY UP rather than trusting the sign: after the
+  revolve, read the bounding box. min z should be ~0 (the part sits on the
+  origin plane), and the base_footprint_mm2 in the returned state should match
+  the FOOT diameter, not the rim. If z runs negative, the profile was mirrored —
+  negate the height coordinates and rebuild.
 
 SHELL (hollow the body, open the top face)
   body = root.bRepBodies.item(0)
@@ -213,9 +243,39 @@ FILLET / CHAMFER
 HOLE (circle sketch + cut-extrude)
   hs = root.sketches.add(root.xYConstructionPlane)
   hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 15), mm(2.5))   # Ø5
-  ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  ext = root.features.extrudeFeatures      # each script starts with a CLEAN
+                                           # namespace — re-fetch it here
+  ci = ext.createInput(profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)
   ci.setDistanceExtent(False, val_mm(200))
   ext.add(ci)
+
+COUNTERBORED / COUNTERSUNK HOLE (a screw head needs somewhere to sit — a
+       mounting hole in a bracket or enclosure lid almost always wants one)
+  Two CONCENTRIC cut-extrudes, using only the cut-extrude above. Counterbore
+  for a cap/socket head, countersink for a flat head.
+  # M4 cap screw: Ø4.5 clearance through, Ø8 x 4 deep pocket for the head
+  cs = root.sketches.add(root.xYConstructionPlane)
+  cs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 0), mm(4))    # Ø8
+  ext = root.features.extrudeFeatures
+  ci = ext.createInput(profile_of(cs), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  ci.setDistanceExtent(False, val_mm(4))                                # 4 deep
+  ext.add(ci)
+  hs = root.sketches.add(root.xYConstructionPlane)
+  hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 0), mm(2.25))  # Ø4.5
+  hi = ext.createInput(profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  hi.setDistanceExtent(False, val_mm(200))                              # through
+  ext.add(hi)
+  # Head sizes: M3 cap Ø6 x 3 deep, M4 Ø8 x 4, M5 Ø10 x 5. Clearance hole is
+  # the thread + 0.5 (M3->3.4, M4->4.5, M5->5.5). A countersink is the same
+  # idea with a cone: sketch the Ø you want at the surface and taper down to
+  # the clearance Ø, or loft between the two circles.
+
+THREADS ARE NOT WORTH MODELLING HERE. Real helical threads need a swept helix
+  and are slow and fragile to build through this bridge. If the plan calls for a
+  screw-together lid or a threaded boss, build the interfacing geometry as a
+  press/snap fit instead — a 0.2 mm interference or a small lip — and say so in
+  your done summary so it is not mistaken for a thread. If the plan explicitly
+  requires a real thread and nothing else will do, pause and say why.
 
 REFERENCE / INSPECT EXISTING GEOMETRY
   body = root.bRepBodies.itemByName('MainBody') or root.bRepBodies.item(0)

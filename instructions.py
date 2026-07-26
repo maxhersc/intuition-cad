@@ -65,6 +65,25 @@ redefine them:
   p3d(x,y,z=0)  Point3D from mm coords:           p3d(25, 0) → Point3D(0.25,0,0)
   val_mm(v)     ValueInput from mm:                val_mm(50) → "50 mm"
   val_deg(d)    ValueInput from degrees:           val_deg(360) → "360 deg"
+  poly(sketch, [(x,y), ...])   draw a GUARANTEED-CLOSED polyline (mm)
+  profile_of(sketch, i=0)      that sketch's profile, or a clear error saying
+                               why it has none
+
+These are BARE NAMES in your namespace. There is no adsk.core.val_deg, and no
+adsk.core.degrees — reaching for either is an AttributeError. Never use
+ValueInput.createByReal() for an angle either: it takes RADIANS, so
+createByReal(360) is 57 revolutions rather than one.
+
+EACH run_script RUNS IN A FRESH NAMESPACE.  Nothing you assign survives into
+your next script — only the names above are pre-injected, plus whatever is now
+in the Fusion DOCUMENT.  Never reach for a variable from an earlier step;
+re-fetch it from the document:
+  WRONG (next script):  prof = sketch.profiles.item(0)     # sketch is gone
+  RIGHT:                sketch = root.sketches.itemByName('BaseProfile')
+                        extrudes = root.features.extrudeFeatures
+                        body = root.bRepBodies.itemByName('Cylinder')
+The sketches, bodies and parameters persist — the Python variables pointing at
+them do not.
 
 CRITICAL — Fusion internal units are CENTIMETRES.  Always use the helpers.
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
@@ -161,10 +180,41 @@ extrudes.add(extInput)
 # Symmetric extrude (equal distance each side)
 extInput.setSymmetricExtent(val_mm(25), True)
 
+─── CLOSED PROFILES — READ BEFORE ANY EXTRUDE OR REVOLVE ─────────────────────
+
+# A profile exists only when the curves form ONE closed loop: each curve must
+# END exactly where the next BEGINS, and the last returns to the first.
+# Independent addByTwoPoints calls with a gap between them give
+# profile_count = 0, and the feature then fails with the unhelpful
+# "RuntimeError: 3 : Bad index parameter".
+sketch = root.sketches.add(root.xZConstructionPlane)
+sketch.name = 'BaseProfile'
+# On xZ, sketch-Y runs DOWNWARD in the model: height is NEGATIVE sketch-Y,
+# so the base sits at y=0 and the rim at y=-height. Verified against Fusion.
+poly(sketch, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
+print('profiles:', sketch.profiles.count)              # ALWAYS check: must be > 0
+prof = profile_of(sketch)      # explains the failure instead of an index error
+
+# IF profile_count IS 0, CORRECT AN ENDPOINT. Do NOT close it by adding a line
+# across the shape: that makes a closed region, but the WRONG one — it is how
+# a mug half-profile becomes a triangle and revolves into a cone.
+# Arcs in a closed loop need the SAME endpoints as their neighbours:
+arc = sketch.sketchCurves.sketchArcs.addByThreePoints(
+          p3d(30, 0), p3d(34, -50), p3d(30, -100))     # start, mid, end
+lines = sketch.sketchCurves.sketchLines
+lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))      # from the arc END
+lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))
+lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
+
 ─── REVOLVE ──────────────────────────────────────────────────────────────────
 
-# Revolve the profile 360° around the Z axis (for vases, bottles, etc.)
-# Sketch the half-profile on xZConstructionPlane with axis-side at x=0
+# Revolve the profile 360° around the Z axis (for mugs, vases, bottles, etc.)
+# Sketch the half-profile on xZConstructionPlane with axis-side at x=0.
+# The half-profile is the SECTION THROUGH THE WALL, and it needs a FLAT BOTTOM
+# segment running from the axis out to the wall — otherwise the part revolves
+# to a point and cannot stand up. A taper means the base is NARROWER THAN THE
+# RIM BUT STILL WIDE, e.g. (0,0), (24,0), (30,100), (0,100). Taking the base
+# to x=0 makes a cone, not a taper.
 prof = sketch.profiles.item(0)
 revolves = root.features.revolveFeatures
 revInput = revolves.createInput(
@@ -364,6 +414,8 @@ STATE JSON SCHEMA  (injected before your first tool call,
       "is_solid": true,
       "face_count": 3,
       "edge_count": 2,
+      "bbox_fill": 0.785,
+      "base_footprint_mm2": 7853.98,
       "bounding_box_mm": {
         "min": [0.0, 0.0, 0.0],
         "max": [100.0, 100.0, 50.0]
@@ -387,6 +439,19 @@ Reading bounding-box dimensions from the state:
   width  = bounding_box_mm.max[0] - bounding_box_mm.min[0]
   depth  = bounding_box_mm.max[1] - bounding_box_mm.min[1]
   height = bounding_box_mm.max[2] - bounding_box_mm.min[2]
+
+Two fields tell you the SHAPE, which a bounding box cannot — a mug and a cone
+can share an envelope:
+  bbox_fill            fraction of its own bounding box the body fills.
+                       ~1.0 block, ~0.79 cylinder, ~0.26 CONE, and a properly
+                       shelled vessel is far below the solid of the same size.
+                       A vessel near 0.26 means you revolved a triangle.
+  base_footprint_mm2   flat area on the bottom — "can it stand up". Near 0
+                       means the part balances on a point or an edge. If the
+                       field is ABSENT it could not be measured; do not read
+                       that as zero.
+
+profile_count on a sketch is your closure check: 0 means the loop is open.
 
 ════════════════════════════════════════════════════════════
 DESIGN STRATEGY

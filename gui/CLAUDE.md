@@ -20,7 +20,7 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
 - **User input goes back** via `POST /api/message` `{text, history, image?}`,
   pauses via `POST /api/answer` `{text}`, a running pipeline is stopped via
   `POST /api/cancel` `{}`, and geometry is rolled back via `POST /api/revert`
-  `{marker, params}`. `GET /api/render` serves the latest render. `image`
+  `{marker, params, design}`. `GET /api/render` serves the latest render. `image`
   is an optional reference photo the user attaches with the `+` button in the
   composer, sent as a `data:` URL; the server decodes it to
   `llm.REFERENCE_PATH`, forces the design path (skipping triage), and shows it to
@@ -118,8 +118,8 @@ discarded — and if any of that was a design run, the geometry it built has to
 come off the Fusion design too, or the next run would build on top of work the
 user just retracted.
 
-That's what a run's **`baseline`** is for: `{marker, params}`, captured in
-`handle()` from the **first** `state` event of that run. `run_pipeline` emits
+That's what a run's **`baseline`** is for: `{marker, params, design}`, captured
+in `handle()` from the **first** `state` event of that run. `run_pipeline` emits
 that one before any building starts, so it describes the design as it was
 *before* the run — timeline length plus the user-parameter names that already
 existed.
@@ -131,6 +131,15 @@ already uses to undo a failed script. The revert happens **before** the
 transcript is truncated — if it fails, nothing is resent, so the conversation
 and the design stay in agreement. A partial rollback (`complete: false`) still
 proceeds but reports what it couldn't remove.
+
+**`design` is the safety interlock, not decoration.** `marker` is only a
+timeline index, so applied to a document other than the one the baseline came
+from it deletes whatever happens to sit past that index — potentially work this
+system never created. Build something, switch documents, then edit that earlier
+message, and the revert would fire against the newly active design. The add-in
+compares the recorded document name and **refuses** on a mismatch, changing
+nothing. A request without `design` (a client older than the check) is allowed
+through and logged.
 
 ## The dot-wave background
 

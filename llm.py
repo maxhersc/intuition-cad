@@ -19,7 +19,10 @@ injects the current Fusion design state into every prompt so the LLM always
 knows what geometry exists.
 """
 
+import ast
+import builtins
 import concurrent.futures
+import difflib
 import json
 import os
 import shutil
@@ -349,16 +352,23 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script)
 
 
-def revert_design_to(timeline_marker: int, param_names: list[str]) -> dict:
+def revert_design_to(timeline_marker: int, param_names: list[str],
+                     design_name: str = "") -> dict:
     """
     Roll the design back to a baseline recorded at the start of a design run:
     delete timeline features past *timeline_marker* and any user parameter not
     in *param_names*. Used when the user edits an earlier message, discarding
     the run that produced the geometry. Returns the full response dict.
+
+    *design_name* is the document the baseline was recorded in. The add-in
+    refuses to revert a different one: the marker is only an index, so applied
+    to another design it would delete whatever happened to sit past it — which
+    could be work this system never created.
     """
     return send_request_to_fusion("revert",
                                   timeline_marker=int(timeline_marker),
-                                  param_names=list(param_names))
+                                  param_names=list(param_names),
+                                  design_name=str(design_name))
 
 
 def ensure_fusion_ready():
@@ -389,6 +399,12 @@ _VIEW_SYNC_TOLERANCE_S = 120
 #: "WHAT YOU RECEIVE" section of agents/analysisAgent.py.
 _SHEET_CELL = (640, 360)
 
+#: Timeline entries shown in the state text before the middle is elided. Must
+#: comfortably exceed a typical part's feature count so nothing is hidden on
+#: ordinary work; the elision keeps both the base construction and the
+#: finishing pass visible on long ones.
+TIMELINE_SHOWN = 24
+
 
 def _fresh_views() -> dict[str, Path]:
     """Ortho renders written alongside the current ISO render, if any."""
@@ -402,13 +418,19 @@ def _fresh_views() -> dict[str, Path]:
     return fresh
 
 
-def build_review_sheet() -> Path | None:
-    """Composite ISO + orthographic renders into one labelled 2x2 image.
+def build_review_sheet(reference: Path | None = None) -> Path | None:
+    """Composite the renders — and the user's reference photo — into one image.
 
     A single ISO screenshot hides exactly what a design review needs to see —
     true proportions, stance, symmetry, and whether edges are broken. Fusion
     can only save one viewport at a time, and the vision endpoint takes one
-    image per call, so the four views are stitched here.
+    image per call, so the views are stitched here.
+
+    *reference*, when given, is added as a final labelled cell. Without it the
+    photo a user attached reaches only the requirements stage, where it is
+    compressed into a text spec and then discarded — so on a "make me this"
+    request nothing ever compares the built part to the picture, which is the
+    single judgement that request is asking for.
 
     Returns the sheet, or None when it cannot be built — a missing Pillow, an
     add-in too old to write the ortho views, or any compositing failure. Every
@@ -426,16 +448,20 @@ def build_review_sheet() -> Path | None:
     try:
         cells = [("ISO", RENDER_PATH)] + [(k, views[k]) for k in RENDER_VIEW_PATHS
                                           if k in views]
+        if reference is not None and Path(reference).exists():
+            cells.append(("WANTED", Path(reference)))
         cw, ch = _SHEET_CELL
         gutter = 4
-        sheet = Image.new("RGB", (cw * 2 + gutter, ch * 2 + gutter), (32, 34, 38))
+        rows = (len(cells) + 1) // 2
+        sheet = Image.new("RGB", (cw * 2 + gutter, ch * rows + gutter * (rows - 1)),
+                          (32, 34, 38))
 
         try:
             font = ImageFont.load_default(size=26)
         except TypeError:      # Pillow < 10.1 — no scalable default font
             font = ImageFont.load_default()
 
-        for i, (label, path) in enumerate(cells[:4]):
+        for i, (label, path) in enumerate(cells):
             with Image.open(path) as img:
                 tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
             draw = ImageDraw.Draw(tile)
@@ -453,9 +479,10 @@ def build_review_sheet() -> Path | None:
         return None
 
 
-def review_image() -> Path | None:
+def review_image(reference: Path | None = None) -> Path | None:
     """The best image available for a design review: sheet > ISO > nothing."""
-    return build_review_sheet() or (RENDER_PATH if RENDER_PATH.exists() else None)
+    return (build_review_sheet(reference)
+            or (RENDER_PATH if RENDER_PATH.exists() else None))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -524,13 +551,24 @@ def format_state_for_prompt(state: dict | None) -> str:
 
     timeline = state.get("timeline", [])
     if timeline:
-        tl_str = "  →  ".join(
-            f"{t.get('name', '?')}({t.get('entity_type', '?')})"
-            for t in timeline[:12]
-        )
-        if len(timeline) > 12:
-            tl_str += f"  [+{len(timeline) - 12} more]"
-        lines.append(f"Timeline: {tl_str}")
+        def _entry(t):
+            return f"{t.get('name', '?')}({t.get('entity_type', '?')})"
+
+        # Elide the MIDDLE, never the end. Truncating the tail — which is what
+        # timeline[:12] did — systematically hid the finishing features, because
+        # fillets and chamfers are built last by design. The inspector is asked
+        # to confirm the part was finished and the builder to confirm the fillet
+        # is in the timeline, so cutting the tail removed exactly the evidence
+        # both were told to look for, on precisely the parts complex enough to
+        # need checking.
+        if len(timeline) <= TIMELINE_SHOWN:
+            shown = [_entry(t) for t in timeline]
+        else:
+            half = TIMELINE_SHOWN // 2
+            shown = ([_entry(t) for t in timeline[:half]]
+                     + [f"… {len(timeline) - 2 * half} more …"]
+                     + [_entry(t) for t in timeline[-half:]])
+        lines.append(f"Timeline ({len(timeline)}): " + "  →  ".join(shown))
 
     return "\n".join(lines)
 
@@ -538,6 +576,138 @@ def format_state_for_prompt(state: dict | None) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 # Prompt builders
 # ═══════════════════════════════════════════════════════════════════════════
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Pre-flight script validation
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Names the add-in pre-injects into every script's namespace. Keep in sync
+#: with execute_user_script() in fusion_addin/ai_CAD_action_runner/.
+FUSION_SCRIPT_GLOBALS = frozenset({
+    "adsk", "app", "ui", "design", "root",
+    "mm", "p3d", "val_mm", "val_deg", "poly", "profile_of",
+})
+
+#: Helpers that are bare names, never attributes. Reaching for
+#: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
+#: that cost three round-trips in a single observed run.
+_BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly", "profile_of"})
+_ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
+                "createByRealAngle": "val_deg"}
+
+
+class _BoundNames(ast.NodeVisitor):
+    """Every name the script binds anywhere — deliberately scope-insensitive.
+
+    Over-approximating what is defined means a name used before assignment
+    slips through; under-approximating would reject working scripts. False
+    negatives are cheap here (Fusion still reports them), false positives are
+    not — they would block a correct build.
+    """
+
+    def __init__(self):
+        self.names: set[str] = set()
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.names.add(node.id)
+        self.generic_visit(node)
+
+    def visit_arg(self, node):
+        self.names.add(node.arg)
+        self.generic_visit(node)
+
+    def _visit_def(self, node):
+        self.names.add(node.name)
+        self.generic_visit(node)
+
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _visit_def
+
+    def visit_alias(self, node):
+        self.names.add((node.asname or node.name).split(".")[0])
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node):
+        if node.name:
+            self.names.add(node.name)
+        self.generic_visit(node)
+
+    def _visit_scope_decl(self, node):
+        self.names.update(node.names)
+        self.generic_visit(node)
+
+    visit_Global = visit_Nonlocal = _visit_scope_decl
+
+
+def check_script(script: str) -> str | None:
+    """Reject a script that cannot possibly run, before Fusion is involved.
+
+    A round-trip to Fusion is the slowest step in the loop, and spending one
+    to discover a typo is pure waste — an observed run lost a step to `_s`
+    where `s` was meant, and three more to `adsk.core.degrees` /
+    `adsk.core.val_deg`. Catching these here turns a wasted step into an
+    immediate, precise correction.
+
+    Returns an error string to hand back to the agent, or None if the script
+    looks runnable. Only flags what is certainly wrong.
+    """
+    if not script or not script.strip():
+        return "The script is empty — send the code you want Fusion to run."
+
+    try:
+        tree = ast.parse(script)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        return (f"SyntaxError{where}: {exc.msg}. The script was NOT sent to "
+                f"Fusion — fix the syntax and resend.")
+
+    problems: list[str] = []
+
+    # adsk.core.val_deg(...) and friends — a helper reached for as an attribute
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        base = node.value
+        if not (isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name)
+                and base.value.id == "adsk"):
+            continue
+        if node.attr in _BARE_HELPERS:
+            problems.append(
+                f"`adsk.{base.attr}.{node.attr}` does not exist — {node.attr}() is "
+                f"a bare helper already in your namespace. Write {node.attr}(...)."
+            )
+        elif node.attr in _ANGLE_TYPOS:
+            problems.append(
+                f"`adsk.{base.attr}.{node.attr}` does not exist. Use "
+                f"{_ANGLE_TYPOS[node.attr]}() for angles, e.g. val_deg(360)."
+            )
+
+    bound = _BoundNames()
+    bound.visit(tree)
+    known = bound.names | FUSION_SCRIPT_GLOBALS | set(dir(builtins))
+    undefined = sorted({
+        n.id for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        and n.id not in known
+    })
+    for name in undefined:
+        hint = ""
+        # 0.6 rather than a stricter ratio so a leading-underscore slip still
+        # matches: `_s` vs `s` scores 0.67, and that exact typo cost a whole
+        # Fusion round-trip. A wrong suggestion is only ever a hint.
+        close = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
+        if close:
+            hint = f" Did you mean `{close[0]}`?"
+        problems.append(f"`{name}` is not defined.{hint}")
+
+    if not problems:
+        return None
+    return (
+        "The script was NOT sent to Fusion — it would have failed immediately:\n"
+        + "\n".join(f"  • {p}" for p in problems)
+        + "\nFix these and resend. Nothing in the design has changed."
+    )
+
 
 def _condense_error(error: str) -> str:
     """Reduce a Fusion traceback to the part the agent can actually act on.
@@ -934,6 +1104,24 @@ def agentic_design_loop(user_prompt: str) -> str:
         elif tool == "run_script":
             script = tool_call["script"]
             _print_script_panel(script)
+
+            # Cheapest possible failure: reject a script that cannot run
+            # before spending a Fusion round-trip on it. State is untouched,
+            # so it is carried forward rather than re-read.
+            preflight = check_script(script)
+            if preflight:
+                _print_script_result(False, preflight.splitlines()[1].strip()
+                                     if len(preflight.splitlines()) > 1 else preflight)
+                step = {
+                    "tool": "run_script", "thought": thought, "script": script,
+                    "status": "failure", "stdout": "", "error": preflight,
+                    "state_text": state_text,
+                }
+                steps.append(step)
+                log_step(run_dir, tool_call_num, tool_call,
+                         {"status": "preflight_rejected", "error": preflight})
+                continue
+
             _set_status("executing script in Fusion...")
 
             response      = run_script_in_fusion(script)

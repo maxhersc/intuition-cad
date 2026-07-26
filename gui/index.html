@@ -711,7 +711,8 @@ async function revertDesign(baseline){
   try {
     const r = await fetch("/api/revert", {
       method: "POST", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({marker: baseline.marker, params: baseline.params || []}),
+      body: JSON.stringify({marker: baseline.marker, params: baseline.params || [],
+                            design: baseline.design || ""}),
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) return { error: data.error || ("HTTP " + r.status) };
@@ -870,7 +871,12 @@ function handle(ev){
       // built, so it *is* the pre-run baseline: what to roll back to if this
       // run is later discarded by editing an earlier message.
       if (!r.baseline){
+        // design_name is recorded so the revert cannot fire against a
+        // DIFFERENT document than the one this run built in — the marker is
+        // just an index, and applied to another design it would delete
+        // whatever happened to sit past it.
         r.baseline = { marker: ev.state.timeline?.length || 0,
+                       design: ev.state.design_name || "",
                        params: (ev.state.parameters||[]).map(x => x.name).filter(Boolean) };
       }
       // Diff against the previous state to show what this step actually changed.

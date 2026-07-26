@@ -1,0 +1,238 @@
+"""fusion_selftest.py — does it actually tell a working add-in from a broken one?
+
+The self-test exists so the user can validate what these tests cannot: the
+add-in's behaviour inside Fusion. That only helps if it reports correctly, and
+a self-test that passes against a broken add-in is worse than none — so drive
+it against a fake bridge in three states and check the verdict each time.
+
+Fusion is replaced at llm.run_script_in_fusion, the same seam the pipeline
+mocks.
+"""
+
+import importlib
+import io
+import contextlib
+
+from _harness import check, report, section
+
+import llm
+
+CYLINDER = {"name": "SelfTestCylinder", "volume_cm3": 282.7, "is_solid": True,
+            "face_count": 3, "edge_count": 2, "bbox_fill": 0.785,
+            "base_footprint_mm2": 2827.4,
+            "bounding_box_mm": {"min": [-30, -30, 0], "max": [30, 30, 100]}}
+CONE = {"name": "SelfTestCone", "volume_cm3": 94.2, "is_solid": True,
+        "face_count": 2, "edge_count": 1, "bbox_fill": 0.262,
+        "base_footprint_mm2": 0.0,
+        "bounding_box_mm": {"min": [-30, -30, 0], "max": [30, 30, 100]}}
+
+
+class Bridge:
+    """Stands in for the add-in. *flavour* picks which one is installed."""
+
+    def __init__(self, flavour):
+        self.flavour = flavour
+        self.scripts = []
+
+    def __call__(self, script):
+        self.scripts.append(script)
+        if "MISSING:" in script:
+            missing = "" if self.flavour != "stale" else "poly,profile_of"
+            return {"status": "success", "stdout": f"MISSING:{missing}",
+                    "state": {}, "error": None}
+        if "profile_of(s)" in script and "poly" not in script:
+            # the deliberately-open sketch: the add-in should explain itself
+            msg = ("Sketch 'SelfTestOpen' has 1 curve(s) but 0 profiles: the "
+                   "curves do not form a closed loop"
+                   if self.flavour != "stale"
+                   else "RuntimeError: 3 : Bad index parameter")
+            return {"status": "failure", "stdout": "", "state": {}, "error": msg}
+        if "PROFILES:" in script:
+            return {"status": "success", "stdout": "PROFILES:1",
+                    "state": {}, "error": None}
+        if "spin(" in script:
+            # The self-test measures inside the script and prints MEASURED lines,
+            # because the bodies live in a scratch document that is closed before
+            # the response is written.
+            foot_cyl, foot_cone = 2827.4, 0.0
+            zmin = 0.00
+            if self.flavour == "no_planarity":
+                foot_cyl = foot_cone = -1        # unmeasurable, NOT zero
+            if self.flavour == "inverted":
+                zmin = -100.0                    # half-profile built upside down
+                foot_cone = 2827.4               # the rim reads as a healthy base
+            out = (f"MEASURED Cylinder zmin={zmin:.2f} zmax={zmin + 100:.2f} "
+                   f"fill=0.785 foot={foot_cyl}\n"
+                   f"MEASURED Cone zmin={zmin:.2f} zmax={zmin + 100:.2f} "
+                   f"fill=0.262 foot={foot_cone}\n"
+                   "SCRATCH CLOSED active=Untitled\n")
+            return {"status": "success", "stdout": out, "error": None, "state": {}}
+        return {"status": "success", "stdout": "", "state": {"bodies": []},
+                "error": None}
+
+
+def _write_stub_render(path):
+    """A stand-in render that is a REAL image when Pillow is around.
+
+    Writing arbitrary bytes made this suite pass without Pillow and fail with
+    it: the self-test could not composite an unreadable file, and reported it
+    as a genuine failure — correctly. The fixture was the problem, so it now
+    produces something Pillow can actually open.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        path.write_bytes(b"stub")       # no compositing will be attempted
+        return
+    Image.new("RGB", (64, 36), (80, 90, 110)).save(path, "PNG")
+
+
+def run_selftest(flavour):
+    """Run the self-test against a fake add-in; return (exit_code, output)."""
+    bridge = Bridge(flavour)
+    selftest = importlib.import_module("fusion_selftest")
+    importlib.reload(selftest)
+
+    original_run, original_ready = llm.run_script_in_fusion, llm.ensure_fusion_ready
+    original_views = {p: p.exists() for p in
+                      [llm.RENDER_PATH, *llm.RENDER_VIEW_PATHS.values()]}
+    llm.run_script_in_fusion = bridge
+    llm.ensure_fusion_ready = lambda: None
+    selftest.llm = llm
+    # Never hit the network from the suite: supply a key and substitute the
+    # model lister. The "dead_model" flavour drops the vision model to prove a
+    # retired model is reported rather than surfacing later as an opaque
+    # mid-run failure; "no_key" proves the missing-key path.
+    import os as _os
+    live = {llm.MODEL, llm.CODE_MODEL, llm.VISION_MODEL, "other/model"}
+    if flavour == "dead_model":
+        live.discard(llm.VISION_MODEL)
+    key_before = _os.environ.get("NVIDIA_API_KEY")
+    if flavour == "no_key":
+        _os.environ.pop("NVIDIA_API_KEY", None)
+        _os.environ.pop("NVIDIA_API_TOKEN", None)
+    else:
+        _os.environ["NVIDIA_API_KEY"] = "nvapi-test-key-not-real"
+    _orig_provider = selftest.check_provider
+    selftest.check_provider = lambda lister=None: _orig_provider(lambda k: live)
+    # Booby-trap the real network path: if anything reaches it, the suite fails
+    # loudly rather than quietly spending the user's API quota on a unit test.
+    def _no_network(_key):
+        raise AssertionError("the suite must never call list_models()")
+    selftest.list_models = _no_network
+    made = []
+    try:
+        for path, existed in original_views.items():
+            if not existed:
+                _write_stub_render(path)
+                made.append(path)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = selftest.main()
+        return code, buf.getvalue()
+    finally:
+        llm.run_script_in_fusion, llm.ensure_fusion_ready = original_run, original_ready
+        for path in made:
+            path.unlink(missing_ok=True)
+        llm.REVIEW_SHEET_PATH.unlink(missing_ok=True)
+        if key_before is None:
+            _os.environ.pop("NVIDIA_API_KEY", None)
+        else:
+            _os.environ["NVIDIA_API_KEY"] = key_before
+
+
+import sys  # noqa: E402
+sys.argv = ["fusion_selftest.py"]
+
+section("a correctly installed add-in")
+code, out = run_selftest("healthy")
+check("reports success", code == 0, f"exit {code}")
+check("confirms the helpers are injected", "is injected" in out)
+check("confirms poly() closes a profile", "usable profile" in out)
+check("confirms the cylinder has a real base", "real flat base" in out)
+check("confirms the cone has none", "no flat base" in out)
+check("distinguishes the two by fill alone", "distinguishable by fill" in out)
+check("no FAIL lines", "FAIL" not in out, out if "FAIL" in out else "")
+
+section("a stale add-in — the failure the user is most likely to hit")
+code, out = run_selftest("stale")
+check("reports failure", code == 1, f"exit {code}")
+check("names the missing helpers", "poly" in out and "profile_of" in out)
+check("says the add-in is out of date", "out of date" in out)
+check("gives the exact fix", "install_action_runner_addin.py" in out)
+check("catches the opaque index error coming back",
+      "index error" in out or "Bad index" in out)
+
+section("planarity detection not working in this Fusion build")
+code, out = run_selftest("no_planarity")
+check("reports failure rather than passing quietly", code == 1, f"exit {code}")
+check("says it could not be measured", "could not be measured" in out)
+check("explains the consequence for reviewers",
+      "fall back to the render" in out)
+check("does NOT claim the cylinder has no base",
+      "a cylinder reports a real flat base" not in out.replace(
+          "base_footprint_mm2 could not be measured", ""))
+
+section("a retired model is caught before it looks like a broken pipeline")
+# NVIDIA retires models outright; this project lost three coder models that way.
+# Unchecked, it surfaces mid-run as an opaque error and sends you debugging the
+# pipeline instead of the config.
+code, out = run_selftest("dead_model")
+check("a missing model fails the self-test", code == 1, f"exit {code}")
+check("  ...naming the model", llm.VISION_MODEL in out)
+check("  ...saying it may be retired", "may be" in out and "retired" in out)
+check("  ...and where to find a replacement", "build.nvidia.com" in out)
+check("  ...while the models that DO exist still pass", "is available" in out)
+
+check("no key configured is reported plainly, not as a model failure",
+      "an NVIDIA API key is configured" in run_selftest("no_key")[1])
+_, nk = run_selftest("no_key")
+check("  ...and it says where to set it", ".env.example" in nk)
+check("  ...and skips the model check rather than erroring",
+      "skipping the model check" in nk)
+
+section("the probe scripts are valid where the mock cannot see them")
+# The mocked bridge matches on a substring and returns canned stdout, so it never
+# EXECUTES the probe scripts — and that hid a real bug: dir() was called inside a
+# list comprehension, which has its own scope in Python 3, so the helper check
+# reported every name missing including adsk and root. It told the user a fresh
+# add-in was stale. Executing the scripts here closes that blind spot.
+import fusion_selftest as _st  # noqa: E402
+
+probe = _st.HELPER_PROBE
+check("the probe captures `present` before the comprehension",
+      probe.index("present = set(") < probe.index("for n in"))
+check("  ...and does not call dir() inside it",
+      "in dir()]" not in probe and "dir()]" not in probe)
+
+# Execute it for real against a namespace that HAS every helper: it must report
+# none missing. The old dir()-in-comprehension form printed them all.
+NAMES = sorted(llm.FUSION_SCRIPT_GLOBALS)
+for label, ns_names, expect in (
+        ("every helper present", NAMES, ""),
+        ("two helpers absent", [n for n in NAMES if n not in ("poly", "profile_of")],
+         "poly,profile_of"),
+):
+    ns = {n: object() for n in ns_names}
+    captured = []
+    ns["print"] = captured.append
+    exec(probe % (NAMES,), ns)
+    line = next((c for c in captured if c.startswith("MISSING:")), "")
+    check(f"  {label} -> {expect!r}", line == f"MISSING:{expect}", f"got {line!r}")
+
+section("a half-profile built the wrong way up")
+# The bug that evaded every static check and every deterministic state signal:
+# a positive-Y half-profile on xZ builds the part hanging below the origin with
+# its rim at the bottom, and base_footprint_mm2 then measures the RIM as a
+# healthy base — so fill, footprint and envelope all read fine. Only the z range
+# gives it away, which is why the self-test asserts it.
+code, out = run_selftest("inverted")
+check("an inverted build is reported as a failure", code == 1, f"exit {code}")
+check("  ...naming the origin plane as the test", "origin plane" in out)
+check("  ...showing the negative z range", "-100" in out)
+check("  ...and explaining what it means",
+      "upside down" in out and "mirrored" in out)
+check("  ...while the footprint still looks healthy, which is the trap",
+      "real flat base" in out)
+
+raise SystemExit(report(min_checks=30))

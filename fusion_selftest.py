@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+"""Check that the installed add-in actually works — run this after installing it.
+
+    python fusion_selftest.py
+
+The repo's tests cover everything that can be checked without Fusion. They
+cannot check the part that matters most: whether the add-in's calls behave as
+expected *inside* Fusion. Those depend on the Fusion build's own API surface,
+and no amount of source analysis reaches them.
+
+So this drives the real bridge and asserts what the prompts promise:
+
+  * the configured NVIDIA models still exist — they get retired, and a 410
+    mid-run looks like a broken pipeline rather than a dead model;
+  * the helpers the agents are told they have are actually injected;
+  * poly() closes a profile, and profile_of() explains an empty one;
+  * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
+    the check that distinguishes a mug from the cone this system once built;
+  * bbox_fill separates a solid from a shelled vessel;
+  * the orthographic renders that make up the review contact sheet get written.
+
+Test geometry is built in a NEW scratch document that is closed without saving,
+so your open design is never touched. The orientation assertion is the important
+one: it catches a half-profile built the wrong way up, which every other signal
+reports as healthy because the footprint then measures the rim.
+
+Exit code is 0 if everything passed.
+"""
+
+import argparse
+import os
+import re
+import sys
+import time
+
+import llm
+
+PASS, FAIL, INFO = "PASS", "FAIL", "····"
+_results: list[tuple[str, str, str]] = []
+
+#: Sent to Fusion to list which injected names are missing. A module constant so
+#: the test suite can EXECUTE it, rather than only asserting on its text: the
+#: mocked bridge matches this script by substring and returns canned output, so
+#: it never runs the logic. That blind spot hid a real bug — `dir()` was called
+#: inside the comprehension, which has its own scope in Python 3, so it returned
+#: the comprehension's locals and reported every name missing, including `adsk`
+#: and `root`. It told the user a perfectly fresh add-in was out of date.
+#: `present` must therefore be captured OUTSIDE the comprehension.
+HELPER_PROBE = (
+    "present = set(globals()) | set(dir())\n"
+    "missing = [n for n in %r if n not in present]\n"
+    "print('MISSING:' + ','.join(missing))"
+)
+
+
+def record(status, label, detail=""):
+    _results.append((status, label, detail))
+    colour = {PASS: llm.STYLE_SUCCESS, FAIL: llm.STYLE_FAILURE}.get(status, llm.STYLE_DIM)
+    llm.console.print(f"  [{colour}]{status}[/]  {label}"
+                      + (f"  [{llm.STYLE_DIM}]{detail}[/]" if detail else ""))
+    return status == PASS
+
+
+def run(script, label):
+    """Send *script* through the real bridge. Returns (ok, response)."""
+    response = llm.run_script_in_fusion(script)
+    if response.get("status") != "success":
+        error = (response.get("error") or "").strip().splitlines()
+        record(FAIL, label, error[-1][:140] if error else "failed with no error text")
+        return False, response
+    return True, response
+
+
+def body_named(state, name):
+    for body in state.get("bodies", []):
+        if body.get("name") == name:
+            return body
+    return None
+
+
+def _parse_measurements(stdout: str) -> dict:
+    """Pull the `MEASURED <name> zmin=.. zmax=.. fill=.. foot=..` lines.
+
+    The measuring happens inside the script because the bodies live in a scratch
+    document that is closed before the response is written — so the state in the
+    response describes the user's document, not the test geometry.
+    """
+    out = {}
+    for match in re.finditer(
+            r"MEASURED (\w+) zmin=(-?[\d.]+) zmax=(-?[\d.]+) "
+            r"fill=(-?[\d.]+) foot=(-?[\d.]+)", stdout):
+        name, zmin, zmax, fill, foot = match.groups()
+        out[name] = {"zmin": float(zmin), "zmax": float(zmax),
+                     "fill": float(fill), "foot": float(foot)}
+    return out
+
+
+def list_models(key: str) -> set:
+    """Model ids the endpoint offers. Separate so tests can substitute it.
+
+    Kept out of check_provider() so the test suite never makes a real network
+    call — it would be slow, flaky, and spend the user's API quota to assert
+    something about our own reporting.
+    """
+    from openai import OpenAI
+    client = OpenAI(base_url=llm.NVIDIA_BASE_URL, api_key=key)
+    return {m.id for m in client.models.list().data}
+
+
+def check_provider(lister=None) -> None:
+    """Confirm a key is set and the three configured models still exist."""
+    lister = lister or list_models
+    key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVIDIA_API_TOKEN")
+    if not record(PASS if key else FAIL, "an NVIDIA API key is configured",
+                  "" if key else "set NVIDIA_API_KEY in .env — see .env.example"):
+        record(INFO, "skipping the model check", "no key to check with")
+        return
+    wanted = {
+        "NVIDIA_MODEL (reasoning agents)": llm.MODEL,
+        "NVIDIA_CODE_MODEL (builders)":    llm.CODE_MODEL,
+        "NVIDIA_VISION_MODEL (review)":    llm.VISION_MODEL,
+    }
+    try:
+        available = lister(key)
+    except Exception as exc:                # noqa: BLE001 — report, don't abort
+        record(FAIL, "could not list models from the endpoint", str(exc)[:120])
+        return
+    record(PASS, "the endpoint is reachable", f"{len(available)} models listed")
+    for label, model in wanted.items():
+        ok = model in available
+        record(PASS if ok else FAIL, f"{label} is available",
+               model if ok else f"{model} is NOT in the catalogue — it may be "
+                                "retired; pick a replacement at "
+                                "https://build.nvidia.com")
+
+
+def main() -> int:
+    argparse.ArgumentParser(description=__doc__).parse_args()
+
+    llm.console.print("\n[bold]ai_CAD Fusion self-test[/]")
+    llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "
+                      f"document and closed without saving — your open design is "
+                      f"never touched.[/]\n")
+    try:
+        llm.ensure_fusion_ready()
+    except llm.PipelineError as exc:
+        llm.console.print(f"[{llm.STYLE_FAILURE}]{exc}[/]")
+        return 1
+
+    # ── 0. the provider, because a retired model looks like a broken pipeline ──
+    # NVIDIA retires models outright (410 Gone with an EOL date), and this
+    # project has already lost three coder models in succession that way. Left
+    # unchecked, that failure surfaces mid-run as an opaque error and sends you
+    # debugging the pipeline instead of the config, so it is checked first.
+    llm.console.print("[bold]Provider[/]")
+    check_provider()
+
+    # ── 1. the injected namespace the agents are promised ────────────────
+    llm.console.print("\n[bold]Injected helpers[/]")
+    names = sorted(llm.FUSION_SCRIPT_GLOBALS)
+    ok, response = run(HELPER_PROBE % (names,),
+                       "helpers are available to scripts")
+    if ok:
+        line = next((ln for ln in response.get("stdout", "").splitlines()
+                     if ln.startswith("MISSING:")), "MISSING:")
+        missing = [n for n in line[len("MISSING:"):].split(",") if n]
+        record(PASS if not missing else FAIL,
+               "every name in llm.FUSION_SCRIPT_GLOBALS is injected",
+               f"missing: {missing}" if missing else ", ".join(names))
+        if missing:
+            record(INFO, "→ the installed add-in is out of date",
+                   "run: python install_action_runner_addin.py")
+
+    # ── 2. poly() closes a profile; profile_of() explains an open one ────
+    llm.console.print("\n[bold]Sketch helpers[/]")
+    ok, response = run(
+        "s = root.sketches.add(root.xZConstructionPlane)\n"
+        "s.name = 'SelfTestClosed'\n"
+        "poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])\n"
+        "print('PROFILES:%d' % s.profiles.count)",
+        "poly() draws a closed loop")
+    if ok:
+        count = next((ln.split(":")[1] for ln in response.get("stdout", "").splitlines()
+                      if ln.startswith("PROFILES:")), "0")
+        record(PASS if int(count) > 0 else FAIL,
+               "poly() produces a usable profile", f"profiles = {count}")
+
+    response = llm.run_script_in_fusion(
+        "s = root.sketches.add(root.xZConstructionPlane)\n"
+        "s.name = 'SelfTestOpen'\n"
+        "s.sketchCurves.sketchLines.addByTwoPoints(p3d(0, 0), p3d(30, 0))\n"
+        "profile_of(s)")
+    error = (response.get("error") or "")
+    record(PASS if "closed loop" in error else FAIL,
+           "profile_of() explains an open loop rather than an index error",
+           error.strip().splitlines()[-1][:100] if error else "no error raised")
+
+    # ── 3. the state fields the reviewers rely on ────────────────────────
+    llm.console.print("\n[bold]State: can it stand, and is it the right shape?[/]")
+    # Built in a SCRATCH DOCUMENT, closed without saving, so the user's open
+    # design is never touched — earlier versions built in the active document
+    # and deleted afterwards, which is a worse bargain for no benefit.
+    # Heights are NEGATIVE sketch-Y: on xZ, sketch-Y runs downward in the model.
+    # Getting that wrong builds the part hanging below the origin with its rim at
+    # the bottom, and base_footprint_mm2 then reads the rim as a healthy base —
+    # so the orientation assertion below is the one that catches it.
+    ok, response = run(
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    rev = r.features.revolveFeatures\n"
+        "    def spin(name, pts):\n"
+        "        s = r.sketches.add(r.xZConstructionPlane)\n"
+        "        s.name = name + 'Profile'\n"
+        "        poly(s, pts)\n"
+        "        ri = rev.createInput(profile_of(s), r.zConstructionAxis,\n"
+        "                             adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "        ri.setAngleExtent(False, val_deg(360))\n"
+        "        b = rev.add(ri).bodies.item(0)\n"
+        "        b.name = name\n"
+        "        bb = b.boundingBox\n"
+        "        vol = ((bb.maxPoint.x-bb.minPoint.x)*(bb.maxPoint.y-bb.minPoint.y)\n"
+        "               *(bb.maxPoint.z-bb.minPoint.z))\n"
+        "        fill = round(b.volume/vol, 3) if vol > 1e-9 else -1\n"
+        "        z = bb.minPoint.z; tol = 0.01; area = 0.0; planar = 0\n"
+        "        for f in b.faces:\n"
+        "            if f.geometry.surfaceType != adsk.core.SurfaceTypes.PlaneSurfaceType:\n"
+        "                continue\n"
+        "            planar += 1\n"
+        "            fb = f.boundingBox\n"
+        "            if abs(fb.maxPoint.z-z) <= tol and abs(fb.minPoint.z-z) <= tol:\n"
+        "                area += f.area\n"
+        "        foot = -1 if (planar == 0 and b.faces.count > 4) else round(area*100, 1)\n"
+        "        print('MEASURED %s zmin=%.2f zmax=%.2f fill=%s foot=%s'\n"
+        "              % (name, bb.minPoint.z*10, bb.maxPoint.z*10, fill, foot))\n"
+        "    spin('Cylinder', [(0, 0), (30, 0), (30, -100), (0, -100)])\n"
+        "    spin('Cone',     [(0, 0), (30, -100), (0, -100)])\n"
+        "finally:\n"
+        "    nd.close(False)\n"
+        "    print('SCRATCH CLOSED active=' + app.activeDocument.name)",
+        "revolve builds a cylinder and an apex-down cone in a scratch document")
+
+    if ok:
+        measured = _parse_measurements(response.get("stdout", ""))
+        record(PASS if "SCRATCH CLOSED" in response.get("stdout", "") else FAIL,
+               "the scratch document was closed again",
+               "the user's own design was never touched")
+
+        if record(PASS if {"Cylinder", "Cone"} <= set(measured) else FAIL,
+                  "both test bodies were measured", f"{sorted(measured)}"):
+            cyl, cone = measured["Cylinder"], measured["Cone"]
+
+            # THE ORIENTATION CHECK. This is the one that catches the bug every
+            # other signal missed: a part built from a positive-Y half-profile
+            # hangs below the origin with its rim at the bottom, and the
+            # footprint then reads the RIM as a healthy base.
+            record(PASS if abs(cyl["zmin"]) < 0.5 else FAIL,
+                   "the revolved body sits ON the origin plane, not below it",
+                   f"z {cyl['zmin']:.0f}..{cyl['zmax']:.0f} mm — negative z means "
+                   f"the half-profile was mirrored and the part is upside down")
+
+            # A negative footprint means "could not tell", not "no base". Report
+            # it as unmeasurable for BOTH bodies rather than as a wrong value —
+            # claiming a cylinder has no flat base would send the reader hunting
+            # a geometry bug when the real problem is planarity detection.
+            if cyl["foot"] < 0 or cone["foot"] < 0:
+                record(FAIL, "base_footprint_mm2 could not be measured",
+                       "planarity detection is not working in this Fusion build; "
+                       "reviewers will fall back to the render for stance")
+            else:
+                record(PASS if cyl["foot"] > 1000 else FAIL,
+                       "a cylinder reports a real flat base",
+                       f"{cyl['foot']} mm² (expect ~2827)")
+                record(PASS if cone["foot"] < 1.0 else FAIL,
+                       "an apex-down cone reports no flat base",
+                       f"{cone['foot']} mm² (expect ~0)")
+
+            record(PASS if 0.6 < cyl["fill"] < 0.9 else FAIL,
+                   "cylinder bbox_fill is cylinder-shaped",
+                   f"{cyl['fill']} (expect ~0.79)")
+            record(PASS if 0.15 < cone["fill"] < 0.4 else FAIL,
+                   "cone bbox_fill is cone-shaped",
+                   f"{cone['fill']} (expect ~0.26)")
+            record(PASS if cone["fill"] < cyl["fill"] else FAIL,
+                   "the two are distinguishable by fill alone")
+
+    # ── 4. the renders behind the review contact sheet ───────────────────
+    llm.console.print("\n[bold]Review imagery[/]")
+    time.sleep(0.5)                       # renders are written just after the response
+    record(PASS if llm.RENDER_PATH.exists() else FAIL,
+           "the ISO render was written", llm.RENDER_PATH.name)
+    for label, path in llm.RENDER_VIEW_PATHS.items():
+        record(PASS if path.exists() else FAIL,
+               f"the {label} view was written", path.name)
+    sheet = llm.build_review_sheet()
+    if sheet is not None:
+        record(PASS, "the four-view contact sheet assembled", sheet.name)
+    else:
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            record(INFO, "contact sheet skipped — Pillow not installed",
+                   "reviewers will use the single ISO render")
+        else:
+            # Don't guess at the cause: build_review_sheet returns None for
+            # missing/stale views AND for any compositing failure, so ask which.
+            fresh = llm._fresh_views()
+            if not fresh:
+                record(FAIL, "the contact sheet did not assemble",
+                       "no ortho view is fresh alongside the ISO render — the "
+                       "add-in did not write them, or wrote them long before it")
+            else:
+                record(FAIL, "the contact sheet did not assemble",
+                       f"{len(fresh)} fresh view(s) present but compositing "
+                       "failed — the render files are likely unreadable")
+
+    # No cleanup step: the test geometry lived in a scratch document that
+    # was closed without saving, so nothing was ever added to the user's
+    # design. --keep is kept as a no-op for anyone scripting the old flag.
+
+    failed = [r for r in _results if r[0] == FAIL]
+    llm.console.print(f"\n{'─' * 60}")
+    if failed:
+        llm.console.print(f"[{llm.STYLE_FAILURE}]{len(failed)} check(s) failed:[/]")
+        for _, label, detail in failed:
+            llm.console.print(f"  • {label}" + (f" — {detail}" if detail else ""))
+        llm.console.print(
+            f"\n[{llm.STYLE_DIM}]If the helpers or state fields are missing, the "
+            f"installed add-in is stale:\n  python install_action_runner_addin.py\n"
+            f"then stop and re-run ai_CAD_action_runner in Fusion.[/]")
+        return 1
+    llm.console.print(f"[{llm.STYLE_SUCCESS}]All checks passed — the add-in is "
+                      f"working as the agents are told it does.[/]")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -47,7 +47,12 @@ instructions, update that dict too, or output will be rejected.
 - `materialsPlanningAgent`: `materials_plan`. `orchestrator`: `chat` /
   `start_design` / `resume`.
 - **`pause`** is available to every agent — the universal way to ask the user a
-  question. It routes through the orchestrator (in the GUI, to the composer).
+  question. It does **not** route through the orchestrator: `ask_user()` shows
+  the question to the user **verbatim** (in the GUI, in the composer). The
+  prompts used to claim otherwise, so agents wrote terse internal-register
+  questions expecting them to be polished, and the user saw them raw. Deliberate
+  — a relay would cost an LLM call per pause on a slow tier and could soften a
+  precise question — so the agents are told their wording is what ships.
 
 ## Design principles baked into these prompts
 
@@ -65,6 +70,13 @@ instructions, update that dict too, or output will be rejected.
   cut the message off entirely and left the agent retrying blind.
 - Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
   `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
+- **The orchestrator only triages.** It is invoked at exactly one place
+  (`orchestrator_triage`) to decide chat vs. design, and is never called again
+  during a run. Its prompt used to claim it relayed pauses, handled escalations
+  and delivered the closing summary — the harness does all three itself, so most
+  of the prompt described a role it never had and told it to use a `resume` tool
+  that gets discarded. If you give it back a real job, wire it in `pipeline.py`
+  first; the prompt follows the harness, not the other way round.
 - **`designPlannerAgent`** is the only agent that decides the part's actual
   design (form, proportions, feature order, finishing) rather than just its
   mechanics or manufacturability, so it gets the whole of `DESIGN_KNOWLEDGE`.

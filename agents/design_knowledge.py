@@ -27,17 +27,32 @@ All dimensions are millimetres.
 HUMAN_FACTORS = """
 HUMAN FACTORS (mm — a part a hand touches must clear these, no exceptions)
   Finger breadth (95th pct)        23        Thumb pad width           25
-  Opening for 1 finger            ≥ 25       for 2 fingers            ≥ 45
-  Opening for 4 fingers          ≥ 100       add 12 if gloved
   Power grip (whole hand) Ø     30 – 50      optimum 38
   Precision grip (knob/dial) Ø  10 – 25
-  Clearance behind a handle     ≥ 35 full grip, ≥ 25 fingers only
   Full-hand grip length         ≥ 100
   Pressable button / key         ≥ 10
 
-A loop, handle, or grip that fails these is a BROKEN part, not a stylistic
-choice — it is the single most common failure in generated CAD. Size the
-opening first, then draw the geometry around it.
+A HANDLE OPENING HAS TWO INDEPENDENT DIMENSIONS, and each has its own rule.
+Getting them the wrong way round is why a correct handle gets reported as too
+small — check each number against the matching rule, not against both:
+
+  SPAN — the length the fingers lie along (for an upright mug handle, this is
+  the VERTICAL dimension of the opening). This is what the finger count buys:
+      1 finger ≥ 25      2 fingers ≥ 45      4 fingers ≥ 100
+      (add 12 throughout if the part will be used with gloves)
+
+  DEPTH — the gap between the handle and the body the fingers reach through
+  (for an upright mug handle, the HORIZONTAL dimension):
+      ≥ 25 for fingers only        ≥ 35 for a whole-hand grip
+
+So a mug handle opening of 35 wide x 50 tall is CORRECT for two fingers: 50 is
+the span (≥ 45) and 35 is the depth (≥ 25). It is not a 35 mm two-finger
+opening. When a spec gives one number for an opening, say which of the two it
+is before judging it.
+
+A loop, handle, or grip that fails the matching rule is a BROKEN part, not a
+stylistic choice — it is the single most common failure in generated CAD. Size
+both dimensions of the opening first, then draw the geometry around them.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -47,22 +62,53 @@ opening first, then draw the geometry around it.
 PROPORTION = """
 PROPORTION AND STANCE
 - Every part has an UP. Decide it before choosing a sketch plane, and let the
-  proportions read at a glance: a drinking vessel is taller than wide (H/Ø
-  1.0–1.4), a bowl wider than tall (H/Ø 0.35–0.5), a plinth wider than tall.
+  proportions read at a glance: a drinking vessel is taller than wide, a bowl
+  wider than tall, a plinth wider than tall.
+  WHERE THE RATIO COMES FROM: if the object is in the family table below, that
+  entry is authoritative — it holds real measured ranges. Use these only for an
+  object the table does not list, and pick the class that matches the form
+  rather than lumping all vessels together, because they genuinely differ:
+      mug-like (handled, squat)   H/Ø 0.9–1.4
+      tall cup / tumbler / holder H/Ø 1.0–2.0
+      bowl                        H/Ø 0.3–0.6
+      bottle / vase (necked)      H/Ø 2.0–4.5
+  A part inside its family's range is CORRECT even if it sits outside the class
+  range; do not report it as off-proportion for that alone.
 - Avoid accidental cubes. When three dimensions land within ~10% of each other
   and nothing in the brief demanded it, the form reads as unresolved — commit
   to a dominant axis.
-- Free-standing objects need a base ≥ 0.5 × their height, or they look (and
-  are) tip-prone. Tall/narrow forms get a widened foot, not a warning.
+- STABILITY, honestly: base width ÷ height ≥ 0.4 for anything that should
+  shrug off a knock (a mug is ~0.8, a pen cup ~0.65). Tall vessels legitimately
+  go lower — a bottle is ~0.25, a vase is ~0.35 — and that is not a defect,
+  because the mass sits low and the base is thickened. Below ~0.2 with a high
+  centre of mass IS tip-prone: widen the foot or weight the base.
+  A part with no flat base at all is a different failure (D6), not a ratio.
+- Symmetry is the default. Break it only where a function requires it, and
+  then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
+  intent.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Derivation — how to CHOOSE dimensions. Makers only.
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Split out of PROPORTION because it is instruction for an agent picking
+# numbers, and a reviewer never acts on it. It was costing every reviewer
+# prompt ~2.4 KB it could not use, on a provider that 504s on a large prompt.
+
+DESIGN_DERIVATION = """
+DERIVING DIMENSIONS (for whoever is choosing them)
 - ONE RADIUS FAMILY. Pick a base radius R from the part's wall thickness and
   derive the rest as R, 2R, 3R. Five unrelated radii is the clearest tell of
   a machine-assembled model.
 - Relate dimensions to each other rather than inventing each one: derive
-  features from the primary dimension (wall = Ø/25, handle section = wall × 3)
-  so the part scales coherently and the parameters mean something.
-- Symmetry is the default. Break it only where a function requires it, and
-  then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
-  intent.
+  features from the primary dimension (handle section = wall × 3) so the part
+  scales coherently and the parameters mean something.
+  WALL THICKNESS IS THE EXCEPTION — it does not scale with size. Wall ≈ Ø/25
+  holds only up to about Ø100; past that, hold it at 4–5. Wall is set by the
+  material and the process, not by diameter, so a 180 mm bowl has the same
+  ~4 mm wall as a 90 mm mug rather than twice it. Scaling it linearly is how a
+  large vessel ends up looking moulded from a solid block.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -72,7 +118,8 @@ PROPORTION AND STANCE
 PROPORTION_LIBRARY = """
 TYPICAL DIMENSIONS BY OBJECT FAMILY (starting points, mm — a dimension the
 user gave always wins; use these only where the brief is silent)
-  Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 35 W × 50 H,
+  Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 50 span
+                  (vertical) × 35 depth (body to handle) for two fingers,
                   handle section 10–12, recessed base ~1.5 deep (~350 ml)
   Tumbler / cup   Ø70–80, H100–140, 2–5° outward taper, wall 2.5–4
   Bowl            Ø140–180, H60–80, wall 3–5, foot ring Ø0.5 × body
@@ -82,12 +129,13 @@ user gave always wins; use these only where the brief is silent)
   Pen cup         Ø70–90, H90–110, wall 2–3
   Phone stand     back leans 15–20° from vertical, slot 12–16 wide (phone +
                   case), front lip 8–12 tall, base depth ≥ 0.7 × height
-  Wall hook       opening 25–40, projection 40–60, plate 40 × 60, Ø4.5 screws
+  Wall hook       opening 25–40 (depth, for fingers or a strap), projection
+                  40–60, plate 40 × 60, Ø4.5 screws
   Knob            Ø25–40, H15–25, flutes or knurl for grip
   Drawer pull     96 or 128 hole centres, grip Ø12–16, clearance 30
   L-bracket       leg ≥ 3 × thickness, thickness 3–6, inner corner R =
                   thickness, add a gusset once a leg exceeds 5 × thickness
-  Enclosure / box wall 2–3, corner R3–5, lid lip 1.5 deep, boss OD = 2 × ID
+  Enclosure / box wall 2–3, corner R3–8, lid lip 1.5 deep, boss OD = 2 × ID
   Coaster         Ø90–100, H6–10, 1 mm lip
   Washer/spacer   ID = bolt Ø + 0.4, OD = 2 × ID
   Spur gear       module 1–2 printed, ≥ 12 teeth, face width 4–8
@@ -95,6 +143,12 @@ user gave always wins; use these only where the brief is silent)
 
 If the part is not on this list, reason by analogy from the nearest entry
 rather than picking round numbers — 100 × 50 × 25 for everything is a tell.
+
+WHAT THIS SYSTEM CANNOT BUILD — do not plan it. Real helical threads are slow
+and fragile through the Fusion bridge, so a screw-together lid or a threaded
+boss must be planned as a press or snap fit (a ~0.2 mm interference, or a lip),
+and the plan should say which. Promising a thread produces either a long failed
+build or a smooth cylinder pretending to be one.
 
 DEFINING FEATURES ARE NOT OPTIONAL. Each family has features without which
 the object is not that object: a mug has a handle and a flat base, a vase has
@@ -128,6 +182,11 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     sink. Draft ≥ 1° per face, 3° if textured. Ribs 40–60% of the adjacent
     wall, height ≤ 3 × wall. Internal R ≥ 0.5 × wall, external R = internal +
     wall. Boss OD = 2 × ID.
+    HOW DRAFT GETS BUILT: draw it into the profile, do not plan it as a
+    separate draft operation. A revolved part gets its draft from a tapered
+    half-profile (base narrower than the rim); a prismatic one from a sketch
+    whose walls are already angled, or from two profiles lofted together. Plan
+    the taper as part of the base feature, with the angle stated.
   unspecified
     Use the 3d_print rules — they are the most forgiving — and say so in the
     assumptions.
@@ -140,7 +199,11 @@ PROCESS RULES (the spec's "process" field decides which set applies)
 EDGE_TREATMENT = """
 EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
 - FILLET what a hand touches, and every outside vertical corner. Rectangular
-  parts: corner R = 0.15–0.25 × the shorter face dimension.
+  parts: corner R = 0.05–0.12 × the shorter face dimension, never below R2.
+  That is R3–8 on a 60–100 mm box, which is what real enclosures use. The
+  fraction is small on purpose: past about 0.25 × the rectangle stops reading
+  as a rectangle and becomes a pill, so a big radius is a decision to make a
+  rounded form, not a way to break an edge.
 - FILLET stress risers — where a rib, boss, or leg meets a wall: R ≥ 0.5 × wall
   thickness. A sharp inside corner is where the part will crack.
 - CHAMFER functional edges: hole entries and assembly lead-ins at 0.5 × 45°,
@@ -215,17 +278,26 @@ never asked for.
 # Composed payloads
 # ═══════════════════════════════════════════════════════════════════════════
 
-#: For the agents that decide the design.
+#: For the agents that decide the design — they need everything.
 DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_METHOD,
     PROPORTION,
+    DESIGN_DERIVATION,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     PROCESS_RULES,
     EDGE_TREATMENT,
 ])
 
-#: For the agents that judge it.
+#: For the agents that judge it — deliberately NOT everything.
+#:
+#: Prompt size is a real constraint, not an aesthetic one: this rubric is
+#: 58–69% of three reviewer prompts, and a 17.5 KB planner prompt was measured
+#: returning HTTP 504 from the free tier after 302 s. So a reviewer gets only
+#: what it acts on. DESIGN_DERIVATION is excluded — telling a reviewer how to
+#: pick a radius family costs 2.4 KB in every review and changes no verdict.
+#: PROCESS_RULES likewise: manufacturability shows up as D8, which the rubric
+#: already names, and the detail belongs to whoever is choosing the process.
 DESIGN_REVIEW_RUBRIC = "\n".join([
     DESIGN_DEFECTS,
     PROPORTION,
@@ -238,6 +310,7 @@ __all__ = [
     "DESIGN_KNOWLEDGE",
     "DESIGN_REVIEW_RUBRIC",
     "DESIGN_METHOD",
+    "DESIGN_DERIVATION",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",

@@ -1,0 +1,263 @@
+"""The Fusion snippets the builder agents copy verbatim.
+
+geometryAgent's instructions embed a cheatsheet, and the agent reproduces it
+almost literally — so a mistake there is not a documentation bug, it is a bug
+in every build that follows. One already happened: the agent produced
+`adsk.core.degrees(360)` and `adsk.core.val_deg(360)` before finding plain
+`val_deg`, burning three steps.
+
+What this can prove: the code blocks are valid Python, and neither cheatsheet
+contains the forms that are known to fail. What it cannot prove: that any
+snippet does the right thing in Fusion. Only a live run shows that.
+"""
+
+import ast
+import re
+import textwrap
+
+from _harness import check, report, section
+
+import agents
+from llm import _ANGLE_TYPOS, _BARE_HELPERS
+
+#: Minimum parseable code blocks per script-writing prompt. geometryAgent
+#: carries the pipeline's Fusion cheatsheet, instructions.py the single-agent
+#: loop's, and materialsAgent has one narrow job and one snippet.
+#:
+#: instructions.py is here because leaving it out is what let it fall behind:
+#: poly() and profile_of() were added to the add-in and to geometryAgent while
+#: the single-agent cheatsheet kept describing the old namespace, and no test
+#: covered it. Both cheatsheets teach the same API, so both get checked.
+MIN_BLOCKS = {"geometryAgent": 5, "instructions.py": 5, "materialsAgent": 1}
+
+
+#: Cap on how many lines one candidate block may span. Bounds the cost of the
+#: search and is comfortably longer than any recipe in either cheatsheet.
+MAX_RUN = 40
+
+
+def _parse(lines):
+    body = textwrap.dedent("\n".join(lines))
+    try:
+        return body, ast.parse(body)
+    except SyntaxError:
+        return None
+
+
+def _is_real_code(tree):
+    """A parsed block that actually calls the Fusion API, not a data literal.
+
+    Without this, JSON fragments from the state-schema examples parse cleanly
+    and get treated as code to be validated.
+    """
+    if not any(isinstance(n, (ast.Assign, ast.Expr, ast.For, ast.If,
+                             ast.FunctionDef, ast.With))
+               for n in tree.body):
+        return False
+    return any(isinstance(n, (ast.Call, ast.Attribute)) for n in ast.walk(tree))
+
+
+def code_blocks(text):
+    """Every run of lines in a prompt that parses as real Python.
+
+    Deliberately indentation-agnostic, because indentation has been the wrong
+    signal twice. Grouping by "indented region" first dropped geometryAgent's
+    REVOLVE example — prose and code share an indent there, so the region never
+    parsed — and then silently found almost nothing in instructions.py, whose
+    cheatsheet sits at column 0: MIN_BLOCKS passed on JSON fragments while the
+    actual code went unchecked. A test that cannot fail on its own subject is
+    worse than no test.
+
+    So the only signal used is: does this run of lines parse as Python that
+    calls something? For each starting line, take the longest run that does,
+    then continue after it. Prose fails to parse and is skipped.
+    """
+    lines = text.splitlines()
+    blocks, i = [], 0
+    while i < len(lines):
+        if not lines[i].strip() or lines[i].lstrip().startswith("#"):
+            i += 1
+            continue
+        best = None
+        for end in range(min(i + MAX_RUN, len(lines)), i, -1):   # longest first
+            found = _parse(lines[i:end])
+            if found and _is_real_code(found[1]):
+                best = (found, end)
+                break
+        if best:
+            blocks.append(best[0])
+            i = best[1]
+        else:
+            i += 1
+    return blocks
+
+
+from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
+
+
+def prompt_for(name):
+    if name == "instructions.py":
+        return SINGLE_AGENT
+    return agents.AGENTS[name].INSTRUCTIONS
+
+
+for name, minimum in MIN_BLOCKS.items():
+    text = prompt_for(name)
+    blocks = code_blocks(text)
+
+    section(f"{name}: code blocks")
+    check("found parseable code blocks", len(blocks) >= minimum,
+          f"{len(blocks)} blocks, need {minimum}")
+
+    for body, tree in blocks:
+        first = body.strip().splitlines()[0][:60]
+        bad = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute):
+                continue
+            base = node.value
+            if not (isinstance(base, ast.Attribute)
+                    and isinstance(base.value, ast.Name) and base.value.id == "adsk"):
+                continue
+            if node.attr in _BARE_HELPERS:
+                bad.append(f"adsk.{base.attr}.{node.attr} — helper is a bare name")
+            elif node.attr in _ANGLE_TYPOS:
+                bad.append(f"adsk.{base.attr}.{node.attr} — does not exist")
+        check(f"  no bad helper form in: {first}", not bad, "; ".join(bad))
+
+    section(f"{name}: bad forms appear only as warnings, never as example code")
+    # These strings DO appear in geometryAgent — as explicit warnings, which is
+    # the point. What matters is that no runnable block demonstrates them, so
+    # the check is scoped to code rather than to the prose around it.
+    code_text = "\n".join(body for body, _ in blocks)
+    for helper in sorted(_BARE_HELPERS):
+        for module in ("core", "fusion"):
+            check(f"  no code block uses adsk.{module}.{helper}",
+                  f"adsk.{module}.{helper}" not in code_text)
+    for typo in sorted(_ANGLE_TYPOS):
+        check(f"  no code block uses adsk.core.{typo}",
+              f"adsk.core.{typo}" not in code_text)
+    check("  no code block passes a raw number as an angle",
+          not re.search(r"createByReal\(\s*(360|180|90)\b", code_text))
+
+section("geometryAgent warns about the traps that actually cost steps")
+geo = agents.geometryAgent.INSTRUCTIONS
+check("warns that adsk.core.degrees does not exist", "adsk.core.degrees" in geo)
+check("warns that the helpers are not adsk.core attributes",
+      "never\nattributes of adsk.core" in geo or "never attributes" in geo
+      or "not\nattributes of adsk.core" in geo)
+check("warns createByReal takes radians", "RADIANS" in geo)
+
+section("geometryAgent teaches the forms that were missing")
+for form, why in [
+    ("val_deg(360)", "the only correct way to give a revolve its angle"),
+    ("poly(", "the helper that makes an open profile impossible"),
+    ("profile_of(", "the helper that explains an empty profile"),
+    ("profiles.count", "the check that catches an open loop immediately"),
+    ("JoinFeatureOperation", "how a handle ends up part of the body"),
+    ("base_footprint_mm2", "the state field that proves it can stand"),
+    ("bbox_fill", "the state field that catches a cone or an unshelled solid"),
+]:
+    check(f"mentions {form} — {why}", form in geo)
+
+section("no poly() example can itself produce a cone")
+# The cone came from a half-profile whose base ran to the axis, so every
+# example has to show a base with real width. Checking only the first match
+# is how this test originally passed while the revolve example was broken —
+# so check them all.
+def poly_points(args):
+    return [(float(x), float(y)) for x, y in
+            re.findall(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)", args)]
+
+
+# Calls with no numeric coordinates are the signature line — `poly(sketch,
+# [(x,y), ...])` — not examples, so they carry nothing to validate.
+# Both cheatsheets, since both now show a revolve half-profile.
+poly_calls = []
+for sheet in MIN_BLOCKS:
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt_for(sheet)):
+        pts = poly_points(args)
+        if pts:
+            poly_calls.append((sheet, pts))
+check("poly() examples with real coordinates are present",
+      len(poly_calls) >= 3, f"{len(poly_calls)} examples")
+
+for i, (sheet, coords) in enumerate(poly_calls, 1):
+    label = f"{sheet} example {i} {coords}"
+    if not check(f"  {label}: has at least 3 points", len(coords) >= 3):
+        continue
+    check(f"  {label}: no repeated point (a zero-length segment)",
+          len(set(coords)) == len(coords))
+    if len(coords) >= 4:
+        lowest = min(y for _, y in coords)
+        base_x = [x for x, y in coords if y == lowest]
+        check(f"  {label}: base spans real width, not a point",
+              len(base_x) >= 2 and max(base_x) - min(base_x) > 0,
+              f"base x = {sorted(base_x)}")
+
+section("the xZ sign convention is right — verified against live Fusion")
+# On the xZ plane sketch-Y runs DOWNWARD in the model: sketch-Y +100 becomes
+# world z -100. The recipe used to use positive heights, so every revolved
+# vessel was built hanging below the origin with its RIM at the bottom — an
+# upside-down mug. Worse, base_footprint_mm2 measures min-Z, so it read the rim
+# area and the stance check PASSED on an inverted part.
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if "xZConstructionPlane" not in prompt:
+        continue
+    check(f"{sheet}: states that sketch-Y on xZ runs downward",
+          "runs DOWNWARD" in prompt or "runs DOWNWARD" in prompt.upper()
+          or "DOWNWARD" in prompt.upper())
+    # Every revolve half-profile must carry its height as NEGATIVE sketch-Y.
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt):
+        pts = poly_points(args)
+        if len(pts) < 4:
+            continue
+        ys = [y for _, y in pts]
+        ok_sign = min(ys) < 0 and max(ys) == 0
+        check(f"  {sheet}: profile {pts} carries height as negative Y", ok_sign,
+              "" if ok_sign else f"y range {min(ys)}..{max(ys)} — a positive "
+                                 "height builds the part inverted")
+
+check("geometryAgent tells the builder to verify the bbox after revolving",
+      "min z should be ~0" in geo or "min z ~0" in geo)
+check("  ...and what to do if z came out negative",
+      "negate the height coordinates" in geo)
+check("  ...and warns the stance check passes on an inverted part",
+      "reads the RIM area" in geo or "reads the RIM" in geo)
+
+check("it warns that a base at x=0 makes a cone",
+      "makes a cone" in geo or "not a taper" in geo)
+
+section("units guidance survives")
+check("states internal units are centimetres", "CENTIMETRES" in geo.upper())
+check("distinguishes mm() from val_mm()", "NOT interchangeable" in geo)
+
+section("a feature-creating recipe must fetch its own collection")
+# The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
+# copying it got NameError: ext. Every run_script gets a fresh namespace, which
+# makes any cross-block shorthand a trap — and holes are the most-copied recipe
+# in the sheet. The rule: a block calling <name>.createInput / .add has to
+# assign <name> itself. Applied to both cheatsheets, since both teach the API.
+SHORTHANDS = ("ext", "extrudes", "rev", "revolves", "comb", "feats")
+for sheet in MIN_BLOCKS:
+    for body, _ in code_blocks(prompt_for(sheet)):
+        for shorthand in SHORTHANDS:
+            if not re.search(rf"\b{shorthand}\.(createInput|add)\b", body):
+                continue
+            first = body.strip().splitlines()[0][:48]
+            check(f"  {sheet}: `{shorthand}` assigned in-block — {first}",
+                  re.search(rf"^\s*{shorthand}\s*=", body, re.M) is not None)
+
+section("every runtime says variables do not survive a script")
+# exec_globals is rebuilt per call in the add-in, so nothing assigned in one
+# script exists in the next. An agent that assumes otherwise writes NameError
+# scripts; only one prompt used to mention it.
+for name, prompt in (("geometryAgent", geo),
+                     ("materialsAgent", agents.materialsAgent.INSTRUCTIONS)):
+    check(f"{name} states the namespace is fresh per script",
+          "FRESH NAMESPACE" in prompt.upper())
+    check(f"  {name} says to re-fetch from the document",
+          "re-fetch" in prompt.lower())
+
+raise SystemExit(report(min_checks=110))

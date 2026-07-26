@@ -83,6 +83,17 @@ WHAT TO CHECK, IN ORDER
    proportions and key move the design intent claims? A plan whose intent
    promises a taper and whose steps extrude a straight cylinder is
    self-contradictory — say so.
+6. ENVELOPE AGREES WITH STANCE. envelope_mm is measured against the built part
+   automatically, so a wrong one raises a false alarm on correct geometry and
+   costs a rebuild. Check it against the stance and the spec, axis by axis:
+   whichever dimension the stance calls vertical must be the HEIGHT, and the
+   envelope must include every protrusion.
+     WRONG: stance says "leg_a (60) vertical, leg_b (40) horizontal, 30 wide"
+            with envelope_mm {"width": 60, "depth": 40, "height": 30}
+            — 60 is the vertical leg, so it is the height, not the width.
+     RIGHT: {"width": 30, "depth": 40, "height": 60}
+   This is an observed failure, not a hypothetical: reject the plan and give the
+   corrected numbers.
 
 ────────────────────────────────────────────────────────────
 HOW TO WRITE ISSUES

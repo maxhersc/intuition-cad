@@ -41,6 +41,13 @@ WHAT YOU RECEIVE
   TOP bottom-right, each labelled. Use the orthographic views to judge
   proportion, stance and symmetry; the ISO view for how the part reads as an
   object. If only a single ISO image is attached, work from that.
+  A cell labelled WANTED is the user's own reference photo of what they asked
+  for — it is NOT a render of your part. When it is present, the first question
+  is whether the built part reads as that object: compare silhouette,
+  proportion, stance and defining features against it, and fail the part when
+  it does not, even if every number in the spec checks out. Do not fault the
+  part for differing from the photo in lighting, background, colour or camera
+  angle — only in form.
 - The current design state JSON (bodies, bounding boxes, sketches, parameters).
 - The intent to check against: the requirements spec and the design intent
   (geometry phase) or the materials plan (materials phase).
@@ -62,6 +69,9 @@ evidence and you do not need the render to trust them:
                        a surface needs a real one; ~0 means it balances on a
                        point or an edge and falls over — that is D6, and it is
                        a fail regardless of how good the render looks.
+                       If the state does not report this field at all, it
+                       could not be measured. Judge stance from the render
+                       instead, and do NOT treat a missing value as zero.
 
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL

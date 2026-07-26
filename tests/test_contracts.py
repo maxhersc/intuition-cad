@@ -1,0 +1,439 @@
+"""Contracts between components that cannot be tested together.
+
+The add-in only runs inside Fusion, so nothing here can execute the real
+thing — but the agreements between it and the Python side are plain facts
+about the source, and those are checkable. Each one below fails silently in
+production if it drifts, which is the worst kind:
+
+  * injected globals vs FUSION_SCRIPT_GLOBALS — drift makes check_script
+    reject VALID scripts, blocking builds outright;
+  * render filenames — drift means the contact sheet quietly never assembles
+    and every review falls back to one ISO view, with nothing logged;
+  * AGENT_TOOL_SPECS vs the agent registry — a missing entry is a KeyError
+    mid-run, an extra one is a tool the agent is never told it may use;
+  * the sheet layout vs what analysisAgent is told to expect — swap two cells
+    and every judgement about stance is made from the wrong view.
+"""
+
+import ast
+import re
+
+from _harness import ROOT, check, report, section
+
+import agents
+import llm
+import pipeline
+
+ADDIN_SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+             / "ai_CAD_action_runner.py").read_text()
+PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
+geo = agents.geometryAgent.INSTRUCTIONS
+ADDIN_TREE = ast.parse(ADDIN_SRC)
+
+
+def addin_assignment(name):
+    """The AST value node assigned to a module-level or nested `name`."""
+    for node in ast.walk(ADDIN_TREE):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    return node.value
+    return None
+
+
+section("script namespace — drift here rejects valid scripts")
+exec_globals = addin_assignment("exec_globals")
+if check("the add-in's exec_globals dict was found", exec_globals is not None):
+    injected = {k.value for k in exec_globals.keys if isinstance(k, ast.Constant)}
+    declared = set(llm.FUSION_SCRIPT_GLOBALS)
+    check("llm.FUSION_SCRIPT_GLOBALS matches what the add-in injects",
+          injected == declared,
+          f"add-in only: {sorted(injected - declared)}  "
+          f"llm only: {sorted(declared - injected)}")
+    # Every helper must actually be defined, not just listed in the dict.
+    for helper in sorted(injected - {"adsk", "app", "ui", "design", "root"}):
+        check(f"  helper `{helper}` is defined in the add-in",
+              re.search(rf"\bdef _{re.escape(helper)}\(", ADDIN_SRC) is not None)
+
+section("every runtime that writes scripts is told what it has")
+# There are two runtimes sharing one add-in, and only one of them was updated
+# when poly()/profile_of() were added — the single-agent loop in llm.py kept a
+# cheatsheet with no mention of them, so it would have walked into the same
+# open-profile failure the pipeline was just fixed for. Nothing caught that,
+# because the contract was only checked against the add-in. Check the prompts.
+from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
+
+SCRIPT_WRITERS = {
+    "instructions.py (single-agent loop)": SINGLE_AGENT,
+    "agents/geometryAgent.py": agents.geometryAgent.INSTRUCTIONS,
+}
+HELPERS = sorted(set(llm.FUSION_SCRIPT_GLOBALS)
+                 - {"adsk", "app", "ui", "design", "root"})
+for where, prompt in SCRIPT_WRITERS.items():
+    for helper in HELPERS:
+        check(f"{where} documents {helper}()", f"{helper}(" in prompt)
+    check(f"{where} warns internal units are centimetres",
+          "CENTIMETRES" in prompt.upper())
+    # The add-in rebuilds exec_globals per call, so nothing assigned in one
+    # script exists in the next. A prompt that omits this invites NameErrors.
+    check(f"{where} says the namespace is fresh per script",
+          "FRESH NAMESPACE" in prompt.upper())
+    check(f"{where} warns against a corner-to-corner profile fix",
+          "cone" in prompt.lower())
+    for field in ("bbox_fill", "base_footprint_mm2"):
+        check(f"{where} explains the {field} state field", field in prompt)
+
+section("render filenames — drift silently disables the contact sheet")
+addin_views = addin_assignment("RENDER_VIEW_PATHS")
+if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
+    addin_files = {
+        node.args[-1].value
+        for node in ast.walk(addin_views)
+        if isinstance(node, ast.Call) and node.args
+        and isinstance(node.args[-1], ast.Constant)
+    }
+    llm_files = {p.name for p in llm.RENDER_VIEW_PATHS.values()}
+    check("filenames agree end to end", addin_files == llm_files,
+          f"add-in: {sorted(addin_files)}  llm: {sorted(llm_files)}")
+    check("the add-in saves every view it declares",
+          all(f'RENDER_VIEW_PATHS["{k}"]' in ADDIN_SRC or "RENDER_VIEW_PATHS[name]" in ADDIN_SRC
+              for k in ("front", "right", "top")))
+
+section("state fields the prompts promise are the ones the add-in writes")
+body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
+body_info = body_info[:body_info.index("\ndef ")]
+for field in ("bbox_fill", "base_footprint_mm2", "bounding_box_mm", "volume_cm3"):
+    check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
+    check("  ...and format_state_for_prompt or a prompt references it",
+          field in (ROOT / "llm.py").read_text()
+          or any(field in m.INSTRUCTIONS for m in agents.AGENTS.values()))
+
+section("agent registry vs the output contract")
+registry = set(agents.AGENTS)
+specs = set(pipeline.AGENT_TOOL_SPECS)
+check("every registered agent has an output contract", registry <= specs,
+      f"missing: {sorted(registry - specs)}")
+check("no contract for an agent that does not exist", specs <= registry,
+      f"orphaned: {sorted(specs - registry)}")
+
+for name, module in agents.AGENTS.items():
+    text = module.INSTRUCTIONS
+    check(f"{name} has non-trivial instructions", len(text.strip()) > 200,
+          f"{len(text.strip())} chars")
+    for tool in pipeline.AGENT_TOOL_SPECS[name]:
+        check(f"  {name} is told about its `{tool}` tool", f'"{tool}"' in text)
+
+section("no prompt describes a tool the harness would reject")
+# Systematic, replacing the one-off checks that caught the orchestrator's dead
+# `resume`. A prompt describing a tool outside AGENT_TOOL_SPECS teaches the model
+# to emit output that parse_agent_output rejects — a wasted call plus a repair
+# attempt, every time it takes the suggestion.
+for name, module in agents.AGENTS.items():
+    described = set(re.findall(r'"tool":\s*"(\w+)"', module.INSTRUCTIONS))
+    allowed = set(pipeline.AGENT_TOOL_SPECS[name])
+    stray = sorted(described - allowed)
+    check(f"{name}: every tool it describes is allowed", not stray,
+          f"harness would reject: {stray}")
+    check(f"  {name}: it describes at least one", bool(described))
+
+section("no prompt names an agent that does not exist")
+# Agents refer to each other by name to explain hand-offs. A stale name after a
+# rename teaches the model about a stage that is not there — which is how the
+# orchestrator ended up describing a pipeline without the design gate.
+for name, module in agents.AGENTS.items():
+    referenced = set(re.findall(r"\b(\w+Agent)\b", module.INSTRUCTIONS)) - {name}
+    ghosts = sorted(referenced - set(agents.AGENTS))
+    check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
+
+section("no prompt claims a hand-off the harness does not perform")
+# A blocklist of claims that were ACTUALLY FALSE here, not a general proof —
+# there is no mechanical way to verify prose against a harness. Each entry
+# earned its place by having been wrong and having cost something.
+FALSE_CLAIMS = {
+    "routes through the orchestrator":
+        "ask_user() shows the question verbatim; nothing relays it",
+    "you relay the question":
+        "the orchestrator is never called again during a run",
+    "relay a question":
+        "same — there is no relay step",
+}
+for name, module in agents.AGENTS.items():
+    for claim, why in FALSE_CLAIMS.items():
+        check(f"{name}: does not claim {claim!r}",
+              claim not in module.INSTRUCTIONS, why)
+
+section("the orchestrator's prompt matches what the harness calls it for")
+# It is invoked at exactly ONE place — triage — yet its prompt used to claim it
+# relayed pauses, handled escalations and delivered the summary. All three are
+# done by the harness without it, so most of the prompt described a role it
+# never had, and it was told to use a `resume` tool that is discarded.
+orch = agents.orchestrator.INSTRUCTIONS
+invocations = re.findall(r'get_agent_decision\(\s*"orchestrator"', PIPELINE_SRC_REF)
+check("the orchestrator is called from exactly one place", len(invocations) == 1,
+      f"{len(invocations)} call sites")
+check("  ...and that place is triage",
+      "def orchestrator_triage" in PIPELINE_SRC_REF)
+check("the prompt says it is not called again during a design",
+      "NOT\ncalled again" in orch or "not\ncalled again" in orch
+      or "NOT called again" in orch)
+check("the prompt tells it agent questions are not routed through it",
+      "not routed through you" in orch)
+check("  ...nor reworded", "not reworded" in orch)
+check("the prompt says the escalation is not its job", "escalates to the user itself" in orch)
+check("the prompt says the summary is not its job",
+      "composed by the harness" in orch)
+check("the prompt tells it not to emit resume", 'Do NOT emit "resume"' in orch)
+check("  ...which is what the harness does with it anyway",
+      "'resume' is meaningless at the top level" in PIPELINE_SRC_REF)
+
+section("no agent claims its pause is relayed or polished")
+# ask_user() hands the question to the user VERBATIM. An agent that believes
+# something will reword it writes for an internal reader, and the user sees that.
+for name, module in agents.AGENTS.items():
+    text = module.INSTRUCTIONS
+    if '"tool": "pause"' not in text:
+        continue
+    check(f"{name} does not claim pauses route through the orchestrator",
+          "routes through the orchestrator" not in text)
+verbatim = [n for n, m in agents.AGENTS.items()
+            if "VERBATIM" in m.INSTRUCTIONS]
+check("the agents that describe the pause tool say it is shown verbatim",
+      len(verbatim) >= 3, f"{sorted(verbatim)}")
+check("ask_user really does pass the question straight through",
+      "_ask_handler(question)" in PIPELINE_SRC_REF)
+
+section("builders are routed to the code model")
+check("BUILDER_AGENTS all exist", pipeline.BUILDER_AGENTS <= registry,
+      f"unknown: {sorted(pipeline.BUILDER_AGENTS - registry)}")
+for name in sorted(pipeline.BUILDER_AGENTS):
+    check(f"  {name} can run scripts",
+          "run_script" in pipeline.AGENT_TOOL_SPECS[name])
+
+section("contact sheet layout vs what the inspector is told")
+# llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
+order = ["ISO", *llm.RENDER_VIEW_PATHS]
+inspector = agents.analysisAgent.INSTRUCTIONS
+positions = ["top-left", "top-right", "bottom-left", "bottom-right"]
+for label, position in zip(order, positions):
+    check(f"{label} is described as {position}",
+          re.search(rf"{label}\s+{position}", inspector) is not None)
+# The reference photo used to reach only requirementsAgent, where it was
+# compressed to a text spec and dropped — so nothing compared the built part to
+# the picture on a "make me this" request. It is now a sheet cell, and the
+# inspector has to know that cell is the goal, not one of its own renders.
+check("the inspector is told what the WANTED cell is",
+      "WANTED" in inspector)
+check("  ...and that it is not a render of the part",
+      "NOT a render" in inspector)
+check("  ...and to fail a part that does not read as it",
+      "fail the part" in inspector)
+check("  ...but not to fault it for lighting or background",
+      "lighting, background" in inspector)
+check("the stages that decide or judge the form get the photo",
+      PIPELINE_SRC_REF.count("image_path=ctx.ref_photo()") >= 2,
+      f"{PIPELINE_SRC_REF.count('image_path=ctx.ref_photo()')} stages")
+check("the reviewers composite it into the sheet",
+      PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2)
+
+# Handing a builder an image would silently move it off NVIDIA_CODE_MODEL,
+# because call_vision_model switches to VISION_MODEL and ignores text_model.
+# So "which stages see the photo" is a correctness constraint, not a taste call.
+for stage in ("designPlannerAgent", "designReviewAgent", "materialsPlanningAgent"):
+    call = re.search(rf'run_stage_with_pause\(\s*"{stage}",.*?\)',
+                     PIPELINE_SRC_REF, re.S)
+    check(f"{stage} is given the reference photo",
+          call is not None and "image_path=ctx.ref_photo()" in call.group(0))
+builder_loop = PIPELINE_SRC_REF[PIPELINE_SRC_REF.index("def run_builder"):]
+builder_loop = builder_loop[:builder_loop.index("\ndef ")]
+check("the builder loop never attaches an image — it must stay on the code model",
+      "image_path" not in builder_loop)
+check("  ...and it is the only path the builders are driven through",
+      all(f'get_agent_decision("{b}"' not in PIPELINE_SRC_REF
+          for b in sorted(pipeline.BUILDER_AGENTS)))
+check("call_vision_model does drop text_model when an image is present",
+      "model=VISION_MODEL" in PIPELINE_SRC_REF)
+
+check("the cell size is a 16:9 match for the Fusion render",
+      abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
+      f"{llm._SHEET_CELL}")
+
+section("every event the backend emits is handled by the GUI")
+# An event kind the GUI has no case for does not error — it vanishes. The
+# stage never appears in the activity log and nothing anywhere says why, so
+# this seam fails silently in exactly the way that is hardest to notice.
+GUI_SRC = (ROOT / "gui" / "index.html").read_text()
+SERVER_SRC = (ROOT / "gui_server.py").read_text()
+PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
+
+emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', PIPELINE_SRC))
+# Server-side kinds include conditional forms like
+# {"kind": "busy" if value else "idle"}, so take every string literal that
+# follows a "kind": key rather than only the simple case.
+broadcast = set()
+for match in re.finditer(r'"kind":\s*([^,}\n]+)', SERVER_SRC):
+    broadcast.update(re.findall(r'"([a-z_]+)"', match.group(1)))
+handled = set(re.findall(r'case\s+"([a-z_]+)"', GUI_SRC))
+
+check("pipeline emits a non-trivial number of kinds", len(emitted) >= 15,
+      f"{len(emitted)}")
+missing = sorted((emitted | broadcast) - handled)
+check("every emitted kind has a GUI case", not missing, f"unhandled: {missing}")
+dead = sorted(handled - (emitted | broadcast))
+check("no GUI case for an event nothing sends", not dead, f"dead: {dead}")
+
+section("--demo covers the flows it is meant to verify")
+demo_src = SERVER_SRC[SERVER_SRC.index("def _run_demo"):]
+demo_src = demo_src[:demo_src.index("\n# ─── Routes")]
+demo_kinds = set(re.findall(r'"kind":\s*"([a-z_]+)"', demo_src))
+if "ask_user" in demo_src:                 # the real pause path, not faked
+    demo_kinds |= {"pause", "pause_answered"}
+for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
+             "script", "script_result", "verdict", "proposals", "render",
+             "materials_plan", "pipeline_done", "pause"):
+    check(f"  demo exercises `{kind}`", kind in demo_kinds)
+check("  demo drives the real ask_user, so the answer path runs too",
+      "pipeline.ask_user" in demo_src)
+
+section("the envelope/stance contradiction is guarded on both sides")
+# Observed from the real model on an L-bracket: stance said leg_a (60) was
+# vertical while envelope_mm said height 30 and width 60. _envelope_check
+# measures against that number, so a wrong one raises a false alarm on correct
+# geometry and costs a rebuild — the planner must cross-check it and the gate
+# must catch it.
+planner = agents.designPlannerAgent.INSTRUCTIONS
+gate = agents.designReviewAgent.INSTRUCTIONS
+check("the planner is told to cross-check the envelope against its stance",
+      "CROSS-CHECK IT AGAINST YOUR OWN STANCE" in planner)
+check("  ...naming the vertical dimension as the height",
+      "calls VERTICAL is the HEIGHT" in planner)
+check("  ...with the observed L-bracket case worked through",
+      "leg_a (60) vertical" in planner)
+check("the gate checks the envelope agrees with the stance",
+      "ENVELOPE AGREES WITH STANCE" in gate)
+check("  ...and explains the cost of getting it wrong",
+      "false alarm on correct geometry" in gate)
+check("  ...with the wrong and right numbers spelled out",
+      '"height": 30' in gate and '"height": 60' in gate)
+
+section("reviewer prompts carry only what a reviewer acts on")
+# Prompt size is a real constraint: the reviewer rubric is most of three
+# prompts, and a 17.6 KB planner prompt was measured returning HTTP 504 from the
+# free tier (it succeeded on retry, so it is flakiness rather than a hard limit —
+# but every KB is paid on every call, and the pipeline makes dozens per run).
+from agents.design_knowledge import (  # noqa: E402
+    DESIGN_DERIVATION, DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC)
+
+check("makers get the derivation guidance", DESIGN_DERIVATION in DESIGN_KNOWLEDGE)
+check("reviewers do NOT — it changes no verdict",
+      DESIGN_DERIVATION not in DESIGN_REVIEW_RUBRIC)
+check("the reviewer rubric stays smaller than the maker knowledge",
+      len(DESIGN_REVIEW_RUBRIC) < len(DESIGN_KNOWLEDGE),
+      f"{len(DESIGN_REVIEW_RUBRIC)} vs {len(DESIGN_KNOWLEDGE)}")
+for name in ("designReviewAgent", "analysisAgent", "critiqueAgent"):
+    text = agents.AGENTS[name].INSTRUCTIONS
+    check(f"{name} does not carry maker-only derivation guidance",
+          "ONE RADIUS FAMILY" not in text)
+
+section("configuration and dependencies are documented")
+# Three cheap seams, each of which breaks a fresh install rather than a run,
+# so nothing in the pipeline would ever surface them: an env var the code
+# honours but no one knows about, an import missing from requirements, and a
+# documented command whose file has been renamed.
+ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
+read_vars = set()
+for py in ROOT.glob("*.py"):
+    read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
+                                py.read_text()))
+check("every env var the code reads is in .env.example",
+      not (read_vars - documented_vars),
+      f"undocumented: {sorted(read_vars - documented_vars)}")
+check("no .env.example var the code never reads",
+      not (documented_vars - read_vars),
+      f"unread: {sorted(documented_vars - read_vars)}")
+
+REQS = {line.split(">=")[0].split("==")[0].strip().lower()
+        for line in (ROOT / "requirements.txt").read_text().splitlines()
+        if line.strip() and not line.startswith("#")}
+DIST_ALIAS = {"pil": "pillow", "dotenv": "python-dotenv", "webview": "pywebview"}
+LOCAL = {p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "_harness"}
+import sys as _sys  # noqa: E402
+
+unlisted = set()
+for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
+    for node in ast.walk(ast.parse(py.read_text())):
+        names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                 else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+        for name in names:
+            top = name.split(".")[0]
+            if (top and top not in _sys.stdlib_module_names and top not in LOCAL
+                    and DIST_ALIAS.get(top.lower(), top.lower()) not in REQS):
+                unlisted.add(f"{top} ({py.name})")
+check("every third-party import is in requirements.txt", not unlisted,
+      f"missing: {sorted(unlisted)}")
+
+for doc in ("README.md", "CLAUDE.md"):
+    referenced = set(re.findall(r"python3? ([\w/]+\.py)", (ROOT / doc).read_text()))
+    absent = sorted(m for m in referenced if not (ROOT / m).exists())
+    check(f"every `python ...` command in {doc} points at a real file",
+          not absent, f"missing: {absent}")
+
+section("the defect rubric the reviewers share")
+from agents.design_knowledge import DESIGN_DEFECTS, DESIGN_REVIEW_RUBRIC  # noqa: E402
+
+codes = re.findall(r"\bD(\d)\b", DESIGN_DEFECTS)
+check("rubric defines D1-D9 in order",
+      [int(c) for c in dict.fromkeys(codes)] == list(range(1, 10)),
+      f"found {sorted(set(codes))}")
+for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
+    check(f"{agent_name} carries the rubric",
+          DESIGN_REVIEW_RUBRIC in agents.AGENTS[agent_name].INSTRUCTIONS)
+section("the knowledge cannot be misread against itself")
+# Observed in a real run: the gate reported "handle opening is under the 45 mm
+# needed for two fingers" about a mug whose handle was correct. The table said
+# "35 W x 50 H" and the rule said "2 fingers >= 45" without saying which
+# dimension it governed, so 35 was compared to 45. With pass-with-issues now
+# forcing rework, that ambiguity costs two replans before any build — so an
+# ambiguous number is not a documentation nit, it is wasted work.
+from agents.design_knowledge import (  # noqa: E402
+    HUMAN_FACTORS, PROPORTION_LIBRARY)
+
+check("the opening rule names the dimension it governs",
+      "SPAN" in HUMAN_FACTORS and "DEPTH" in HUMAN_FACTORS)
+check("  ...and says which is vertical on an upright handle",
+      "VERTICAL" in HUMAN_FACTORS)
+check("  ...and warns that swapping them is what causes a false report",
+      "wrong way round" in HUMAN_FACTORS)
+check("  ...and works the specific case that was misread",
+      "35 wide x 50 tall is CORRECT" in HUMAN_FACTORS)
+check("the finger counts sit under SPAN, not loose",
+      HUMAN_FACTORS.index("SPAN") < HUMAN_FACTORS.index("2 fingers"))
+check("the mug entry labels its two handle dimensions",
+      "50 span" in PROPORTION_LIBRARY and "35 depth" in PROPORTION_LIBRARY)
+check("no unlabelled 'opening N' remains in the family table",
+      not re.search(r"opening \d+ ?[WxX×]", PROPORTION_LIBRARY))
+
+section("the knowledge does not demand what the builder cannot do")
+# PROCESS_RULES required draft >= 1 deg for injection_mold while no cheatsheet
+# had any way to apply draft — the system demanded a feature it could not
+# build, so such a plan was unbuildable as written.
+from agents.design_knowledge import PROCESS_RULES  # noqa: E402
+
+check("draft is required for injection moulding", "Draft" in PROCESS_RULES)
+check("  ...and the knowledge says how it is actually achieved",
+      "HOW DRAFT GETS BUILT" in PROCESS_RULES)
+check("  ...by tapering the profile, which the cheatsheet does cover",
+      "tapered" in PROCESS_RULES and "taper" in geo.lower())
+check("threads are ruled out where the plan is made",
+      "CANNOT BUILD" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower())
+check("  ...and the builder is told the same, with what to do instead",
+      "THREADS ARE NOT WORTH MODELLING" in geo and "snap fit" in geo)
+check("counterbored holes have a recipe — a bracket screw needs one",
+      "COUNTERBORED" in geo and "clearance" in geo.lower())
+check("  ...with real head sizes rather than invented ones",
+      "M4 Ø8 x 4" in geo or "M4 cap" in geo)
+
+check("the rubric names what is NOT a defect, to bound churn",
+      "NOT defects" in DESIGN_DEFECTS)
+
+raise SystemExit(report(min_checks=166))

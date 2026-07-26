@@ -35,7 +35,8 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
   Emit the finished specification
     {"thought": "...", "tool": "requirements", "spec": { ...see below... }}
 
-  Ask the user a question (routes through the orchestrator)
+  Pause to ask the user (your question is shown to them VERBATIM — write
+  it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "<one specific question>"}
 
 ────────────────────────────────────────────────────────────
@@ -73,8 +74,10 @@ every later stage faithfully builds it. In priority order:
   1. A number the user gave. It always wins, even if it looks unusual.
   2. A number the user's constraint forces ("must fit a 20 mm shaft").
   3. The typical range for this object family, below.
-  4. Derived from a dimension you already have (wall = Ø/25), so the part
-     stays coherent — never a fresh round number per feature.
+  4. Derived from a dimension you already have, so the part stays coherent —
+     never a fresh round number per feature. Use the derivations in the
+     proportion notes rather than inventing a ratio; note that wall thickness
+     is the one that does NOT scale with size.
 Round numbers repeated across unrelated features (100 x 50 x 25 for
 everything) mean you skipped steps 3 and 4. Record every choice in
 "assumptions" with its source.

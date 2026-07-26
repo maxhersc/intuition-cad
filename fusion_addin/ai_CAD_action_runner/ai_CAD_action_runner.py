@@ -131,25 +131,62 @@ def read_json_safe(path):
 # Design state export
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _is_planar(face):
+    """Whether *face* is planar, tolerating API-surface differences.
+
+    Three ways to ask, tried in order of how well-specified they are. This is
+    layered rather than picking one because the check runs only inside Fusion
+    and cannot be exercised by the repo's tests — a single strict form that
+    turned out to read differently in some build would silently report every
+    body as having no flat base.
+    """
+    geom = face.geometry
+    try:
+        return geom.surfaceType == adsk.core.SurfaceTypes.PlaneSurfaceType
+    except Exception:
+        pass
+    try:
+        return adsk.core.Plane.cast(geom) is not None
+    except Exception:
+        pass
+    try:
+        return geom.objectType == adsk.core.Plane.classType()
+    except Exception:
+        return False
+
+
 def _base_footprint_mm2(body):
-    """Area (mm²) of planar faces lying on the body's lowest Z.
+    """Area (mm²) of planar faces on the body's lowest Z, or None if unknown.
 
     A bounding box cannot tell a mug from a cone — both are Ø60 x 100. What
     distinguishes them is whether the thing can stand up, which is exactly
     this number: a cone balanced on its apex has a footprint of ~0. Reviewers
-    get a deterministic stance check instead of having to infer it from a
-    render.
+    get a deterministic stance check instead of inferring it from a render.
+
+    None means "could not tell", and is deliberately NOT 0. If _is_planar ever
+    fails to recognise anything inside a given Fusion build, every body would
+    report 0 and the inspector would fail every part for having no base —
+    a false alarm on exactly the parts this is meant to protect. So a body
+    with several faces and not one planar face anywhere is treated as
+    undetectable rather than as a spike.
     """
     try:
         bottom_z = body.boundingBox.minPoint.z
         tol = 0.01                      # cm — planar-face coplanarity slack
         area = 0.0
+        planar_seen = 0
         for face in body.faces:
-            if face.geometry.objectType != adsk.core.Plane.classType():
+            if not _is_planar(face):
                 continue
+            planar_seen += 1
             fbb = face.boundingBox
             if abs(fbb.maxPoint.z - bottom_z) <= tol and abs(fbb.minPoint.z - bottom_z) <= tol:
                 area += face.area
+        if planar_seen == 0 and body.faces.count > 4:
+            # Genuinely planar-free solids exist (a sphere, a torus) but they
+            # have few faces. Many faces and none planar means the detection
+            # is not working here, not that the part is exotic.
+            return None
         return round(area * 100, 2)     # cm² -> mm²
     except Exception:
         return None
@@ -539,8 +576,27 @@ def execute_user_script(script_str, design):
 # Viewport render capture
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _enum(holder, *candidate_names):
+    """First attribute of *holder* that exists, or None.
+
+    adsk enum member names are NOT stable across Fusion builds, and this is not
+    a theory: this add-in's own log carries 41 failures of
+    `VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'` and 58 of
+    `has no attribute 'deleteMe'`. A hardcoded member name is therefore a
+    liability, so ask for the ones we know of and let the caller skip the step
+    rather than take the whole render pass down with an AttributeError.
+    """
+    for name in candidate_names:
+        member = getattr(holder, name, None)
+        if member is not None:
+            return member
+    return None
+
+
 def _save_view(viewport, orientation, path):
     """Point the camera at *orientation*, fit, and save to *path*."""
+    if orientation is None:
+        return False
     camera = viewport.camera
     camera.viewOrientation = orientation
     camera.isFitView = True
@@ -562,27 +618,47 @@ def save_render():
         log("save_render: no active viewport")
         return False
 
-    try:
-        viewport.visualStyle = adsk.core.VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle
-    except Exception as e:
-        log(f"save_render: visual style setup failed: {e}")
+    styles = adsk.core.VisualStyles
+    style = _enum(styles, "ShadedWithVisibleEdgesOnlyVisualStyle",
+                  "ShadedWithEdgesVisualStyle", "ShadedVisualStyle")
+    if style is None:
+        log("save_render: no known VisualStyles member available; using the "
+            "viewport's current style")
+    else:
+        try:
+            viewport.visualStyle = style
+        except Exception as e:
+            log(f"save_render: visual style setup failed: {e}")
 
-    try:
-        orientations = {
-            "front": adsk.core.ViewOrientations.FrontViewOrientation,
-            "right": adsk.core.ViewOrientations.RightViewOrientation,
-            "top":   adsk.core.ViewOrientations.TopViewOrientation,
-        }
-        for name, orientation in orientations.items():
+    # Each view gets its OWN try. They used to share one, so a single unknown
+    # ViewOrientations member took all three down together and the contact sheet
+    # silently never assembled — with 99 enum-name failures already in this
+    # add-in's log, that was a question of when, not if.
+    views = adsk.core.ViewOrientations
+    for name, candidates in (
+        ("front", ("FrontViewOrientation",)),
+        ("right", ("RightViewOrientation",)),
+        ("top",   ("TopViewOrientation",)),
+    ):
+        try:
+            orientation = _enum(views, *candidates)
+            if orientation is None:
+                log(f"save_render: ViewOrientations has no {candidates[0]}; "
+                    f"skipping the {name} view")
+                continue
             if not _save_view(viewport, orientation, RENDER_VIEW_PATHS[name]):
                 log(f"save_render: Fusion did not save the {name} view")
-    except Exception as e:
-        log(f"save_render: ortho views failed: {e}")
+        except Exception as e:
+            log(f"save_render: {name} view failed: {e}")
 
+    iso = _enum(views, "IsoTopRightViewOrientation", "IsoTopLeftViewOrientation")
+    if iso is None:
+        log("save_render: no known iso ViewOrientations member; saving the "
+            "viewport as it stands")
     try:
-        saved = _save_view(
-            viewport, adsk.core.ViewOrientations.IsoTopRightViewOrientation,
-            RENDER_PATH)
+        saved = _save_view(viewport, iso, RENDER_PATH) if iso is not None else (
+            viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
+            is not False)
     except Exception as e:
         log(f"save_render: iso view failed: {e}")
         return False
@@ -652,6 +728,34 @@ def handle_get_state(request, design):
         f"{len(state.get('sketches', []))} sketches")
 
 
+def _revert_document_mismatch(request, design):
+    """Why this revert must not run, or None if it is safe.
+
+    The timeline_marker is only an INDEX. Applied to a document other than the
+    one the baseline came from, it deletes whatever happens to sit past that
+    index — which can be work this system never created. Run a build, switch
+    documents, then edit that earlier message, and the revert would otherwise
+    fire against the newly active design.
+
+    A request with no design_name comes from a client older than this check;
+    that is allowed through so the feature keeps working, and logged by the
+    caller rather than silently ignored.
+    """
+    expected = (request.get("design_name") or "").strip()
+    if not expected:
+        return None
+    try:
+        actual = (design.rootComponent.name or "").strip()
+    except Exception:
+        return None            # cannot identify it — do not block on that alone
+    if not actual or expected == actual:
+        return None
+    return (f"revert refused: this baseline was recorded in '{expected}' but "
+            f"the active design is '{actual}'. Nothing was changed. Open "
+            f"'{expected}' and retry, or discard the chat history without "
+            f"reverting.")
+
+
 def handle_revert(request, design):
     """
     Undo everything built since a recorded baseline.
@@ -668,6 +772,13 @@ def handle_revert(request, design):
     if not isinstance(marker, int) or marker < 0:
         write_response(request_id, "failure", state=export_design_state(design),
                        error=f"revert: invalid timeline_marker {marker!r}")
+        return
+
+    refusal = _revert_document_mismatch(request, design)
+    if refusal:
+        log(f"revert: REFUSED — {refusal}")
+        write_response(request_id, "failure",
+                       state=export_design_state(design), error=refusal)
         return
 
     current = design.timeline.count

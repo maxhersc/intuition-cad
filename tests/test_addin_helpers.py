@@ -1,0 +1,279 @@
+"""The add-in's poly() / profile_of() / _base_footprint_mm2(), without Fusion.
+
+The add-in `import adsk`, so it cannot be imported outside Fusion. The helper
+bodies are extracted from source and exec'd against fakes that mimic only the
+API surface they touch. That is weaker than a live run but strong enough to
+catch the regressions these helpers exist to prevent:
+
+  * a half-profile drawn as disconnected segments revolving into a cone;
+  * "RuntimeError: 3 : Bad index parameter" telling the agent nothing;
+  * a cone-on-its-apex being indistinguishable from a mug in the state.
+"""
+
+import re
+import types
+
+from _harness import ROOT, check, report, section
+
+SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+       / "ai_CAD_action_runner.py").read_text()
+
+
+class Pt:
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+    def __repr__(self):
+        return f"({self.x:.3f},{self.y:.3f},{self.z:.3f})"
+
+    def __eq__(self, o):
+        return (self.x, self.y, self.z) == (o.x, o.y, o.z)
+
+    def __hash__(self):
+        return hash((self.x, self.y, self.z))
+
+
+PLANE_TYPE = "adsk::core::Plane"
+
+
+class FakePlane:
+    """Stands in for adsk.core.Plane: cast() succeeds only for planar geometry."""
+
+    @staticmethod
+    def classType():
+        return PLANE_TYPE
+
+    @staticmethod
+    def cast(geom):
+        return geom if getattr(geom, "objectType", None) == PLANE_TYPE else None
+
+
+adsk = types.SimpleNamespace(core=types.SimpleNamespace(
+    Point3D=types.SimpleNamespace(create=lambda x, y, z: Pt(x, y, z)),
+    Plane=FakePlane,
+    SurfaceTypes=types.SimpleNamespace(PlaneSurfaceType="PlaneSurfaceType"),
+))
+
+
+class Lines:
+    def __init__(self):
+        self.drawn = []
+
+    def addByTwoPoints(self, a, b):
+        self.drawn.append((a, b))
+        return object()
+
+
+class Sketch:
+    def __init__(self, name="S", n_profiles=0, n_curves=0):
+        self.name = name
+        self.sketchCurves = types.SimpleNamespace(sketchLines=Lines(), count=n_curves)
+        self.profiles = types.SimpleNamespace(count=n_profiles,
+                                              item=lambda i: f"profile{i}")
+
+
+def extract(pattern, source=SRC, dedent=0):
+    m = re.search(pattern, source, re.S)
+    assert m, f"could not find {pattern!r} in the add-in source"
+    return "\n".join(ln[dedent:] for ln in m.group(1).splitlines())
+
+
+ns = {"adsk": adsk}
+exec(extract(r"(    def _poly\(.*?)(?=\n    def )", dedent=4), ns)
+exec(extract(r"(    def _profile_of\(.*?)(?=\n    exec_globals)", dedent=4), ns)
+exec(extract(r"(def _is_planar\(face\):.*?)(?=\ndef _base_footprint_mm2)"), ns)
+exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
+poly, profile_of = ns["_poly"], ns["_profile_of"]
+footprint, is_planar = ns["_base_footprint_mm2"], ns["_is_planar"]
+
+section("poly() cannot produce an open loop")
+s = Sketch()
+poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])
+drawn = s.sketchCurves.sketchLines.drawn
+check("4 points → 4 segments", len(drawn) == 4, f"{len(drawn)}")
+check("mm → cm conversion", drawn[1][0] == Pt(3.0, 0.0, 0.0), repr(drawn[1][0]))
+check("closes back to the first point", drawn[-1][1] == drawn[0][0])
+check("each segment starts where the last ended",
+      all(drawn[i + 1][0] == drawn[i][1] for i in range(len(drawn) - 1)))
+s2 = Sketch()
+poly(s2, [(0, 0), (10, 0), (10, 10)], close=False)
+check("close=False leaves it open", len(s2.sketchCurves.sketchLines.drawn) == 2)
+try:
+    poly(Sketch(), [(0, 0)])
+    check("rejects a single point", False)
+except ValueError:
+    check("rejects a single point", True)
+
+section("profile_of() explains the real failure")
+try:
+    profile_of(Sketch("BaseProfile", n_profiles=0, n_curves=3))
+    check("raises on 0 profiles", False)
+except RuntimeError as exc:
+    msg = str(exc)
+    check("raises on 0 profiles", True)
+    check("  names the sketch and its curve count",
+          "BaseProfile" in msg and "3 curve" in msg)
+    check("  says the loop is not closed", "closed loop" in msg)
+    check("  warns against the corner-to-corner 'fix' that made the cone",
+          "extra line across the shape" in msg)
+    check("  is not the opaque original", "Bad index" not in msg)
+try:
+    profile_of(Sketch("S", n_profiles=1), 5)
+    check("raises on an out-of-range index", False)
+except RuntimeError as exc:
+    check("raises on an out-of-range index", "out of range" in str(exc))
+check("returns the profile when one exists",
+      profile_of(Sketch("S", n_profiles=2), 1) == "profile1")
+
+
+def geometry(planar, *, expose):
+    """Face geometry exposing only *expose* — one of the three planarity APIs.
+
+    _is_planar tries surfaceType, then Plane.cast, then objectType, because the
+    check only ever runs inside Fusion and cannot be exercised for real here.
+    Each path has to work on its own, or a build where one reads differently
+    would silently report every body as having no flat base.
+    """
+    geom = types.SimpleNamespace()
+    if expose == "surfaceType":
+        geom.surfaceType = "PlaneSurfaceType" if planar else "ConeSurfaceType"
+    elif expose in ("cast", "objectType"):
+        geom.objectType = PLANE_TYPE if planar else "adsk::core::Cone"
+    return geom
+
+
+class Face:
+    def __init__(self, zmin, zmax, area, planar=True, expose="surfaceType"):
+        self.geometry = geometry(planar, expose=expose)
+        self.boundingBox = types.SimpleNamespace(
+            minPoint=types.SimpleNamespace(z=zmin),
+            maxPoint=types.SimpleNamespace(z=zmax))
+        self.area = area
+
+
+class FaceCollection(list):
+    """Fusion collections expose `.count` as an int property, not list.count.
+
+    Using a bare list here made `body.faces.count > 4` compare a bound method
+    to an int, which raised and was swallowed by the helper's except — so the
+    fake, not the code, was producing None. Fakes have to match the API shape
+    they stand in for or they test the wrong thing.
+    """
+
+    @property
+    def count(self):
+        return len(self)
+
+
+class Body:
+    def __init__(self, faces, zmin):
+        self.faces = FaceCollection(faces)
+        self.boundingBox = types.SimpleNamespace(minPoint=types.SimpleNamespace(z=zmin))
+
+
+section("_is_planar works through any one of the three APIs")
+for api in ("surfaceType", "cast", "objectType"):
+    check(f"planar face detected via {api}",
+          is_planar(Face(0, 0, 1.0, planar=True, expose=api)))
+    check(f"curved face rejected via {api}",
+          not is_planar(Face(0, 0, 1.0, planar=False, expose=api)))
+check("geometry exposing none of them is not treated as planar",
+      not is_planar(Face(0, 0, 1.0, expose="nothing")))
+
+section("base_footprint_mm2 — can it stand up?")
+cone = Body([Face(0, 10, 50, planar=False), Face(10, 10, 12.0)], zmin=0)
+check("a cone on its apex reports no footprint", footprint(cone) == 0.0,
+      f"{footprint(cone)} mm²")
+mug = Body([Face(0, 0, 28.274), Face(0, 10, 188.0, planar=False)], zmin=0)
+check("a mug reports its base disc", footprint(mug) == 2827.4, f"{footprint(mug)} mm²")
+check("curved faces at the bottom do not count",
+      footprint(Body([Face(0, 0, 9.0, planar=False)], zmin=0)) == 0.0)
+check("a face above the base does not count",
+      footprint(Body([Face(5, 5, 9.0)], zmin=0)) == 0.0)
+check("returns None rather than raising on an unexpected body",
+      footprint(types.SimpleNamespace()) is None)
+
+section("'could not tell' must never be reported as 'no base'")
+# If planarity detection silently fails inside some Fusion build, every body
+# looks like it has a 0 mm² base and the inspector fails every part for D6 —
+# a false alarm on exactly the parts this check protects.
+undetectable = Body([Face(0, 0, 9.0, expose="nothing") for _ in range(8)], zmin=0)
+check("many faces, none detected planar → None, not 0",
+      footprint(undetectable) is None, repr(footprint(undetectable)))
+# A genuinely planar-free solid is a different thing: few faces, and 0 is right.
+sphere = Body([Face(0, 10, 50.0, planar=False)], zmin=0)
+check("a real planar-free solid (few faces) still reports 0",
+      footprint(sphere) == 0.0, repr(footprint(sphere)))
+mixed = Body([Face(0, 0, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zmin=0)
+check("a body with some planar faces reports a real number",
+      footprint(mixed) == 2827.4, repr(footprint(mixed)))
+no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zmin=0)
+check("planar faces present but none at the bottom → a true 0",
+      footprint(no_base) == 0.0, repr(footprint(no_base)))
+
+section("_enum survives an adsk build that renames a member")
+# Not defensive theory: this add-in's own log has 41 failures of
+# "VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'" and 58 of
+# "has no attribute 'deleteMe'". Enum member names are not stable across Fusion
+# builds, so a hardcoded one is a liability.
+exec(extract(r"(def _enum\(holder, \*candidate_names\):.*?)(?=\ndef _save_view)"), ns)
+_enum = ns["_enum"]
+
+holder = types.SimpleNamespace(Second="second-value", Third="third-value")
+check("returns the first name that exists",
+      _enum(holder, "Second", "Third") == "second-value")
+check("falls through a missing first choice",
+      _enum(holder, "Missing", "Third") == "third-value")
+check("returns None when no candidate exists — caller skips the step",
+      _enum(holder, "Nope", "AlsoNope") is None)
+check("the real historical failure would now fall through",
+      _enum(types.SimpleNamespace(ShadedWithEdgesVisualStyle="ok"),
+            "ShadedWithVisibleEdgesOnlyVisualStyle",
+            "ShadedWithEdgesVisualStyle") == "ok")
+check("a holder with nothing at all does not raise",
+      _enum(types.SimpleNamespace()) is None)
+
+exec(extract(r"(def _save_view\(viewport, orientation, path\):.*?)(?=\ndef save_render)"), ns)
+_save_view = ns["_save_view"]
+check("_save_view refuses a None orientation instead of raising",
+      _save_view(None, None, "/tmp/x") is False)
+
+section("revert refuses a document it was not recorded in")
+# The timeline_marker is only an index. Run a build, switch documents, then edit
+# that earlier message, and without this guard the revert deletes whatever sits
+# past that index in the NEWLY active design — work this system never created.
+exec(extract(r"(def _revert_document_mismatch\(request, design\):.*?)(?=\ndef handle_revert)"), ns)
+mismatch = ns["_revert_document_mismatch"]
+
+
+def design_named(name):
+    if name is None:                       # identity unavailable
+        class Broken:
+            @property
+            def rootComponent(self):
+                raise RuntimeError("no active design")
+        return Broken()
+    return types.SimpleNamespace(rootComponent=types.SimpleNamespace(name=name))
+
+
+refused = mismatch({"design_name": "MugProject"}, design_named("SomeoneElsesWork"))
+if check("a different document is refused", refused is not None):
+    check("  ...naming both documents", "MugProject" in refused
+          and "SomeoneElsesWork" in refused)
+    check("  ...stating nothing was changed", "Nothing was changed" in refused)
+    check("  ...and telling the user how to proceed", "Open 'MugProject'" in refused)
+
+check("the same document is allowed",
+      mismatch({"design_name": "MugProject"}, design_named("MugProject")) is None)
+check("whitespace differences do not block a real match",
+      mismatch({"design_name": " MugProject "}, design_named("MugProject")) is None)
+check("an older client with no design_name is allowed through",
+      mismatch({}, design_named("Anything")) is None)
+check("an empty design_name is treated as absent",
+      mismatch({"design_name": "   "}, design_named("Anything")) is None)
+check("an unidentifiable design does not block on that alone",
+      mismatch({"design_name": "MugProject"}, design_named(None)) is None)
+check("a blank active name does not block either",
+      mismatch({"design_name": "MugProject"}, design_named("")) is None)
+
+raise SystemExit(report(min_checks=39))

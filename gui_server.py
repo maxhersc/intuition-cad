@@ -17,7 +17,9 @@ Transport:
   POST /api/message     {text}  — start a design / chat
   POST /api/answer      {text}  — answer the agent's current pause
   POST /api/cancel      {}      — stop the in-progress run
-  POST /api/revert      {marker, params} — undo geometry back to a baseline
+  POST /api/revert      {marker, params, design} — undo geometry back to a
+                        baseline; `design` identifies the document it was
+                        recorded in and the add-in refuses a mismatch
   GET  /api/chats       saved chat transcripts
   PUT  /api/chats       {chats, activeId} — persist chat transcripts
   GET  /api/render      latest Fusion render (PNG) or 204
@@ -172,6 +174,19 @@ def _run_demo(text: str) -> None:
 
     step(0.6, {"kind": "stage", "label": "Requirements", "agent": "requirementsAgent"})
     step(0.5, {"kind": "thought", "text": "The brief is under-specified — I'll ask for the mounting spec."})
+
+    # Exercise the pause flow for real. It drives setPauseUI(), the composer
+    # and the a11y announcement, and was the one significant UI surface
+    # --demo could not reach — so a regression there was invisible to the
+    # documented way of verifying the GUI. Going through pipeline.ask_user
+    # rather than faking the events means the demo covers the whole path:
+    # the "pause" emit, the blocking handler, and the "pause_answered" emit.
+    answer = pipeline.ask_user("What bolt pattern do the mounting holes need "
+                               "to match? (any answer continues the demo)")
+    if llm.cancel_requested():
+        raise pipeline.PipelineCancelled("Stopped by user.")
+    step(0.3, {"kind": "thought", "text": f"Noted: {answer}"})
+
     step(0.4, {"kind": "requirements", "spec": {
         "part": "L-bracket", "process": "3d_print",
         "dimensions_mm": {"length": 40, "width": 20, "thickness": 5},
@@ -408,7 +423,8 @@ def revert():
                                      "timeline_removed": 0, "params_removed": 0,
                                      "remaining": []}})
     try:
-        response = llm.revert_design_to(marker, params)
+        response = llm.revert_design_to(marker, params,
+                                        design_name=payload.get("design") or "")
     except llm.PipelineError as exc:
         return jsonify({"error": str(exc)}), 502
     if response.get("status") != "success":

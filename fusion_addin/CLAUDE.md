@@ -15,10 +15,56 @@ directly. They talk through files in the project root:
 
 | File | Direction | Contents |
 |---|---|---|
-| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?}` |
+| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?, design_name?}` |
 | `fusion_response.json` | Fusion → Python | `{request_id, status, stdout, error, state, render_updated}` |
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
+
+### Testing an add-in change WITHOUT installing it
+
+The reload gotcha above means a change cannot be exercised by copying files —
+Fusion keeps the old module loaded until it is stopped and re-run from the UI,
+and there is no scripting path to that. But the helpers here are pure functions,
+so lift their source out of this file and send it as a preamble to a script
+through the *running* (old) add-in. That runs the NEW code against live Fusion
+geometry with nothing installed. Build in
+`app.documents.add(...)` and `close(False)` so the user's design is untouched.
+
+Verified that way on 2026-07-26, with the shipped implementations lifted verbatim:
+
+```
+Cylinder  profiles=1 zmin=0.0 zmax=100.0 foot=2827.43   # right way up, real base
+Cone      profiles=1 zmin=0.0 zmax=100.0 foot=0.0       # apex down, no base
+OPEN: explains closure                                   # profile_of, not an index error
+ENUM front=True bogus=True                               # _enum resolves and degrades
+IS_PLANAR found 2 planar faces on the cylinder           # _is_planar
+```
+
+### Verified against live Fusion, 2026-07-26
+
+A read-only probe through the bridge (attribute introspection only — `hasattr`
+and `print`, creating no geometry), against Fusion build `42b8d7cb…`:
+
+| member | present |
+|---|---|
+| `VisualStyles.ShadedWithVisibleEdgesOnlyVisualStyle` | yes |
+| `VisualStyles.ShadedWithEdgesVisualStyle` | **no** — the 41 logged failures were real |
+| `ViewOrientations.{Front,Right,Top,IsoTopRight,IsoTopLeft}ViewOrientation` | all yes |
+| `SurfaceTypes.PlaneSurfaceType`, `Plane.cast`, `Plane.classType` | all yes |
+
+So the contact sheet's ortho views and `base_footprint_mm2`'s planarity check
+both rest on members that exist here. Re-probe rather than assume after a Fusion
+update; the `_enum` fallbacks stay as insurance, not because a name is suspect.
+
+**adsk enum member names are not stable across Fusion builds.** This add-in's
+own log carries 41 failures of `VisualStyles has no attribute
+'ShadedWithEdgesVisualStyle'` and 58 of `has no attribute 'deleteMe'` — both
+since fixed, but they establish the pattern. So `save_render` resolves every
+enum member through `_enum(holder, *names)`, which returns the first that
+exists or None, and each view is saved in **its own `try`**: they previously
+shared one, so a single unknown `ViewOrientations` member took all three ortho
+views down together and the contact sheet silently never assembled. Add a
+hardcoded `adsk.*` enum member here only through `_enum`.
 
 `save_render()` saves the three ortho views *before* the ISO one, so the
 viewport is left on ISO the way the user expects. The ortho pass is best-effort
@@ -76,13 +122,22 @@ and explicitly warns against the corner-to-corner "fix".
 
 ## `revert` — undoing a whole run, not one script
 
-`handle_revert` takes `{timeline_marker, param_names}` (a baseline the GUI
-recorded before a design run started) and reuses the *same*
+`handle_revert` takes `{timeline_marker, param_names, design_name}` (a baseline
+the GUI recorded before a design run started) and reuses the *same*
 `_rollback_script_changes()` as the per-script failure path — deleting timeline
 features past the marker and any user parameter not in the baseline set. It's
 what backs "edit an earlier message": the transcript drops that run, so the
 geometry it built has to go too. No-ops cleanly when nothing was added since
 the baseline, and reports partial failures via the same `rollback` dict.
+
+**It refuses a document it was not recorded in.** `timeline_marker` is only an
+index, so run against another design it deletes whatever sits past that index —
+work this system never made. Open a design, build something, switch documents,
+then edit that earlier message, and without the guard the revert fires on the
+newly active one. `_revert_document_mismatch()` compares the baseline's
+`design_name` to the active design and rejects a mismatch without touching
+anything. Requests with no `design_name` (a client older than the check) pass
+through and are logged rather than silently trusted.
 
 ## Debugging
 

@@ -32,6 +32,13 @@ Design decisions the harness commits to (documented so they're easy to change):
     plus the JSON state, so review is real, not text-only. The image is the
     four-view contact sheet when the add-in can produce one (see
     llm.review_image), falling back to the single ISO render.
+  * A reference photo goes to every stage that DECIDES or JUDGES the form —
+    requirements, planner, design gate, materials planner, and the reviewers
+    (composited into the contact sheet as a WANTED cell) — but deliberately
+    NOT to the builders. Attaching an image makes call_vision_model use
+    VISION_MODEL and ignore text_model entirely, which would silently take
+    geometryAgent/materialsAgent off NVIDIA_CODE_MODEL; a vision model writes
+    worse Fusion API code, and the builders work from the plan anyway.
   * The design gate runs BEFORE the build, on the plan text alone. Every other
     review here is remedial — it patches built geometry. This one is the only
     place a weak design can still be redesigned rather than patched, and it
@@ -145,6 +152,12 @@ class PipelineContext:
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
+
+    def ref_photo(self) -> Path | None:
+        """The user's reference photo, if one was attached and still exists."""
+        if self.reference_image and Path(self.reference_image).exists():
+            return Path(self.reference_image)
+        return None
 
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
@@ -420,6 +433,72 @@ def _design_intent_block(ctx: PipelineContext) -> str:
     )
 
 
+#: Fraction by which a built envelope may differ from the declared one before
+#: it is called out. Generous, because fillets, chamfers and the planner's own
+#: rounding all move the box a little — this is for catching a part built at
+#: the wrong size or in the wrong orientation, not for policing a millimetre.
+ENVELOPE_TOLERANCE = 0.10
+
+
+def _envelope_check(ctx: PipelineContext) -> str:
+    """Measure the built bounding box against the intent's declared envelope.
+
+    The design intent is otherwise advisory: it states proportions in prose and
+    a reviewer has to eyeball them against a bounding box, which is exactly the
+    comparison a language model does least reliably. Doing the arithmetic here
+    turns the planner's commitment into a fact the reviewer is handed, with no
+    vision model in the loop.
+
+    Silent when the planner declared no envelope or nothing is built yet, so an
+    older plan shape degrades to the previous behaviour rather than failing.
+    """
+    intent = (ctx.plan or {}).get("design_intent") or {}
+    declared = intent.get("envelope_mm") if isinstance(intent, dict) else None
+    # Bodies without a bounding box cannot be measured. Filtering them out
+    # BEFORE the min()/max() matters: a state whose bodies all lack one would
+    # otherwise leave min() with an empty iterable and raise mid-review, taking
+    # the run down over a report that is only ever advisory.
+    boxed = [b for b in (ctx.state.get("bodies") or [])
+             if isinstance(b.get("bounding_box_mm"), dict)]
+    if not isinstance(declared, dict) or not boxed:
+        return ""
+
+    lo = [min(b["bounding_box_mm"]["min"][i] for b in boxed) for i in range(3)]
+    hi = [max(b["bounding_box_mm"]["max"][i] for b in boxed) for i in range(3)]
+    actual = {"width": hi[0] - lo[0], "depth": hi[1] - lo[1], "height": hi[2] - lo[2]}
+
+    rows, off = [], []
+    for axis in ("width", "depth", "height"):
+        want = declared.get(axis)
+        got = actual[axis]
+        if not isinstance(want, (int, float)) or want <= 0:
+            rows.append(f"  {axis:<7} built {got:.1f} mm  (none declared)")
+            continue
+        delta = (got - want) / want
+        flag = ""
+        if abs(delta) > ENVELOPE_TOLERANCE:
+            flag = f"   <-- OFF by {delta:+.0%}"
+            off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
+        rows.append(f"  {axis:<7} declared {want:.0f} mm   built {got:.1f} mm{flag}")
+
+    out = _hr("ENVELOPE: DECLARED INTENT vs BUILT GEOMETRY") + "\n" + "\n".join(rows)
+    if off:
+        out += (
+            "\n\nThe part is NOT the size its own design intent commits to: "
+            + "; ".join(off)
+            + f".\nMeasured from the state, not judged by eye. Anything beyond "
+              f"±{ENVELOPE_TOLERANCE:.0%} is a real deviation — a swapped axis "
+              "means the part was built in the wrong orientation, and a factor "
+              "of ten means a millimetre/centimetre mistake. Report it as an "
+              "issue unless the requirements plainly override the intent."
+        )
+    else:
+        out += ("\n\nWithin tolerance on every axis — the part is the size and "
+                "orientation the intent commits to. Do not raise size as an "
+                "issue unless the requirements themselves are unmet.")
+    return out
+
+
 def _intent_block(ctx: PipelineContext, phase: str) -> str:
     """What the current build is supposed to satisfy, for reviewers/builders."""
     if phase == "materials":
@@ -433,6 +512,7 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
         _hr("WHAT THIS SHOULD BE (requirements)")
         + "\n" + json.dumps(ctx.requirements, indent=2)
         + _design_intent_block(ctx)
+        + _envelope_check(ctx)
     )
 
 
@@ -440,7 +520,7 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
 # Stage: requirementsAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_requirements(ctx: PipelineContext) -> dict:
+def stage_requirements(ctx: PipelineContext, log=None) -> dict:
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
@@ -473,6 +553,8 @@ def stage_requirements(ctx: PipelineContext) -> dict:
     console.print(f"  [{STYLE_SUCCESS}]✓[/] spec captured "
                   f"[{STYLE_DIM}]({len(ctx.requirements.get('features', []))} feature(s))[/]")
     emit("requirements", spec=ctx.requirements)
+    if log:
+        log("requirementsAgent", decision, {"spec": ctx.requirements})
     return ctx.requirements
 
 
@@ -493,13 +575,15 @@ def _design_feedback_block(feedback: list[str] | None) -> str:
     return "\n".join(lines)
 
 
-def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None) -> dict:
+def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
+               log=None) -> dict:
     _stage_banner("Re-planning" if feedback else "Planning", "designPlannerAgent")
 
     def build(qa):
         return (
             _instructions("designPlannerAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
             + _design_feedback_block(feedback)
@@ -509,7 +593,9 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None) -> dict:
               "steps) now."
         )
 
-    decision = run_stage_with_pause("designPlannerAgent", build, status="planning...")
+    decision = run_stage_with_pause("designPlannerAgent", build,
+                                    image_path=ctx.ref_photo(),
+                                    status="planning...")
     ctx.plan = {
         "design_intent": decision["design_intent"],
         "parameters":    decision["parameters"],
@@ -525,6 +611,9 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None) -> dict:
         console.print(f"  [{STYLE_DIM}]{i}.[/] {text}")
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
          design_intent=ctx.plan["design_intent"])
+    if log:
+        log("designPlannerAgent", decision,
+            {"plan": ctx.plan, "revision_feedback": feedback or []})
     return ctx.plan
 
 
@@ -556,6 +645,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 _instructions("designReviewAgent")
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
+                + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
                 + "\nJudge whether this plan will produce a well-designed part, "
@@ -563,6 +653,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
             )
 
         verdict = run_stage_with_pause("designReviewAgent", build,
+                                       image_path=ctx.ref_photo(),
                                        status="reviewing the design...")
         log("designReviewAgent", verdict, {"phase": "design", "revision": revision})
 
@@ -594,7 +685,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                               f"revision cap reached[/]")
             return verdict
 
-        stage_plan(ctx, feedback=issues)
+        stage_plan(ctx, feedback=issues, log=log)
 
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
@@ -620,10 +711,18 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         notes = (_hr("UNRESOLVED DESIGN-REVIEW NOTES — APPLY THESE AS YOU BUILD")
                  + "\n" + "\n".join(f"- {n}" for n in ctx.design_notes))
     return (
-        intent + notes
+        intent + notes + _envelope_check(ctx)
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
     )
+
+
+#: Consecutive failed scripts before the builder is told to stop guessing.
+STUCK_AFTER_FAILURES = 3
+
+#: Times the SAME script may be rejected by check_script before it is sent to
+#: Fusion regardless. check_script is a heuristic; Fusion is the ground truth.
+PREFLIGHT_OVERRIDE_AFTER = 2
 
 
 def _retry_block(steps: list[dict]) -> str:
@@ -632,12 +731,26 @@ def _retry_block(steps: list[dict]) -> str:
     The history already lists the failure, but nothing in the prompt actually
     instructs the agent to change course — so it tends to re-emit a near
     identical script. Surface the error at the point of decision instead of
-    leaving it buried mid-history, and escalate if the same error repeats.
+    leaving it buried mid-history, and escalate when it is going nowhere.
+
+    Two different kinds of stuck, because only checking the first missed the
+    worse one in practice:
+      * the SAME error repeating — the agent is re-sending one bad call;
+      * a RUN of failures with DIFFERENT errors — the agent is guessing at the
+        API. An observed build burned 8 of 13 steps this way (bad profile
+        index -> NameError -> bad index -> two invented adsk.core attributes)
+        and never escalated, because no two errors matched.
     """
     if not steps or steps[-1].get("status") != "failure":
         return ""
     failures = [s for s in steps if s.get("status") == "failure"]
     signature = llm._condense_error(steps[-1].get("error") or "")
+
+    consecutive = 0
+    for step in reversed(steps):
+        if step.get("status") != "failure":
+            break
+        consecutive += 1
 
     out = _hr("YOUR LAST ATTEMPT FAILED") + "\n" + (signature or "(no error text)")
     repeated = sum(
@@ -650,6 +763,21 @@ def _retry_block(steps: list[dict]) -> str:
             "not the values. Change the actual call: re-read the helper notes and "
             "cheatsheet for the correct form, or use get_state to check what "
             "already exists before writing more."
+        )
+    elif consecutive >= STUCK_AFTER_FAILURES:
+        out += (
+            f"\n\nThat is {consecutive} failed scripts in a row, each with a "
+            "DIFFERENT error. You are guessing at the API, and guessing again "
+            "will cost another step. Stop and do this instead:\n"
+            "  1. Call get_state and read what actually exists right now.\n"
+            "  2. Re-read the cheatsheet section for the operation you are "
+            "attempting, and copy its form exactly — the helpers are bare "
+            "names (val_deg(360)), never attributes of adsk.core.\n"
+            "  3. Attempt the SMALLEST possible version of the step, and print "
+            "what you need to verify it (profiles.count after a sketch, the "
+            "body name and size after a feature).\n"
+            "If the operation still will not work, pause and ask rather than "
+            "spending the rest of the build on it."
         )
     else:
         out += ("\n\nFix this specific cause before retrying. Do not re-send the same "
@@ -738,6 +866,41 @@ def run_builder(
         script = decision["script"]
         llm._print_script_panel(script)
         emit("script", agent=agent_name, code=script)
+
+        # A Fusion round-trip is the slowest thing in this loop; spending one
+        # to learn the script had a typo is pure waste. Fail it here instead,
+        # with a precise correction and without touching the design.
+        preflight = llm.check_script(script)
+        # ...but check_script is a heuristic and Fusion is the ground truth.
+        # If the agent insists on a script this rejects, let it through: a
+        # false positive that cannot be overridden would burn the whole step
+        # cap without the script ever running, which is far worse than the
+        # round-trip this check exists to save.
+        if preflight and sum(
+            1 for s in steps
+            if s.get("preflight") and s.get("script") == script
+        ) >= PREFLIGHT_OVERRIDE_AFTER:
+            console.print(f"  [{STYLE_WARNING}]! pre-flight still objects; "
+                          f"sending to Fusion anyway[/]")
+            emit("note", text="Pre-flight override — letting Fusion judge the script")
+            preflight = None
+
+        if preflight:
+            console.print(f"  [{STYLE_WARNING}]! rejected before Fusion[/]")
+            for line in preflight.splitlines()[1:]:
+                if line.strip():
+                    console.print(f"    [{STYLE_DIM}]{line.strip()}[/]")
+            emit("script_result", ok=False, stdout="", error=preflight)
+            steps.append({
+                "tool": "run_script", "thought": thought, "script": script,
+                "status": "failure", "stdout": "", "error": preflight,
+                "state_text": ctx.state_text, "rollback": None,
+                "preflight": True,
+            })
+            log(agent_name, decision, {"status": "preflight_rejected",
+                                       "error": preflight})
+            continue
+
         with console.status(f"[{STYLE_ACCENT}]executing in Fusion...[/]", spinner="dots"):
             response = run_script_in_fusion(script)
         status      = response.get("status", "failure")
@@ -778,7 +941,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
                    attempt: int = 1) -> dict:
     _stage_banner(f"Reviewing {phase}", "analysisAgent")
     ctx.refresh_state()
-    render = review_image()
+    render = review_image(ctx.ref_photo())
     if render is None:
         console.print(f"  [{STYLE_DIM}](no render available — judging from state only)[/]")
 
@@ -824,7 +987,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
 
 def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
     _stage_banner(f"Critiquing {phase}", "critiqueAgent")
-    render = review_image()
+    render = review_image(ctx.ref_photo())
 
     def build(qa):
         return (
@@ -898,7 +1061,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
 # Stage: materialsPlanningAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_materials_planning(ctx: PipelineContext) -> dict:
+def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
     _stage_banner("Material planning", "materialsPlanningAgent")
     ctx.refresh_state()
 
@@ -906,13 +1069,21 @@ def stage_materials_planning(ctx: PipelineContext) -> dict:
         return (
             _instructions("materialsPlanningAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _design_intent_block(ctx)
             + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
+            + (_hr("REFERENCE PHOTO")
+               + "\nThe user attached the photo shown to you as an image. What "
+                 "the pictured object is MADE OF is direct evidence of the "
+                 "material they want — read it from the photo rather than "
+                 "inferring from the text alone, and say so in your rationale."
+               if ctx.ref_photo() else "")
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nChoose one material and emit the materials_plan JSON."
         )
 
     decision = run_stage_with_pause("materialsPlanningAgent", build,
+                                    image_path=ctx.ref_photo(),
                                     status="choosing material...")
     ctx.materials_plan = {
         "material":  decision["material"],
@@ -924,6 +1095,8 @@ def stage_materials_planning(ctx: PipelineContext) -> dict:
     if ctx.materials_plan["rationale"]:
         console.print(f"    [{STYLE_DIM}]{ctx.materials_plan['rationale']}[/]")
     emit("materials_plan", **ctx.materials_plan)
+    if log:
+        log("materialsPlanningAgent", decision, ctx.materials_plan)
     return ctx.materials_plan
 
 
@@ -959,15 +1132,15 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     ctx.refresh_state()
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
-    stage_requirements(ctx)
+    stage_requirements(ctx, log=log)
     raise_if_cancelled()
-    stage_plan(ctx)
+    stage_plan(ctx, log=log)
     raise_if_cancelled()
     stage_design_gate(ctx, log)
     raise_if_cancelled()
     build_and_review("geometryAgent", ctx, "geometry", log)
     raise_if_cancelled()
-    stage_materials_planning(ctx)
+    stage_materials_planning(ctx, log=log)
     raise_if_cancelled()
     build_and_review("materialsAgent", ctx, "materials", log)
 

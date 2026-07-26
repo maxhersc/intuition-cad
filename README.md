@@ -419,6 +419,17 @@ Inspect these to debug the LLM's reasoning and Fusion execution.
    ```bash
    pip install -r requirements.txt
    ```
+4. (Optional) Run the tests:
+   ```bash
+   python tests/run_tests.py
+   ```
+5. After installing the Fusion add-in, check it actually works:
+   ```bash
+   python fusion_selftest.py
+   ```
+   Builds two throwaway bodies in the active design and verifies the
+   injected helpers and the state fields the review agents rely on,
+   then removes them. Run it on a scratch design.
 
 ---
 
@@ -529,6 +540,8 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `format_state_for_prompt(state)` – State → LLM-readable text
 - `review_image()` – Four-view contact sheet for design review, falling back to
   the single ISO render when Pillow or the ortho views are unavailable
+- `check_script(script)` – Pre-flight validation; rejects unrunnable scripts
+  before a Fusion round-trip is spent on them
 - `call_text_model(prompt)` – LLM call via NVIDIA (OpenAI-compatible)
 - `parse_tool_call(json_str)` – Tool-call validation
 
@@ -540,6 +553,11 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `run_builder(agent, ctx, phase, critique, log)` – One builder's run_script/get_state/done loop
 - `get_agent_decision(agent, prompt, image)` – LLM call + validate + one repair attempt
 - `parse_agent_output(raw, agent)` – Per-agent output validation
+
+**tests/** – Standalone regression scripts (no pytest), driven by
+`python tests/run_tests.py`. Each case is a failure that actually occurred:
+profiles revolving into a cone, a design gate approving while listing defects,
+scripts wasting Fusion round-trips on typos.
 - `call_vision_model(prompt, image_path)` – Multimodal call so reviewers see the render
 
 **ai_CAD_action_runner.py**:
