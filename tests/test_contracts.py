@@ -294,6 +294,25 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
 
+section("reviewer prompts carry only what a reviewer acts on")
+# Prompt size is a real constraint: the reviewer rubric is most of three
+# prompts, and a 17.6 KB planner prompt was measured returning HTTP 504 from the
+# free tier (it succeeded on retry, so it is flakiness rather than a hard limit —
+# but every KB is paid on every call, and the pipeline makes dozens per run).
+from agents.design_knowledge import (  # noqa: E402
+    DESIGN_DERIVATION, DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC)
+
+check("makers get the derivation guidance", DESIGN_DERIVATION in DESIGN_KNOWLEDGE)
+check("reviewers do NOT — it changes no verdict",
+      DESIGN_DERIVATION not in DESIGN_REVIEW_RUBRIC)
+check("the reviewer rubric stays smaller than the maker knowledge",
+      len(DESIGN_REVIEW_RUBRIC) < len(DESIGN_KNOWLEDGE),
+      f"{len(DESIGN_REVIEW_RUBRIC)} vs {len(DESIGN_KNOWLEDGE)}")
+for name in ("designReviewAgent", "analysisAgent", "critiqueAgent"):
+    text = agents.AGENTS[name].INSTRUCTIONS
+    check(f"{name} does not carry maker-only derivation guidance",
+          "ONE RADIUS FAMILY" not in text)
+
 section("configuration and dependencies are documented")
 # Three cheap seams, each of which breaks a fresh install rather than a run,
 # so nothing in the pipeline would ever surface them: an env var the code
@@ -396,4 +415,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=155))
+raise SystemExit(report(min_checks=160))

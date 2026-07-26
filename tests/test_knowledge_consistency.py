@@ -27,7 +27,7 @@ import re
 from _harness import check, report, section
 
 from agents.design_knowledge import (
-    PROCESS_RULES, PROPORTION, PROPORTION_LIBRARY)
+    DESIGN_DERIVATION, PROCESS_RULES, PROPORTION, PROPORTION_LIBRARY)
 
 # ── the ranges the general rules now state ───────────────────────────────────
 def rule_range(label):
@@ -168,14 +168,14 @@ WALLED = {                       # family: (Ø min, Ø max), (wall min, wall max
     "Bowl":          ((140, 180), (3, 5)),
     "Pen cup":       ((70, 90),   (2, 3)),
 }
-cap = re.search(r"hold it at (\d+)[–-](\d+)", PROPORTION)
-knee = re.search(r"up to about Ø(\d+)", PROPORTION)
+cap = re.search(r"hold it at (\d+)[–-](\d+)", DESIGN_DERIVATION)
+knee = re.search(r"up to about Ø(\d+)", DESIGN_DERIVATION)
 check("the wall rule states where it stops scaling", knee is not None,
       f"Ø{knee.group(1)}" if knee else "none")
 check("  ...and what it holds at beyond that", cap is not None,
       f"{cap.group(1)}–{cap.group(2)}" if cap else "none")
 check("  ...and says wall is set by material, not diameter",
-      "not by diameter" in PROPORTION)
+      "not by diameter" in DESIGN_DERIVATION)
 
 if cap and knee:
     knee_d, c_lo, c_hi = float(knee.group(1)), float(cap.group(1)), float(cap.group(2))
@@ -191,7 +191,8 @@ if cap and knee:
         check(f"  {name}: rule gives {lo:.1f}–{hi:.1f}, table says {w_lo}–{w_hi}",
               ok, "" if ok else "the derivation and the table disagree — fix the RULE")
 
-check("the un-capped form is gone", "(wall = Ø/25," not in PROPORTION)
+check("the un-capped form is gone",
+      "(wall = Ø/25," not in PROPORTION + DESIGN_DERIVATION)
 
 section("no family is left ungoverned")
 listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))

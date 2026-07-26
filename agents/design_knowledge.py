@@ -83,6 +83,21 @@ PROPORTION AND STANCE
   because the mass sits low and the base is thickened. Below ~0.2 with a high
   centre of mass IS tip-prone: widen the foot or weight the base.
   A part with no flat base at all is a different failure (D6), not a ratio.
+- Symmetry is the default. Break it only where a function requires it, and
+  then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
+  intent.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Derivation — how to CHOOSE dimensions. Makers only.
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Split out of PROPORTION because it is instruction for an agent picking
+# numbers, and a reviewer never acts on it. It was costing every reviewer
+# prompt ~2.4 KB it could not use, on a provider that 504s on a large prompt.
+
+DESIGN_DERIVATION = """
+DERIVING DIMENSIONS (for whoever is choosing them)
 - ONE RADIUS FAMILY. Pick a base radius R from the part's wall thickness and
   derive the rest as R, 2R, 3R. Five unrelated radii is the clearest tell of
   a machine-assembled model.
@@ -94,9 +109,6 @@ PROPORTION AND STANCE
   material and the process, not by diameter, so a 180 mm bowl has the same
   ~4 mm wall as a 90 mm mug rather than twice it. Scaling it linearly is how a
   large vessel ends up looking moulded from a solid block.
-- Symmetry is the default. Break it only where a function requires it, and
-  then break it decisively — a 2 mm offset reads as an error, 20 mm reads as
-  intent.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -266,17 +278,26 @@ never asked for.
 # Composed payloads
 # ═══════════════════════════════════════════════════════════════════════════
 
-#: For the agents that decide the design.
+#: For the agents that decide the design — they need everything.
 DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_METHOD,
     PROPORTION,
+    DESIGN_DERIVATION,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     PROCESS_RULES,
     EDGE_TREATMENT,
 ])
 
-#: For the agents that judge it.
+#: For the agents that judge it — deliberately NOT everything.
+#:
+#: Prompt size is a real constraint, not an aesthetic one: this rubric is
+#: 58–69% of three reviewer prompts, and a 17.5 KB planner prompt was measured
+#: returning HTTP 504 from the free tier after 302 s. So a reviewer gets only
+#: what it acts on. DESIGN_DERIVATION is excluded — telling a reviewer how to
+#: pick a radius family costs 2.4 KB in every review and changes no verdict.
+#: PROCESS_RULES likewise: manufacturability shows up as D8, which the rubric
+#: already names, and the detail belongs to whoever is choosing the process.
 DESIGN_REVIEW_RUBRIC = "\n".join([
     DESIGN_DEFECTS,
     PROPORTION,
@@ -289,6 +310,7 @@ __all__ = [
     "DESIGN_KNOWLEDGE",
     "DESIGN_REVIEW_RUBRIC",
     "DESIGN_METHOD",
+    "DESIGN_DERIVATION",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",
