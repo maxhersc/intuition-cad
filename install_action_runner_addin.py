@@ -1,6 +1,19 @@
-from pathlib import Path
-import shutil
+"""Install the current Fusion add-in from this checkout.
 
+    python install_action_runner_addin.py            # install
+    python install_action_runner_addin.py --dry-run  # show what it would do
+
+This DELETES and replaces the installed add-in directory, and points it at
+whichever checkout it is run from via project_path.txt. Both matter: run it from
+a worktree and Fusion starts driving that worktree instead of your main
+checkout, silently. --dry-run exists because there was previously no way to see
+what it would do without doing it, and the destructive step gave no hint of what
+it was about to replace.
+"""
+
+import argparse
+import shutil
+from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SOURCE = PROJECT_ROOT / "fusion_addin" / "ai_CAD_action_runner"
@@ -35,21 +48,55 @@ def addin_destinations():
              / "ai_CAD_action_runner"], False)
 
 
+def _current_target(destination: Path) -> str:
+    """The checkout an existing install points at, for reporting before we replace it."""
+    marker = destination / "project_path.txt"
+    try:
+        return marker.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="report what would change and exit without touching anything")
+    args = parser.parse_args()
+
     if not SOURCE.exists():
         raise SystemExit(f"Missing add-in source folder: {SOURCE}")
 
     destinations, found = addin_destinations()
 
-    for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
+    print(f"Installing FROM: {PROJECT_ROOT}")
+    if PROJECT_ROOT.match("*/.claude/worktrees/*"):
+        print("  NOTE: that is a git WORKTREE, not your main checkout. Fusion will")
+        print("  drive this worktree until you re-run the installer from elsewhere.")
+    print()
 
+    for destination in destinations:
+        previous = _current_target(destination) if destination.exists() else ""
+        if previous and previous != str(PROJECT_ROOT):
+            print(f"  REPLACING an install that pointed at: {previous}")
+        elif destination.exists():
+            print("  refreshing the existing install (same checkout)")
+
+        if args.dry_run:
+            print(f"  would delete and replace: {destination}")
+            continue
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
             shutil.rmtree(destination)
 
         shutil.copytree(SOURCE, destination, ignore=shutil.ignore_patterns("__pycache__"))
         (destination / "project_path.txt").write_text(str(PROJECT_ROOT), encoding="utf-8")
-        print(f"{'Installed' if found else 'Copied'} add-in to: {destination}")
+        print(f"  {'Installed' if found else 'Copied'} add-in to: {destination}")
+
+    if args.dry_run:
+        print()
+        print("Dry run — nothing was changed. Re-run without --dry-run to install.")
+        return
 
     if not found:
         print()

@@ -89,6 +89,11 @@ Two gotchas that bite constantly:
 - **The add-in that runs is the *installed* copy**, not the repo copy. After
   editing anything under `fusion_addin/`, run `python install_action_runner_addin.py`
   and re-run the add-in in Fusion, or your change has no effect.
+  That installer **deletes and replaces** the installed directory and repoints
+  Fusion at whichever checkout it is run from. Run it from a worktree and Fusion
+  silently starts driving the worktree — which has happened. Use
+  `--dry-run` to see what it would change first; it reports the checkout an
+  existing install points at, and warns when the path it found is only a guess.
 
 ## Layout
 
