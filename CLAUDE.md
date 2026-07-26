@@ -188,6 +188,16 @@ inspector at all. Two guards, both with tests:
   failures with different errors (agent guessing at the API). Only checking the
   first missed the worse case entirely.
 
+**How good is it, measurably?** `python tests/design_coverage.py` prints the
+scorecard: for each D1–D9 defect, whether the catch is MEASURED (harness
+computes it from state — cannot be missed), VISION (a reviewer must notice it in
+the render) or PROMPTED (only an instruction; nothing detects a miss). Today
+that is **5 MEASURED / 2 VISION / 2 PROMPTED**, and each non-measured entry
+records what would upgrade it. It fails if coverage regresses, and a MEASURED
+claim must be backed by a signal the file actually verifies — otherwise the
+score would be trivially inflatable. This measures *detection* of bad design,
+not whether the parts are good; only a live run shows that.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
