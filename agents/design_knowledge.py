@@ -118,7 +118,7 @@ user gave always wins; use these only where the brief is silent)
   Drawer pull     96 or 128 hole centres, grip Ø12–16, clearance 30
   L-bracket       leg ≥ 3 × thickness, thickness 3–6, inner corner R =
                   thickness, add a gusset once a leg exceeds 5 × thickness
-  Enclosure / box wall 2–3, corner R3–5, lid lip 1.5 deep, boss OD = 2 × ID
+  Enclosure / box wall 2–3, corner R3–8, lid lip 1.5 deep, boss OD = 2 × ID
   Coaster         Ø90–100, H6–10, 1 mm lip
   Washer/spacer   ID = bolt Ø + 0.4, OD = 2 × ID
   Spur gear       module 1–2 printed, ≥ 12 teeth, face width 4–8
@@ -182,7 +182,11 @@ PROCESS RULES (the spec's "process" field decides which set applies)
 EDGE_TREATMENT = """
 EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
 - FILLET what a hand touches, and every outside vertical corner. Rectangular
-  parts: corner R = 0.15–0.25 × the shorter face dimension.
+  parts: corner R = 0.05–0.12 × the shorter face dimension, never below R2.
+  That is R3–8 on a 60–100 mm box, which is what real enclosures use. The
+  fraction is small on purpose: past about 0.25 × the rectangle stops reading
+  as a rectangle and becomes a pill, so a big radius is a decision to make a
+  rounded form, not a way to break an edge.
 - FILLET stress risers — where a rib, boss, or leg meets a wall: R ≥ 0.5 × wall
   thickness. A sharp inside corner is where the part will crack.
 - CHAMFER functional edges: hole entries and assembly lead-ins at 0.5 × 45°,

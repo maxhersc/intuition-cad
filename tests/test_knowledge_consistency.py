@@ -26,7 +26,8 @@ import re
 
 from _harness import check, report, section
 
-from agents.design_knowledge import PROPORTION, PROPORTION_LIBRARY
+from agents.design_knowledge import (
+    PROCESS_RULES, PROPORTION, PROPORTION_LIBRARY)
 
 # ── the ranges the general rules now state ───────────────────────────────────
 def rule_range(label):
@@ -112,6 +113,50 @@ for obj, approx in (("bottle", 0.25), ("vase", 0.35)):
         check(f"  ...and it matches the table ({actual:.2f})",
               abs(stated - actual) <= 0.06, f"stated {stated}, table {actual:.2f}")
 
+section("the corner-radius rule agrees with the families that state one")
+# The rule said R = 0.15–0.25 x the shorter face, which on any real enclosure
+# face (60–100) demands R9–25 while the table said R3–5. Both could not be
+# followed. The rule was the wrong one: real enclosures are ~R3–8, i.e. roughly
+# 0.05–0.12 x. It had been written for small parts and applied to everything.
+from agents.design_knowledge import EDGE_TREATMENT  # noqa: E402
+
+frac = re.search(r"corner R = ([\d.]+)[–-]([\d.]+) × the shorter face", EDGE_TREATMENT)
+check("the corner rule states a fraction", frac is not None,
+      f"{frac.group(1)}–{frac.group(2)}" if frac else "none")
+floor_r = re.search(r"never below R(\d+(?:\.\d+)?)", EDGE_TREATMENT)
+check("  ...and a minimum radius", floor_r is not None,
+      f"R{floor_r.group(1)}" if floor_r else "none")
+
+encl = re.search(r"Enclosure / box.*?corner R(\d+)[–-](\d+)", PROPORTION_LIBRARY, re.S)
+check("the enclosure entry states a corner radius", encl is not None)
+if frac and encl and floor_r:
+    f_lo, f_hi = float(frac.group(1)), float(frac.group(2))
+    t_lo, t_hi = float(encl.group(1)), float(encl.group(2))
+    r_min = float(floor_r.group(1))
+    for face in (40, 60, 80, 100, 150):
+        lo, hi = max(f_lo * face, r_min), f_hi * face
+        overlap = not (hi < t_lo or lo > t_hi)
+        check(f"  a {face} mm face: rule R{lo:.1f}–{hi:.1f} overlaps table R{t_lo:.0f}–{t_hi:.0f}",
+              overlap, "" if overlap else "the rule and the table cannot both be "
+                                          "followed — fix the RULE")
+    check("  the fraction stays below the pill threshold it names",
+          f_hi < 0.25, f"{f_hi} vs 0.25")
+
+section("family wall thicknesses are buildable by the processes that apply")
+# A family wall thinner than a process minimum would be unprintable or
+# unmachinable as specified.
+min_wall = re.search(r"Min wall ([\d.]+)", PROCESS_RULES)
+check("a process minimum wall is stated", min_wall is not None,
+      min_wall.group(1) if min_wall else "none")
+if min_wall:
+    floor_w = float(min_wall.group(1))
+    walls = re.findall(r"wall ([\d.]+)[–-]([\d.]+)", PROPORTION_LIBRARY)
+    check("families state wall ranges", len(walls) >= 4, f"{len(walls)} found")
+    for lo, hi in walls:
+        ok_wall = float(lo) >= floor_w
+        check(f"  wall {lo}–{hi} clears the {floor_w} mm minimum", ok_wall,
+              "" if ok_wall else f"{lo} is under the {floor_w} minimum")
+
 section("no family is left ungoverned")
 listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))
 check("the table still lists the families this file checks",
@@ -120,4 +165,4 @@ check("the table still lists the families this file checks",
 check("tip-prone is defined by a number, not a feeling",
       "Below ~0.2" in PROPORTION or "below ~0.2" in PROPORTION)
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=32))
