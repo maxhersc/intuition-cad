@@ -96,6 +96,12 @@ user gave always wins; use these only where the brief is silent)
 If the part is not on this list, reason by analogy from the nearest entry
 rather than picking round numbers — 100 × 50 × 25 for everything is a tell.
 
+WHAT THIS SYSTEM CANNOT BUILD — do not plan it. Real helical threads are slow
+and fragile through the Fusion bridge, so a screw-together lid or a threaded
+boss must be planned as a press or snap fit (a ~0.2 mm interference, or a lip),
+and the plan should say which. Promising a thread produces either a long failed
+build or a smooth cylinder pretending to be one.
+
 DEFINING FEATURES ARE NOT OPTIONAL. Each family has features without which
 the object is not that object: a mug has a handle and a flat base, a vase has
 an opening, a bracket has mounting holes, a lid has a lip. If the brief names
@@ -128,6 +134,11 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     sink. Draft ≥ 1° per face, 3° if textured. Ribs 40–60% of the adjacent
     wall, height ≤ 3 × wall. Internal R ≥ 0.5 × wall, external R = internal +
     wall. Boss OD = 2 × ID.
+    HOW DRAFT GETS BUILT: draw it into the profile, do not plan it as a
+    separate draft operation. A revolved part gets its draft from a tapered
+    half-profile (base narrower than the rim); a prismatic one from a sketch
+    whose walls are already angled, or from two profiles lofted together. Plan
+    the taper as part of the base feature, with the angle stated.
   unspecified
     Use the 3d_print rules — they are the most forgiving — and say so in the
     assumptions.

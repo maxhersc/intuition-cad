@@ -132,6 +132,7 @@ section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
 order = ["ISO", *llm.RENDER_VIEW_PATHS]
 inspector = agents.analysisAgent.INSTRUCTIONS
+geo = agents.geometryAgent.INSTRUCTIONS
 PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
 positions = ["top-left", "top-right", "bottom-left", "bottom-right"]
 for label, position in zip(order, positions):
@@ -268,7 +269,27 @@ check("rubric defines D1-D9 in order",
 for agent_name in ("analysisAgent", "critiqueAgent", "designReviewAgent"):
     check(f"{agent_name} carries the rubric",
           DESIGN_REVIEW_RUBRIC in agents.AGENTS[agent_name].INSTRUCTIONS)
+section("the knowledge does not demand what the builder cannot do")
+# PROCESS_RULES required draft >= 1 deg for injection_mold while no cheatsheet
+# had any way to apply draft — the system demanded a feature it could not
+# build, so such a plan was unbuildable as written.
+from agents.design_knowledge import PROCESS_RULES, PROPORTION_LIBRARY  # noqa: E402
+
+check("draft is required for injection moulding", "Draft" in PROCESS_RULES)
+check("  ...and the knowledge says how it is actually achieved",
+      "HOW DRAFT GETS BUILT" in PROCESS_RULES)
+check("  ...by tapering the profile, which the cheatsheet does cover",
+      "tapered" in PROCESS_RULES and "taper" in geo.lower())
+check("threads are ruled out where the plan is made",
+      "CANNOT BUILD" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower())
+check("  ...and the builder is told the same, with what to do instead",
+      "THREADS ARE NOT WORTH MODELLING" in geo and "snap fit" in geo)
+check("counterbored holes have a recipe — a bracket screw needs one",
+      "COUNTERBORED" in geo and "clearance" in geo.lower())
+check("  ...with real head sizes rather than invented ones",
+      "M4 Ø8 x 4" in geo or "M4 cap" in geo)
+
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=105))
+raise SystemExit(report(min_checks=112))

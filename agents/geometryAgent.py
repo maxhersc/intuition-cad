@@ -230,6 +230,34 @@ HOLE (circle sketch + cut-extrude)
   ci.setDistanceExtent(False, val_mm(200))
   ext.add(ci)
 
+COUNTERBORED / COUNTERSUNK HOLE (a screw head needs somewhere to sit — a
+       mounting hole in a bracket or enclosure lid almost always wants one)
+  Two CONCENTRIC cut-extrudes, using only the cut-extrude above. Counterbore
+  for a cap/socket head, countersink for a flat head.
+  # M4 cap screw: Ø4.5 clearance through, Ø8 x 4 deep pocket for the head
+  cs = root.sketches.add(root.xYConstructionPlane)
+  cs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 0), mm(4))    # Ø8
+  ext = root.features.extrudeFeatures
+  ci = ext.createInput(profile_of(cs), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  ci.setDistanceExtent(False, val_mm(4))                                # 4 deep
+  ext.add(ci)
+  hs = root.sketches.add(root.xYConstructionPlane)
+  hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 0), mm(2.25))  # Ø4.5
+  hi = ext.createInput(profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)
+  hi.setDistanceExtent(False, val_mm(200))                              # through
+  ext.add(hi)
+  # Head sizes: M3 cap Ø6 x 3 deep, M4 Ø8 x 4, M5 Ø10 x 5. Clearance hole is
+  # the thread + 0.5 (M3->3.4, M4->4.5, M5->5.5). A countersink is the same
+  # idea with a cone: sketch the Ø you want at the surface and taper down to
+  # the clearance Ø, or loft between the two circles.
+
+THREADS ARE NOT WORTH MODELLING HERE. Real helical threads need a swept helix
+  and are slow and fragile to build through this bridge. If the plan calls for a
+  screw-together lid or a threaded boss, build the interfacing geometry as a
+  press/snap fit instead — a 0.2 mm interference or a small lip — and say so in
+  your done summary so it is not mistaken for a thread. If the plan explicitly
+  requires a real thread and nothing else will do, pause and say why.
+
 REFERENCE / INSPECT EXISTING GEOMETRY
   body = root.bRepBodies.itemByName('MainBody') or root.bRepBodies.item(0)
   s = root.sketches.itemByName('BaseProfile')
