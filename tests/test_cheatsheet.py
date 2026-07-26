@@ -195,6 +195,37 @@ for i, (sheet, coords) in enumerate(poly_calls, 1):
               len(base_x) >= 2 and max(base_x) - min(base_x) > 0,
               f"base x = {sorted(base_x)}")
 
+section("the xZ sign convention is right — verified against live Fusion")
+# On the xZ plane sketch-Y runs DOWNWARD in the model: sketch-Y +100 becomes
+# world z -100. The recipe used to use positive heights, so every revolved
+# vessel was built hanging below the origin with its RIM at the bottom — an
+# upside-down mug. Worse, base_footprint_mm2 measures min-Z, so it read the rim
+# area and the stance check PASSED on an inverted part.
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if "xZConstructionPlane" not in prompt:
+        continue
+    check(f"{sheet}: states that sketch-Y on xZ runs downward",
+          "runs DOWNWARD" in prompt or "runs DOWNWARD" in prompt.upper()
+          or "DOWNWARD" in prompt.upper())
+    # Every revolve half-profile must carry its height as NEGATIVE sketch-Y.
+    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]", prompt):
+        pts = poly_points(args)
+        if len(pts) < 4:
+            continue
+        ys = [y for _, y in pts]
+        ok_sign = min(ys) < 0 and max(ys) == 0
+        check(f"  {sheet}: profile {pts} carries height as negative Y", ok_sign,
+              "" if ok_sign else f"y range {min(ys)}..{max(ys)} — a positive "
+                                 "height builds the part inverted")
+
+check("geometryAgent tells the builder to verify the bbox after revolving",
+      "min z should be ~0" in geo or "min z ~0" in geo)
+check("  ...and what to do if z came out negative",
+      "negate the height coordinates" in geo)
+check("  ...and warns the stance check passes on an inverted part",
+      "reads the RIM area" in geo or "reads the RIM" in geo)
+
 check("it warns that a base at x=0 makes a cone",
       "makes a cone" in geo or "not a taper" in geo)
 

@@ -165,7 +165,8 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   Use poly() and the loop cannot be open:
       s = root.sketches.add(root.xZConstructionPlane)
       s.name = 'BaseProfile'
-      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # mm, closes itself
+      # NOTE the negative height — on xZ, sketch-Y runs DOWNWARD in the model.
+      poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
       print('profiles:', s.profiles.count)              # ALWAYS check: must be > 0
   Then take the profile through profile_of(), which explains the failure
   instead of raising an index error:
@@ -180,11 +181,11 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   straight segments either side of it, and draw the straights with
   addByTwoPoints so you control both ends.
       arc = s.sketchCurves.sketchArcs.addByThreePoints(
-                p3d(30, 0), p3d(34, 50), p3d(30, 100))   # start, mid, end
+                p3d(30, 0), p3d(34, -50), p3d(30, -100))  # start, mid, end
       lines = s.sketchCurves.sketchLines
-      lines.addByTwoPoints(p3d(30, 100), p3d(0, 100))    # rim, from the arc END
-      lines.addByTwoPoints(p3d(0, 100), p3d(0, 0))       # axis
-      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))        # base, back to arc START
+      lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))   # rim, from the arc END
+      lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))       # axis
+      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))         # base, back to arc START
 
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   The half-profile is the SECTION THROUGH THE WALL, and its shape decides the
@@ -192,17 +193,34 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   up the outer wall, back across the rim. It must have a FLAT BOTTOM segment
   (from the axis out to the wall) or the part revolves to a point and cannot
   stand up.
+
+  ON THE xZ PLANE, SKETCH-Y RUNS DOWNWARD IN THE MODEL. Sketch-Y +100 becomes
+  world z = -100, verified against Fusion. So HEIGHT IS NEGATIVE SKETCH-Y: put
+  the base at y=0 and the rim at y=-height. Get this backwards and the part
+  hangs below the origin with its rim at the bottom — an upside-down mug whose
+  open end faces the table, and whose base_footprint_mm2 reads the RIM area, so
+  the stance check passes on a part that is inverted.
+
       s = root.sketches.add(root.xZConstructionPlane)
-      poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])   # Ø60 x 100 tall
+      # base at y=0, rim at y=-100  ->  the body stands from z=0 up to z=100
+      poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)])   # Ø60 x 100 tall
       rev = root.features.revolveFeatures
       ri = rev.createInput(profile_of(s), root.zConstructionAxis,
                            adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
       ri.setAngleExtent(False, val_deg(360))
       body = rev.add(ri).bodies.item(0)
       body.name = 'MugBody'
+      bb = body.boundingBox   # ALWAYS check: min z ~0, and the narrow end down
+      print(f"z {bb.minPoint.z*10:.0f}..{bb.maxPoint.z*10:.0f} mm")
+
   A taper means the base is NARROWER THAN THE RIM BUT STILL WIDE — e.g.
-  (0,0), (24,0), (30,100), (0,100) for a Ø48 foot under a Ø60 rim. Taking the
+  (0,0), (24,0), (30,-100), (0,-100) for a Ø48 foot under a Ø60 rim. Taking the
   base to x=0 makes a cone, not a taper.
+  VERIFY IT LANDED THE RIGHT WAY UP rather than trusting the sign: after the
+  revolve, read the bounding box. min z should be ~0 (the part sits on the
+  origin plane), and the base_footprint_mm2 in the returned state should match
+  the FOOT diameter, not the rim. If z runs negative, the profile was mirrored —
+  negate the height coordinates and rebuild.
 
 SHELL (hollow the body, open the top face)
   body = root.bRepBodies.item(0)

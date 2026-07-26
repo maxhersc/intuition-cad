@@ -189,7 +189,9 @@ extInput.setSymmetricExtent(val_mm(25), True)
 # "RuntimeError: 3 : Bad index parameter".
 sketch = root.sketches.add(root.xZConstructionPlane)
 sketch.name = 'BaseProfile'
-poly(sketch, [(0, 0), (30, 0), (30, 100), (0, 100)])   # mm, closes itself
+# On xZ, sketch-Y runs DOWNWARD in the model: height is NEGATIVE sketch-Y,
+# so the base sits at y=0 and the rim at y=-height. Verified against Fusion.
+poly(sketch, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
 print('profiles:', sketch.profiles.count)              # ALWAYS check: must be > 0
 prof = profile_of(sketch)      # explains the failure instead of an index error
 
@@ -198,10 +200,10 @@ prof = profile_of(sketch)      # explains the failure instead of an index error
 # a mug half-profile becomes a triangle and revolves into a cone.
 # Arcs in a closed loop need the SAME endpoints as their neighbours:
 arc = sketch.sketchCurves.sketchArcs.addByThreePoints(
-          p3d(30, 0), p3d(34, 50), p3d(30, 100))       # start, mid, end
+          p3d(30, 0), p3d(34, -50), p3d(30, -100))     # start, mid, end
 lines = sketch.sketchCurves.sketchLines
-lines.addByTwoPoints(p3d(30, 100), p3d(0, 100))        # from the arc END
-lines.addByTwoPoints(p3d(0, 100), p3d(0, 0))
+lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))      # from the arc END
+lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))
 lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
 
 ─── REVOLVE ──────────────────────────────────────────────────────────────────
