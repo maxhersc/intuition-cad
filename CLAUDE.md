@@ -188,6 +188,13 @@ inspector at all. Two guards, both with tests:
   failures with different errors (agent guessing at the API). Only checking the
   first missed the worse case entirely.
 
+**The knowledge must agree with itself.** `tests/test_knowledge_consistency.py`
+checks the family table arithmetically against the proportion rules that govern
+it, because a disagreement makes the planner and the reviewer reach opposite
+conclusions from the same source and a correct part gets rejected. Where they
+conflict, **the family table wins** — it holds measured ranges; the rule is what
+gets fixed.
+
 **How good is it, measurably?** `python tests/design_coverage.py` prints the
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (harness
 computes it from state — cannot be missed), VISION (a reviewer must notice it in

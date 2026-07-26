@@ -62,13 +62,27 @@ both dimensions of the opening first, then draw the geometry around them.
 PROPORTION = """
 PROPORTION AND STANCE
 - Every part has an UP. Decide it before choosing a sketch plane, and let the
-  proportions read at a glance: a drinking vessel is taller than wide (H/Ø
-  1.0–1.4), a bowl wider than tall (H/Ø 0.35–0.5), a plinth wider than tall.
+  proportions read at a glance: a drinking vessel is taller than wide, a bowl
+  wider than tall, a plinth wider than tall.
+  WHERE THE RATIO COMES FROM: if the object is in the family table below, that
+  entry is authoritative — it holds real measured ranges. Use these only for an
+  object the table does not list, and pick the class that matches the form
+  rather than lumping all vessels together, because they genuinely differ:
+      mug-like (handled, squat)   H/Ø 0.9–1.4
+      tall cup / tumbler / holder H/Ø 1.0–2.0
+      bowl                        H/Ø 0.3–0.6
+      bottle / vase (necked)      H/Ø 2.0–4.5
+  A part inside its family's range is CORRECT even if it sits outside the class
+  range; do not report it as off-proportion for that alone.
 - Avoid accidental cubes. When three dimensions land within ~10% of each other
   and nothing in the brief demanded it, the form reads as unresolved — commit
   to a dominant axis.
-- Free-standing objects need a base ≥ 0.5 × their height, or they look (and
-  are) tip-prone. Tall/narrow forms get a widened foot, not a warning.
+- STABILITY, honestly: base width ÷ height ≥ 0.4 for anything that should
+  shrug off a knock (a mug is ~0.8, a pen cup ~0.65). Tall vessels legitimately
+  go lower — a bottle is ~0.25, a vase is ~0.35 — and that is not a defect,
+  because the mass sits low and the base is thickened. Below ~0.2 with a high
+  centre of mass IS tip-prone: widen the foot or weight the base.
+  A part with no flat base at all is a different failure (D6), not a ratio.
 - ONE RADIUS FAMILY. Pick a base radius R from the part's wall thickness and
   derive the rest as R, 2R, 3R. Five unrelated radii is the clearest tell of
   a machine-assembled model.

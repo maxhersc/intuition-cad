@@ -1,0 +1,123 @@
+"""Does the design knowledge agree with itself?
+
+Every number here is read by a planner choosing dimensions AND by a reviewer
+judging them. When two parts of the knowledge disagree, the two agents reach
+opposite conclusions from the same source, and the reviewer rejects a correct
+part — which is not hypothetical: it happened in a real run, where a mug handle
+sized correctly for two fingers was reported as too small because the rule did
+not say which dimension it governed.
+
+So this checks the tables arithmetically against the rules they are supposed to
+obey. Two contradictions it was written to catch:
+
+  * the general H/Ø ranges were tighter than the family table they govern, so a
+    mug at Ø95 x H90 (0.95) satisfied its family entry and violated the vessel
+    rule (1.0–1.4) at the same time;
+  * "free-standing objects need a base >= 0.5 x their height" was violated by
+    every tall vessel in the table — a bottle is 0.24 — so the rule would have
+    pushed the planner towards squat, wrong-looking bottles or produced false
+    stance failures on correct ones.
+
+The family table holds real measured ranges, so where the two disagree the
+table wins and the rule is what gets fixed.
+"""
+
+import re
+
+from _harness import check, report, section
+
+from agents.design_knowledge import PROPORTION, PROPORTION_LIBRARY
+
+# ── the ranges the general rules now state ───────────────────────────────────
+def rule_range(label):
+    m = re.search(rf"{label}\s+H/Ø\s+([\d.]+)[–-]([\d.]+)", PROPORTION)
+    return (float(m.group(1)), float(m.group(2))) if m else None
+
+
+MUGLIKE = rule_range(r"mug-like \(handled, squat\)")
+TALL = rule_range(r"tall cup / tumbler / holder")
+BOWL = rule_range("bowl")
+NECKED = rule_range(r"bottle / vase \(necked\)")
+
+section("the per-class ratios were actually parsed")
+for label, rng in (("mug-like", MUGLIKE), ("tall cup", TALL),
+                   ("bowl", BOWL), ("necked", NECKED)):
+    check(f"a {label} H/Ø range is stated", rng is not None, str(rng))
+
+# ── families, with the rule each is meant to satisfy ─────────────────────────
+#: family -> (Ø min, Ø max), (H min, H max), governing range
+FAMILIES = {
+    "Coffee mug":  ((80, 95),   (90, 105),  MUGLIKE),
+    "Tumbler/cup": ((70, 80),   (100, 140), TALL),
+    "Pen cup":     ((70, 90),   (90, 110),  TALL),
+    "Bowl":        ((140, 180), (60, 80),   BOWL),
+    "Bottle":      ((60, 75),   (200, 250), NECKED),
+}
+# Vase is deliberately absent: its diameter is defined RELATIVE to its height
+# (widest = 0.35–0.5 x H), so H/Ø is 2.0–2.86 regardless of size and cannot be
+# derived from independent min/max pairs the way the others can.
+VASE_RATIO = (1 / 0.5, 1 / 0.35)
+
+section("family ranges fit inside the general ratio they are governed by")
+for name, ((d_lo, d_hi), (h_lo, h_hi), rng) in FAMILIES.items():
+    if rng is None:
+        continue
+    lo_ratio, hi_ratio = h_lo / d_hi, h_hi / d_lo
+    ok = rng[0] <= lo_ratio and hi_ratio <= rng[1]
+    check(f"{name}: H/Ø {lo_ratio:.2f}–{hi_ratio:.2f} within {rng[0]}–{rng[1]}",
+          ok, "" if ok else "the table and the rule disagree — fix the RULE, "
+                            "the table holds measured values")
+
+check(f"Vase: H/Ø {VASE_RATIO[0]:.2f}–{VASE_RATIO[1]:.2f} within "
+      f"{NECKED[0]}–{NECKED[1]}" if NECKED else "Vase ratio",
+      NECKED is not None and NECKED[0] <= VASE_RATIO[0] and VASE_RATIO[1] <= NECKED[1])
+
+section("the stability rule is true of the objects it governs")
+# base width / height at the least favourable end of each family's range.
+STANDING = {
+    "Coffee mug":  ((80, 95),   (90, 105)),
+    "Tumbler/cup": ((70, 80),   (100, 140)),
+    "Vase":        ((105, 150), (150, 300)),   # widest = 0.35–0.5 x H
+    "Bottle":      ((60, 75),   (200, 250)),
+    "Pen cup":     ((70, 90),   (90, 110)),
+}
+worst = {n: d_lo / h_hi for n, ((d_lo, _), (_, h_hi)) in STANDING.items()}
+
+check("the rule no longer demands base >= 0.5 x height",
+      "≥ 0.5 × their height" not in PROPORTION
+      and "base ≥ 0.5 x height" not in PROPORTION)
+floor = re.search(r"base width ÷ height ≥ ([\d.]+)", PROPORTION)
+check("a stability floor is stated", floor is not None,
+      floor.group(1) if floor else "none")
+if floor:
+    threshold = float(floor.group(1))
+    for name, ratio in sorted(worst.items()):
+        # Tall vessels must be named as legitimate exceptions rather than
+        # silently failing the floor.
+        if ratio >= threshold:
+            check(f"{name}: {ratio:.2f} meets the {threshold} floor", True)
+        else:
+            named = name.split("/")[0].lower() in PROPORTION.lower()
+            check(f"{name}: {ratio:.2f} is below {threshold} — named as legitimate",
+                  named, "a real object the rule would otherwise fail must be "
+                         "called out by name in the rule")
+
+section("the exceptions carry their real numbers")
+for obj, approx in (("bottle", 0.25), ("vase", 0.35)):
+    m = re.search(rf"{obj} is ~([\d.]+)", PROPORTION)
+    check(f"{obj} exception states a figure", m is not None,
+          m.group(1) if m else "none")
+    if m:
+        stated, actual = float(m.group(1)), worst[obj.capitalize()]
+        check(f"  ...and it matches the table ({actual:.2f})",
+              abs(stated - actual) <= 0.06, f"stated {stated}, table {actual:.2f}")
+
+section("no family is left ungoverned")
+listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))
+check("the table still lists the families this file checks",
+      all(any(f.split("/")[0] in entry for entry in listed) for f in FAMILIES),
+      f"table has {len(listed)} families")
+check("tip-prone is defined by a number, not a feeling",
+      "Below ~0.2" in PROPORTION or "below ~0.2" in PROPORTION)
+
+raise SystemExit(report(min_checks=20))
