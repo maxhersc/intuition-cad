@@ -392,6 +392,12 @@ _VIEW_SYNC_TOLERANCE_S = 120
 #: "WHAT YOU RECEIVE" section of agents/analysisAgent.py.
 _SHEET_CELL = (640, 360)
 
+#: Timeline entries shown in the state text before the middle is elided. Must
+#: comfortably exceed a typical part's feature count so nothing is hidden on
+#: ordinary work; the elision keeps both the base construction and the
+#: finishing pass visible on long ones.
+TIMELINE_SHOWN = 24
+
 
 def _fresh_views() -> dict[str, Path]:
     """Ortho renders written alongside the current ISO render, if any."""
@@ -527,13 +533,24 @@ def format_state_for_prompt(state: dict | None) -> str:
 
     timeline = state.get("timeline", [])
     if timeline:
-        tl_str = "  →  ".join(
-            f"{t.get('name', '?')}({t.get('entity_type', '?')})"
-            for t in timeline[:12]
-        )
-        if len(timeline) > 12:
-            tl_str += f"  [+{len(timeline) - 12} more]"
-        lines.append(f"Timeline: {tl_str}")
+        def _entry(t):
+            return f"{t.get('name', '?')}({t.get('entity_type', '?')})"
+
+        # Elide the MIDDLE, never the end. Truncating the tail — which is what
+        # timeline[:12] did — systematically hid the finishing features, because
+        # fillets and chamfers are built last by design. The inspector is asked
+        # to confirm the part was finished and the builder to confirm the fillet
+        # is in the timeline, so cutting the tail removed exactly the evidence
+        # both were told to look for, on precisely the parts complex enough to
+        # need checking.
+        if len(timeline) <= TIMELINE_SHOWN:
+            shown = [_entry(t) for t in timeline]
+        else:
+            half = TIMELINE_SHOWN // 2
+            shown = ([_entry(t) for t in timeline[:half]]
+                     + [f"… {len(timeline) - 2 * half} more …"]
+                     + [_entry(t) for t in timeline[-half:]])
+        lines.append(f"Timeline ({len(timeline)}): " + "  →  ".join(shown))
 
     return "\n".join(lines)
 
