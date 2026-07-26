@@ -194,6 +194,67 @@ if cap and knee:
 check("the un-capped form is gone",
       "(wall = Ø/25," not in PROPORTION + DESIGN_DERIVATION)
 
+section("the cube rule yields to the table, like every rule before it")
+# The sixth contradiction of the same shape, found by making the rule
+# executable: "three dimensions within ~10% reads as unresolved" flags a mug at
+# Ø95 x H90 — 6% apart and squarely inside the Coffee mug entry. Every general
+# rule here that met a real measured object has lost; this one loses too.
+mug_d, mug_h = 95, 90
+spread = (mug_d - mug_h) / mug_d
+check(f"a legal Coffee mug really does trip the 10% test ({spread:.0%} apart)",
+      spread <= 0.10)
+check("  ...so the rule names the table as overriding it",
+      "FAMILY TABLE OVERRIDES THIS" in PROPORTION)
+check("  ...and says a part inside its family range is not a cube defect",
+      "not\n  a cube defect" in PROPORTION or "not a cube defect" in PROPORTION)
+
+section("the machine-readable families agree with the prose table")
+# design_checks does arithmetic on FAMILIES; the agents read PROPORTION_LIBRARY.
+# Two copies of one number is the duplication this file exists to catch, so the
+# prose is parsed and compared. The PROSE wins: it is the measured entry.
+from agents.design_knowledge import FAMILIES as DATA  # noqa: E402
+
+
+def table_entry(name):
+    """The prose line(s) for one family, up to the next family heading."""
+    m = re.search(rf"^  {re.escape(name)}\s+(.*?)(?=^  [A-Z]|\Z)",
+                  PROPORTION_LIBRARY, re.S | re.M)
+    return m.group(1) if m else None
+
+
+def prose_range(entry, pattern):
+    m = re.search(pattern, entry)
+    return (float(m.group(1)), float(m.group(2))) if m else None
+
+
+compared = 0
+for name, fam in DATA.items():
+    entry = table_entry(name)
+    if not check(f"{name} is in the prose table", entry is not None):
+        continue
+    for label, want, pattern in (
+            ("Ø", fam.dia, r"Ø(\d+(?:\.\d+)?)[–-](\d+(?:\.\d+)?)"),
+            ("H", fam.height, r"H(\d+(?:\.\d+)?)[–-](\d+(?:\.\d+)?)"),
+            ("wall", fam.wall, r"wall (\d+(?:\.\d+)?)[–-](\d+(?:\.\d+)?)")):
+        got = prose_range(entry, pattern)
+        if want is None and got is None:
+            continue
+        compared += 1
+        check(f"  {name} {label}: data {want} == table {got}",
+              got is not None and want is not None
+              and abs(got[0] - want[0]) < 1e-9 and abs(got[1] - want[1]) < 1e-9,
+              "the PROSE is the measured entry — fix FAMILIES, not the table")
+check("the comparison actually found numbers to compare", compared >= 12,
+      f"{compared} ranges compared")
+
+section("every family the harness can block on is one the table describes")
+# A family in the data with no prose entry would let design_checks reject a
+# part against a range no agent was ever shown.
+for name, fam in DATA.items():
+    if fam.dia or fam.height or fam.wall:
+        check(f"{name} states its numbers in the prose too",
+              table_entry(name) is not None)
+
 section("no family is left ungoverned")
 listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))
 check("the table still lists the families this file checks",
@@ -202,4 +263,4 @@ check("the table still lists the families this file checks",
 check("tip-prone is defined by a number, not a feeling",
       "Below ~0.2" in PROPORTION or "below ~0.2" in PROPORTION)
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=60))

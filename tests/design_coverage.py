@@ -7,8 +7,9 @@
 way. For each defect in the D1–D9 rubric it records HOW the system catches it,
 graded by how much the catch can be trusted:
 
-    MEASURED  the harness computes it from Fusion state. No model judgement, so
-              it cannot be missed, and a regression shows up as a test failure.
+    MEASURED  the harness computes a verdict and acts on it. No model
+              judgement, so it cannot be missed, and a regression shows up as
+              a test failure.
     VISION    a reviewer must notice it in the render. Real, but it depends on
               the vision model and silently weakens when the render is missing
               or the model degrades to text-only.
@@ -19,6 +20,20 @@ Run it to see where design quality actually stands, and what moving a defect up
 a tier would take. It also asserts the tiers do not regress, so a change that
 downgrades a catch fails rather than quietly reducing coverage.
 
+WHAT "MEASURED" REQUIRES, AND WHY IT IS NOW STRICTER
+This file used to accept as proof that a number appeared in llm.py's state
+formatter and that the word appeared in the inspector's prompt. That is the
+definition of PROMPTED with better evidence attached: nothing computed a
+verdict, so the score was really 0/9 while reporting 5/9. D1 was the clearest
+case — the "signal" was that the timeline's tail is no longer elided, which
+leaves a language model to notice the ABSENCE of a fillet in 24 entries, the
+least reliable thing it does.
+
+So a MEASURED claim is now proved by DRIVING the check: a defective input must
+come back blocking, and a correct one must come back silent. Both halves
+matter — a check that blocks everything detects nothing and would otherwise
+score full marks.
+
 This measures the DETECTION of bad design, which is what can be checked without
 a live model. It does not measure whether the parts are good — only a real run
 can show that.
@@ -28,6 +43,7 @@ import re
 
 from _harness import ROOT, check, report, section
 
+import design_checks
 import llm
 import pipeline
 from agents.design_knowledge import DESIGN_DEFECTS
@@ -38,33 +54,38 @@ MEASURED, VISION, PROMPTED = "MEASURED", "VISION ", "PROMPTED"
 COVERAGE = {
     "D1 UNFINISHED": (
         MEASURED,
-        "fillet/chamfer features in the timeline, whose tail is no longer elided",
+        "plan: no finishing step. built: no fillet/chamfer in the timeline",
         None,
     ),
     "D2 NOT AN OBJECT": (
         VISION,
-        "bbox_fill hints at a primitive, but 'reads as designed' is a judgement",
-        "no deterministic signal exists for this; it is inherently visual",
+        "an envelope within 10% of a cube is noted, but only where no family "
+        "range endorses it, and 'reads as designed' stays a judgement",
+        "no deterministic signal exists for the whole defect; it is inherently "
+        "visual",
     ),
     "D3 UNUSABLE": (
         VISION,
-        "a grip's clear opening is not in the state at all",
-        "export hole/loop inner dimensions from the add-in, then check against "
-        "the human-factors numbers",
+        "a parameter NAMED as an opening is held to the 25 mm floor, but the "
+        "built opening is not in the state at all",
+        "export hole/loop inner dimensions from the add-in, then check span and "
+        "depth separately against the human-factors numbers",
     ),
     "D4 HOLLOW MISSING": (
         MEASURED,
-        "bbox_fill — a shelled vessel is far below the solid of the same envelope",
+        "plan: no hollowing step for a vessel family. built: bbox_fill above "
+        "the shelled/solid divide",
         None,
     ),
     "D5 DISJOINT": (
         MEASURED,
-        "body count in the state",
+        "built: body count, unless the plan or spec describes a multi-part object",
         None,
     ),
     "D6 WRONG STANCE": (
         MEASURED,
-        "base_footprint_mm2 for 'can it stand', envelope check for orientation",
+        "plan: base/height under the tip-prone floor. built: base_footprint_mm2 "
+        "for 'can it stand', envelope check for orientation",
         None,
     ),
     "D7 INCOHERENT": (
@@ -75,13 +96,15 @@ COVERAGE = {
     ),
     "D8 UNMAKEABLE": (
         PROMPTED,
-        "wall thickness and overhang angles are not measured anywhere",
+        "a declared wall parameter is held to the process minimum, but a plan "
+        "need not declare one and the BUILT wall is measured nowhere",
         "measure minimum wall thickness and maximum overhang angle in the "
         "add-in; both are computable from the BRep",
     ),
     "D9 OFF-PROPORTION": (
         MEASURED,
-        "envelope_mm declared by the planner vs the built bounding box",
+        "plan: envelope H/Ø against the object family's own range. built: "
+        "declared envelope_mm vs the bounding box",
         None,
     ),
 }
@@ -91,17 +114,74 @@ STATE_SRC = (ROOT / "llm.py").read_text()
 PIPE_SRC = (ROOT / "pipeline.py").read_text()
 INSPECTOR = __import__("agents").analysisAgent.INSTRUCTIONS
 
-#: defect -> (does the signal exist in the code?, the word the inspector must
-#: be pointed at). Both halves matter: a signal nothing tells the reviewer to
-#: read is not a catch, and an instruction with no signal behind it is PROMPTED.
-SIGNAL_EXISTS = {
-    "D1 UNFINISHED":     (lambda: hasattr(llm, "TIMELINE_SHOWN"), "timeline"),
-    "D4 HOLLOW MISSING": (lambda: "bbox_fill" in STATE_SRC, "bbox_fill"),
-    "D5 DISJOINT":       (lambda: "Bodies (" in STATE_SRC, "Bodies"),
-    "D6 WRONG STANCE":   (lambda: "base_footprint_mm2" in STATE_SRC
-                                  and hasattr(pipeline, "_envelope_check"),
-                          "base_footprint_mm2"),
-    "D9 OFF-PROPORTION": (lambda: "_envelope_check" in PIPE_SRC, "envelope"),
+
+def _plan(steps, envelope=(85, 85, 95), archetype="Coffee mug"):
+    width, depth, height = envelope
+    return {"design_intent": {"archetype": archetype, "stance": "stands upright",
+                              "envelope_mm": {"width": width, "depth": depth,
+                                              "height": height}},
+            "parameters": [], "steps": steps}
+
+
+GOOD_STEPS = ["1. parameters", "2. revolve the half-profile", "3. shell it",
+              "4. fillet the rim R2"]
+GOOD_PLAN = _plan(GOOD_STEPS)
+GOOD_TIMELINE = [{"name": "Revolve1", "entity_type": "RevolveFeature"},
+                 {"name": "Shell1", "entity_type": "ShellFeature"},
+                 {"name": "Fillet1", "entity_type": "FilletFeature"}]
+
+
+def _state(timeline=GOOD_TIMELINE, **body):
+    return {"bodies": [dict({"name": "MugBody", "volume_cm3": 90.0,
+                             "bbox_fill": 0.31, "base_footprint_mm2": 2827.4},
+                            **body)],
+            "timeline": list(timeline)}
+
+
+def _codes(findings):
+    return {f.code for f in findings if f.blocking}
+
+
+#: defect -> (a defective input that MUST come back blocking,
+#:            a correct input that MUST come back silent,
+#:            the word the inspector is pointed at).
+#:
+#: The pair is the whole point. Proving only that a defect is caught would let
+#: a check that blocks every part score as full coverage, which detects
+#: nothing; proving only that good parts pass would let a check that blocks
+#: nothing do the same. The third element is separate: a measurement the
+#: reviewer is never told to read still leaves it inventing its own verdict.
+MEASURED_PROOF = {
+    "D1 UNFINISHED": (
+        lambda: _codes(design_checks.check_plan(_plan(GOOD_STEPS[:-1])))
+                | _codes(design_checks.check_geometry(GOOD_PLAN,
+                                                      _state(GOOD_TIMELINE[:-1]))),
+        lambda: _codes(design_checks.check_plan(GOOD_PLAN))
+                | _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
+        "timeline"),
+    "D4 HOLLOW MISSING": (
+        lambda: _codes(design_checks.check_geometry(GOOD_PLAN,
+                                                    _state(bbox_fill=0.78))),
+        lambda: _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
+        "bbox_fill"),
+    "D5 DISJOINT": (
+        lambda: _codes(design_checks.check_geometry(
+            GOOD_PLAN, {"bodies": [{"name": "A", "volume_cm3": 9, "bbox_fill": 0.3,
+                                    "base_footprint_mm2": 2827.4},
+                                   {"name": "B", "volume_cm3": 1, "bbox_fill": 0.3,
+                                    "base_footprint_mm2": 10.0}],
+                        "timeline": GOOD_TIMELINE})),
+        lambda: _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
+        "Bodies"),
+    "D6 WRONG STANCE": (
+        lambda: _codes(design_checks.check_geometry(
+            GOOD_PLAN, _state(base_footprint_mm2=0.0))),
+        lambda: _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
+        "base_footprint_mm2"),
+    "D9 OFF-PROPORTION": (
+        lambda: _codes(design_checks.check_plan(_plan(GOOD_STEPS, (85, 85, 240)))),
+        lambda: _codes(design_checks.check_plan(GOOD_PLAN)),
+        "envelope"),
 }
 
 section("Design-quality coverage by defect")
@@ -126,21 +206,42 @@ section("the scorecard describes the system as it actually is")
 check("every rubric code is accounted for",
       {n.split()[0] for n in COVERAGE} == rubric_codes,
       f"missing: {sorted(rubric_codes - {n.split()[0] for n in COVERAGE})}")
-for name, (probe, word) in SIGNAL_EXISTS.items():
-    check(f"{name} really is MEASURED — the signal exists in the code", probe())
+for name, (defective, correct, word) in MEASURED_PROOF.items():
+    code = name.split()[0]
+    caught, quiet = defective(), correct()
+    check(f"{name} is really MEASURED — a defective input comes back blocking",
+          code in caught, f"blocking: {sorted(caught) or 'nothing'}")
+    check("  ...and a CORRECT one comes back silent, so it detects rather "
+          "than rejects", not quiet, f"blocking: {sorted(quiet)}")
     check(f"  ...and the inspector is pointed at `{word}`",
           word.lower() in INSPECTOR.lower())
     check(f"  ...and the scorecard agrees {name} is MEASURED",
           COVERAGE[name][0] == MEASURED)
-# Claiming MEASURED without a verifiable signal would be the easiest way to
-# inflate this score, so every such claim must appear in SIGNAL_EXISTS above.
+# Claiming MEASURED without driving the check would be the easiest way to
+# inflate this score, so every such claim must appear in MEASURED_PROOF above.
 for name, (tier, _, upgrade) in COVERAGE.items():
     if tier == MEASURED:
-        check(f"{name}: MEASURED is backed by a checked signal",
-              name in SIGNAL_EXISTS)
+        check(f"{name}: MEASURED is backed by a check that was actually run",
+              name in MEASURED_PROOF)
     else:
         check(f"{name}: a non-MEASURED tier says what would upgrade it",
               bool(upgrade))
+
+section("a measured finding is enforced, not merely reported")
+# The gap this whole file exists to close: the numbers were in the state and
+# the prompts named them, but nothing refused a pass over them, so every
+# verdict was still the model's alone.
+check("the design gate merges measured findings into its issue list",
+      "_merge_measured(measured, verdict.get" in PIPE_SRC)
+check("the inspector's pass is overridden by a measured finding",
+      'passed = bool(verdict.get("pass")) and not measured' in PIPE_SRC)
+check("the plan checks run before the reviewer is asked",
+      PIPE_SRC.index("design_checks.check_plan")
+      < PIPE_SRC.index('run_stage_with_pause("designReviewAgent"'))
+check("the builder is handed the measured geometry facts too",
+      "_geometry_check_block(ctx)" in PIPE_SRC)
+check("materials reviews are exempt — they cannot change the shape",
+      'if phase == "geometry" else []' in PIPE_SRC)
 
 section("coverage must not regress")
 # A change that downgrades a catch should fail here rather than quietly
@@ -151,5 +252,10 @@ check("no defect is entirely uncovered",
       all(t in (MEASURED, VISION, PROMPTED) for t in tiers))
 check("the rubric still defines all nine",
       len({m for m in re.findall(r"\bD(\d)\b", DESIGN_DEFECTS)}) == 9)
+check("the state text that feeds the measurements is still built",
+      hasattr(llm, "TIMELINE_SHOWN") and "bbox_fill" in STATE_SRC
+      and "base_footprint_mm2" in STATE_SRC)
+check("the built-envelope arithmetic is still wired in",
+      hasattr(pipeline, "_envelope_check") and "_envelope_check(ctx)" in PIPE_SRC)
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=38))

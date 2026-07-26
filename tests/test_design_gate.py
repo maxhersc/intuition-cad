@@ -6,6 +6,11 @@ The plan was approved and the finding silently dropped, so the part was built
 with a handle nobody can use. Prompt text alone did not hold — the harness has
 to enforce it.
 
+The gate now also runs design_checks.check_plan before the reviewer speaks, so
+a plan can be rejected by arithmetic that the reviewer approved. That matters
+because the reviewer and the planner are the SAME model (both on NVIDIA_MODEL)
+and share their blind spots; a measurement does not.
+
 Also covers the state formatting that makes a cone distinguishable from a mug.
 """
 
@@ -16,12 +21,23 @@ from _harness import check, report, section
 import llm
 import pipeline
 
+#: A plan the harness has nothing to say about, so the checks below isolate the
+#: behaviour they are actually about. handle_opening 35 is deliberately kept:
+#: it is what the reviewer objects to, and 35 clears the harness's own 25 mm
+#: floor, so this also shows the two are not duplicating each other. 35 as a
+#: DEPTH is a correct two-finger opening — which is why the harness does not
+#: block it, and why blocking at 45 would report a fault in a good handle.
 PLAN = {"thought": "p", "tool": "plan",
-        "design_intent": {"archetype": "Mug", "stance": "upright",
-                          "key_move": "revolve", "finishing": "R2"},
+        "design_intent": {"archetype": "Mug",
+                          "stance": "stands on XY, H95 x Ø85 (H/Ø 1.12)",
+                          "key_move": "one continuous revolved taper",
+                          "finishing": "R2 rim, 0.5x45 chamfer on the base",
+                          "envelope_mm": {"width": 115, "depth": 85, "height": 95}},
         "parameters": [{"name": "handle_opening", "value_mm": 35,
                         "description": "clear opening"}],
-        "steps": ["1. params", "2. revolve", "3. fillet"]}
+        "steps": ["1. params", "2. revolve the half-profile", "3. shell it",
+                  "4. sweep the handle joined to the body",
+                  "5. fillet R2 and chamfer the base"]}
 
 PASS_WITH_ISSUES = {
     "thought": "minor issues that do not significantly impact the design",
@@ -73,6 +89,57 @@ ctx.design_notes = []
 pipeline.stage_design_gate(ctx, lambda *a, **k: None)
 check("one gate call, no notes",
       CALLS.count("designReviewAgent") == 1 and not ctx.design_notes)
+check("the reviewer was told the measured checks came back clean",
+      "No measured check found a fault" in PROMPTS["designReviewAgent"][-1])
+check("  ...and that a clean sheet is not an approval",
+      "floor, not an approval" in PROMPTS["designReviewAgent"][-1])
+
+section("arithmetic can reject a plan the reviewer approved outright")
+# The reviewer here says pass with NO issues — the previous rule (approve while
+# listing defects) cannot fire. A solid mug with no finishing pass still has to
+# go back, because the planner and the reviewer are one model and this is the
+# defect that model does not see in its own output.
+BAD = json.loads(json.dumps(PLAN))
+BAD["design_intent"]["finishing"] = "none"
+BAD["steps"] = ["1. params", "2. revolve the half-profile", "3. name the body"]
+SCRIPT["designPlannerAgent"] = [PLAN]          # the replan fixes it
+CALLS.clear()
+PROMPTS["designReviewAgent"] = []
+ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+
+check("an unqualified approval did not end the gate",
+      CALLS.count("designReviewAgent") == 2,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+check("it forced exactly one replan, then cleared",
+      CALLS.count("designPlannerAgent") == 1)
+check("nothing was left over for the builder", not ctx.design_notes)
+first = PROMPTS["designReviewAgent"][0]
+check("the reviewer saw the measured findings, not just the plan",
+      "FAIL  D1" in first and "FAIL  D4" in first)
+check("  ...told they are already failed, so it cannot weigh them away",
+      "ALREADY failed" in first)
+check("the second round came back clean",
+      "No measured check found a fault" in PROMPTS["designReviewAgent"][1])
+
+section("a measured finding survives the revision cap")
+# Out of replans, the arithmetic's findings must reach the builder like any
+# other unresolved issue rather than being dropped on the floor.
+SCRIPT["designPlannerAgent"] = [BAD]           # the replan never fixes it
+CALLS.clear()
+ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+check("the cap still stops the loop",
+      CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
+check("the measured findings are carried to the builder",
+      any("D1:" in n for n in ctx.design_notes)
+      and any("D4:" in n for n in ctx.design_notes),
+      f"{len(ctx.design_notes)} notes")
+check("the builder prompt shows them",
+      "No step in this plan breaks any edge"
+      in pipeline._plan_block(ctx, "geometry"))
 
 section("state formatting distinguishes a cone from a mug")
 # Same bounding box, different objects — this is exactly the case a render
@@ -97,4 +164,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report(min_checks=11))
+raise SystemExit(report(min_checks=22))

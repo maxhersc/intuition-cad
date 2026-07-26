@@ -15,6 +15,13 @@ defect rubric), and they compose it into their `INSTRUCTIONS` with an f-string.
 That is still prompt text, not logic — put a number there once rather than
 retyping it into four prompts that then drift apart.
 
+Its one non-prose export is **`FAMILIES`**: the checkable subset of the object
+table as a dict of `Family` records, which `design_checks.py` (repo root) does
+arithmetic with. The logic stays out of here — this file holds numbers. Adding
+a family means adding it to *both* the prose table and `FAMILIES`;
+`tests/test_knowledge_consistency.py` parses the prose and asserts they agree,
+and the prose is the one that wins.
+
 ## The pipeline (exact order)
 
 ```
@@ -90,6 +97,15 @@ instructions, update that dict too, or output will be rejected.
   here happens after a 40-step build and can therefore only patch geometry,
   never redesign it. `MAX_DESIGN_REVISIONS` caps it, and the final round tells
   the reviewer it is the last so two agents can't argue about taste forever.
+- **The gate does not rely on the reviewer alone.** `design_checks.check_plan`
+  runs *before* it is asked, and its blocking findings force a replan whatever
+  the reviewer concludes. This is not redundancy: `designReviewAgent` and
+  `designPlannerAgent` are the same weights on `NVIDIA_MODEL`, so asking the
+  gate whether the planner's numbers are plausible is close to a tautology.
+  Both prompts describe the block they receive (`test_contracts` checks that
+  against `pipeline.py`), and both are told a FAIL line is already-decided
+  arithmetic rather than something to weigh — the approve-with-issues failure
+  in the other direction is exactly what this is guarding.
 - **Design quality is a failable axis, not a footnote.** `analysisAgent`
   judges compliance *and* design, and may fail a spec-conformant part for a
   rubric defect (D1–D9 in `design_knowledge.py`). Before that split existed,

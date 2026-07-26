@@ -1,0 +1,513 @@
+"""
+design_checks — the design rules, as arithmetic the harness performs itself.
+
+`agents/design_knowledge.py` states what a good part is: proportion bands per
+object family, a stability floor, hand clearances, a mandatory hollowing step
+and a mandatory finishing pass. Until now every one of those was enforced by
+putting the prose in a prompt and asking a language model whether the plan
+obeyed it — including the comparisons a language model does worst, like "is
+H/Ø really 1.12" and "is there a fillet anywhere in this 24-entry timeline".
+A rule only a model ever reads is a rule nothing enforces.
+
+This module does those comparisons in Python. Two entry points, one per side
+of the build:
+
+    check_plan(plan, requirements)          before anything is built, on the
+                                            planner's own numbers — the only
+                                            point where a bad FORM can still be
+                                            redesigned rather than patched
+    check_geometry(plan, state, reqs)       after a build, on what Fusion
+                                            actually reports
+
+Both return `Finding`s. A **blocking** finding is a measured fact the harness
+acts on itself: `pipeline` merges it into the review's issues and refuses to
+record a pass. An advisory finding is handed to the reviewer as evidence and
+nothing more.
+
+WHY THE BLOCKING SET IS SMALL AND THE MARGINS ARE WIDE
+A false positive here reports a fault in a correct part, and this project's
+record on that is unambiguous: five times a general rule has disagreed with the
+measured family table, and five times the rule was the thing that was wrong.
+So a check blocks only where the knowledge states a hard floor (nothing passes
+through a 20 mm opening; a part with no flat face cannot stand; an unshelled
+mug is a lump) or where the plan omits a step its own instructions call
+mandatory. Anything requiring taste stays advisory, and every band check yields
+to a dimension the user actually specified.
+
+Nothing here can permanently block a build. The design gate is capped by
+MAX_DESIGN_REVISIONS and falls through to `ctx.design_notes`; the review loop
+is capped by MAX_REVIEW_ITERATIONS and escalates to the user. The worst case
+for a wrong finding is a wasted replan, not a design that cannot be built.
+"""
+
+import json
+import re
+from dataclasses import dataclass
+
+from agents.design_knowledge import FAMILIES, Family
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One measured fact about a plan or a built part.
+
+    *code* is the D1–D9 rubric code, so a finding lands in the same vocabulary
+    the reviewers already use rather than inventing a second one.
+    """
+
+    code: str
+    text: str
+    blocking: bool = False
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Thresholds — each one traceable to a line of design_knowledge
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Slack on a family's own H/Ø band before a part is called off-proportion.
+#: ratio_band() is already the widest reading of the table (shortest ÷ widest
+#: to tallest ÷ narrowest), so this is slack on top of slack. It is set where
+#: the family band widened by it covers the general class band in PROPORTION —
+#: a mug's 0.95–1.31 becomes 0.80–1.51, which contains the 0.9–1.4 the prose
+#: allows mug-likes — so a part the prose endorses can never be blocked here.
+RATIO_MARGIN = 0.15
+
+#: base ÷ height at or below which PROPORTION calls a part tip-prone outright
+#: ("Below ~0.2 with a high centre of mass IS tip-prone"). Every standing
+#: family in the table clears it, the worst being a bottle at 0.24.
+TIP_PRONE = 0.2
+
+#: Fraction of its bounding box a vessel body may fill before it is judged
+#: never to have been hollowed. A solid revolved cylinder is ~0.79 and the
+#: same vessel shelled lands near 0.15, so this sits in empty space between
+#: the two rather than near either.
+VESSEL_SOLID_FILL = 0.55
+
+#: mm. The smallest opening anything passes through: HUMAN_FACTORS puts one
+#: finger at ≥ 25 span and finger-only depth at ≥ 25, so 25 is the floor on
+#: BOTH readings of an opening. Deliberately not the 45 mm two-finger span —
+#: which dimension a lone number refers to is exactly the ambiguity that has
+#: already caused a correct handle to be reported as too small.
+MIN_OPENING = 25.0
+
+#: mm. PROCESS_RULES' absolute FDM minimum wall — below this nothing prints.
+MIN_WALL = 0.8
+
+# ── phrase matching. Deliberately literal: a keyword that fails to match costs
+#    a skipped check, one that matches wrongly reports a fault in a good part.
+_FINISHING = re.compile(
+    r"fillet|chamfer|deburr|break\s+(?:the\s+|all\s+)?edge|round\s+(?:over|the\s+edge)",
+    re.I)
+_HOLLOW = re.compile(
+    r"shell|hollow|cavity|pocket|bore\b|scoop|cut\s+(?:out\s+)?the\s+(?:inside|interior)",
+    re.I)
+#: Language that makes more than one body a deliberate choice rather than D5.
+_MULTI_BODY = re.compile(
+    r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
+    r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)",
+    re.I)
+#: Parameter names that unambiguously denote a gap something must pass through.
+#: "handle" and "clearance" are excluded on purpose — a handle_section is the
+#: rod's thickness, not its opening, and flagging it would be the exact
+#: misreading HUMAN_FACTORS warns about.
+_OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
+_WALL_PARAM = re.compile(r"wall", re.I)
+#: Intent text that says the part is meant to sit on a surface.
+_STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Reading the plan / spec
+# ═══════════════════════════════════════════════════════════════════════════
+
+def resolve_family(*texts) -> tuple[str, Family] | None:
+    """Match a planner's archetype text to a family in the table.
+
+    The LONGEST matching keyword wins, so "pen cup" resolves to Pen cup rather
+    than Tumbler / cup. Returns None when nothing matches, which simply skips
+    every family-dependent check — an unknown object is not a defect.
+    """
+    haystack = " ".join(str(t) for t in texts if t).lower()
+    if not haystack.strip():
+        return None
+    best: tuple[int, str, Family] | None = None
+    for name, fam in FAMILIES.items():
+        for keyword in fam.keywords:
+            if not re.search(rf"\b{re.escape(keyword)}\b", haystack):
+                continue
+            if best is None or len(keyword) > best[0]:
+                best = (len(keyword), name, fam)
+    return (best[1], best[2]) if best else None
+
+
+def _number(value) -> float | None:
+    """A positive real, or None. `bool` is an int in Python and is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value > 0 else None
+
+
+def _envelope(intent: dict) -> dict | None:
+    """The declared envelope, only when all three axes are usable numbers."""
+    declared = intent.get("envelope_mm")
+    if not isinstance(declared, dict):
+        return None
+    out = {}
+    for axis in ("width", "depth", "height"):
+        value = _number(declared.get(axis))
+        if value is None:
+            return None
+        out[axis] = value
+    return out
+
+
+def _steps_text(plan: dict) -> str:
+    steps = (plan or {}).get("steps") or []
+    return "\n".join(s if isinstance(s, str) else json.dumps(s) for s in steps)
+
+
+def _parameters(plan: dict):
+    """(name, value_mm) for every parameter that states a usable number."""
+    for param in (plan or {}).get("parameters") or []:
+        if not isinstance(param, dict):
+            continue
+        value = _number(param.get("value_mm"))
+        if value is not None:
+            yield str(param.get("name", "?")), value
+
+
+def _spec_part(requirements) -> str:
+    """The object named by the spec, for family resolution."""
+    if not isinstance(requirements, dict):
+        return ""
+    return " ".join(str(requirements.get(k, "")) for k in ("part", "name", "object"))
+
+
+#: Spec keys under which requirementsAgent records a size the user asked for.
+_DIM_KEYS = ("dimensions_mm", "dimensions", "size_mm", "size", "overall_mm")
+
+
+def _dims_pinned(requirements) -> bool:
+    """Did the brief fix the part's size?
+
+    PROPORTION_LIBRARY is explicit that "a dimension the user gave always
+    wins", so when the spec carries real numbers the family bands stop being
+    grounds for rejection and become notes. Without this, asking for a 200 mm
+    tall mug would be refused by the harness on the user's own instruction.
+    """
+    if not isinstance(requirements, dict):
+        return False
+    for key in _DIM_KEYS:
+        value = requirements.get(key)
+        values = (value.values() if isinstance(value, dict)
+                  else value if isinstance(value, (list, tuple)) else ())
+        if any(_number(v) for v in values):
+            return True
+    return False
+
+
+def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
+    if fam is not None:
+        return fam.stands
+    return bool(_STANDS.search(" ".join(
+        str(intent.get(k, "")) for k in ("stance", "archetype"))))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# check_plan — before the build, where form can still change
+# ═══════════════════════════════════════════════════════════════════════════
+
+def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Finding]:
+    """Measure a plan against the design knowledge. Needs no Fusion, no render.
+
+    This is the check the design gate never had. The gate is the only review
+    that can redesign rather than patch, and it was handed nothing but prose to
+    judge — so the numbers in the plan reached the build unexamined.
+    """
+    findings: list[Finding] = []
+    intent = (plan or {}).get("design_intent")
+    if not isinstance(intent, dict):
+        return findings
+
+    hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
+    fam_name, fam = hit if hit else (None, None)
+    pinned = _dims_pinned(requirements)
+
+    envelope = _envelope(intent)
+    if envelope is None:
+        findings.append(Finding(
+            "D9",
+            "design_intent.envelope_mm is missing or is not three positive "
+            "numbers. Nothing downstream can then measure the built part "
+            "against this plan. Declare width, depth and height in mm, in the "
+            "orientation the part actually stands in.",
+            blocking=True))
+    else:
+        findings += _envelope_findings(envelope, fam_name, fam, pinned, intent)
+
+    findings += _step_findings(_steps_text(plan), fam_name, fam)
+    findings += _parameter_findings(plan, fam_name, fam)
+    return findings
+
+
+def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
+                       intent: dict) -> list[Finding]:
+    findings: list[Finding] = []
+    width, depth, height = envelope["width"], envelope["depth"], envelope["height"]
+    # A handle, spout or lug widens ONE axis, so the smaller of width/depth is
+    # the body's own across-dimension — the diameter, for anything revolved.
+    across = min(width, depth)
+
+    # Only for something that has to stand up. A pen or a shaft is legitimately
+    # far past the floor and is not tip-prone, because nothing balances it.
+    if _meant_to_stand(fam, intent):
+        stability = across / height
+        if stability < TIP_PRONE:
+            findings.append(Finding(
+                "D6",
+                f"Envelope {width:g}x{depth:g}x{height:g} mm gives a base-to-height "
+                f"ratio of {stability:.2f}, below the {TIP_PRONE} the knowledge "
+                f"calls tip-prone outright. Widen the foot or lower the part.",
+                blocking=True))
+
+    if fam is not None:
+        band = fam.ratio_band()
+        ratio = height / across
+        if band is not None:
+            low, high = band[0] * (1 - RATIO_MARGIN), band[1] * (1 + RATIO_MARGIN)
+            if not low <= ratio <= high:
+                findings.append(Finding(
+                    "D9",
+                    f"Envelope gives H/Ø = {ratio:.2f} ({height:g} tall over "
+                    f"{across:g} across). The {fam_name} entry allows "
+                    f"{band[0]:.2f}–{band[1]:.2f}"
+                    + (", and the brief pins the size, so this is the user's call."
+                       if pinned else
+                       ". Nothing in the brief asks for that, so it is D9."),
+                    blocking=not pinned))
+        if fam.height and not fam.height[0] <= height <= fam.height[1]:
+            findings.append(Finding(
+                "D9",
+                f"Height {height:g} mm is outside the {fam_name} range of "
+                f"{fam.height[0]:g}–{fam.height[1]:g} mm.",
+                blocking=False))
+        if fam.dia and not fam.dia[0] <= across <= fam.dia[1]:
+            findings.append(Finding(
+                "D9",
+                f"Across-dimension {across:g} mm is outside the {fam_name} range "
+                f"of {fam.dia[0]:g}–{fam.dia[1]:g} mm.",
+                blocking=False))
+        return findings
+
+    # PROPORTION's accidental-cube rule, applied only to an object no family
+    # covers. A mug at Ø95 x H90 is three dimensions within 10% AND a legal
+    # Coffee mug entry, so the rule has to yield to the table exactly as the
+    # stability and wall rules already do.
+    if not pinned:
+        dims = sorted((width, depth, height))
+        if dims[2] > 0 and (dims[2] - dims[0]) / dims[2] <= 0.10:
+            findings.append(Finding(
+                "D2",
+                f"Envelope {width:g}x{depth:g}x{height:g} mm is within 10% of a "
+                f"cube and the brief did not ask for one — the form has no "
+                f"dominant axis.",
+                blocking=False))
+    return findings
+
+
+def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
+    findings: list[Finding] = []
+    if not steps.strip():
+        return findings
+
+    if not _FINISHING.search(steps):
+        findings.append(Finding(
+            "D1",
+            "No step in this plan breaks any edge. The planner's own rule is "
+            "that a plan whose last step is not a finishing pass is incomplete, "
+            "and an all-sharp model is the loudest signal a part was machine-"
+            "generated. Add a final fillet/chamfer step naming edges and radii.",
+            blocking=True))
+    elif not _FINISHING.search(steps.strip().splitlines()[-1]):
+        findings.append(Finding(
+            "D1",
+            "The plan breaks edges, but not in its LAST step. Finishing runs "
+            "after every additive and subtractive feature or it is consumed by "
+            "the ones that follow it.",
+            blocking=False))
+
+    if fam is not None and fam.vessel and not _HOLLOW.search(steps):
+        findings.append(Finding(
+            "D4",
+            f"No step hollows the part, and a {fam_name} is a vessel. Shell it "
+            f"(top face removed) or cut an inner pocket — a solid one is a lump, "
+            f"not a {fam_name}.",
+            blocking=True))
+    return findings
+
+
+def _parameter_findings(plan, fam_name, fam) -> list[Finding]:
+    findings: list[Finding] = []
+    for name, value in _parameters(plan):
+        if _OPENING_PARAM.search(name) and value < MIN_OPENING:
+            findings.append(Finding(
+                "D3",
+                f"Parameter '{name}' is {value:g} mm. {MIN_OPENING:g} mm is the "
+                f"floor on either reading of an opening — one finger needs 25 mm "
+                f"of span, and fingers need 25 mm of depth to reach through — so "
+                f"nothing passes through this one.",
+                blocking=True))
+        if _WALL_PARAM.search(name):
+            if value < MIN_WALL:
+                findings.append(Finding(
+                    "D8",
+                    f"Parameter '{name}' is {value:g} mm, under the {MIN_WALL:g} mm "
+                    f"minimum wall any process here can make.",
+                    blocking=True))
+            elif fam is not None and fam.wall and not fam.wall[0] <= value <= fam.wall[1]:
+                findings.append(Finding(
+                    "D8",
+                    f"Parameter '{name}' is {value:g} mm; the {fam_name} entry "
+                    f"says {fam.wall[0]:g}–{fam.wall[1]:g} mm.",
+                    blocking=False))
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# check_geometry — after the build, on what Fusion reports
+# ═══════════════════════════════════════════════════════════════════════════
+
+def check_geometry(plan: dict | None, state: dict | None,
+                   requirements: dict | None = None) -> list[Finding]:
+    """Measure the built part. Silent until there is something to measure.
+
+    These are the four defects the coverage scorecard has been claiming as
+    MEASURED while nothing computed them: the state carried the numbers and an
+    LLM was asked to notice. Noticing an ABSENCE — no fillet in a 24-entry
+    timeline — is the least reliable thing a language model does, and it is
+    exactly what D1 required.
+    """
+    findings: list[Finding] = []
+    bodies = [b for b in ((state or {}).get("bodies") or []) if isinstance(b, dict)]
+    if not bodies:
+        return findings          # nothing built yet — not a defect
+
+    intent = (plan or {}).get("design_intent")
+    intent = intent if isinstance(intent, dict) else {}
+    hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
+    fam_name, fam = hit if hit else (None, None)
+
+    findings += _finishing_findings(state)
+    findings += _body_count_findings(bodies, plan, requirements)
+    findings += _hollow_findings(bodies, fam_name, fam)
+    findings += _stance_findings(bodies, fam, intent)
+    return findings
+
+
+def _finishing_findings(state: dict) -> list[Finding]:
+    timeline = state.get("timeline")
+    # Absent (not empty) means an add-in too old to report one. Degrade to
+    # silence rather than failing every part built through an older bridge.
+    if not isinstance(timeline, list):
+        return []
+    for entry in timeline:
+        if not isinstance(entry, dict):
+            continue
+        if _FINISHING.search(f"{entry.get('entity_type', '')} {entry.get('name', '')}"):
+            return []
+    return [Finding(
+        "D1",
+        f"No fillet or chamfer feature anywhere in the {len(timeline)}-entry "
+        f"timeline — the part is sharp on every edge. The finishing pass was "
+        f"either skipped or it failed and was abandoned.",
+        blocking=True)]
+
+
+def _body_count_findings(bodies, plan, requirements) -> list[Finding]:
+    if len(bodies) <= 1:
+        return []
+    context = " ".join([_steps_text(plan), json.dumps((plan or {}).get("design_intent") or {}),
+                        json.dumps(requirements or {}, default=str)])
+    if _MULTI_BODY.search(context):
+        return []      # a lid, an insert or an assembly is meant to be several
+    names = ", ".join(str(b.get("name", "?")) for b in bodies)
+    return [Finding(
+        "D5",
+        f"{len(bodies)} separate bodies ({names}) for a part nothing describes "
+        f"as multi-part. Features that should be one object were left "
+        f"unjoined — join the extrude onto the body it touches, or combine "
+        f"them afterwards.",
+        blocking=True)]
+
+
+def _largest(bodies):
+    return max(bodies, key=lambda b: _number(b.get("volume_cm3")) or 0.0)
+
+
+def _hollow_findings(bodies, fam_name, fam) -> list[Finding]:
+    if fam is None or not fam.vessel:
+        return []
+    body = _largest(bodies)
+    fill = _number(body.get("bbox_fill"))
+    if fill is None or fill < VESSEL_SOLID_FILL:
+        return []
+    return [Finding(
+        "D4",
+        f"'{body.get('name', '?')}' fills {fill:.0%} of its own bounding box. A "
+        f"shelled {fam_name} sits far below the solid of the same envelope, so "
+        f"at {fill:.0%} this was never hollowed — it is a solid lump.",
+        blocking=True)]
+
+
+def _stance_findings(bodies, fam, intent) -> list[Finding]:
+    if not _meant_to_stand(fam, intent):
+        return []
+    # None means "could not be measured" and is deliberately not zero, so only
+    # bodies that reported a number are counted.
+    measured = [b.get("base_footprint_mm2") for b in bodies]
+    measured = [f for f in measured
+                if isinstance(f, (int, float)) and not isinstance(f, bool)]
+    if not measured or sum(measured) >= 1.0:
+        return []
+    return [Finding(
+        "D6",
+        "No body has any flat area on its lowest face, so the part balances on "
+        "a point or an edge and cannot stand on a surface. A revolved profile "
+        "taken to x=0 at the base does this — it makes a cone, not a taper.",
+        blocking=True)]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Rendering findings into a prompt block
+# ═══════════════════════════════════════════════════════════════════════════
+
+def render(findings: list[Finding], clean_note: str) -> str:
+    """Format findings for a prompt. The caller supplies the section header.
+
+    FAIL lines are facts the harness has already acted on — saying so matters,
+    because a reviewer told to weigh a finding will sometimes weigh it away,
+    which is the failure the design gate's approve-with-issues rule exists for.
+    """
+    if not findings:
+        return clean_note
+    lines = []
+    for finding in findings:
+        marker = "FAIL" if finding.blocking else "NOTE"
+        lines.append(f"{marker}  {finding.code}  {finding.text}")
+    body = "\n".join(lines)
+    if any(f.blocking for f in findings):
+        body += (
+            "\n\nEvery FAIL above was measured by the harness, not judged by "
+            "eye, and this review is ALREADY failed because of them. Report "
+            "each one as an issue in your own words; do not argue them away, "
+            "and do not pass while they stand."
+        )
+    if any(not f.blocking for f in findings):
+        body += ("\n\nNOTE lines are evidence, not verdicts — weigh them with "
+                 "everything else you can see.")
+    return body
+
+
+def blocking_texts(findings: list[Finding]) -> list[str]:
+    """The findings the harness enforces, as review issues."""
+    return [f"{f.code}: {f.text}" for f in findings if f.blocking]

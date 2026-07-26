@@ -21,6 +21,7 @@ import re
 from _harness import ROOT, check, report, section
 
 import agents
+import design_checks
 import llm
 import pipeline
 
@@ -315,6 +316,30 @@ check("  ...and explains the cost of getting it wrong",
 check("  ...with the wrong and right numbers spelled out",
       '"height": 30' in gate and '"height": 60' in gate)
 
+section("the measured checks are described where they are delivered")
+# A prompt that does not mention a block the harness inserts leaves the model
+# to guess what the FAIL lines are for, and one that describes a block the
+# harness does not send teaches it to look for something that never arrives.
+# Both directions are checked against pipeline.py, not against each other.
+inspector = agents.analysisAgent.INSTRUCTIONS
+check("the gate's prompt describes the harness checks it is handed",
+      "HARNESS DESIGN CHECKS" in gate)
+check("the inspector's prompt does too", "HARNESS DESIGN CHECKS" in inspector)
+check("  ...and both use the title the harness actually inserts",
+      pipeline.DESIGN_CHECK_TITLE.startswith("HARNESS DESIGN CHECKS"))
+for name, text in (("gate", gate), ("inspector", inspector)):
+    check(f"the {name} is told a FAIL line has already failed the review",
+          "ALREADY" in text)
+    check("  ...and that a clean sheet is a floor, not an approval",
+          "floor, not an approval" in text)
+check("the harness really does send FAIL and NOTE markers",
+      "FAIL" in design_checks.render(
+          [design_checks.Finding("D1", "x", blocking=True)], "")
+      and "NOTE" in design_checks.render(
+          [design_checks.Finding("D1", "x", blocking=False)], ""))
+check("only the geometry phase gets them — materials cannot change the shape",
+      'if phase == "geometry" else []' in PIPELINE_SRC_REF)
+
 section("reviewer prompts carry only what a reviewer acts on")
 # Prompt size is a real constraint: the reviewer rubric is most of three
 # prompts, and a 17.6 KB planner prompt was measured returning HTTP 504 from the
@@ -436,4 +461,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=166))
+raise SystemExit(report(min_checks=175))

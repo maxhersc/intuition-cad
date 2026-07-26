@@ -51,6 +51,14 @@ WHAT YOU RECEIVE
 - The current design state JSON (bodies, bounding boxes, sketches, parameters).
 - The intent to check against: the requirements spec and the design intent
   (geometry phase) or the materials plan (materials phase).
+- HARNESS DESIGN CHECKS (geometry phase): what the harness measured from that
+  state before you saw it — whether the timeline contains a finishing feature,
+  the body count, the fill ratio against the archetype, and the base footprint.
+  A FAIL line is arithmetic, and this review is ALREADY failed because of it:
+  report it in your own words, and do not pass while it stands. A NOTE line is
+  evidence to weigh. A clean sheet is a floor, not an approval: the form, the
+  stance and whether it reads as a designed object are still yours to judge,
+  and they are the ones no arithmetic can reach.
 
 Read dimensions from the state (all millimetres):
   width  = bounding_box_mm.max[0] - bounding_box_mm.min[0]
