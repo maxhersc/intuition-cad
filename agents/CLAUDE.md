@@ -61,6 +61,17 @@ instructions, update that dict too, or output will be rejected.
   — a relay would cost an LLM call per pause on a slow tier and could soften a
   precise question — so the agents are told their wording is what ships.
 
+## What every agent is given
+
+Besides its own `INSTRUCTIONS`, every agent's prompt carries **the user's brief
+verbatim** (`pipeline._brief_block`) alongside the requirements spec. The spec
+is authoritative for *what to build* — the block says so explicitly, so an agent
+does not re-derive dimensions from the raw text and reopen an ambiguity
+`requirementsAgent` already resolved with the user. The brief is there for what
+the spec schema cannot hold: purpose, emphasis, who the object is for, and the
+words the user chose. Don't restate the brief inside an agent's `INSTRUCTIONS`;
+the harness supplies it.
+
 ## Design principles baked into these prompts
 
 - **Separation of concerns is deliberate.** `geometryAgent` is told *not* to
