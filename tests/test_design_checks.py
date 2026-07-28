@@ -274,7 +274,7 @@ check("a shelled one at 31% is silent",
 check("a solid non-vessel is fine",
       not check_geometry(plan("Coaster", (95, 95, 8)), state({"bbox_fill": 0.95})))
 check("an unreported fill is not read as solid",
-      not check_geometry(plan(), state({"bbox_fill": None})))
+      "D4" not in blocking(check_geometry(plan(), state({"bbox_fill": None}))))
 
 section("D6 built — nothing flat to stand on")
 cone = check_geometry(plan(), state({"base_footprint_mm2": 0.0}))
@@ -285,10 +285,30 @@ check("  ...and names the cause a builder can act on",
 # as zero would fail every part on a Fusion build where planarity detection
 # does not work.
 check("an unmeasurable footprint is NOT read as zero",
-      not check_geometry(plan(), state({"base_footprint_mm2": None})))
+      "D6" not in blocking(check_geometry(
+          plan(), state({"base_footprint_mm2": None}))))
 check("a part nothing says stands is exempt",
-      not check_geometry(pen, state({"base_footprint_mm2": 0.0,
-                                     "bbox_fill": 0.6})))
+      not blocking(check_geometry(pen, state({"base_footprint_mm2": 0.0,
+                                              "bbox_fill": 0.6}))))
+
+section("D0 — a check that could not run must not read as a clean pass")
+# Silence from a check that ran and silence from one that never ran look the
+# same to whoever reads the result, while the coverage scorecard goes on
+# calling those defects MEASURED. An observed run (20260727_125220) was built
+# through an add-in predating _is_planar, so it reported neither field: D4 and
+# D6 were inert for the whole build and nothing said so.
+blind = check_geometry(plan(), state({"bbox_fill": None,
+                                      "base_footprint_mm2": None}))
+check("the missing measurements are reported", "D0" in {f.code for f in blind})
+check("  ...naming both checks that went unrun",
+      "D4" in blind[0].text and "D6" in blind[0].text)
+check("  ...and the reinstall that restores them",
+      "install_action_runner_addin.py" in blind[0].text)
+check("  ...but never blocking — a missing measurement is not a defect",
+      not blocking(blind))
+check("a bridge reporting both fields says nothing about them",
+      "D0" not in {f.code for f in check_geometry(
+          plan(), state({"bbox_fill": 0.31, "base_footprint_mm2": 2827.4}))})
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -316,4 +336,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=90))
+raise SystemExit(report(min_checks=95))

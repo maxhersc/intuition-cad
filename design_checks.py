@@ -401,7 +401,47 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
+    findings += _unmeasurable_findings(bodies)
     return findings
+
+
+#: Body fields the checks below need, and what goes unchecked without each.
+_REQUIRED_FIELDS = {
+    "bbox_fill": "D4 — whether a vessel was ever hollowed",
+    "base_footprint_mm2": "D6 — whether the part has a flat face to stand on",
+}
+
+
+def _unmeasurable_findings(bodies) -> list[Finding]:
+    """Say when a check could not run, instead of returning a quiet pass.
+
+    Every check here degrades to silence on a field the bridge did not report,
+    which is right — an older add-in should not fail every part. But silence
+    from a check that ran and silence from a check that never ran are the same
+    thing to whoever reads the result, and the coverage scorecard keeps
+    claiming those defects are MEASURED either way.
+
+    An observed run (20260727_125220) was built through an add-in predating
+    `_is_planar`, so it reported neither field: D4 and D6 were inert for the
+    whole build and nothing said so. Advisory, never blocking — a missing
+    measurement is not evidence of a defect, only of a defect that could have
+    gone unseen.
+    """
+    absent = [(field, what) for field, what in _REQUIRED_FIELDS.items()
+              if all(b.get(field) is None for b in bodies)]
+    if not absent:
+        return []
+    return [Finding(
+        "D0",
+        "The Fusion bridge did not report "
+        + ", ".join(f"`{field}`" for field, _ in absent)
+        + " for any body, so these checks could not run at all:\n"
+        + "\n".join(f"  - {what}" for _, what in absent)
+        + "\nThat is an out-of-date add-in, not a clean result — "
+          "`python install_action_runner_addin.py`, then stop and re-run the "
+          "add-in in Fusion. Until then judge these by eye; their silence "
+          "above means nothing.",
+        blocking=False)]
 
 
 def _finishing_findings(state: dict) -> list[Finding]:

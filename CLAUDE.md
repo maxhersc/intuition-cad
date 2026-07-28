@@ -281,6 +281,28 @@ inspector at all. Two guards, both with tests:
   helper nested in another (`_double_conversions`), both cheatsheets forbid it
   by name, and `test_cheatsheet` drives the sheets' own WRONG/RIGHT lines
   through the check so the prompt and the harness cannot drift apart.
+- **`createByReal` is the same silent 10× error by a different route.** It takes
+  Fusion's **internal centimetres**, so `setDistanceExtent(False,
+  createByReal(20))` extrudes 200 mm and reports success. Run
+  `20260727_125220` ("Design a cube with dimensions 20mm x 20mm x 20mm") drew
+  its 20 × 20 base correctly with `p3d()` and then built it **200 mm tall** on
+  exactly that line. Both cheatsheets warned that `createByReal` takes RADIANS
+  for an angle and said nothing about lengths. `_raw_dimension_values` now
+  rejects a numeric literal in any length or angle sink — scoped to those
+  sinks, because `createByReal` is *correct* for a unitless count and
+  `instructions.py` uses it for pattern quantity.
+- **A stale installed add-in is one root cause that looks like three bugs.**
+  Fusion runs the *installed* copy, so a checkout ahead of it fails in ways
+  that look like agent errors: `poly`/`profile_of` come back as `NameError`
+  even though `check_script` permits them (they are in `FUSION_SCRIPT_GLOBALS`),
+  the old rollback removes nothing so every failed script leaves its sketch and
+  geometry behind, and `bbox_fill`/`base_footprint_mm2` are simply absent, which
+  makes **D4 and D6 inert** — 5/9 MEASURED silently becomes 3/9. All three were
+  live in `20260727_125220`. `llm.missing_injected_helper()` recognises the
+  NameError as proof of it, `stale_addin_note()` tells the user the reinstall,
+  `_retry_block` tells the agent to route around the helper rather than retry,
+  and `design_checks` D0 reports a check that *could not run* instead of
+  letting its silence read as a pass.
 - **`llm.check_script()`** runs before every Fusion round-trip and rejects what
   cannot possibly work — syntax errors, undefined names (with a "did you mean",
   since a `_s` typo cost a whole step), helpers reached for as
