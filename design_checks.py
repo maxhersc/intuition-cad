@@ -401,18 +401,24 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
-    findings += _unmeasurable_findings(bodies)
+    findings += _unmeasurable_findings(bodies, fam, intent)
     return findings
 
 
-#: Body fields the checks below need, and what goes unchecked without each.
+#: Body field -> (what goes unchecked without it, when the check applies at all).
+#: Scoped, because an unmeasurable field only matters where its check would
+#: have run: telling anyone that a coaster's top opening could not be measured
+#: is noise, and noise is how a real warning gets ignored.
 _REQUIRED_FIELDS = {
-    "bbox_fill": "D4 — whether a vessel was ever hollowed",
-    "base_footprint_mm2": "D6 — whether the part has a flat face to stand on",
+    "bbox_fill": ("D4 — whether a vessel was ever hollowed", "vessel"),
+    "base_footprint_mm2": ("D6 — whether the part has a flat face to stand on",
+                           "stands"),
+    "top_opening_mm2": ("D4 — whether a vessel's cavity is OPEN or sealed shut",
+                        "vessel"),
 }
 
 
-def _unmeasurable_findings(bodies) -> list[Finding]:
+def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
     """Say when a check could not run, instead of returning a quiet pass.
 
     Every check here degrades to silence on a field the bridge did not report,
@@ -427,8 +433,10 @@ def _unmeasurable_findings(bodies) -> list[Finding]:
     measurement is not evidence of a defect, only of a defect that could have
     gone unseen.
     """
-    absent = [(field, what) for field, what in _REQUIRED_FIELDS.items()
-              if all(b.get(field) is None for b in bodies)]
+    applies = {"vessel": bool(fam is not None and fam.vessel),
+               "stands": _meant_to_stand(fam, intent)}
+    absent = [(field, what) for field, (what, scope) in _REQUIRED_FIELDS.items()
+              if applies[scope] and all(b.get(field) is None for b in bodies)]
     if not absent:
         return []
     return [Finding(
@@ -488,14 +496,49 @@ def _hollow_findings(bodies, fam_name, fam) -> list[Finding]:
     if fam is None or not fam.vessel:
         return []
     body = _largest(bodies)
+    findings: list[Finding] = []
+
     fill = _number(body.get("bbox_fill"))
-    if fill is None or fill < VESSEL_SOLID_FILL:
+    if fill is not None and fill >= VESSEL_SOLID_FILL:
+        findings.append(Finding(
+            "D4",
+            f"'{body.get('name', '?')}' fills {fill:.0%} of its own bounding box. A "
+            f"shelled {fam_name} sits far below the solid of the same envelope, so "
+            f"at {fill:.0%} this was never hollowed — it is a solid lump.",
+            blocking=True))
+
+    findings += _opening_findings(body, fam_name)
+    return findings
+
+
+def _opening_findings(body, fam_name) -> list[Finding]:
+    """A cavity nothing can reach is not a vessel.
+
+    `bbox_fill` proves a cavity EXISTS, not that it is OPEN, and the two are
+    indistinguishable by volume: shelling a mug without removing the top face
+    gives 0.17 against a correct mug's 0.15, so both sail past the 0.55 that
+    blocks a solid. An observed part was exactly that — a sealed canister with
+    the handle floating beside it — and every measured check passed it.
+
+    A sealed vessel is worse than a solid one. It cannot hold anything, and it
+    cannot be made: powder, resin and support material have no way out.
+
+    Silent unless the bridge actually reported a number, so an add-in too old
+    to measure it degrades rather than failing every vessel. `_unmeasurable_
+    findings` says so separately, which is what keeps that silence honest.
+    """
+    opening = body.get("top_opening_mm2")
+    if not isinstance(opening, (int, float)) or isinstance(opening, bool):
+        return []
+    if opening > 0:
         return []
     return [Finding(
         "D4",
-        f"'{body.get('name', '?')}' fills {fill:.0%} of its own bounding box. A "
-        f"shelled {fam_name} sits far below the solid of the same envelope, so "
-        f"at {fill:.0%} this was never hollowed — it is a solid lump.",
+        f"'{body.get('name', '?')}' has no opening in its top face — the "
+        f"cavity is SEALED. A {fam_name} shelled without removing the top face "
+        f"looks correct by volume and is not a {fam_name} at all: nothing can "
+        f"go in, and nothing can come out when it is made. Shell it again with "
+        f"the top face in the removed-faces collection, or cut the opening.",
         blocking=True)]
 
 

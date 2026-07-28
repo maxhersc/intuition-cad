@@ -18,6 +18,7 @@ import adsk.fusion
 import importlib.util
 import io
 import json
+import math
 import os
 import sys
 import threading
@@ -192,6 +193,69 @@ def _base_footprint_mm2(body):
         return None
 
 
+def _top_opening_mm2(body):
+    """Area (mm²) of the hole in the body's top face, or None if unknown.
+
+    A SHELLED CAVITY AND AN OPEN VESSEL ARE THE SAME VOLUME. Shelling a
+    cylinder without removing the top face leaves a sealed void: bbox_fill
+    lands at 0.17 where a correct mug lands at 0.15, so the hollow check
+    cannot tell them apart and passes both. The observed part was a closed
+    canister with a floating handle — not a mug, and unprintable, since
+    nothing can get out of a sealed cavity.
+
+    What distinguishes them is topology, not size. The rim of an open vessel
+    is an ANNULUS — an outer loop and an inner one — while a closed top is a
+    plain disc with a single loop. So: take the highest up-facing planar face
+    and measure the area its inner loops enclose, via the difference between
+    the loops' bounding areas and the face's own area.
+
+    0.0 means "measured, and it is closed". None means "could not tell" and is
+    deliberately not 0.0, for the same reason as _base_footprint_mm2: a part
+    with a shaped or non-planar rim is unusual, not defective, and reporting
+    it as sealed would fail a correct design.
+    """
+    try:
+        top_z = body.boundingBox.maxPoint.z
+        tol = 0.01                       # cm — coplanarity slack, as above
+        best = None
+        for face in body.faces:
+            if not _is_planar(face):
+                continue
+            fbb = face.boundingBox
+            if abs(fbb.maxPoint.z - top_z) > tol or abs(fbb.minPoint.z - top_z) > tol:
+                continue
+            if best is None or face.area > best.area:
+                best = face
+        if best is None:
+            return None                  # no flat top at all — a dome, a cone
+        # loops.count > 1 means the face has a hole in it. Its area is what the
+        # outer loop would enclose minus the face's own material area, which
+        # avoids evaluating loop geometry directly — that differs across
+        # surface types and cannot be exercised by the repo's tests.
+        if best.loops.count <= 1:
+            return 0.0                   # a solid disc: sealed
+        outer = None
+        for loop in best.loops:
+            if loop.isOuter:
+                outer = loop
+                break
+        if outer is None:
+            return None
+        obb = outer.boundingBox
+        span_x = obb.maxPoint.x - obb.minPoint.x
+        span_y = obb.maxPoint.y - obb.minPoint.y
+        # An ellipse inscribed in the outer loop's box is the right model for
+        # the round rims this actually sees; for a rectangular rim it
+        # under-reports, which errs toward silence rather than a false alarm.
+        gross = math.pi / 4.0 * span_x * span_y
+        opening = gross - best.area
+        if opening <= 0:
+            return None                  # model disagrees with the face; say so
+        return round(opening * 100, 2)   # cm² -> mm²
+    except Exception:
+        return None
+
+
 def _body_info(body):
     """Serialise one BRep body to a state dict."""
     bb = body.boundingBox
@@ -211,6 +275,7 @@ def _body_info(body):
         # becomes a number rather than a guess.
         "bbox_fill":     round(body.volume / bbox_vol, 3) if bbox_vol > 1e-9 else None,
         "base_footprint_mm2": _base_footprint_mm2(body),
+        "top_opening_mm2":    _top_opening_mm2(body),
         "bounding_box_mm": {
             "min": [round(bb.minPoint.x * 10, 3),
                     round(bb.minPoint.y * 10, 3),

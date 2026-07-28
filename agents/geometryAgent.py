@@ -165,8 +165,10 @@ EXTRUDE
   body = ext.add(ei).bodies.item(0)
   body.name = 'MainBody'
   # JoinFeatureOperation to union, CutFeatureOperation to subtract (use a
-  # generous depth like val_mm(200) to cut clean through). setSymmetricExtent(
-  # val_mm(25), True) extrudes equally both ways.
+  # generous depth like val_mm(200) to cut clean through).
+  # setSymmetricExtent(val_mm(25), True) centres the extrude on the sketch
+  # plane; the second argument is isFullLength, so True means 25 mm TOTAL and
+  # False means 25 mm EACH WAY. Getting it backwards is a silent factor of two.
 
 COMBINE / BOOLEAN (join, cut or intersect two EXISTING bodies)
   There is no unionFeatures or joinFeatures — it is combineFeatures, and the
@@ -257,6 +259,17 @@ SHELL (hollow the body, open the top face)
   si.insideThickness = val_mm(3)
   root.features.shellFeatures.add(si)
 
+  The collection holds the FACE TO REMOVE, never the body. This is the one
+  that has actually gone wrong, and it is silent:
+    WRONG:  fc.add(body)     # shells with NO face removed -> a SEALED cavity
+    RIGHT:  fc.add(top)      # removes the top face -> an open vessel
+  Both succeed, both look hollow, and both weigh the same, so no check on
+  volume can tell them apart. A sealed mug is not a mug — nothing goes in, and
+  nothing can get out when it is printed. After shelling, PRINT the top face's
+  loop count to prove the rim is a ring and not a lid:
+    print('rim loops', max(body.faces,
+          key=lambda f: f.boundingBox.maxPoint.z).loops.count)   # 2 = open
+
 FILLET / CHAMFER
   body = root.bRepBodies.item(0)
   ec = adsk.core.ObjectCollection.create()
@@ -313,21 +326,37 @@ REFERENCE / INSPECT EXISTING GEOMETRY
 
 SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
        make a handle you can actually get fingers through)
-  # 1. the path, on a plane that contains the handle's arc (yZ for a handle on
-  #    the +X side of an upright body):
-  ps = root.sketches.add(root.yZConstructionPlane)
+  # 1. THE PATH GOES ON xZ, NOT yZ. yZ is the plane X=0 — the body's own axis —
+  #    so an arc drawn there bulges into +Y, THROUGH the mug, and the handle
+  #    comes out sideways in mid-air. Two real builds did this. Use xZ, which
+  #    contains the axis (Z) and the +X side the handle sticks out on.
+  #    On xZ, sketch-Y runs DOWNWARD: a handle spanning z=25..70 is y=-25..-70.
+  ps = root.sketches.add(root.xZConstructionPlane)
   arc = ps.sketchCurves.sketchArcs.addByThreePoints(
-            p3d(20, 42), p3d(70, 60), p3d(20, 78))   # start, mid, end
+            p3d(28, -30), p3d(52, -47), p3d(28, -64))   # start, mid, end
   path = root.features.createPath(arc)
-  # 2. the profile, on a plane perpendicular to the path start:
-  cs = root.sketches.add(root.xYConstructionPlane)
-  cs.sketchCurves.sketchCircles.addByCenterRadius(p3d(42, 0), mm(5.5))
+  # 2. THE PROFILE MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on
+  #    some other plane is not on the path, and Fusion sweeps it anyway — that
+  #    is the floating hook. Build a plane perpendicular to the path start:
+  pin = root.constructionPlanes.createInput()
+  pin.setByDistanceOnPath(path, adsk.core.ValueInput.createByReal(0))
+  cs = root.sketches.add(root.constructionPlanes.add(pin))
+  cs.sketchCurves.sketchCircles.addByCenterRadius(cs.modelToSketchSpace(
+      arc.startSketchPoint.worldGeometry), mm(5.5))
   si = root.features.sweepFeatures.createInput(
            cs.profiles.item(0), path,
            adsk.fusion.FeatureOperations.JoinFeatureOperation)
   root.features.sweepFeatures.add(si)
   # Join fuses it to the body it touches. Bury the arc ends 1-2 mm inside the
   # wall so the sweep genuinely intersects the body rather than grazing it.
+  # 3. VERIFY IT IN THE SAME STEP. A handle that missed shows up instantly as a
+  #    second body or as a bounding box that grew on the wrong axis:
+  print('bodies', root.bRepBodies.count)          # must still be 1 after a join
+  bb = root.bRepBodies.item(0).boundingBox
+  print('span mm', [round((bb.maxPoint.x-bb.minPoint.x)*10, 1),
+                    round((bb.maxPoint.y-bb.minPoint.y)*10, 1),
+                    round((bb.maxPoint.z-bb.minPoint.z)*10, 1)])
+  # A handle on +X widens X only. If Y grew instead, the path went on yZ.
 
 PATTERNS / MIRROR / SPLINE / LOFT are available too
   feats = adsk.core.ObjectCollection.create(); feats.add(some_feature)

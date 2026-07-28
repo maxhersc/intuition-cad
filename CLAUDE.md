@@ -253,6 +253,19 @@ what it was load-bearing for.
   exactly the parts complex enough to need checking. `tests/test_defect_evidence.py`
   now asserts, per rubric code, that the evidence a reviewer needs actually
   reaches it, and records which defects are vision-only (D3, D7, D8).
+- **`top_opening_mm2`** — `bbox_fill` proves a cavity *exists*, not that it is
+  *open*, and the two weigh the same. A Ø85 × 95 mug with a 3.5 wall fills
+  **0.148** of its box open and **0.173** sealed, against a 0.55 threshold, so
+  the hollow check passes a shelled-but-lidded canister exactly as it passes a
+  correct mug. An observed render was precisely that. A sealed vessel is worse
+  than a solid one: it holds nothing and cannot be made, since powder, resin
+  and support have no way out. The discriminator is topology, not size — an
+  open rim is an annulus (outer loop + inner loop), a lid is a disc with one
+  loop — so the add-in measures the hole in the highest planar face. `0.0`
+  means measured-and-sealed; `None` means could-not-tell and stays silent,
+  with D0 reporting that separately.
+  The cause is one line: `fc.add(body)` instead of `fc.add(top)` shells with no
+  face removed. Both cheatsheets now show that WRONG/RIGHT pair.
 - **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
   cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
   revolved a triangle" and "this was never hollowed"; footprint catches "it
