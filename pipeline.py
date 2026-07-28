@@ -241,10 +241,10 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
                     messages=[{"role": "user", "content": content}],
                 )
             response = llm.call_interruptibly(_do_call)
-            raw = response.choices[0].message.content
-            if isinstance(raw, str) and raw.strip():
-                return raw.strip()
-            raise PipelineError("empty vision response")
+            # Same diagnosis as the text path: an empty reply here is usually a
+            # reasoning model, not an outage, and the fallback below would
+            # otherwise hide that behind "vision model unavailable" forever.
+            return llm.message_text(response, VISION_MODEL)
         except PipelineCancelled:
             raise  # a stop request is not a vision failure — don't degrade, propagate
         except Exception as exc:  # noqa: BLE001 — degrade to text-only, don't abort

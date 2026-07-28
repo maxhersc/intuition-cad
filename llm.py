@@ -877,16 +877,22 @@ def missing_injected_helper(error: str) -> str | None:
     `FUSION_SCRIPT_GLOBALS` is this checkout's claim about what the bridge
     injects, and `check_script` passes any script using those names. So Fusion
     answering with a NameError for one of them is not the agent's mistake — it
-    is proof that the add-in Fusion is running is OLDER than this checkout,
+    is proof that the add-in Fusion is RUNNING is older than this checkout,
     which is invisible otherwise and is the single easiest thing to forget
     (see the reload gotcha in fusion_addin/CLAUDE.md).
 
     Two observed runs burned steps on exactly this: `poly` in 20260726_125623
-    and `profile_of` in 20260727_125220, both against an install predating the
-    sketch helpers. In the second, the same stale copy also carried the old
-    rollback, so every failed script left its sketch behind — the empty
+    and `profile_of` in 20260727_125220. The same old bridge also carried the
+    old rollback, so every failed script left its sketch behind — the empty
     sketches piling up and the wrong-sized body surviving a failure were one
     root cause, not three bugs.
+
+    RUNNING, not installed, and the distinction cost a wrong diagnosis here.
+    In 20260727_125220 all three installed copies were byte-identical to the
+    repo and seventeen hours OLDER than the failure: the files were correct and
+    Fusion was still holding the module it had loaded before them. A NameError
+    cannot distinguish the two, so `stale_addin_note` covers both and leads
+    with the reload.
     """
     match = _NAME_ERROR.search(error or "")
     if match and match.group(1) in FUSION_SCRIPT_GLOBALS:
@@ -894,18 +900,33 @@ def missing_injected_helper(error: str) -> str | None:
     return None
 
 
-#: What to tell the user, and the agent, when the bridge is out of date.
 def stale_addin_note(helper: str) -> str:
+    """What to tell the user when the bridge is behind this checkout.
+
+    LEADS WITH THE RELOAD, NOT THE REINSTALL. Both produce this symptom and
+    they are indistinguishable from a NameError, but the reload is far more
+    likely and the reinstall alone does not fix it. The run that prompted this
+    (20260727_125220) had all three installed copies byte-identical to the
+    repo and seventeen hours older than the failure — the files were fine and
+    Fusion was still holding the module it had loaded before them, exactly the
+    gotcha in fusion_addin/CLAUDE.md. Recommending a reinstall first would have
+    sent the user to rewrite files that were already correct.
+    """
     return (
         f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of ai_CAD expects it to inject. Fusion runs the "
-        f"INSTALLED copy of the add-in, not the one in this checkout, so an "
-        f"edit here changes nothing until it is reinstalled:\n"
+        f"which this version of ai_CAD expects it to inject.\n\n"
+        f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
+        f"in memory until the add-in is stopped and re-run, so a correct file "
+        f"on disk changes nothing by itself. Do this first:\n"
+        f"    In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins "
+        f"tab, select ai_CAD_action_runner, press Stop, then Run.\n"
+        f"    (Restarting Fusion does the same thing.)\n\n"
+        f"Only if it still fails after that are the installed FILES behind this "
+        f"checkout. Then run, from your main checkout and not a worktree:\n"
         f"    python install_action_runner_addin.py\n"
-        f"then in Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins, "
-        f"stop and re-run ai_CAD_action_runner.\n"
-        f"An add-in this old also predates the rollback fix, so a failed "
-        f"script will leave its sketch and any geometry it made behind."
+        f"and stop/re-run the add-in again.\n\n"
+        f"A bridge this old also predates the rollback fix, so a failed script "
+        f"leaves its sketch and any geometry it made behind."
     )
 
 
@@ -1093,6 +1114,45 @@ def _get_client() -> OpenAI:
     return _client
 
 
+#: Fields a reasoning model puts its answer in when it leaves `content` empty.
+_REASONING_FIELDS = ("reasoning", "reasoning_content")
+
+
+def message_text(response, model: str) -> str:
+    """The assistant's text, or a PipelineError that says what went wrong.
+
+    "NVIDIA API returned an empty response" was true and useless. The reason it
+    is empty is almost always that the configured model is a REASONING model:
+    it answers in `reasoning_content` and leaves `content` None, so every agent
+    in the pipeline reads nothing and the run dies with no clue why. That is a
+    live trap — `nvidia/llama-3.3-nemotron-super-49b-v1.5` is one of the
+    fastest models this account can reach, roughly a hundred times quicker per
+    call than the current default, and swapping to it naively breaks every
+    stage. Name the cause and the fix instead.
+    """
+    message = response.choices[0].message
+    raw = getattr(message, "content", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+
+    extra = getattr(message, "model_extra", None) or {}
+    thought = next((str(extra[k]) for k in _REASONING_FIELDS
+                    if str(extra.get(k) or "").strip()), "")
+    if thought:
+        raise PipelineError(
+            f"`{model}` returned an empty `content` and put its answer in "
+            f"`reasoning_content` — it is a REASONING model, and every agent "
+            f"here reads `content`. Either send a '/no_think' system turn, or "
+            f"configure a non-reasoning model. Run `python model_bench.py "
+            f"--candidates` to see which ones satisfy this pipeline's contract "
+            f"and how fast they are. (It began: {thought.strip()[:120]!r})"
+        )
+    raise PipelineError(
+        f"`{model}` returned an empty response with no reasoning trace. If this "
+        f"repeats, check the model with `python model_bench.py {model}`."
+    )
+
+
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
     def _do_call():
@@ -1107,11 +1167,7 @@ def call_text_model(prompt: str, model: str | None = None) -> str:
     except Exception as exc:
         raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
 
-    raw = response.choices[0].message.content
-    if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("NVIDIA API returned an empty response.")
-
-    return raw.strip()
+    return message_text(response, model or MODEL)
 
 
 def strip_json_fence(text: str) -> str:

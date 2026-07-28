@@ -116,6 +116,46 @@ Two gotchas that bite constantly:
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
 
+## The loop has to close, or none of the design work below runs
+
+**Measured across the 14 logged runs: `analysisAgent` was reached ONCE, the
+materials stage never, and no run has ever written a `summary.txt`.** The
+design gate runs (it is before the build) and the build runs — and then almost
+everything below this line does not. `check_geometry`, the envelope check
+against built geometry, the contact sheet, the critique loop, `_build_outcome_block`,
+the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
+downstream of the builder calling `done`, and in practice the run is abandoned
+before it gets there.
+
+The cause is latency, and it is measurable right now. `python model_bench.py`
+times the configured models against the contract every agent depends on:
+
+| model | median per call |
+|---|---|
+| `meta/llama-3.3-70b-instruct` (the default) | **52–212 s**, sometimes 503 `ResourceExhausted` |
+| `nvidia/nemotron-3-super-120b-a12b` | 2.7 s |
+| `nvidia/llama-3.3-nemotron-super-49b-v1.5` | 2.2 s |
+
+A run makes tens of sequential calls, so at 50–200 s each an observed cube took
+**56 minutes** and still did not reach the inspector. Design quality comes from
+iterating, and nothing here iterates. Fixing a rubric is worth far less than
+making the loop close.
+
+**Don't swap a model in on the strength of that table alone.** `model_bench.py`
+proves the *mechanical* contract — a non-empty `message.content` parsing as one
+JSON object with the required keys — and nothing about whether the model
+reasons well about form. The two fast entries above are reasoning models; the
+49B needs a `/no_think` system turn, and with thinking off its design judgement
+is untested here. Judge that from a real run.
+
+The trap that motivated the tool: a reasoning model returns `content=None` and
+puts its answer in `reasoning_content`, so **every agent reads an empty
+response** and the run dies looking like an outage. `llm.message_text()` now
+names that cause instead of saying "empty response", and
+`tests/test_model_contract.py` pins the bench to the *pipeline's own* parser —
+it was briefly stricter, and failed a usable 2.2 s model over a "Here is the
+JSON:" preamble that `_loads_lenient` strips without complaint.
+
 ## Design quality (the thing this system is actually for)
 
 Generated CAD fails in a specific way: it satisfies the spec and still looks
@@ -291,15 +331,22 @@ inspector at all. Two guards, both with tests:
   rejects a numeric literal in any length or angle sink — scoped to those
   sinks, because `createByReal` is *correct* for a unitless count and
   `instructions.py` uses it for pattern quantity.
-- **A stale installed add-in is one root cause that looks like three bugs.**
-  Fusion runs the *installed* copy, so a checkout ahead of it fails in ways
-  that look like agent errors: `poly`/`profile_of` come back as `NameError`
-  even though `check_script` permits them (they are in `FUSION_SCRIPT_GLOBALS`),
-  the old rollback removes nothing so every failed script leaves its sketch and
-  geometry behind, and `bbox_fill`/`base_footprint_mm2` are simply absent, which
-  makes **D4 and D6 inert** — 5/9 MEASURED silently becomes 3/9. All three were
-  live in `20260727_125220`. `llm.missing_injected_helper()` recognises the
-  NameError as proof of it, `stale_addin_note()` tells the user the reinstall,
+- **A stale *running* add-in is one root cause that looks like three bugs.**
+  A bridge older than the checkout fails in ways that all look like agent
+  errors: `poly`/`profile_of` come back as `NameError` even though
+  `check_script` permits them (they are in `FUSION_SCRIPT_GLOBALS`), the old
+  rollback removes nothing so every failed script leaves its sketch and
+  geometry behind, and `bbox_fill`/`base_footprint_mm2` are simply absent,
+  which makes **D4 and D6 inert** — 5/9 MEASURED silently becomes 3/9. All
+  three were live in `20260727_125220`.
+  **"Running", not "installed" — the difference produced a wrong diagnosis
+  here.** In that run all three installed copies were byte-identical to the
+  repo and seventeen hours *older* than the failure: the files were correct
+  and Fusion was still holding the module it had loaded before them, which is
+  the reload gotcha in `fusion_addin/CLAUDE.md`. A `NameError` cannot tell the
+  two apart, so `stale_addin_note()` covers both and **leads with stop-and-
+  re-run**, since reinstalling alone would not have fixed that run.
+  `llm.missing_injected_helper()` recognises the NameError as proof,
   `_retry_block` tells the agent to route around the helper rather than retry,
   and `design_checks` D0 reports a check that *could not run* instead of
   letting its silence read as a pass.
