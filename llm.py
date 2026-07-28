@@ -1114,6 +1114,45 @@ def _get_client() -> OpenAI:
     return _client
 
 
+#: Fields a reasoning model puts its answer in when it leaves `content` empty.
+_REASONING_FIELDS = ("reasoning", "reasoning_content")
+
+
+def message_text(response, model: str) -> str:
+    """The assistant's text, or a PipelineError that says what went wrong.
+
+    "NVIDIA API returned an empty response" was true and useless. The reason it
+    is empty is almost always that the configured model is a REASONING model:
+    it answers in `reasoning_content` and leaves `content` None, so every agent
+    in the pipeline reads nothing and the run dies with no clue why. That is a
+    live trap — `nvidia/llama-3.3-nemotron-super-49b-v1.5` is one of the
+    fastest models this account can reach, roughly a hundred times quicker per
+    call than the current default, and swapping to it naively breaks every
+    stage. Name the cause and the fix instead.
+    """
+    message = response.choices[0].message
+    raw = getattr(message, "content", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+
+    extra = getattr(message, "model_extra", None) or {}
+    thought = next((str(extra[k]) for k in _REASONING_FIELDS
+                    if str(extra.get(k) or "").strip()), "")
+    if thought:
+        raise PipelineError(
+            f"`{model}` returned an empty `content` and put its answer in "
+            f"`reasoning_content` — it is a REASONING model, and every agent "
+            f"here reads `content`. Either send a '/no_think' system turn, or "
+            f"configure a non-reasoning model. Run `python model_bench.py "
+            f"--candidates` to see which ones satisfy this pipeline's contract "
+            f"and how fast they are. (It began: {thought.strip()[:120]!r})"
+        )
+    raise PipelineError(
+        f"`{model}` returned an empty response with no reasoning trace. If this "
+        f"repeats, check the model with `python model_bench.py {model}`."
+    )
+
+
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
     def _do_call():
@@ -1128,11 +1167,7 @@ def call_text_model(prompt: str, model: str | None = None) -> str:
     except Exception as exc:
         raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
 
-    raw = response.choices[0].message.content
-    if not isinstance(raw, str) or not raw.strip():
-        raise PipelineError("NVIDIA API returned an empty response.")
-
-    return raw.strip()
+    return message_text(response, model or MODEL)
 
 
 def strip_json_fence(text: str) -> str:

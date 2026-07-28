@@ -116,6 +116,46 @@ Two gotchas that bite constantly:
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
 
+## The loop has to close, or none of the design work below runs
+
+**Measured across the 14 logged runs: `analysisAgent` was reached ONCE, the
+materials stage never, and no run has ever written a `summary.txt`.** The
+design gate runs (it is before the build) and the build runs — and then almost
+everything below this line does not. `check_geometry`, the envelope check
+against built geometry, the contact sheet, the critique loop, `_build_outcome_block`,
+the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
+downstream of the builder calling `done`, and in practice the run is abandoned
+before it gets there.
+
+The cause is latency, and it is measurable right now. `python model_bench.py`
+times the configured models against the contract every agent depends on:
+
+| model | median per call |
+|---|---|
+| `meta/llama-3.3-70b-instruct` (the default) | **52–212 s**, sometimes 503 `ResourceExhausted` |
+| `nvidia/nemotron-3-super-120b-a12b` | 2.7 s |
+| `nvidia/llama-3.3-nemotron-super-49b-v1.5` | 2.2 s |
+
+A run makes tens of sequential calls, so at 50–200 s each an observed cube took
+**56 minutes** and still did not reach the inspector. Design quality comes from
+iterating, and nothing here iterates. Fixing a rubric is worth far less than
+making the loop close.
+
+**Don't swap a model in on the strength of that table alone.** `model_bench.py`
+proves the *mechanical* contract — a non-empty `message.content` parsing as one
+JSON object with the required keys — and nothing about whether the model
+reasons well about form. The two fast entries above are reasoning models; the
+49B needs a `/no_think` system turn, and with thinking off its design judgement
+is untested here. Judge that from a real run.
+
+The trap that motivated the tool: a reasoning model returns `content=None` and
+puts its answer in `reasoning_content`, so **every agent reads an empty
+response** and the run dies looking like an outage. `llm.message_text()` now
+names that cause instead of saying "empty response", and
+`tests/test_model_contract.py` pins the bench to the *pipeline's own* parser —
+it was briefly stricter, and failed a usable 2.2 s model over a "Here is the
+JSON:" preamble that `_loads_lenient` strips without complaint.
+
 ## Design quality (the thing this system is actually for)
 
 Generated CAD fails in a specific way: it satisfies the spec and still looks
