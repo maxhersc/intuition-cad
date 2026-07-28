@@ -151,6 +151,35 @@ AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
 # ═══════════════════════════════════════════════════════════════════════════
 
 @dataclass
+class BuildOutcome:
+    """How a build attempt actually ended.
+
+    `run_builder` computed all of this and returned a one-line string that all
+    three call sites threw away, so nothing downstream could tell a build that
+    finished from one that ran out of steps half-done. The inspector then
+    judged a truncated part as a finished attempt — reporting a missing handle
+    as a design fault rather than as work the builder never reached — and the
+    critic proposed fixes without knowing which operations had already been
+    tried and had failed every time.
+    """
+
+    phase: str
+    ended: str                 #: "done" | "cap"
+    summary: str = ""          #: the builder's own words, when it declared done
+    steps_used: int = 0
+    scripts_run: int = 0
+    failures: int = 0
+    #: (condensed error, times seen) for signatures seen more than once, worst
+    #: first. Deliberately "recurred", not "unresolved": a repeat that was later
+    #: fixed is indistinguishable from one that was not without tracking which
+    #: operation each script attempted, and overclaiming here would send the
+    #: critic away from a fix that does work.
+    recurring: list[tuple[str, int]] = field(default_factory=list)
+    #: The error the build ended on, if its last script failed.
+    final_error: str = ""
+
+
+@dataclass
 class PipelineContext:
     brief: str
     requirements: dict | None = None
@@ -162,6 +191,10 @@ class PipelineContext:
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
+    # How the last build attempt ended. Read by the reviewers, and by the next
+    # build attempt — run_builder starts each call with an empty step history,
+    # so without this a rebuild re-learns the previous attempt's dead ends.
+    build_outcome: BuildOutcome | None = None
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -593,6 +626,7 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
             + "\n\nThe geometry is already approved; the chosen material must be "
               "applied to the bodies."
             + _brief_block(ctx)
+            + _build_outcome_block(ctx, "reviewer", phase)
         )
     return (
         _hr("WHAT THIS SHOULD BE (requirements)")
@@ -601,6 +635,7 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
         + _design_intent_block(ctx)
         + _envelope_check(ctx)
         + _geometry_check_block(ctx)
+        + _build_outcome_block(ctx, "reviewer", phase)
     )
 
 
@@ -634,6 +669,38 @@ GEOMETRY_CHECKS_CLEAN = (
     "state reported enough to measure them. That is a floor, not an approval: "
     "judge the form, which no arithmetic here can see."
 )
+
+
+def _gate_history_block(previous_plan: dict | None,
+                        previous_issues: list[str]) -> str:
+    """What this reviewer demanded last round, and of which plan.
+
+    The gate was the only stateless participant in its own loop. The planner
+    is handed "DESIGN REVIEW REJECTED YOUR PREVIOUS PLAN — FIX THESE" plus the
+    plan it wrote; the reviewer then saw the replan with no record that it had
+    ever spoken. So it could not tell a plan that fixed what it asked for from
+    one that ignored it and changed something else — and, with only
+    MAX_DESIGN_REVISIONS replans, a fresh objection each round exhausts the
+    budget without the design ever converging.
+    """
+    if not previous_issues:
+        return ""
+    return (
+        _hr("WHAT YOU REJECTED LAST TIME — CHECK IT WAS ACTUALLY FIXED")
+        + "\nYou rejected the previous version of this plan for exactly these "
+          "reasons:\n"
+        + "\n".join(f"  {i}. {issue}" for i, issue in enumerate(previous_issues, 1))
+        + "\n\nThe previous plan you said that about:\n"
+        + json.dumps(previous_plan or {}, indent=2)
+        + "\n\nGo through your own list above one at a time and check the new "
+          "plan against it. An objection you raised that is still not addressed "
+          "is the strongest reason to reject again — say which number it is. "
+          "An objection that HAS been addressed is settled: do not re-raise it "
+          "in different words. And raise something new only if it would make "
+          "the built part wrong or unusable, not merely better — you had the "
+          "chance to say it last round, the replan budget is small, and a "
+          "planner chasing a moving target never converges."
+    )
 
 
 def _plan_check_block(findings: list) -> str:
@@ -784,6 +851,8 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
     expensive. The cap matters as much as the gate; an unbounded loop here
     would let two agents argue about taste forever.
     """
+    previous_plan: dict | None = None
+    previous_issues: list[str] = []
     for revision in range(MAX_DESIGN_REVISIONS + 1):
         raise_if_cancelled()
         _stage_banner("Design review", "designReviewAgent")
@@ -795,7 +864,8 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         findings = design_checks.check_plan(ctx.plan, ctx.requirements)
         measured = design_checks.blocking_texts(findings)
 
-        def build(qa, _last=last, _findings=findings):
+        def build(qa, _last=last, _findings=findings,
+                  _prev_plan=previous_plan, _prev_issues=previous_issues):
             budget = (
                 "\nThis is the FINAL design review — no further replans are "
                 "available. Approve unless the plan has a defect that would "
@@ -808,6 +878,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 + _brief_block(ctx)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
                 + _plan_check_block(_findings)
+                + _gate_history_block(_prev_plan, _prev_issues)
                 + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
@@ -860,6 +931,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                               f"revision cap reached[/]")
             return verdict
 
+        previous_plan, previous_issues = ctx.plan, issues
         stage_plan(ctx, feedback=issues, log=log)
 
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
@@ -970,20 +1042,119 @@ def _critique_block(critique: list[str] | None) -> str:
     return "\n".join(lines)
 
 
+#: Times one error signature must appear in a build before it is worth telling
+#: the next stage about. Two is enough to mean "retrying this did not help",
+#: which is the whole signal; one-off errors are normal in a working build and
+#: listing them would bury the repeated ones.
+RECURRING_ERROR_THRESHOLD = 2
+
+
+def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
+                    steps: list[dict], summary: str) -> BuildOutcome:
+    """Summarise a finished build attempt and store it on *ctx*."""
+    scripts = [s for s in steps if s.get("tool") == "run_script"]
+    failures = [s for s in scripts if s.get("status") == "failure"]
+
+    counts: dict[str, int] = {}
+    for step in failures:
+        signature = llm._condense_error(step.get("error") or "")
+        if signature:
+            counts[signature] = counts.get(signature, 0) + 1
+    recurring = sorted(
+        ((sig, n) for sig, n in counts.items() if n >= RECURRING_ERROR_THRESHOLD),
+        key=lambda pair: -pair[1])
+
+    final = ""
+    if scripts and scripts[-1].get("status") == "failure":
+        final = llm._condense_error(scripts[-1].get("error") or "")
+
+    outcome = BuildOutcome(
+        phase=phase, ended=ended, summary=summary, steps_used=len(steps),
+        scripts_run=len(scripts), failures=len(failures),
+        recurring=recurring, final_error=final)
+    ctx.build_outcome = outcome
+    return outcome
+
+
+def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str:
+    """What the last build attempt actually managed, for whoever acts next.
+
+    Silent when there is nothing to say — a build that declared itself done
+    with no repeated errors is the ordinary case, and a section announcing
+    that would be noise in every prompt.
+
+    Silent too when the stored outcome belongs to the OTHER phase: the geometry
+    outcome is still on ctx when the materials build starts, and handing
+    materialsAgent a list of revolve errors would point it at work that is
+    already finished and none of its business.
+    """
+    outcome = ctx.build_outcome
+    if outcome is None or outcome.phase != phase:
+        return ""
+    capped = outcome.ended == "cap"
+    if not capped and not outcome.recurring and not outcome.final_error:
+        return ""
+
+    lines = []
+    if capped:
+        lines.append(
+            f"The build did NOT finish. It ran out of steps at the "
+            f"{MAX_BUILDER_STEPS}-step cap with the builder still working, so "
+            f"the plan was never completed — whatever is missing is unbuilt, "
+            f"not a decision anyone made."
+        )
+    elif outcome.summary:
+        lines.append(f"The builder declared it finished: \"{outcome.summary}\"")
+
+    lines.append(f"{outcome.scripts_run} script(s) run, {outcome.failures} failed.")
+
+    if outcome.recurring:
+        lines.append("\nErrors that RECURRED — the builder retried these and "
+                     "the retry did not help:")
+        for signature, count in outcome.recurring:
+            lines.append(f"  {count}x  {signature}")
+    if outcome.final_error and not capped:
+        lines.append(f"\nThe last script also failed: {outcome.final_error}")
+
+    if audience == "builder":
+        lines.append(
+            "\nThis is the attempt BEFORE yours, and you do not otherwise have "
+            "its history — your step list starts empty. Do not re-send a call "
+            "that is listed above as recurring: it failed every time it was "
+            "tried, so the call itself is wrong, not the values in it. Reach "
+            "for a different API form, or build the feature a different way."
+        )
+    else:
+        lines.append(
+            "\nWeigh this when you judge the part. A feature the build never "
+            "reached is missing because the build stopped, not because it was "
+            "designed out — say so plainly rather than reading intent into it, "
+            "and aim your fixes at what the builder could not get working."
+        )
+    return _hr("HOW THE LAST BUILD ATTEMPT ENDED") + "\n" + "\n".join(lines)
+
+
 def run_builder(
     agent_name: str,
     ctx: PipelineContext,
     phase: str,
     critique: list[str] | None,
     log,
-) -> str:
+) -> BuildOutcome:
     """
     Drive a builder agent (geometryAgent/materialsAgent) through its
     run_script/get_state/done loop until it finishes or hits the step cap.
-    Returns the agent's completion summary.
+
+    Returns a BuildOutcome, which is also stored on *ctx* — the reviewers and
+    the next build attempt both need to know how this one ended.
     """
     label = "Re-building" if critique else "Building"
     _stage_banner(f"{label} {phase}", agent_name)
+
+    # Captured before this attempt overwrites it. run_builder starts every
+    # call with an empty step list, so the previous attempt's dead ends are
+    # otherwise lost exactly when a rebuild is about to repeat them.
+    previous_attempt = _build_outcome_block(ctx, "builder", phase)
 
     steps: list[dict] = []
     for step_num in range(1, MAX_BUILDER_STEPS + 1):
@@ -999,6 +1170,7 @@ def run_builder(
             + _brief_block(ctx)
             + _plan_block(ctx, phase)
             + _critique_block(critique)
+            + previous_attempt
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
             + _retry_block(steps)
@@ -1027,7 +1199,7 @@ def run_builder(
             log(agent_name, decision, {"status": "done", "summary": summary})
             console.print(f"  [{STYLE_SUCCESS}]✓[/] {summary}")
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
-            return summary
+            return _record_outcome(ctx, phase, "done", steps, summary)
 
         if tool == "get_state":
             response = ctx.refresh_state()
@@ -1107,7 +1279,8 @@ def run_builder(
 
     console.print(f"  [{STYLE_WARNING}]! {agent_name} hit the "
                   f"{MAX_BUILDER_STEPS}-step build cap[/]")
-    return f"{phase} build stopped at the {MAX_BUILDER_STEPS}-step cap."
+    emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
+    return _record_outcome(ctx, phase, "cap", steps, "")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
