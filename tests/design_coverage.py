@@ -74,7 +74,9 @@ COVERAGE = {
     "D4 HOLLOW MISSING": (
         MEASURED,
         "plan: no hollowing step for a vessel family. built: bbox_fill above "
-        "the shelled/solid divide",
+        "the shelled/solid divide, AND top_opening_mm2 == 0 for a cavity that "
+        "was shelled but never opened — the two are the same volume, so fill "
+        "alone passes a sealed canister",
         None,
     ),
     "D5 DISJOINT": (
@@ -154,15 +156,27 @@ def _codes(findings):
 MEASURED_PROOF = {
     "D1 UNFINISHED": (
         lambda: _codes(design_checks.check_plan(_plan(GOOD_STEPS[:-1])))
-                | _codes(design_checks.check_geometry(GOOD_PLAN,
+                & _codes(design_checks.check_geometry(GOOD_PLAN,
                                                       _state(GOOD_TIMELINE[:-1]))),
         lambda: _codes(design_checks.check_plan(GOOD_PLAN))
                 | _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
         "timeline"),
+    # Both forms of the defect, because they are independent: a solid lump
+    # (fill above the divide) and a cavity that was shelled and never opened
+    # (fill fine, no opening). The second passes the first check entirely —
+    # 0.17 against a correct 0.15 — so proving only the lump would claim
+    # coverage the harness does not have.
     "D4 HOLLOW MISSING": (
+        # INTERSECTION, not union. With `|`, removing either check still
+        # leaves the other supplying D4 and the proof passes vacuously —
+        # confirmed by deleting the opening check and watching this still go
+        # green. `&` demands that EACH form is caught on its own.
         lambda: _codes(design_checks.check_geometry(GOOD_PLAN,
-                                                    _state(bbox_fill=0.78))),
-        lambda: _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
+                                                    _state(bbox_fill=0.78)))
+                & _codes(design_checks.check_geometry(
+                    GOOD_PLAN, _state(top_opening_mm2=0.0))),
+        lambda: _codes(design_checks.check_geometry(
+            GOOD_PLAN, _state(top_opening_mm2=4778.4))),
         "bbox_fill"),
     "D5 DISJOINT": (
         lambda: _codes(design_checks.check_geometry(

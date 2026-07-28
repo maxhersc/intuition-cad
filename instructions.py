@@ -201,8 +201,10 @@ extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.CutFeatureOp
 extInput.setDistanceExtent(False, val_mm(200))   # generous depth
 extrudes.add(extInput)
 
-# Symmetric extrude (equal distance each side)
-extInput.setSymmetricExtent(val_mm(25), True)
+# Symmetric extrude, centred on the sketch plane. The second argument is
+# isFullLength: True means 25 mm TOTAL (12.5 each way), False means 25 each
+# way (50 total). Getting it backwards is a silent factor of two.
+extInput.setSymmetricExtent(val_mm(25), True)   # 25 mm overall
 
 ─── CLOSED PROFILES — READ BEFORE ANY EXTRUDE OR REVOLVE ─────────────────────
 

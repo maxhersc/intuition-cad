@@ -222,8 +222,13 @@ GOOD_TIMELINE = [{"index": 0, "name": "BaseProfile", "entity_type": "Sketch"},
 
 def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
     out = {"design_name": "T",
+           # A healthy mug by default: shelled (low fill), standing on a real
+           # base, and OPEN at the top — the last one matters because a sealed
+           # cavity weighs the same as an open one and is the defect
+           # `top_opening_mm2` exists to catch.
            "bodies": [dict({"name": "MugBody", "volume_cm3": 90.0,
-                            "bbox_fill": 0.31, "base_footprint_mm2": 2827.4},
+                            "bbox_fill": 0.31, "base_footprint_mm2": 2827.4,
+                            "top_opening_mm2": 4778.4},
                            **(bodies or {}))]}
     if timeline is not None:
         out["timeline"] = list(timeline)
@@ -275,6 +280,36 @@ check("a solid non-vessel is fine",
       not check_geometry(plan("Coaster", (95, 95, 8)), state({"bbox_fill": 0.95})))
 check("an unreported fill is not read as solid",
       "D4" not in blocking(check_geometry(plan(), state({"bbox_fill": None}))))
+
+section("D4 built — a cavity that is SEALED, not open")
+# From a render: a shelled cylinder with the top face still on, and the handle
+# floating beside it. Volume cannot see this. A Ø85 x 95 mug with a 3.5 wall
+# fills 0.148 of its box open and 0.173 sealed, against a 0.55 threshold — so
+# the hollow check passes both, and the part is not a mug and cannot be
+# printed, since nothing gets out of a sealed void.
+sealed = check_geometry(plan(), state({"top_opening_mm2": 0.0}))
+check("a sealed mug is blocked", "D4" in blocking(sealed))
+check("  ...and is told the cavity is sealed, not that it is solid",
+      any("SEALED" in f.text for f in sealed))
+check("  ...and how to fix it — remove the top face when shelling",
+      any("removed-faces" in f.text or "cut the opening" in f.text
+          for f in sealed))
+check("the same body with a real opening is silent",
+      not blocking(check_geometry(plan(), state({"top_opening_mm2": 4778.4}))))
+check("a sealed NON-vessel is fine — a solid knob has no opening to want",
+      not blocking(check_geometry(plan("Coaster", (95, 95, 8)),
+                                  state({"top_opening_mm2": 0.0,
+                                         "bbox_fill": 0.95}))))
+check("an unreported opening is NOT read as sealed",
+      "D4" not in blocking(check_geometry(
+          plan(), state({"top_opening_mm2": None}))))
+check("  ...but D0 says the check could not run",
+      "D0" in {f.code for f in check_geometry(
+          plan(), state({"top_opening_mm2": None}))})
+check("  ...and D0 stays quiet for a non-vessel, which never needed it",
+      "D0" not in {f.code for f in check_geometry(
+          plan("Coaster", (95, 95, 8)),
+          state({"top_opening_mm2": None, "bbox_fill": 0.95}))})
 
 section("D6 built — nothing flat to stand on")
 cone = check_geometry(plan(), state({"base_footprint_mm2": 0.0}))
@@ -336,4 +371,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=95))
+raise SystemExit(report(min_checks=103))
