@@ -171,6 +171,29 @@ what it was load-bearing for.
   Unlike the photo it goes to the builders too — that exclusion is about an
   attached *image* forcing the vision model off `NVIDIA_CODE_MODEL`, and text
   costs nothing.
+- **`_build_outcome_block`** — how the last build ended, for whoever acts next.
+  `run_builder` computed this and returned a string **all three call sites
+  threw away**, so a build that ran out of steps half-done was indistinguishable
+  from one that finished: the inspector judged a truncated part as a finished
+  attempt and reported unbuilt features as design faults, and the critic
+  proposed fixes without knowing which operations had already failed every time
+  they were tried. It reaches both reviewers and — the case that matters most —
+  the **next build attempt**, because `run_builder` starts every call with an
+  empty step list, so a rebuild otherwise re-learns the previous attempt's dead
+  ends from scratch. Errors are reported as **recurring**, not "unresolved":
+  telling the two apart would need per-script operation tracking, and
+  overclaiming would steer the critic away from a fix that does work. Silent
+  when a build finished cleanly, and phase-scoped, so the materials builder is
+  never handed the geometry build's revolve errors.
+- **`_gate_history_block`** — the design gate was **the only stateless
+  participant in its own loop**. `designPlannerAgent` is handed "DESIGN REVIEW
+  REJECTED YOUR PREVIOUS PLAN — FIX THESE" plus the plan it wrote;
+  `designReviewAgent` then saw the replan with no record that it had ever
+  spoken, so it could not tell a plan that fixed what it asked for from one
+  that ignored it and changed something else. With only `MAX_DESIGN_REVISIONS`
+  replans, a fresh objection each round exhausts the budget without the design
+  converging, which is why the block also tells it that a settled objection is
+  settled and a new one needs to be a real defect.
 - **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
   front/right/top, plus the user's photo as a `WANTED` cell when they attached
   one) instead of one ISO screenshot, since proportion, stance and edge

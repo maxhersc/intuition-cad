@@ -863,6 +863,7 @@ function handle(ev){
     case "proposals": mutate(r => (ev.items||[]).forEach(i => r.log.push({label:"fix", text:"→ "+i, dim:true}))); break;
     case "materials_plan": mutate(r => { r.meta = ev.material + (ev.process?" · "+ev.process:""); r.log.push({label:"material", text: ev.material}); }); break;
     case "build_done": mutate(r => r.log.push({cls:"ok", mark:"✓ ", text: ev.summary})); break;
+    case "build_capped": mutate(r => r.log.push({cls:"bad", mark:"! ", text:`build stopped at the step cap after ${ev.steps} steps — the plan was not finished`})); break;
     case "state": mutate(r => {
       if (!ev.state) return;
       const b=ev.state.bodies?.length||0, p=ev.state.parameters?.length||0;

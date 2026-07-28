@@ -305,6 +305,129 @@ check("the rejected plan is blocked by measurement as well",
       any(t.startswith("D4") for t in v1), f"{len(v1)} blocking")
 check("the approved plan is clean by measurement", v2 == [], str(v2))
 
+section("the design gate remembers what it already demanded")
+# The gate was the only stateless participant in its own loop. The planner gets
+# "DESIGN REVIEW REJECTED YOUR PREVIOUS PLAN — FIX THESE" plus the plan it
+# wrote; the reviewer then saw the replan with no record it had ever spoken, so
+# it could not tell a plan that fixed what it asked for from one that ignored
+# it. With only MAX_DESIGN_REVISIONS replans, a fresh objection each round
+# exhausts the budget without the design ever converging.
+gate_first, gate_second = PROMPTS["designReviewAgent"]
+check("the first review has nothing to remember yet",
+      "WHAT YOU REJECTED LAST TIME" not in gate_first)
+check("the second is shown its own previous objections",
+      "WHAT YOU REJECTED LAST TIME" in gate_second)
+check("  ...quoting them verbatim, not paraphrased",
+      "Step 2 extrudes a straight cylinder" in gate_second
+      and "No shell step" in gate_second)
+# Sliced with a guard, not [1]: when the section is absent this must report a
+# failed check, not raise an IndexError that kills the module and silently
+# takes every assertion after it with it.
+_after_history = gate_second.partition("WHAT YOU REJECTED LAST TIME")[2]
+check("  ...alongside the plan it said them about",
+      "extrude a straight cylinder" in _after_history)
+check("  ...and is told to check each one rather than re-litigate it",
+      "still not addressed" in gate_second and "do not re-raise it" in gate_second)
+check("  ...and warned off fresh objections that burn the replan budget",
+      "never converges" in gate_second)
+check("an empty issue list produces no section",
+      pipeline._gate_history_block(PLAN_V1, []) == "")
+
+section("how a build ended reaches whoever acts next")
+# run_builder computed all of this and returned a string that all three call
+# sites discarded. So a build that ran out of steps half-done looked identical
+# to one that finished: the inspector judged a truncated part as a finished
+# attempt, and the critic proposed fixes without knowing which operations had
+# already been tried and had failed every time. The builder is the worst case —
+# run_builder starts each call with an EMPTY step list, so a rebuild re-learns
+# the previous attempt's dead ends from scratch.
+capped = pipeline.PipelineContext(brief="mug")
+capped.plan, capped.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+capped.state = STATE
+FILLET_ERR = ('Traceback (most recent call last):\n'
+              '  File "<fusion_script>", line 8, in <module>\n'
+              'RuntimeError: 3 : Some input argument is invalid.')
+outcome = pipeline._record_outcome(
+    capped, "geometry", "cap",
+    [{"tool": "run_script", "status": "success", "error": None}] * 4
+    + [{"tool": "run_script", "status": "failure", "error": FILLET_ERR}] * 9,
+    "")
+
+check("the outcome is recorded on the context, not thrown away",
+      capped.build_outcome is outcome and outcome.ended == "cap")
+check("  ...counting the scripts and the failures",
+      (outcome.scripts_run, outcome.failures) == (13, 9), str(outcome))
+check("  ...and grouping the error that kept recurring",
+      outcome.recurring and outcome.recurring[0][1] == 9,
+      str(outcome.recurring))
+
+for who in ("reviewer", "builder"):
+    text = pipeline._build_outcome_block(capped, who, "geometry")
+    check(f"the {who} is told the build did not finish",
+          "did NOT finish" in text)
+    check(f"  ...{who}: and that a missing feature is unbuilt, not a decision",
+          "not a decision anyone made" in text)
+    check(f"  ...{who}: and sees the recurring error with its count",
+          "9x" in text and "input argument is invalid" in text)
+
+builder_text = pipeline._build_outcome_block(capped, "builder", "geometry")
+check("the builder is told not to re-send the call that never worked",
+      "Do not re-send a call" in builder_text)
+check("  ...and why its own history looks empty",
+      "your step list starts empty" in builder_text)
+check("the reviewer is not given that instruction, having no script to send",
+      "Do not re-send a call"
+      not in pipeline._build_outcome_block(capped, "reviewer", "geometry"))
+
+# The geometry outcome is still on ctx when the materials build starts.
+check("the materials stage is not shown the geometry build's errors",
+      pipeline._build_outcome_block(capped, "builder", "materials") == "")
+
+# A clean build must add nothing: a section in every prompt announcing that
+# the last build was fine is weight with no signal in it.
+clean = pipeline.PipelineContext(brief="mug")
+pipeline._record_outcome(clean, "geometry", "done",
+                         [{"tool": "run_script", "status": "success"}],
+                         "Mug built.")
+check("a build that finished cleanly adds no section at all",
+      pipeline._build_outcome_block(clean, "reviewer", "geometry") == "")
+check("  ...and a one-off error is not reported as recurring",
+      pipeline._record_outcome(
+          clean, "geometry", "done",
+          [{"tool": "run_script", "status": "failure", "error": FILLET_ERR},
+           {"tool": "run_script", "status": "success"}], "ok").recurring == [])
+
+# Wiring, not just behaviour: the reviewers read this through _intent_block.
+check("the reviewers' shared block carries it",
+      "HOW THE LAST BUILD ATTEMPT ENDED"
+      in pipeline._intent_block(capped, "geometry"))
+
+# The builder's copy has to be captured BEFORE this attempt overwrites it, so
+# it can only be tested by actually running one.
+rebuild_prompts: list[str] = []
+
+
+def _capture(agent, prompt, image_path=None, status=None):
+    rebuild_prompts.append(prompt)
+    return pipeline.parse_agent_output(
+        json.dumps({"thought": "t", "tool": "done", "summary": "rebuilt"}), agent)
+
+
+_saved = pipeline.get_agent_decision
+pipeline.get_agent_decision = _capture
+pipeline.run_builder("geometryAgent", capped, "geometry",
+                     ["fix the fillet"], lambda *a, **k: None)
+pipeline.get_agent_decision = _saved
+
+check("a REBUILD is handed the previous attempt's dead ends",
+      "HOW THE LAST BUILD ATTEMPT ENDED" in rebuild_prompts[0]
+      and "9x" in rebuild_prompts[0],
+      "run_builder starts with an empty step list — without this the rebuild "
+      "re-learns them")
+check("  ...and the fresh outcome replaces the old one when it ends",
+      capped.build_outcome.ended == "done"
+      and capped.build_outcome.summary == "rebuilt")
+
 section("run log")
 logged = sorted(p.name.split("_", 1)[1] for p in tmp.iterdir() if p.is_dir())
 check("the spec is recorded", "requirementsAgent" in logged)
@@ -313,4 +436,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=58))
+raise SystemExit(report(min_checks=83))
