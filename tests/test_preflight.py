@@ -87,6 +87,71 @@ accepts("profile_of(poly(...)) — neither one converts a unit",
         "s = root.sketches.add(root.xZConstructionPlane)\n"
         "prof = profile_of(poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)]))")
 
+section("createByReal — the other silent 10x error")
+# From self_correction_logs/20260727_125220, "Design a cube with dimensions
+# 20mm x 20mm x 20mm". The 20 x 20 base was drawn correctly with p3d(); the
+# extrude then used createByReal(20), which is 20 CENTIMETRES. Fusion built a
+# 20 x 20 x 200 mm body and reported success. Both cheatsheets warned that
+# createByReal takes RADIANS for an angle and said nothing about lengths.
+rejects("the cube extruded 200 mm instead of 20",
+        "ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(20))",
+        "200 mm, not 20 mm", "INTERNAL CENTIMETRES", "val_mm(20)")
+rejects("shell thickness as a raw internal value",
+        "si.insideThickness = adsk.core.ValueInput.createByReal(3)",
+        "30 mm, not 3 mm")
+rejects("an angle in radians", "ri.setAngleExtent(False, "
+        "adsk.core.ValueInput.createByReal(360))",
+        "RADIANS", "val_deg(360)")
+rejects("symmetric extent", "ei.setSymmetricExtent("
+        "adsk.core.ValueInput.createByReal(25), True)", "250 mm")
+
+section("...where createByReal is CORRECT it must pass")
+# The check is scoped to length/angle sinks on purpose. A blanket ban would
+# reject instructions.py's own pattern-quantity code, which is a unitless count
+# and the one thing createByReal is right for.
+accepts("a pattern quantity is a unitless count",
+        "patInput = root.features.rectangularPatternFeatures.createInput(\n"
+        "    adsk.core.ObjectCollection.create(), root.xConstructionAxis,\n"
+        "    adsk.fusion.PatternDistanceType.ExtentPatternDistanceType)\n"
+        "patInput.quantity = adsk.core.ValueInput.createByReal(6)")
+accepts("createByReal(mm(x)) has already been converted",
+        "ei = root.features.extrudeFeatures.createInput(\n"
+        "    root.sketches.item(0).profiles.item(0),\n"
+        "    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(mm(20)))")
+accepts("a variable cannot be judged from the source",
+        "h = mm(20)\n"
+        "ei = root.features.extrudeFeatures.createInput(\n"
+        "    root.sketches.item(0).profiles.item(0),\n"
+        "    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(h))")
+
+section("a stale add-in is the user's problem, not the agent's")
+# check_script passes any script using FUSION_SCRIPT_GLOBALS, so Fusion
+# answering NameError for one of them proves the INSTALLED add-in is older than
+# this checkout. Two runs burned steps on this — poly in 20260726_125623 and
+# profile_of in 20260727_125220 — and in the second the same stale copy also
+# carried the old rollback, so every failed script left its sketch behind.
+from llm import missing_injected_helper, stale_addin_note  # noqa: E402
+
+check("a NameError for an injected helper is recognised",
+      missing_injected_helper(
+          "Traceback...\nNameError: name 'profile_of' is not defined")
+      == "profile_of")
+check("  ...and for poly, the other one that actually happened",
+      missing_injected_helper("NameError: name 'poly' is not defined") == "poly")
+check("an ordinary undefined name is NOT blamed on the add-in",
+      missing_injected_helper("NameError: name 'ext' is not defined") is None)
+check("a different error is not either",
+      missing_injected_helper("RuntimeError: 3 : Bad index parameter") is None)
+_note = stale_addin_note("profile_of")
+check("the note names the reinstall command",
+      "install_action_runner_addin.py" in _note)
+check("  ...says Fusion runs the INSTALLED copy, which is the trap",
+      "INSTALLED copy" in _note)
+check("  ...and warns the same stale copy breaks rollback",
+      "predates the rollback fix" in _note)
+
 section("other certain failures")
 rejects("syntax error", "for e in body.edges\n    ec.add(e)",
         "SyntaxError", "NOT sent")
@@ -185,4 +250,4 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
 
-raise SystemExit(report(min_checks=34))
+raise SystemExit(report(min_checks=51))

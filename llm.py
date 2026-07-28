@@ -25,6 +25,7 @@ import concurrent.futures
 import difflib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -595,6 +596,23 @@ _BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly", "profile_of
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
 
+#: API members whose ValueInput argument is a LENGTH, and the attributes a
+#: length ValueInput gets assigned to. Everything the builder cheatsheets teach.
+#: Scoped deliberately: `createByReal` is CORRECT for a unitless count, and
+#: instructions.py uses it for pattern quantity, so a blanket ban would reject
+#: the cheatsheet's own working code.
+_DISTANCE_SINKS = frozenset({
+    "setDistanceExtent", "setSymmetricExtent", "setTwoSidesExtent",
+    "setOneSideToExtent", "addConstantRadiusEdgeSet", "setToEqualDistance",
+    "setByOffset", "setThicknessExtent",
+})
+_DISTANCE_ATTRS = frozenset({
+    "insideThickness", "outsideThickness", "thickness", "distance", "offset",
+})
+#: Same, for angles. createByReal takes RADIANS here — createByReal(360) is 57
+#: revolutions — which both cheatsheets already warn about in prose.
+_ANGLE_SINKS = frozenset({"setAngleExtent", "setAngleValue"})
+
 #: Helpers that CONSUME a millimetre (or degree) figure. Every one of them
 #: converts exactly once, so a value handed to any of them must still be in mm.
 _MM_CONSUMERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly"})
@@ -708,6 +726,74 @@ def _double_conversion_text(outer: str, inner: str) -> str:
     )
 
 
+def _raw_value_input(node: ast.AST) -> float | None:
+    """The literal in `ValueInput.createByReal(<number>)`, or None.
+
+    Only a bare numeric literal counts. `createByReal(mm(20))` is CORRECT —
+    mm() has already converted to the internal centimetres createByReal wants —
+    and a variable cannot be judged from the source at all.
+    """
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "createByReal" and node.args):
+        return None
+    arg = node.args[0]
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, (int, float)) \
+            and not isinstance(arg.value, bool):
+        return float(arg.value)
+    return None
+
+
+def _raw_dimension_values(tree: ast.AST) -> list[str]:
+    """Find `createByReal(<literal>)` used where a LENGTH or ANGLE is wanted.
+
+    THE SECOND SILENT 10x ERROR. `createByReal` takes Fusion's INTERNAL
+    CENTIMETRES, so `setDistanceExtent(False, createByReal(20))` extrudes
+    200 mm, not 20 — and Fusion reports success. An observed run
+    (20260727_125220, "Design a cube with dimensions 20mm x 20mm x 20mm")
+    built its base 20 x 20 correctly with p3d() and then extruded it 200 mm
+    tall on exactly this line.
+
+    Both cheatsheets already warn that createByReal takes RADIANS for an angle.
+    The length case is the same mistake and was never stated.
+    """
+    problems = []
+    for node in ast.walk(tree):
+        checks: list[tuple[ast.AST, str, str]] = []
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in _DISTANCE_SINKS:
+                checks = [(a, node.func.attr, "length") for a in node.args]
+            elif node.func.attr in _ANGLE_SINKS:
+                checks = [(a, node.func.attr, "angle") for a in node.args]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Attribute) and t.attr in _DISTANCE_ATTRS
+                   for t in targets) and node.value is not None:
+                name = next(t.attr for t in targets
+                            if isinstance(t, ast.Attribute) and t.attr in _DISTANCE_ATTRS)
+                checks = [(node.value, name, "length")]
+
+        for arg, where, kind in checks:
+            value = _raw_value_input(arg)
+            if value is None:
+                continue
+            if kind == "length":
+                problems.append(
+                    f"`{where}(... createByReal({value:g}) ...)` is "
+                    f"{value * 10:g} mm, not {value:g} mm. createByReal takes "
+                    f"Fusion's INTERNAL CENTIMETRES, so this builds the feature "
+                    f"TEN TIMES too big and Fusion reports success — nothing "
+                    f"downstream catches it. Use val_mm({value:g}) for a length "
+                    f"in millimetres."
+                )
+            else:
+                problems.append(
+                    f"`{where}(... createByReal({value:g}) ...)` is "
+                    f"{value:g} RADIANS. Use val_deg({value:g}) for an angle in "
+                    f"degrees — createByReal(360) is 57 revolutions, not one."
+                )
+    return problems
+
+
 def check_script(script: str) -> str | None:
     """Reject a script that cannot possibly run, before Fusion is involved.
 
@@ -752,6 +838,7 @@ def check_script(script: str) -> str | None:
             )
 
     problems += _double_conversions(tree)
+    problems += _raw_dimension_values(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
@@ -777,6 +864,48 @@ def check_script(script: str) -> str | None:
         "The script was NOT sent to Fusion — it would have failed immediately:\n"
         + "\n".join(f"  • {p}" for p in problems)
         + "\nFix these and resend. Nothing in the design has changed."
+    )
+
+
+#: `NameError: name 'x' is not defined` out of a Fusion script.
+_NAME_ERROR = re.compile(r"NameError: name '([A-Za-z_]\w*)' is not defined")
+
+
+def missing_injected_helper(error: str) -> str | None:
+    """The injected helper the INSTALLED add-in turned out not to have.
+
+    `FUSION_SCRIPT_GLOBALS` is this checkout's claim about what the bridge
+    injects, and `check_script` passes any script using those names. So Fusion
+    answering with a NameError for one of them is not the agent's mistake — it
+    is proof that the add-in Fusion is running is OLDER than this checkout,
+    which is invisible otherwise and is the single easiest thing to forget
+    (see the reload gotcha in fusion_addin/CLAUDE.md).
+
+    Two observed runs burned steps on exactly this: `poly` in 20260726_125623
+    and `profile_of` in 20260727_125220, both against an install predating the
+    sketch helpers. In the second, the same stale copy also carried the old
+    rollback, so every failed script left its sketch behind — the empty
+    sketches piling up and the wrong-sized body surviving a failure were one
+    root cause, not three bugs.
+    """
+    match = _NAME_ERROR.search(error or "")
+    if match and match.group(1) in FUSION_SCRIPT_GLOBALS:
+        return match.group(1)
+    return None
+
+
+#: What to tell the user, and the agent, when the bridge is out of date.
+def stale_addin_note(helper: str) -> str:
+    return (
+        f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
+        f"which this version of ai_CAD expects it to inject. Fusion runs the "
+        f"INSTALLED copy of the add-in, not the one in this checkout, so an "
+        f"edit here changes nothing until it is reinstalled:\n"
+        f"    python install_action_runner_addin.py\n"
+        f"then in Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins, "
+        f"stop and re-run ai_CAD_action_runner.\n"
+        f"An add-in this old also predates the rollback fix, so a failed "
+        f"script will leave its sketch and any geometry it made behind."
     )
 
 

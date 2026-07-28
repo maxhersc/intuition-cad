@@ -1001,6 +1001,22 @@ def _retry_block(steps: list[dict]) -> str:
         consecutive += 1
 
     out = _hr("YOUR LAST ATTEMPT FAILED") + "\n" + (signature or "(no error text)")
+
+    # A helper the harness promised but the installed bridge does not have is
+    # not a mistake the agent can fix by writing better code, and it will keep
+    # failing however many times it is retried. Say so plainly and name the
+    # way round it, or the agent spends its budget re-deriving the same wall.
+    stale = llm.missing_injected_helper(steps[-1].get("error") or "")
+    if stale:
+        out += (
+            f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session. It is a "
+            f"helper this system normally injects, but the installed add-in is "
+            f"out of date and does not have it. Retrying will fail again, and "
+            f"so will every other call to it. Write the step WITHOUT "
+            f"`{stale}()` — use the plain Fusion API for it — and do not reach "
+            f"for it again in this build. The user has been told to reinstall "
+            f"the add-in."
+        )
     repeated = sum(
         1 for f in failures if llm._condense_error(f.get("error") or "") == signature
     )
@@ -1156,6 +1172,7 @@ def run_builder(
     # otherwise lost exactly when a rebuild is about to repeat them.
     previous_attempt = _build_outcome_block(ctx, "builder", phase)
 
+    stale_reported: set[str] = set()
     steps: list[dict] = []
     for step_num in range(1, MAX_BUILDER_STEPS + 1):
         raise_if_cancelled()
@@ -1263,6 +1280,15 @@ def run_builder(
         else:
             tail = error_text.splitlines()[-1][:120] if error_text else ""
             llm._print_script_result(False, tail)
+            # Surfaced once per build: this one is the user's to fix, and no
+            # amount of retrying by the agent will get past it.
+            stale = llm.missing_injected_helper(error_text or "")
+            if stale and stale not in stale_reported:
+                stale_reported.add(stale)
+                note = llm.stale_addin_note(stale)
+                console.print(Panel(note, title="Fusion add-in is out of date",
+                                    border_style=STYLE_WARNING))
+                emit("note", text=note)
 
         emit("script_result", ok=status == "success",
              stdout=stdout_text, error=error_text)

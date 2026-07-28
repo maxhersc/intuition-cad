@@ -70,9 +70,19 @@ redefine them:
                                why it has none
 
 These are BARE NAMES in your namespace. There is no adsk.core.val_deg, and no
-adsk.core.degrees — reaching for either is an AttributeError. Never use
-ValueInput.createByReal() for an angle either: it takes RADIANS, so
-createByReal(360) is 57 revolutions rather than one.
+adsk.core.degrees — reaching for either is an AttributeError.
+
+NEVER use ValueInput.createByReal() for a LENGTH or an ANGLE.  It takes
+Fusion's INTERNAL units, so it is wrong both ways and only the angle raises:
+  WRONG:  ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(20))
+  RIGHT:  ei.setDistanceExtent(False, val_mm(20))
+createByReal(20) as a length is 20 CENTIMETRES = 200 mm.  A real build asked
+for a 20 mm cube, drew the 20 x 20 base correctly, then extruded it 200 mm tall
+on that exact line — and Fusion reported success, so nothing caught it.
+  WRONG:  ri.setAngleExtent(False, adsk.core.ValueInput.createByReal(360))
+  RIGHT:  ri.setAngleExtent(False, val_deg(360))
+createByReal(360) as an angle is 360 RADIANS — 57 revolutions, not one.
+createByReal is only correct for a UNITLESS COUNT, such as a pattern quantity.
 
 EACH run_script RUNS IN A FRESH NAMESPACE.  Nothing you assign survives into
 your next script — only the names above are pre-injected, plus whatever is now

@@ -73,4 +73,32 @@ out_pre = pipeline._retry_block(pre)
 check(f"{STUCK} preflight rejections escalate too",
       "SAME error" in out_pre or "in a row" in out_pre)
 
-raise SystemExit(report(min_checks=13))
+section("a missing injected helper is not the agent's mistake to fix")
+# self_correction_logs/20260727_125220 asked for a 20 mm cube. Step 06 called
+# profile_of() — a helper check_script permits, because FUSION_SCRIPT_GLOBALS
+# says the bridge injects it — and Fusion answered NameError, because the
+# INSTALLED add-in predated it. Retrying cannot get past that, so the agent has
+# to be told to route around the helper rather than to fix its own code.
+stale = [{"tool": "run_script", "status": "failure",
+          "error": "Traceback (most recent call last):\n"
+                   '  File "<fusion_script>", line 2, in <module>\n'
+                   "NameError: name 'profile_of' is not defined"}]
+out_stale = pipeline._retry_block(stale)
+check("the block says the helper is unavailable, not mistyped",
+      "IS NOT AVAILABLE" in out_stale)
+check("  ...and that retrying will not help",
+      "Retrying will fail again" in out_stale)
+check("  ...and tells it to write the step without that helper",
+      "WITHOUT" in out_stale and "profile_of" in out_stale)
+check("  ...and that the user has been told, so it does not ask",
+      "user has been told" in out_stale)
+
+# An ordinary typo must still get the ordinary correction — blaming the add-in
+# for every NameError would send the agent chasing an install problem it does
+# not have.
+ordinary = [{"tool": "run_script", "status": "failure",
+             "error": "NameError: name 'ext' is not defined"}]
+check("an ordinary NameError is not blamed on the add-in",
+      "IS NOT AVAILABLE" not in pipeline._retry_block(ordinary))
+
+raise SystemExit(report(min_checks=18))
