@@ -128,10 +128,16 @@ accepts("a variable cannot be judged from the source",
 
 section("a stale add-in is the user's problem, not the agent's")
 # check_script passes any script using FUSION_SCRIPT_GLOBALS, so Fusion
-# answering NameError for one of them proves the INSTALLED add-in is older than
-# this checkout. Two runs burned steps on this — poly in 20260726_125623 and
-# profile_of in 20260727_125220 — and in the second the same stale copy also
-# carried the old rollback, so every failed script left its sketch behind.
+# answering NameError for one of them proves the RUNNING bridge is older than
+# this checkout. Two runs burned steps on it — poly in 20260726_125623 and
+# profile_of in 20260727_125220 — and the same old bridge carried the old
+# rollback, so every failed script left its sketch behind.
+#
+# "Running", not "installed": in 20260727_125220 all three installed copies
+# were byte-identical to the repo and seventeen hours OLDER than the failure.
+# The files were fine; Fusion was still holding the module it had loaded
+# before them. A NameError cannot tell those two apart, which is why the note
+# below has to cover both and in the right order.
 from llm import missing_injected_helper, stale_addin_note  # noqa: E402
 
 check("a NameError for an injected helper is recognised",
@@ -145,11 +151,21 @@ check("an ordinary undefined name is NOT blamed on the add-in",
 check("a different error is not either",
       missing_injected_helper("RuntimeError: 3 : Bad index parameter") is None)
 _note = stale_addin_note("profile_of")
-check("the note names the reinstall command",
+# Order matters more than content here. Both a stale FILE and a stale LOADED
+# MODULE give this NameError and cannot be told apart from it, but in the run
+# that prompted this the files were byte-identical to the repo and seventeen
+# hours older than the failure — Fusion was simply still holding the module it
+# loaded before them. Leading with the reinstall would send the user to rewrite
+# files that were already correct, and would not have fixed anything.
+check("the note leads with stopping and re-running the add-in",
+      _note.index("press Stop") < _note.index("install_action_runner_addin.py"))
+check("  ...explaining that Fusion holds the module in memory",
+      "OLD COPY LOADED" in _note and "in memory" in _note)
+check("  ...and still gives the reinstall as the fallback",
       "install_action_runner_addin.py" in _note)
-check("  ...says Fusion runs the INSTALLED copy, which is the trap",
-      "INSTALLED copy" in _note)
-check("  ...and warns the same stale copy breaks rollback",
+check("  ...warning it off a worktree, which repoints Fusion",
+      "not a worktree" in _note)
+check("  ...and warns the same old bridge breaks rollback",
       "predates the rollback fix" in _note)
 
 section("other certain failures")
@@ -250,4 +266,4 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
 
-raise SystemExit(report(min_checks=51))
+raise SystemExit(report(min_checks=53))

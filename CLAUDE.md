@@ -291,15 +291,22 @@ inspector at all. Two guards, both with tests:
   rejects a numeric literal in any length or angle sink — scoped to those
   sinks, because `createByReal` is *correct* for a unitless count and
   `instructions.py` uses it for pattern quantity.
-- **A stale installed add-in is one root cause that looks like three bugs.**
-  Fusion runs the *installed* copy, so a checkout ahead of it fails in ways
-  that look like agent errors: `poly`/`profile_of` come back as `NameError`
-  even though `check_script` permits them (they are in `FUSION_SCRIPT_GLOBALS`),
-  the old rollback removes nothing so every failed script leaves its sketch and
-  geometry behind, and `bbox_fill`/`base_footprint_mm2` are simply absent, which
-  makes **D4 and D6 inert** — 5/9 MEASURED silently becomes 3/9. All three were
-  live in `20260727_125220`. `llm.missing_injected_helper()` recognises the
-  NameError as proof of it, `stale_addin_note()` tells the user the reinstall,
+- **A stale *running* add-in is one root cause that looks like three bugs.**
+  A bridge older than the checkout fails in ways that all look like agent
+  errors: `poly`/`profile_of` come back as `NameError` even though
+  `check_script` permits them (they are in `FUSION_SCRIPT_GLOBALS`), the old
+  rollback removes nothing so every failed script leaves its sketch and
+  geometry behind, and `bbox_fill`/`base_footprint_mm2` are simply absent,
+  which makes **D4 and D6 inert** — 5/9 MEASURED silently becomes 3/9. All
+  three were live in `20260727_125220`.
+  **"Running", not "installed" — the difference produced a wrong diagnosis
+  here.** In that run all three installed copies were byte-identical to the
+  repo and seventeen hours *older* than the failure: the files were correct
+  and Fusion was still holding the module it had loaded before them, which is
+  the reload gotcha in `fusion_addin/CLAUDE.md`. A `NameError` cannot tell the
+  two apart, so `stale_addin_note()` covers both and **leads with stop-and-
+  re-run**, since reinstalling alone would not have fixed that run.
+  `llm.missing_injected_helper()` recognises the NameError as proof,
   `_retry_block` tells the agent to route around the helper rather than retry,
   and `design_checks` D0 reports a check that *could not run* instead of
   letting its silence read as a pass.

@@ -877,16 +877,22 @@ def missing_injected_helper(error: str) -> str | None:
     `FUSION_SCRIPT_GLOBALS` is this checkout's claim about what the bridge
     injects, and `check_script` passes any script using those names. So Fusion
     answering with a NameError for one of them is not the agent's mistake — it
-    is proof that the add-in Fusion is running is OLDER than this checkout,
+    is proof that the add-in Fusion is RUNNING is older than this checkout,
     which is invisible otherwise and is the single easiest thing to forget
     (see the reload gotcha in fusion_addin/CLAUDE.md).
 
     Two observed runs burned steps on exactly this: `poly` in 20260726_125623
-    and `profile_of` in 20260727_125220, both against an install predating the
-    sketch helpers. In the second, the same stale copy also carried the old
-    rollback, so every failed script left its sketch behind — the empty
+    and `profile_of` in 20260727_125220. The same old bridge also carried the
+    old rollback, so every failed script left its sketch behind — the empty
     sketches piling up and the wrong-sized body surviving a failure were one
     root cause, not three bugs.
+
+    RUNNING, not installed, and the distinction cost a wrong diagnosis here.
+    In 20260727_125220 all three installed copies were byte-identical to the
+    repo and seventeen hours OLDER than the failure: the files were correct and
+    Fusion was still holding the module it had loaded before them. A NameError
+    cannot distinguish the two, so `stale_addin_note` covers both and leads
+    with the reload.
     """
     match = _NAME_ERROR.search(error or "")
     if match and match.group(1) in FUSION_SCRIPT_GLOBALS:
@@ -894,18 +900,33 @@ def missing_injected_helper(error: str) -> str | None:
     return None
 
 
-#: What to tell the user, and the agent, when the bridge is out of date.
 def stale_addin_note(helper: str) -> str:
+    """What to tell the user when the bridge is behind this checkout.
+
+    LEADS WITH THE RELOAD, NOT THE REINSTALL. Both produce this symptom and
+    they are indistinguishable from a NameError, but the reload is far more
+    likely and the reinstall alone does not fix it. The run that prompted this
+    (20260727_125220) had all three installed copies byte-identical to the
+    repo and seventeen hours older than the failure — the files were fine and
+    Fusion was still holding the module it had loaded before them, exactly the
+    gotcha in fusion_addin/CLAUDE.md. Recommending a reinstall first would have
+    sent the user to rewrite files that were already correct.
+    """
     return (
         f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of ai_CAD expects it to inject. Fusion runs the "
-        f"INSTALLED copy of the add-in, not the one in this checkout, so an "
-        f"edit here changes nothing until it is reinstalled:\n"
+        f"which this version of ai_CAD expects it to inject.\n\n"
+        f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
+        f"in memory until the add-in is stopped and re-run, so a correct file "
+        f"on disk changes nothing by itself. Do this first:\n"
+        f"    In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins "
+        f"tab, select ai_CAD_action_runner, press Stop, then Run.\n"
+        f"    (Restarting Fusion does the same thing.)\n\n"
+        f"Only if it still fails after that are the installed FILES behind this "
+        f"checkout. Then run, from your main checkout and not a worktree:\n"
         f"    python install_action_runner_addin.py\n"
-        f"then in Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins, "
-        f"stop and re-run ai_CAD_action_runner.\n"
-        f"An add-in this old also predates the rollback fix, so a failed "
-        f"script will leave its sketch and any geometry it made behind."
+        f"and stop/re-run the add-in again.\n\n"
+        f"A bridge this old also predates the rollback fix, so a failed script "
+        f"leaves its sketch and any geometry it made behind."
     )
 
 
