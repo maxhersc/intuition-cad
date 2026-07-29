@@ -350,6 +350,69 @@ for sheet in MIN_BLOCKS:
               "(the sheet warns; nothing enforces it)")
 
 
+section("both sheets teach the tapered profile, not the tin can")
+# The example IS the instruction. Every logged vessel build sketched the same
+# straight rectangle the REVOLVE recipe used to show — `poly(s, [(0,0),
+# (43.5,0), (43.5,-97), (0,-97)])`, numbers swapped — while the plan it was
+# executing said "Ø87.5 at the rim tapering to Ø73 at the base". Three runs,
+# one silhouette, none of them the one that was designed.
+def tapered(coords):
+    """True when the FOOT is narrower than the RIM.
+
+    Both sheets require height to be negative sketch-Y on xZ — there is a whole
+    section below enforcing it — so the foot sits at y = max(y), which is 0,
+    and the rim at y = min(y). Reading the foot off min(y) instead would invert
+    the test and call every tapered profile straight.
+    """
+    foot = [x for x, y in coords if y == max(y for _, y in coords)]
+    rim = [x for x, y in coords if y == min(y for _, y in coords)]
+    return bool(foot and rim) and max(foot) < max(rim)
+
+
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    check(f"{sheet}: names the fill ratio a straight revolve reports",
+          "0.785" in prompt)
+    check(f"  {sheet}: says the taper is drawn INTO this profile, not added later",
+          re.search(r"drawn\s+INTO\s+this\s+profile", prompt, re.I) is not None)
+
+    # The enforced pair: a straight-sided profile marked WRONG, and a tapered
+    # one beside it. Checking only the WRONG line would pass with the RIGHT one
+    # still a rectangle, which is the exact state that produced three bad runs.
+    cans = [ln for ln in prompt.splitlines()
+            if _COUNTEREXAMPLE.match(ln) and "tin can" in ln]
+    check(f"  {sheet}: marks the straight-sided profile WRONG", bool(cans),
+          f"{len(cans)} found")
+    for line in cans:
+        pts = poly_points(line.split(":", 1)[1])
+        check(f"  {sheet}: and the WRONG line really is straight-sided",
+              bool(pts) and not tapered(pts), str(pts))
+    fixed = [ln for ln in prompt.splitlines()
+             if re.match(r"^\s*(?:#\s*)?RIGHT\b", ln, re.I) and "poly(" in ln]
+    check(f"  {sheet}: shows a tapered profile as the corrected form",
+          bool(fixed), f"{len(fixed)} found")
+    for line in fixed:
+        pts = poly_points(line.split(":", 1)[1])
+        check(f"  {sheet}: and the RIGHT line really does taper",
+              bool(pts) and tapered(pts), str(pts))
+
+section("a parameter-only script buys nothing")
+# A logged 5-step build spent step 1 creating nine user parameters and then
+# hardcoded every millimetre anyway, at ~8 minutes a call. Worse, the document
+# already held parameters from an earlier design, so `if itemByName(...) is
+# None` skipped all nine and the state reported wall=3.5 under a plan that said
+# 4 — which is the table the reviewers read.
+check("geometryAgent says parameters share the base body's script",
+      re.search(r"SAME script as the (?:first )?(?:feature|base body)", geo,
+                re.I) is not None)
+check("  ...and says a parameter-only call changes no geometry",
+      re.search(r"changes no geometry", geo, re.I) is not None)
+check("  ...and says to SET an existing parameter rather than skip it",
+      "expression" in geo and
+      re.search(r"already exists may carry", geo, re.I) is not None)
+
 section("a feature-creating recipe must fetch its own collection")
 # The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
 # copying it got NameError: ext. Every run_script gets a fresh namespace, which
@@ -377,4 +440,4 @@ for name, prompt in (("geometryAgent", geo),
     check(f"  {name} says to re-fetch from the document",
           "re-fetch" in prompt.lower())
 
-raise SystemExit(report(min_checks=126))
+raise SystemExit(report(min_checks=143))

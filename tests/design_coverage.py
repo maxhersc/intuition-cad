@@ -47,6 +47,7 @@ import design_checks
 import llm
 import pipeline
 from agents.design_knowledge import DESIGN_DEFECTS
+from agents.designPlannerAgent import EXAMPLE_PLAN
 
 MEASURED, VISION, PROMPTED = "MEASURED", "VISION ", "PROMPTED"
 
@@ -58,15 +59,17 @@ COVERAGE = {
         None,
     ),
     "D2 NOT AN OBJECT": (
-        VISION,
+        MEASURED,
         "plan: design_intent that was FILLED IN rather than written — the "
         "prompt's own worked example returned verbatim, or a key_move of "
         "'None' — is blocked, and an envelope within 10% of a cube is noted "
-        "where no family range endorses it. built: 'reads as designed' is "
-        "still judged by eye",
-        "the intent check proves the planner wrote SOMETHING, not that the "
-        "geometry delivers it; measuring that needs silhouette or "
-        "curvature-continuity data the add-in does not export",
+        "where no family range endorses it. built: a solid base body whose "
+        "bbox_fill lands ON a primitive constant (π/4 cylinder, 1.0 block) "
+        "while the plan declared a taper — the silhouette was not built",
+        "the built half is exact for the primitive case and silent otherwise: "
+        "once the body is shelled or joined, fill stops describing the "
+        "outline, so a HALF-built taper still needs an eye. Closing that needs "
+        "silhouette or curvature-continuity data the add-in does not export",
     ),
     "D3 UNUSABLE": (
         VISION,
@@ -132,6 +135,16 @@ def _plan(steps, envelope=(85, 85, 95), archetype="Coffee mug"):
 GOOD_STEPS = ["1. parameters", "2. revolve the half-profile", "3. shell it",
               "4. fillet the rim R2"]
 GOOD_PLAN = _plan(GOOD_STEPS)
+
+#: The same plan with the taper the logged runs declared and never built.
+TAPER_PLAN = _plan(["1. parameters",
+                    "2. revolve the half-profile, Ø85 rim tapering to a Ø72 foot",
+                    "3. shell it", "4. fillet the rim R2"])
+#: A plan whose intent prose is the planner prompt's own worked example, which
+#: is what six of the twelve logged plans returned.
+COPIED_PLAN = dict(GOOD_PLAN,
+                   design_intent=dict(GOOD_PLAN["design_intent"],
+                                      **EXAMPLE_PLAN["design_intent"]))
 GOOD_TIMELINE = [{"name": "Revolve1", "entity_type": "RevolveFeature"},
                  {"name": "Shell1", "entity_type": "ShellFeature"},
                  {"name": "Fillet1", "entity_type": "FilletFeature"}]
@@ -182,6 +195,20 @@ MEASURED_PROOF = {
         lambda: _codes(design_checks.check_geometry(
             GOOD_PLAN, _state(top_opening_mm2=4778.4))),
         "bbox_fill"),
+    # INTERSECTION again, and for the same reason as D4: the two halves are
+    # independent defects. A plan whose intent was transcribed from the prompt's
+    # own example, and a plan whose declared taper never reached the geometry —
+    # proving either alone would claim the other for free.
+    "D2 NOT AN OBJECT": (
+        lambda: _codes(design_checks.check_plan(COPIED_PLAN))
+                & _codes(design_checks.check_geometry(
+                    TAPER_PLAN, _state(bbox_fill=0.785, face_count=3))),
+        # The same taper, actually built and then shelled: fill 0.31 is nowhere
+        # near a primitive constant, so nothing is reported.
+        lambda: _codes(design_checks.check_plan(TAPER_PLAN))
+                | _codes(design_checks.check_geometry(
+                    TAPER_PLAN, _state(bbox_fill=0.31, face_count=8))),
+        "0.785"),
     "D5 DISJOINT": (
         lambda: _codes(design_checks.check_geometry(
             GOOD_PLAN, {"bodies": [{"name": "A", "volume_cm3": 9, "bbox_fill": 0.3,
@@ -271,7 +298,7 @@ check("materials reviews are exempt — they cannot change the shape",
 section("coverage must not regress")
 # A change that downgrades a catch should fail here rather than quietly
 # reducing what the system can detect.
-check("at least 5 of 9 defects are deterministically measured", measured >= 5,
+check("at least 6 of 9 defects are deterministically measured", measured >= 6,
       f"{measured}/9")
 check("no defect is entirely uncovered",
       all(t in (MEASURED, VISION, PROMPTED) for t in tiers))

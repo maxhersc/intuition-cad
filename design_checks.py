@@ -41,6 +41,7 @@ for a wrong finding is a wasted replan, not a design that cannot be built.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -94,6 +95,30 @@ MIN_OPENING = 25.0
 #: mm. PROCESS_RULES' absolute FDM minimum wall — below this nothing prints.
 MIN_WALL = 0.8
 
+#: What a mathematically bare solid fills of its own bounding box, exactly.
+#: These are constants, not measurements: a right cylinder is π/4 whatever its
+#: size, and a right prism fills its box completely. Nothing SHAPED lands on
+#: them — a 2° taper over a 97 mm vessel already takes a cylinder to 0.726, and
+#: the Ø87.5 → Ø73 the logged plan asked for lands at 0.662.
+PRIMITIVE_FILL = {
+    "a plain right cylinder": math.pi / 4,
+    "a plain rectangular block": 1.0,
+}
+
+#: How close to one of those constants counts as "is that primitive". Set from
+#: the other side: a 1° draft — the shallowest PROCESS_RULES accepts — moves a
+#: 97 mm tall Ø87 revolve to 0.755, which is 0.030 away, six times this. So the
+#: band is wide enough to absorb Fusion's rounding and far too narrow to reach
+#: anything that was actually drafted.
+PRIMITIVE_TOL = 0.005
+
+#: The largest face count a bare primitive can have. A cylinder is 3 (side, top,
+#: bottom) and a rectangular block is 6; a filleted cylinder reaches 5 and is
+#: still, for this check's purpose, a cylinder. Corroboration only — the fill
+#: ratio is what identifies the solid — but it rules out a shaped body landing
+#: on π/4 by coincidence.
+PRIMITIVE_FACES = 6
+
 # ── phrase matching. Deliberately literal: a keyword that fails to match costs
 #    a skipped check, one that matches wrongly reports a fault in a good part.
 _FINISHING = re.compile(
@@ -113,6 +138,15 @@ _MULTI_BODY = re.compile(
 #: misreading HUMAN_FACTORS warns about.
 _OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
+#: A plan declaring that the base body's SILHOUETTE is not straight-sided.
+#: Deliberately excludes "arc", "curve" and "sweep": every logged mug plan
+#: describes its HANDLE as an arc while the body is legitimately a straight
+#: revolve, so those words would report a fault in a correct part. These six
+#: can only be about the body's own outline.
+_SHAPED_SILHOUETTE = re.compile(
+    r"taper(?:s|ed|ing)?|draft(?:ed)?|flar(?:e|es|ed|ing)|waist(?:ed)?"
+    r"|barrel(?:led)?|narrow(?:s|ing)\s+(?:to|toward)",
+    re.I)
 #: Intent text that says the part is meant to sit on a surface.
 _STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
 
@@ -503,6 +537,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
+    findings += _form_findings(bodies, plan, intent)
     findings += _unmeasurable_findings(bodies, fam, intent)
     return findings
 
@@ -642,6 +677,80 @@ def _opening_findings(body, fam_name) -> list[Finding]:
         f"go in, and nothing can come out when it is made. Shell it again with "
         f"the top face in the removed-faces collection, or cut the opening.",
         blocking=True)]
+
+
+def _form_findings(bodies, plan, intent) -> list[Finding]:
+    """Was the form the plan committed to actually BUILT?
+
+    Until this check, exactly one number from the plan was ever compared
+    against the part: `envelope_mm`, against the bounding box. A bounding box
+    cannot see a silhouette, so everything the design apparatus exists to
+    decide — the taper, the foot, the shaped rim — reached the builder and was
+    dropped with nothing noticing.
+
+    That is not hypothetical. Every logged vessel build sketched the same
+    straight rectangle, `poly(s, [(0,0), (43.5,0), (43.5,-97), (0,-97)])`,
+    lifted from the cheatsheet's own REVOLVE example, while the plan it was
+    building said "Ø87.5 at the rim tapering to Ø73 at the base" and its
+    key_move said "the taper runs unbroken from rim to foot". Fusion returned
+    `bbox_fill 0.785` — π/4, a right cylinder to three decimals — and every
+    measured check passed it. The plan was designed, reviewed, approved, and
+    then not built.
+
+    WHY VOLUME IS ENOUGH TO SEE THIS
+    A solid of revolution's fill ratio is fixed by its silhouette alone: π/4
+    for a straight side, and strictly less for any taper (a frustum of ratio
+    k fills (π/12)(1 + k + k²)). So a solid landing ON the constant did not
+    taper. No silhouette export is needed for this one case; it is the general
+    case — "does this read as designed" — that still needs one.
+
+    WHY THE WINDOW IS THE SOLID BASE BODY, AND WHY THAT IS THE RIGHT WINDOW
+    Once the part is shelled the fill ratio is dominated by the wall thickness
+    and no longer describes the outline, and once the handle joins, the
+    bounding box grows to cover it. So this can only speak while the base body
+    is still a bare solid. That is not a gap in the wrong place: PROCESS_RULES
+    requires the taper to be drawn INTO the base feature's profile rather than
+    added as a later draft operation, so the base solid is both the only moment
+    the silhouette is measurable and the only moment it is supposed to appear.
+    The check and the rule have the same window, which is also the second step
+    of the build — the earliest and cheapest point at which this is fixable.
+
+    Gated on the plan's own words, so it is arithmetic rather than taste: a
+    part nothing declared a taper for is not judged here at all, and a request
+    for a plain cylinder is built and passed as a plain cylinder.
+    """
+    declared = " ".join([_steps_text(plan), json.dumps(intent or {}, default=str)])
+    if not _SHAPED_SILHOUETTE.search(declared):
+        return []
+
+    body = _largest(bodies)
+    fill = _number(body.get("bbox_fill"))
+    faces = body.get("face_count")
+    # Absent means an add-in too old to report it; stay silent rather than
+    # failing every part built through an older bridge.
+    if fill is None or not isinstance(faces, int) or isinstance(faces, bool):
+        return []
+    if faces > PRIMITIVE_FACES:
+        return []
+
+    for shape, exact in PRIMITIVE_FILL.items():
+        if abs(fill - exact) > PRIMITIVE_TOL:
+            continue
+        return [Finding(
+            "D2",
+            f"'{body.get('name', '?')}' fills {fill:.3f} of its bounding box "
+            f"across {faces} faces. That is {shape} — {exact:.3f} exactly — "
+            f"and this plan declares a shaped silhouette. The taper was not "
+            f"built: the half-profile is a straight rectangle, so the part is "
+            f"the primitive the design was supposed to move away from.\n"
+            f"  This one does NOT clear itself in a later step. The draft rule "
+            f"is that a taper is drawn into the base feature's profile, never "
+            f"added afterwards, so it has to go into the sketch that made this "
+            f"body. Move the base corner in — poly(s, [(0,0), (foot_r,0), "
+            f"(rim_r,-h), (0,-h)]) with foot_r < rim_r — and rebuild this step "
+            f"before shelling or joining anything onto it.",
+            blocking=True)]
+    return []
 
 
 def _stance_findings(bodies, fam, intent) -> list[Finding]:

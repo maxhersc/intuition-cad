@@ -399,6 +399,22 @@ inspector at all. Two guards, both with tests:
   found". That last one is the dangerous shape: not an error, a silent no-op
   that reports success. The sheets now give `min`/`max` over `body.faces`,
   which always return one and have no not-found branch to fall into.
+- **A step that creates only user parameters buys nothing, and every logged
+  build spent one on it.** `20260728_213222` used step 1 of 5 to add five
+  parameters and then hardcoded every millimetre anyway — `poly(s, [(0,0),
+  (43.75,0), ...])`, `val_mm(3.5)`, `mm(43.5)`. Not one later step referenced
+  one, so at ~8 minutes a call that is a fifth of a build that never reached the
+  inspector. Worse, it is not merely inert: the document is **not always empty
+  when a run starts** (that run opened onto nine parameters from an earlier
+  design, and its first sketch was numbered `Sketch5`), so every
+  `if itemByName(...) is None` skipped and the state went on reporting
+  `wall = 3.5` under a plan that said 4 — and that table is what the reviewers
+  read. `geometryAgent` now folds parameters into the base body's own script
+  and says to *assign* an existing parameter's expression rather than leave
+  whatever was there. `createByString` is shown as the way to keep a feature
+  linked to a parameter, but deliberately not mandated: the builder already
+  loses steps to simpler API than that, and the loop closing matters more than
+  the output being parametric.
 - **A stale *running* add-in is one root cause that looks like three bugs.**
   A bridge older than the checkout fails in ways that all look like agent
   errors: `poly`/`profile_of` come back as `NameError` even though
@@ -469,7 +485,7 @@ when a rule moves from prose into code; the fix is always the rule.
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (the harness
 computes a verdict and acts on it), VISION (a reviewer must notice it in the
 render) or PROMPTED (only an instruction; nothing detects a miss). Today
-that is **5 MEASURED / 2 VISION / 2 PROMPTED**, and each non-measured entry
+that is **6 MEASURED / 1 VISION / 2 PROMPTED**, and each non-measured entry
 records what would upgrade it.
 
 **The score did not go up when `design_checks.py` landed — it became true.**
@@ -484,6 +500,38 @@ input must come back blocking *and* a correct one must come back silent. Both
 halves are required, because a check that blocks everything detects nothing and
 would otherwise score full marks. This measures *detection* of bad design, not
 whether the parts are good; only a live run shows that.
+
+**D2 went to MEASURED when the built side stopped being judged by eye alone**
+(`_form_findings`). Only one number from the plan had ever been compared
+against the part — `envelope_mm`, against the bounding box — and a bounding box
+cannot see a silhouette, so everything the design apparatus decides could reach
+the builder and be dropped with nothing noticing. It was. All three logged
+vessel builds sketched the identical straight rectangle `poly(s, [(0,0),
+(43.5,0), (43.5,-97), (0,-97)])` — lifted from the cheatsheet's own REVOLVE
+example — while executing a plan whose step 2 read "Ø87.5 at the rim tapering
+to Ø73 at the base" and whose `key_move` was "the taper runs unbroken from rim
+to foot". Fusion returned `bbox_fill 0.785` and every measured check passed it.
+A solid of revolution's fill ratio is fixed by its silhouette alone: π/4 for a
+straight side, strictly less for any taper, so landing **on** the constant
+(within 0.005, where a 1° draft is 0.030 off) proves the taper was never built.
+Gated on the plan's own words, so a request for a plain cylinder is built and
+passed as one; "arc", "curve" and "sweep" are deliberately excluded from that
+vocabulary, because every logged mug plan calls its *handle* an arc while the
+body is legitimately a straight revolve. **The window is the solid base body**
+— once shelled, fill is dominated by the wall, and once the handle joins, the
+box grows to cover it — and that is the right window rather than a gap in the
+wrong place: `PROCESS_RULES` requires the taper to be drawn *into* the base
+feature's profile rather than added later, so the only moment the silhouette is
+measurable is the only moment it is supposed to appear. The finding therefore
+says outright that it does **not** clear itself in a later step, overriding
+`_BLOCKING_ACTION["builder"]`'s default reading.
+
+**The cause was the worked example, not the model.** `test_cheatsheet` already
+records that the builders reproduce these snippets almost verbatim, and the
+REVOLVE recipe's primary line was a rectangle with the taper described two
+paragraphs below in prose. Both sheets now show the tapered profile as the
+example and the rectangle as the WRONG line, and the test asserts arithmetically
+that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
 
 ## Conventions & workflow
 

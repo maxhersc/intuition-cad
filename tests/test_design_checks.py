@@ -421,6 +421,71 @@ check("a part nothing says stands is exempt",
       not blocking(check_geometry(pen, state({"base_footprint_mm2": 0.0,
                                               "bbox_fill": 0.6}))))
 
+section("D2 built — the declared taper that never reached the geometry")
+# 20260728_213222 and the two runs before it. The plan committed to "Ø87.5 at
+# the rim tapering to Ø73 at the base" with a key_move of "the taper runs
+# unbroken from rim to foot"; the builder sketched a straight rectangle lifted
+# from the cheatsheet's own REVOLVE example, Fusion returned bbox_fill 0.785 —
+# π/4, a right cylinder — and every measured check passed it. One number from
+# the plan was ever compared against the part, and a bounding box cannot see a
+# silhouette.
+TAPERED = plan(key_move="one revolved taper from rim to foot")
+cyl = check_geometry(TAPERED, state({"bbox_fill": 0.785, "face_count": 3}))
+check("a straight-sided revolve under a plan that declared a taper is blocked",
+      "D2" in blocking(cyl))
+# Joined rather than indexed: with the check removed this section must report
+# its failures, not abort the module on an IndexError and hide the rest.
+d2 = " ".join(f.text for f in cyl if f.code == "D2")
+check("  ...naming the constant, so the reader can check the arithmetic",
+      "0.785" in d2 and "cylinder" in d2)
+check("  ...and overriding the builder's default 'a later step clears this'",
+      "does NOT clear itself" in d2)
+check("  ...and giving the profile that fixes it", "foot_r < rim_r" in d2)
+check("a block at exactly 1.0 is caught the same way",
+      "D2" in blocking(check_geometry(
+          plan("Enclosure / box", (120, 80, 40),
+               key_move="a 2 deg draft on all four walls"),
+          state({"bbox_fill": 1.0, "face_count": 6}))))
+
+# The half that matters more: the taper WAS built.
+check("the same taper actually built is silent — Ø87.5 → Ø73 is 0.662",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.662, "face_count": 3}))))
+# The tolerance is set from this case: 1° is the shallowest draft PROCESS_RULES
+# accepts, and it must clear the band comfortably or the check would reject the
+# mildest legitimate taper there is.
+check("  ...and so is the shallowest draft the rules allow, at 0.755",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.755, "face_count": 3}))))
+check("a plan that declares no taper is not judged here at all — a plain "
+      "cylinder is the right answer to a request for one",
+      "D2" not in blocking(check_geometry(
+          plan(key_move="a single unbroken cylinder, crisp at both ends",
+               steps=DEFAULT_STEPS),
+          state({"bbox_fill": 0.785, "face_count": 3}))))
+# The false positive this regex is shaped to avoid: every logged mug plan calls
+# its HANDLE an arc or a curve while the body is legitimately a straight
+# revolve, so matching those words would fail a correct part.
+check("a handle described as an arc does not count as declaring a silhouette",
+      "D2" not in blocking(check_geometry(
+          plan(key_move="the handle sweeps as a single arc, curved to the body",
+               steps=DEFAULT_STEPS),
+          state({"bbox_fill": 0.785, "face_count": 3}))))
+check("the window is the solid base body — once shelled, fill stops "
+      "describing the outline and the check says nothing",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.31, "face_count": 12}))))
+check("a shaped body landing near π/4 by coincidence is not called a cylinder",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.785, "face_count": 22}))))
+# Both guards degrade to silence rather than failing every part built through
+# an add-in that does not report them.
+check("an add-in that reports no face_count degrades to silence",
+      "D2" not in blocking(check_geometry(TAPERED, state({"bbox_fill": 0.785}))))
+check("  ...and so does one that reports no bbox_fill",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": None, "face_count": 3}))))
+
 section("D0 — a check that could not run must not read as a clean pass")
 # Silence from a check that ran and silence from one that never ran look the
 # same to whoever reads the result, while the coverage scorecard goes on
@@ -466,4 +531,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=117))
+raise SystemExit(report(min_checks=135))
