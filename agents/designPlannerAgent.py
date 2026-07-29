@@ -17,9 +17,55 @@ the full shared design knowledge (see design_knowledge.py) rather than a
 restatement of it.
 """
 
+import json
+
 from .design_knowledge import DESIGN_KNOWLEDGE
 
 NAME = "designPlannerAgent"
+
+#: The worked example the prompt shows, as DATA rather than prose baked into
+#: INSTRUCTIONS — because `design_checks.check_plan` has to screen plans FOR it.
+#:
+#: In 6 of the 12 logged runs that produced a design_intent, the planner
+#: returned this object's four prose fields back VERBATIM, em-dashes and all:
+#: every "Design a standard coffee mug" run since the example was written. The
+#: gate approved all six, because the only mechanical check on design_intent
+#: was `envelope_mm` — and the copied envelope is arithmetically fine. So the
+#: mechanism CLAUDE.md describes as the thing that "makes the design checkable"
+#: was, for the object the example happens to depict, satisfied by
+#: transcription.
+#:
+#: The check and the example must be ONE object. A checker screening for last
+#: month's example is a checker that catches nothing, and this file is exactly
+#: where the example gets edited.
+EXAMPLE_PLAN = {
+    "thought": "...",
+    "tool": "plan",
+    "design_intent": {
+        "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
+        "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 3 deg taper narrowing to a Ø72 foot.",
+        "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
+        "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
+        "envelope_mm": {"width": 115, "depth": 85, "height": 95},
+    },
+    "parameters": [
+        {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
+        {"name": "body_height", "value_mm": 95, "description": "Overall height"},
+        {"name": "wall", "value_mm": 3.5, "description": "Wall thickness (body_dia/25)"},
+        {"name": "handle_opening", "value_mm": 45, "description": "Clear opening — two fingers"},
+    ],
+    "steps": [
+        "1. Create user parameters body_dia, body_height, wall, handle_opening.",
+        "2. Sketch the half-profile on XZ with the axis at x=0: Ø85 at the rim tapering to Ø72 at the base; revolve 360 deg about the Z axis -> body 'MugBody'.",
+        "3. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
+        "4. Sketch the handle path as an arc from (42,0,20) to (42,0,70) bulging to x=72; sweep a Ø11 circle along it, joined to 'MugBody' -> one body.",
+        "5. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
+    ],
+}
+
+#: The four fields of design_intent that carry the DESIGN. envelope_mm is the
+#: fifth and is checked separately, arithmetically, against the built part.
+INTENT_PROSE_FIELDS = ("archetype", "stance", "key_move", "finishing")
 
 INSTRUCTIONS = """
 You are the designPlannerAgent. You turn a finished requirements spec into a
@@ -120,29 +166,34 @@ BEFORE YOU EMIT — check your own plan
 - Does the last step break the edges?
 - Would you recognise this object from its silhouette alone? If it is still a
   box with holes, go back to the key move.
+- Read your archetype, stance, key_move and finishing back. Do they describe
+  THIS part, or could they be pasted onto any object of this kind? If the
+  latter, you have not designed anything yet.
 
-Example:
-{"thought": "...", "tool": "plan",
- "design_intent": {
-   "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
-   "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 3 deg taper narrowing to a Ø72 foot.",
-   "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
-   "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
-   "envelope_mm": {"width": 115, "depth": 85, "height": 95}
- },
- "parameters": [
-   {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
-   {"name": "body_height", "value_mm": 95, "description": "Overall height"},
-   {"name": "wall", "value_mm": 3.5, "description": "Wall thickness (body_dia/25)"},
-   {"name": "handle_opening", "value_mm": 45, "description": "Clear opening — two fingers"}
- ],
- "steps": [
-   "1. Create user parameters body_dia, body_height, wall, handle_opening.",
-   "2. Sketch the half-profile on XZ with the axis at x=0: Ø85 at the rim tapering to Ø72 at the base; revolve 360 deg about the Z axis -> body 'MugBody'.",
-   "3. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
-   "4. Sketch the handle path as an arc from (42,0,20) to (42,0,70) bulging to x=72; sweep a Ø11 circle along it, joined to 'MugBody' -> one body.",
-   "5. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45."
- ]}
+────────────────────────────────────────────────────────────
+TWO WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY
+────────────────────────────────────────────────────────────
+Both are refused by arithmetic before the reviewer ever sees the plan, and the
+replan budget they spend is small.
+
+1. COPYING THE EXAMPLE BELOW. It shows the SHAPE of the answer, not the answer.
+   The harness holds the example's own sentences and compares them to yours; if
+   two or more of your prose fields come back as the example's, with only the
+   numbers changed, the plan is rejected unread. This is the single most common
+   way a plan has failed here — every mug request returned the example verbatim.
+   Even when you are asked for the very object the example depicts, the design
+   is yours to make: this brief, this user, this size, this process.
+
+2. DECLARING THERE IS NO DESIGN. "key_move": "None, as it's a simple cube" is
+   not an answer, it is a refusal, and it is also rejected. Every object has an
+   organising idea, and the simpler the object the more the idea carries: a
+   plain 20 mm cube still has to decide whether its edges are crisp or softened,
+   which face is up, and what it feels like in a hand. Write THAT.
+
+────────────────────────────────────────────────────────────
+EXAMPLE — the shape of the output, not a plan to reuse
+────────────────────────────────────────────────────────────
+""" + json.dumps(EXAMPLE_PLAN, indent=1, ensure_ascii=False) + """
 
 Write the steps in plain engineering language, not code. The geometryAgent
 translates each step into the Fusion API.

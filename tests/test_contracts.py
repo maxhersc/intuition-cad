@@ -316,6 +316,29 @@ check("  ...and explains the cost of getting it wrong",
 check("  ...with the wrong and right numbers spelled out",
       '"height": 30' in gate and '"height": 60' in gate)
 
+section("the planner's example and the check that screens for it are one object")
+# design_checks blocks a plan that returns the planner prompt's worked example
+# verbatim — six logged runs did exactly that. That check is string equality
+# against EXAMPLE_PLAN, so it is only worth anything while EXAMPLE_PLAN is what
+# the model is actually SHOWN. A refactor that stops rendering it into
+# INSTRUCTIONS would leave the check screening for text nothing emits, and
+# nothing would fail.
+example_intent = agents.designPlannerAgent.EXAMPLE_PLAN["design_intent"]
+for field in agents.designPlannerAgent.INTENT_PROSE_FIELDS:
+    check(f"the prompt really shows the example's {field}",
+          example_intent[field] in planner)
+check("the example is rendered from the data the check imports, not retyped",
+      "json.dumps(EXAMPLE_PLAN" in
+      (ROOT / "agents" / "designPlannerAgent.py").read_text(encoding="utf-8"))
+check("design_checks screens for that same object",
+      design_checks._EXAMPLE_PROSE["key_move"]
+      == design_checks._prose_key(example_intent["key_move"]))
+check("the planner is warned that copying it is rejected",
+      "REJECTED AUTOMATICALLY" in planner and "not the answer" in planner)
+check("  ...and that declaring there is no design is rejected too",
+      "not an answer, it is a refusal" in planner)
+
+
 section("the measured checks are described where they are delivered")
 # A prompt that does not mention a block the harness inserts leaves the model
 # to guess what the FAIL lines are for, and one that describes a block the
@@ -461,4 +484,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=175))
+raise SystemExit(report(min_checks=183))

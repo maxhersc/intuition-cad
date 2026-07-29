@@ -18,6 +18,7 @@ import json
 
 from _harness import check, report, section
 
+import agents.designPlannerAgent
 import llm
 import pipeline
 
@@ -141,6 +142,37 @@ check("the builder prompt shows them",
       "No step in this plan breaks any edge"
       in pipeline._plan_block(ctx, "geometry"))
 
+section("the gate rejects the planner's own example, handed back to it")
+# The observed failure this exists for: six logged runs answered a mug brief
+# with the worked example from designPlannerAgent's prompt, verbatim, and the
+# gate approved every one — because the only measured field in design_intent
+# was envelope_mm, and a copied envelope is arithmetically fine. Everything
+# after the gate then built and reviewed a transcription.
+COPIED = json.loads(json.dumps(PLAN))
+COPIED["design_intent"] = dict(
+    agents.designPlannerAgent.EXAMPLE_PLAN["design_intent"])
+SCRIPT["designPlannerAgent"] = [PLAN]          # the replan writes a real intent
+SCRIPT["designReviewAgent"] = [{"thought": "looks well-structured",
+                                "tool": "verdict", "pass": True, "issues": []}]
+CALLS.clear()
+PROMPTS["designReviewAgent"] = []
+PROMPTS["designPlannerAgent"] = []
+ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+
+check("the reviewer's unqualified approval did not end the gate",
+      CALLS.count("designReviewAgent") == 2,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+check("it forced a replan", CALLS.count("designPlannerAgent") == 1)
+check("the reviewer was shown the transcription as an already-failed fact",
+      "FAIL  D2" in PROMPTS["designReviewAgent"][0]
+      and "ALREADY failed" in PROMPTS["designReviewAgent"][0])
+check("the replan prompt tells the planner what it did",
+      "worked EXAMPLE from" in PROMPTS["designPlannerAgent"][0])
+check("a real intent clears it", not ctx.design_notes)
+
+
 section("state formatting distinguishes a cone from a mug")
 # Same bounding box, different objects — this is exactly the case a render
 # review missed, so it has to be readable from the state text.
@@ -164,4 +196,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=27))

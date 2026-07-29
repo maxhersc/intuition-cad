@@ -59,10 +59,14 @@ COVERAGE = {
     ),
     "D2 NOT AN OBJECT": (
         VISION,
-        "an envelope within 10% of a cube is noted, but only where no family "
-        "range endorses it, and 'reads as designed' stays a judgement",
-        "no deterministic signal exists for the whole defect; it is inherently "
-        "visual",
+        "plan: design_intent that was FILLED IN rather than written — the "
+        "prompt's own worked example returned verbatim, or a key_move of "
+        "'None' — is blocked, and an envelope within 10% of a cube is noted "
+        "where no family range endorses it. built: 'reads as designed' is "
+        "still judged by eye",
+        "the intent check proves the planner wrote SOMETHING, not that the "
+        "geometry delivers it; measuring that needs silhouette or "
+        "curvature-continuity data the add-in does not export",
     ),
     "D3 UNUSABLE": (
         VISION,
