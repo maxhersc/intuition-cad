@@ -22,6 +22,7 @@ The family table holds real measured ranges, so where the two disagree the
 table wins and the rule is what gets fixed.
 """
 
+import math
 import re
 
 from _harness import check, report, section
@@ -263,4 +264,125 @@ check("the table still lists the families this file checks",
 check("tip-prone is defined by a number, not a feeling",
       "Below ~0.2" in PROPORTION or "below ~0.2" in PROPORTION)
 
-raise SystemExit(report(min_checks=60))
+section("the worked example obeys the knowledge it demonstrates")
+# EXAMPLE_PLAN is the most-copied artifact in the system: six logged plans
+# returned its four prose fields verbatim, which is why design_checks imports
+# it. That makes an error in it an error in every plan that copies it — and
+# there were three, all pure arithmetic on numbers sitting in one dict:
+#
+#   * "3 deg taper narrowing to a Ø72 foot" — Ø85 → Ø72 over H95 is 3.9°, and
+#     3° would have given Ø75;
+#   * envelope width 115, when its own handle (arc bulging to x=72, Ø11
+#     section) puts the outermost point at 77.5 and the far side of the body
+#     at -42.5, i.e. 120 — an error in the ONE field the harness measures
+#     arithmetically against the built part;
+#   * "handle_opening: 45 — two fingers", a single number where HUMAN_FACTORS
+#     insists on two and warns that conflating them is why a correct handle
+#     gets called too small. Its own arc, 50 apart with a Ø11 section, builds a
+#     39 mm clear span against a table that asks for 50 × 35.
+#
+# Nothing checked any of it, because the example is neither knowledge nor code.
+from agents.designPlannerAgent import EXAMPLE_PLAN  # noqa: E402
+import design_checks  # noqa: E402
+
+EX = EXAMPLE_PLAN["design_intent"]
+PARAMS = {p["name"]: p["value_mm"] for p in EXAMPLE_PLAN["parameters"]}
+STEPS = " ".join(EXAMPLE_PLAN["steps"])
+
+
+def num(pattern, text=STEPS):
+    """A number the example states, or None if the wording moved.
+
+    None FAILS the check that uses it rather than skipping it: a step rewritten
+    past these patterns is a step whose arithmetic nobody has re-derived.
+    """
+    m = re.search(pattern, text)
+    return float(m.group(1)) if m else None
+
+
+# The self-referential one first: check_plan compares intent prose against this
+# very dict, so the example is by construction a transcription of itself. That
+# one finding is expected; anything else means the example teaches a plan the
+# harness would reject.
+example_blocking = {f.code for f in design_checks.check_plan(EXAMPLE_PLAN)
+                    if f.blocking}
+check("the example passes every plan check except the copy check it defines",
+      example_blocking <= {"D2"},
+      f"also blocking: {sorted(example_blocking - {'D2'})}")
+
+rim = num(r"Ø(\d+(?:\.\d+)?) at the rim")
+foot = num(r"tapering to Ø(\d+(?:\.\d+)?) at the base")
+height = EX["envelope_mm"]["height"]
+declared_deg = num(r"(\d+(?:\.\d+)?) deg taper", EX["stance"])
+check("the stance, the steps and the parameters name the same rim diameter",
+      rim is not None and rim == PARAMS.get("body_dia") == EX["envelope_mm"]["depth"],
+      f"steps {rim}, param {PARAMS.get('body_dia')}, depth {EX['envelope_mm']['depth']}")
+if check("the taper angle is stated and derivable",
+         None not in (rim, foot, declared_deg)):
+    real_deg = math.degrees(math.atan(((rim - foot) / 2) / height))
+    check(f"  ...and {declared_deg:g}° really does take Ø{rim:g} to Ø{foot:g} "
+          f"over {height:g}", abs(real_deg - declared_deg) < 0.5,
+          f"the diameters need {real_deg:.2f}°")
+
+ratio = num(r"H/Ø\s*=\s*([\d.]+)", EX["stance"])
+check("the H/Ø the stance quotes is the envelope's own", ratio is not None
+      and abs(ratio - height / EX["envelope_mm"]["depth"]) < 0.01,
+      f"stance {ratio}, envelope {height / EX['envelope_mm']['depth']:.3f}")
+
+# The envelope is the field _envelope_check measures against the bounding box,
+# so it has to be derived from the geometry rather than guessed at.
+bulge = num(r"bulging to x=(\d+(?:\.\d+)?)")
+section_dia = PARAMS.get("handle_section")
+if check("the handle path and section are stated",
+         None not in (bulge, section_dia, rim)):
+    width = rim / 2 + bulge + section_dia / 2
+    check(f"  ...and envelope width {EX['envelope_mm']['width']:g} is what they "
+          f"actually produce",
+          abs(EX["envelope_mm"]["width"] - width) < 1.0, f"geometry gives {width:g}")
+
+# HUMAN_FACTORS: span is the vertical dimension, depth the horizontal, and the
+# example must state both — one number for an opening is the exact ambiguity
+# that got a correct handle reported as too small.
+z0 = num(r"arc from \(\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?,\s*(\d+(?:\.\d+)?)\)")
+z1 = num(r"to \(\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?,\s*(\d+(?:\.\d+)?)\)")
+check("the opening is given as two named dimensions, not one number",
+      {"handle_span", "handle_depth"} <= set(PARAMS),
+      f"parameters: {sorted(PARAMS)}")
+if check("the handle arc's ends are stated", None not in (z0, z1, section_dia)):
+    span = z1 - z0 - section_dia
+    check(f"  ...and the clear span they build is the {PARAMS['handle_span']:g} "
+          f"the parameter claims", abs(span - PARAMS["handle_span"]) < 1.0,
+          f"the arc builds {span:g}")
+    check("  ...which meets the two-finger span the table asks of a mug",
+          span >= 45, f"span {span:g}, floor 45")
+if None not in (bulge, section_dia, rim, foot, z0, z1):
+    body_r = (foot + (rim - foot) * ((z0 + z1) / 2) / height) / 2
+    depth = (bulge - section_dia / 2) - body_r
+    check(f"the clear depth the arc builds is the {PARAMS['handle_depth']:g} the "
+          f"parameter claims", abs(depth - PARAMS["handle_depth"]) < 1.0,
+          f"the arc builds {depth:.1f}")
+    check("  ...which meets the finger-depth floor", depth >= 25,
+          f"depth {depth:.1f}, floor 25")
+
+check("the handle section is the wall x 3 the derivation rule names",
+      section_dia is not None and abs(section_dia - PARAMS["wall"] * 3) <= 1.0,
+      f"section {section_dia}, wall x 3 = {PARAMS['wall'] * 3}")
+
+# Its parameters must sit in the family band it is an example OF, or the
+# example teaches a mug the harness would call off-proportion.
+mug = DATA["Coffee mug"]
+for name, band in (("body_dia", mug.dia), ("body_height", mug.height),
+                   ("wall", mug.wall)):
+    check(f"the example's {name} sits in the Coffee mug band {band}",
+          band[0] <= PARAMS[name] <= band[1], f"{PARAMS[name]}")
+
+# The wasted round-trip: a plan step that only declares parameters costs a full
+# agent call and changes no geometry, and geometryAgent is now told to fold
+# them into the base body's script. The example has to ask for the same thing.
+check("no step of the example creates parameters and nothing else",
+      not any(re.search(r"parameter", s, re.I) and
+              not re.search(r"sketch|revolve|extrude", s, re.I)
+              for s in EXAMPLE_PLAN["steps"]),
+      str([s[:40] for s in EXAMPLE_PLAN["steps"]]))
+
+raise SystemExit(report(min_checks=76))

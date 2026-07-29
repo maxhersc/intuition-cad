@@ -43,23 +43,24 @@ EXAMPLE_PLAN = {
     "tool": "plan",
     "design_intent": {
         "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
-        "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 3 deg taper narrowing to a Ø72 foot.",
+        "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 4 deg taper narrowing to a Ø72 foot.",
         "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
         "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
-        "envelope_mm": {"width": 115, "depth": 85, "height": 95},
+        "envelope_mm": {"width": 128, "depth": 85, "height": 95},
     },
     "parameters": [
         {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
         {"name": "body_height", "value_mm": 95, "description": "Overall height"},
-        {"name": "wall", "value_mm": 3.5, "description": "Wall thickness (body_dia/25)"},
-        {"name": "handle_opening", "value_mm": 45, "description": "Clear opening — two fingers"},
+        {"name": "wall", "value_mm": 3.5, "description": "Wall thickness — body_dia/25 = 3.4, rounded"},
+        {"name": "handle_span", "value_mm": 50, "description": "Clear opening, VERTICAL — two fingers need 45"},
+        {"name": "handle_depth", "value_mm": 35, "description": "Clear opening, HORIZONTAL — fingers need 25"},
+        {"name": "handle_section", "value_mm": 11, "description": "Handle rod diameter — wall x 3"},
     ],
     "steps": [
-        "1. Create user parameters body_dia, body_height, wall, handle_opening.",
-        "2. Sketch the half-profile on XZ with the axis at x=0: Ø85 at the rim tapering to Ø72 at the base; revolve 360 deg about the Z axis -> body 'MugBody'.",
-        "3. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
-        "4. Sketch the handle path as an arc from (42,0,20) to (42,0,70) bulging to x=72; sweep a Ø11 circle along it, joined to 'MugBody' -> one body.",
-        "5. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
+        "1. Create user parameters body_dia, body_height, wall, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
+        "2. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
+        "3. Sketch the handle path as an arc from (40,0,20) to (40,0,81) bulging to x=80; sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (81-20-11 = 50 clear span; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
+        "4. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
     ],
 }
 

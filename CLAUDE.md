@@ -466,6 +466,30 @@ formulas, and now `FAMILIES` against the prose it duplicates — because a
 disagreement makes the planner and the reviewer reach opposite conclusions from
 the same source and a correct part gets rejected.
 
+**`EXAMPLE_PLAN` is checked the same way now, and it was wrong three times
+over.** It is the most-copied artifact in the system — six logged plans returned
+its four prose fields verbatim, which is why `design_checks` imports it — so an
+error in it is an error in every plan that copies it. Yet it was neither
+knowledge nor code, and nothing looked at it. Its stance said "3 deg taper
+narrowing to a Ø72 foot" where Ø85 → Ø72 over H95 is **3.9°**; its
+`envelope_mm.width` was 115 where its own handle geometry produces **120**,
+an error in the one field `_envelope_check` measures against the built part;
+and it declared `handle_opening: 45` — a *single* number where `HUMAN_FACTORS`
+insists on two and warns that conflating them is precisely why a correct handle
+gets reported as too small — while its own arc built a **39 mm** clear span
+against a table asking for 50 × 35. The example now states span and depth
+separately, and every number in it is derived from the ones beside it: the
+taper angle from the two diameters, the envelope width from the handle path and
+section, the clear opening from the arc's endpoints. Each of those five errors
+was confirmed to fail the new checks when put back.
+
+The self-referential case is worth knowing about: `check_plan(EXAMPLE_PLAN)`
+blocks D2 by construction, because the transcription check compares intent
+prose against this very dict. So the assertion is that the example passes
+every check it teaches **except** the one that exists to detect it being
+copied — anything else blocking means the example teaches a plan the harness
+would reject.
+
 Where they conflict, **the family table wins** — it holds measured ranges; the
 rule is what gets fixed. That is not a preference, it is the observed record:
 six contradictions have been found this way and the general rule was wrong in
