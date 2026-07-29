@@ -168,20 +168,46 @@ check("a partly declared envelope still reports the rest",
 check("the reviewers receive the measurement",
       "_envelope_check(ctx)" in (ROOT / "pipeline.py").read_text())
 
-section("vision-only defects have a delivery mechanism")
-# D3 (unusable grip), D7 (unrelated radii) and D8 (unmakeable walls) cannot be
-# seen in the state — no field carries a clear opening, a per-feature radius or
-# a wall thickness. That is a real limit, not an oversight, so what has to hold
-# is that the render actually reaches the reviewers and that they are told when
-# it did not. Asserting the limit itself (rather than `check(..., True)`, which
-# cannot fail) means adding such a field will trip this and prompt a rubric
-# update.
+section("D3 UNUSABLE — is the handle a loop or a slab?")
+# A swept loop and a slab against the side are one joined body either way, with
+# the same body count, a sensible bounding box and a similar volume. Only
+# topology separates them, so the count has to reach the reviewer.
+slab = state_text([body("MugBody", through_holes=0)])
+check("a part with no hole through it says so", "0 hole(s) through it" in slab)
+check("  ...and spells out what that means for a handle",
+      "SLAB, not a loop" in slab)
+check("a genuine loop reads differently",
+      "1 hole(s) through it" in state_text([body("MugBody", through_holes=1)]))
+check("unreadable topology is not printed as zero",
+      "hole(s) through it" not in state_text([body("Odd", through_holes=None)]))
+
+section("D7 INCOHERENT — are the radii comparable?")
+# The timeline says a FilletFeature EXISTS; only this says how big, which is
+# the whole of "do these form one family".
+radii = state_text([body("MugBody")], FULL_BUILD, fillet_radii_mm=[0.5, 2.0, 2.0])
+check("the radii are listed", "Fillet radii: R0.5, R2" in radii)
+check("  ...de-duplicated, so a family reads as one",
+      radii.count("R2") == 1)
+check("an add-in that cannot read them prints nothing rather than 'none'",
+      "Fillet radii" not in state_text([body("MugBody")], FULL_BUILD,
+                                       fillet_radii_mm=None))
+
+section("D8 UNMAKEABLE — the overhang half, at least")
+steep = state_text([body("MugBody", max_overhang_deg=62.5)])
+check("the worst overhang is reported", "worst overhang 62.5°" in steep)
+check("  ...against the rule, so the number means something",
+      "needs support to print" in steep)
+check("an overhang inside the rule is reported without the warning",
+      "needs support" not in state_text([body("MugBody", max_overhang_deg=20.0)]))
+# The half that is still genuinely absent. Asserting the limit (rather than
+# `check(..., True)`, which cannot fail) means adding a wall measurement will
+# trip this and prompt a rubric update — which is exactly what happened to the
+# radius and opening entries that used to sit here.
 rich = state_text([body("MugBody")], FULL_BUILD)
-for absent, what in [("opening", "a grip's clear opening"),
-                     ("radius", "a per-feature fillet radius"),
-                     ("wall", "wall thickness")]:
-    check(f"the state carries no {what} — still vision-only",
-          absent not in rich.lower())
+check("the state still carries no wall thickness — that half is vision-only",
+      "wall" not in rich.lower())
+
+section("vision-only defects have a delivery mechanism")
 
 PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
 check("the inspector is handed the review image",
@@ -195,4 +221,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=42))
