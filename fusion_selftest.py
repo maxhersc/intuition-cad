@@ -12,6 +12,9 @@ So this drives the real bridge and asserts what the prompts promise:
 
   * the configured NVIDIA models still exist — they get retired, and a 410
     mid-run looks like a broken pipeline rather than a dead model;
+  * a run starts from a clean sheet — an empty document is left alone, and one
+    holding a previous run's work is moved out of without anything being
+    deleted. Building on the leftovers is the largest error class in the logs;
   * the helpers the agents are told they have are actually injected;
   * poly() closes a profile, and profile_of() explains an empty one;
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
@@ -51,6 +54,62 @@ HELPER_PROBE = (
     "missing = [n for n in %r if n not in present]\n"
     "print('MISSING:' + ','.join(missing))"
 )
+
+#: Drives llm.FRESH_DOCUMENT_SCRIPT — interpolated at `%s`, so this checks the
+#: SHIPPED script rather than a copy of it — against both branches it has:
+#: an empty document (must be left alone) and one holding a previous run's
+#: work (must be moved out of, without deleting anything).
+#:
+#: `design` and `root` are rebound to the scratch document because the add-in
+#: injects them for the document that was active when the request arrived. Both
+#: scratch documents are closed in the `finally`; the add-in's own handle points
+#: at the user's document the whole time and is never the one closed.
+FRESH_DOCUMENT_PROBE = """\
+kind = getattr(adsk.core.DocumentTypes, "FusionDesignDocumentType", 0)
+dirty = app.documents.add(kind)
+fresh = None
+try:
+    design = adsk.fusion.Design.cast(app.activeProduct)
+    root = design.rootComponent
+
+    # Branch 1: nothing here yet, so nothing should happen.
+{script}
+    if app.activeDocument is not dirty:
+        # Two causes, indistinguishable from here and equally bad: an EMPTY
+        # document was moved out of, or documents.add() did not bring the new
+        # document forward. Either way the build lands in the wrong document
+        # while the run reports a clean sheet.
+        raise RuntimeError('the active document is not the one just created '
+                           '— a build would land in the WRONG DOCUMENT')
+
+    # Branch 2: put a previous run's leftovers in it. A parameter alone is
+    # enough, and is the exact collision that fails 74 times in the logs.
+    design.userParameters.add('ai_cad_selftest_leftover', val_mm(10), 'mm', '')
+    before = app.documents.count
+
+{script}
+    fresh = app.activeDocument
+    left = adsk.fusion.Design.cast(
+        dirty.products.itemByProductType('DesignProductType'))
+    made = adsk.fusion.Design.cast(app.activeProduct)
+    print('MOVED_IS_ACTIVE ' + str(fresh is not dirty
+                                   and app.documents.count == before + 1))
+    print('MOVED_IS_EMPTY ' + str(made.userParameters.count == 0
+                                  and made.timeline.count == 0
+                                  and made.rootComponent.bRepBodies.count == 0))
+    print('LEFT_INTACT ' + str(left.userParameters.itemByName(
+        'ai_cad_selftest_leftover') is not None))
+finally:
+    if fresh is not None and fresh is not dirty:
+        fresh.close(False)
+    dirty.close(False)
+    print('SCRATCH CLOSED active=' + app.activeDocument.name)
+"""
+
+
+def _indent(text, prefix):
+    return "".join(prefix + ln if ln.strip() else ln
+                   for ln in text.splitlines(keepends=True))
 
 
 def record(status, label, detail=""):
@@ -170,6 +229,42 @@ def main() -> int:
         if missing:
             record(INFO, "→ the installed add-in is out of date",
                    "run: python install_action_runner_addin.py")
+
+    # ── 1b. a run starts from a clean sheet ──────────────────────────────
+    # Building on the previous run's leftovers is the largest error class in
+    # this project's logs (see CLAUDE.md), and llm.FRESH_DOCUMENT_SCRIPT is
+    # what stops it. Everything it does is Fusion-side, so this is the only
+    # place it can be checked. Driven against the SHIPPED constant rather than
+    # a copy, so the two cannot drift.
+    #
+    # Both scratch documents are held in local variables and closed in the
+    # finally, and the add-in's own design handle points at the user's document
+    # throughout — it is never the one being closed.
+    llm.console.print("\n[bold]A run starts from a clean sheet[/]")
+    probe = FRESH_DOCUMENT_PROBE.format(
+        script=_indent(llm.FRESH_DOCUMENT_SCRIPT, "    "))
+    ok, response = run(probe, "the fresh-document script runs in Fusion")
+    if ok:
+        out = response.get("stdout", "")
+        record(PASS if "ALREADY EMPTY" in out else FAIL,
+               "an empty document is left alone",
+               "otherwise every run costs the user a new tab for nothing")
+        record(PASS if "MOVED TO A NEW DOCUMENT" in out else FAIL,
+               "a document holding a previous run's work is moved out of",
+               next((ln for ln in out.splitlines()
+                     if ln.startswith("MOVED")), "no MOVED line"))
+        record(PASS if "MOVED_IS_ACTIVE True" in out else FAIL,
+               "the new document is the ACTIVE one",
+               "every later bridge request re-casts from app.activeProduct, so "
+               "the build lands in the wrong document if this is False")
+        record(PASS if "MOVED_IS_EMPTY True" in out else FAIL,
+               "...and it is empty — no parameters, no timeline, no bodies")
+        record(PASS if "LEFT_INTACT True" in out else FAIL,
+               "the document it left still holds everything it had",
+               "a design tool does not get to delete what the user had open")
+        record(PASS if "SCRATCH CLOSED" in out else FAIL,
+               "both scratch documents were closed again",
+               "the user's own design was never touched")
 
     # ── 2. poly() closes a profile; profile_of() explains an open one ────
     llm.console.print("\n[bold]Sketch helpers[/]")
