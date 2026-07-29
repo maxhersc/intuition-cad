@@ -368,7 +368,7 @@ check("nor is one whose spec calls it an assembly",
 section("D4 built — a vessel that was never hollowed")
 lump = check_geometry(plan(), state({"bbox_fill": 0.78}))
 check("a mug filling 78% of its box is blocked", "D4" in blocking(lump))
-check("  ...quoting the number that says so", "78%" in lump[0].text)
+check("  ...quoting the number that says so", "78.0%" in lump[0].text)
 check("a shelled one at 31% is silent",
       not check_geometry(plan(), state({"bbox_fill": 0.31})))
 check("a solid non-vessel is fine",
@@ -437,7 +437,7 @@ check("a straight-sided revolve under a plan that declared a taper is blocked",
 # its failures, not abort the module on an IndexError and hide the rest.
 d2 = " ".join(f.text for f in cyl if f.code == "D2")
 check("  ...naming the constant, so the reader can check the arithmetic",
-      "0.785" in d2 and "cylinder" in d2)
+      "78.5%" in d2 and "cylinder" in d2)
 check("  ...and overriding the builder's default 'a later step clears this'",
       "does NOT clear itself" in d2)
 check("  ...and giving the profile that fixes it", "foot_r < rim_r" in d2)

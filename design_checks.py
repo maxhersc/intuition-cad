@@ -639,7 +639,7 @@ def _hollow_findings(bodies, fam_name, fam) -> list[Finding]:
     if fill is not None and fill >= VESSEL_SOLID_FILL:
         findings.append(Finding(
             "D4",
-            f"'{body.get('name', '?')}' fills {fill:.0%} of its own bounding box. A "
+            f"'{body.get('name', '?')}' fills {fill:.1%} of its own bounding box. A "
             f"shelled {fam_name} sits far below the solid of the same envelope, so "
             f"at {fill:.0%} this was never hollowed — it is a solid lump.",
             blocking=True))
@@ -738,8 +738,8 @@ def _form_findings(bodies, plan, intent) -> list[Finding]:
             continue
         return [Finding(
             "D2",
-            f"'{body.get('name', '?')}' fills {fill:.3f} of its bounding box "
-            f"across {faces} faces. That is {shape} — {exact:.3f} exactly — "
+            f"'{body.get('name', '?')}' fills {fill:.1%} of its bounding box "
+            f"across {faces} faces. That is {shape} — {exact:.2%} exactly — "
             f"and this plan declares a shaped silhouette. The taper was not "
             f"built: the half-profile is a straight rectangle, so the part is "
             f"the primitive the design was supposed to move away from.\n"

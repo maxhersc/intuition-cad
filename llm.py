@@ -512,7 +512,12 @@ def format_state_for_prompt(state: dict | None) -> str:
             extra = ""
             fill = b.get("bbox_fill")
             if fill is not None:
-                extra += f"  fills {fill:.0%} of its box"
+                # One decimal, not zero: a right cylinder is π/4 = 78.5% and a
+                # 1° draft is 75.5%, so whole percents are enough for "is this
+                # hollow" but not for "did the taper get built" — and the
+                # builder is told to read this number for exactly that. At 0dp
+                # both 78.0% and 78.5% render as "78%".
+                extra += f"  fills {fill:.1%} of its box"
             foot = b.get("base_footprint_mm2")
             if foot is not None:
                 extra += f"  base {foot:.0f} mm²"

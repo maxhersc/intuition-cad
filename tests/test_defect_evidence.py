@@ -76,9 +76,11 @@ section("D2 NOT AN OBJECT / D4 HOLLOW MISSING — fill ratio")
 solid = state_text([body("MugBody", bbox_fill=0.78, volume_cm3=282.7)])
 shelled = state_text([body("MugBody", bbox_fill=0.31)])
 check("a never-shelled vessel reads differently from a shelled one",
-      "fills 78%" in solid and "fills 31%" in shelled)
+      "fills 78.0%" in solid and "fills 31.0%" in shelled)
 cone = state_text([body("MugBody", bbox_fill=0.26, base_footprint_mm2=0.0)])
-check("a cone's fill ratio is visible", "fills 26%" in cone)
+# One decimal, because whole percents cannot separate a right cylinder
+# (78.5%) from a shallow taper — the D2 discriminator.
+check("a cone's fill ratio is visible", "fills 26.0%" in cone)
 
 section("D5 DISJOINT — separate bodies that should be one")
 two = state_text([body("MugBody"), body("Handle", volume_cm3=8.0)])

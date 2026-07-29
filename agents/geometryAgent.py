@@ -269,13 +269,14 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   Read the plan's two diameters and put them in as the two x values. A taper
   means the base is NARROWER THAN THE RIM BUT STILL WIDE; taking the base to
   x=0 makes a cone, not a taper.
-  THIS IS MEASURED AND IT BLOCKS. A straight-sided revolve comes back with
-  bbox_fill 0.785 — π/4, the exact signature of a right cylinder — and the
-  harness fails the build on it whenever the plan declared a taper. Any real
-  taper lands well below: Ø87.5 → Ø73 gives 0.662. A draft is drawn INTO this
-  profile and never added afterwards, so a later step cannot rescue it — check
-  bbox_fill in the state right after the revolve, and if it is 0.785, redo THIS
-  step before building anything on top of it.
+  THIS IS MEASURED AND IT BLOCKS. A straight-sided revolve comes back as
+  "fills 78.5% of its box" — π/4, the exact signature of a right cylinder — and
+  the harness fails the build on it whenever the plan declared a taper. Any
+  real taper lands well below: Ø87.5 → Ø73 gives 66.2%, and even a 1° draft
+  gives 75.5%. A draft is drawn INTO this profile and never added afterwards,
+  so a later step cannot rescue it — read that percentage in the state right
+  after the revolve, and if it is 78.5%, redo THIS step before building
+  anything on top of it.
   VERIFY IT LANDED THE RIGHT WAY UP rather than trusting the sign: after the
   revolve, read the bounding box. min z should be ~0 (the part sits on the
   origin plane), and the base_footprint_mm2 in the returned state should match

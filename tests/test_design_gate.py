@@ -188,7 +188,8 @@ text = llm.format_state_for_prompt({
 })
 print(text.split("Sketches")[0].rstrip())
 check("the un-standable body is flagged", "NO FLAT BASE" in text)
-check("fill ratio is reported", "fills 26%" in text and "fills 31%" in text)
+check("fill ratio is reported",
+      "fills 26.0%" in text and "fills 31.0%" in text)
 check("a real footprint is reported", "base 2827 mm²" in text)
 check("the good body is not flagged", "NO FLAT BASE" not in text.split("Mug")[1])
 check("bodies with neither field still format",

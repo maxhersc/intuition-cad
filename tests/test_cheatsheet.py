@@ -374,7 +374,7 @@ for sheet in MIN_BLOCKS:
     if not TEACHES_DIMENSIONS.search(prompt):
         continue
     check(f"{sheet}: names the fill ratio a straight revolve reports",
-          "0.785" in prompt)
+          "78.5%" in prompt)
     check(f"  {sheet}: says the taper is drawn INTO this profile, not added later",
           re.search(r"drawn\s+INTO\s+this\s+profile", prompt, re.I) is not None)
 

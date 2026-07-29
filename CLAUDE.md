@@ -550,6 +550,14 @@ measurable is the only moment it is supposed to appear. The finding therefore
 says outright that it does **not** clear itself in a later step, overriding
 `_BLOCKING_ACTION["builder"]`'s default reading.
 
+**The state text now prints the fill to one decimal, and it had to.** At
+`{fill:.0%}` the builder read "fills 79%", so the number the cheatsheet tells
+it to check — the π/4 signature — was not in what it was shown, and 78.0% and
+78.5% were the same string. Whole percents are enough for "is this hollow"
+(the D4 divide is 55%) and useless for "did the taper get built", where the
+whole question is a 3-point gap. The state, the finding and both cheatsheets
+now all say 78.5%.
+
 **The cause was the worked example, not the model.** `test_cheatsheet` already
 records that the builders reproduce these snippets almost verbatim, and the
 REVOLVE recipe's primary line was a rectangle with the taper described two

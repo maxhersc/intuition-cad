@@ -246,10 +246,11 @@ lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
 # sketching a straight rectangle for a plan that asked for a taper:
 #   WRONG:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])   # a tin can
 #   RIGHT:  poly(s, [(0, 0), (36.5, 0), (43.5, -97), (0, -97)])   # Ø73 foot
-# A straight-sided revolve reports bbox_fill 0.785 — π/4, the exact signature
-# of a right cylinder. Any real taper lands well below (Ø87.5 → Ø73 is 0.662).
-# Draft is drawn INTO this profile, never added later, so read bbox_fill right
-# after the revolve and redo THIS step if it comes back 0.785.
+# A straight-sided revolve comes back as "fills 78.5% of its box" — π/4, the
+# exact signature of a right cylinder. Any real taper lands well below (Ø87.5 →
+# Ø73 is 66.2%; even a 1° draft is 75.5%). Draft is drawn INTO this profile,
+# never added later, so read that percentage right after the revolve and redo
+# THIS step if it comes back 78.5%.
 prof = sketch.profiles.item(0)
 revolves = root.features.revolveFeatures
 revInput = revolves.createInput(
