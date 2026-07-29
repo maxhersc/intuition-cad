@@ -157,6 +157,32 @@ reasons well about form. The two fast entries above are reasoning models; the
 49B needs a `/no_think` system turn, and with thinking off its design judgement
 is untested here.
 
+**First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
+configured default for both roles):**
+
+| brief | blocking findings | seconds |
+|---|---|---|
+| a standard coffee mug | **1 — D2** | 138 |
+| a cube 20 mm on each side | 0 | 195 |
+| a slim vase for single stems | 0 | 700 |
+
+Two things fall out of three calls, and both matter more than the 2/3 score.
+
+**Latency on a real agent prompt is worse than the stub says.** The table above
+this one measures a tiny probe at 52–212 s; the *planner's* prompt — the whole
+of `DESIGN_KNOWLEDGE` plus the example — measures **138–700 s**, and 700 s is
+one call taking twelve minutes. That is the first time the loop-closing problem
+has been measured on a prompt the pipeline actually sends, and it is the
+strongest evidence yet that the default has to change.
+
+**The mug brief still came back as a transcription, and `_intent_findings`
+still caught it.** That D2 is against the example **as rewritten in this
+branch** — so the model copies whatever example it is shown, rewriting it does
+not stop that, and the string-equality check is what stops it. This is the
+first *live* confirmation that the check is load-bearing rather than a guard
+against a pattern that had already passed. Do not remove it on the grounds that
+the example got better.
+
 **`python model_bench.py --design` answers the half of that which is pure
 text.** "Judge it from a real run" was the right instinct and it has never
 happened, so the default has stayed where it is and no logged run has reached
