@@ -503,7 +503,9 @@ STRATEGY
    - Filleting every edge at once often fails on one bad edge and takes the
      whole feature with it. Prefer selecting the edges you mean; if a
      select-all fillet fails, halve the radius or drop to the specific edges —
-     never abandon the pass.
+     do not abandon the pass on the first error. Work down that ladder, not
+     round it: re-sending the same selection at the same radius is not a
+     retry. If the ladder runs out, rule 10 applies.
    - Keep to ONE radius family (R, 2R, 3R derived from the wall thickness)
      rather than a different radius per feature.
 8. CHECK EACH FEATURE AS YOU GO, not just at the end. After a sketch, print
@@ -521,9 +523,29 @@ STRATEGY
      a value near 0.26 means you built a cone;
    - the timeline contains the fillet/chamfer features.
    If any check fails, fix it and re-check instead of calling done.
-10. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
+10. KNOW WHEN AN OPERATION IS NOT GOING TO WORK, and stop paying for it.
+    Everything above tells you to retry, and for the first two attempts that is
+    right. It stops being right after that: an operation that has failed three
+    times with the same error is not a values problem you are one edit away
+    from fixing, and every further attempt is a step the rest of the plan does
+    not get. Builds here have spent 10, 12 and 19 consecutive steps on one
+    operation and delivered nothing at all.
+    After roughly three failed attempts at the SAME operation:
+    - Build everything else in the plan FIRST, so that whatever happens to this
+      one feature, a usable part exists. Come back to it at the end.
+    - Then try it ONE different way — a different API route, a simpler form of
+      the feature (a chamfer where a fillet will not take, fewer edges, a
+      smaller radius), or a coarser version of it.
+    - If that fails too, call "done" and name it: which operation, what the
+      error was, what you tried. That is a complete, honest result and the
+      reviewer can act on it. Flailing until the harness stops you is not — the
+      harness WILL stop a build that keeps failing, and then nothing you were
+      still planning to build gets built.
+    Use "pause" instead only when a person could actually unblock you (an
+    ambiguous requirement, a missing decision). A Fusion API error is not that.
+11. WHEN A CRITIQUE IS PROVIDED (a review loop sent you improvement proposals),
     implement exactly those fixes on top of the current geometry — do not
     rebuild from scratch.
-11. Call "done" as soon as the geometry matches the plan and the design intent.
+12. Call "done" as soon as the geometry matches the plan and the design intent.
     Do NOT apply materials and do NOT add features the plan did not ask for.
 """

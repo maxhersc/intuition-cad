@@ -864,6 +864,12 @@ function handle(ev){
     case "materials_plan": mutate(r => { r.meta = ev.material + (ev.process?" · "+ev.process:""); r.log.push({label:"material", text: ev.material}); }); break;
     case "build_done": mutate(r => r.log.push({cls:"ok", mark:"✓ ", text: ev.summary})); break;
     case "build_capped": mutate(r => r.log.push({cls:"bad", mark:"! ", text:`build stopped at the step cap after ${ev.steps} steps — the plan was not finished`})); break;
+    // Distinct from build_capped on purpose. A capped build ran out of budget
+    // still working; a stalled one was stopped BY the harness for going in
+    // circles, and the reason is the whole point of showing it — the user's
+    // complaint was watching builder after builder pile up hitting errors with
+    // nothing saying why, or that anything had noticed.
+    case "build_stalled": mutate(r => r.log.push({cls:"bad", mark:"! ", text:`build stopped after ${ev.steps} steps — no longer making progress: ${ev.reason}`})); break;
     case "state": mutate(r => {
       if (!ev.state) return;
       const b=ev.state.bodies?.length||0, p=ev.state.parameters?.length||0;

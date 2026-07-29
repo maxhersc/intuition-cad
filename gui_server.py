@@ -241,9 +241,36 @@ def _run_demo(text: str) -> None:
     step(0.8, {"kind": "script_result", "ok": True, "stdout": "Extruded: Bracket", "error": None})
     step(0.2, {"kind": "state", "state": state2, "state_text": ""})
     step(0.2, {"kind": "render"})
-    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "done", "step": 2})
-    step(0.2, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
-               "summary": "Bracket body built: 40x20x5 mm with 2 mm fillets."})
+
+    # The builder then guesses at the hole cut and gets nowhere, until the
+    # harness stops it. This is the other UI surface --demo could not reach,
+    # and it is why the inspector below finds only one hole — before it, the
+    # demo asserted a missing feature with nothing on screen to explain it.
+    # Five in a row is not a round number chosen for the demo: it is
+    # pipeline.STALL_CONSECUTIVE_FAILURES, measured off the run logs.
+    hole_errors = [
+        "RuntimeError: 3 : Bad index parameter",
+        "AttributeError: 'BRepFace' object has no attribute 'normal'",
+        "TypeError: in method 'ExtrudeFeatures_createInput', argument 2 of "
+        "type 'adsk::fusion::FeatureOperations'",
+        "RuntimeError: 2 : InternalValidationError : xlTool",
+        "RuntimeError: 3 : Some input argument is invalid.",
+    ]
+    for i, err in enumerate(hole_errors, start=2):
+        step(0.25, {"kind": "tool", "agent": "geometryAgent",
+                    "tool": "run_script", "step": i})
+        step(0.15, {"kind": "script", "agent": "geometryAgent",
+                    "code": "hs = root.sketches.add(root.xYConstructionPlane)\n"
+                            "hs.sketchCurves.sketchCircles.addByCenterRadius("
+                            f"p3d(15,0), mm(2))   # attempt {i - 1}\n"
+                            "ci = ext.createInput(hs.profiles.item(1), "
+                            "adsk.fusion.FeatureOperations.CutFeatureOperation)"})
+        step(0.3, {"kind": "script_result", "ok": False, "stdout": "",
+                   "error": f'  File "<fusion_script>", line 3\n{err}'})
+    step(0.4, {"kind": "build_stalled", "agent": "geometryAgent",
+               "phase": "geometry", "steps": len(hole_errors) + 1,
+               "reason": "5 scripts in a row failed with nothing built "
+                         "between them"})
 
     step(0.6, {"kind": "stage", "label": "Reviewing geometry", "agent": "analysisAgent"})
     step(0.6, {"kind": "verdict", "phase": "geometry", "passed": False,

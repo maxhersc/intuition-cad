@@ -428,6 +428,174 @@ check("  ...and the fresh outcome replaces the old one when it ends",
       capped.build_outcome.ended == "done"
       and capped.build_outcome.summary == "rebuilt")
 
+section("a build that cannot execute is stopped, not run to the cap")
+# The complaint this section exists for: "it just keeps adding more geometry
+# agents and after a while they all just hit errors." Two multipliers produced
+# that. Inside one build, the only exits were `done` and the 40-step cap, so an
+# operation that could not be made to work consumed every remaining step — 7 of
+# the 18 logged builds ended on 5+ consecutive failures, one wasting 19. Then
+# the review loop restarted the builder with a FRESH full cap however badly the
+# last attempt had gone: 20260726_192528 ran 39 steps into the cap, was
+# critiqued, and started another builder for 8 more.
+builder_calls: list[str] = []
+#: A DIFFERENT error every time, which is the harder half to catch — it is the
+# agent guessing at the API rather than re-sending one bad call, so no two
+# errors match and the same-signature guard never fires. Only the consecutive
+# count sees it. (The identical-error case is covered in test_retry_escalation,
+# and would stop this build a step sooner.)
+_errno = iter(range(1, 99))
+
+
+def _fusion_fails(script):
+    n = next(_errno)
+    return {"status": "failure", "stdout": "", "state": STATE,
+            "render_updated": False,
+            "error": ('Traceback (most recent call last):\n'
+                      f'  File "<fusion_script>", line {n}, in <module>\n'
+                      f"RuntimeError: {n} : a different problem each time")}
+
+
+def _always_fails(agent, prompt, image_path=None, status=None):
+    builder_calls.append(agent)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "try the fillet again", "tool": "run_script",
+         "script": "print('fillet')"}), agent)
+
+
+_saved_decision = pipeline.get_agent_decision
+_saved_run = pipeline.run_script_in_fusion
+pipeline.get_agent_decision = _always_fails
+pipeline.run_script_in_fusion = _fusion_fails
+
+stalling = pipeline.PipelineContext(brief="mug")
+stalling.plan, stalling.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+stalling.state = STATE
+stall_outcome = pipeline.run_builder("geometryAgent", stalling, "geometry",
+                                     None, lambda *a, **k: None)
+
+check("a build that only fails ends 'stalled', not 'cap'",
+      stall_outcome.ended == "stalled", stall_outcome.ended)
+check("  ...after the measured threshold, not the full cap",
+      stall_outcome.steps_used == pipeline.STALL_CONSECUTIVE_FAILURES,
+      f"{stall_outcome.steps_used} steps, cap is {pipeline.MAX_BUILDER_STEPS}")
+check("  ...so the agent calls stop there too — the call is what costs 60-1000 s",
+      len(builder_calls) == pipeline.STALL_CONSECUTIVE_FAILURES,
+      f"{len(builder_calls)} calls instead of {pipeline.MAX_BUILDER_STEPS}")
+check("  ...and the reason is recorded, not just the fact",
+      "in a row" in stall_outcome.stall_reason, stall_outcome.stall_reason)
+
+# A stall reads differently from a cap to everyone downstream: a capped build
+# was still working when the budget ran out, so its missing features might come
+# good on a retry. A stalled one had stopped getting anywhere.
+stall_reviewer = pipeline._build_outcome_block(stalling, "reviewer", "geometry")
+stall_builder = pipeline._build_outcome_block(stalling, "builder", "geometry")
+check("the reviewer is told the harness stopped it, not that it ran out",
+      "STOPPED it early" in stall_reviewer and "ran out of steps" not in stall_reviewer)
+check("  ...and that the missing feature could not be made to work",
+      "could not be made to work" in stall_reviewer)
+check("  ...and not to propose the same fix that already stalled",
+      "same stall" in stall_reviewer)
+check("the next builder is told to build what works first",
+      "so a stop leaves a usable part behind" in stall_builder)
+still_capped = pipeline.PipelineContext(brief="mug")
+pipeline._record_outcome(
+    still_capped, "geometry", "cap",
+    [{"tool": "run_script", "status": "failure", "error": FILLET_ERR}] * 3, "")
+check("a capped build still reads as having run out of budget, not stalled",
+      "ran out of steps"
+      in pipeline._build_outcome_block(still_capped, "reviewer", "geometry")
+      and "STOPPED it early"
+      not in pipeline._build_outcome_block(still_capped, "reviewer", "geometry"))
+
+section("the review loop stops adding builders")
+review_calls: list[str] = []
+
+
+def _by_agent(agent, prompt, image_path=None, status=None):
+    review_calls.append(agent)
+    if agent in pipeline.BUILDER_AGENTS:
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "retry", "tool": "run_script",
+             "script": "print('retry')"}), agent)
+    if agent == "analysisAgent":
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "unfinished", "tool": "verdict", "pass": False,
+             "issues": ["D1: no fillets."]}), agent)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "fix", "tool": "proposals",
+         "proposals": ["Fillet the rim at R2."]}), agent)
+
+
+asked: list[str] = []
+_saved_ask = pipeline.ask_user
+pipeline.get_agent_decision = _by_agent
+pipeline.ask_user = lambda q: (asked.append(q), "accept")[1]
+
+looping = pipeline.PipelineContext(brief="mug")
+looping.plan, looping.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+looping.state = STATE
+pipeline.build_and_review("geometryAgent", looping, "geometry", lambda *a, **k: None)
+
+builds = review_calls.count("geometryAgent")
+check("a stalled build is NOT handed a critique and run again",
+      review_calls.count("critiqueAgent") == 0,
+      "the critique cannot help — the problem was never the design")
+check("  ...so exactly one builder runs, not one per review iteration",
+      builds == pipeline.STALL_CONSECUTIVE_FAILURES,
+      f"{builds} builder calls in the whole phase")
+check("  ...and the inspector still gets to see what was built",
+      review_calls.count("analysisAgent") == 1,
+      "stopping early is what finally lets the run REACH the inspector")
+check("the user is asked, rather than the loop deciding for itself",
+      len(asked) == 1)
+check("  ...and told it stalled, not that it failed 5 reviews",
+      asked and "stopped early" in asked[0] and "5 attempts" not in asked[0],
+      asked[0].splitlines()[0] if asked else "(never asked)")
+
+section("a phase cannot spend more than its whole budget on building")
+# The other half: a builder that never fails but never finishes either. Each
+# rebuild used to get a fresh MAX_BUILDER_STEPS regardless of what was already
+# spent, so the worst case was 6 builders x 40 = 240 agent calls for one phase.
+step_calls: list[str] = []
+
+
+def _never_done(agent, prompt, image_path=None, status=None):
+    step_calls.append(agent)
+    if agent in pipeline.BUILDER_AGENTS:
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "more", "tool": "run_script",
+             "script": "print('more')"}), agent)
+    if agent == "analysisAgent":
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "not yet", "tool": "verdict", "pass": False,
+             "issues": ["D1: no fillets."]}), agent)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "fix", "tool": "proposals", "proposals": ["Fillet R2."]}), agent)
+
+
+pipeline.get_agent_decision = _never_done
+pipeline.run_script_in_fusion = _saved_run       # every script succeeds again
+endless = pipeline.PipelineContext(brief="mug")
+endless.plan, endless.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+endless.state = STATE
+pipeline.build_and_review("geometryAgent", endless, "geometry", lambda *a, **k: None)
+
+spent = step_calls.count("geometryAgent")
+check("the phase's builder steps are capped across ALL attempts",
+      spent == pipeline.MAX_PHASE_BUILDER_STEPS,
+      f"{spent} steps; without this it was up to "
+      f"{6 * pipeline.MAX_BUILDER_STEPS}")
+check("  ...which is more than one build's worth, so a rebuild is still possible",
+      pipeline.MAX_PHASE_BUILDER_STEPS > pipeline.MAX_BUILDER_STEPS)
+check("  ...and no single attempt exceeds the per-build cap either",
+      pipeline.MAX_BUILDER_STEPS < pipeline.MAX_PHASE_BUILDER_STEPS <= 2 * pipeline.MAX_BUILDER_STEPS)
+check("the loop ends by asking the user, not by silently giving up",
+      len(asked) == 2 and "budget" in asked[1], asked[-1].splitlines()[0])
+
+pipeline.get_agent_decision = _saved_decision
+pipeline.run_script_in_fusion = _saved_run
+pipeline.ask_user = _saved_ask
+
 section("run log")
 logged = sorted(p.name.split("_", 1)[1] for p in tmp.iterdir() if p.is_dir())
 check("the spec is recorded", "requirementsAgent" in logged)
@@ -436,4 +604,4 @@ check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=83))
+raise SystemExit(report(min_checks=100))

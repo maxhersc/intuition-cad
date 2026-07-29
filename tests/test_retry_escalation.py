@@ -1,8 +1,14 @@
-"""pipeline._retry_block — notice a run of DIFFERENT errors, not just repeats.
+"""pipeline._retry_block / _stall_reason — notice a build going nowhere, and
+eventually stop it.
 
 Replays the failure sequence from self_correction_logs/20260725_203429, where
 a build spent 8 of 13 steps guessing at the API and escalation never fired
-because no two errors matched.
+because no two errors matched; and 20260728_224517, where the escalation was
+silenced by the agent taking its advice.
+
+The stall thresholds get false-positive coverage as well as detection, for the
+reason design_checks does: stopping a build that would have recovered throws
+away real work, so the boundary matters as much as the catch.
 """
 
 from _harness import check, report, section
@@ -10,6 +16,8 @@ from _harness import check, report, section
 import pipeline
 
 STUCK = pipeline.STUCK_AFTER_FAILURES
+STALL_RUN = pipeline.STALL_CONSECUTIVE_FAILURES
+STALL_SAME = pipeline.STALL_REPEATED_ERROR
 
 
 def fail(err):
@@ -18,6 +26,11 @@ def fail(err):
 
 def ok():
     return {"tool": "run_script", "status": "success", "error": None}
+
+
+def state():
+    """A get_state step, as run_builder records it — status "success"."""
+    return {"tool": "get_state", "status": "success", "state_text": "..."}
 
 
 def tb(last_line, line_no=2):
@@ -101,4 +114,114 @@ ordinary = [{"tool": "run_script", "status": "failure",
 check("an ordinary NameError is not blamed on the add-in",
       "IS NOT AVAILABLE" not in pipeline._retry_block(ordinary))
 
-raise SystemExit(report(min_checks=18))
+section("taking the advice must not silence the advice")
+# self_correction_logs/20260728_224517. The escalation above tells the agent to
+# "call get_state and read what actually exists right now". get_state is
+# recorded with status "success", and _retry_block keyed off steps[-1] — so the
+# step AFTER a get_state got no retry block at all: no error, no history
+# pointer, no escalation. The agent re-sent the same script, and the run went
+# fail / get_state / fail / get_state / fail with the SAME
+# `'Point3D' object is not callable` four times without ever being told.
+POINT3D = tb("TypeError: 'Point3D' object is not callable", 12)
+after_state = pipeline._retry_block([fail(POINT3D), state()])
+check("a get_state between failures does not hide the failure",
+      "YOUR LAST ATTEMPT FAILED" in after_state,
+      "the step after a get_state used to get no retry block at all")
+check("  ...and the error itself still reaches the agent",
+      "Point3D" in after_state)
+check("  ...and a get_state does not count as progress",
+      "SAME error" in pipeline._retry_block(
+          [fail(POINT3D), state(), fail(POINT3D), state()]))
+
+# The real interleaving from that run, script-only: 4 fails, one good script,
+# then the Point3D loop. The consecutive counter must survive the get_states.
+REAL_224517 = [fail(POINT3D), state(), fail(POINT3D), state(), fail(POINT3D)]
+check("consecutive failures are counted over scripts, not steps",
+      f"{STUCK} failed scripts in a row" in pipeline._retry_block(REAL_224517)
+      or "SAME error" in pipeline._retry_block(REAL_224517),
+      "3 failed scripts with 2 get_states mixed in is still 3 in a row")
+
+# ...but a genuinely successful SCRIPT must still reset it, or the block would
+# nag about a wall the build has already climbed over.
+check("a successful script still resets the counter",
+      pipeline._retry_block([fail(POINT3D), fail(POINT3D), ok()]) == "")
+
+section("the builder is warned before the harness stops it")
+# A guard that only cuts the flailing off leaves the reviewer a build that
+# ended mid-sentence. Warned, the builder can call done and NAME what beat it,
+# which is a result the reviewer can act on.
+warned = pipeline._retry_block([fail(tb(f"RuntimeError: {i}")) for i in range(STALL_RUN - 1)])
+check("one failure short of the stall, it is told this is the last attempt",
+      "LAST ATTEMPT AT THIS" in warned, f"{STALL_RUN - 1} of {STALL_RUN}")
+check("  ...and that the unbuilt stays unbuilt", "stays unbuilt" in warned)
+check("  ...and is offered done-with-a-named-failure as the exit",
+      'call "done" NOW' in warned and "could not get working" in warned)
+check("earlier failures are NOT warned — two retries are normal and correct",
+      "LAST ATTEMPT AT THIS" not in pipeline._retry_block([fail(tb("RuntimeError: 1"))]))
+same_warn = pipeline._retry_block([fail(POINT3D)] * (STALL_SAME - 1))
+check("the repeated-error path warns at its own threshold too",
+      "LAST ATTEMPT AT THIS" in same_warn, f"{STALL_SAME - 1} of {STALL_SAME}")
+
+section("_stall_reason: when the harness gives up")
+check("a clean build never stalls", pipeline._stall_reason([ok(), ok(), ok()]) == "")
+check("no steps at all never stalls", pipeline._stall_reason([]) == "")
+
+# The measured boundary. The longest run of consecutive failures any logged
+# build RECOVERED from is 4 (20260726_125623, 20260728_224517), so 4 must stay
+# silent and 5 must stop.
+runs_of = [fail(tb(f"RuntimeError: {i} : distinct error", i)) for i in range(STALL_RUN)]
+check(f"{STALL_RUN - 1} consecutive failures do not stall — a real build "
+      f"recovered from that", pipeline._stall_reason(runs_of[:STALL_RUN - 1]) == "")
+stalled = pipeline._stall_reason(runs_of)
+check(f"{STALL_RUN} consecutive failures do", stalled != "")
+check("  ...and the reason names the evidence, not just 'stalled'",
+      "in a row" in stalled and str(STALL_RUN) in stalled, stalled)
+
+# get_state must not launder a streak — this is the same bug as above, in the
+# guard rather than the prompt, and it is the one that would make the whole
+# stop condition unreachable in the exact run that motivated it.
+laundered = []
+for step in runs_of:
+    laundered += [step, state()]
+check("get_state calls between them do not break the streak",
+      pipeline._stall_reason(laundered) != "",
+      "otherwise the observed fail/get_state/fail loop never stalls")
+
+# The second signature: an operation that fails, is worked around, comes back.
+# Never runs up a streak, so consecutive-failures alone would miss it. Most
+# repeats any logged build recovered from is 2.
+def repeated(n):
+    out = []
+    for _ in range(n):
+        out += [fail(POINT3D), ok()]
+    return out
+
+
+check(f"{STALL_SAME - 1} repeats of one error do not stall",
+      pipeline._stall_reason(repeated(STALL_SAME - 1)) == "",
+      "2 is the most a logged build ever recovered from")
+same = pipeline._stall_reason(repeated(STALL_SAME))
+check(f"{STALL_SAME} repeats of one error do, despite the successes between them",
+      same != "", "consecutive-failure counting alone cannot see this")
+check("  ...and the reason quotes the error that kept coming back",
+      "Point3D" in same and f"{STALL_SAME} times" in same, same)
+
+# Different errors interleaved with successes are ordinary progress: a build
+# that hits a new problem, solves it, and hits another is working, not stuck.
+varied = []
+for i in range(STALL_SAME + 2):
+    varied += [fail(tb(f"RuntimeError: {i} : a new problem each time", i)), ok()]
+check("many DIFFERENT errors with progress between them do not stall",
+      pipeline._stall_reason(varied) == "",
+      "solving one problem and meeting the next is a working build")
+
+# Preflight rejections never reach Fusion, but they DO cost an agent call, and
+# the agent call is the resource being conserved here.
+pre = [{"tool": "run_script", "status": "failure", "preflight": True,
+        "error": "The script was NOT sent to Fusion — `_s` is not defined."}
+       ] * STALL_RUN
+check("preflight rejections count toward the stall too",
+      pipeline._stall_reason(pre) != "",
+      "they cost an agent call, which is the expensive part")
+
+raise SystemExit(report(min_checks=38))

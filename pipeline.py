@@ -26,8 +26,15 @@ stays untouched and still works on its own.
 Design decisions the harness commits to (documented so they're easy to change):
   * Every agent may emit {"tool": "pause", "question": ...}. Pauses are surfaced
     to the user through the console, which is the orchestrator's channel.
-  * The harness — not the agents — owns the iteration cap. A review loop runs at
-    most MAX_REVIEW_ITERATIONS analysis passes, then escalates to the user.
+  * The harness — not the agents — owns the iteration cap, and owns knowing
+    when to give up. A review loop runs at most MAX_REVIEW_ITERATIONS analysis
+    passes, a phase spends at most MAX_PHASE_BUILDER_STEPS builder calls across
+    every attempt it makes, and a build that has stopped making progress is
+    stopped by _stall_reason rather than left to spend what remains. All three
+    hand back to the user instead of starting another builder. A builder cannot
+    be relied on to stop by itself — its instructions correctly tell it to
+    retry a failed operation — so an operation that simply cannot be built used
+    to consume every remaining step, in 7 of the 18 logged builds.
   * analysisAgent and critiqueAgent are multimodal: they see the Fusion render
     plus the JSON state, so review is real, not text-only. The image is the
     four-view contact sheet when the add-in can produce one (see
@@ -95,6 +102,16 @@ BUILDER_AGENTS = {"geometryAgent", "materialsAgent"}
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
 MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
+# ...and per PHASE, across the first build and every rebuild the review loop
+# asks for. Without this the cap above bounded nothing that matters: each
+# rebuild started a fresh builder with a fresh 40, so a geometry phase could
+# spend 1 + 4 + 1 = 6 builders x 40 = 240 agent calls, which at the measured
+# 60-1000 s each is days. The one logged run that ever reached the inspector
+# (20260726_192528) did exactly this in miniature — 39 steps into the cap, then
+# a second builder for 8 more — and was abandoned by the user. 60 leaves a full
+# first build plus a 20-step remedial pass, or several shorter attempts; the
+# longest build in the record that produced anything used 33 scripts.
+MAX_PHASE_BUILDER_STEPS = 60
 MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
 MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
@@ -164,8 +181,18 @@ class BuildOutcome:
     """
 
     phase: str
-    ended: str                 #: "done" | "cap"
+    #: "done"    — the builder called done;
+    #: "cap"     — it ran out of steps still working;
+    #: "stalled" — the harness stopped it, because it had stopped making
+    #:             progress. The builder cannot reach this conclusion itself
+    #:             (its instructions push it to keep trying, correctly, for the
+    #:             first retry or two) and before _stall_reason existed nothing
+    #:             else could either, so a dead operation consumed every
+    #:             remaining step in the build.
+    ended: str
     summary: str = ""          #: the builder's own words, when it declared done
+    #: Why the harness stopped it, when `ended` is "stalled".
+    stall_reason: str = ""
     steps_used: int = 0
     scripts_run: int = 0
     failures: int = 0
@@ -1044,6 +1071,40 @@ STUCK_AFTER_FAILURES = 3
 #: Fusion regardless. check_script is a heuristic; Fusion is the ground truth.
 PREFLIGHT_OVERRIDE_AFTER = 2
 
+# ─── Giving up on a build that is going nowhere ───────────────────────────────
+#
+# Both numbers are measured off the 18 logged builds in self_correction_logs,
+# not chosen. Each sits one above the worst case a real build ever RECOVERED
+# from, because the two mistakes cost differently: a threshold too low abandons
+# a build that would have come good, and a threshold too high is the behaviour
+# being fixed — at the measured 60-1000 s per agent call, a dead tail of 19
+# steps is several hours of a run producing nothing at all.
+#
+#: Consecutive failed scripts before the build is abandoned.
+#: The longest run of consecutive failures any logged build recovered from is
+#: 4 (20260726_125623 and 20260728_224517, both of which then died anyway).
+#: Dead tails of 15, 12, 10, 7 and 5 ran on past this point; stopping at 5
+#: would have saved 24 agent calls across the record and cost nothing.
+STALL_CONSECUTIVE_FAILURES = 5
+
+#: Times ONE condensed error signature may appear in a build before it is
+#: abandoned. Catches what consecutive-failures misses: a build that alternates
+#: a failing operation with successful ones and so never runs up a streak. The
+#: most repeats of a single signature any logged build recovered from is 2;
+#: every build that reached 4 (10x, 14x, 7x, 4x, 4x) never got that operation
+#: working at all.
+STALL_REPEATED_ERROR = 4
+
+
+def _scripts(steps: list[dict]) -> list[dict]:
+    """The run_script steps, which are the only ones that can fail.
+
+    get_state and pause are recorded with status "success" because they do
+    succeed — but reading them as progress is what let a build alternate
+    fail / get_state / identical-fail indefinitely (see _retry_block).
+    """
+    return [s for s in steps if s.get("tool") == "run_script"]
+
 
 def _retry_block(steps: list[dict]) -> str:
     """Tell the builder what to do differently after a failed script.
@@ -1060,14 +1121,24 @@ def _retry_block(steps: list[dict]) -> str:
         API. An observed build burned 8 of 13 steps this way (bad profile
         index -> NameError -> bad index -> two invented adsk.core attributes)
         and never escalated, because no two errors matched.
+
+    Judged on the last SCRIPT, not the last step, and that distinction is the
+    whole fix for a third kind of stuck. A get_state is stored with status
+    "success", so keying off `steps[-1]` made this entire block — escalation
+    included — vanish on any step that followed one. The escalation above tells
+    the agent to "call get_state and read what actually exists", so taking that
+    advice silenced the advice: self_correction_logs/20260728_224517 ran
+    fail / get_state / fail / get_state / fail with the SAME
+    `'Point3D' object is not callable` four times, and was never once told so.
     """
-    if not steps or steps[-1].get("status") != "failure":
+    scripts = _scripts(steps)
+    if not scripts or scripts[-1].get("status") != "failure":
         return ""
-    failures = [s for s in steps if s.get("status") == "failure"]
-    signature = llm._condense_error(steps[-1].get("error") or "")
+    failures = [s for s in scripts if s.get("status") == "failure"]
+    signature = llm._condense_error(scripts[-1].get("error") or "")
 
     consecutive = 0
-    for step in reversed(steps):
+    for step in reversed(scripts):
         if step.get("status") != "failure":
             break
         consecutive += 1
@@ -1078,7 +1149,7 @@ def _retry_block(steps: list[dict]) -> str:
     # not a mistake the agent can fix by writing better code, and it will keep
     # failing however many times it is retried. Say so plainly and name the
     # way round it, or the agent spends its budget re-deriving the same wall.
-    stale = llm.missing_injected_helper(steps[-1].get("error") or "")
+    stale = llm.missing_injected_helper(scripts[-1].get("error") or "")
     if stale:
         out += (
             f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session. It is a "
@@ -1118,6 +1189,24 @@ def _retry_block(steps: list[dict]) -> str:
     else:
         out += ("\n\nFix this specific cause before retrying. Do not re-send the same "
                 "call unchanged.")
+
+    # The harness will stop the build on the next failure. Say so, and name the
+    # graceful exit — otherwise the only difference the guard makes is where
+    # the flailing gets cut off, and the inspector still receives a build that
+    # ended mid-sentence rather than one that reported what it could not do.
+    if (consecutive >= STALL_CONSECUTIVE_FAILURES - 1
+            or repeated >= STALL_REPEATED_ERROR - 1):
+        out += (
+            "\n\nLAST ATTEMPT AT THIS. If the next script fails as well, this "
+            "build is stopped here and whatever is unbuilt stays unbuilt — you "
+            "do not get the remaining steps. So do not spend it on another "
+            "variation of the same call. Either make this one count, or, if "
+            "everything else in the plan is already built, call \"done\" NOW "
+            "and say in your summary exactly which operation you could not get "
+            "working and what you last tried. A part delivered with one feature "
+            "missing and named is worth far more than a build that runs out "
+            "mid-retry: the summary reaches the reviewer, and the retries do not."
+        )
     return out + "\n"
 
 
@@ -1137,10 +1226,50 @@ def _critique_block(critique: list[str] | None) -> str:
 RECURRING_ERROR_THRESHOLD = 2
 
 
+def _stall_reason(steps: list[dict]) -> str:
+    """Why this build should be abandoned now, or "" to keep going.
+
+    The builder has no way to conclude "this cannot be built" — its
+    instructions push the other way, and rightly so for one or two retries.
+    Nothing else in the loop could reach that conclusion either: the only exits
+    were `done` and the 40-step cap, so a build with a dead operation in it
+    spent every remaining step on that operation. Seven of the 18 logged builds
+    ended on 5+ consecutive failed scripts, one of them wasting 19.
+
+    Returns a sentence naming the evidence, which is what the user and the
+    reviewer see; the finding is the harness's, so it has to stand on its own.
+    """
+    scripts = _scripts(steps)
+    failures = [s for s in scripts if s.get("status") == "failure"]
+    if not failures:
+        return ""
+
+    consecutive = 0
+    for step in reversed(scripts):
+        if step.get("status") != "failure":
+            break
+        consecutive += 1
+    if consecutive >= STALL_CONSECUTIVE_FAILURES:
+        return (f"{consecutive} scripts in a row failed with nothing built "
+                f"between them")
+
+    counts: dict[str, int] = {}
+    for step in failures:
+        signature = llm._condense_error(step.get("error") or "")
+        if signature:
+            counts[signature] = counts.get(signature, 0) + 1
+    if counts:
+        signature, seen = max(counts.items(), key=lambda pair: pair[1])
+        if seen >= STALL_REPEATED_ERROR:
+            return f"the same error came back {seen} times — {signature}"
+    return ""
+
+
 def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
-                    steps: list[dict], summary: str) -> BuildOutcome:
+                    steps: list[dict], summary: str,
+                    stall_reason: str = "") -> BuildOutcome:
     """Summarise a finished build attempt and store it on *ctx*."""
-    scripts = [s for s in steps if s.get("tool") == "run_script"]
+    scripts = _scripts(steps)
     failures = [s for s in scripts if s.get("status") == "failure"]
 
     counts: dict[str, int] = {}
@@ -1157,8 +1286,8 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
         final = llm._condense_error(scripts[-1].get("error") or "")
 
     outcome = BuildOutcome(
-        phase=phase, ended=ended, summary=summary, steps_used=len(steps),
-        scripts_run=len(scripts), failures=len(failures),
+        phase=phase, ended=ended, summary=summary, stall_reason=stall_reason,
+        steps_used=len(steps), scripts_run=len(scripts), failures=len(failures),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
     return outcome
@@ -1179,8 +1308,9 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
     outcome = ctx.build_outcome
     if outcome is None or outcome.phase != phase:
         return ""
-    capped = outcome.ended == "cap"
-    if not capped and not outcome.recurring and not outcome.final_error:
+    capped  = outcome.ended == "cap"
+    stalled = outcome.ended == "stalled"
+    if not capped and not stalled and not outcome.recurring and not outcome.final_error:
         return ""
 
     lines = []
@@ -1190,6 +1320,18 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
             f"{MAX_BUILDER_STEPS}-step cap with the builder still working, so "
             f"the plan was never completed — whatever is missing is unbuilt, "
             f"not a decision anyone made."
+        )
+    elif stalled:
+        # Deliberately distinguished from the cap. A capped build was still
+        # working when the budget ran out, so its unbuilt features might well
+        # have been built given more steps; a stalled one had stopped getting
+        # anywhere, and the same approach will stall again.
+        lines.append(
+            f"The build did NOT finish. The harness STOPPED it early because it "
+            f"had stopped making progress: {outcome.stall_reason}. It did not "
+            f"run out of budget — it was going nowhere, so whatever is missing "
+            f"is an operation that could not be made to work, not one nobody "
+            f"got round to."
         )
     elif outcome.summary:
         lines.append(f"The builder declared it finished: \"{outcome.summary}\"")
@@ -1201,7 +1343,7 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
                      "the retry did not help:")
         for signature, count in outcome.recurring:
             lines.append(f"  {count}x  {signature}")
-    if outcome.final_error and not capped:
+    if outcome.final_error and not capped and not stalled:
         lines.append(f"\nThe last script also failed: {outcome.final_error}")
 
     if audience == "builder":
@@ -1212,6 +1354,13 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
             "tried, so the call itself is wrong, not the values in it. Reach "
             "for a different API form, or build the feature a different way."
         )
+        if stalled:
+            lines.append(
+                "That previous attempt was stopped for going in circles, and "
+                "this one will be too if it does the same. Build what you can "
+                "get working first, so a stop leaves a usable part behind, and "
+                "leave the operation that failed until last."
+            )
     else:
         lines.append(
             "\nWeigh this when you judge the part. A feature the build never "
@@ -1219,6 +1368,14 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
             "designed out — say so plainly rather than reading intent into it, "
             "and aim your fixes at what the builder could not get working."
         )
+        if stalled:
+            lines.append(
+                "This one was stopped for going in circles, so a fix that just "
+                "says \"add the missing feature\" will produce the same stall. "
+                "Name a DIFFERENT way to get it — another API route, a simpler "
+                "form of the feature, or doing without it — or say plainly that "
+                "the part is acceptable without it."
+            )
     return _hr("HOW THE LAST BUILD ATTEMPT ENDED") + "\n" + "\n".join(lines)
 
 
@@ -1228,10 +1385,17 @@ def run_builder(
     phase: str,
     critique: list[str] | None,
     log,
+    max_steps: int = MAX_BUILDER_STEPS,
 ) -> BuildOutcome:
     """
     Drive a builder agent (geometryAgent/materialsAgent) through its
-    run_script/get_state/done loop until it finishes or hits the step cap.
+    run_script/get_state/done loop until it finishes, stalls, or runs out.
+
+    *max_steps* is what is left of the phase's budget (see build_and_review),
+    never more than MAX_BUILDER_STEPS. A rebuild used to get a fresh full cap
+    however much the previous attempt had already spent, which is how
+    20260726_192528 ran 39 steps into the cap and then immediately started
+    another builder for 8 more.
 
     Returns a BuildOutcome, which is also stored on *ctx* — the reviewers and
     the next build attempt both need to know how this one ended.
@@ -1244,10 +1408,25 @@ def run_builder(
     # otherwise lost exactly when a rebuild is about to repeat them.
     previous_attempt = _build_outcome_block(ctx, "builder", phase)
 
+    max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
     stale_reported: set[str] = set()
     steps: list[dict] = []
-    for step_num in range(1, MAX_BUILDER_STEPS + 1):
+    for step_num in range(1, max_steps + 1):
         raise_if_cancelled()
+
+        # Checked BEFORE the call, not after the step, because the agent call
+        # is the expensive thing here — 60-1000 s of the run. A build that has
+        # proved it cannot execute must not buy one more.
+        stall = _stall_reason(steps)
+        if stall:
+            console.print(f"  [{STYLE_WARNING}]! {agent_name} is not making "
+                          f"progress — {stall}[/]")
+            console.print(f"  [{STYLE_DIM}]  stopping this build with "
+                          f"{max_steps - step_num + 1} step(s) unspent[/]")
+            emit("build_stalled", agent=agent_name, phase=phase,
+                 steps=len(steps), reason=stall)
+            return _record_outcome(ctx, phase, "stalled", steps, "", stall)
+
         history = ""
         if steps:
             history = _hr(f"STEPS SO FAR ({len(steps)})") + "\n" + "\n".join(
@@ -1263,7 +1442,7 @@ def run_builder(
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
             + _retry_block(steps)
-            + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {MAX_BUILDER_STEPS})")
+            + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
         )
 
@@ -1376,7 +1555,7 @@ def run_builder(
         log(agent_name, decision, response)
 
     console.print(f"  [{STYLE_WARNING}]! {agent_name} hit the "
-                  f"{MAX_BUILDER_STEPS}-step build cap[/]")
+                  f"{max_steps}-step build cap[/]")
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")
 
@@ -1472,12 +1651,20 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
     return proposals
 
 
-def _escalate_cap(phase: str, issues: list[str]) -> str:
-    """Ask the user how to proceed after a review loop exhausts its budget."""
-    emit("escalation", phase=phase, issues=issues)
+def _escalate_cap(phase: str, issues: list[str], reason: str = "") -> str:
+    """Ask the user how to proceed when the loop stops without a pass.
+
+    *reason* says which budget ran out. It used to be hardcoded to the review
+    count, which is now only one of three ways out — and telling a user their
+    build "did not pass after 5 attempts" when it was actually stopped on
+    attempt 1 for going in circles describes the wrong problem, so they answer
+    the wrong question.
+    """
+    emit("escalation", phase=phase, issues=issues, reason=reason)
+    why = reason or (f"The {phase} review did not pass after "
+                     f"{MAX_REVIEW_ITERATIONS} attempts.")
     body = (
-        f"The {phase} review did not pass after {MAX_REVIEW_ITERATIONS} attempts.\n"
-        "Outstanding issues:\n" + "\n".join(f"  • {i}" for i in issues)
+        why + "\nOutstanding issues:\n" + "\n".join(f"  • {i}" for i in issues)
         + "\n\nType 'accept' to keep it as-is, 'abort' to cancel, or describe "
           "how you'd like it fixed for one more attempt."
     )
@@ -1487,10 +1674,29 @@ def _escalate_cap(phase: str, issues: list[str]) -> str:
 
 
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> None:
-    """Build, then loop analysis -> critique -> rebuild until pass or cap."""
-    run_builder(agent_name, ctx, phase, critique=None, log=log)
+    """Build, then loop analysis -> critique -> rebuild until pass or budget.
+
+    Three things end the loop besides a pass, and all three hand back to the
+    user rather than starting another builder:
+
+      * the review budget (MAX_REVIEW_ITERATIONS) — the original one;
+      * the build STALLED — the builder stopped making progress. Handing it a
+        critique and starting it again is the single worst thing to do here:
+        the critique cannot help, because the problem was never the design;
+      * the phase ran out of builder steps (MAX_PHASE_BUILDER_STEPS).
+
+    The last two are the fix for the runaway. Every rebuild used to get a fresh
+    full step cap no matter how much had already been spent or how badly the
+    previous attempt had gone, so the loop's answer to a build that could not
+    execute was to run the same builder again, up to five more times.
+    """
+    budget = MAX_PHASE_BUILDER_STEPS
+    outcome = run_builder(agent_name, ctx, phase, critique=None, log=log,
+                          max_steps=budget)
+    budget -= outcome.steps_used
 
     issues: list[str] = []
+    reason = ""
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
         raise_if_cancelled()
         verdict = stage_analysis(ctx, phase, log, attempt=attempt)
@@ -1499,11 +1705,31 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
         issues = verdict.get("issues", [])
         if attempt >= MAX_REVIEW_ITERATIONS:
             break
+        if outcome.ended == "stalled":
+            reason = (
+                f"The {phase} build was stopped early: {outcome.stall_reason}. "
+                f"Rebuilding would restart the same builder on the same plan, "
+                f"so it is being put to you instead."
+            )
+            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the last "
+                          f"build stalled[/]")
+            break
+        if budget <= 0:
+            reason = (
+                f"The {phase} phase has used its whole "
+                f"{MAX_PHASE_BUILDER_STEPS}-step build budget across "
+                f"{attempt} attempt(s) without passing review."
+            )
+            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the "
+                          f"{phase} step budget is spent[/]")
+            break
         proposals = stage_critique(ctx, phase, issues, log)
-        run_builder(agent_name, ctx, phase, critique=proposals, log=log)
+        outcome = run_builder(agent_name, ctx, phase, critique=proposals,
+                              log=log, max_steps=budget)
+        budget -= outcome.steps_used
 
-    # ── cap exceeded — escalate to the user ───────────────────────────────
-    choice = _escalate_cap(phase, issues)
+    # ── budget exhausted — escalate to the user ───────────────────────────
+    choice = _escalate_cap(phase, issues, reason)
     low = choice.lower()
     if low in {"accept", "keep", "ok", "yes", ""}:
         console.print(f"  [{STYLE_WARNING}]accepting {phase} as-is at user request[/]")
@@ -1511,9 +1737,15 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
     if low in {"abort", "cancel", "stop", "no"}:
         raise PipelineCancelled(f"Pipeline stopped by user during {phase} review.")
 
-    # treat anything else as guidance for one final attempt
+    # Treat anything else as guidance for one final attempt. This one is
+    # granted a full build's worth regardless of what the phase budget has
+    # left: the budget exists to bound the loop running UNATTENDED, and a user
+    # who has just read the outstanding issues and typed an instruction is
+    # attending. It is still one attempt, still stall-guarded, and accepted
+    # either way afterwards.
     proposals = [f"User guidance: {choice}"]
-    run_builder(agent_name, ctx, phase, critique=proposals, log=log)
+    run_builder(agent_name, ctx, phase, critique=proposals, log=log,
+                max_steps=MAX_BUILDER_STEPS)
     # logged for the record; accepted regardless — hence the final-attempt budget
     stage_analysis(ctx, phase, log, attempt=MAX_REVIEW_ITERATIONS)
     console.print(f"  [{STYLE_WARNING}]accepting {phase} after final guided attempt[/]")
