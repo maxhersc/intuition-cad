@@ -73,10 +73,13 @@ evidence and you do not need the render to trust them:
                        vessel is far below the solid of the same envelope.
                        A vessel sitting near 0.26 was revolved from a triangle.
                        A vessel near its solid value was never hollowed (D4).
-                       0.785 is π/4 — a right cylinder EXACTLY, so a solid
-                       reporting it has no taper at all. If the plan declared
-                       one, the silhouette was never built and the part is the
-                       primitive the design meant to move away from (D2).
+                       The state prints this as a percentage, so the ratios
+                       above read as 100%, 79%, 26%. One value is exact rather
+                       than approximate: 0.785, shown as "fills 78.5%", is π/4
+                       — a right cylinder and nothing else. A solid reporting
+                       it has no taper at all, so if the plan declared one the
+                       silhouette was never built and the part is the primitive
+                       the design meant to move away from (D2).
   base_footprint_mm2   flat area on the bottom face. Anything meant to sit on
                        a surface needs a real one; ~0 means it balances on a
                        point or an edge and falls over — that is D6, and it is
