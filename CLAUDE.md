@@ -116,8 +116,7 @@ Two gotchas that bite constantly:
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
 
-## Every run starts in a clean document — it never used to, and that was the
-## single most expensive fact about this system
+## Every run starts in a clean document — it never used to, and that was the single most expensive fact about this system
 
 **Nothing ever cleared the Fusion document between runs.** Every design since
 June was built into whatever the previous one left behind, and the user
