@@ -17,6 +17,8 @@ Two things are checked here:
      strips without complaint.
 """
 
+import json
+
 from _harness import check, report, section
 
 import llm
@@ -82,6 +84,92 @@ check("  ...but does NOT blame a reasoning model it has no evidence of",
 check("  ...and still says how to check the model",
       "model_bench.py" in (err or ""))
 
+section("two tool calls in one reply — the shape that killed a run")
+# Observed: "geometryAgent output was not valid JSON: Extra data: line 1
+# column 876", identical on the first attempt and the repair. "Extra data"
+# means a value parsed and then MORE followed — the model emitted two objects.
+# The old fallback took the first `{` to the LAST `}`, which spans both and
+# fails with the same error at the same offset, so the repair could not help
+# and the run died on output that contained a perfectly good tool call.
+DOUBLE = '{"thought":"a","tool":"get_state"}{"thought":"b","tool":"done"}'
+try:
+    json.loads(DOUBLE)
+    plain_error = ""
+except json.JSONDecodeError as exc:
+    plain_error = str(exc)
+check("the fixture really is the reported shape", "Extra data" in plain_error,
+      plain_error or "(json.loads accepted it — wrong fixture)")
+
+def tool_of(raw, agent="geometryAgent"):
+    """The parsed tool, or the error text. Never raises.
+
+    Breaking the object-selection makes parse_agent_output raise here, and an
+    uncaught raise kills the module and takes every later assertion with it —
+    which is the silent-vacuity failure the per-module floor exists to catch.
+    A break has to produce a clean FAIL, not a crash.
+    """
+    try:
+        return pipeline.parse_agent_output(raw, agent)["tool"]
+    except Exception as exc:
+        return f"<raised {type(exc).__name__}: {str(exc)[:60]}>"
+
+
+check("the run now recovers instead of dying", tool_of(DOUBLE) == "get_state",
+      f"got {tool_of(DOUBLE)} — want the FIRST call the agent made")
+for label, raw, want in [
+    ("a chatty object before the real call is skipped",
+     '{"note":"here is my plan"}{"thought":"b","tool":"done"}', "done"),
+    ("an object with an invalid tool is skipped for one that fits",
+     '{"thought":"x","tool":"nonsense"}{"thought":"y","tool":"done"}', "done"),
+    ("a call missing its required field is skipped too",
+     '{"thought":"x","tool":"run_script"}{"thought":"y","tool":"done"}', "done"),
+]:
+    got = tool_of(raw)
+    check(label, got == want, f"got {got}")
+
+# The splitter counts braces, and a run_script call carries a whole Python
+# program — braces, quotes and escapes included. Splitting inside it would
+# hand Fusion a truncated script, which is worse than the error it replaces.
+SCRIPT_WITH_BRACES = json.dumps({
+    "thought": "t", "tool": "run_script",
+    "script": 'd = {"a": 1}\nif d:\n    print(f"{d} }} not a brace")\n',
+})
+WANT_SCRIPT = json.loads(SCRIPT_WITH_BRACES)["script"]
+
+
+def script_of(raw):
+    try:
+        return pipeline.parse_agent_output(raw, "geometryAgent").get("script")
+    except Exception as exc:
+        return f"<raised {type(exc).__name__}>"
+
+
+check("a script full of braces and quotes survives intact",
+      script_of(SCRIPT_WITH_BRACES) == WANT_SCRIPT,
+      repr(script_of(SCRIPT_WITH_BRACES))[:70])
+
+# ...and again where the SPLITTER actually has to run. Above, the whole string
+# is valid JSON, so _candidate_objects returns before it ever counts a brace —
+# the check passed with string-awareness deliberately disabled, which made it
+# vacuous for the thing it was written to protect. Appending a second object
+# forces the split, and now the braces inside the script must not fool it.
+SPLIT_WITH_BRACES = SCRIPT_WITH_BRACES + '{"thought":"b","tool":"done"}'
+check("  ...even when a second object forces the splitter to run",
+      script_of(SPLIT_WITH_BRACES) == WANT_SCRIPT,
+      repr(script_of(SPLIT_WITH_BRACES))[:70])
+
+# Recovering from extra objects must not become "accept anything". Output with
+# no object in it at all still has to fail, and say why.
+for label, junk in [("prose only", "I am unable to help with that."),
+                    ("an unclosed object", '{"thought":"t","tool":"done"'),
+                    ("empty", "   ")]:
+    try:
+        pipeline.parse_agent_output(junk, "geometryAgent")
+        raised = ""
+    except Exception as exc:
+        raised = str(exc)
+    check(f"{label} still raises", bool(raised), raised[:70] or "(accepted!)")
+
 section("the bench must not be stricter than the pipeline")
 # Every string here is something a real model has emitted. If parse_agent_output
 # accepts it, model_bench must call it OK — otherwise the bench recommends
@@ -119,4 +207,7 @@ ok, note = model_bench._verdict(FakeMessage(reasoning_content="thinking"))
 check("a reasoning-only reply fails the bench", not ok)
 check("  ...and is labelled as such, not as bad JSON", "REASONING MODEL" in note)
 
-raise SystemExit(report(min_checks=26))
+# 36 = 2 + 8 + 3 + 10 + 8 + 3 + 2, counted per section against the
+# source. Set from the verified count, not estimated down from a
+# tripped floor — if this ever trips, something stopped running.
+raise SystemExit(report(min_checks=36))
