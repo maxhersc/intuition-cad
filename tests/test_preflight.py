@@ -303,4 +303,60 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
 
-raise SystemExit(report(min_checks=59))
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# A Fusion PROPERTY called as a method
+# ═══════════════════════════════════════════════════════════════════════════
+# Run 20260728_224517 lost steps 17 AND 18 to `e.pointOnEdge(0.5)`. Fusion
+# answers `TypeError: 'Point3D' object is not callable`, which names the value
+# the property already returned and never the member that returned it — so the
+# agent rewrote the line into a temporary variable, which is the same call, and
+# spent a second step (~8 minutes) on it. Nothing here is a judgement call: a
+# property has no calling convention to get right.
+section("a property called as a method")
+
+# Real definitions first, so the undefined-name check is not what fires.
+DEFS = ("body = root.bRepBodies.item(0)\n"
+        "s = root.sketches.item(0)\n"
+        "e = body.edges.item(0)\n")
+
+OBSERVED = DEFS + ("for e in body.edges:\n"
+                   "    p = e.pointOnEdge(0.5)\n"
+                   "    if p.z > 0:\n"
+                   "        print(p)\n")
+observed = check_script(OBSERVED)
+check("the line that cost two steps is rejected before Fusion",
+      observed is not None)
+check("  ...naming the member, which Fusion's own message never does",
+      observed is not None and "pointOnEdge" in observed)
+check("  ...and saying to drop the parentheses",
+      observed is not None and "no parentheses" in observed)
+
+for call in ("body.faces()", "body.volume()", "body.boundingBox()",
+             "s.profiles()", "design.userParameters()"):
+    check(f"`{call}` is rejected", check_script(DEFS + f"print({call})") is not None)
+
+# The half that matters more. A false positive here rejects a correct build,
+# and every line below is real code from the logged runs or the cheatsheets.
+section("...while correct property ACCESS still passes")
+CORRECT = [
+    "p = e.pointOnEdge\nprint(p.z)",
+    "f = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)\nprint(f.area)",
+    "print(root.bRepBodies.count, body.faces.count, s.profiles.count)",
+    "prof = profile_of(s)\nprint(prof)",
+    "print(body.volume, body.boundingBox.minPoint.z)",
+    "print(design.userParameters.itemByName('wall').expression)",
+    "for f in body.faces:\n    print(f.geometry.surfaceType)",
+    # `count` and `index` are Fusion properties AND real Python methods, so
+    # they are deliberately not in the list — this is the script that would
+    # break if someone added them.
+    "print('abcabc'.count('a'))",
+    "items = [1, 2, 3]\nprint(items.count(1), items.index(2))",
+]
+for src in CORRECT:
+    problem = check_script(DEFS + src)
+    check(f"still passes: {src.splitlines()[0][:58]}", problem is None,
+          (problem or "").replace("\n", " ")[:110])
+
+raise SystemExit(report(min_checks=76))

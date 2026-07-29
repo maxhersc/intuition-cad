@@ -440,4 +440,22 @@ for name, prompt in (("geometryAgent", geo),
     check(f"  {name} says to re-fetch from the document",
           "re-fetch" in prompt.lower())
 
-raise SystemExit(report(min_checks=143))
+section("both sheets say a Join leaves nothing to combine")
+# Run 20260728_224517 swept a handle with JoinFeatureOperation, decided from
+# its own thought — "it has not been joined to the mug body yet" — that the
+# handle was a loose body, and spent FIVE steps (roughly 35 minutes at that
+# run's per-call latency) combining the body with itself, with a collection
+# holding only itself, and finally with its own edges. It was abandoned before
+# the inspector. Nothing in either sheet said the join was already done.
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    check(f"{sheet}: says a Join leaves nothing left to combine",
+          re.search(r"nothing left to combine", prompt, re.I) is not None)
+    check(f"  {sheet}: says to count the bodies before combining",
+          "root.bRepBodies.count" in prompt)
+    check(f"  {sheet}: warns against finding a body by index",
+          re.search(r"never look a body up by index", prompt, re.I) is not None)
+
+raise SystemExit(report(min_checks=149))

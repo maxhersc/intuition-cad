@@ -101,9 +101,16 @@ def fake_decision(agent, prompt, image_path=None, status=None):
 pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = lambda: {"state": STATE, "render_updated": False}
-pipeline.run_script_in_fusion = lambda s: {"status": "success", "stdout": "ok",
-                                           "state": STATE, "error": None,
-                                           "render_updated": True}
+SCRIPTS: list[str] = []
+
+
+def fake_script(script):
+    SCRIPTS.append(script)
+    return {"status": "success", "stdout": "ok", "state": STATE,
+            "error": None, "render_updated": True}
+
+
+pipeline.run_script_in_fusion = fake_script
 pipeline.emit = lambda kind, **kw: None
 pipeline.ask_user = lambda q: "accept"
 
@@ -603,5 +610,59 @@ check("the plan is recorded", "designPlannerAgent" in logged)
 check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
+section("a run starts from a clean sheet")
+# Nothing ever cleared the Fusion document between runs, and it is the largest
+# error class in the logs: 74 of 217 Fusion failures are `param name is not
+# valid`, which is what add() says about a name a PREVIOUS run defined. Worse
+# is the silent half — run 20260728_224517 shelled the previous run's body
+# because Fusion had quietly renamed the new one, and every measured check
+# then passed a chimera of two runs' geometry. STATE here holds a body and a
+# timeline, so this run must move before it builds anything.
+check("the run moves to a new document before building",
+      any("app.documents.add" in sc for sc in SCRIPTS))
+check("  ...and does so FIRST, before any agent script",
+      SCRIPTS and "app.documents.add" in SCRIPTS[0])
+check("  ...without deleting anything from the document it left",
+      not any("deleteMe" in sc for sc in SCRIPTS))
+
+# Non-empty state is the whole trigger: churning a fresh document on every run
+# would leave the user with a tab per attempt for no benefit.
+check("an already-empty document is left alone",
+      pipeline.start_in_clean_document(
+          pipeline.PipelineContext(brief="x")) == "")
+check("  ...and an empty state reports no leftovers",
+      llm.document_leftovers({"bodies": [], "timeline": [], "parameters": []}) == [])
+check("leftovers are named for the user, since a new tab needs explaining",
+      llm.document_leftovers(STATE) == ["1 body", "6 timeline features"])
+
+section("history carries a state DIGEST, not a second full state dump")
+# The full state is already in CURRENT FUSION STATE. Repeating it after every
+# step made 57% of run 20260728_224517's builder history a duplicate of a block
+# the model was being shown live, and that run's per-call latency went from
+# about a minute to twelve as the prompt grew.
+builder_prompt = PROMPTS["geometryAgent"][-1]
+check("the live state is still shown in full, once",
+      "CURRENT FUSION STATE" in builder_prompt)
+digest = llm.state_digest(STATE)
+check("the digest names the bodies and the counts",
+      "MugBody" in digest and "6 timeline feature(s)" in digest, digest)
+step = {"tool": "run_script", "thought": "t", "script": "x = 1",
+        "status": "success", "state_digest": digest,
+        "state_text": llm.format_state_for_prompt(STATE)}
+rendered = llm._format_step_for_history(1, step)
+check("a step's history entry uses the digest",
+      "State after: " + digest in rendered)
+check("  ...and not the full state block",
+      "Bodies (1):" not in rendered)
+check("  ...which is materially shorter",
+      len(rendered) * 2 < len(llm._format_step_for_history(
+          1, {k: v for k, v in step.items() if k != "state_digest"})))
+# The pause step's "state_text" is the user's ANSWER, not a state, and steps
+# recorded before digests existed have none — both must still render.
+check("a step with no digest still shows what it has",
+      "User answered: yes" in llm._format_step_for_history(
+          1, {"tool": "pause", "thought": "t", "status": "answered",
+              "state_text": "User answered: yes"}))
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=100))
+raise SystemExit(report(min_checks=110))

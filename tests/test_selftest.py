@@ -12,6 +12,7 @@ mocks.
 import importlib
 import io
 import contextlib
+import types
 
 from _harness import check, report, section
 
@@ -25,6 +26,90 @@ CONE = {"name": "SelfTestCone", "volume_cm3": 94.2, "is_solid": True,
         "face_count": 2, "edge_count": 1, "bbox_fill": 0.262,
         "base_footprint_mm2": 0.0,
         "bounding_box_mm": {"min": [-30, -30, 0], "max": [30, 30, 100]}}
+
+
+class _FakeFusion:
+    """Just enough Fusion to EXECUTE llm.FRESH_DOCUMENT_SCRIPT for real.
+
+    Canned stdout is what hid a real bug in HELPER_PROBE (see its comment in
+    fusion_selftest.py): the bridge matched on a substring and returned an
+    answer, so the shipped script never ran and a scoping error in it went
+    unnoticed. The fresh-document script is the same shape of risk — it decides
+    whether to create a document — so this runs it instead of miming it.
+
+    *activates* False models a Fusion where documents.add() does NOT bring the
+    new document forward. That would leave every later bridge request landing
+    in the old, dirty document while the log claimed a clean sheet, which is
+    precisely the confusion the whole feature exists to remove.
+    """
+
+    class Params:
+        def __init__(self): self._d = {}
+        @property
+        def count(self): return len(self._d)
+        def add(self, name, value, unit, comment): self._d[name] = value; return name
+        def itemByName(self, name): return self._d.get(name)
+
+    class Design:
+        def __init__(self):
+            self.userParameters = _FakeFusion.Params()
+            self.timeline = types.SimpleNamespace(count=0)
+            self.rootComponent = types.SimpleNamespace(
+                bRepBodies=types.SimpleNamespace(count=0))
+
+    class Doc:
+        def __init__(self, app, name):
+            self.app, self.name, self.design = app, name, _FakeFusion.Design()
+            self.products = types.SimpleNamespace(
+                itemByProductType=lambda _t: self.design)
+        def close(self, _save):
+            self.app.docs.remove(self)
+            self.app.active = self.app.docs[-1]
+
+    class Documents:
+        def __init__(self, app): self.app = app
+        def add(self, kind): return self.app._add(kind)
+        @property
+        def count(self): return len(self.app.docs)
+
+    def __init__(self, activates=True):
+        self.activates = activates
+        self.docs = [_FakeFusion.Doc(self, "UsersOwnDesign")]
+        self.active = self.docs[0]
+        self.documents = _FakeFusion.Documents(self)
+
+    def _add(self, _kind):
+        doc = _FakeFusion.Doc(self, f"Untitled{len(self.docs)}")
+        self.docs.append(doc)
+        if self.activates:
+            self.active = doc
+        return doc
+
+    @property
+    def activeDocument(self): return self.active
+
+    @property
+    def activeProduct(self): return self.active.design
+
+
+def run_fresh_document_probe(script, activates=True):
+    """Execute the self-test's fresh-document probe. Returns its stdout."""
+    fake = _FakeFusion(activates=activates)
+    adsk = types.SimpleNamespace(
+        core=types.SimpleNamespace(
+            DocumentTypes=types.SimpleNamespace(FusionDesignDocumentType=0)),
+        fusion=types.SimpleNamespace(
+            Design=types.SimpleNamespace(cast=lambda product: product)))
+    env = {"adsk": adsk, "app": fake, "val_mm": lambda v: v,
+           "design": fake.activeProduct,
+           "root": fake.activeProduct.rootComponent}
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            exec(script, env)          # noqa: S102 — the point is to run it
+    except Exception as exc:
+        return buf.getvalue() + f"\nPROBE RAISED: {exc}"
+    return buf.getvalue()
 
 
 class Bridge:
@@ -47,6 +132,22 @@ class Bridge:
                    if self.flavour != "stale"
                    else "RuntimeError: 3 : Bad index parameter")
             return {"status": "failure", "stdout": "", "state": {}, "error": msg}
+        if "MOVED_IS_ACTIVE" in script:
+            # Executed, not mimed — see _FakeFusion. A script that raises comes
+            # back as a FAILURE with the exception text, the way the real
+            # add-in reports one; returning success would let the self-test
+            # read a half-finished run as a completed one.
+            out = run_fresh_document_probe(
+                script, activates=self.flavour != "no_activate")
+            raised = next((ln for ln in out.splitlines()
+                           if ln.startswith("PROBE RAISED:")), None)
+            if raised:
+                return {"status": "failure", "stdout": out, "state": {},
+                        "error": "Traceback (most recent call last):\n"
+                                 '  File "<fusion_script>", line 1\n'
+                                 + raised[len("PROBE RAISED: "):]}
+            return {"status": "success", "stdout": out,
+                    "state": {}, "error": None}
         if "PROFILES:" in script:
             return {"status": "success", "stdout": "PROFILES:1",
                     "state": {}, "error": None}
@@ -171,6 +272,10 @@ check("distinguishes the two by fill alone", "distinguishable by fill" in out)
 # against Fusion's actual BRep, and the fillet radius readback. Asserted by
 # name so a probe that silently stops running shows up here rather than in a
 # quiet "no FAIL lines" pass.
+check("confirms an empty document is left alone", "left alone" in out)
+check("confirms a dirty document is moved out of", "moved out of" in out)
+check("  ...to a document that is ACTIVE", "the ACTIVE one" in out)
+check("  ...and confirms the old one was not emptied", "still holds everything" in out)
 check("proves a plain block has no hole through it", "no hole through it" in out)
 check("  ...and that boring one through reads as genus 1",
       "bored through, has one" in out)
@@ -258,4 +363,39 @@ check("  ...and explaining what it means",
 check("  ...while the footprint still looks healthy, which is the trap",
       "real flat base" in out)
 
-raise SystemExit(report(min_checks=30))
+section("a Fusion where documents.add() does not activate the new document")
+# The failure that would be worst here is a silent one: the run reports a
+# clean sheet, and every later bridge request re-casts from app.activeProduct
+# and lands back in the dirty document. The probe has to catch that, not the
+# absence of an exception.
+code, out = run_selftest("no_activate")
+check("the self-test fails rather than reporting a clean sheet", code == 1,
+      f"exit {code}")
+check("  ...naming the wrong document as the consequence, not just an error",
+      "WRONG DOCUMENT" in out)
+
+section("the shipped script is executed, not mimed")
+# The lesson HELPER_PROBE records: a bridge that matches on a substring and
+# returns canned stdout never runs the logic, and that blind spot hid a real
+# scoping bug. So this asserts the fake Fusion really drove llm's own constant.
+import fusion_selftest as _st  # noqa: E402
+probe = _st.FRESH_DOCUMENT_PROBE.format(
+    script=_st._indent(llm.FRESH_DOCUMENT_SCRIPT, "    "))
+healthy = run_fresh_document_probe(probe)
+check("the probe runs to completion against a healthy Fusion",
+      "PROBE RAISED" not in healthy, healthy.replace("\n", " | ")[:150])
+check("  ...leaving no scratch document behind",
+      "SCRATCH CLOSED active=UsersOwnDesign" in healthy)
+check("  ...having moved only when there was something to move",
+      healthy.count("ALREADY EMPTY") == 1
+      and healthy.count("MOVED TO A NEW DOCUMENT") == 1)
+# A Fusion whose documents.add() does not bring the new document forward is
+# the silent version of this bug: the run would report a clean sheet and then
+# build straight back into the dirty document. The probe must stop there.
+broken = run_fresh_document_probe(probe, activates=False)
+check("a Fusion that does not activate the new document is caught",
+      "WRONG DOCUMENT" in broken, broken.replace("\n", " | ")[:150])
+check("  ...and the scratch document is still closed on the way out",
+      "SCRATCH CLOSED active=UsersOwnDesign" in broken)
+
+raise SystemExit(report(min_checks=45))

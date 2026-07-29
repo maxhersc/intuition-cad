@@ -201,6 +201,19 @@ COMBINE / BOOLEAN (join, cut or intersect two EXISTING bodies)
   # NOTE: FeatureOperations.JoinFeatureOperation passed to an EXTRUDE input
   # fuses that extrusion into an existing body as it is created — that is a
   # different thing from combining two bodies that already exist.
+  #
+  # THERE IS NOTHING LEFT TO COMBINE AFTER A JOIN. A sweep/extrude/revolve
+  # built with JoinFeatureOperation has ALREADY fused into the target: the
+  # design still holds ONE body and no second one was ever created. A real
+  # build swept a handle with Join, assumed it was loose, and then spent FIVE
+  # steps combining the body with itself, with a collection holding only
+  # itself, and finally with its own edges — Fusion answering "Bad index
+  # parameter", then a SWIG dump, then "InternalValidationError". So:
+  #   print('bodies', root.bRepBodies.count)   # 1 -> the join worked, MOVE ON
+  # Only combine when that count is 2 or more.
+  # And never look a body up by index to find out what you made — every recipe
+  # here ends in `.bodies.item(0)` so you hold the body the feature created:
+  #   handle = root.bRepBodies.item(1)   # guesswork; raises "Bad index parameter"
 
 CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   A profile exists only when the curves form ONE closed loop: every curve must
