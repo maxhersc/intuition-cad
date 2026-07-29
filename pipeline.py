@@ -56,6 +56,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 
 import base64
 import json
+import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1010,6 +1011,67 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Starting a run from a clean sheet
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Set to 0 to build into whatever document is already open — for adding a part
+#: to an existing assembly by hand. Everything below is why the default is on.
+FRESH_DOCUMENT = os.environ.get(
+    "AI_CAD_FRESH_DOCUMENT", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def start_in_clean_document(ctx: PipelineContext) -> str:
+    """Move the run into an empty Fusion document if the open one is not empty.
+
+    NOTHING IN THIS SYSTEM EVER CLEARED THE DOCUMENT BETWEEN RUNS, and every
+    consequence below was measured off the logged runs rather than reasoned
+    about:
+
+      * `userParameters.add()` on a name a previous run already defined fails
+        with `RuntimeError: 3 : param name is not valid` — 74 of the 217 logged
+        Fusion failures, the largest single class by a factor of two, and one
+        run met it 31 times in a row. The message names neither the parameter
+        nor the collision, so there is nothing in it to act on.
+      * Where a builder guards with `if itemByName(x) is None`, the add is
+        skipped instead and the PLAN'S NUMBER NEVER LANDS: 20260728_224517
+        planned an 80 mm body and built on the previous run's `body_dia = 87`,
+        which is then what the state table shows every reviewer.
+      * Fusion silently disambiguates a name that is taken, so that run's
+        `b.name = 'MugBody'` became `MugBody (1)`, and the next step's
+        `itemByName('MugBody')` shelled THE PREVIOUS RUN'S BODY. Every measured
+        check after that — bbox_fill, base_footprint_mm2, the envelope, genus,
+        the overhang — was computed over a chimera of two runs' geometry, and
+        all of them passed it.
+
+    A NEW document, never a cleared one. Fusion's only way to empty a design is
+    to delete its timeline, and a design tool does not get to destroy whatever
+    the user had open; the old document stays open in its own tab. Returns a
+    note for the user, or "" when nothing was done.
+    """
+    if not FRESH_DOCUMENT:
+        return ""
+    leftovers = llm.document_leftovers(ctx.state)
+    if not leftovers:
+        return ""
+
+    response = run_script_in_fusion(llm.FRESH_DOCUMENT_SCRIPT)
+    if response.get("status") != "success":
+        # Not fatal: the build can still proceed, it just inherits the mess.
+        # Say so plainly rather than letting a silent failure look like a
+        # clean sheet, which is the exact confusion this function exists for.
+        return ("Could not open a clean document — this run will build on top "
+                f"of {', '.join(leftovers)} already in the design, and names "
+                "and parameters may collide with them.")
+
+    # The add-in exports state from the design handle it captured BEFORE the
+    # script ran, so this response still describes the old document. Re-read.
+    ctx.refresh_state()
+    return (f"Started a new Fusion document: the open one already held "
+            f"{', '.join(leftovers)}, and building on top of that collides "
+            f"with its parameter and body names. Nothing there was deleted.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Builder loop (geometryAgent / materialsAgent)
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -1045,7 +1107,7 @@ STUCK_AFTER_FAILURES = 3
 PREFLIGHT_OVERRIDE_AFTER = 2
 
 
-def _retry_block(steps: list[dict]) -> str:
+def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     """Tell the builder what to do differently after a failed script.
 
     The history already lists the failure, but nothing in the prompt actually
@@ -1073,6 +1135,16 @@ def _retry_block(steps: list[dict]) -> str:
         consecutive += 1
 
     out = _hr("YOUR LAST ATTEMPT FAILED") + "\n" + (signature or "(no error text)")
+
+    # Several of Fusion's messages describe the symptom in terms that give the
+    # agent no purchase on the cause — `param name is not valid` for a name
+    # that is merely taken, `'Point3D' object is not callable` for a property
+    # called as a method. Both were retried verbatim in logged runs. Say what
+    # the error MEANS, here at the point of decision, once.
+    meaning = llm.explain_fusion_error(
+        steps[-1].get("error") or "", steps[-1].get("script") or "", state)
+    if meaning:
+        out += "\n\n" + meaning
 
     # A helper the harness promised but the installed bridge does not have is
     # not a mistake the agent can fix by writing better code, and it will keep
@@ -1262,7 +1334,7 @@ def run_builder(
             + previous_attempt
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
-            + _retry_block(steps)
+            + _retry_block(steps, ctx.state)
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {MAX_BUILDER_STEPS})")
             + "\nEmit exactly one JSON tool call."
         )
@@ -1293,7 +1365,8 @@ def run_builder(
         if tool == "get_state":
             response = ctx.refresh_state()
             steps.append({"tool": "get_state", "thought": thought,
-                          "status": "success", "state_text": ctx.state_text})
+                          "status": "success", "state_text": ctx.state_text,
+                          "state_digest": llm.state_digest(ctx.state)})
             emit("state", state=ctx.state, state_text=ctx.state_text)
             if response.get("render_updated"):
                 emit("render")
@@ -1333,6 +1406,7 @@ def run_builder(
                 "tool": "run_script", "thought": thought, "script": script,
                 "status": "failure", "stdout": "", "error": preflight,
                 "state_text": ctx.state_text, "rollback": None,
+                "state_digest": llm.state_digest(ctx.state),
                 "preflight": True,
             })
             log(agent_name, decision, {"status": "preflight_rejected",
@@ -1372,6 +1446,7 @@ def run_builder(
             "tool": "run_script", "thought": thought, "script": script,
             "status": status, "stdout": stdout_text, "error": error_text,
             "state_text": ctx.state_text, "rollback": response.get("rollback"),
+            "state_digest": llm.state_digest(ctx.state),
         })
         log(agent_name, decision, response)
 
@@ -1593,6 +1668,13 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     if reference_image is not None and Path(reference_image).exists():
         emit("note", text="Using the attached reference photo.")
     ctx.refresh_state()
+    # Before the first `state` event, deliberately: the GUI records its revert
+    # baseline from that event, so it has to describe the document this run
+    # will actually build in.
+    note = start_in_clean_document(ctx)
+    if note:
+        console.print(f"  [{STYLE_DIM}]{note}[/]")
+        emit("note", text=note)
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
     stage_requirements(ctx, log=log)

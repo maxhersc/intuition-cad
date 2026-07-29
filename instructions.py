@@ -279,6 +279,17 @@ combines.add(combInput)
 #  existing body as it is made — a different operation from combining two
 #  bodies that already exist.)
 
+# THERE IS NOTHING LEFT TO COMBINE AFTER A JOIN. A sweep/extrude/revolve built
+# with JoinFeatureOperation has ALREADY fused into the target: the design still
+# holds ONE body, and no second one was ever created. A real build swept a
+# handle with Join, assumed it was loose, and burned FIVE steps combining the
+# body with itself, with a collection holding only itself, and then with its
+# own edges. Count first, and only combine when there really are two:
+print('bodies', root.bRepBodies.count)   # 1 -> the join worked, move on
+# And never look a body up by index to find out what you made — every recipe
+# here ends in `.bodies.item(0)` so you hold the body the feature created:
+# handle = root.bRepBodies.item(1)   # guesswork; raises "Bad index parameter"
+
 ─── SHELL ────────────────────────────────────────────────────────────────────
 
 # Hollow out the last body; open the topmost face (highest average Z)

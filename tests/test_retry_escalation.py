@@ -7,6 +7,7 @@ because no two errors matched.
 
 from _harness import check, report, section
 
+import llm
 import pipeline
 
 STUCK = pipeline.STUCK_AFTER_FAILURES
@@ -101,4 +102,93 @@ ordinary = [{"tool": "run_script", "status": "failure",
 check("an ordinary NameError is not blamed on the add-in",
       "IS NOT AVAILABLE" not in pipeline._retry_block(ordinary))
 
-raise SystemExit(report(min_checks=18))
+# ═══════════════════════════════════════════════════════════════════════════
+# What the error MEANS, not just what Fusion said
+# ═══════════════════════════════════════════════════════════════════════════
+# Several of Fusion's messages describe a symptom in terms that give the agent
+# nothing to change, and all three below were retried verbatim in logged runs.
+# The explanation goes in _retry_block — the point of decision — rather than
+# into _condense_error, which is also the repeat-detection signature.
+section("cryptic errors are translated at the point of decision")
+
+# `param name is not valid` is the single largest failure class in this
+# project's history: 74 of 217. It is what userParameters.add() says when the
+# name is ALREADY TAKEN, which is what happens on every run after the first in
+# a document nothing ever cleared. Run 20260626_013931 met it 31 times in a row.
+PARAM_STATE = {"parameters": [{"name": "width"}, {"name": "height"},
+                              {"name": "depth"}]}
+PARAM_SCRIPT = ("userParams = design.userParameters\n"
+                "userParams.add('width', val_mm(50), 'mm', 'Bottle width')\n")
+param = llm.explain_fusion_error(
+    tb("RuntimeError: 3 : param name is not valid"), PARAM_SCRIPT, PARAM_STATE)
+check("'param name is not valid' is explained as a name COLLISION",
+      "ALREADY EXISTS" in param)
+check("  ...listing the names already taken, which Fusion never says",
+      "width, height, depth" in param)
+check("  ...and naming the fix, which is to assign, not to add",
+      "expression" in param and "itemByName" in param)
+
+# `Bad index parameter` for a body that a Join operation had already merged
+# away — run 20260728_224517 then spent five steps combining a body with
+# itself, with its own edges, and with a collection containing only itself.
+idx = llm.explain_fusion_error(
+    'Traceback (most recent call last):\n'
+    '  File "<fusion_script>", line 2, in <module>\n'
+    '  File "/x/adsk/fusion.py", line 15573, in item\n'
+    '    return _fusion.BRepBodies_item(self, index)\n'
+    'RuntimeError: 3 : Bad index parameter',
+    "body = root.bRepBodies.itemByName('MugBody')\n"
+    "handle = root.bRepBodies.item(1)\n",
+    {"bodies": [{"name": "MugBody"}]})
+check("a bad body index reports how many bodies there actually are",
+      "1 body(ies)" in idx and "MugBody" in idx)
+check("  ...and names the cause: a Join merges rather than adding a body",
+      "MERGES" in idx)
+
+# A property called as a method. The preflight catches this now, but the
+# explanation still has to work for the calls the preflight cannot know about.
+prop = llm.explain_fusion_error(
+    tb("TypeError: 'Point3D' object is not callable", 4),
+    "body = root.bRepBodies.item(0)\n"
+    "edges = adsk.core.ObjectCollection.create()\n"
+    "for e in body.edges:\n"
+    "    p = e.pointOnEdge(0.5)\n")
+check("'object is not callable' is explained as a PROPERTY call",
+      "PROPERTY" in prop)
+check("  ...identifying the member from the failing line",
+      "pointOnEdge" in prop)
+
+section("the failing line of the agent's own script is quoted back")
+# A traceback gives a line NUMBER for a script Fusion has no file for, so the
+# agent has to count through its own source — and in the observed run it did
+# not, re-sending the same line after being told "line 4".
+where = llm.failing_script_line(tb("TypeError: x", 3), "a = 1\nb = 2\nc = bad()\n")
+check("the failing line is resolved from the traceback", where == (3, "c = bad()"))
+check("a line number past the end of the script is not invented",
+      llm.failing_script_line(tb("TypeError: x", 9), "a = 1\n") is None)
+check("an error with no <fusion_script> frame yields nothing",
+      llm.failing_script_line("RuntimeError: 2 : InternalValidationError", "a = 1") is None)
+
+section("a plain error is left alone")
+check("nothing is invented for an error that is already clear",
+      llm.explain_fusion_error("RuntimeError: 2 : InternalValidationError : xlTool",
+                               "x = 1", {}) == "")
+check("an empty error explains nothing", llm.explain_fusion_error("", "x = 1") == "")
+
+section("the explanation reaches the builder through _retry_block")
+# Asserted through _retry_block rather than by calling the helper directly:
+# the bug being guarded is a wiring one, and a helper nobody calls passes its
+# own unit test perfectly.
+wired = pipeline._retry_block(
+    [{"tool": "run_script", "status": "failure", "script": PARAM_SCRIPT,
+      "error": tb("RuntimeError: 3 : param name is not valid")}],
+    PARAM_STATE)
+check("the builder is told what the error means", "ALREADY EXISTS" in wired)
+check("  ...and still gets the ordinary 'fix this cause' instruction",
+      "Fix this specific cause" in wired)
+check("_retry_block still works with no state, for callers that have none",
+      "param name is not valid" in pipeline._retry_block(
+          [{"tool": "run_script", "status": "failure", "script": PARAM_SCRIPT,
+            "error": tb("RuntimeError: 3 : param name is not valid")}]))
+
+raise SystemExit(report(min_checks=34))

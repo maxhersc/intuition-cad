@@ -116,6 +116,68 @@ Two gotchas that bite constantly:
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
 
+## Every run starts in a clean document — it never used to, and that was the
+## single most expensive fact about this system
+
+**Nothing ever cleared the Fusion document between runs.** Every design since
+June was built into whatever the previous one left behind, and the user
+parameters prove it: 3, 3, 3, 4, 4, 4, 4, 6, 7, 8, 13, 15, 17, 21, 22, 23 — a
+count that only ever went up, across 58 runs and five weeks.
+
+It is the largest error class in the whole logged history. **74 of the 217
+logged Fusion failures are `RuntimeError: 3 : param name is not valid`**, which
+is what `userParameters.add()` says when the name is **already taken**. The
+message names neither the parameter nor the collision, so there is nothing in
+it to act on, and run `20260626_013931` met it **31 times in a row** — the
+document already held `width`, `height`, `depth`, and the script was adding
+`width`, `height`, `depth`.
+
+The silent half is worse, and `20260728_224517` is the whole failure in one
+run. It opened onto a previous run's mug:
+
+- Its parameter step guarded every add with `if itemByName(...) is None`, so
+  all nine were skipped and **the plan's numbers never landed** — it planned an
+  80 mm body and built on the leftover `body_dia = 87`. That table is what
+  every reviewer downstream reads.
+- Its revolve set `b.name = 'MugBody'`, which Fusion **silently disambiguated
+  to `MugBody (1)`** because the leftover already held that name. The next
+  step's `itemByName('MugBody')` therefore **shelled the previous run's body**
+  (586.3 → 122.2 cm³) and left the one it had just built solid.
+- Its sweep then joined the two into one body, and every measured check in the
+  section below — `bbox_fill`, `base_footprint_mm2`, the envelope, genus, the
+  overhang — was computed over **a chimera of two runs' geometry**. All of them
+  passed it.
+- It then lost steps 10–14 to combining a handle that no longer existed
+  separately, and was abandoned at step 19 after 89 minutes.
+
+`pipeline.start_in_clean_document()` moves a run into a **new** document when
+the open one holds anything. New, never cleared: Fusion's only way to empty a
+design is to delete its timeline, and a design tool does not get to destroy
+what the user had open — the old document stays open in its own tab, and
+`AI_CAD_FRESH_DOCUMENT=0` turns the whole thing off for someone deliberately
+building into an assembly. It runs **before** the first `state` event, because
+that event is what the GUI records its revert baseline from, so the baseline
+has to describe the document the run will actually build in.
+
+Two things worth keeping in mind if you touch it. The add-in exports state from
+the design handle it captured **before** the script ran, so the response to the
+fresh-document script still describes the *old* document — the caller must
+re-read, and does. And a script that could not create the new document is
+reported to the user as a warning rather than swallowed, because a silent
+failure here looks exactly like a clean sheet, which is the confusion the whole
+function exists to remove.
+
+The whole thing is Fusion-side, so `fusion_selftest.py` is where it can
+actually be checked: it drives `llm.FRESH_DOCUMENT_SCRIPT` — the shipped
+constant, not a copy — through both branches in two scratch documents it
+closes again, and asserts the new document is the **active** one, because every
+later bridge request re-casts from `app.activeProduct` and a Fusion that
+created the document without bringing it forward would build straight back into
+the dirty one while reporting a clean sheet. `tests/test_selftest.py` **executes**
+that probe against a fake Fusion rather than miming it, which is the lesson
+`HELPER_PROBE` records: canned stdout meant the shipped script never ran, and a
+scoping bug in it went unnoticed.
+
 ## The loop has to close, or none of the design work below runs
 
 **Measured across all 57 logged runs: `analysisAgent` was reached ONCE, the
@@ -136,8 +198,22 @@ the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
 downstream of the builder calling `done`, and in practice the run is abandoned
 before it gets there.
 
-The cause is latency, and it is measurable right now. `python model_bench.py`
-times the configured models against the contract every agent depends on:
+**Latency is the cause, but the model is not all of it — the prompt was
+doubling in size as the build went on.** `_format_step_for_history` appended
+the **entire** Fusion state after every step, while `CURRENT FUSION STATE`
+carried the live one anyway. At step 19 of `20260728_224517` that was **13 151
+of the history's 22 944 characters, 57%**, spent on nineteen near-identical
+copies of a block the model was also being shown, most of them stale. That run
+went from about a minute per call at step 5 to **twelve minutes at step 19**,
+and was abandoned there. History now carries `llm.state_digest()` — a line of
+body names, volumes and counts, which is what "what changed" actually needs —
+and every step's entry is roughly **half** the size, ~25 000 characters saved
+at the 40-step cap. Steps recorded without a digest, and the `pause` step whose
+`state_text` is the user's *answer* rather than a state, still render in full.
+
+The rest of the latency is the model, and it is measurable right now. `python
+model_bench.py` times the configured models against the contract every agent
+depends on:
 
 | model | median per call |
 |---|---|
@@ -456,7 +532,42 @@ inspector at all. Two guards, both with tests:
   whatever was there. `createByString` is shown as the way to keep a feature
   linked to a parameter, but deliberately not mandated: the builder already
   loses steps to simpler API than that, and the loop closing matters more than
-  the output being parametric.
+  the output being parametric. **The document being dirty was the deeper half
+  of this and now has its own section above** — that is why the guarded adds
+  were skipping in the first place.
+- **A Fusion PROPERTY called as a method is a mistake the error message hides.**
+  `e.pointOnEdge(0.5)` answers `TypeError: 'Point3D' object is not callable`,
+  which names the value the property already returned and **never the member
+  that returned it** — so there is nothing in it to change. `20260728_224517`
+  lost step 17 to it, was told "line 4", and at step 18 rewrote the line into a
+  temporary variable, which is the same call. `_properties_called` rejects it
+  before Fusion. `_FUSION_PROPERTIES` is deliberately small and every name in
+  it is checked against Python's own builtins as well: **`count` and `index`
+  are Fusion properties AND real methods on `str`/`list`**, so they are absent
+  — including them would reject `'abc'.count('a')`, and a check that rejects
+  valid scripts is the one failure this file must not have.
+- **Fusion's own wording is why several errors were retried instead of fixed.**
+  `llm.explain_fusion_error()` says what the message *means*, once, at the
+  point of decision in `_retry_block` — not inside `_condense_error`, which is
+  also the repeat-detection signature. Three cases, each with a run behind it:
+  `param name is not valid` is a name **collision** (and the state names which
+  ones are taken, and the fix is to assign `param.expression`, not to add
+  again); `Bad index parameter` out of `BRepBodies_item` reports how many
+  bodies there **actually** are; `object is not callable` names the property.
+  It also quotes back **the failing line of the agent's own script** —
+  `<fusion_script>` frames carry a line number for source Fusion has no file
+  for, so the agent has been counting through its own code, and in the observed
+  run it did not.
+- **A Join leaves nothing to combine, and both sheets now say so.** The same
+  run swept a handle with `JoinFeatureOperation`, concluded from its own
+  thought — *"it has not been joined to the mug body yet"* — that the handle
+  was a loose body, and spent **five steps** combining the body with itself,
+  with a collection holding only itself, and finally with its own **edges**;
+  Fusion answered `Bad index parameter`, a SWIG dump, then
+  `InternalValidationError`. Roughly 35 minutes, and the run was abandoned four
+  steps later. The sheets already said to `print` the body count after a sweep
+  and that it "must still be 1"; what neither said is that a count of 1 means
+  the join **worked** and there is nothing left to do.
 - **A stale *running* add-in is one root cause that looks like three bugs.**
   A bridge older than the checkout fails in ways that all look like agent
   errors: `poly`/`profile_of` come back as `NameError` even though

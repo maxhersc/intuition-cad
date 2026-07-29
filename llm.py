@@ -353,6 +353,76 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script)
 
 
+#: Moves the session into an empty design when the open one is not empty.
+#:
+#: Nothing in this system ever cleared the document between runs, and the cost
+#: of that is the single largest error class in the whole logged history: 74 of
+#: 217 Fusion failures are `RuntimeError: 3 : param name is not valid`, which is
+#: what Fusion says when `userParameters.add(name, ...)` is handed a name that
+#: is ALREADY TAKEN. The message names neither the parameter nor the cause, so
+#: one logged run retried it 31 times in a row. The rest of the damage is worse
+#: for being silent: run 20260728_224517 opened onto a previous run's mug, so
+#: `b.name = 'MugBody'` was silently disambiguated to `MugBody (1)`, the next
+#: step's `itemByName('MugBody')` shelled the PREVIOUS run's body, and every
+#: measured check downstream — bbox_fill, base_footprint, the envelope, genus —
+#: was then computed over a chimera of two runs' geometry.
+#:
+#: A NEW document rather than a cleared one, deliberately: Fusion's only way to
+#: empty a design is to delete its timeline, and this system does not get to
+#: destroy whatever the user had open. The old document stays open, untouched,
+#: in its own tab.
+FRESH_DOCUMENT_SCRIPT = '''\
+leftovers = []
+
+
+def _note(count, label):
+    if count:
+        leftovers.append(str(count) + " " + label + ("s" if count != 1 else ""))
+
+
+try:
+    _note(design.timeline.count, "timeline feature")
+except Exception:
+    pass
+try:
+    _note(design.userParameters.count, "user parameter")
+except Exception:
+    pass
+try:
+    _note(root.bRepBodies.count, "body")
+except Exception:
+    pass
+
+if leftovers:
+    # adsk enum member names are not stable across Fusion builds and this
+    # add-in's own log carries 99 failures of documented members, so resolve
+    # it the way save_render() does. 0 is FusionDesignDocumentType's value.
+    kind = getattr(adsk.core.DocumentTypes, "FusionDesignDocumentType", 0)
+    app.documents.add(kind)
+    print("MOVED TO A NEW DOCUMENT — left behind: " + ", ".join(leftovers))
+else:
+    print("ALREADY EMPTY")
+'''
+
+
+def document_leftovers(state: dict | None) -> list[str]:
+    """What an open document already holds that a fresh run would collide with.
+
+    Read from the state the pipeline already has rather than from Fusion, so
+    the decision to move documents costs no extra round-trip and the note the
+    user sees names the real contents.
+    """
+    if not state:
+        return []
+    out = []
+    for key, label in (("bodies", "body"), ("timeline", "timeline feature"),
+                       ("parameters", "user parameter")):
+        n = len(state.get(key) or [])
+        if n:
+            out.append(f"{n} {label}" + ("s" if n != 1 else ""))
+    return out
+
+
 def revert_design_to(timeline_marker: int, param_names: list[str],
                      design_name: str = "") -> dict:
     """
@@ -643,6 +713,28 @@ _DISTANCE_ATTRS = frozenset({
 #: revolutions — which both cheatsheets already warn about in prose.
 _ANGLE_SINKS = frozenset({"setAngleExtent", "setAngleValue"})
 
+#: Fusion API members that are PROPERTIES, not methods. Calling one raises
+#: `TypeError: '<X>' object is not callable`, which names the type the property
+#: returned and never the member that produced it — so the agent is told
+#: nothing about what to change. Run 20260728_224517 lost steps 17 AND 18 to
+#: `e.pointOnEdge(0.5)`, re-sending the identical call after being told only
+#: "'Point3D' object is not callable".
+#:
+#: Every name here is checked against Python's own builtins as well: `count`
+#: and `index` are properties in Fusion and REAL METHODS on str/list, so they
+#: are deliberately absent — flagging `"abc".count("a")` would reject a valid
+#: script, which is the one failure mode this file must not have.
+_FUSION_PROPERTIES = frozenset({
+    # geometry read off an entity
+    "pointOnEdge", "boundingBox", "geometry", "worldGeometry", "evaluator",
+    "minPoint", "maxPoint", "startPoint", "endPoint", "centroid", "origin",
+    "startSketchPoint", "endSketchPoint", "normal", "area", "volume",
+    "physicalProperties",
+    # collections reached through the document
+    "faces", "edges", "vertices", "bRepBodies", "sketches", "profiles",
+    "userParameters", "rootComponent", "timeline", "features",
+})
+
 #: Helpers that CONSUME a millimetre (or degree) figure. Every one of them
 #: converts exactly once, so a value handed to any of them must still be in mm.
 _MM_CONSUMERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly"})
@@ -777,6 +869,31 @@ def _list_for_object_collection(tree: ast.AST) -> list[str]:
     return list(problems)
 
 
+def _properties_called(tree: ast.AST) -> list[str]:
+    """Find a Fusion PROPERTY being called as though it were a method.
+
+    See _FUSION_PROPERTIES for why this is worth a check of its own. The
+    signature Fusion returns names the value the property already handed back
+    and never the member, so the agent gets no purchase on it: the observed run
+    re-sent the same line, then rewrote it into a temporary variable — which is
+    the same call — and burned two steps at roughly eight minutes each.
+    """
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _FUSION_PROPERTIES):
+            continue
+        member = node.func.attr
+        problems[
+            f"`.{member}(...)` calls a PROPERTY. `{member}` is read, not "
+            f"called — the parentheses try to call whatever it returned, and "
+            f"Fusion answers with \"object is not callable\", which names the "
+            f"returned type and not the mistake. Write `.{member}` with no "
+            f"parentheses (e.g. `edge.pointOnEdge.z`, `body.faces.item(0)`)."
+        ] = None
+    return list(problems)
+
+
 def _double_conversion_text(outer: str, inner: str) -> str:
     unit = "degrees" if outer == "val_deg" else "MILLIMETRES"
     # Only ever a tenth when exactly one extra conversion happened; mm(mm(x))
@@ -907,6 +1024,7 @@ def check_script(script: str) -> str | None:
     problems += _double_conversions(tree)
     problems += _raw_dimension_values(tree)
     problems += _list_for_object_collection(tree)
+    problems += _properties_called(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
@@ -1030,6 +1148,125 @@ def _condense_error(error: str) -> str:
     return out
 
 
+def failing_script_line(error: str, script: str) -> tuple[int, str] | None:
+    """The line of the agent's OWN script a traceback died on, if it says.
+
+    Every frame in these tracebacks belongs to the add-in except the one
+    labelled `<fusion_script>`, and that one carries a line number but no
+    source — Fusion has no file to read it back from. The agent therefore gets
+    told a line number for a script it has to count through itself, and in
+    practice it does not: run 20260728_224517 sent `e.pointOnEdge(0.5)` at
+    step 17, was told "line 4", and re-sent the same call at step 18.
+    """
+    if not error or not script:
+        return None
+    hits = re.findall(r'File "<fusion_script>", line (\d+)', str(error))
+    if not hits:
+        return None
+    number = int(hits[-1])
+    lines = script.splitlines()
+    if not (1 <= number <= len(lines)):
+        return None
+    return number, lines[number - 1].strip()
+
+
+def explain_fusion_error(error: str, script: str = "",
+                         state: dict | None = None) -> str:
+    """Say what a cryptic Fusion error actually MEANS, or "" if it is plain.
+
+    Fusion's own wording is the reason several of these errors were retried
+    verbatim instead of fixed. The worst is `param name is not valid`, which
+    is what `userParameters.add()` says when the name is ALREADY TAKEN — it
+    names neither the parameter nor the collision, and it is the single most
+    common failure in this project's history (74 of 217). One logged run met
+    it 31 times in a row without ever changing the call.
+    """
+    if not error:
+        return ""
+    text = str(error)
+    notes: list[str] = []
+
+    where = failing_script_line(text, script)
+    if where:
+        notes.append(f"The failing line is line {where[0]} of your script: {where[1]}")
+
+    if "param name is not valid" in text:
+        taken = ", ".join(
+            p.get("name", "?") for p in ((state or {}).get("parameters") or [])
+        )
+        notes.append(
+            "Fusion says this when userParameters.add() is given a name that "
+            "ALREADY EXISTS — the name is fine, it is taken. "
+            + (f"Already defined in this design: {taken}. " if taken else "")
+            + "Do not add it again: fetch it with "
+            "design.userParameters.itemByName('name') and ASSIGN "
+            "param.expression = '80 mm' to change its value."
+        )
+
+    if "BRepBodies_item" in text and "Bad index parameter" in text:
+        bodies = (state or {}).get("bodies") or []
+        names = ", ".join(b.get("name", "?") for b in bodies)
+        notes.append(
+            f"There is no body at that index. The design holds "
+            f"{len(bodies)} body(ies)"
+            + (f": {names}. " if names else ". ")
+            + "A Join/Cut sweep or extrude MERGES into an existing body rather "
+            "than making a new one, so the second body you are reaching for "
+            "may never have existed. Capture the body you create in the same "
+            "script (body = feat.add(inp).bodies.item(0)) instead of looking "
+            "it up by index afterwards."
+        )
+
+    not_callable = re.search(r"'(\w+)' object is not callable", text)
+    if not_callable:
+        member = ""
+        if where:
+            call = re.search(r"\.(\w+)\s*\(", where[1])
+            if call:
+                member = call.group(1)
+        notes.append(
+            (f"`{member}` is a PROPERTY, not a method — " if member
+             else "You called a PROPERTY as if it were a method — ")
+            + f"reading it already gave you the {not_callable.group(1)}, and "
+            "the parentheses then tried to CALL that object. Drop the "
+            + (f"parentheses: `.{member}`, not `.{member}(...)`."
+               if member else "parentheses and any arguments.")
+        )
+
+    return "\n".join(notes)
+
+
+def state_digest(state: dict | None) -> str:
+    """One line saying what the design held after a step — for HISTORY only.
+
+    The full state text belongs in exactly one place, the CURRENT FUSION STATE
+    section, and both prompt builders already put it there. History was
+    repeating it in full after EVERY step: at step 19 of run 20260728_224517
+    that was 13 151 of the history's 22 944 characters — 57% of it — spent on
+    nineteen near-identical copies of a block the model was also being shown
+    live. The cost is not only tokens. That build's per-call latency went from
+    about a minute at step 5 to twelve minutes at step 19, and the run was
+    abandoned there, so the inspector and everything downstream of it never
+    ran. What history actually has to carry is what CHANGED, which is a count
+    and a body list.
+    """
+    if not state:
+        return "(no state)"
+    bodies = state.get("bodies") or []
+    if bodies:
+        listed = ", ".join(
+            f"{b.get('name', '?')} {b.get('volume_cm3', 0):.1f} cm³" for b in bodies[:4]
+        )
+        if len(bodies) > 4:
+            listed += f", +{len(bodies) - 4} more"
+        head = f"{len(bodies)} body(ies): {listed}"
+    else:
+        head = "no bodies"
+    return (f"{head} · {len(state.get('timeline') or [])} timeline feature(s) · "
+            f"{len(state.get('sketches') or [])} sketch(es) · "
+            f"{len(state.get('parameters') or [])} parameter(s)")
+
+
 def _format_step_for_history(index: int, step: dict) -> str:
     """Format one conversation step for the history section of the prompt."""
     parts = [f"Step {index}:"]
@@ -1070,11 +1307,18 @@ def _format_step_for_history(index: int, step: dict) -> str:
                 f"{remaining}. Do NOT recreate them; write only the remaining delta."
             )
 
-    state_text = step.get("state_text", "")
-    if state_text:
-        parts.append("  State after:")
-        for line in state_text.splitlines():
-            parts.append(f"    {line}")
+    # A digest, not the whole state — see state_digest(). Steps recorded before
+    # digests existed, and the pause step (whose "state_text" is the user's
+    # answer, not a state at all), still render their text in full.
+    digest = step.get("state_digest")
+    if digest:
+        parts.append(f"  State after: {digest}")
+    else:
+        state_text = step.get("state_text", "")
+        if state_text:
+            parts.append("  State after:")
+            for line in state_text.splitlines():
+                parts.append(f"    {line}")
 
     return "\n".join(parts)
 
@@ -1421,6 +1665,7 @@ def agentic_design_loop(user_prompt: str) -> str:
                 "thought":    thought,
                 "status":     "success",
                 "state_text": state_text,
+                "state_digest": state_digest(current_state),
             }
             steps.append(step)
             log_step(run_dir, tool_call_num, tool_call, response)
@@ -1440,6 +1685,7 @@ def agentic_design_loop(user_prompt: str) -> str:
                     "tool": "run_script", "thought": thought, "script": script,
                     "status": "failure", "stdout": "", "error": preflight,
                     "state_text": state_text,
+                    "state_digest": state_digest(current_state),
                 }
                 steps.append(step)
                 log_step(run_dir, tool_call_num, tool_call,
@@ -1470,6 +1716,7 @@ def agentic_design_loop(user_prompt: str) -> str:
                 "stdout":     stdout_text,
                 "error":      error_text,
                 "state_text": state_text,
+                "state_digest": state_digest(current_state),
                 "rollback":   response.get("rollback"),
             }
             steps.append(step)
