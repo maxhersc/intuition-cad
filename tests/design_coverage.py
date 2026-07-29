@@ -79,8 +79,14 @@ COVERAGE = {
         "the parameter claims. The BUILT opening is still not in the state",
         "deliberately still VISION: the plan-side arithmetic only runs when the "
         "steps state the path in numbers, so it can be missed, and MEASURED "
-        "means cannot-be-missed. Closing it needs hole/loop inner dimensions "
-        "exported from the add-in, checked for span and depth separately",
+        "means cannot-be-missed. This note used to say 'export hole/loop inner "
+        "dimensions', which is wrong for the case that matters: a handle's "
+        "opening is a genus-1 hole through the SOLID, not an inner loop on a "
+        "face, so the loop topology `top_opening_mm2` already uses cannot "
+        "reach it. Euler-Poincare over the face/edge/vertex/loop counts proves "
+        "such a hole EXISTS — worth having, since 'a handle is a loop you can "
+        "get fingers through, not a flat plate' is a stated rule nothing "
+        "checks — but it gives no size, which is the whole of D3",
     ),
     "D4 HOLLOW MISSING": (
         MEASURED,
@@ -102,17 +108,30 @@ COVERAGE = {
         None,
     ),
     "D7 INCOHERENT": (
-        PROMPTED,
-        "fillet radii are not reported per feature, so nothing compares them",
-        "export each fillet's radius from the add-in and check they form one "
-        "family (R, 2R, 3R)",
+        VISION,
+        "every fillet radius is exported and compared with the ones the plan's "
+        "finishing declared, and a set with no spec is checked for being one "
+        "family; all advisory, so a reviewer weighs it",
+        "this note used to read 'export each fillet's radius and check they "
+        "form one family'. That was done, and it does NOT reach MEASURED: the "
+        "check that would have to block — declared R2, built R1.5 — is the "
+        "response design_knowledge and both builder prompts explicitly ask for "
+        "('if a fillet fails, reduce the radius'). Blocking it would report a "
+        "fault in work the system requested. Nothing short of measuring "
+        "whether the reduction was FORCED, which needs the failure that "
+        "caused it, upgrades this",
     ),
     "D8 UNMAKEABLE": (
         PROMPTED,
         "a declared wall parameter is held to the process minimum, but a plan "
         "need not declare one and the BUILT wall is measured nowhere",
-        "measure minimum wall thickness and maximum overhang angle in the "
-        "add-in; both are computable from the BRep",
+        "this note used to say both are 'computable from the BRep', which "
+        "understated it. Overhang angle is: it is the face normal against "
+        "vertical, reachable with the same API `_base_footprint_mm2` already "
+        "uses. Minimum WALL is not — it is a medial-axis or ray-cast distance "
+        "between opposing faces and Fusion exposes no measurement for it, so "
+        "that half needs a sampled approximation whose error would have to be "
+        "characterised before anything could block on it",
     ),
     "D9 OFF-PROPORTION": (
         MEASURED,

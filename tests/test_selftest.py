@@ -67,6 +67,14 @@ class Bridge:
                    f"fill=0.262 foot={foot_cone}\n"
                    "SCRATCH CLOSED active=Untitled\n")
             return {"status": "success", "stdout": out, "error": None, "state": {}}
+        if "RADII:" in script:
+            # A healthy bridge reads a known R3 fillet back as 3.0. A stale one
+            # predates `fillet_radii_mm` entirely and reads nothing, which is
+            # the case that must be reported rather than passed — D7 silently
+            # falls back to being judged by eye.
+            radii = "" if self.flavour == "stale" else "3.0,3.0"
+            return {"status": "success", "stdout": f"RADII:{radii}",
+                    "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
 

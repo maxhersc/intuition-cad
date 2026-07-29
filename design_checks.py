@@ -711,7 +711,119 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
     findings += _form_findings(bodies, plan, intent)
+    findings += _fillet_findings(plan, intent, state)
     findings += _unmeasurable_findings(bodies, fam, intent)
+    return findings
+
+
+#: A radius the plan writes into its finishing spec: "R2 on the rim",
+#: "R1.5 where the handle meets the body", "fillet R0.5".
+_DECLARED_R = re.compile(r"\bR\s*([\d.]+)", re.I)
+
+#: Ratio by which a built radius may exceed the largest the plan declared
+#: before it is reported. Deliberately generous and one-sided — see below.
+RADIUS_OVERSHOOT = 2.0
+
+
+def _fillet_findings(plan, intent: dict, state: dict) -> list[Finding]:
+    """The built fillet radii against the ones the plan declared.
+
+    D7 in the rubric is "a scatter of unrelated radii", and nothing could see
+    a single radius until the bridge started exporting them: the timeline said
+    a FilletFeature was PRESENT and never how big it was, so all of edge
+    treatment past "is there any fillet at all" was judged by eye.
+
+    NOTHING HERE BLOCKS, AND THAT IS A FINDING ABOUT THE KNOWLEDGE, NOT A
+    PREFERENCE. The obvious blocking check — the plan declared R2 and the part
+    has R1.5, so the approved finishing was not built — is a fault reported in
+    work the system itself asked for. Both builder prompts say, in the same
+    words the design knowledge uses: "if a fillet fails on a specific edge,
+    reduce the radius or select fewer edges — do not drop the finishing pass."
+    A radius smaller than declared is therefore the documented correct response
+    to a fillet that would not take, and a check that failed a build for it
+    would be the seventh time here that a general rule overruled the specific
+    case. So a shortfall is evidence for the reviewer and no more.
+
+    The one asymmetry: nothing endorses a radius GROWING. A part filleted far
+    larger than it was designed for reads as a different object — the rubric's
+    own note that past ~0.25 x a face "the rectangle stops reading as a
+    rectangle and becomes a pill". That is still advisory, because the
+    threshold is a judgement rather than a floor the knowledge states.
+    """
+    built = (state or {}).get("fillet_radii_mm")
+    if built is None:
+        # Absent or unreadable. Silence here would look exactly like a part
+        # with coherent edges, which is the confusion `_unmeasurable_findings`
+        # exists to prevent — so say so, but only once there is a fillet in the
+        # timeline whose radius we should have been able to read.
+        timeline = (state or {}).get("timeline")
+        if isinstance(timeline, list) and any(
+                isinstance(e, dict) and _FINISHING.search(
+                    f"{e.get('entity_type', '')} {e.get('name', '')}")
+                for e in timeline):
+            return [Finding(
+                "D0",
+                "The timeline has a fillet but the bridge reported no "
+                "`fillet_radii_mm`, so nothing could compare the built edge "
+                "treatment with the one the plan declared (D7). That is an "
+                "out-of-date add-in, not a clean result — "
+                "`python install_action_runner_addin.py`, then stop and re-run "
+                "the add-in in Fusion. Until then judge the radii by eye.",
+                blocking=False)]
+        return []
+    if not isinstance(built, list) or not built:
+        return []              # [] = none built, which is D1's job to report
+    built = sorted({r for r in (_number(v) for v in built) if r is not None})
+    if not built:
+        return []
+
+    findings: list[Finding] = []
+    declared = sorted({r for r in (_group_mm(m) for m in _DECLARED_R.findall(
+        " ".join([str(intent.get("finishing", "") or ""), _steps_text(plan)])))
+        if r is not None})
+
+    if declared:
+        missing = [d for d in declared
+                   if not any(abs(d - b) <= 0.05 for b in built)]
+        if missing:
+            findings.append(Finding(
+                "D7",
+                f"The plan's finishing declares "
+                f"{', '.join(f'R{d:g}' for d in declared)}; the part carries "
+                f"{', '.join(f'R{b:g}' for b in built)}. "
+                f"{', '.join(f'R{d:g}' for d in missing)} was never built at "
+                f"that size. Reducing a radius is the right answer to a fillet "
+                f"that will not take, so this is not necessarily wrong — but "
+                f"the edge treatment that was approved is not the one on the "
+                f"part, and if the reduction was not deliberate it is a scatter.",
+                blocking=False))
+        biggest = max(declared)
+        overshot = [b for b in built if b > biggest * RADIUS_OVERSHOOT]
+        if overshot:
+            findings.append(Finding(
+                "D7",
+                f"{', '.join(f'R{b:g}' for b in overshot)} on a part whose "
+                f"largest declared radius is R{biggest:g}. Nothing endorses a "
+                f"radius growing — past roughly a quarter of a face a fillet "
+                f"stops breaking an edge and becomes the form, so this reads "
+                f"as a different object from the one that was approved.",
+                blocking=False))
+    elif len(built) >= 4:
+        # No declared radii to compare against: the only thing left to say is
+        # whether the set relates to itself. Four distinct values is where a
+        # deliberate family (R, 2R, 3R) stops being the likelier reading.
+        base = built[0]
+        stray = [b for b in built[1:]
+                 if abs(b / base - round(b / base)) > 0.1 or b / base > 6]
+        if stray:
+            findings.append(Finding(
+                "D7",
+                f"{len(built)} distinct fillet radii "
+                f"({', '.join(f'R{b:g}' for b in built)}) and no finishing "
+                f"spec to justify them. {', '.join(f'R{b:g}' for b in stray)} "
+                f"are not multiples of R{base:g}, so these read as a scatter "
+                f"rather than one family of edge treatments.",
+                blocking=False))
     return findings
 
 

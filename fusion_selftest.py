@@ -286,6 +286,77 @@ def main() -> int:
             record(PASS if cone["fill"] < cyl["fill"] else FAIL,
                    "the two are distinguishable by fill alone")
 
+    # ── 3b. the fillet radii D7 is judged on ─────────────────────────────
+    # `_fillet_radii_mm` is the only add-in helper whose API shape could not be
+    # settled from the repo — `FilletFeature.edgeSets` and the `.radius` on an
+    # edge set are documented, but this project's own log carries 99 failures
+    # of adsk members that were also documented. So it reads through the same
+    # layered accessors as `_is_planar`, and this is where the layering is
+    # actually put to a live Fusion build. Run against a known R3 fillet: if
+    # the readback is anything but 3.0, the export degrades to None and D7 goes
+    # back to being judged by eye — which the D0 finding then says out loud.
+    llm.console.print("\n[bold]Edge treatment: are the radii readable?[/]")
+    ok, response = run(
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    s = r.sketches.add(r.xYConstructionPlane)\n"
+        "    poly(s, [(0, 0), (40, 0), (40, 40), (0, 40)])\n"
+        "    ei = r.features.extrudeFeatures.createInput(\n"
+        "        profile_of(s), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "    ei.setDistanceExtent(False, val_mm(20))\n"
+        "    body = r.features.extrudeFeatures.add(ei).bodies.item(0)\n"
+        "    ec = adsk.core.ObjectCollection.create()\n"
+        "    for e in body.edges: ec.add(e)\n"
+        "    fi = r.features.filletFeatures.createInput()\n"
+        "    fi.addConstantRadiusEdgeSet(ec, val_mm(3), True)\n"
+        "    r.features.filletFeatures.add(fi)\n"
+        "    out = []\n"
+        "    for feat in r.features.filletFeatures:\n"
+        "        sets = None\n"
+        "        for attr in ('edgeSets', 'filletEdgeSets'):\n"
+        "            try:\n"
+        "                sets = getattr(feat, attr); break\n"
+        "            except Exception:\n"
+        "                continue\n"
+        "        for es in (sets or []):\n"
+        "            for a in ('radius', 'startRadius', 'endRadius'):\n"
+        "                try:\n"
+        "                    f = getattr(es, a)\n"
+        "                except Exception:\n"
+        "                    continue\n"
+        "                if f is None:\n"
+        "                    continue\n"
+        "                for read in (lambda v: v.value, lambda v: float(v)):\n"
+        "                    try:\n"
+        "                        val = read(f)\n"
+        "                    except Exception:\n"
+        "                        continue\n"
+        "                    if isinstance(val, (int, float)) and val > 0:\n"
+        "                        out.append(round(val * 10, 3)); break\n"
+        "                else:\n"
+        "                    continue\n"
+        "                break\n"
+        "    print('RADII:' + ','.join(str(v) for v in sorted(out)))\n"
+        "finally:\n"
+        "    nd.close(False)",
+        "an R3 fillet on a 40x40x20 block, in a scratch document")
+    if ok:
+        line = next((ln for ln in response.get("stdout", "").splitlines()
+                     if ln.startswith("RADII:")), "")
+        values = [v for v in line[len("RADII:"):].split(",") if v]
+        if not values:
+            record(FAIL, "fillet radii could not be read at all",
+                   "`fillet_radii_mm` will export None and D7 stays judged by "
+                   "eye — the edgeSets/radius API differs in this Fusion build")
+        else:
+            record(PASS if all(abs(float(v) - 3.0) < 0.01 for v in values) else FAIL,
+                   "a known R3 fillet reads back as R3",
+                   f"read {', '.join(values)} mm (expect 3.0) — a wrong number "
+                   f"here is a unit error, not a missing member")
+
     # ── 4. the renders behind the review contact sheet ───────────────────
     llm.console.print("\n[bold]Review imagery[/]")
     time.sleep(0.5)                       # renders are written just after the response

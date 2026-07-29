@@ -80,6 +80,15 @@ evidence and you do not need the render to trust them:
                        it has no taper at all, so if the plan declared one the
                        silhouette was never built and the part is the primitive
                        the design meant to move away from (D2).
+  fillet_radii_mm      every fillet radius on the part, in mm. Compare them
+                       with the radii design_intent.finishing asked for, and
+                       with each other: a handful of related values (R1, R2,
+                       R3) is one edge treatment, a spread of unrelated ones
+                       is D7. A radius SMALLER than declared is legitimate —
+                       reducing it is the right answer to a fillet that will
+                       not take — so weigh it, do not fail it on sight. An
+                       absent field means the radii could not be read, not
+                       that the part has none.
   base_footprint_mm2   flat area on the bottom face. Anything meant to sit on
                        a surface needs a real one; ~0 means it balances on a
                        point or an edge and falls over — that is D6, and it is

@@ -435,7 +435,12 @@ def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
            "bodies": [dict({"name": "MugBody", "volume_cm3": 90.0,
                             "bbox_fill": 0.31, "base_footprint_mm2": 2827.4,
                             "top_opening_mm2": 4778.4},
-                           **(bodies or {}))]}
+                           **(bodies or {}))],
+           # A CURRENT bridge reports its fillet radii. Without this every
+           # fixture below carries a Fillet1 in the timeline and no radius for
+           # it, which is exactly the out-of-date-add-in case D0 reports — so
+           # omitting it would bury a real signal in every unrelated test.
+           "fillet_radii_mm": [2.0]}
     if timeline is not None:
         out["timeline"] = list(timeline)
     out.update(rest)
@@ -597,6 +602,65 @@ check("  ...and so does one that reports no bbox_fill",
       "D2" not in blocking(check_geometry(
           TAPERED, state({"bbox_fill": None, "face_count": 3}))))
 
+section("D7 built — the edge treatment that was approved vs the one built")
+# Until the bridge exported radii, the timeline said a FilletFeature was
+# PRESENT and never how big it was, so all of edge treatment past "is there any
+# fillet at all" was judged by eye.
+FINISHED = plan(finishing="R2 on the rim, R1.5 at the handle junction, "
+                          "0.5x45 chamfer on the base")
+check("the radii the plan asked for are silent",
+      "D7" not in {f.code for f in check_geometry(
+          FINISHED, state(fillet_radii_mm=[1.5, 2.0]))})
+shrunk = check_geometry(FINISHED, state(fillet_radii_mm=[0.8, 1.5]))
+check("a radius that was never built at its declared size is reported",
+      "D7" in advisory(shrunk))
+check("  ...listing declared and built side by side",
+      any("R1.5, R2" in f.text and "R0.8, R1.5" in f.text
+          for f in shrunk if f.code == "D7"))
+# THE POINT OF THIS WHOLE CHECK BEING ADVISORY. Both builder prompts say, in
+# design_knowledge's own words, "if a fillet fails on a specific edge, reduce
+# the radius or select fewer edges". A smaller radius is the documented correct
+# response, so failing a build for it would report a fault in work the system
+# asked for.
+check("  ...but never blocking — the knowledge tells the builder to reduce it",
+      "D7" not in blocking(shrunk))
+check("  ...and the finding says so, so a reviewer does not treat it as a fault",
+      any("not necessarily wrong" in f.text for f in shrunk if f.code == "D7"))
+grown = check_geometry(FINISHED, state(fillet_radii_mm=[2.0, 9.0]))
+check("a radius that GREW far past the declared one is reported too — nothing "
+      "endorses that direction",
+      any("Nothing endorses a radius growing" in f.text for f in grown))
+
+# With no declared radii there is nothing to compare against but the set itself.
+# No radius anywhere — not in `finishing` and not in the steps either, which
+# DEFAULT_STEPS does carry ("fillet the rim R2"). Missing that is what makes a
+# fixture exercise the wrong branch and pass for the wrong reason.
+LOOSE = plan(finishing="soften every edge",
+             steps=["1. parameters", "2. revolve", "3. shell it",
+                    "4. break all the edges"])
+check("four radii that are multiples of the smallest are one family",
+      "D7" not in {f.code for f in check_geometry(
+          LOOSE, state(fillet_radii_mm=[1.0, 2.0, 3.0, 4.0]))})
+scatter = check_geometry(LOOSE, state(fillet_radii_mm=[0.5, 1.2, 2.0, 3.7]))
+check("four unrelated radii read as the scatter D7 names",
+      "D7" in advisory(scatter))
+check("  ...naming which ones do not belong",
+      any("R1.2, R3.7" in f.text for f in scatter if f.code == "D7"))
+check("three radii are never called a scatter — a family of three is the norm",
+      "D7" not in {f.code for f in check_geometry(
+          LOOSE, state(fillet_radii_mm=[0.5, 1.2, 3.7]))})
+
+# Degradation, and the honesty that has to come with it.
+check("no radii reported and no fillet in the timeline → silent",
+      "D0" not in {f.code for f in check_geometry(
+          FINISHED, state(timeline=GOOD_TIMELINE[:-1], fillet_radii_mm=None))})
+old_bridge = check_geometry(FINISHED, state(fillet_radii_mm=None))
+check("a fillet in the timeline with no radius for it is reported as unmeasured",
+      "D0" in {f.code for f in old_bridge})
+check("  ...pointing at the reinstall, not at the design",
+      any("install_action_runner_addin" in f.text for f in old_bridge))
+check("  ...and never blocking", "D0" not in blocking(old_bridge))
+
 section("D0 — a check that could not run must not read as a clean pass")
 # Silence from a check that ran and silence from one that never ran look the
 # same to whoever reads the result, while the coverage scorecard goes on
@@ -642,4 +706,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=152))
+raise SystemExit(report(min_checks=168))

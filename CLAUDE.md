@@ -505,12 +505,58 @@ drives every corner of every family range through `check_plan` and demands
 silence, which is a stronger test than reading the rule. Expect more of these
 when a rule moves from prose into code; the fix is always the rule.
 
+- **`fillet_radii_mm`** — the timeline said a `FilletFeature` was *present* and
+  never how big it was, so everything about edge treatment past "is there any
+  fillet at all" was judged by eye, on the defect (D7) whose own definition is
+  "a scatter of unrelated radii". The add-in now exports every radius and
+  `_fillet_findings` compares them with the ones `design_intent.finishing`
+  declared, or — with no spec to compare against — with each other.
+  **Nothing there blocks, and that is a fact about the knowledge rather than a
+  preference.** The obvious blocking check is "declared R2, built R1.5, so the
+  approved finishing was not built" — but `design_knowledge` and both builder
+  prompts say, in the same words, *"if a fillet fails on a specific edge,
+  reduce the radius or select fewer edges"*. A smaller radius is the documented
+  correct response, so failing a build for it would report a fault in work the
+  system asked for: the seventh time here a general rule would have overruled
+  the specific case. The one asymmetry is that nothing endorses a radius
+  *growing*, which is why overshoot is reported separately.
+  `_radius_mm` is layered over `radius` / `startRadius` / `endRadius` and over
+  `.value` / `float()` for the same reason `_is_planar` is — this cannot be
+  exercised from the repo, and this project's own add-in log carries 99
+  failures of `adsk` members that were also documented. `fusion_selftest.py`
+  puts it to a live build against a known R3 fillet; until that runs, a D0
+  finding says the radii could not be read rather than letting silence pass
+  for coherent edges.
+
 **How good is it, measurably?** `python tests/design_coverage.py` prints the
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (the harness
 computes a verdict and acts on it), VISION (a reviewer must notice it in the
 render) or PROMPTED (only an instruction; nothing detects a miss). Today
-that is **6 MEASURED / 1 VISION / 2 PROMPTED**, and each non-measured entry
+that is **6 MEASURED / 2 VISION / 1 PROMPTED**, and each non-measured entry
 records what would upgrade it.
+
+**Three of those upgrade notes were wrong, and finding out cost real work.**
+They had been written as guesses about what a measurement would buy, and each
+was checked by actually attempting it:
+
+- **D7** said "export each fillet's radius and check they form one family".
+  That was done. It does **not** reach MEASURED, because the check that would
+  have to block is the behaviour the knowledge explicitly asks for (above).
+- **D3** said "export hole/loop inner dimensions". Wrong for the case that
+  matters: a handle's opening is a **genus-1 hole through the solid**, not an
+  inner loop on a face, so the loop topology `top_opening_mm2` already uses
+  cannot reach it. Euler–Poincaré over the face/edge/vertex/loop counts proves
+  such a hole *exists* — worth having, since "a handle is a loop you can get
+  fingers through, not a flat plate" is a stated rule nothing checks — but it
+  yields no size, and size is the whole of D3.
+- **D8** said minimum wall and overhang are "both computable from the BRep".
+  Overhang is — it is the face normal against vertical, on the same API
+  `_base_footprint_mm2` already uses. Minimum **wall** is not: it is a
+  medial-axis or ray-cast distance between opposing faces, which Fusion
+  exposes no measurement for.
+
+A note that says "do X and the tier moves" is a claim like any other here, and
+these three had never been tested. They now record what was actually found.
 
 **The score did not go up when `design_checks.py` landed — it became true.**
 The file previously accepted as proof of MEASURED that a number appeared in

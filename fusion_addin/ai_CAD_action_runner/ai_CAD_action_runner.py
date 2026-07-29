@@ -313,6 +313,69 @@ def _param_info(param):
     }
 
 
+def _radius_mm(holder):
+    """A radius in mm off a fillet edge set, or None.
+
+    Layered for the same reason `_is_planar` is: this runs only inside Fusion
+    and the repo's tests cannot exercise it, so a single strict form that read
+    differently in some build would silently report every part as having no
+    fillets. `.radius` is documented as a ModelParameter (value in internal
+    cm), but a variable-radius set exposes `.startRadius` instead, and a
+    ValueInput-shaped `.radius` has no `.value` at all.
+    """
+    for attr in ("radius", "startRadius", "endRadius"):
+        try:
+            found = getattr(holder, attr)
+        except Exception:
+            continue
+        if found is None:
+            continue
+        for read in (lambda f: f.value, lambda f: float(f)):
+            try:
+                value = read(found)
+            except Exception:
+                continue
+            if isinstance(value, (int, float)) and value > 0:
+                return round(value * 10, 3)      # cm -> mm
+    return None
+
+
+def _fillet_radii_mm(design):
+    """Every fillet radius in the design, in mm, sorted. None if unreadable.
+
+    D7 in the defect rubric is "a scatter of unrelated radii", and until this
+    existed nothing could see a single one of them: the timeline reported that
+    a FilletFeature was PRESENT and never how big it was, so the whole of edge
+    treatment past "is there any fillet at all" was judged by eye.
+
+    [] means "looked, and there are no fillets" — which `_finishing_findings`
+    already reports from the timeline. None means "could not read them", and
+    is deliberately not [] so an API shape this does not recognise degrades to
+    silence rather than to a false "no fillets" on a finished part.
+    """
+    try:
+        radii = []
+        seen_any = False
+        for feature in design.rootComponent.features.filletFeatures:
+            seen_any = True
+            sets = None
+            for attr in ("edgeSets", "filletEdgeSets"):
+                try:
+                    sets = getattr(feature, attr)
+                    break
+                except Exception:
+                    continue
+            for edge_set in (sets or []):
+                value = _radius_mm(edge_set)
+                if value is not None:
+                    radii.append(value)
+        if seen_any and not radii:
+            return None          # fillets exist but none read — an API shape
+        return sorted(radii)     # gap, not a part without fillets
+    except Exception:
+        return None
+
+
 def _timeline_info(item, index):
     try:
         entity_type = type(item.entity).__name__
@@ -390,6 +453,9 @@ def export_design_state(design):
     except Exception:
         pass
     state["timeline"] = timeline
+
+    # Edge treatment, as numbers rather than as "a FilletFeature exists".
+    state["fillet_radii_mm"] = _fillet_radii_mm(design)
 
     return state
 
