@@ -363,6 +363,16 @@ inspector at all. Two guards, both with tests:
   `_retry_block` tells the agent to route around the helper rather than retry,
   and `design_checks` D0 reports a check that *could not run* instead of
   letting its silence read as a pass.
+- **An agent emitting TWO tool calls used to kill the run.** `json.loads`
+  reports `Extra data`, and the old fallback took the first `{` to the **last**
+  `}` — which spans both objects and fails with the identical error, so the
+  repair pass reported the same message twice and the run died on output that
+  contained a perfectly good call. `_json_objects()` splits balanced top-level
+  objects (respecting strings and escapes, because a `run_script` call carries
+  a whole Python program in its `script` field), and `parse_agent_output` takes
+  the first one that satisfies the agent's own spec — which also recovers a
+  chatty object emitted ahead of the real call. Output with no usable object in
+  it still fails, with the decoder's real error.
 - **`llm.check_script()`** runs before every Fusion round-trip and rejects what
   cannot possibly work — syntax errors, undefined names (with a "did you mean",
   since a `_s` typo cost a whole step), helpers reached for as

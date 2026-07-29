@@ -258,17 +258,77 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
     return llm.call_text_model(prompt, model=text_model)
 
 
-def _loads_lenient(text: str) -> dict:
-    """Parse JSON, tolerating prose around a single top-level object."""
+def _json_objects(text: str) -> list[str]:
+    """Every balanced top-level {...} span in *text*, in order.
+
+    Brace-counting that respects strings and escapes, because the thing being
+    split routinely CONTAINS braces and quotes: a run_script call carries a
+    whole Python program in its `script` field. A naive counter splits inside
+    that and produces garbage.
+    """
+    spans: list[str] = []
+    depth = start = 0
+    in_string = escaped = False
+    for i, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                spans.append(text[start:i + 1])
+    return spans
+
+
+def _candidate_objects(text: str) -> list[dict]:
+    """Every JSON object *text* contains, best interpretation first.
+
+    An agent that emits TWO tool calls back to back is the shape that actually
+    killed a run: `json.loads` reports "Extra data", and the old fallback —
+    from the first `{` to the LAST `}` — spans both objects and fails with the
+    identical error, so the repair pass reported the same message twice and the
+    run died. Splitting into balanced objects and letting the caller pick the
+    one that fits its contract recovers from that, and from a chatty object
+    emitted ahead of the real call.
+    """
     text = strip_json_fence(text)
+    out: list[dict] = []
     try:
-        return json.loads(text)
+        whole = json.loads(text)
+        if isinstance(whole, dict):
+            return [whole]
+        if isinstance(whole, list):
+            out += [item for item in whole if isinstance(item, dict)]
     except json.JSONDecodeError:
-        start = text.find("{")
-        end   = text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            return json.loads(text[start:end + 1])
-        raise
+        pass
+    for span in _json_objects(text):
+        try:
+            parsed = json.loads(span)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and parsed not in out:
+            out.append(parsed)
+    return out
+
+
+def _loads_lenient(text: str) -> dict:
+    """Parse JSON, tolerating prose and extra objects around the real one."""
+    candidates = _candidate_objects(text)
+    if candidates:
+        return candidates[0]
+    # Nothing usable — re-raise the real decoder error rather than inventing one.
+    return json.loads(strip_json_fence(text))
 
 
 def parse_agent_output(raw: str, agent_name: str) -> dict:
@@ -279,12 +339,24 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     spec = AGENT_TOOL_SPECS[agent_name]
 
     try:
-        obj = _loads_lenient(raw)
+        candidates = _candidate_objects(raw)
+        if not candidates:
+            json.loads(strip_json_fence(raw))          # raises the real error
     except json.JSONDecodeError as exc:
         raise PipelineError(f"{agent_name} output was not valid JSON: {exc}") from exc
 
-    if not isinstance(obj, dict):
+    if not candidates:
         raise PipelineError(f"{agent_name} output must be a JSON object.")
+
+    # Prefer an object this agent could actually have meant. When a model emits
+    # two tool calls, or narrates in an object before the real one, the first
+    # parseable object is not necessarily the call — and picking wrong turns a
+    # recoverable turn into a hard failure. Falls back to the first, so the
+    # error messages below still describe something concrete.
+    obj = next((c for c in candidates
+                if c.get("tool") in spec
+                and not [f for f in spec[c["tool"]] if f not in c]),
+               candidates[0])
 
     tool = obj.get("tool")
     if tool not in spec:
