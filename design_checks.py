@@ -41,6 +41,7 @@ for a wrong finding is a wasted replan, not a design that cannot be built.
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -94,6 +95,30 @@ MIN_OPENING = 25.0
 #: mm. PROCESS_RULES' absolute FDM minimum wall — below this nothing prints.
 MIN_WALL = 0.8
 
+#: What a mathematically bare solid fills of its own bounding box, exactly.
+#: These are constants, not measurements: a right cylinder is π/4 whatever its
+#: size, and a right prism fills its box completely. Nothing SHAPED lands on
+#: them — a 2° taper over a 97 mm vessel already takes a cylinder to 0.726, and
+#: the Ø87.5 → Ø73 the logged plan asked for lands at 0.662.
+PRIMITIVE_FILL = {
+    "a plain right cylinder": math.pi / 4,
+    "a plain rectangular block": 1.0,
+}
+
+#: How close to one of those constants counts as "is that primitive". Set from
+#: the other side: a 1° draft — the shallowest PROCESS_RULES accepts — moves a
+#: 97 mm tall Ø87 revolve to 0.755, which is 0.030 away, six times this. So the
+#: band is wide enough to absorb Fusion's rounding and far too narrow to reach
+#: anything that was actually drafted.
+PRIMITIVE_TOL = 0.005
+
+#: The largest face count a bare primitive can have. A cylinder is 3 (side, top,
+#: bottom) and a rectangular block is 6; a filleted cylinder reaches 5 and is
+#: still, for this check's purpose, a cylinder. Corroboration only — the fill
+#: ratio is what identifies the solid — but it rules out a shaped body landing
+#: on π/4 by coincidence.
+PRIMITIVE_FACES = 6
+
 # ── phrase matching. Deliberately literal: a keyword that fails to match costs
 #    a skipped check, one that matches wrongly reports a fault in a good part.
 _FINISHING = re.compile(
@@ -113,6 +138,15 @@ _MULTI_BODY = re.compile(
 #: misreading HUMAN_FACTORS warns about.
 _OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
+#: A plan declaring that the base body's SILHOUETTE is not straight-sided.
+#: Deliberately excludes "arc", "curve" and "sweep": every logged mug plan
+#: describes its HANDLE as an arc while the body is legitimately a straight
+#: revolve, so those words would report a fault in a correct part. These six
+#: can only be about the body's own outline.
+_SHAPED_SILHOUETTE = re.compile(
+    r"taper(?:s|ed|ing)?|draft(?:ed)?|flar(?:e|es|ed|ing)|waist(?:ed)?"
+    r"|barrel(?:led)?|narrow(?:s|ing)\s+(?:to|toward)",
+    re.I)
 #: Intent text that says the part is meant to sit on a surface.
 _STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
 
@@ -349,6 +383,179 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameter_findings(plan, fam_name, fam)
+    findings += _self_consistency_findings(plan, intent, envelope)
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Does the plan agree with ITSELF?
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every check above measures the plan against the design KNOWLEDGE. None of
+# them notice when the plan contradicts its own steps — and that is a real,
+# observed defect rather than a hypothetical one, because it was sitting in
+# `EXAMPLE_PLAN`, the artifact six logged plans copied verbatim:
+#
+#   design_intent said       "3 deg taper narrowing to a Ø72 foot"
+#   but Ø85 → Ø72 over H95 is 3.9°
+#
+#   design_intent said       envelope width 115
+#   but its own handle (arc bulging to x=72, Ø11 section) needs 120
+#
+#   parameters said          handle_opening: 45 — "two fingers"
+#   but its own arc (50 apart, Ø11 section) builds a 39 mm clear span
+#
+# The last one is the one that produces an unusable object, and it is the only
+# one that blocks: HUMAN_FACTORS states a hard floor, and a handle that misses
+# it is a broken part rather than a stylistic choice. The other two are
+# advisory — the builder resolves a contradiction by using the concrete
+# dimension and ignoring the summary, so the part comes out right and the
+# plan merely reads as careless.
+#
+# EVERY EXTRACTOR HERE DEGRADES TO SILENCE. A plan that phrases its steps
+# differently is not defective, so a pattern that does not match skips the
+# check rather than reporting anything.
+
+#: A swept handle's path: two endpoints differing in exactly one axis, plus the
+#: bulge that sets how far it stands off the body.
+_POINT = re.compile(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)")
+_BULGE = re.compile(r"bulging\s+to\s+[xyz]\s*=\s*(-?[\d.]+)", re.I)
+#: The swept section's diameter — "sweep a Ø11 circle", "a Ø11 profile".
+_SECTION = re.compile(r"sweep\s+a\s+Ø\s*([\d.]+)|Ø\s*([\d.]+)\s*(?:circle|profile|rod|section)",
+                      re.I)
+#: A taper the plan states as an ANGLE, alongside the diameters it also states.
+_TAPER_DEG = re.compile(r"([\d.]+)\s*(?:deg|°)\s*(?:taper|draft)", re.I)
+_RIM_DIA = re.compile(r"Ø\s*([\d.]+)\s*(?:at\s+the\s+rim|rim\b)", re.I)
+_FOOT_DIA = re.compile(r"(?:to|a)\s+Ø\s*([\d.]+)\s*(?:foot|base)\b", re.I)
+
+#: Degrees of slack before a stated taper angle is called inconsistent with the
+#: diameters beside it. Exactly the largest error honest rounding to a whole
+#: degree can produce, so "4 deg" for a real 3.91° is silent and nothing
+#: tighter would be. Set at 1.0 first, which let the observed case — 3° stated
+#: for a real 3.91° — through by 0.09; a threshold that misses the case it was
+#: written for is the failure this file's own docstring is about.
+TAPER_SLACK_DEG = 0.5
+
+#: mm of slack on a declared envelope against the one its steps imply. A
+#: millimetre or two is rounding; the observed error was 5.
+ENVELOPE_SLACK_MM = 3.0
+
+
+def _group_mm(match, group=1) -> float | None:
+    """A positive number out of a regex group, or None.
+
+    Separate from `_number`, which takes a JSON value and rejects a str — and
+    rejects it SILENTLY, which is how every extractor below returned None on
+    text they had matched correctly. Caught by driving the checks against the
+    real logged plan rather than by the tests, which were written after.
+    """
+    if match is None:
+        return None
+    try:
+        value = float(match if isinstance(match, str) else match.group(group))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _handle_geometry(steps: str):
+    """(clear_span_mm, standoff_axis_value, section_dia) from a swept handle.
+
+    Returns None unless the steps state a path whose two endpoints differ in
+    exactly ONE axis — which both identifies the span direction without being
+    told and rejects a parse that landed on unrelated coordinates.
+    """
+    points = [tuple(float(v) for v in m) for m in _POINT.findall(steps)]
+    if len(points) < 2:
+        return None
+    a, b = points[0], points[1]
+    moved = [i for i in range(3) if abs(a[i] - b[i]) > 1e-9]
+    if len(moved) != 1:
+        return None
+    section = _SECTION.search(steps)
+    if not section:
+        return None
+    section_dia = _group_mm(next(g for g in section.groups() if g))
+    span = abs(a[moved[0]] - b[moved[0]])
+    if section_dia is None or section_dia >= span:
+        return None          # a parse this inconsistent is a parse, not a plan
+    bulge = _BULGE.search(steps)
+    return span - section_dia, _group_mm(bulge), section_dia
+
+
+def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
+    findings: list[Finding] = []
+    steps = _steps_text(plan)
+    stance = str(intent.get("stance", "") or "")
+
+    # ── the stated taper angle against the diameters stated beside it ────────
+    declared = _TAPER_DEG.search(stance + "\n" + steps)
+    rim = _RIM_DIA.search(steps + "\n" + stance)
+    foot = _FOOT_DIA.search(stance + "\n" + steps)
+    if declared and rim and foot and envelope:
+        deg = _group_mm(declared)
+        rim_d, foot_d = _group_mm(rim), _group_mm(foot)
+        height = envelope["height"]
+        if None not in (deg, rim_d, foot_d) and rim_d > foot_d:
+            real = math.degrees(math.atan(((rim_d - foot_d) / 2) / height))
+            if abs(real - deg) > TAPER_SLACK_DEG:
+                findings.append(Finding(
+                    "D9",
+                    f"This plan states a {deg:g}° taper and, in the same breath, "
+                    f"Ø{rim_d:g} narrowing to Ø{foot_d:g} over {height:g} mm — "
+                    f"which is {real:.1f}°. The two describe different parts. "
+                    f"State one and derive the other; at {deg:g}° the foot would "
+                    f"be Ø{rim_d - 2 * height * math.tan(math.radians(deg)):.1f}.",
+                    blocking=False))
+
+    handle = _handle_geometry(steps)
+    if handle is None:
+        return findings
+    clear_span, standoff, section_dia = handle
+
+    # ── the opening the steps BUILD, against the floor and the declaration ───
+    # This is the one that blocks. HUMAN_FACTORS: 25 mm is the floor on either
+    # reading of an opening, and a loop that misses it is a broken part.
+    if clear_span < MIN_OPENING:
+        findings.append(Finding(
+            "D3",
+            f"The handle these steps describe builds a {clear_span:g} mm clear "
+            f"opening — the path's two ends are {clear_span + section_dia:g} mm "
+            f"apart and the swept section is Ø{section_dia:g}, which leaves "
+            f"{clear_span:g}. {MIN_OPENING:g} mm is the floor on either reading "
+            f"of an opening, so nothing passes through this one. Move the ends "
+            f"further apart or thin the section.",
+            blocking=True))
+    else:
+        for name, value in _parameters(plan):
+            if not _OPENING_PARAM.search(name):
+                continue
+            if abs(value - clear_span) > 1.0:
+                findings.append(Finding(
+                    "D3",
+                    f"Parameter '{name}' claims a {value:g} mm opening, but the "
+                    f"handle these steps describe builds {clear_span:g} — its "
+                    f"ends are {clear_span + section_dia:g} apart and the "
+                    f"section is Ø{section_dia:g}. The parameter is what the "
+                    f"design was judged on; the steps are what gets built.",
+                    blocking=False))
+            break
+
+    # ── the declared envelope against the reach of those same steps ──────────
+    # A too-small envelope is worse than untidy: `_envelope_check` measures the
+    # BUILT part against it, so a correct build then reports as oversized.
+    if standoff is not None and envelope:
+        needed = envelope["depth"] / 2 + standoff + section_dia / 2
+        if needed - envelope["width"] > ENVELOPE_SLACK_MM:
+            findings.append(Finding(
+                "D9",
+                f"envelope_mm.width is {envelope['width']:g}, but these steps "
+                f"put the handle's outer face at {standoff + section_dia / 2:g} "
+                f"from the axis, which with the Ø{envelope['depth']:g} body "
+                f"needs {needed:g}. The built part is measured against this "
+                f"envelope, so as it stands a correct build will be reported as "
+                f"the wrong size.",
+                blocking=False))
     return findings
 
 
@@ -503,7 +710,122 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
+    findings += _form_findings(bodies, plan, intent)
+    findings += _loop_findings(bodies, plan, intent)
+    findings += _overhang_findings(bodies, plan, requirements)
+    findings += _fillet_findings(plan, intent, state)
     findings += _unmeasurable_findings(bodies, fam, intent)
+    return findings
+
+
+#: A radius the plan writes into its finishing spec: "R2 on the rim",
+#: "R1.5 where the handle meets the body", "fillet R0.5".
+_DECLARED_R = re.compile(r"\bR\s*([\d.]+)", re.I)
+
+#: Ratio by which a built radius may exceed the largest the plan declared
+#: before it is reported. Deliberately generous and one-sided — see below.
+RADIUS_OVERSHOOT = 2.0
+
+
+def _fillet_findings(plan, intent: dict, state: dict) -> list[Finding]:
+    """The built fillet radii against the ones the plan declared.
+
+    D7 in the rubric is "a scatter of unrelated radii", and nothing could see
+    a single radius until the bridge started exporting them: the timeline said
+    a FilletFeature was PRESENT and never how big it was, so all of edge
+    treatment past "is there any fillet at all" was judged by eye.
+
+    NOTHING HERE BLOCKS, AND THAT IS A FINDING ABOUT THE KNOWLEDGE, NOT A
+    PREFERENCE. The obvious blocking check — the plan declared R2 and the part
+    has R1.5, so the approved finishing was not built — is a fault reported in
+    work the system itself asked for. Both builder prompts say, in the same
+    words the design knowledge uses: "if a fillet fails on a specific edge,
+    reduce the radius or select fewer edges — do not drop the finishing pass."
+    A radius smaller than declared is therefore the documented correct response
+    to a fillet that would not take, and a check that failed a build for it
+    would be the seventh time here that a general rule overruled the specific
+    case. So a shortfall is evidence for the reviewer and no more.
+
+    The one asymmetry: nothing endorses a radius GROWING. A part filleted far
+    larger than it was designed for reads as a different object — the rubric's
+    own note that past ~0.25 x a face "the rectangle stops reading as a
+    rectangle and becomes a pill". That is still advisory, because the
+    threshold is a judgement rather than a floor the knowledge states.
+    """
+    built = (state or {}).get("fillet_radii_mm")
+    if built is None:
+        # Absent or unreadable. Silence here would look exactly like a part
+        # with coherent edges, which is the confusion `_unmeasurable_findings`
+        # exists to prevent — so say so, but only once there is a fillet in the
+        # timeline whose radius we should have been able to read.
+        timeline = (state or {}).get("timeline")
+        if isinstance(timeline, list) and any(
+                isinstance(e, dict) and _FINISHING.search(
+                    f"{e.get('entity_type', '')} {e.get('name', '')}")
+                for e in timeline):
+            return [Finding(
+                "D0",
+                "The timeline has a fillet but the bridge reported no "
+                "`fillet_radii_mm`, so nothing could compare the built edge "
+                "treatment with the one the plan declared (D7). That is an "
+                "out-of-date add-in, not a clean result — "
+                "`python install_action_runner_addin.py`, then stop and re-run "
+                "the add-in in Fusion. Until then judge the radii by eye.",
+                blocking=False)]
+        return []
+    if not isinstance(built, list) or not built:
+        return []              # [] = none built, which is D1's job to report
+    built = sorted({r for r in (_number(v) for v in built) if r is not None})
+    if not built:
+        return []
+
+    findings: list[Finding] = []
+    declared = sorted({r for r in (_group_mm(m) for m in _DECLARED_R.findall(
+        " ".join([str(intent.get("finishing", "") or ""), _steps_text(plan)])))
+        if r is not None})
+
+    if declared:
+        missing = [d for d in declared
+                   if not any(abs(d - b) <= 0.05 for b in built)]
+        if missing:
+            findings.append(Finding(
+                "D7",
+                f"The plan's finishing declares "
+                f"{', '.join(f'R{d:g}' for d in declared)}; the part carries "
+                f"{', '.join(f'R{b:g}' for b in built)}. "
+                f"{', '.join(f'R{d:g}' for d in missing)} was never built at "
+                f"that size. Reducing a radius is the right answer to a fillet "
+                f"that will not take, so this is not necessarily wrong — but "
+                f"the edge treatment that was approved is not the one on the "
+                f"part, and if the reduction was not deliberate it is a scatter.",
+                blocking=False))
+        biggest = max(declared)
+        overshot = [b for b in built if b > biggest * RADIUS_OVERSHOOT]
+        if overshot:
+            findings.append(Finding(
+                "D7",
+                f"{', '.join(f'R{b:g}' for b in overshot)} on a part whose "
+                f"largest declared radius is R{biggest:g}. Nothing endorses a "
+                f"radius growing — past roughly a quarter of a face a fillet "
+                f"stops breaking an edge and becomes the form, so this reads "
+                f"as a different object from the one that was approved.",
+                blocking=False))
+    elif len(built) >= 4:
+        # No declared radii to compare against: the only thing left to say is
+        # whether the set relates to itself. Four distinct values is where a
+        # deliberate family (R, 2R, 3R) stops being the likelier reading.
+        base = built[0]
+        stray = [b for b in built[1:]
+                 if abs(b / base - round(b / base)) > 0.1 or b / base > 6]
+        if stray:
+            findings.append(Finding(
+                "D7",
+                f"{len(built)} distinct fillet radii "
+                f"({', '.join(f'R{b:g}' for b in built)}) and no finishing "
+                f"spec to justify them. {', '.join(f'R{b:g}' for b in stray)} "
+                f"are not multiples of R{base:g}, so these read as a scatter "
+                f"rather than one family of edge treatments.",
+                blocking=False))
     return findings
 
 
@@ -604,7 +926,7 @@ def _hollow_findings(bodies, fam_name, fam) -> list[Finding]:
     if fill is not None and fill >= VESSEL_SOLID_FILL:
         findings.append(Finding(
             "D4",
-            f"'{body.get('name', '?')}' fills {fill:.0%} of its own bounding box. A "
+            f"'{body.get('name', '?')}' fills {fill:.1%} of its own bounding box. A "
             f"shelled {fam_name} sits far below the solid of the same envelope, so "
             f"at {fill:.0%} this was never hollowed — it is a solid lump.",
             blocking=True))
@@ -642,6 +964,166 @@ def _opening_findings(body, fam_name) -> list[Finding]:
         f"go in, and nothing can come out when it is made. Shell it again with "
         f"the top face in the removed-faces collection, or cut the opening.",
         blocking=True)]
+
+
+def _form_findings(bodies, plan, intent) -> list[Finding]:
+    """Was the form the plan committed to actually BUILT?
+
+    Until this check, exactly one number from the plan was ever compared
+    against the part: `envelope_mm`, against the bounding box. A bounding box
+    cannot see a silhouette, so everything the design apparatus exists to
+    decide — the taper, the foot, the shaped rim — reached the builder and was
+    dropped with nothing noticing.
+
+    That is not hypothetical. Every logged vessel build sketched the same
+    straight rectangle, `poly(s, [(0,0), (43.5,0), (43.5,-97), (0,-97)])`,
+    lifted from the cheatsheet's own REVOLVE example, while the plan it was
+    building said "Ø87.5 at the rim tapering to Ø73 at the base" and its
+    key_move said "the taper runs unbroken from rim to foot". Fusion returned
+    `bbox_fill 0.785` — π/4, a right cylinder to three decimals — and every
+    measured check passed it. The plan was designed, reviewed, approved, and
+    then not built.
+
+    WHY VOLUME IS ENOUGH TO SEE THIS
+    A solid of revolution's fill ratio is fixed by its silhouette alone: π/4
+    for a straight side, and strictly less for any taper (a frustum of ratio
+    k fills (π/12)(1 + k + k²)). So a solid landing ON the constant did not
+    taper. No silhouette export is needed for this one case; it is the general
+    case — "does this read as designed" — that still needs one.
+
+    WHY THE WINDOW IS THE SOLID BASE BODY, AND WHY THAT IS THE RIGHT WINDOW
+    Once the part is shelled the fill ratio is dominated by the wall thickness
+    and no longer describes the outline, and once the handle joins, the
+    bounding box grows to cover it. So this can only speak while the base body
+    is still a bare solid. That is not a gap in the wrong place: PROCESS_RULES
+    requires the taper to be drawn INTO the base feature's profile rather than
+    added as a later draft operation, so the base solid is both the only moment
+    the silhouette is measurable and the only moment it is supposed to appear.
+    The check and the rule have the same window, which is also the second step
+    of the build — the earliest and cheapest point at which this is fixable.
+
+    Gated on the plan's own words, so it is arithmetic rather than taste: a
+    part nothing declared a taper for is not judged here at all, and a request
+    for a plain cylinder is built and passed as a plain cylinder.
+    """
+    declared = " ".join([_steps_text(plan), json.dumps(intent or {}, default=str)])
+    if not _SHAPED_SILHOUETTE.search(declared):
+        return []
+
+    body = _largest(bodies)
+    fill = _number(body.get("bbox_fill"))
+    faces = body.get("face_count")
+    # Absent means an add-in too old to report it; stay silent rather than
+    # failing every part built through an older bridge.
+    if fill is None or not isinstance(faces, int) or isinstance(faces, bool):
+        return []
+    if faces > PRIMITIVE_FACES:
+        return []
+
+    for shape, exact in PRIMITIVE_FILL.items():
+        if abs(fill - exact) > PRIMITIVE_TOL:
+            continue
+        return [Finding(
+            "D2",
+            f"'{body.get('name', '?')}' fills {fill:.1%} of its bounding box "
+            f"across {faces} faces. That is {shape} — {exact:.2%} exactly — "
+            f"and this plan declares a shaped silhouette. The taper was not "
+            f"built: the half-profile is a straight rectangle, so the part is "
+            f"the primitive the design was supposed to move away from.\n"
+            f"  This one does NOT clear itself in a later step. The draft rule "
+            f"is that a taper is drawn into the base feature's profile, never "
+            f"added afterwards, so it has to go into the sketch that made this "
+            f"body. Move the base corner in — poly(s, [(0,0), (foot_r,0), "
+            f"(rim_r,-h), (0,-h)]) with foot_r < rim_r — and rebuild this step "
+            f"before shelling or joining anything onto it.",
+            blocking=True)]
+    return []
+
+
+#: A plan describing something you put fingers or a cord THROUGH. Each of
+#: these is only a loop if it has a hole in it, which is the whole point.
+_LOOP_FEATURE = re.compile(
+    r"\bhandle\b|\bgrip\b|\bhandhold\b|\blanyard\b|\bkeyring\b|\bhanging hole\b"
+    r"|\bthrough[- ]hole\b|\bfinger hole\b", re.I)
+
+#: PROCESS_RULES: "Overhangs beyond 45 deg from vertical need support."
+MAX_OVERHANG_DEG = 45.0
+
+#: Wording that says the part is actually going to be printed. The overhang
+#: rule is FDM's; holding a machined or moulded part to it would be noise.
+_PRINTED = re.compile(r"\bfdm\b|\bprint|\b3d[- ]print|\bsla\b|\bsls\b|\bresin\b",
+                      re.I)
+
+
+def _loop_findings(bodies, plan, intent: dict) -> list[Finding]:
+    """A handle has to be a loop. A slab stuck on the side is not one.
+
+    "A handle/grip is a loop you can get fingers through, not a flat plate" is
+    stated in the builder's own instructions and nothing could check it: a
+    swept loop and a flat tab are both one joined body with a sensible
+    bounding box and a sensible volume, so every measured check passes either.
+    The difference is topology, and `through_holes` is the count of it — a mug
+    with a handle is the textbook genus-1 solid.
+
+    This blocks, because it is the one D3 failure with no size judgement in
+    it: not "is the opening big enough" but "is there an opening at all", on a
+    part whose own plan says there should be. A part nothing describes as
+    having a loop is never judged here.
+    """
+    if not _LOOP_FEATURE.search(" ".join(
+            [_steps_text(plan), json.dumps(intent or {}, default=str)])):
+        return []
+    # Sum across bodies: before the join the handle is its own body and the
+    # count is legitimately 0 on both, which D5 already reports. Only a single
+    # finished body can be judged for having swallowed its own hole.
+    if len(bodies) != 1:
+        return []
+    holes = bodies[0].get("through_holes")
+    if not isinstance(holes, int) or isinstance(holes, bool) or holes < 0:
+        return []              # unreadable topology — say nothing
+    if holes > 0:
+        return []
+    return [Finding(
+        "D3",
+        f"'{bodies[0].get('name', '?')}' has no hole through it, and this plan "
+        f"describes a handle. A swept loop makes the solid genus 1; this is "
+        f"genus 0, so what got built is a slab against the side, not something "
+        f"fingers pass through — which is the difference between a mug and a "
+        f"mug-shaped object. Check that the handle arc's two ends both reach "
+        f"the body and that the sweep closed against it.",
+        blocking=True)]
+
+
+def _overhang_findings(bodies, plan, requirements) -> list[Finding]:
+    """Down-facing planar surfaces steeper than the process allows.
+
+    Advisory, and it has to be: PROCESS_RULES says an overhang past 45° "needs
+    support", not that it is a defect. Support is a printing decision, the
+    part may be oriented differently on the plate, and it may not be printed
+    at all — so this is evidence about manufacturability, never a verdict.
+    Scoped to plans that actually say the part is printed, for the same
+    reason: a machined or moulded part has no business being held to it.
+    """
+    context = " ".join([_steps_text(plan), json.dumps(requirements or {},
+                                                      default=str)])
+    if not _PRINTED.search(context):
+        return []
+    worst, where = None, None
+    for body in bodies:
+        angle = _number(body.get("max_overhang_deg"))
+        if angle is not None and (worst is None or angle > worst):
+            worst, where = angle, body.get("name", "?")
+    if worst is None or worst <= MAX_OVERHANG_DEG:
+        return []
+    return [Finding(
+        "D8",
+        f"'{where}' has a down-facing surface {worst:g}° from vertical, past "
+        f"the {MAX_OVERHANG_DEG:g}° an unsupported print holds. It will need "
+        f"support there, or the edge wants a {MAX_OVERHANG_DEG:g}° chamfer "
+        f"instead of whatever is under it now — a bottom fillet prints badly "
+        f"where a chamfer does not. Not a fault if the part is oriented "
+        f"differently on the plate or supports are expected.",
+        blocking=False)]
 
 
 def _stance_findings(bodies, fam, intent) -> list[Finding]:

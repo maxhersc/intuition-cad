@@ -512,12 +512,31 @@ def format_state_for_prompt(state: dict | None) -> str:
             extra = ""
             fill = b.get("bbox_fill")
             if fill is not None:
-                extra += f"  fills {fill:.0%} of its box"
+                # One decimal, not zero: a right cylinder is π/4 = 78.5% and a
+                # 1° draft is 75.5%, so whole percents are enough for "is this
+                # hollow" but not for "did the taper get built" — and the
+                # builder is told to read this number for exactly that. At 0dp
+                # both 78.0% and 78.5% render as "78%".
+                extra += f"  fills {fill:.1%} of its box"
             foot = b.get("base_footprint_mm2")
             if foot is not None:
                 extra += f"  base {foot:.0f} mm²"
                 if foot < 1.0:
                     extra += " (NO FLAT BASE — cannot stand)"
+            # Topology and manufacturability. A field the reviewers are told to
+            # read and the state never prints is a measurement that reaches
+            # nobody — which is what happened here to `bbox_fill`'s precision,
+            # so both of these are rendered the moment they exist.
+            holes = b.get("through_holes")
+            if isinstance(holes, int) and not isinstance(holes, bool):
+                extra += f"  {holes} hole(s) through it"
+                if holes == 0:
+                    extra += " (a handle here would be a SLAB, not a loop)"
+            overhang = b.get("max_overhang_deg")
+            if isinstance(overhang, (int, float)) and not isinstance(overhang, bool):
+                extra += f"  worst overhang {overhang:g}° from vertical"
+                if overhang > 45:
+                    extra += " (needs support to print)"
             lines.append(
                 f"  • {b.get('name', '?')} ({solid}): "
                 f"{b.get('volume_cm3', 0):.2f} cm³  "
@@ -549,6 +568,17 @@ def format_state_for_prompt(state: dict | None) -> str:
         lines.append(f"Parameters: {', '.join(param_strs)}")
     else:
         lines.append("Parameters: none")
+
+    # Edge treatment as numbers. The timeline below says a fillet EXISTS; this
+    # says how big, which is the whole of "do these radii form one family"
+    # (D7). Absent means the bridge could not read them, not that there are
+    # none — the timeline answers that — so the two say different things.
+    radii = state.get("fillet_radii_mm")
+    if isinstance(radii, list) and radii:
+        shown = ", ".join(f"R{r:g}" for r in sorted(
+            {r for r in radii if isinstance(r, (int, float))
+             and not isinstance(r, bool)}))
+        lines.append(f"Fillet radii: {shown or 'unreadable'}")
 
     timeline = state.get("timeline", [])
     if timeline:

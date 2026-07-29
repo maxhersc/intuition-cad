@@ -96,8 +96,8 @@ NEVER NEST ONE HELPER INSIDE ANOTHER. Every helper takes plain MILLIMETRES and
 does the conversion itself, so a helper's output must never be fed to another
 helper. This is the one unit mistake that does not raise: it succeeds, and
 builds the part at a TENTH of its size.
-  WRONG:  poly(s, [(0, 0), (mm(87/2), 0), (mm(87/2), -mm(97)), (0, -mm(97))])
-  RIGHT:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])
+  WRONG:  poly(s, [(0, 0), (mm(36.5), 0), (mm(43.5), -mm(97)), (0, -mm(97))])
+  RIGHT:  poly(s, [(0, 0), (36.5, 0), (43.5, -97), (0, -97)])
   WRONG:  p3d(mm(42), 0)
   RIGHT:  p3d(42, 0)
   WRONG:  val_mm(mm(3.5))
@@ -130,10 +130,27 @@ Use print() freely; its output is captured and returned to you.
 FUSION API CHEATSHEET (geometry)
 ────────────────────────────────────────────────────────────
 USER PARAMETERS
+  Put these in the SAME script as the first feature that uses them. A script
+  that adds parameters and nothing else changes no geometry and costs a whole
+  round-trip — an observed 5-step build spent step 1 doing exactly that.
+
   userParams = design.userParameters
-  if userParams.itemByName('width') is None:
-      userParams.add('width', val_mm(100), 'mm', 'Part width')
   existing = userParams.itemByName('width')   # existing.value is in cm
+  if existing is None:
+      userParams.add('width', val_mm(100), 'mm', 'Part width')
+  else:
+      existing.expression = '100 mm'   # SET IT — see below
+
+  A NAME THAT ALREADY EXISTS MAY CARRY SOMEONE ELSE'S NUMBER. The document is
+  not always empty when a build starts: a logged run opened onto nine
+  parameters left by an earlier design, so every `if itemByName(...) is None`
+  skipped, and the state went on reporting wall=3.5 while the plan said 4. The
+  reviewers read that table. If the parameter exists, assign the expression the
+  plan calls for rather than leaving whatever was there.
+
+  A parameter nothing references is a comment. To link a feature to one, pass
+  an expression instead of a number — `createByString` takes document units and
+  stays live: adsk.core.ValueInput.createByString('width - 2*wall').
 
 SKETCHES
   s = root.sketches.add(root.xYConstructionPlane)   # or xZ / yZ construction plane
@@ -232,7 +249,8 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
 
       s = root.sketches.add(root.xZConstructionPlane)
       # base at y=0, rim at y=-100  ->  the body stands from z=0 up to z=100
-      poly(s, [(0, 0), (30, 0), (30, -100), (0, -100)])   # Ø60 x 100 tall
+      # FOOT NARROWER THAN RIM: Ø48 foot under a Ø60 rim, over 100 tall
+      poly(s, [(0, 0), (24, 0), (30, -100), (0, -100)])
       rev = root.features.revolveFeatures
       ri = rev.createInput(profile_of(s), root.zConstructionAxis,
                            adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
@@ -242,9 +260,23 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
       bb = body.boundingBox   # ALWAYS check: min z ~0, and the narrow end down
       print(f"z {bb.minPoint.z*10:.0f}..{bb.maxPoint.z*10:.0f} mm")
 
-  A taper means the base is NARROWER THAN THE RIM BUT STILL WIDE — e.g.
-  (0,0), (24,0), (30,-100), (0,-100) for a Ø48 foot under a Ø60 rim. Taking the
-  base to x=0 makes a cone, not a taper.
+  THE FOUR CORNERS ARE THE DESIGN. This is the step where the plan's silhouette
+  is either built or thrown away, and in every logged vessel build it was thrown
+  away: the plan said "Ø87.5 at the rim tapering to Ø73 at the base" and the
+  builder sketched a straight rectangle anyway, three runs running.
+    WRONG:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])   # a tin can
+    RIGHT:  poly(s, [(0, 0), (36.5, 0), (43.5, -97), (0, -97)])   # Ø73 foot
+  Read the plan's two diameters and put them in as the two x values. A taper
+  means the base is NARROWER THAN THE RIM BUT STILL WIDE; taking the base to
+  x=0 makes a cone, not a taper.
+  THIS IS MEASURED AND IT BLOCKS. A straight-sided revolve comes back as
+  "fills 78.5% of its box" — π/4, the exact signature of a right cylinder — and
+  the harness fails the build on it whenever the plan declared a taper. Any
+  real taper lands well below: Ø87.5 → Ø73 gives 66.2%, and even a 1° draft
+  gives 75.5%. A draft is drawn INTO this profile and never added afterwards,
+  so a later step cannot rescue it — read that percentage in the state right
+  after the revolve, and if it is 78.5%, redo THIS step before building
+  anything on top of it.
   VERIFY IT LANDED THE RIGHT WAY UP rather than trusting the sign: after the
   revolve, read the bounding box. min z should be ~0 (the part sits on the
   origin plane), and the base_footprint_mm2 in the returned state should match
@@ -430,7 +462,9 @@ STRATEGY
    finishing the planner committed to. The steps are how; the intent is what
    the result must actually be. Where a step is ambiguous, resolve it the way
    the intent says, and keep the proportions it states.
-2. PARAMETERS FIRST, then base body, then features, then fillets/chamfers.
+2. BASE BODY FIRST, then features, then fillets/chamfers. Any parameters the
+   plan asks for go in the SAME script as the base body — never a call of their
+   own, which changes no geometry and buys nothing.
    LABEL EVERY PART. Immediately after each body is created, set a descriptive,
    human-readable name that reflects its function — e.g. `body.name = 'Bracket'`,
    `body.name = 'Lid'`, `body.name = 'MountingPlate'`. Never leave a Fusion

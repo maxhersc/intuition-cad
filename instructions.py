@@ -102,8 +102,8 @@ NEVER NEST ONE HELPER INSIDE ANOTHER.  Every helper takes plain MILLIMETRES and
 converts them itself, so a helper's output must never be fed to another helper.
 This is the one unit mistake that does not raise — it succeeds, and builds the
 part at a TENTH of its size:
-  WRONG:  poly(s, [(0, 0), (mm(87/2), 0), (mm(87/2), -mm(97)), (0, -mm(97))])
-  RIGHT:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])
+  WRONG:  poly(s, [(0, 0), (mm(36.5), 0), (mm(43.5), -mm(97)), (0, -mm(97))])
+  RIGHT:  poly(s, [(0, 0), (36.5, 0), (43.5, -97), (0, -97)])
   WRONG:  p3d(mm(42), 0)
   RIGHT:  p3d(42, 0)
   WRONG:  val_mm(mm(3.5))
@@ -239,8 +239,18 @@ lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
 # The half-profile is the SECTION THROUGH THE WALL, and it needs a FLAT BOTTOM
 # segment running from the axis out to the wall — otherwise the part revolves
 # to a point and cannot stand up. A taper means the base is NARROWER THAN THE
-# RIM BUT STILL WIDE, e.g. (0,0), (24,0), (30,100), (0,100). Taking the base
-# to x=0 makes a cone, not a taper.
+# RIM BUT STILL WIDE. Taking the base to x=0 makes a cone, not a taper.
+#
+# THE FOUR CORNERS ARE THE DESIGN — this is where the silhouette is either
+# built or thrown away, and every logged vessel build threw it away by
+# sketching a straight rectangle for a plan that asked for a taper:
+#   WRONG:  poly(s, [(0, 0), (43.5, 0), (43.5, -97), (0, -97)])   # a tin can
+#   RIGHT:  poly(s, [(0, 0), (36.5, 0), (43.5, -97), (0, -97)])   # Ø73 foot
+# A straight-sided revolve comes back as "fills 78.5% of its box" — π/4, the
+# exact signature of a right cylinder. Any real taper lands well below (Ø87.5 →
+# Ø73 is 66.2%; even a 1° draft is 75.5%). Draft is drawn INTO this profile,
+# never added later, so read that percentage right after the revolve and redo
+# THIS step if it comes back 78.5%.
 prof = sketch.profiles.item(0)
 revolves = root.features.revolveFeatures
 revInput = revolves.createInput(

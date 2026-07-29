@@ -67,6 +67,21 @@ class Bridge:
                    f"fill=0.262 foot={foot_cone}\n"
                    "SCRATCH CLOSED active=Untitled\n")
             return {"status": "success", "stdout": out, "error": None, "state": {}}
+        if "RADII:" in script:
+            # A healthy bridge reads a known R3 fillet back as 3.0. A stale one
+            # predates `fillet_radii_mm` entirely and reads nothing, which is
+            # the case that must be reported rather than passed — D7 silently
+            # falls back to being judged by eye.
+            radii = "" if self.flavour == "stale" else "3.0,3.0"
+            # A healthy build's BRep satisfies Euler-Poincare, so a block reads
+            # 0 and the same block bored through reads 1. "odd" is what the
+            # helper returns when the counts do not add up, which is the case
+            # that must be reported rather than silently trusted.
+            solid, holed = ("odd", "odd") if self.flavour == "stale" else ("0", "1")
+            return {"status": "success",
+                    "stdout": f"GENUS_SOLID:{solid}\nGENUS_HOLED:{holed}\n"
+                              f"RADII:{radii}",
+                    "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
 
@@ -152,6 +167,14 @@ check("confirms poly() closes a profile", "usable profile" in out)
 check("confirms the cylinder has a real base", "real flat base" in out)
 check("confirms the cone has none", "no flat base" in out)
 check("distinguishes the two by fill alone", "distinguishable by fill" in out)
+# The two claims that CANNOT be settled from the repo — the Euler arithmetic
+# against Fusion's actual BRep, and the fillet radius readback. Asserted by
+# name so a probe that silently stops running shows up here rather than in a
+# quiet "no FAIL lines" pass.
+check("proves a plain block has no hole through it", "no hole through it" in out)
+check("  ...and that boring one through reads as genus 1",
+      "bored through, has one" in out)
+check("reads a known R3 fillet back", "reads back as R3" in out)
 check("no FAIL lines", "FAIL" not in out, out if "FAIL" in out else "")
 
 section("a stale add-in — the failure the user is most likely to hit")

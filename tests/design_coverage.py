@@ -47,6 +47,7 @@ import design_checks
 import llm
 import pipeline
 from agents.design_knowledge import DESIGN_DEFECTS
+from agents.designPlannerAgent import EXAMPLE_PLAN
 
 MEASURED, VISION, PROMPTED = "MEASURED", "VISION ", "PROMPTED"
 
@@ -58,22 +59,32 @@ COVERAGE = {
         None,
     ),
     "D2 NOT AN OBJECT": (
-        VISION,
+        MEASURED,
         "plan: design_intent that was FILLED IN rather than written — the "
         "prompt's own worked example returned verbatim, or a key_move of "
         "'None' — is blocked, and an envelope within 10% of a cube is noted "
-        "where no family range endorses it. built: 'reads as designed' is "
-        "still judged by eye",
-        "the intent check proves the planner wrote SOMETHING, not that the "
-        "geometry delivers it; measuring that needs silhouette or "
-        "curvature-continuity data the add-in does not export",
+        "where no family range endorses it. built: a solid base body whose "
+        "bbox_fill lands ON a primitive constant (π/4 cylinder, 1.0 block) "
+        "while the plan declared a taper — the silhouette was not built",
+        "the built half is exact for the primitive case and silent otherwise: "
+        "once the body is shelled or joined, fill stops describing the "
+        "outline, so a HALF-built taper still needs an eye. Closing that needs "
+        "silhouette or curvature-continuity data the add-in does not export",
     ),
     "D3 UNUSABLE": (
-        VISION,
-        "a parameter NAMED as an opening is held to the 25 mm floor, but the "
-        "built opening is not in the state at all",
-        "export hole/loop inner dimensions from the add-in, then check span and "
-        "depth separately against the human-factors numbers",
+        MEASURED,
+        "built: `through_holes` — Euler-Poincare over the BRep counts — is 0 on "
+        "a part whose plan describes a handle, so the loop came out a slab. "
+        "plan: an opening parameter is held to the 25 mm floor, and so is the "
+        "opening the plan's OWN handle path builds (ends' separation less the "
+        "swept section), which is also compared with what the parameter claims",
+        "the built half answers 'is there a hole at all', not 'is it big "
+        "enough'. Genus is a count, so no size comes out of it, and the loop "
+        "topology `top_opening_mm2` uses cannot reach a hole through the solid "
+        "— a handle's opening is not an inner loop on any face. Sizing it "
+        "needs a section through the gap, which Fusion exposes no measurement "
+        "for; the plan-side arithmetic covers it only when the steps state the "
+        "path in numbers",
     ),
     "D4 HOLLOW MISSING": (
         MEASURED,
@@ -95,17 +106,32 @@ COVERAGE = {
         None,
     ),
     "D7 INCOHERENT": (
-        PROMPTED,
-        "fillet radii are not reported per feature, so nothing compares them",
-        "export each fillet's radius from the add-in and check they form one "
-        "family (R, 2R, 3R)",
+        VISION,
+        "every fillet radius is exported and compared with the ones the plan's "
+        "finishing declared, and a set with no spec is checked for being one "
+        "family; all advisory, so a reviewer weighs it",
+        "this note used to read 'export each fillet's radius and check they "
+        "form one family'. That was done, and it does NOT reach MEASURED: the "
+        "check that would have to block — declared R2, built R1.5 — is the "
+        "response design_knowledge and both builder prompts explicitly ask for "
+        "('if a fillet fails, reduce the radius'). Blocking it would report a "
+        "fault in work the system requested. Nothing short of measuring "
+        "whether the reduction was FORCED, which needs the failure that "
+        "caused it, upgrades this",
     ),
     "D8 UNMAKEABLE": (
-        PROMPTED,
-        "a declared wall parameter is held to the process minimum, but a plan "
-        "need not declare one and the BUILT wall is measured nowhere",
-        "measure minimum wall thickness and maximum overhang angle in the "
-        "add-in; both are computable from the BRep",
+        VISION,
+        "a declared wall parameter is held to the process minimum, and "
+        "`max_overhang_deg` — the steepest down-facing planar surface, "
+        "excluding the one on the build plate — is reported against the 45° "
+        "PROCESS_RULES allows, on plans that say the part is printed",
+        "the overhang half cannot block and should not: PROCESS_RULES says "
+        "past 45° an overhang NEEDS SUPPORT, not that it is a defect, and the "
+        "part may be oriented differently on the plate. The wall half is still "
+        "unmeasured — minimum wall is a medial-axis or ray-cast distance "
+        "between opposing faces, which Fusion exposes no measurement for, so "
+        "it needs a sampled approximation whose error would have to be "
+        "characterised before anything could rely on it",
     ),
     "D9 OFF-PROPORTION": (
         MEASURED,
@@ -132,6 +158,22 @@ def _plan(steps, envelope=(85, 85, 95), archetype="Coffee mug"):
 GOOD_STEPS = ["1. parameters", "2. revolve the half-profile", "3. shell it",
               "4. fillet the rim R2"]
 GOOD_PLAN = _plan(GOOD_STEPS)
+
+#: The same plan with the taper the logged runs declared and never built.
+TAPER_PLAN = _plan(["1. parameters",
+                    "2. revolve the half-profile, Ø85 rim tapering to a Ø72 foot",
+                    "3. shell it", "4. fillet the rim R2"])
+#: A plan that says outright there is a handle, which is what makes the
+#: loop check apply at all — a part nothing describes as having one is never
+#: judged for lacking a hole.
+HANDLE_PLAN = _plan(["1. parameters", "2. revolve the half-profile",
+                     "3. shell it", "4. sweep the handle as an arc, joined",
+                     "5. fillet the rim R2"])
+#: A plan whose intent prose is the planner prompt's own worked example, which
+#: is what six of the twelve logged plans returned.
+COPIED_PLAN = dict(GOOD_PLAN,
+                   design_intent=dict(GOOD_PLAN["design_intent"],
+                                      **EXAMPLE_PLAN["design_intent"]))
 GOOD_TIMELINE = [{"name": "Revolve1", "entity_type": "RevolveFeature"},
                  {"name": "Shell1", "entity_type": "ShellFeature"},
                  {"name": "Fillet1", "entity_type": "FilletFeature"}]
@@ -182,6 +224,29 @@ MEASURED_PROOF = {
         lambda: _codes(design_checks.check_geometry(
             GOOD_PLAN, _state(top_opening_mm2=4778.4))),
         "bbox_fill"),
+    # INTERSECTION again, and for the same reason as D4: the two halves are
+    # independent defects. A plan whose intent was transcribed from the prompt's
+    # own example, and a plan whose declared taper never reached the geometry —
+    # proving either alone would claim the other for free.
+    "D2 NOT AN OBJECT": (
+        lambda: _codes(design_checks.check_plan(COPIED_PLAN))
+                & _codes(design_checks.check_geometry(
+                    TAPER_PLAN, _state(bbox_fill=0.785, face_count=3))),
+        # The same taper, actually built and then shelled: fill 0.31 is nowhere
+        # near a primitive constant, so nothing is reported.
+        lambda: _codes(design_checks.check_plan(TAPER_PLAN))
+                | _codes(design_checks.check_geometry(
+                    TAPER_PLAN, _state(bbox_fill=0.31, face_count=8))),
+        "0.785"),
+    # A handle swept into a loop and a slab stuck on the side are the same
+    # body count, the same bounding box and a similar volume, so every other
+    # measured check passes either. Topology is what separates them.
+    "D3 UNUSABLE": (
+        lambda: _codes(design_checks.check_geometry(
+            HANDLE_PLAN, _state(through_holes=0))),
+        lambda: _codes(design_checks.check_geometry(
+            HANDLE_PLAN, _state(through_holes=1))),
+        "through_holes"),
     "D5 DISJOINT": (
         lambda: _codes(design_checks.check_geometry(
             GOOD_PLAN, {"bodies": [{"name": "A", "volume_cm3": 9, "bbox_fill": 0.3,
@@ -271,7 +336,7 @@ check("materials reviews are exempt — they cannot change the shape",
 section("coverage must not regress")
 # A change that downgrades a catch should fail here rather than quietly
 # reducing what the system can detect.
-check("at least 5 of 9 defects are deterministically measured", measured >= 5,
+check("at least 7 of 9 defects are deterministically measured", measured >= 7,
       f"{measured}/9")
 check("no defect is entirely uncovered",
       all(t in (MEASURED, VISION, PROMPTED) for t in tiers))

@@ -309,6 +309,117 @@ check("  ...but not blocked — absence is weaker evidence than a refusal",
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("the plan must agree with ITSELF, not just with the knowledge")
+# Every check above measures the plan against design_knowledge. None noticed a
+# plan contradicting its own steps — and all three cases below were sitting in
+# EXAMPLE_PLAN, the artifact six logged plans copied verbatim.
+HANDLE_STEP = ("4. Sketch the handle path as an arc from (42,0,20) to "
+               "(42,0,70) bulging to x=72; sweep a Ø11 circle along it, "
+               "joined to 'MugBody' -> one body.")
+TAPER_STEP = ("2. Sketch the half-profile on XZ: Ø85 at the rim tapering to "
+              "Ø72 at the base; revolve 360 deg -> body 'MugBody'.")
+SELF_STEPS = ["1. parameters", TAPER_STEP, "3. shell it, top face removed",
+              HANDLE_STEP, "5. fillet the rim R2 and chamfer the base"]
+
+
+def self_plan(stance=None, envelope=(115, 85, 95), steps=None, params=()):
+    kw = {"stance": stance} if stance else {}
+    return plan(envelope=envelope, steps=steps or SELF_STEPS, params=params, **kw)
+
+
+# The arc's ends are 50 apart and the section is Ø11, so it builds 39 — not the
+# 45 the parameter claims. That mug's handle is a whole finger-width smaller
+# than the design was judged on.
+mismatch = check_plan(self_plan(params=(("handle_opening", 45),)))
+check("an opening parameter the steps do not build is reported",
+      "D3" in advisory(mismatch))
+check("  ...quoting both numbers and the arithmetic between them",
+      any("45" in f.text and "39" in f.text and "Ø11" in f.text
+          for f in mismatch if f.code == "D3"))
+check("  ...but not blocking — the part is buildable, just not as described",
+      "D3" not in blocking(mismatch))
+check("the same steps with an honest parameter are silent",
+      "D3" not in {f.code for f in check_plan(
+          self_plan(params=(("handle_opening", 39),)))})
+
+# The one that DOES block: below the floor nothing passes through, which
+# HUMAN_FACTORS calls a broken part rather than a stylistic choice.
+tiny = check_plan(self_plan(steps=[
+    "1. parameters", TAPER_STEP, "3. shell it",
+    "4. arc from (42,0,20) to (42,0,50) bulging to x=72; sweep a Ø11 circle",
+    "5. fillet the rim R2"]))
+check("a handle whose own geometry builds under 25 mm is blocked",
+      "D3" in blocking(tiny))
+check("  ...and says what to change", any("thin the section" in f.text
+                                          for f in tiny if f.code == "D3"))
+
+# 3° for a taper the same sentence says is Ø85 → Ø72 over 95, which is 3.9°.
+# The slack is exactly whole-degree rounding, so 4° must be silent and 3° not.
+skew = check_plan(self_plan(
+    stance="Stands on XY, H95 x Ø85, 3 deg taper narrowing to a Ø72 foot."))
+check("a taper angle that contradicts the diameters beside it is reported",
+      "D9" in advisory(skew))
+check("  ...naming the angle those diameters actually make",
+      any("3.9" in f.text for f in skew if f.code == "D9"))
+check("rounding the same taper to 4 deg is silent — the slack IS the rounding",
+      not any("taper and, in the same breath" in f.text for f in check_plan(
+          self_plan(stance="Stands on XY, H95 x Ø85, 4 deg taper narrowing "
+                           "to a Ø72 foot."))))
+
+# A too-small envelope is worse than untidy: _envelope_check measures the BUILT
+# part against it, so a correct build then reports as the wrong size.
+short = check_plan(self_plan(envelope=(115, 85, 95)))
+check("an envelope smaller than the plan's own handle reach is reported",
+      "D9" in advisory(short))
+check("  ...naming what the steps actually need",
+      any("needs 120" in f.text for f in short if f.code == "D9"))
+check("an envelope that does fit is silent",
+      not any("outer face at" in f.text
+              for f in check_plan(self_plan(envelope=(120, 85, 95)))))
+
+# ── the false-positive half ──────────────────────────────────────────────────
+# Every extractor must degrade to silence rather than guess. A plan that says
+# nothing about a handle, or says it differently, is not defective.
+for why, steps in [
+    ("no handle at all", ["1. parameters", TAPER_STEP, "3. shell it",
+                          "4. fillet the rim R2"]),
+    ("a handle with no numbers", SELF_STEPS[:3] + [
+        "4. sweep a handle from the rim to the belly, joined",
+        "5. fillet the rim R2"]),
+    ("one lone coordinate", SELF_STEPS[:3] + [
+        "4. cut a Ø6 hole at (20,20,0) through the base", "5. fillet R2"]),
+    # Two points that differ on more than one axis are not a swept path's ends,
+    # whatever else they are. Without this guard the pair below is read as an
+    # 8 mm opening and blocked — a fault reported in a plan that has no handle.
+    ("two points that are not a path's ends", SELF_STEPS[:3] + [
+        "4. cut pockets at (20,20,0) and (40,10,8); sweep a Ø11 circle later",
+        "5. fillet R2"]),
+    ("a section thicker than the gap it leaves", SELF_STEPS[:3] + [
+        "4. arc from (42,0,20) to (42,0,28) bulging to x=72; sweep a Ø11 circle",
+        "5. fillet R2"]),
+]:
+    found = [f.code for f in check_plan(self_plan(envelope=(128, 85, 95),
+                                                  steps=steps))]
+    check(f"{why} → no D3 invented", "D3" not in found, str(found))
+
+# The prompt must describe the check, or the planner keeps writing "3 deg"
+# next to a Ø72 foot and spends the replan budget learning it. Both directions
+# matter: test_contracts already guards prompts claiming things the harness
+# does not do; this guards the harness doing things no prompt mentions.
+PLANNER = agents.designPlannerAgent.INSTRUCTIONS
+for what, needle in [("the taper cross-check", "3.9°"),
+                     ("the opening cross-check", "39 mm clear span"),
+                     ("the envelope cross-check", "reported as the wrong size")]:
+    check(f"designPlannerAgent's prompt describes {what}", needle in PLANNER)
+check("  ...and tells the planner to derive rather than assert",
+      "DERIVE every figure" in PLANNER)
+
+check("a plan with no taper angle stated is not judged on one",
+      not any("in the same breath" in f.text for f in check_plan(self_plan(
+          stance="Stands on XY, H95 x Ø85, tapering to a Ø72 foot."))))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 GOOD_TIMELINE = [{"index": 0, "name": "BaseProfile", "entity_type": "Sketch"},
                  {"index": 1, "name": "Revolve1", "entity_type": "RevolveFeature"},
                  {"index": 2, "name": "Shell1", "entity_type": "ShellFeature"},
@@ -324,7 +435,12 @@ def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
            "bodies": [dict({"name": "MugBody", "volume_cm3": 90.0,
                             "bbox_fill": 0.31, "base_footprint_mm2": 2827.4,
                             "top_opening_mm2": 4778.4},
-                           **(bodies or {}))]}
+                           **(bodies or {}))],
+           # A CURRENT bridge reports its fillet radii. Without this every
+           # fixture below carries a Fillet1 in the timeline and no radius for
+           # it, which is exactly the out-of-date-add-in case D0 reports — so
+           # omitting it would bury a real signal in every unrelated test.
+           "fillet_radii_mm": [2.0]}
     if timeline is not None:
         out["timeline"] = list(timeline)
     out.update(rest)
@@ -368,7 +484,7 @@ check("nor is one whose spec calls it an assembly",
 section("D4 built — a vessel that was never hollowed")
 lump = check_geometry(plan(), state({"bbox_fill": 0.78}))
 check("a mug filling 78% of its box is blocked", "D4" in blocking(lump))
-check("  ...quoting the number that says so", "78%" in lump[0].text)
+check("  ...quoting the number that says so", "78.0%" in lump[0].text)
 check("a shelled one at 31% is silent",
       not check_geometry(plan(), state({"bbox_fill": 0.31})))
 check("a solid non-vessel is fine",
@@ -421,6 +537,187 @@ check("a part nothing says stands is exempt",
       not blocking(check_geometry(pen, state({"base_footprint_mm2": 0.0,
                                               "bbox_fill": 0.6}))))
 
+section("D2 built — the declared taper that never reached the geometry")
+# 20260728_213222 and the two runs before it. The plan committed to "Ø87.5 at
+# the rim tapering to Ø73 at the base" with a key_move of "the taper runs
+# unbroken from rim to foot"; the builder sketched a straight rectangle lifted
+# from the cheatsheet's own REVOLVE example, Fusion returned bbox_fill 0.785 —
+# π/4, a right cylinder — and every measured check passed it. One number from
+# the plan was ever compared against the part, and a bounding box cannot see a
+# silhouette.
+TAPERED = plan(key_move="one revolved taper from rim to foot")
+cyl = check_geometry(TAPERED, state({"bbox_fill": 0.785, "face_count": 3}))
+check("a straight-sided revolve under a plan that declared a taper is blocked",
+      "D2" in blocking(cyl))
+# Joined rather than indexed: with the check removed this section must report
+# its failures, not abort the module on an IndexError and hide the rest.
+d2 = " ".join(f.text for f in cyl if f.code == "D2")
+check("  ...naming the constant, so the reader can check the arithmetic",
+      "78.5%" in d2 and "cylinder" in d2)
+check("  ...and overriding the builder's default 'a later step clears this'",
+      "does NOT clear itself" in d2)
+check("  ...and giving the profile that fixes it", "foot_r < rim_r" in d2)
+check("a block at exactly 1.0 is caught the same way",
+      "D2" in blocking(check_geometry(
+          plan("Enclosure / box", (120, 80, 40),
+               key_move="a 2 deg draft on all four walls"),
+          state({"bbox_fill": 1.0, "face_count": 6}))))
+
+# The half that matters more: the taper WAS built.
+check("the same taper actually built is silent — Ø87.5 → Ø73 is 0.662",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.662, "face_count": 3}))))
+# The tolerance is set from this case: 1° is the shallowest draft PROCESS_RULES
+# accepts, and it must clear the band comfortably or the check would reject the
+# mildest legitimate taper there is.
+check("  ...and so is the shallowest draft the rules allow, at 0.755",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.755, "face_count": 3}))))
+check("a plan that declares no taper is not judged here at all — a plain "
+      "cylinder is the right answer to a request for one",
+      "D2" not in blocking(check_geometry(
+          plan(key_move="a single unbroken cylinder, crisp at both ends",
+               steps=DEFAULT_STEPS),
+          state({"bbox_fill": 0.785, "face_count": 3}))))
+# The false positive this regex is shaped to avoid: every logged mug plan calls
+# its HANDLE an arc or a curve while the body is legitimately a straight
+# revolve, so matching those words would fail a correct part.
+check("a handle described as an arc does not count as declaring a silhouette",
+      "D2" not in blocking(check_geometry(
+          plan(key_move="the handle sweeps as a single arc, curved to the body",
+               steps=DEFAULT_STEPS),
+          state({"bbox_fill": 0.785, "face_count": 3}))))
+check("the window is the solid base body — once shelled, fill stops "
+      "describing the outline and the check says nothing",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.31, "face_count": 12}))))
+check("a shaped body landing near π/4 by coincidence is not called a cylinder",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": 0.785, "face_count": 22}))))
+# Both guards degrade to silence rather than failing every part built through
+# an add-in that does not report them.
+check("an add-in that reports no face_count degrades to silence",
+      "D2" not in blocking(check_geometry(TAPERED, state({"bbox_fill": 0.785}))))
+check("  ...and so does one that reports no bbox_fill",
+      "D2" not in blocking(check_geometry(
+          TAPERED, state({"bbox_fill": None, "face_count": 3}))))
+
+section("D3 built — a handle that came out a slab, not a loop")
+# "A handle/grip is a loop you can get fingers through, not a flat plate" is
+# stated in geometryAgent's own instructions and nothing could check it: a
+# swept loop and a tab against the side are one body either way, with the same
+# bounding box and a similar volume, so every other measured check passes both.
+# Topology is the difference — a mug with a handle is the textbook genus-1
+# solid — and `through_holes` is that count.
+HANDLED = plan(steps=["1. parameters", "2. revolve the half-profile",
+                      "3. shell it, top face removed",
+                      "4. sweep the handle along an arc, joined to the body",
+                      "5. fillet the rim R2 and chamfer the base"])
+check("a handle that really is a loop is silent",
+      "D3" not in {f.code for f in check_geometry(
+          HANDLED, state({"through_holes": 1}))})
+slab = check_geometry(HANDLED, state({"through_holes": 0}))
+check("a handle with no hole through it is blocked", "D3" in blocking(slab))
+check("  ...naming the topology, not guessing at a cause",
+      any("genus 0" in f.text for f in slab if f.code == "D3"))
+check("  ...and pointing at the join that did not close",
+      any("both reach the body" in f.text or "reach the body" in f.text
+          for f in slab if f.code == "D3"))
+check("a part whose plan describes no handle is never judged for lacking one",
+      "D3" not in {f.code for f in check_geometry(
+          plan(), state({"through_holes": 0}))})
+# Before the join the handle is legitimately its own body and NEITHER has a
+# hole. D5 already reports that; reporting D3 as well would blame the wrong
+# step and send the builder after a join it has not reached.
+two_bodies = {"bodies": [{"name": "MugBody", "through_holes": 0, "volume_cm3": 90,
+                          "bbox_fill": 0.31, "base_footprint_mm2": 2827.4},
+                         {"name": "Handle", "through_holes": 0, "volume_cm3": 8,
+                          "bbox_fill": 0.2, "base_footprint_mm2": 0}],
+              "timeline": GOOD_TIMELINE, "fillet_radii_mm": [2.0]}
+check("mid-build, before the join, D3 stays quiet and D5 speaks",
+      "D3" not in blocking(check_geometry(HANDLED, two_bodies))
+      and "D5" in blocking(check_geometry(HANDLED, two_bodies)))
+check("unreadable topology is not read as a missing hole",
+      "D3" not in blocking(check_geometry(HANDLED, state({"through_holes": None}))))
+
+section("D8 built — an overhang steeper than the process holds")
+PRINTED = plan(steps=DEFAULT_STEPS + ["5. FDM print it in PLA"])
+steep = check_geometry(PRINTED, state({"max_overhang_deg": 90.0}))
+check("a 90 deg down-face on a printed part is reported", "D8" in advisory(steep))
+check("  ...never blocking — PROCESS_RULES says it needs SUPPORT, not that "
+      "it is a defect", "D8" not in blocking(steep))
+check("  ...and offers the chamfer the rules actually prescribe",
+      any("chamfer" in f.text for f in steep if f.code == "D8"))
+check("an overhang inside 45 deg is silent",
+      "D8" not in {f.code for f in check_geometry(
+          PRINTED, state({"max_overhang_deg": 30.0}))})
+check("the same 90 deg on a part nothing says is printed is silent — the rule "
+      "is FDM's, and a machined part has no business being held to it",
+      "D8" not in {f.code for f in check_geometry(
+          plan(), state({"max_overhang_deg": 90.0}))})
+check("an unreported overhang is not read as zero or as steep",
+      "D8" not in {f.code for f in check_geometry(
+          PRINTED, state({"max_overhang_deg": None}))})
+
+section("D7 built — the edge treatment that was approved vs the one built")
+# Until the bridge exported radii, the timeline said a FilletFeature was
+# PRESENT and never how big it was, so all of edge treatment past "is there any
+# fillet at all" was judged by eye.
+FINISHED = plan(finishing="R2 on the rim, R1.5 at the handle junction, "
+                          "0.5x45 chamfer on the base")
+check("the radii the plan asked for are silent",
+      "D7" not in {f.code for f in check_geometry(
+          FINISHED, state(fillet_radii_mm=[1.5, 2.0]))})
+shrunk = check_geometry(FINISHED, state(fillet_radii_mm=[0.8, 1.5]))
+check("a radius that was never built at its declared size is reported",
+      "D7" in advisory(shrunk))
+check("  ...listing declared and built side by side",
+      any("R1.5, R2" in f.text and "R0.8, R1.5" in f.text
+          for f in shrunk if f.code == "D7"))
+# THE POINT OF THIS WHOLE CHECK BEING ADVISORY. Both builder prompts say, in
+# design_knowledge's own words, "if a fillet fails on a specific edge, reduce
+# the radius or select fewer edges". A smaller radius is the documented correct
+# response, so failing a build for it would report a fault in work the system
+# asked for.
+check("  ...but never blocking — the knowledge tells the builder to reduce it",
+      "D7" not in blocking(shrunk))
+check("  ...and the finding says so, so a reviewer does not treat it as a fault",
+      any("not necessarily wrong" in f.text for f in shrunk if f.code == "D7"))
+grown = check_geometry(FINISHED, state(fillet_radii_mm=[2.0, 9.0]))
+check("a radius that GREW far past the declared one is reported too — nothing "
+      "endorses that direction",
+      any("Nothing endorses a radius growing" in f.text for f in grown))
+
+# With no declared radii there is nothing to compare against but the set itself.
+# No radius anywhere — not in `finishing` and not in the steps either, which
+# DEFAULT_STEPS does carry ("fillet the rim R2"). Missing that is what makes a
+# fixture exercise the wrong branch and pass for the wrong reason.
+LOOSE = plan(finishing="soften every edge",
+             steps=["1. parameters", "2. revolve", "3. shell it",
+                    "4. break all the edges"])
+check("four radii that are multiples of the smallest are one family",
+      "D7" not in {f.code for f in check_geometry(
+          LOOSE, state(fillet_radii_mm=[1.0, 2.0, 3.0, 4.0]))})
+scatter = check_geometry(LOOSE, state(fillet_radii_mm=[0.5, 1.2, 2.0, 3.7]))
+check("four unrelated radii read as the scatter D7 names",
+      "D7" in advisory(scatter))
+check("  ...naming which ones do not belong",
+      any("R1.2, R3.7" in f.text for f in scatter if f.code == "D7"))
+check("three radii are never called a scatter — a family of three is the norm",
+      "D7" not in {f.code for f in check_geometry(
+          LOOSE, state(fillet_radii_mm=[0.5, 1.2, 3.7]))})
+
+# Degradation, and the honesty that has to come with it.
+check("no radii reported and no fillet in the timeline → silent",
+      "D0" not in {f.code for f in check_geometry(
+          FINISHED, state(timeline=GOOD_TIMELINE[:-1], fillet_radii_mm=None))})
+old_bridge = check_geometry(FINISHED, state(fillet_radii_mm=None))
+check("a fillet in the timeline with no radius for it is reported as unmeasured",
+      "D0" in {f.code for f in old_bridge})
+check("  ...pointing at the reinstall, not at the design",
+      any("install_action_runner_addin" in f.text for f in old_bridge))
+check("  ...and never blocking", "D0" not in blocking(old_bridge))
+
 section("D0 — a check that could not run must not read as a clean pass")
 # Silence from a check that ran and silence from one that never ran look the
 # same to whoever reads the result, while the coverage scorecard goes on
@@ -466,4 +763,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=117))
+raise SystemExit(report(min_checks=185))

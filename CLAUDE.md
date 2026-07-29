@@ -155,7 +155,49 @@ proves the *mechanical* contract — a non-empty `message.content` parsing as on
 JSON object with the required keys — and nothing about whether the model
 reasons well about form. The two fast entries above are reasoning models; the
 49B needs a `/no_think` system turn, and with thinking off its design judgement
-is untested here. Judge that from a real run.
+is untested here.
+
+**First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
+configured default for both roles):**
+
+| brief | blocking findings | seconds |
+|---|---|---|
+| a standard coffee mug | **1 — D2** | 138 |
+| a cube 20 mm on each side | 0 | 195 |
+| a slim vase for single stems | 0 | 700 |
+
+Two things fall out of three calls, and both matter more than the 2/3 score.
+
+**Latency on a real agent prompt is worse than the stub says.** The table above
+this one measures a tiny probe at 52–212 s; the *planner's* prompt — the whole
+of `DESIGN_KNOWLEDGE` plus the example — measures **138–700 s**, and 700 s is
+one call taking twelve minutes. That is the first time the loop-closing problem
+has been measured on a prompt the pipeline actually sends, and it is the
+strongest evidence yet that the default has to change.
+
+**The mug brief still came back as a transcription, and `_intent_findings`
+still caught it.** That D2 is against the example **as rewritten in this
+branch** — so the model copies whatever example it is shown, rewriting it does
+not stop that, and the string-equality check is what stops it. This is the
+first *live* confirmation that the check is load-bearing rather than a guard
+against a pattern that had already passed. Do not remove it on the grounds that
+the example got better.
+
+**`python model_bench.py --design` answers the half of that which is pure
+text.** "Judge it from a real run" was the right instinct and it has never
+happened, so the default has stayed where it is and no logged run has reached
+the inspector — the condition was unmeetable in practice. But the planner is
+text in, text out: `--design` runs the **real** `designPlannerAgent` prompt on
+three briefs from different object families and grades each plan with
+`design_checks.check_plan`, the same arithmetic the design gate uses. Zero
+blocking findings per plan is the only good score, and the codes say *which*
+way a model fails — a D2 means it returned the prompt's own example, a D9 that
+it invented proportions. No Fusion, no build, no key beyond the one already
+configured. It still says nothing about whether the builder writes working
+Fusion code, and nothing about whether a plan that passes every check is one
+anyone would want; for those, still run the thing. `test_model_contract` drives
+the grader against a clean plan, the example, an off-proportion mug and three
+kinds of junk, so the tool itself is checked without spending a call.
 
 The trap that motivated the tool: a reasoning model returns `content=None` and
 puts its answer in `reasoning_content`, so **every agent reads an empty
@@ -399,6 +441,22 @@ inspector at all. Two guards, both with tests:
   found". That last one is the dangerous shape: not an error, a silent no-op
   that reports success. The sheets now give `min`/`max` over `body.faces`,
   which always return one and have no not-found branch to fall into.
+- **A step that creates only user parameters buys nothing, and every logged
+  build spent one on it.** `20260728_213222` used step 1 of 5 to add five
+  parameters and then hardcoded every millimetre anyway — `poly(s, [(0,0),
+  (43.75,0), ...])`, `val_mm(3.5)`, `mm(43.5)`. Not one later step referenced
+  one, so at ~8 minutes a call that is a fifth of a build that never reached the
+  inspector. Worse, it is not merely inert: the document is **not always empty
+  when a run starts** (that run opened onto nine parameters from an earlier
+  design, and its first sketch was numbered `Sketch5`), so every
+  `if itemByName(...) is None` skipped and the state went on reporting
+  `wall = 3.5` under a plan that said 4 — and that table is what the reviewers
+  read. `geometryAgent` now folds parameters into the base body's own script
+  and says to *assign* an existing parameter's expression rather than leave
+  whatever was there. `createByString` is shown as the way to keep a feature
+  linked to a parameter, but deliberately not mandated: the builder already
+  loses steps to simpler API than that, and the loop closing matters more than
+  the output being parametric.
 - **A stale *running* add-in is one root cause that looks like three bugs.**
   A bridge older than the checkout fails in ways that all look like agent
   errors: `poly`/`profile_of` come back as `NameError` even though
@@ -450,6 +508,30 @@ formulas, and now `FAMILIES` against the prose it duplicates — because a
 disagreement makes the planner and the reviewer reach opposite conclusions from
 the same source and a correct part gets rejected.
 
+**`EXAMPLE_PLAN` is checked the same way now, and it was wrong three times
+over.** It is the most-copied artifact in the system — six logged plans returned
+its four prose fields verbatim, which is why `design_checks` imports it — so an
+error in it is an error in every plan that copies it. Yet it was neither
+knowledge nor code, and nothing looked at it. Its stance said "3 deg taper
+narrowing to a Ø72 foot" where Ø85 → Ø72 over H95 is **3.9°**; its
+`envelope_mm.width` was 115 where its own handle geometry produces **120**,
+an error in the one field `_envelope_check` measures against the built part;
+and it declared `handle_opening: 45` — a *single* number where `HUMAN_FACTORS`
+insists on two and warns that conflating them is precisely why a correct handle
+gets reported as too small — while its own arc built a **39 mm** clear span
+against a table asking for 50 × 35. The example now states span and depth
+separately, and every number in it is derived from the ones beside it: the
+taper angle from the two diameters, the envelope width from the handle path and
+section, the clear opening from the arc's endpoints. Each of those five errors
+was confirmed to fail the new checks when put back.
+
+The self-referential case is worth knowing about: `check_plan(EXAMPLE_PLAN)`
+blocks D2 by construction, because the transcription check compares intent
+prose against this very dict. So the assertion is that the example passes
+every check it teaches **except** the one that exists to detect it being
+copied — anything else blocking means the example teaches a plan the harness
+would reject.
+
 Where they conflict, **the family table wins** — it holds measured ranges; the
 rule is what gets fixed. That is not a preference, it is the observed record:
 six contradictions have been found this way and the general rule was wrong in
@@ -465,12 +547,86 @@ drives every corner of every family range through `check_plan` and demands
 silence, which is a stronger test than reading the rule. Expect more of these
 when a rule moves from prose into code; the fix is always the rule.
 
+- **`through_holes`** — *"A handle/grip is a loop you can get fingers through,
+  not a flat plate"* is stated in `geometryAgent`'s own instructions and nothing
+  could check it. A swept loop and a slab against the side are **one joined
+  body either way**, with the same body count, a sensible bounding box and a
+  similar volume, so every other measured check passes both. What separates
+  them is topology: a mug with a handle is the textbook genus-1 solid.
+  `_genus()` computes it by Euler–Poincaré over the BRep counts —
+  `G = S − (V − E + 2F − L)/2` — and blocks a genus-0 part whose plan describes
+  a handle. That is the one D3 failure with no size judgement in it: not "is the
+  opening big enough" but "is there an opening at all". Scoped to a **single**
+  body, because before the join the handle is legitimately its own body and
+  neither half has a hole — D5 already reports that, and adding D3 would send
+  the builder after a join it has not reached. The arithmetic is exact only if
+  Fusion's representation is the one the formula assumes (a periodic face
+  carrying its seam edge and vertices), so a non-integer or negative result
+  returns `None`, and `fusion_selftest.py` pins it against a block (0) and the
+  same block bored through (1).
+- **`max_overhang_deg`** — the steepest down-facing planar surface measured from
+  vertical, ignoring the face on the build plate, against the 45° `PROCESS_RULES`
+  allows. **Advisory, and it has to be**: the rule says an overhang past 45°
+  *needs support*, not that it is a defect, and the part may be oriented
+  differently on the plate. Scoped to plans that say the part is printed, since
+  holding a machined or moulded part to an FDM rule is noise. Planar faces only —
+  a cylindrical underside varies continuously and its worst point is not
+  readable from one normal, so including it would report a number that is not
+  the maximum, which is worse than reporting none.
+- **`fillet_radii_mm`** — the timeline said a `FilletFeature` was *present* and
+  never how big it was, so everything about edge treatment past "is there any
+  fillet at all" was judged by eye, on the defect (D7) whose own definition is
+  "a scatter of unrelated radii". The add-in now exports every radius and
+  `_fillet_findings` compares them with the ones `design_intent.finishing`
+  declared, or — with no spec to compare against — with each other.
+  **Nothing there blocks, and that is a fact about the knowledge rather than a
+  preference.** The obvious blocking check is "declared R2, built R1.5, so the
+  approved finishing was not built" — but `design_knowledge` and both builder
+  prompts say, in the same words, *"if a fillet fails on a specific edge,
+  reduce the radius or select fewer edges"*. A smaller radius is the documented
+  correct response, so failing a build for it would report a fault in work the
+  system asked for: the seventh time here a general rule would have overruled
+  the specific case. The one asymmetry is that nothing endorses a radius
+  *growing*, which is why overshoot is reported separately.
+  `_radius_mm` is layered over `radius` / `startRadius` / `endRadius` and over
+  `.value` / `float()` for the same reason `_is_planar` is — this cannot be
+  exercised from the repo, and this project's own add-in log carries 99
+  failures of `adsk` members that were also documented. `fusion_selftest.py`
+  puts it to a live build against a known R3 fillet; until that runs, a D0
+  finding says the radii could not be read rather than letting silence pass
+  for coherent edges.
+
 **How good is it, measurably?** `python tests/design_coverage.py` prints the
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (the harness
 computes a verdict and acts on it), VISION (a reviewer must notice it in the
 render) or PROMPTED (only an instruction; nothing detects a miss). Today
-that is **5 MEASURED / 2 VISION / 2 PROMPTED**, and each non-measured entry
+that is **7 MEASURED / 2 VISION / 0 PROMPTED**, and each non-measured entry
 records what would upgrade it.
+
+**Three of those upgrade notes were wrong, and finding out required doing the
+work rather than reasoning about it.** They had been written as guesses about
+what a measurement would buy. Each was checked by attempting it, and the three
+outcomes are different:
+
+- **D3** said "export hole/loop inner dimensions". Wrong about the mechanism —
+  a handle's opening is a hole through the **solid**, not an inner loop on any
+  face, so the topology `top_opening_mm2` uses cannot reach it. But the
+  attempt found a better measurement than the note asked for: genus (above),
+  which answers "is there a hole at all" exactly, and blocks. **PROMPTED →
+  MEASURED.** Size is still out of reach — genus is a count — so the note now
+  says that instead.
+- **D8** said minimum wall and overhang are "both computable from the BRep".
+  Half right. Overhang is, and is now measured; minimum **wall** is a
+  medial-axis or ray-cast distance Fusion exposes no measurement for.
+  **PROMPTED → VISION**, since the overhang half cannot block.
+- **D7** said "export each fillet's radius and check they form one family".
+  That was done, and it is the one case where the work did *not* move the tier:
+  the check that would have to block is the behaviour the knowledge explicitly
+  asks for (above). **PROMPTED → VISION**, and the note now records why no
+  further export helps.
+
+A note saying "do X and the tier moves" is a claim like any other here. These
+three had never been tested; two were productive and one settled a question.
 
 **The score did not go up when `design_checks.py` landed — it became true.**
 The file previously accepted as proof of MEASURED that a number appeared in
@@ -484,6 +640,68 @@ input must come back blocking *and* a correct one must come back silent. Both
 halves are required, because a check that blocks everything detects nothing and
 would otherwise score full marks. This measures *detection* of bad design, not
 whether the parts are good; only a live run shows that.
+
+**D2 went to MEASURED when the built side stopped being judged by eye alone**
+(`_form_findings`). Only one number from the plan had ever been compared
+against the part — `envelope_mm`, against the bounding box — and a bounding box
+cannot see a silhouette, so everything the design apparatus decides could reach
+the builder and be dropped with nothing noticing. It was. All three logged
+vessel builds sketched the identical straight rectangle `poly(s, [(0,0),
+(43.5,0), (43.5,-97), (0,-97)])` — lifted from the cheatsheet's own REVOLVE
+example — while executing a plan whose step 2 read "Ø87.5 at the rim tapering
+to Ø73 at the base" and whose `key_move` was "the taper runs unbroken from rim
+to foot". Fusion returned `bbox_fill 0.785` and every measured check passed it.
+A solid of revolution's fill ratio is fixed by its silhouette alone: π/4 for a
+straight side, strictly less for any taper, so landing **on** the constant
+(within 0.005, where a 1° draft is 0.030 off) proves the taper was never built.
+Gated on the plan's own words, so a request for a plain cylinder is built and
+passed as one; "arc", "curve" and "sweep" are deliberately excluded from that
+vocabulary, because every logged mug plan calls its *handle* an arc while the
+body is legitimately a straight revolve. **The window is the solid base body**
+— once shelled, fill is dominated by the wall, and once the handle joins, the
+box grows to cover it — and that is the right window rather than a gap in the
+wrong place: `PROCESS_RULES` requires the taper to be drawn *into* the base
+feature's profile rather than added later, so the only moment the silhouette is
+measurable is the only moment it is supposed to appear. The finding therefore
+says outright that it does **not** clear itself in a later step, overriding
+`_BLOCKING_ACTION["builder"]`'s default reading.
+
+**The state text now prints the fill to one decimal, and it had to.** At
+`{fill:.0%}` the builder read "fills 79%", so the number the cheatsheet tells
+it to check — the π/4 signature — was not in what it was shown, and 78.0% and
+78.5% were the same string. Whole percents are enough for "is this hollow"
+(the D4 divide is 55%) and useless for "did the taper get built", where the
+whole question is a 3-point gap. The state, the finding and both cheatsheets
+now all say 78.5%.
+
+**Every other plan check measures the plan against the KNOWLEDGE; none noticed
+a plan contradicting its own steps** (`_self_consistency_findings`). That gap
+was not hypothetical — all three instances of it were sitting in `EXAMPLE_PLAN`,
+the artifact six logged plans copied verbatim. It declared a 3° taper in the
+same sentence as Ø85 → Ø72 over H95, which is 3.9°; an `envelope_mm.width` of
+115 where its own handle path needs 120; and `handle_opening: 45 — two fingers`
+against an arc that builds a **39 mm** clear span. Only the last blocks:
+`HUMAN_FACTORS` states a hard floor and a loop that misses it is a broken part,
+whereas a builder resolves the other two by using the concrete dimension, so the
+part comes out right and the plan merely reads as careless. The envelope one
+still matters, though — `_envelope_check` measures the **built** part against a
+declared envelope, so a too-small one makes a *correct* build report as the
+wrong size.
+
+Every extractor there degrades to silence: a plan phrasing its steps
+differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
+error whole-degree rounding can produce, after a first pass at 1.0° let the
+observed case through by 0.09 — a threshold that misses the case it was written
+for. **D3 stays VISION on the strength of this**, deliberately: the arithmetic
+only runs when the steps state the path in numbers, and MEASURED means
+cannot-be-missed.
+
+**The cause was the worked example, not the model.** `test_cheatsheet` already
+records that the builders reproduce these snippets almost verbatim, and the
+REVOLVE recipe's primary line was a rectangle with the taper described two
+paragraphs below in prose. Both sheets now show the tapered profile as the
+example and the rectangle as the WRONG line, and the test asserts arithmetically
+that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
 
 ## Conventions & workflow
 

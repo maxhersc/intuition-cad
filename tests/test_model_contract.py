@@ -207,7 +207,57 @@ ok, note = model_bench._verdict(FakeMessage(reasoning_content="thinking"))
 check("a reasoning-only reply fails the bench", not ok)
 check("  ...and is labelled as such, not as bad JSON", "REASONING MODEL" in note)
 
+section("--design grades a plan with the checks the gate actually uses")
+# CLAUDE.md's condition for changing the model default is "a real run, not the
+# bench table", and it has never been met — so the default has stayed at
+# 52-212 s a call and no logged run has reached the inspector. The half of
+# "design judgement" that lives before the build is pure text, though: the real
+# planner prompt in, design_checks.check_plan out. This tests the GRADER, which
+# is the part that needs no API key.
+from agents.designPlannerAgent import EXAMPLE_PLAN  # noqa: E402
+
+GOOD = {
+    "design_intent": {
+        "archetype": "Desk mug with a rolled rim and a two-finger handle.",
+        "stance": "Stands on XY, H95 x Ø85, 4 deg taper to a Ø72 foot.",
+        "key_move": "The rim rolls outward and the handle answers its curve.",
+        "finishing": "R2 rim, R1.5 handle junction, 0.5 chamfer at the base.",
+        "envelope_mm": {"width": 120, "depth": 85, "height": 95}},
+    "parameters": [{"name": "wall", "value_mm": 3.5}],
+    "steps": ["1. revolve the tapered half-profile", "2. shell, top face out",
+              "3. sweep the handle, joined", "4. fillet R2 and chamfer R0.5"],
+}
+score, note = model_bench.grade_plan(GOOD, {"part": "mug"})
+check("a clean plan scores zero blocking findings", score == 0, note)
+
+score, note = model_bench.grade_plan(EXAMPLE_PLAN, {"part": "mug"})
+check("the prompt's own example scores as a transcription", score > 0, note)
+check("  ...and the note names the code, not just a count", "D2" in note)
+
+score, note = model_bench.grade_plan(
+    dict(GOOD, design_intent=dict(GOOD["design_intent"],
+                                  envelope_mm={"width": 85, "depth": 85,
+                                               "height": 240})),
+    {"part": "mug"})
+check("a mug at H/Ø 2.8 scores a proportion failure", score > 0, note)
+check("  ...named as D9", "D9" in note)
+
+for junk, why in [("not a dict", "a bare string"), (None, "nothing at all"),
+                  ([1, 2], "a list")]:
+    score, note = model_bench.grade_plan(junk, {"part": "mug"})
+    check(f"{why} is scored as unusable rather than raising", score == 99, note)
+
+check("the briefs cover more than one object family",
+      len({spec.get("part") for _, spec in model_bench.DESIGN_BRIEFS}) >= 3)
+check("a reply with no design_intent is rejected before grading",
+      model_bench._verdict_plan(FakeMessage(content='{"thought":"t"}'))[0] is False)
+check("  ...and a plan-shaped one is accepted",
+      model_bench._verdict_plan(
+          FakeMessage(content=json.dumps(GOOD)))[0] is True)
+
 # 36 = 2 + 8 + 3 + 10 + 8 + 3 + 2, counted per section against the
-# source. Set from the verified count, not estimated down from a
-# tripped floor — if this ever trips, something stopped running.
-raise SystemExit(report(min_checks=36))
+# source; +11 for the --design grader (1+2+2+3+1+1+1). Set from the
+# verified count, not
+# estimated down from a tripped floor — if this trips, something stopped
+# running.
+raise SystemExit(report(min_checks=47))

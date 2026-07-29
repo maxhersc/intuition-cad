@@ -286,6 +286,113 @@ def main() -> int:
             record(PASS if cone["fill"] < cyl["fill"] else FAIL,
                    "the two are distinguishable by fill alone")
 
+    # ── 3b. the fillet radii D7 is judged on ─────────────────────────────
+    # `_fillet_radii_mm` is the only add-in helper whose API shape could not be
+    # settled from the repo — `FilletFeature.edgeSets` and the `.radius` on an
+    # edge set are documented, but this project's own log carries 99 failures
+    # of adsk members that were also documented. So it reads through the same
+    # layered accessors as `_is_planar`, and this is where the layering is
+    # actually put to a live Fusion build. Run against a known R3 fillet: if
+    # the readback is anything but 3.0, the export degrades to None and D7 goes
+    # back to being judged by eye — which the D0 finding then says out loud.
+    llm.console.print("\n[bold]Edge treatment: are the radii readable?[/]")
+    ok, response = run(
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    s = r.sketches.add(r.xYConstructionPlane)\n"
+        "    poly(s, [(0, 0), (40, 0), (40, 40), (0, 40)])\n"
+        "    ei = r.features.extrudeFeatures.createInput(\n"
+        "        profile_of(s), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "    ei.setDistanceExtent(False, val_mm(20))\n"
+        "    body = r.features.extrudeFeatures.add(ei).bodies.item(0)\n"
+        "    ec = adsk.core.ObjectCollection.create()\n"
+        "    for e in body.edges: ec.add(e)\n"
+        "    fi = r.features.filletFeatures.createInput()\n"
+        "    fi.addConstantRadiusEdgeSet(ec, val_mm(3), True)\n"
+        "    r.features.filletFeatures.add(fi)\n"
+        "    def euler(b):\n"
+        "        try:\n"
+        "            sh = b.shells.count or 1\n"
+        "        except Exception:\n"
+        "            sh = 1\n"
+        "        loops = sum(f.loops.count for f in b.faces)\n"
+        "        d = 2*sh - (b.vertices.count - b.edges.count\n"
+        "                    + 2*b.faces.count - loops)\n"
+        "        return 'odd' if (d % 2 or d < 0) else str(d // 2)\n"
+        "    print('GENUS_SOLID:' + euler(body))\n"
+        "    hs = r.sketches.add(r.xYConstructionPlane)\n"
+        "    hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 20), mm(6))\n"
+        "    hi = r.features.extrudeFeatures.createInput(\n"
+        "        profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
+        "    hi.setDistanceExtent(False, val_mm(30))\n"
+        "    r.features.extrudeFeatures.add(hi)\n"
+        "    print('GENUS_HOLED:' + euler(r.bRepBodies.item(0)))\n"
+        "    out = []\n"
+        "    for feat in r.features.filletFeatures:\n"
+        "        sets = None\n"
+        "        for attr in ('edgeSets', 'filletEdgeSets'):\n"
+        "            try:\n"
+        "                sets = getattr(feat, attr); break\n"
+        "            except Exception:\n"
+        "                continue\n"
+        "        for es in (sets or []):\n"
+        "            for a in ('radius', 'startRadius', 'endRadius'):\n"
+        "                try:\n"
+        "                    f = getattr(es, a)\n"
+        "                except Exception:\n"
+        "                    continue\n"
+        "                if f is None:\n"
+        "                    continue\n"
+        "                for read in (lambda v: v.value, lambda v: float(v)):\n"
+        "                    try:\n"
+        "                        val = read(f)\n"
+        "                    except Exception:\n"
+        "                        continue\n"
+        "                    if isinstance(val, (int, float)) and val > 0:\n"
+        "                        out.append(round(val * 10, 3)); break\n"
+        "                else:\n"
+        "                    continue\n"
+        "                break\n"
+        "    print('RADII:' + ','.join(str(v) for v in sorted(out)))\n"
+        "finally:\n"
+        "    nd.close(False)",
+        "an R3 fillet on a 40x40x20 block, in a scratch document")
+    if ok:
+        # The genus arithmetic is exact only if Fusion's representation is the
+        # one Euler-Poincare assumes — a periodic face carrying its seam edge
+        # and vertices. Nothing in the repo can confirm that, so it is pinned
+        # here against two solids whose answer is not in doubt: a block is 0,
+        # and the same block with a hole bored through it is 1.
+        out = response.get("stdout", "")
+        for label, want, why in [
+            ("GENUS_SOLID", "0", "a plain block has no hole through it"),
+            ("GENUS_HOLED", "1", "the same block, bored through, has one"),
+        ]:
+            got = next((ln.split(":", 1)[1] for ln in out.splitlines()
+                        if ln.startswith(label + ":")), "")
+            record(PASS if got == want else FAIL,
+                   f"{why} — genus reads {got or '(nothing)'}",
+                   "" if got == want else
+                   "Euler-Poincare does not hold in this Fusion build's BRep, "
+                   "so `through_holes` exports None and the handle-is-a-loop "
+                   "check (D3) stays silent rather than guessing")
+
+        line = next((ln for ln in response.get("stdout", "").splitlines()
+                     if ln.startswith("RADII:")), "")
+        values = [v for v in line[len("RADII:"):].split(",") if v]
+        if not values:
+            record(FAIL, "fillet radii could not be read at all",
+                   "`fillet_radii_mm` will export None and D7 stays judged by "
+                   "eye — the edgeSets/radius API differs in this Fusion build")
+        else:
+            record(PASS if all(abs(float(v) - 3.0) < 0.01 for v in values) else FAIL,
+                   "a known R3 fillet reads back as R3",
+                   f"read {', '.join(values)} mm (expect 3.0) — a wrong number "
+                   f"here is a unit error, not a missing member")
+
     # ── 4. the renders behind the review contact sheet ───────────────────
     llm.console.print("\n[bold]Review imagery[/]")
     time.sleep(0.5)                       # renders are written just after the response

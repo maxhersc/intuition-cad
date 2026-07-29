@@ -43,23 +43,24 @@ EXAMPLE_PLAN = {
     "tool": "plan",
     "design_intent": {
         "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
-        "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 3 deg taper narrowing to a Ø72 foot.",
+        "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 4 deg taper narrowing to a Ø72 foot.",
         "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
         "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
-        "envelope_mm": {"width": 115, "depth": 85, "height": 95},
+        "envelope_mm": {"width": 128, "depth": 85, "height": 95},
     },
     "parameters": [
         {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
         {"name": "body_height", "value_mm": 95, "description": "Overall height"},
-        {"name": "wall", "value_mm": 3.5, "description": "Wall thickness (body_dia/25)"},
-        {"name": "handle_opening", "value_mm": 45, "description": "Clear opening — two fingers"},
+        {"name": "wall", "value_mm": 3.5, "description": "Wall thickness — body_dia/25 = 3.4, rounded"},
+        {"name": "handle_span", "value_mm": 50, "description": "Clear opening, VERTICAL — two fingers need 45"},
+        {"name": "handle_depth", "value_mm": 35, "description": "Clear opening, HORIZONTAL — fingers need 25"},
+        {"name": "handle_section", "value_mm": 11, "description": "Handle rod diameter — wall x 3"},
     ],
     "steps": [
-        "1. Create user parameters body_dia, body_height, wall, handle_opening.",
-        "2. Sketch the half-profile on XZ with the axis at x=0: Ø85 at the rim tapering to Ø72 at the base; revolve 360 deg about the Z axis -> body 'MugBody'.",
-        "3. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
-        "4. Sketch the handle path as an arc from (42,0,20) to (42,0,70) bulging to x=72; sweep a Ø11 circle along it, joined to 'MugBody' -> one body.",
-        "5. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
+        "1. Create user parameters body_dia, body_height, wall, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
+        "2. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
+        "3. Sketch the handle path as an arc from (40,0,20) to (40,0,81) bulging to x=80; sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (81-20-11 = 50 clear span; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
+        "4. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
     ],
 }
 
@@ -169,6 +170,23 @@ BEFORE YOU EMIT — check your own plan
 - Read your archetype, stance, key_move and finishing back. Do they describe
   THIS part, or could they be pasted onto any object of this kind? If the
   latter, you have not designed anything yet.
+
+────────────────────────────────────────────────────────────
+YOUR NUMBERS ARE CHECKED AGAINST EACH OTHER
+────────────────────────────────────────────────────────────
+DERIVE every figure from the ones beside it; do not assert it separately. The
+harness recomputes these from your own plan before the reviewer sees it:
+
+- a taper stated as an ANGLE, against the two diameters and the height you also
+  state. "3 deg taper narrowing to a Ø72 foot" under a Ø85 rim over H95 is
+  wrong: those diameters are 3.9°, and 3° would give a Ø75 foot.
+- an OPENING parameter, against the handle path you describe. Ends 50 apart
+  swept with a Ø11 section leave a 39 mm clear span, not 45. Under 25 the plan
+  is rejected outright — nothing passes through it.
+- envelope_mm.width, against how far your own steps reach. A handle bulging to
+  x=72 with a Ø11 section stands 77.5 off the axis, so with a Ø85 body the part
+  is 120 wide. Declare it too small and the BUILT part, correct, gets measured
+  against your envelope and reported as the wrong size.
 
 ────────────────────────────────────────────────────────────
 TWO WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY

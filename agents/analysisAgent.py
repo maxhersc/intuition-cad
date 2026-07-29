@@ -73,6 +73,33 @@ evidence and you do not need the render to trust them:
                        vessel is far below the solid of the same envelope.
                        A vessel sitting near 0.26 was revolved from a triangle.
                        A vessel near its solid value was never hollowed (D4).
+                       The state prints this as a percentage, so the ratios
+                       above read as 100%, 79%, 26%. One value is exact rather
+                       than approximate: 0.785, shown as "fills 78.5%", is π/4
+                       — a right cylinder and nothing else. A solid reporting
+                       it has no taper at all, so if the plan declared one the
+                       silhouette was never built and the part is the primitive
+                       the design meant to move away from (D2).
+  through_holes        how many holes go THROUGH the solid. A handle you can
+                       get fingers through makes this 1; a slab stuck on the
+                       side leaves it 0, and the two look alike in every other
+                       number here — same body count, same bounding box, a
+                       similar volume. 0 on a part with a handle is D3, and
+                       the render will usually show it once you know to look.
+  max_overhang_deg     the steepest down-facing flat surface, measured from
+                       vertical, ignoring the face it stands on. Past 45 a
+                       print needs support there — evidence about making it,
+                       not a fault: the part may be oriented differently on
+                       the plate.
+  fillet_radii_mm      every fillet radius on the part, in mm. Compare them
+                       with the radii design_intent.finishing asked for, and
+                       with each other: a handful of related values (R1, R2,
+                       R3) is one edge treatment, a spread of unrelated ones
+                       is D7. A radius SMALLER than declared is legitimate —
+                       reducing it is the right answer to a fillet that will
+                       not take — so weigh it, do not fail it on sight. An
+                       absent field means the radii could not be read, not
+                       that the part has none.
   base_footprint_mm2   flat area on the bottom face. Anything meant to sit on
                        a surface needs a real one; ~0 means it balances on a
                        point or an edge and falls over — that is D6, and it is

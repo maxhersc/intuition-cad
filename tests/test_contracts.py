@@ -103,11 +103,38 @@ if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
 section("state fields the prompts promise are the ones the add-in writes")
 body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
 body_info = body_info[:body_info.index("\ndef ")]
-for field in ("bbox_fill", "base_footprint_mm2", "bounding_box_mm", "volume_cm3"):
+for field in ("bbox_fill", "base_footprint_mm2", "bounding_box_mm", "volume_cm3",
+              "through_holes", "max_overhang_deg"):
     check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
     check("  ...and format_state_for_prompt or a prompt references it",
           field in (ROOT / "llm.py").read_text()
           or any(field in m.INSTRUCTIONS for m in agents.AGENTS.values()))
+
+# Not a body field — fillets are features, so this one is exported alongside
+# the timeline. Same contract though: an add-in that stops writing it makes
+# design_checks' D7 comparison inert, and nothing else would say so.
+check("export_design_state emits `fillet_radii_mm`",
+      '"fillet_radii_mm"' in ADDIN_SRC and "def _fillet_radii_mm" in ADDIN_SRC)
+DC_SRC = (ROOT / "design_checks.py").read_text()
+check("  ...and design_checks reads it", "fillet_radii_mm" in DC_SRC)
+# Driven rather than grepped: the finding's text is assembled from adjacent
+# string literals, so no substring of the rendered sentence is guaranteed to
+# appear contiguously in the source. Asking design_checks itself is both
+# stronger and immune to how the message happens to be wrapped.
+_missing = design_checks.check_geometry(
+    {"design_intent": {"archetype": "Coffee mug", "stance": "stands upright",
+                       "finishing": "R2 on the rim",
+                       "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
+     "steps": ["1. revolve", "2. shell", "3. fillet the rim R2"]},
+    {"bodies": [{"name": "MugBody", "volume_cm3": 90, "bbox_fill": 0.31,
+                 "base_footprint_mm2": 2827.4, "top_opening_mm2": 4778.4,
+                 "face_count": 12}],
+     "timeline": [{"name": "Fillet1", "entity_type": "FilletFeature"}]})
+check("  ...and reports the case where it is missing rather than passing",
+      any(f.code == "D0" and "fillet_radii_mm" in f.text for f in _missing),
+      str([f.code for f in _missing]))
+check("  ...and fusion_selftest proves it against a known radius",
+      "RADII:" in (ROOT / "fusion_selftest.py").read_text())
 
 section("agent registry vs the output contract")
 registry = set(agents.AGENTS)
