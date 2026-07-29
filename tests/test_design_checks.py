@@ -19,6 +19,7 @@ import json
 
 from _harness import check, report, section
 
+import agents.designPlannerAgent
 import design_checks
 from design_checks import Finding, blocking_texts, check_geometry, check_plan, render
 from agents.design_knowledge import FAMILIES
@@ -214,6 +215,100 @@ check("a mug at Ø95 x H90 is NOT called a cube: its own family allows it",
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("D2 — an intent that was filled in rather than written")
+# Across the twelve logged runs that produced a design_intent, NINE contained
+# no design: six returned the planner prompt's own worked example verbatim
+# (every "Design a standard coffee mug" run since the example was written) and
+# three answered "None" for the key move. The design gate approved all twelve.
+# Only envelope_mm was ever measured, and a copied envelope is arithmetically
+# fine, so the whole apparatus downstream built and reviewed a transcription.
+EXAMPLE_INTENT = agents.designPlannerAgent.EXAMPLE_PLAN["design_intent"]
+
+copied = check_plan({"design_intent": dict(EXAMPLE_INTENT), "steps": DEFAULT_STEPS})
+check("the prompt's own example, returned verbatim, is blocked",
+      "D2" in blocking(copied))
+check("  ...naming which fields were copied",
+      any("archetype" in f.text and "key_move" in f.text
+          for f in copied if f.blocking))
+
+# Every logged transcription changed the numbers — the spec forced that — and
+# kept the sentences. Normalising digits away is what makes those match.
+renumbered = dict(EXAMPLE_INTENT)
+renumbered["stance"] = "Stands on XY, H97.5 x Ø87.5 (H/Ø = 1.11), 3 deg taper narrowing to a Ø73 foot."
+renumbered["envelope_mm"] = {"width": 119, "depth": 87.5, "height": 97.5}
+check("the same example with the numbers swapped is still the example",
+      "D2" in blocking(check_plan({"design_intent": renumbered,
+                                   "steps": DEFAULT_STEPS})),
+      "the observed 20260728_213222 plan")
+
+# The false-positive half. ONE short line landing on the example's wording is
+# not proof of transcription, and rejecting a correct plan is the failure this
+# module guards hardest against.
+one_field = dict(EXAMPLE_INTENT)
+one_field["archetype"] = "Travel mug: a tall vessel that fits a car cup holder."
+one_field["stance"] = "Stands on XY, H150 x Ø70 (H/Ø = 2.14), straight sided."
+one_field["key_move"] = "A stepped foot that drops into a Ø65 holder."
+check("one field matching the example is NOT called a transcription",
+      "D2" not in blocking(check_plan({"design_intent": one_field,
+                                       "steps": DEFAULT_STEPS})),
+      "only `finishing` still matches")
+
+# The three genuine water-bottle intents from the logs. They are the proof the
+# check reads DESIGN rather than mug-shaped text: same object class, same
+# vocabulary, written rather than copied.
+for label, intent in [
+    ("20260727_184927", {
+        "archetype": "Water bottle: a vessel with a neck and an opening.",
+        "stance": "Stands upright, H230 x Ø70 (H/Ø = 3.29), with a slightly tapered body.",
+        "key_move": "A smooth, continuous curve from the neck to the body, with a subtle shoulder at the transition.",
+        "finishing": "R1 on the neck and body, 0.5x45 chamfer on the base for printing.",
+        "envelope_mm": {"width": 70, "depth": 70, "height": 230}}),
+    ("20260727_191656", {
+        "archetype": "Water bottle: a vessel with a neck, a body, and a flat base.",
+        "stance": "Stands on XY, H230 x Ø75 (H/Ø = 3.07), with a neck of Ø30 and height of 20 mm.",
+        "key_move": "One continuous curved profile — the body tapers slightly from the neck to the base.",
+        "finishing": "R1 on the neck and body edges, 0.5x45 chamfer on the base for demolding.",
+        "envelope_mm": {"width": 80, "depth": 75, "height": 230}}),
+]:
+    found = [f.code for f in check_plan({"design_intent": intent,
+                                         "steps": DEFAULT_STEPS}) if f.blocking]
+    check(f"the written {label} bottle intent passes clean", "D2" not in found,
+          ", ".join(found))
+
+# The other half of the observed record: the planner saying outright that it
+# did not design anything, on all three cube runs.
+for logged in ("None, as it's a simple cube", "None, as it is a basic cube shape",
+               "None"):
+    found = check_plan(plan("cube", (20, 20, 20),
+                            ["1. extrude", "2. chamfer all edges 0.5x45"],
+                            key_move=logged))
+    check(f"key_move {logged!r} is blocked as a refusal, not accepted",
+          "D2" in blocking(found))
+
+check("  ...and the finding says what to write instead",
+      any("crisp or softened" in f.text for f in check_plan(
+          plan("cube", (20, 20, 20), ["1. extrude", "2. chamfer 0.5x45"],
+               key_move="None")) if f.blocking))
+
+# Anchored at the START and required to end there: the same words describing
+# the form are ordinary prose. Both of these are real.
+check("'no taper or sweep' inside a stance is description, not abdication",
+      "D2" not in blocking(check_plan(plan(
+          "cube", (20, 20, 20), ["1. extrude", "2. chamfer 0.5x45"],
+          stance="Stands on XY, 20x20x20 mm (equal dimensions), no taper or sweep",
+          key_move="Edges broken just enough to read as made, not cast"))),
+      "the 20260728_140442 stance, with a real key move")
+check("a key_move that merely STARTS with 'No' is not a refusal",
+      "D2" not in blocking(check_plan(plan(
+          key_move="No seam anywhere — one revolve from foot to rim"))))
+
+empty = check_plan(plan(key_move=""))
+check("an empty prose field is noted", "D2" in advisory(empty))
+check("  ...but not blocked — absence is weaker evidence than a refusal",
+      "D2" not in blocking(empty))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 GOOD_TIMELINE = [{"index": 0, "name": "BaseProfile", "entity_type": "Sketch"},
                  {"index": 1, "name": "Revolve1", "entity_type": "RevolveFeature"},
                  {"index": 2, "name": "Shell1", "entity_type": "ShellFeature"},
@@ -371,4 +466,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=103))
+raise SystemExit(report(min_checks=117))

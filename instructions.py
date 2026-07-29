@@ -281,6 +281,34 @@ shellInput = root.features.shellFeatures.createInput(face_coll, False)
 shellInput.insideThickness = val_mm(3)
 root.features.shellFeatures.add(shellInput)
 
+# createInput WANTS AN ObjectCollection, NEVER A PYTHON LIST. Both of these have
+# actually been sent, and Fusion answers with a C++ overload dump that names two
+# prototypes and not the mistake:
+#   WRONG:  shellFeatures.createInput([body], False)
+#   WRONG:  shellFeatures.createInput([body.faces.item(0)], False)
+#   RIGHT:  the face_coll above
+# Same for the chamfer and combine inputs. The one place a list IS correct is
+# adsk.core.ObjectCollection.createWithArray([...]).
+
+─── PICKING A FACE BY WHICH WAY IT LOOKS ─────────────────────────────────────
+
+# A BRepFace has NO `.normal` — that attribute does not exist and raises
+# AttributeError. A PLANAR face's normal lives on its geometry, and a revolved
+# body's side is a cylinder with no normal at all, so guard it:
+#   WRONG:  f.normal.z < 0
+#   RIGHT:  isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z < 0
+
+# Comparing a face's bounding box against the BODY's reads correctly and can
+# never be true — a face of the body cannot lie below the body — so the script
+# SUCCEEDS having done nothing, and the step is lost to a no-op that reported
+# success:
+#   WRONG:  if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z:
+bottom_face = min(body.faces, key=lambda f: f.boundingBox.minPoint.z)
+top_face    = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
+# min/max always return one, so there is no "not found" branch to fall into. If
+# you filter instead, PRINT the count before using the result — a silent empty
+# result is the failure mode here, not an exception.
+
 ─── FILLET ───────────────────────────────────────────────────────────────────
 
 # Round all edges of the last body with 2 mm radius

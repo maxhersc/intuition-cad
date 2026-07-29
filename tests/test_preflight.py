@@ -178,6 +178,43 @@ rejects("adsk.core.p3d", "pt = adsk.core.p3d(1, 2)", "bare helper")
 rejects("undefined name in a loop body",
         "for e in body.edges:\n    ec.add(e)", "not defined")
 
+section("a Python list where Fusion wants an ObjectCollection")
+# Both logged mug builds hit this on their FIRST shell, from two different
+# directions, and Fusion answers with a SWIG overload dump naming two C++
+# prototypes and not the mistake. At the 60-1000 s per call this endpoint
+# actually delivers, each cost the run about eight minutes.
+rejects("the observed shell with a list of bodies (20260728_180258 step 7)",
+        "body = root.bRepBodies.itemByName('MugBody')\n"
+        "si = root.features.shellFeatures.createInput([body], False)\n"
+        "si.insideThickness = val_mm(4)",
+        "Python list was passed", "ObjectCollection")
+rejects("the observed shell with a list of faces (20260728_164024 step 6)",
+        "body = root.bRepBodies.itemByName('MugBody')\n"
+        "si = root.features.shellFeatures.createInput([body.faces.item(0)], False)",
+        "Python list was passed")
+rejects("a tuple is the same mistake",
+        "body = root.bRepBodies.item(0)\n"
+        "si = root.features.shellFeatures.createInput((body,), False)",
+        "Python list was passed")
+# The false-positive half. Scoped to createInput and to LITERALS because
+# createWithArray genuinely takes a list, and blocking it would reject the one
+# correct way to build a collection in a single line.
+accepts("createWithArray, where a list IS the API",
+        "body = root.bRepBodies.item(0)\n"
+        "fc = adsk.core.ObjectCollection.createWithArray([body])\n"
+        "si = root.features.shellFeatures.createInput(fc, False)")
+accepts("an extrude createInput, which takes a profile and never a collection",
+        "s = root.sketches.item(0)\n"
+        "ei = root.features.extrudeFeatures.createInput(profile_of(s),\n"
+        "        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "ei.setDistanceExtent(False, val_mm(20))")
+accepts("a chamfer built the correct way",
+        "body = root.bRepBodies.item(0)\n"
+        "ec = adsk.core.ObjectCollection.create()\n"
+        "for e in body.edges: ec.add(e)\n"
+        "ci = root.features.chamferFeatures.createInput(ec, True)\n"
+        "ci.setToEqualDistance(val_mm(0.5))")
+
 section("scripts from that run that worked — must still pass")
 accepts("user parameters", """userParams = design.userParameters
 if userParams.itemByName('body_dia') is None:
@@ -266,4 +303,4 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
 
-raise SystemExit(report(min_checks=53))
+raise SystemExit(report(min_checks=59))

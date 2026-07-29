@@ -710,6 +710,43 @@ def _double_conversions(tree: ast.AST) -> list[str]:
     return [_double_conversion_text(outer, inner) for outer, inner in pairs]
 
 
+def _list_for_object_collection(tree: ast.AST) -> list[str]:
+    """A Python list where a Fusion createInput wants an ObjectCollection.
+
+    No `createInput` in the Fusion API accepts a Python list, so a list or
+    tuple LITERAL in one is wrong in every case — which is what lets it sit in
+    a check whose rule is to flag only what is certainly wrong. The scope is
+    deliberately `createInput` and literals only: `ObjectCollection`'s own
+    `createWithArray` *does* take a list, and a bare name might be anything.
+
+    Both logged mug builds hit this on their first shell, from two different
+    directions — `createInput([body], False)` and
+    `createInput([body.faces.item(0)], False)` — and Fusion answers with a SWIG
+    overload dump that names two C++ prototypes and not the mistake. At the
+    60-1000 s per call this endpoint actually delivers, each of those cost the
+    run about eight minutes to learn something the cheatsheet already showed.
+    """
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        # A METHOD call — `_called_name` only sees bare names, and every
+        # createInput here is reached as root.features.<x>Features.createInput.
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "createInput"):
+            continue
+        for arg in list(node.args) + [kw.value for kw in node.keywords]:
+            if isinstance(arg, (ast.List, ast.Tuple)):
+                problems[
+                    "A Python list was passed to createInput(). No Fusion "
+                    "createInput takes a list — the collection arguments want "
+                    "an ObjectCollection, and the SWIG binding rejects "
+                    "anything else. Build one first:  "
+                    "coll = adsk.core.ObjectCollection.create(); coll.add(x)  "
+                    "and pass `coll`."
+                ] = None
+    return list(problems)
+
+
 def _double_conversion_text(outer: str, inner: str) -> str:
     unit = "degrees" if outer == "val_deg" else "MILLIMETRES"
     # Only ever a tenth when exactly one extra conversion happened; mm(mm(x))
@@ -839,6 +876,7 @@ def check_script(script: str) -> str | None:
 
     problems += _double_conversions(tree)
     problems += _raw_dimension_values(tree)
+    problems += _list_for_object_collection(tree)
 
     bound = _BoundNames()
     bound.visit(tree)

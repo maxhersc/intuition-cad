@@ -311,6 +311,45 @@ for sheet in MIN_BLOCKS:
         check(f"  {sheet}: and accepts `{snippet[:52]}`", problems == [],
               "(does not parse)" if problems is None else "; ".join(problems)[:80])
 
+section("both sheets teach the face-selection steps a real run lost")
+# One logged build lost three of ten steps here, at 60-1000 s per call: a list
+# passed to shellFeatures.createInput (twice, in two different runs), then
+# `f.normal` which does not exist on a BRepFace, then a bounding-box comparison
+# that can never be true and so SUCCEEDED having done nothing.
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    # Same guard the nesting checks use: materialsAgent applies appearances and
+    # is told NOT to touch geometry, so holding it to a geometry cheatsheet
+    # would demand text that has no business being in it.
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    check(f"{sheet}: says createInput takes an ObjectCollection, not a list",
+          "createInput" in prompt and "NEVER A PYTHON LIST" in prompt.upper())
+    check(f"  {sheet}: names createWithArray as the one place a list is right",
+          "createWithArray" in prompt)
+    check(f"  {sheet}: warns a BRepFace has no .normal",
+          re.search(r"no\s+`?\.?normal", prompt, re.I) is not None)
+    check(f"  {sheet}: points at f.geometry.normal instead",
+          "geometry.normal" in prompt)
+    check(f"  {sheet}: warns the bbox comparison succeeds while doing nothing",
+          re.search(r"never be true", prompt, re.I) is not None)
+
+    # The enforced half: check_script must actually reject the list form the
+    # sheet marks WRONG, or the sheet is warning about something nothing
+    # catches. Driven per sheet so neither can drift alone.
+    listy = [ln for ln in prompt.splitlines()
+             if _COUNTEREXAMPLE.match(ln) and "createInput([" in ln]
+    check(f"  {sheet}: shows the list-to-createInput counter-example",
+          bool(listy), f"{len(listy)} found")
+    for line in listy:
+        snippet = line.split(":", 1)[1].strip()
+        err = llm.check_script("body = root.bRepBodies.item(0)\n"
+                           "shellFeatures = root.features.shellFeatures\n" + snippet)
+        check(f"  {sheet}: check_script rejects `{snippet[:48]}`",
+              bool(err and "Python list was passed" in err),
+              "(the sheet warns; nothing enforces it)")
+
+
 section("a feature-creating recipe must fetch its own collection")
 # The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
 # copying it got NameError: ext. Every run_script gets a fresh namespace, which
@@ -338,4 +377,4 @@ for name, prompt in (("geometryAgent", geo),
     check(f"  {name} says to re-fetch from the document",
           "re-fetch" in prompt.lower())
 
-raise SystemExit(report(min_checks=110))
+raise SystemExit(report(min_checks=126))

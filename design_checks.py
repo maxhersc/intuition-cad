@@ -45,6 +45,7 @@ import re
 from dataclasses import dataclass
 
 from agents.design_knowledge import FAMILIES, Family
+from agents.designPlannerAgent import EXAMPLE_PLAN, INTENT_PROSE_FIELDS
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,27 @@ _OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Intent text that says the part is meant to sit on a surface.
 _STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
+
+#: A design_intent field that says there is no design. Anchored at the START of
+#: the field and required to END there or run into a reason clause, because the
+#: same words mid-sentence are ordinary description: a stance of "20x20x20 mm,
+#: no taper or sweep" is a fact about the form, while a key_move of "None, as
+#: it's a simple cube" is a refusal to state one. Both are real, from logged
+#: runs, and only the second is a defect.
+_ABDICATION = re.compile(
+    r"^\s*(?:none|n/?a|nil|nothing|not\s+applicable|no\s+(?:key\s+move|"
+    r"organising\s+idea|particular\s+\w+|specific\s+\w+))"
+    r"\s*[.,;:—-]?\s*(?:$|as\b|since\b|because\b|needed\b|required\b|"
+    r"applicable\b|it'?s\b|it\s+is\b|this\s+is\b)",
+    re.I)
+
+#: How many of the four prose fields must match the prompt's own example before
+#: a plan is called a transcription. Two, not one: `finishing` in particular is
+#: a short line that a genuinely-reasoned mug plan could independently land on
+#: ("R2 on the rim, chamfer the base"), and rejecting a correct plan is the
+#: failure mode this file is most careful about. All six logged transcriptions
+#: matched on all FOUR, so the margin costs nothing against the real case.
+EXAMPLE_COPY_FIELDS = 2
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -206,6 +228,84 @@ def _dims_pinned(requirements) -> bool:
     return False
 
 
+def _prose_key(text) -> str:
+    """Normalise an intent sentence down to the words the planner chose.
+
+    Digits collapse to `#` and punctuation drops out, so a plan that took the
+    example's sentence and swapped Ø85 for Ø87.5 still keys the same. That is
+    the whole point: every logged transcription changed the numbers and kept
+    the prose, because the numbers are what the spec forced it to change.
+    """
+    text = re.sub(r"[\d]+(?:\.[\d]+)?", "#", str(text).lower())
+    return re.sub(r"[^a-z#]+", " ", text).strip()
+
+
+_EXAMPLE_PROSE = {
+    field: _prose_key(EXAMPLE_PLAN["design_intent"][field])
+    for field in INTENT_PROSE_FIELDS
+}
+
+
+def _intent_findings(intent: dict) -> list[Finding]:
+    """Check that design_intent's prose was WRITTEN, not filled in.
+
+    design_intent has five fields and until now exactly one of them —
+    `envelope_mm` — was ever measured. The other four carry the design, and
+    across the twelve logged runs that produced an intent, nine of them
+    contained no design at all: six returned the planner prompt's own worked
+    example verbatim, three answered "None" for the key move. The design gate
+    approved all twelve. Everything downstream then faithfully built, measured
+    and reviewed a transcription.
+
+    Neither defect is a matter of taste, which is why both can block: one is
+    string equality against an example this module imports, the other is the
+    planner saying outright that it did not design anything.
+    """
+    findings: list[Finding] = []
+
+    # Exact match after the digits are normalised away, not a similarity score.
+    # All six logged transcriptions were exact, and a fuzzy threshold would put
+    # every genuinely-written mug intent — which shares this vocabulary by
+    # necessity — at risk of being rejected for prose it arrived at honestly.
+    # A near-copy therefore still gets through; the prompt now names the
+    # behaviour, which is the half of this that scales past one example.
+    copied = [f for f in INTENT_PROSE_FIELDS
+              if _prose_key(intent.get(f)) and
+              _prose_key(intent.get(f)) == _EXAMPLE_PROSE[f]]
+    if len(copied) >= EXAMPLE_COPY_FIELDS:
+        findings.append(Finding(
+            "D2",
+            f"design_intent {', '.join(copied)} — {len(copied)} of "
+            f"{len(INTENT_PROSE_FIELDS)} fields — is the worked EXAMPLE from "
+            f"designPlannerAgent's own instructions, returned with only the "
+            f"numbers changed. The example shows the shape of the answer, not "
+            f"the answer, so nothing in this plan's intent was decided for this "
+            f"brief. The intent has to be written from what the good version of "
+            f"THIS object is.",
+            blocking=True))
+
+    for field in INTENT_PROSE_FIELDS:
+        value = str(intent.get(field, "") or "").strip()
+        if not value:
+            findings.append(Finding(
+                "D2",
+                f"design_intent.{field} is empty. It is one of the four fields "
+                f"the built part is judged against, so an empty one means that "
+                f"much of the design is decided by nobody.",
+                blocking=False))
+        elif _ABDICATION.match(value) and field in ("archetype", "key_move"):
+            findings.append(Finding(
+                "D2",
+                f"design_intent.{field} is {value!r} — a refusal to state one, "
+                f"not a design decision. The simpler the object the more the "
+                f"organising idea carries: a plain cube still decides whether "
+                f"its edges are crisp or softened, which face is up, and how it "
+                f"sits in a hand. That decision is what belongs in the field.",
+                blocking=True))
+
+    return findings
+
+
 def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
     if fam is not None:
         return fam.stands
@@ -228,6 +328,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     intent = (plan or {}).get("design_intent")
     if not isinstance(intent, dict):
         return findings
+
+    findings += _intent_findings(intent)
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)

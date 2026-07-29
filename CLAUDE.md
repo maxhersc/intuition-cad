@@ -118,10 +118,19 @@ Two gotchas that bite constantly:
 
 ## The loop has to close, or none of the design work below runs
 
-**Measured across the 14 logged runs: `analysisAgent` was reached ONCE, the
-materials stage never, and no run has ever written a `summary.txt`.** The
-design gate runs (it is before the build) and the build runs — and then almost
-everything below this line does not. `check_geometry`, the envelope check
+**Measured across all 57 logged runs: `analysisAgent` was reached ONCE, the
+materials stage never, and no run has ever written a `summary.txt`.** Of the 17
+pipeline runs that reached `geometryAgent`, **17 died inside it.** The design
+gate runs (it is before the build) and the build runs — and then almost
+everything below this line does not.
+
+**This is still true, and `model_bench.py` did not fix it — it only made the
+cause measurable.** The default is still `meta/llama-3.3-70b-instruct`, and the
+four runs logged *after* that commit landed measure **60–1000 s per agent
+call**: a 9-step build took 36 minutes, a 10-step build 61 minutes, and every
+one was abandoned by the user before the inspector. Changing the default is the
+open decision, and CLAUDE.md's own condition for it (below) is a real run, not
+the bench table. `check_geometry`, the envelope check
 against built geometry, the contact sheet, the critique loop, `_build_outcome_block`,
 the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
 downstream of the builder calling `done`, and in practice the run is abandoned
@@ -172,7 +181,8 @@ what it was load-bearing for.
   table and asserts they match — and where they disagree the **prose wins**,
   for the same reason the table beats the general rules.
 - **`design_checks.py`** — those rules as arithmetic the harness performs
-  itself. `check_plan()` runs at the design gate on the planner's own numbers;
+  itself. `check_plan()` runs at the design gate on the planner's own numbers
+  **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
   finding is merged into the review's issues and the harness refuses to record
   a pass while it stands (`stage_design_gate`, `stage_analysis`) — that is what
@@ -193,9 +203,36 @@ what it was load-bearing for.
   part built at the wrong scale and, more usefully, a swapped axis — the same
   numbers in the wrong order, which a bounding box alone does not reveal.
   Silent when no envelope is declared, so older plans degrade rather than fail.
+  **The four PROSE fields are now checked too, and that is what closed the
+  largest hole in the system.** `envelope_mm` was the only measured field, so
+  for the object the planner's own worked example depicts, the whole mechanism
+  was satisfiable by transcription — and it was. Of the 12 logged runs that
+  produced a `design_intent`, **9 contained no design**: 6 returned the example
+  from `designPlannerAgent`'s prompt back verbatim (every "standard coffee mug"
+  run since the example was written, em-dashes and all, numbers swapped to
+  match the spec) and 3 answered `"key_move": "None, as it's a simple cube"`.
+  **The design gate approved all 12.** Everything below this line — the
+  builder, the inspector, the critic, `_envelope_check`, the contact sheet —
+  then faithfully built, measured and reviewed a transcription, which is
+  precisely the "satisfies the spec and still looks machine-made" failure the
+  rest of this section exists to prevent. `_intent_findings` blocks both:
+  transcription by string equality against `designPlannerAgent.EXAMPLE_PLAN`
+  (which `design_checks` **imports**, and the prompt **renders**, so a checker
+  screening for last month's example is impossible), abdication by a regex
+  anchored at the field's start. Neither is a matter of taste, which is why
+  both can block. Deliberately narrow: exact match after digits normalise to
+  `#`, because all six real cases were exact and a similarity threshold would
+  endanger every mug intent that arrives at this vocabulary honestly — the
+  three logged water-bottle plans are the regression proof that it reads
+  design rather than mug-shaped text.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
-  build. Bounded by `MAX_DESIGN_REVISIONS`.
+  build. Bounded by `MAX_DESIGN_REVISIONS`. **Its model half has never once
+  rejected anything** — 12 of 12 logged verdicts passed, 11 with zero issues
+  and near-identical wording ("The plan appears to be well-structured and
+  follows the design intent"). That is not a reason to delete it, but it is
+  the reason every claim about the gate having teeth has to name a
+  `design_checks` finding rather than the reviewer.
 - **`_brief_block`** — the user's own words go to **every** stage. The brief
   used to reach `requirementsAgent` and stop there, becoming a spec
   (`part` / `process` / `dimensions_mm` / `features` / `constraints` /
@@ -344,6 +381,24 @@ inspector at all. Two guards, both with tests:
   rejects a numeric literal in any length or angle sink — scoped to those
   sinks, because `createByReal` is *correct* for a unitless count and
   `instructions.py` uses it for pattern quantity.
+- **Selecting a face is where the build loop actually bleeds, and a wasted step
+  costs ~8 minutes.** `20260728_180258` lost 3 of its 10 steps to it and was
+  abandoned before the inspector. Three distinct mistakes, all now in both
+  cheatsheets with the enforced half where one exists:
+  `shellFeatures.createInput([body], False)` — a Python **list** where the
+  binding wants an `ObjectCollection`, sent first-try in *both* logged mug
+  builds, and answered with a SWIG overload dump that names two C++ prototypes
+  and not the mistake (`_list_for_object_collection` now rejects a list/tuple
+  **literal** in any `createInput`; scoped to literals and to `createInput`
+  because `ObjectCollection.createWithArray` genuinely takes a list);
+  `face.normal`, which does not exist on a `BRepFace` — it is
+  `face.geometry.normal`, and only on a planar face, since a revolved side is a
+  cylinder; and `if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z`,
+  which **can never be true** — a face of the body cannot lie below the body —
+  so the script **succeeded having done nothing** and printed "No bottom face
+  found". That last one is the dangerous shape: not an error, a silent no-op
+  that reports success. The sheets now give `min`/`max` over `body.faces`,
+  which always return one and have no not-found branch to fall into.
 - **A stale *running* add-in is one root cause that looks like three bugs.**
   A bridge older than the checkout fails in ways that all look like agent
   errors: `poly`/`profile_of` come back as `NameError` even though

@@ -103,6 +103,17 @@ the harness supplies it.
   afterwards. Rams' ten principles live in `DESIGN_METHOD` as tie-breakers
   behind a concrete five-step method — don't paste them into other agents,
   they'd be noise for a stage that isn't making design calls.
+- **Its worked example is `EXAMPLE_PLAN`, a module-level dict, and the prompt
+  is rendered from it.** Not cosmetic: `design_checks.check_plan` **imports**
+  that dict and blocks a plan whose intent prose comes back as the example's.
+  It had to, because the example is a coffee mug and every logged "standard
+  coffee mug" run answered by returning it verbatim with the numbers swapped —
+  six of the twelve plans on record, all approved by the gate, because
+  `envelope_mm` was the only field anyone measured. Keeping the example as data
+  is what stops the check and the prompt drifting into a screen for text the
+  model is no longer shown; `test_contracts` asserts both directions. If you
+  change the example, change the dict — the prose in `INSTRUCTIONS` around it
+  is commentary, the dict is the example.
 - **The design gate is deliberately cheap and bounded.** `designReviewAgent`
   runs on plan text alone — no Fusion, no render — because every other review
   here happens after a 40-step build and can therefore only patch geometry,
