@@ -12,11 +12,18 @@ whole pipeline run folded into one "Working… / Worked for Ns" line.
   pipeline calls `pipeline.emit(kind, ...)`; `gui_server` broadcasts each event
   to connected pages; `handle(ev)` in the JS renders it. Event kinds:
   `pipeline_start`, `stage`, `thought`, `tool`, `script`, `script_result`,
-  `state`, `render`, `verdict`, `proposals`, `requirements`, `plan`,
-  `materials_plan`, `build_done`, `note`, `escalation`, `pause`,
-  `pause_answered`, `pipeline_done`, `cancelled`, `error`, plus
-  `busy`/`idle`/`connected`. **If you add an event kind in `pipeline.py`, add a
-  case in `handle()` here** or it's silently ignored.
+  `state`, `render`, `requirements`, `plan`, `design_verdict`, `verdict`,
+  `proposals`, `materials_plan`, `build_done`, `build_capped`, `build_stalled`,
+  `note`, `escalation`, `pause`, `pause_answered`, `pipeline_done`,
+  `cancelled`, `error`, plus `busy`/`idle`/`connected`. **If you add an event
+  kind in `pipeline.py`, add a case in `handle()` here** or it's silently
+  ignored — `tests/test_contracts.py` fails on an unhandled kind, and on a dead
+  case for an event nothing sends.
+  The three build endings are deliberately distinct: `build_done` (the builder
+  called done), `build_capped` (it ran out of steps still working) and
+  `build_stalled` (the harness stopped it for going in circles, and `reason`
+  says on what evidence). A user watching builder after builder pile up hitting
+  errors needs to see that something noticed, and which of the three it was.
 - **User input goes back** via `POST /api/message` `{text, history, image?}`,
   pauses via `POST /api/answer` `{text}`, a running pipeline is stopped via
   `POST /api/cancel` `{}`, and geometry is rolled back via `POST /api/revert`
@@ -171,3 +178,16 @@ Things that were deliberate:
 no NVIDIA key or Fusion needed — that emits a realistic event sequence including
 a geometry review that fails, gets critiqued, and passes. Use it to verify UI
 changes end to end.
+
+Two things in that sequence are there to reach UI surfaces nothing else could,
+and both go through the real code path rather than faked events:
+
+- **It pauses for an answer** partway through, driving `setPauseUI()`, the
+  composer swap and the a11y announcement via the real `pipeline.ask_user`.
+- **The first build stalls.** Five scripts fail in a row on the hole cut and the
+  harness stops the build, which is the only way to see `build_stalled`
+  rendered. It also makes the demo *coherent*: the inspector's next line is
+  "only 1 mounting hole present", and before the stall existed the demo asserted
+  a missing feature with nothing on screen explaining where it went. Five is
+  `pipeline.STALL_CONSECUTIVE_FAILURES`, not a number picked for the demo — if
+  you retune the threshold, retune this too or the demo teaches a wrong one.

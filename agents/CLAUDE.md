@@ -77,15 +77,41 @@ the harness supplies it.
 - **Separation of concerns is deliberate.** `geometryAgent` is told *not* to
   apply materials; `materialsAgent` is told *not* to change geometry. Keeping
   each agent's job narrow keeps its context small and focused — don't merge them.
-- **The harness owns the iteration cap**, not the agents. `analysisAgent` judges
-  honestly and `critiqueAgent` proposes fixes without counting attempts;
-  `pipeline.py` stops the loop and escalates to the user.
+- **The harness owns the iteration cap, and owns knowing when to give up.**
+  `analysisAgent` judges honestly and `critiqueAgent` proposes fixes without
+  counting attempts; `pipeline.py` stops the loop and escalates to the user.
+  Three separate budgets do that — `MAX_REVIEW_ITERATIONS` (analysis passes),
+  `MAX_PHASE_BUILDER_STEPS` (builder calls across *every* attempt in a phase,
+  not per build), and `_stall_reason`, which stops a build that has stopped
+  making progress. A **stalled** build is never handed a critique and re-run:
+  the critique cannot help, because the problem was never the design.
+- **The builder has a sanctioned way to stop, and needs one.** Everything else
+  in `geometryAgent` correctly pushes it to retry — *"never abandon the pass"*,
+  *"fix it and re-check instead of calling done"* — and for the first retry or
+  two that is right. With no terminal case at all, flailing was the only
+  behaviour the prompt described, and 7 of 18 logged builds spent every
+  remaining step on one operation that could not be made to work. Rule 10
+  (`materialsAgent` rule 5) is the exit: build everything else first, try the
+  failing operation one *different* way, then call `done` **naming** what beat
+  it. Do not delete rule 7's fillet ladder to "simplify" this — reducing the
+  radius and selecting fewer edges is the documented correct response, and rule
+  10 is only what happens after the ladder runs out.
 - After a failed script the builder prompt gets a **`_retry_block`**: the
-  condensed error plus an instruction not to re-send the same call, escalating
-  if the identical error repeats. Errors reaching the agent go through
-  `llm._condense_error()`, which keeps the *end* of a traceback (the exception
-  message and the `<fusion_script>` frame) — truncating from the front used to
-  cut the message off entirely and left the agent retrying blind.
+  condensed error, an explanation of what it *means* where Fusion's wording
+  gives the agent nothing to act on (`llm.explain_fusion_error`), an
+  instruction not to re-send the same call, escalation if the identical error
+  repeats, and a final warning one attempt before the harness stops the build.
+  Errors reaching the agent go through `llm._condense_error()`, which keeps the
+  *end* of a traceback (the exception message and the `<fusion_script>` frame) —
+  truncating from the front used to cut the message off entirely and left the
+  agent retrying blind.
+  **Everything in this block reads the last SCRIPT, never `steps[-1]`.** A
+  `get_state` step is recorded `status: "success"` and carries no `error` or
+  `script`, so keying off the last step made the whole block vanish on any step
+  following one — and the block's own escalation says *"call get_state and read
+  what actually exists"*, so taking the advice deleted the advice. A logged run
+  repeated one identical error four times without ever being told. If you add
+  anything here that inspects the failure, use `_scripts(steps)[-1]`.
 - Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
   `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
 - **The orchestrator only triages.** It is invoked at exactly one place
