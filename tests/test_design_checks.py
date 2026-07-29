@@ -402,6 +402,18 @@ for why, steps in [
                                                   steps=steps))]
     check(f"{why} → no D3 invented", "D3" not in found, str(found))
 
+# The prompt must describe the check, or the planner keeps writing "3 deg"
+# next to a Ø72 foot and spends the replan budget learning it. Both directions
+# matter: test_contracts already guards prompts claiming things the harness
+# does not do; this guards the harness doing things no prompt mentions.
+PLANNER = agents.designPlannerAgent.INSTRUCTIONS
+for what, needle in [("the taper cross-check", "3.9°"),
+                     ("the opening cross-check", "39 mm clear span"),
+                     ("the envelope cross-check", "reported as the wrong size")]:
+    check(f"designPlannerAgent's prompt describes {what}", needle in PLANNER)
+check("  ...and tells the planner to derive rather than assert",
+      "DERIVE every figure" in PLANNER)
+
 check("a plan with no taper angle stated is not judged on one",
       not any("in the same breath" in f.text for f in check_plan(self_plan(
           stance="Stands on XY, H95 x Ø85, tapering to a Ø72 foot."))))

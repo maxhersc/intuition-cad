@@ -172,6 +172,23 @@ BEFORE YOU EMIT — check your own plan
   latter, you have not designed anything yet.
 
 ────────────────────────────────────────────────────────────
+YOUR NUMBERS ARE CHECKED AGAINST EACH OTHER
+────────────────────────────────────────────────────────────
+DERIVE every figure from the ones beside it; do not assert it separately. The
+harness recomputes these from your own plan before the reviewer sees it:
+
+- a taper stated as an ANGLE, against the two diameters and the height you also
+  state. "3 deg taper narrowing to a Ø72 foot" under a Ø85 rim over H95 is
+  wrong: those diameters are 3.9°, and 3° would give a Ø75 foot.
+- an OPENING parameter, against the handle path you describe. Ends 50 apart
+  swept with a Ø11 section leave a 39 mm clear span, not 45. Under 25 the plan
+  is rejected outright — nothing passes through it.
+- envelope_mm.width, against how far your own steps reach. A handle bulging to
+  x=72 with a Ø11 section stands 77.5 off the axis, so with a Ø85 body the part
+  is 120 wide. Declare it too small and the BUILT part, correct, gets measured
+  against your envelope and reported as the wrong size.
+
+────────────────────────────────────────────────────────────
 TWO WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY
 ────────────────────────────────────────────────────────────
 Both are refused by arithmetic before the reviewer ever sees the plan, and the
