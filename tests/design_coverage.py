@@ -73,10 +73,14 @@ COVERAGE = {
     ),
     "D3 UNUSABLE": (
         VISION,
-        "a parameter NAMED as an opening is held to the 25 mm floor, but the "
-        "built opening is not in the state at all",
-        "export hole/loop inner dimensions from the add-in, then check span and "
-        "depth separately against the human-factors numbers",
+        "a parameter NAMED as an opening is held to the 25 mm floor, and the "
+        "opening a plan's OWN handle path builds — its ends' separation less "
+        "the swept section — is held to the same floor and compared with what "
+        "the parameter claims. The BUILT opening is still not in the state",
+        "deliberately still VISION: the plan-side arithmetic only runs when the "
+        "steps state the path in numbers, so it can be missed, and MEASURED "
+        "means cannot-be-missed. Closing it needs hole/loop inner dimensions "
+        "exported from the add-in, checked for span and depth separately",
     ),
     "D4 HOLLOW MISSING": (
         MEASURED,

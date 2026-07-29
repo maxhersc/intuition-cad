@@ -558,6 +558,28 @@ it to check — the π/4 signature — was not in what it was shown, and 78.0% a
 whole question is a 3-point gap. The state, the finding and both cheatsheets
 now all say 78.5%.
 
+**Every other plan check measures the plan against the KNOWLEDGE; none noticed
+a plan contradicting its own steps** (`_self_consistency_findings`). That gap
+was not hypothetical — all three instances of it were sitting in `EXAMPLE_PLAN`,
+the artifact six logged plans copied verbatim. It declared a 3° taper in the
+same sentence as Ø85 → Ø72 over H95, which is 3.9°; an `envelope_mm.width` of
+115 where its own handle path needs 120; and `handle_opening: 45 — two fingers`
+against an arc that builds a **39 mm** clear span. Only the last blocks:
+`HUMAN_FACTORS` states a hard floor and a loop that misses it is a broken part,
+whereas a builder resolves the other two by using the concrete dimension, so the
+part comes out right and the plan merely reads as careless. The envelope one
+still matters, though — `_envelope_check` measures the **built** part against a
+declared envelope, so a too-small one makes a *correct* build report as the
+wrong size.
+
+Every extractor there degrades to silence: a plan phrasing its steps
+differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
+error whole-degree rounding can produce, after a first pass at 1.0° let the
+observed case through by 0.09 — a threshold that misses the case it was written
+for. **D3 stays VISION on the strength of this**, deliberately: the arithmetic
+only runs when the steps state the path in numbers, and MEASURED means
+cannot-be-missed.
+
 **The cause was the worked example, not the model.** `test_cheatsheet` already
 records that the builders reproduce these snippets almost verbatim, and the
 REVOLVE recipe's primary line was a rectangle with the taper described two

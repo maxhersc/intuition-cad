@@ -309,6 +309,105 @@ check("  ...but not blocked — absence is weaker evidence than a refusal",
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("the plan must agree with ITSELF, not just with the knowledge")
+# Every check above measures the plan against design_knowledge. None noticed a
+# plan contradicting its own steps — and all three cases below were sitting in
+# EXAMPLE_PLAN, the artifact six logged plans copied verbatim.
+HANDLE_STEP = ("4. Sketch the handle path as an arc from (42,0,20) to "
+               "(42,0,70) bulging to x=72; sweep a Ø11 circle along it, "
+               "joined to 'MugBody' -> one body.")
+TAPER_STEP = ("2. Sketch the half-profile on XZ: Ø85 at the rim tapering to "
+              "Ø72 at the base; revolve 360 deg -> body 'MugBody'.")
+SELF_STEPS = ["1. parameters", TAPER_STEP, "3. shell it, top face removed",
+              HANDLE_STEP, "5. fillet the rim R2 and chamfer the base"]
+
+
+def self_plan(stance=None, envelope=(115, 85, 95), steps=None, params=()):
+    kw = {"stance": stance} if stance else {}
+    return plan(envelope=envelope, steps=steps or SELF_STEPS, params=params, **kw)
+
+
+# The arc's ends are 50 apart and the section is Ø11, so it builds 39 — not the
+# 45 the parameter claims. That mug's handle is a whole finger-width smaller
+# than the design was judged on.
+mismatch = check_plan(self_plan(params=(("handle_opening", 45),)))
+check("an opening parameter the steps do not build is reported",
+      "D3" in advisory(mismatch))
+check("  ...quoting both numbers and the arithmetic between them",
+      any("45" in f.text and "39" in f.text and "Ø11" in f.text
+          for f in mismatch if f.code == "D3"))
+check("  ...but not blocking — the part is buildable, just not as described",
+      "D3" not in blocking(mismatch))
+check("the same steps with an honest parameter are silent",
+      "D3" not in {f.code for f in check_plan(
+          self_plan(params=(("handle_opening", 39),)))})
+
+# The one that DOES block: below the floor nothing passes through, which
+# HUMAN_FACTORS calls a broken part rather than a stylistic choice.
+tiny = check_plan(self_plan(steps=[
+    "1. parameters", TAPER_STEP, "3. shell it",
+    "4. arc from (42,0,20) to (42,0,50) bulging to x=72; sweep a Ø11 circle",
+    "5. fillet the rim R2"]))
+check("a handle whose own geometry builds under 25 mm is blocked",
+      "D3" in blocking(tiny))
+check("  ...and says what to change", any("thin the section" in f.text
+                                          for f in tiny if f.code == "D3"))
+
+# 3° for a taper the same sentence says is Ø85 → Ø72 over 95, which is 3.9°.
+# The slack is exactly whole-degree rounding, so 4° must be silent and 3° not.
+skew = check_plan(self_plan(
+    stance="Stands on XY, H95 x Ø85, 3 deg taper narrowing to a Ø72 foot."))
+check("a taper angle that contradicts the diameters beside it is reported",
+      "D9" in advisory(skew))
+check("  ...naming the angle those diameters actually make",
+      any("3.9" in f.text for f in skew if f.code == "D9"))
+check("rounding the same taper to 4 deg is silent — the slack IS the rounding",
+      not any("taper and, in the same breath" in f.text for f in check_plan(
+          self_plan(stance="Stands on XY, H95 x Ø85, 4 deg taper narrowing "
+                           "to a Ø72 foot."))))
+
+# A too-small envelope is worse than untidy: _envelope_check measures the BUILT
+# part against it, so a correct build then reports as the wrong size.
+short = check_plan(self_plan(envelope=(115, 85, 95)))
+check("an envelope smaller than the plan's own handle reach is reported",
+      "D9" in advisory(short))
+check("  ...naming what the steps actually need",
+      any("needs 120" in f.text for f in short if f.code == "D9"))
+check("an envelope that does fit is silent",
+      not any("outer face at" in f.text
+              for f in check_plan(self_plan(envelope=(120, 85, 95)))))
+
+# ── the false-positive half ──────────────────────────────────────────────────
+# Every extractor must degrade to silence rather than guess. A plan that says
+# nothing about a handle, or says it differently, is not defective.
+for why, steps in [
+    ("no handle at all", ["1. parameters", TAPER_STEP, "3. shell it",
+                          "4. fillet the rim R2"]),
+    ("a handle with no numbers", SELF_STEPS[:3] + [
+        "4. sweep a handle from the rim to the belly, joined",
+        "5. fillet the rim R2"]),
+    ("one lone coordinate", SELF_STEPS[:3] + [
+        "4. cut a Ø6 hole at (20,20,0) through the base", "5. fillet R2"]),
+    # Two points that differ on more than one axis are not a swept path's ends,
+    # whatever else they are. Without this guard the pair below is read as an
+    # 8 mm opening and blocked — a fault reported in a plan that has no handle.
+    ("two points that are not a path's ends", SELF_STEPS[:3] + [
+        "4. cut pockets at (20,20,0) and (40,10,8); sweep a Ø11 circle later",
+        "5. fillet R2"]),
+    ("a section thicker than the gap it leaves", SELF_STEPS[:3] + [
+        "4. arc from (42,0,20) to (42,0,28) bulging to x=72; sweep a Ø11 circle",
+        "5. fillet R2"]),
+]:
+    found = [f.code for f in check_plan(self_plan(envelope=(128, 85, 95),
+                                                  steps=steps))]
+    check(f"{why} → no D3 invented", "D3" not in found, str(found))
+
+check("a plan with no taper angle stated is not judged on one",
+      not any("in the same breath" in f.text for f in check_plan(self_plan(
+          stance="Stands on XY, H95 x Ø85, tapering to a Ø72 foot."))))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 GOOD_TIMELINE = [{"index": 0, "name": "BaseProfile", "entity_type": "Sketch"},
                  {"index": 1, "name": "Revolve1", "entity_type": "RevolveFeature"},
                  {"index": 2, "name": "Shell1", "entity_type": "ShellFeature"},
@@ -531,4 +630,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=135))
+raise SystemExit(report(min_checks=152))

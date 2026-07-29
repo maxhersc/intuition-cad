@@ -383,6 +383,179 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameter_findings(plan, fam_name, fam)
+    findings += _self_consistency_findings(plan, intent, envelope)
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Does the plan agree with ITSELF?
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every check above measures the plan against the design KNOWLEDGE. None of
+# them notice when the plan contradicts its own steps — and that is a real,
+# observed defect rather than a hypothetical one, because it was sitting in
+# `EXAMPLE_PLAN`, the artifact six logged plans copied verbatim:
+#
+#   design_intent said       "3 deg taper narrowing to a Ø72 foot"
+#   but Ø85 → Ø72 over H95 is 3.9°
+#
+#   design_intent said       envelope width 115
+#   but its own handle (arc bulging to x=72, Ø11 section) needs 120
+#
+#   parameters said          handle_opening: 45 — "two fingers"
+#   but its own arc (50 apart, Ø11 section) builds a 39 mm clear span
+#
+# The last one is the one that produces an unusable object, and it is the only
+# one that blocks: HUMAN_FACTORS states a hard floor, and a handle that misses
+# it is a broken part rather than a stylistic choice. The other two are
+# advisory — the builder resolves a contradiction by using the concrete
+# dimension and ignoring the summary, so the part comes out right and the
+# plan merely reads as careless.
+#
+# EVERY EXTRACTOR HERE DEGRADES TO SILENCE. A plan that phrases its steps
+# differently is not defective, so a pattern that does not match skips the
+# check rather than reporting anything.
+
+#: A swept handle's path: two endpoints differing in exactly one axis, plus the
+#: bulge that sets how far it stands off the body.
+_POINT = re.compile(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)")
+_BULGE = re.compile(r"bulging\s+to\s+[xyz]\s*=\s*(-?[\d.]+)", re.I)
+#: The swept section's diameter — "sweep a Ø11 circle", "a Ø11 profile".
+_SECTION = re.compile(r"sweep\s+a\s+Ø\s*([\d.]+)|Ø\s*([\d.]+)\s*(?:circle|profile|rod|section)",
+                      re.I)
+#: A taper the plan states as an ANGLE, alongside the diameters it also states.
+_TAPER_DEG = re.compile(r"([\d.]+)\s*(?:deg|°)\s*(?:taper|draft)", re.I)
+_RIM_DIA = re.compile(r"Ø\s*([\d.]+)\s*(?:at\s+the\s+rim|rim\b)", re.I)
+_FOOT_DIA = re.compile(r"(?:to|a)\s+Ø\s*([\d.]+)\s*(?:foot|base)\b", re.I)
+
+#: Degrees of slack before a stated taper angle is called inconsistent with the
+#: diameters beside it. Exactly the largest error honest rounding to a whole
+#: degree can produce, so "4 deg" for a real 3.91° is silent and nothing
+#: tighter would be. Set at 1.0 first, which let the observed case — 3° stated
+#: for a real 3.91° — through by 0.09; a threshold that misses the case it was
+#: written for is the failure this file's own docstring is about.
+TAPER_SLACK_DEG = 0.5
+
+#: mm of slack on a declared envelope against the one its steps imply. A
+#: millimetre or two is rounding; the observed error was 5.
+ENVELOPE_SLACK_MM = 3.0
+
+
+def _group_mm(match, group=1) -> float | None:
+    """A positive number out of a regex group, or None.
+
+    Separate from `_number`, which takes a JSON value and rejects a str — and
+    rejects it SILENTLY, which is how every extractor below returned None on
+    text they had matched correctly. Caught by driving the checks against the
+    real logged plan rather than by the tests, which were written after.
+    """
+    if match is None:
+        return None
+    try:
+        value = float(match if isinstance(match, str) else match.group(group))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _handle_geometry(steps: str):
+    """(clear_span_mm, standoff_axis_value, section_dia) from a swept handle.
+
+    Returns None unless the steps state a path whose two endpoints differ in
+    exactly ONE axis — which both identifies the span direction without being
+    told and rejects a parse that landed on unrelated coordinates.
+    """
+    points = [tuple(float(v) for v in m) for m in _POINT.findall(steps)]
+    if len(points) < 2:
+        return None
+    a, b = points[0], points[1]
+    moved = [i for i in range(3) if abs(a[i] - b[i]) > 1e-9]
+    if len(moved) != 1:
+        return None
+    section = _SECTION.search(steps)
+    if not section:
+        return None
+    section_dia = _group_mm(next(g for g in section.groups() if g))
+    span = abs(a[moved[0]] - b[moved[0]])
+    if section_dia is None or section_dia >= span:
+        return None          # a parse this inconsistent is a parse, not a plan
+    bulge = _BULGE.search(steps)
+    return span - section_dia, _group_mm(bulge), section_dia
+
+
+def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
+    findings: list[Finding] = []
+    steps = _steps_text(plan)
+    stance = str(intent.get("stance", "") or "")
+
+    # ── the stated taper angle against the diameters stated beside it ────────
+    declared = _TAPER_DEG.search(stance + "\n" + steps)
+    rim = _RIM_DIA.search(steps + "\n" + stance)
+    foot = _FOOT_DIA.search(stance + "\n" + steps)
+    if declared and rim and foot and envelope:
+        deg = _group_mm(declared)
+        rim_d, foot_d = _group_mm(rim), _group_mm(foot)
+        height = envelope["height"]
+        if None not in (deg, rim_d, foot_d) and rim_d > foot_d:
+            real = math.degrees(math.atan(((rim_d - foot_d) / 2) / height))
+            if abs(real - deg) > TAPER_SLACK_DEG:
+                findings.append(Finding(
+                    "D9",
+                    f"This plan states a {deg:g}° taper and, in the same breath, "
+                    f"Ø{rim_d:g} narrowing to Ø{foot_d:g} over {height:g} mm — "
+                    f"which is {real:.1f}°. The two describe different parts. "
+                    f"State one and derive the other; at {deg:g}° the foot would "
+                    f"be Ø{rim_d - 2 * height * math.tan(math.radians(deg)):.1f}.",
+                    blocking=False))
+
+    handle = _handle_geometry(steps)
+    if handle is None:
+        return findings
+    clear_span, standoff, section_dia = handle
+
+    # ── the opening the steps BUILD, against the floor and the declaration ───
+    # This is the one that blocks. HUMAN_FACTORS: 25 mm is the floor on either
+    # reading of an opening, and a loop that misses it is a broken part.
+    if clear_span < MIN_OPENING:
+        findings.append(Finding(
+            "D3",
+            f"The handle these steps describe builds a {clear_span:g} mm clear "
+            f"opening — the path's two ends are {clear_span + section_dia:g} mm "
+            f"apart and the swept section is Ø{section_dia:g}, which leaves "
+            f"{clear_span:g}. {MIN_OPENING:g} mm is the floor on either reading "
+            f"of an opening, so nothing passes through this one. Move the ends "
+            f"further apart or thin the section.",
+            blocking=True))
+    else:
+        for name, value in _parameters(plan):
+            if not _OPENING_PARAM.search(name):
+                continue
+            if abs(value - clear_span) > 1.0:
+                findings.append(Finding(
+                    "D3",
+                    f"Parameter '{name}' claims a {value:g} mm opening, but the "
+                    f"handle these steps describe builds {clear_span:g} — its "
+                    f"ends are {clear_span + section_dia:g} apart and the "
+                    f"section is Ø{section_dia:g}. The parameter is what the "
+                    f"design was judged on; the steps are what gets built.",
+                    blocking=False))
+            break
+
+    # ── the declared envelope against the reach of those same steps ──────────
+    # A too-small envelope is worse than untidy: `_envelope_check` measures the
+    # BUILT part against it, so a correct build then reports as oversized.
+    if standoff is not None and envelope:
+        needed = envelope["depth"] / 2 + standoff + section_dia / 2
+        if needed - envelope["width"] > ENVELOPE_SLACK_MM:
+            findings.append(Finding(
+                "D9",
+                f"envelope_mm.width is {envelope['width']:g}, but these steps "
+                f"put the handle's outer face at {standoff + section_dia / 2:g} "
+                f"from the axis, which with the Ø{envelope['depth']:g} body "
+                f"needs {needed:g}. The built part is measured against this "
+                f"envelope, so as it stands a correct build will be reported as "
+                f"the wrong size.",
+                blocking=False))
     return findings
 
 
