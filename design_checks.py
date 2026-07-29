@@ -711,6 +711,8 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _stance_findings(bodies, fam, intent)
     findings += _form_findings(bodies, plan, intent)
+    findings += _loop_findings(bodies, plan, intent)
+    findings += _overhang_findings(bodies, plan, requirements)
     findings += _fillet_findings(plan, intent, state)
     findings += _unmeasurable_findings(bodies, fam, intent)
     return findings
@@ -1036,6 +1038,92 @@ def _form_findings(bodies, plan, intent) -> list[Finding]:
             f"before shelling or joining anything onto it.",
             blocking=True)]
     return []
+
+
+#: A plan describing something you put fingers or a cord THROUGH. Each of
+#: these is only a loop if it has a hole in it, which is the whole point.
+_LOOP_FEATURE = re.compile(
+    r"\bhandle\b|\bgrip\b|\bhandhold\b|\blanyard\b|\bkeyring\b|\bhanging hole\b"
+    r"|\bthrough[- ]hole\b|\bfinger hole\b", re.I)
+
+#: PROCESS_RULES: "Overhangs beyond 45 deg from vertical need support."
+MAX_OVERHANG_DEG = 45.0
+
+#: Wording that says the part is actually going to be printed. The overhang
+#: rule is FDM's; holding a machined or moulded part to it would be noise.
+_PRINTED = re.compile(r"\bfdm\b|\bprint|\b3d[- ]print|\bsla\b|\bsls\b|\bresin\b",
+                      re.I)
+
+
+def _loop_findings(bodies, plan, intent: dict) -> list[Finding]:
+    """A handle has to be a loop. A slab stuck on the side is not one.
+
+    "A handle/grip is a loop you can get fingers through, not a flat plate" is
+    stated in the builder's own instructions and nothing could check it: a
+    swept loop and a flat tab are both one joined body with a sensible
+    bounding box and a sensible volume, so every measured check passes either.
+    The difference is topology, and `through_holes` is the count of it — a mug
+    with a handle is the textbook genus-1 solid.
+
+    This blocks, because it is the one D3 failure with no size judgement in
+    it: not "is the opening big enough" but "is there an opening at all", on a
+    part whose own plan says there should be. A part nothing describes as
+    having a loop is never judged here.
+    """
+    if not _LOOP_FEATURE.search(" ".join(
+            [_steps_text(plan), json.dumps(intent or {}, default=str)])):
+        return []
+    # Sum across bodies: before the join the handle is its own body and the
+    # count is legitimately 0 on both, which D5 already reports. Only a single
+    # finished body can be judged for having swallowed its own hole.
+    if len(bodies) != 1:
+        return []
+    holes = bodies[0].get("through_holes")
+    if not isinstance(holes, int) or isinstance(holes, bool) or holes < 0:
+        return []              # unreadable topology — say nothing
+    if holes > 0:
+        return []
+    return [Finding(
+        "D3",
+        f"'{bodies[0].get('name', '?')}' has no hole through it, and this plan "
+        f"describes a handle. A swept loop makes the solid genus 1; this is "
+        f"genus 0, so what got built is a slab against the side, not something "
+        f"fingers pass through — which is the difference between a mug and a "
+        f"mug-shaped object. Check that the handle arc's two ends both reach "
+        f"the body and that the sweep closed against it.",
+        blocking=True)]
+
+
+def _overhang_findings(bodies, plan, requirements) -> list[Finding]:
+    """Down-facing planar surfaces steeper than the process allows.
+
+    Advisory, and it has to be: PROCESS_RULES says an overhang past 45° "needs
+    support", not that it is a defect. Support is a printing decision, the
+    part may be oriented differently on the plate, and it may not be printed
+    at all — so this is evidence about manufacturability, never a verdict.
+    Scoped to plans that actually say the part is printed, for the same
+    reason: a machined or moulded part has no business being held to it.
+    """
+    context = " ".join([_steps_text(plan), json.dumps(requirements or {},
+                                                      default=str)])
+    if not _PRINTED.search(context):
+        return []
+    worst, where = None, None
+    for body in bodies:
+        angle = _number(body.get("max_overhang_deg"))
+        if angle is not None and (worst is None or angle > worst):
+            worst, where = angle, body.get("name", "?")
+    if worst is None or worst <= MAX_OVERHANG_DEG:
+        return []
+    return [Finding(
+        "D8",
+        f"'{where}' has a down-facing surface {worst:g}° from vertical, past "
+        f"the {MAX_OVERHANG_DEG:g}° an unsupported print holds. It will need "
+        f"support there, or the edge wants a {MAX_OVERHANG_DEG:g}° chamfer "
+        f"instead of whatever is under it now — a bottom fillet prints badly "
+        f"where a chamfer does not. Not a fault if the part is oriented "
+        f"differently on the plate or supports are expected.",
+        blocking=False)]
 
 
 def _stance_findings(bodies, fam, intent) -> list[Finding]:

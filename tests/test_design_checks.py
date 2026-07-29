@@ -602,6 +602,63 @@ check("  ...and so does one that reports no bbox_fill",
       "D2" not in blocking(check_geometry(
           TAPERED, state({"bbox_fill": None, "face_count": 3}))))
 
+section("D3 built — a handle that came out a slab, not a loop")
+# "A handle/grip is a loop you can get fingers through, not a flat plate" is
+# stated in geometryAgent's own instructions and nothing could check it: a
+# swept loop and a tab against the side are one body either way, with the same
+# bounding box and a similar volume, so every other measured check passes both.
+# Topology is the difference — a mug with a handle is the textbook genus-1
+# solid — and `through_holes` is that count.
+HANDLED = plan(steps=["1. parameters", "2. revolve the half-profile",
+                      "3. shell it, top face removed",
+                      "4. sweep the handle along an arc, joined to the body",
+                      "5. fillet the rim R2 and chamfer the base"])
+check("a handle that really is a loop is silent",
+      "D3" not in {f.code for f in check_geometry(
+          HANDLED, state({"through_holes": 1}))})
+slab = check_geometry(HANDLED, state({"through_holes": 0}))
+check("a handle with no hole through it is blocked", "D3" in blocking(slab))
+check("  ...naming the topology, not guessing at a cause",
+      any("genus 0" in f.text for f in slab if f.code == "D3"))
+check("  ...and pointing at the join that did not close",
+      any("both reach the body" in f.text or "reach the body" in f.text
+          for f in slab if f.code == "D3"))
+check("a part whose plan describes no handle is never judged for lacking one",
+      "D3" not in {f.code for f in check_geometry(
+          plan(), state({"through_holes": 0}))})
+# Before the join the handle is legitimately its own body and NEITHER has a
+# hole. D5 already reports that; reporting D3 as well would blame the wrong
+# step and send the builder after a join it has not reached.
+two_bodies = {"bodies": [{"name": "MugBody", "through_holes": 0, "volume_cm3": 90,
+                          "bbox_fill": 0.31, "base_footprint_mm2": 2827.4},
+                         {"name": "Handle", "through_holes": 0, "volume_cm3": 8,
+                          "bbox_fill": 0.2, "base_footprint_mm2": 0}],
+              "timeline": GOOD_TIMELINE, "fillet_radii_mm": [2.0]}
+check("mid-build, before the join, D3 stays quiet and D5 speaks",
+      "D3" not in blocking(check_geometry(HANDLED, two_bodies))
+      and "D5" in blocking(check_geometry(HANDLED, two_bodies)))
+check("unreadable topology is not read as a missing hole",
+      "D3" not in blocking(check_geometry(HANDLED, state({"through_holes": None}))))
+
+section("D8 built — an overhang steeper than the process holds")
+PRINTED = plan(steps=DEFAULT_STEPS + ["5. FDM print it in PLA"])
+steep = check_geometry(PRINTED, state({"max_overhang_deg": 90.0}))
+check("a 90 deg down-face on a printed part is reported", "D8" in advisory(steep))
+check("  ...never blocking — PROCESS_RULES says it needs SUPPORT, not that "
+      "it is a defect", "D8" not in blocking(steep))
+check("  ...and offers the chamfer the rules actually prescribe",
+      any("chamfer" in f.text for f in steep if f.code == "D8"))
+check("an overhang inside 45 deg is silent",
+      "D8" not in {f.code for f in check_geometry(
+          PRINTED, state({"max_overhang_deg": 30.0}))})
+check("the same 90 deg on a part nothing says is printed is silent — the rule "
+      "is FDM's, and a machined part has no business being held to it",
+      "D8" not in {f.code for f in check_geometry(
+          plan(), state({"max_overhang_deg": 90.0}))})
+check("an unreported overhang is not read as zero or as steep",
+      "D8" not in {f.code for f in check_geometry(
+          PRINTED, state({"max_overhang_deg": None}))})
+
 section("D7 built — the edge treatment that was approved vs the one built")
 # Until the bridge exported radii, the timeline said a FilletFeature was
 # PRESENT and never how big it was, so all of edge treatment past "is there any
@@ -706,4 +763,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=168))
+raise SystemExit(report(min_checks=185))

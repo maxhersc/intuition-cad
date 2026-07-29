@@ -80,6 +80,17 @@ evidence and you do not need the render to trust them:
                        it has no taper at all, so if the plan declared one the
                        silhouette was never built and the part is the primitive
                        the design meant to move away from (D2).
+  through_holes        how many holes go THROUGH the solid. A handle you can
+                       get fingers through makes this 1; a slab stuck on the
+                       side leaves it 0, and the two look alike in every other
+                       number here — same body count, same bounding box, a
+                       similar volume. 0 on a part with a handle is D3, and
+                       the render will usually show it once you know to look.
+  max_overhang_deg     the steepest down-facing flat surface, measured from
+                       vertical, ignoring the face it stands on. Past 45 a
+                       print needs support there — evidence about making it,
+                       not a fault: the part may be oriented differently on
+                       the plate.
   fillet_radii_mm      every fillet radius on the part, in mm. Compare them
                        with the radii design_intent.finishing asked for, and
                        with each other: a handful of related values (R1, R2,

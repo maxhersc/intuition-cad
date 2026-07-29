@@ -276,6 +276,10 @@ def _body_info(body):
         "bbox_fill":     round(body.volume / bbox_vol, 3) if bbox_vol > 1e-9 else None,
         "base_footprint_mm2": _base_footprint_mm2(body),
         "top_opening_mm2":    _top_opening_mm2(body),
+        # Holes THROUGH the solid: 0 means a handle came out a plate, not a
+        # loop you can get fingers through.
+        "through_holes":      _genus(body),
+        "max_overhang_deg":   _max_overhang_deg(body),
         "bounding_box_mm": {
             "min": [round(bb.minPoint.x * 10, 3),
                     round(bb.minPoint.y * 10, 3),
@@ -311,6 +315,79 @@ def _param_info(param):
         "unit":       param.unit,
         "comment":    param.comment or "",
     }
+
+
+def _genus(body):
+    """How many holes go THROUGH the solid, or None if the counts do not add up.
+
+    "A handle/grip is a loop you can get fingers through, not a flat plate" is
+    a rule both builder prompts state and nothing could check: a handle swept
+    into a loop and a slab stuck on the side are both one joined body with a
+    sensible bounding box, and every measured check passes either. What tells
+    them apart is topology — a loop makes the solid genus 1.
+
+    Euler-Poincare for a BRep solid:  V - E + 2F - L = 2(S - G),  so
+    G = S - (V - E + 2F - L)/2, with L counting every loop on every face.
+
+    This is exact arithmetic on counts, but only if Fusion's representation is
+    the one the formula assumes — a periodic face carries a seam edge and its
+    vertices, and a build that omitted them would come out off by one. So the
+    result is returned only when it is a non-negative integer, and
+    `fusion_selftest.py` pins it against a block (0) and a block with a hole
+    bored through it (1). Anything else is None, and the checks stay silent.
+    """
+    try:
+        vertices = body.vertices.count
+        edges = body.edges.count
+        faces = body.faces.count
+        loops = sum(face.loops.count for face in body.faces)
+        try:
+            shells = body.shells.count or 1
+        except Exception:
+            shells = 1
+        doubled = 2 * shells - (vertices - edges + 2 * faces - loops)
+        if doubled % 2 or doubled < 0:
+            return None          # not the representation the formula assumes
+        return doubled // 2
+    except Exception:
+        return None
+
+
+def _max_overhang_deg(body):
+    """Steepest unsupported down-facing angle from vertical, or None.
+
+    PROCESS_RULES: "Overhangs beyond 45 deg from vertical need support". A
+    vertical wall is 0 deg and a flat ceiling is 90; the face resting on the
+    build plate is excluded, since it is supported by definition rather than
+    being the worst overhang on every part.
+
+    Planar faces only. A cylindrical underside has a continuously varying
+    angle and its worst point is not readable from one normal, so including it
+    would report a number that is not the maximum — worse than reporting none.
+    """
+    try:
+        bottom_z = body.boundingBox.minPoint.z
+        tol = 0.01                       # cm, as elsewhere
+        worst = None
+        for face in body.faces:
+            if not _is_planar(face):
+                continue
+            fbb = face.boundingBox
+            if abs(fbb.maxPoint.z - bottom_z) <= tol:
+                continue                 # sits on the plate; supported
+            try:
+                normal = face.geometry.normal
+                nz = -normal.z if face.isParamReversed else normal.z
+            except Exception:
+                continue
+            if nz >= 0:
+                continue                 # faces up or sideways, not an overhang
+            angle = math.degrees(math.asin(min(1.0, -nz)))
+            if worst is None or angle > worst:
+                worst = angle
+        return None if worst is None else round(worst, 1)
+    except Exception:
+        return None
 
 
 def _radius_mm(holder):

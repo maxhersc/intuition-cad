@@ -313,6 +313,23 @@ def main() -> int:
         "    fi = r.features.filletFeatures.createInput()\n"
         "    fi.addConstantRadiusEdgeSet(ec, val_mm(3), True)\n"
         "    r.features.filletFeatures.add(fi)\n"
+        "    def euler(b):\n"
+        "        try:\n"
+        "            sh = b.shells.count or 1\n"
+        "        except Exception:\n"
+        "            sh = 1\n"
+        "        loops = sum(f.loops.count for f in b.faces)\n"
+        "        d = 2*sh - (b.vertices.count - b.edges.count\n"
+        "                    + 2*b.faces.count - loops)\n"
+        "        return 'odd' if (d % 2 or d < 0) else str(d // 2)\n"
+        "    print('GENUS_SOLID:' + euler(body))\n"
+        "    hs = r.sketches.add(r.xYConstructionPlane)\n"
+        "    hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 20), mm(6))\n"
+        "    hi = r.features.extrudeFeatures.createInput(\n"
+        "        profile_of(hs), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
+        "    hi.setDistanceExtent(False, val_mm(30))\n"
+        "    r.features.extrudeFeatures.add(hi)\n"
+        "    print('GENUS_HOLED:' + euler(r.bRepBodies.item(0)))\n"
         "    out = []\n"
         "    for feat in r.features.filletFeatures:\n"
         "        sets = None\n"
@@ -344,6 +361,25 @@ def main() -> int:
         "    nd.close(False)",
         "an R3 fillet on a 40x40x20 block, in a scratch document")
     if ok:
+        # The genus arithmetic is exact only if Fusion's representation is the
+        # one Euler-Poincare assumes — a periodic face carrying its seam edge
+        # and vertices. Nothing in the repo can confirm that, so it is pinned
+        # here against two solids whose answer is not in doubt: a block is 0,
+        # and the same block with a hole bored through it is 1.
+        out = response.get("stdout", "")
+        for label, want, why in [
+            ("GENUS_SOLID", "0", "a plain block has no hole through it"),
+            ("GENUS_HOLED", "1", "the same block, bored through, has one"),
+        ]:
+            got = next((ln.split(":", 1)[1] for ln in out.splitlines()
+                        if ln.startswith(label + ":")), "")
+            record(PASS if got == want else FAIL,
+                   f"{why} — genus reads {got or '(nothing)'}",
+                   "" if got == want else
+                   "Euler-Poincare does not hold in this Fusion build's BRep, "
+                   "so `through_holes` exports None and the handle-is-a-loop "
+                   "check (D3) stays silent rather than guessing")
+
         line = next((ln for ln in response.get("stdout", "").splitlines()
                      if ln.startswith("RADII:")), "")
         values = [v for v in line[len("RADII:"):].split(",") if v]

@@ -521,6 +521,32 @@ drives every corner of every family range through `check_plan` and demands
 silence, which is a stronger test than reading the rule. Expect more of these
 when a rule moves from prose into code; the fix is always the rule.
 
+- **`through_holes`** — *"A handle/grip is a loop you can get fingers through,
+  not a flat plate"* is stated in `geometryAgent`'s own instructions and nothing
+  could check it. A swept loop and a slab against the side are **one joined
+  body either way**, with the same body count, a sensible bounding box and a
+  similar volume, so every other measured check passes both. What separates
+  them is topology: a mug with a handle is the textbook genus-1 solid.
+  `_genus()` computes it by Euler–Poincaré over the BRep counts —
+  `G = S − (V − E + 2F − L)/2` — and blocks a genus-0 part whose plan describes
+  a handle. That is the one D3 failure with no size judgement in it: not "is the
+  opening big enough" but "is there an opening at all". Scoped to a **single**
+  body, because before the join the handle is legitimately its own body and
+  neither half has a hole — D5 already reports that, and adding D3 would send
+  the builder after a join it has not reached. The arithmetic is exact only if
+  Fusion's representation is the one the formula assumes (a periodic face
+  carrying its seam edge and vertices), so a non-integer or negative result
+  returns `None`, and `fusion_selftest.py` pins it against a block (0) and the
+  same block bored through (1).
+- **`max_overhang_deg`** — the steepest down-facing planar surface measured from
+  vertical, ignoring the face on the build plate, against the 45° `PROCESS_RULES`
+  allows. **Advisory, and it has to be**: the rule says an overhang past 45°
+  *needs support*, not that it is a defect, and the part may be oriented
+  differently on the plate. Scoped to plans that say the part is printed, since
+  holding a machined or moulded part to an FDM rule is noise. Planar faces only —
+  a cylindrical underside varies continuously and its worst point is not
+  readable from one normal, so including it would report a number that is not
+  the maximum, which is worse than reporting none.
 - **`fillet_radii_mm`** — the timeline said a `FilletFeature` was *present* and
   never how big it was, so everything about edge treatment past "is there any
   fillet at all" was judged by eye, on the defect (D7) whose own definition is
@@ -548,31 +574,33 @@ when a rule moves from prose into code; the fix is always the rule.
 scorecard: for each D1–D9 defect, whether the catch is MEASURED (the harness
 computes a verdict and acts on it), VISION (a reviewer must notice it in the
 render) or PROMPTED (only an instruction; nothing detects a miss). Today
-that is **6 MEASURED / 2 VISION / 1 PROMPTED**, and each non-measured entry
+that is **7 MEASURED / 2 VISION / 0 PROMPTED**, and each non-measured entry
 records what would upgrade it.
 
-**Three of those upgrade notes were wrong, and finding out cost real work.**
-They had been written as guesses about what a measurement would buy, and each
-was checked by actually attempting it:
+**Three of those upgrade notes were wrong, and finding out required doing the
+work rather than reasoning about it.** They had been written as guesses about
+what a measurement would buy. Each was checked by attempting it, and the three
+outcomes are different:
 
-- **D7** said "export each fillet's radius and check they form one family".
-  That was done. It does **not** reach MEASURED, because the check that would
-  have to block is the behaviour the knowledge explicitly asks for (above).
-- **D3** said "export hole/loop inner dimensions". Wrong for the case that
-  matters: a handle's opening is a **genus-1 hole through the solid**, not an
-  inner loop on a face, so the loop topology `top_opening_mm2` already uses
-  cannot reach it. Euler–Poincaré over the face/edge/vertex/loop counts proves
-  such a hole *exists* — worth having, since "a handle is a loop you can get
-  fingers through, not a flat plate" is a stated rule nothing checks — but it
-  yields no size, and size is the whole of D3.
+- **D3** said "export hole/loop inner dimensions". Wrong about the mechanism —
+  a handle's opening is a hole through the **solid**, not an inner loop on any
+  face, so the topology `top_opening_mm2` uses cannot reach it. But the
+  attempt found a better measurement than the note asked for: genus (above),
+  which answers "is there a hole at all" exactly, and blocks. **PROMPTED →
+  MEASURED.** Size is still out of reach — genus is a count — so the note now
+  says that instead.
 - **D8** said minimum wall and overhang are "both computable from the BRep".
-  Overhang is — it is the face normal against vertical, on the same API
-  `_base_footprint_mm2` already uses. Minimum **wall** is not: it is a
-  medial-axis or ray-cast distance between opposing faces, which Fusion
-  exposes no measurement for.
+  Half right. Overhang is, and is now measured; minimum **wall** is a
+  medial-axis or ray-cast distance Fusion exposes no measurement for.
+  **PROMPTED → VISION**, since the overhang half cannot block.
+- **D7** said "export each fillet's radius and check they form one family".
+  That was done, and it is the one case where the work did *not* move the tier:
+  the check that would have to block is the behaviour the knowledge explicitly
+  asks for (above). **PROMPTED → VISION**, and the note now records why no
+  further export helps.
 
-A note that says "do X and the tier moves" is a claim like any other here, and
-these three had never been tested. They now record what was actually found.
+A note saying "do X and the tier moves" is a claim like any other here. These
+three had never been tested; two were productive and one settled a question.
 
 **The score did not go up when `design_checks.py` landed — it became true.**
 The file previously accepted as proof of MEASURED that a number appeared in
