@@ -4,6 +4,7 @@
     python model_bench.py                      # the models you have configured
     python model_bench.py --candidates         # those, plus a shortlist to compare
     python model_bench.py nvidia/foo meta/bar  # specific ones
+    python model_bench.py --design             # grade the PLANS, not just the JSON
 
 WHY THIS EXISTS
 Model choice here has been guesswork, and the guesses kept failing in ways that
@@ -129,6 +130,141 @@ def probe(client, model: str, samples: int, no_think: bool):
     return ok, statistics.median(times) if times else 0.0, note
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# --design: does the model DESIGN, not just answer in JSON?
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# The contract probe above deliberately measures nothing about form, and
+# CLAUDE.md's condition for changing the model default is "a real run, not the
+# bench table" — because a fast model that reasons badly about shape is a worse
+# trade than a slow one. That condition has never been met, so the default has
+# stayed at 52–212 s per call and no logged run has ever reached the inspector.
+#
+# But the half of "design judgement" that lives before the build is pure text.
+# `designPlannerAgent` turns a brief into a plan, and `design_checks.check_plan`
+# already grades a plan by arithmetic the harness performs itself — proportion
+# against the family table, a mandatory hollowing step, an opening nothing
+# passes through, an intent transcribed from the prompt's own example. So the
+# planner half of the question is answerable here, with no Fusion and no build:
+# run the real prompt, grade the real output with the real checker.
+#
+# This does NOT settle the whole question. It says nothing about whether the
+# builder writes working Fusion code, and nothing about whether a plan that
+# passes every check describes a part anyone would want. It converts "untested"
+# into "tested on the half that can be".
+
+#: One brief per shape of failure the checks can see, with the spec fields
+#: `check_plan` reads. Small on purpose: every entry is a live call per model.
+DESIGN_BRIEFS = [
+    ("a standard coffee mug",
+     {"part": "Standard coffee mug"}),
+    ("a cube 20 mm on each side",
+     {"part": "Cube", "dimensions_mm": {"width": 20, "depth": 20, "height": 20}}),
+    ("a slim vase for single stems",
+     {"part": "Vase"}),
+]
+
+
+def grade_plan(plan, spec) -> tuple[int, str]:
+    """(blocking findings, one-line note) for a plan the model produced.
+
+    Zero is the only good score: every blocking finding is a measured fact the
+    harness would act on, so a plan carrying one is a plan the design gate
+    sends back. The note names the codes rather than the count, because WHICH
+    check fired is the whole signal — a D2 is the model returning the prompt's
+    example, a D9 is it inventing proportions.
+    """
+    import design_checks
+    if not isinstance(plan, dict):
+        return 99, f"not a plan object ({type(plan).__name__})"
+    findings = design_checks.check_plan(plan, spec)
+    blocking = [f.code for f in findings if f.blocking]
+    if not blocking:
+        advisory = sorted({f.code for f in findings})
+        return 0, "clean" + (f" ({', '.join(advisory)} advisory)" if advisory else "")
+    counts = {}
+    for code in blocking:
+        counts[code] = counts.get(code, 0) + 1
+    return len(blocking), ", ".join(
+        f"{c}x{n}" if n > 1 else c for c, n in sorted(counts.items()))
+
+
+def probe_design(client, model: str, no_think: bool):
+    """Run the real planner prompt on each brief; grade with the real checks."""
+    import agents
+
+    rows = []
+    for brief, spec in DESIGN_BRIEFS:
+        messages = []
+        if no_think:
+            messages.append({"role": "system", "content": NO_THINK})
+        messages.append({"role": "system",
+                         "content": agents.designPlannerAgent.INSTRUCTIONS})
+        messages.append({"role": "user", "content": (
+            f"USER BRIEF (verbatim): {brief}\n\n"
+            f"REQUIREMENTS SPEC: {spec}\n\nEmit your plan now.")})
+        start = time.time()
+        try:
+            response = client.chat.completions.create(
+                model=model, messages=messages, temperature=0, max_tokens=2000)
+        except Exception as exc:
+            rows.append((brief, None, time.time() - start,
+                         f"{type(exc).__name__}: {str(exc)[:60]}"))
+            continue
+        elapsed = time.time() - start
+        ok, note = _verdict_plan(response.choices[0].message)
+        if not ok:
+            rows.append((brief, None, elapsed, note))
+            continue
+        score, note = grade_plan(note, spec)      # note is the parsed plan here
+        rows.append((brief, score, elapsed, note))
+    return rows
+
+
+def _verdict_plan(message):
+    """(True, plan_dict) or (False, why). Uses the pipeline's own parser."""
+    content = getattr(message, "content", None)
+    if not isinstance(content, str) or not content.strip():
+        return False, "empty `content` (a reasoning model? try --no-think)"
+    try:
+        parsed = _loads_lenient(content)
+    except Exception as exc:
+        return False, f"not JSON ({type(exc).__name__})"
+    if not isinstance(parsed, dict):
+        return False, f"JSON is {type(parsed).__name__}, not an object"
+    if "design_intent" not in parsed:
+        return False, "no design_intent — the field the whole gate reads"
+    return True, parsed
+
+
+def run_design_bench(client, models, available, no_think: bool) -> int:
+    print(f"{'model':46} {'brief':28} {'blocking':>8} {'sec':>7}  detail")
+    print("─" * 118)
+    totals = {}
+    for model in models:
+        if model not in available:
+            print(f"{model:46} {'—':28} {'--':>8} {'-':>7}  NOT LISTED")
+            continue
+        for brief, score, seconds, note in probe_design(client, model, no_think):
+            shown = "--" if score is None else str(score)
+            print(f"{model:46} {brief[:28]:28} {shown:>8} {seconds:6.1f}s  {note}")
+            if score is not None:
+                totals.setdefault(model, []).append(score)
+    print()
+    if not totals:
+        print("No model produced a gradeable plan.")
+        return 1
+    print("Plans with ZERO blocking findings, per model:")
+    for model, scores in sorted(totals.items(),
+                                key=lambda kv: -sum(1 for s in kv[1] if s == 0)):
+        print(f"  {model:46} {sum(1 for s in scores if s == 0)}/{len(scores)}")
+    print("\nThis grades the PLAN only. It says nothing about whether the "
+          "builder can write working Fusion code for it, and nothing about "
+          "whether a plan that passes every check is one anyone would want — "
+          "for those, still run the thing.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("models", nargs="*", help="model ids to test")
@@ -138,6 +274,9 @@ def main() -> int:
                         help="calls per model (default 2)")
     parser.add_argument("--no-think", action="store_true",
                         help=f"send a {NO_THINK} system turn (reasoning models)")
+    parser.add_argument("--design", action="store_true",
+                        help="run the real planner prompt and grade the plans "
+                             "with design_checks instead of timing a stub call")
     args = parser.parse_args()
 
     configured = [
@@ -166,6 +305,9 @@ def main() -> int:
     if args.no_think:
         print(f"Sending a {NO_THINK} system turn.")
     print()
+
+    if args.design:
+        return run_design_bench(client, models, available, args.no_think)
 
     print(f"{'model':46} {'ok':4} {'median':>9}  note")
     print("─" * 108)

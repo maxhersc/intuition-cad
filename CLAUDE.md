@@ -155,7 +155,23 @@ proves the *mechanical* contract — a non-empty `message.content` parsing as on
 JSON object with the required keys — and nothing about whether the model
 reasons well about form. The two fast entries above are reasoning models; the
 49B needs a `/no_think` system turn, and with thinking off its design judgement
-is untested here. Judge that from a real run.
+is untested here.
+
+**`python model_bench.py --design` answers the half of that which is pure
+text.** "Judge it from a real run" was the right instinct and it has never
+happened, so the default has stayed where it is and no logged run has reached
+the inspector — the condition was unmeetable in practice. But the planner is
+text in, text out: `--design` runs the **real** `designPlannerAgent` prompt on
+three briefs from different object families and grades each plan with
+`design_checks.check_plan`, the same arithmetic the design gate uses. Zero
+blocking findings per plan is the only good score, and the codes say *which*
+way a model fails — a D2 means it returned the prompt's own example, a D9 that
+it invented proportions. No Fusion, no build, no key beyond the one already
+configured. It still says nothing about whether the builder writes working
+Fusion code, and nothing about whether a plan that passes every check is one
+anyone would want; for those, still run the thing. `test_model_contract` drives
+the grader against a clean plan, the example, an off-proportion mug and three
+kinds of junk, so the tool itself is checked without spending a call.
 
 The trap that motivated the tool: a reasoning model returns `content=None` and
 puts its answer in `reasoning_content`, so **every agent reads an empty
