@@ -118,10 +118,19 @@ Two gotchas that bite constantly:
 
 ## The loop has to close, or none of the design work below runs
 
-**Measured across the 14 logged runs: `analysisAgent` was reached ONCE, the
-materials stage never, and no run has ever written a `summary.txt`.** The
-design gate runs (it is before the build) and the build runs — and then almost
-everything below this line does not. `check_geometry`, the envelope check
+**Measured across all 57 logged runs: `analysisAgent` was reached ONCE, the
+materials stage never, and no run has ever written a `summary.txt`.** Of the 17
+pipeline runs that reached `geometryAgent`, **17 died inside it.** The design
+gate runs (it is before the build) and the build runs — and then almost
+everything below this line does not.
+
+**This is still true, and `model_bench.py` did not fix it — it only made the
+cause measurable.** The default is still `meta/llama-3.3-70b-instruct`, and the
+four runs logged *after* that commit landed measure **60–1000 s per agent
+call**: a 9-step build took 36 minutes, a 10-step build 61 minutes, and every
+one was abandoned by the user before the inspector. Changing the default is the
+open decision, and CLAUDE.md's own condition for it (below) is a real run, not
+the bench table. `check_geometry`, the envelope check
 against built geometry, the contact sheet, the critique loop, `_build_outcome_block`,
 the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
 downstream of the builder calling `done`, and in practice the run is abandoned
@@ -372,6 +381,24 @@ inspector at all. Two guards, both with tests:
   rejects a numeric literal in any length or angle sink — scoped to those
   sinks, because `createByReal` is *correct* for a unitless count and
   `instructions.py` uses it for pattern quantity.
+- **Selecting a face is where the build loop actually bleeds, and a wasted step
+  costs ~8 minutes.** `20260728_180258` lost 3 of its 10 steps to it and was
+  abandoned before the inspector. Three distinct mistakes, all now in both
+  cheatsheets with the enforced half where one exists:
+  `shellFeatures.createInput([body], False)` — a Python **list** where the
+  binding wants an `ObjectCollection`, sent first-try in *both* logged mug
+  builds, and answered with a SWIG overload dump that names two C++ prototypes
+  and not the mistake (`_list_for_object_collection` now rejects a list/tuple
+  **literal** in any `createInput`; scoped to literals and to `createInput`
+  because `ObjectCollection.createWithArray` genuinely takes a list);
+  `face.normal`, which does not exist on a `BRepFace` — it is
+  `face.geometry.normal`, and only on a planar face, since a revolved side is a
+  cylinder; and `if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z`,
+  which **can never be true** — a face of the body cannot lie below the body —
+  so the script **succeeded having done nothing** and printed "No bottom face
+  found". That last one is the dangerous shape: not an error, a silent no-op
+  that reports success. The sheets now give `min`/`max` over `body.faces`,
+  which always return one and have no not-found branch to fall into.
 - **A stale *running* add-in is one root cause that looks like three bugs.**
   A bridge older than the checkout fails in ways that all look like agent
   errors: `poly`/`profile_of` come back as `NameError` even though

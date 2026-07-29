@@ -270,6 +270,39 @@ SHELL (hollow the body, open the top face)
     print('rim loops', max(body.faces,
           key=lambda f: f.boundingBox.maxPoint.z).loops.count)   # 2 = open
 
+  createInput WANTS AN ObjectCollection, NEVER A PYTHON LIST. Both of these
+  have actually been sent, and Fusion answers with a C++ overload dump that
+  names two prototypes and not the mistake:
+    WRONG:  shellFeatures.createInput([body], False)
+    WRONG:  shellFeatures.createInput([body.faces.item(0)], False)
+    RIGHT:  fc = adsk.core.ObjectCollection.create(); fc.add(top)
+            shellFeatures.createInput(fc, False)
+  The same is true of the chamfer input and the combine input. (The one place
+  a list IS correct is ObjectCollection.createWithArray([...]).)
+
+PICKING A FACE BY WHICH WAY IT LOOKS
+  Three separate steps of one logged run were lost here, so use these exactly.
+
+  A BRepFace has NO `.normal`. That attribute does not exist and raises
+  AttributeError. A PLANAR face's normal lives on its geometry:
+    WRONG:  f.normal.z < 0
+    RIGHT:  f.geometry.normal.z < 0        # only after checking it is planar
+  Guard it, because a revolved body's side is a cylinder and has no normal:
+    def faces_down(f):
+        g = f.geometry
+        return isinstance(g, adsk.core.Plane) and g.normal.z < 0
+
+  Comparing a face's bounding box against the BODY's is the other trap. It
+  reads correctly and can never be true — a face of the body cannot lie below
+  the body — so the script SUCCEEDS having done nothing at all, and you lose a
+  step to a no-op that reported success:
+    WRONG:  if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z:
+    RIGHT:  bottom = min(body.faces, key=lambda f: f.boundingBox.minPoint.z)
+            top    = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
+  min/max over the faces always returns one, so there is no "not found" branch
+  to fall into. If you must filter, PRINT the count before using the result —
+  a silent empty result is the failure mode here, not an exception.
+
 FILLET / CHAMFER
   body = root.bRepBodies.item(0)
   ec = adsk.core.ObjectCollection.create()
