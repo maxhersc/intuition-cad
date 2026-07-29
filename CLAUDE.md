@@ -198,20 +198,36 @@ the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
 downstream of the builder calling `done`, and in practice the run is abandoned
 before it gets there.
 
-**Latency is the cause, but the model is not all of it — the prompt was
-doubling in size as the build went on.** `_format_step_for_history` appended
-the **entire** Fusion state after every step, while `CURRENT FUSION STATE`
-carried the live one anyway. At step 19 of `20260728_224517` that was **13 151
-of the history's 22 944 characters, 57%**, spent on nineteen near-identical
-copies of a block the model was also being shown, most of them stale. That run
-went from about a minute per call at step 5 to **twelve minutes at step 19**,
-and was abandoned there. History now carries `llm.state_digest()` — a line of
-body names, volumes and counts, which is what "what changed" actually needs —
-and every step's entry is roughly **half** the size, ~25 000 characters saved
-at the 40-step cap. Steps recorded without a digest, and the `pause` step whose
-`state_text` is the user's *answer* rather than a state, still render in full.
+**"Wall-clock time to finish" has three causes, not one, and two of them are
+now fixed.** Cost per call × number of calls; the model sets a floor under the
+first, and neither of the other two was the model.
 
-The rest of the latency is the model, and it is measurable right now. `python
+**The prompt was doubling in size as the build went on.**
+`_format_step_for_history` appended the **entire** Fusion state after every
+step, while `CURRENT FUSION STATE` carried the live one anyway. At step 19 of
+`20260728_224517` that was **13 151 of the history's 22 944 characters, 57%**,
+spent on nineteen near-identical copies of a block the model was also being
+shown, most of them stale. That run went from about a minute per call at step 5
+to **twelve minutes at step 19**, and was abandoned there. History now carries
+`llm.state_digest()` — a line of body names, volumes and counts, which is what
+"what changed" actually needs — and every step's entry is roughly **half** the
+size, ~25 000 characters saved at the 40-step cap. Steps recorded without a
+digest, and the `pause` step whose `state_text` is the user's *answer* rather
+than a state, still render in full.
+
+**And the loop had no idea when to stop making calls.** 7 of the 18 logged
+builds ended on 5+ consecutive failed scripts, one spending 19 steps on a
+single fillet, and a rebuild then started a fresh 40-step builder regardless —
+a worst case of 240 agent calls for one phase. See **Builder reliability**
+below: `_stall_reason` and `MAX_PHASE_BUILDER_STEPS` cut that to 60, and a
+build that has proved it cannot execute now stops instead of buying more.
+
+**The two interlock, and the same run shows both.** The dead tail is what
+carried `20260728_224517` out to step 19 at all; the bloat is what made step 19
+cost twelve minutes. Each fix makes the other worth more, and neither makes a
+50–200 s call fast — so the third cause still stands on its own.
+
+That third one is the model, and it is measurable right now. `python
 model_bench.py` times the configured models against the contract every agent
 depends on:
 
@@ -462,6 +478,66 @@ is the only reason the gate can now catch what it approves.
 The build loop, not the design reasoning, is what makes runs fail to finish.
 One observed build spent 8 of 13 steps flailing and never reached the
 inspector at all. Two guards, both with tests:
+
+- **Nothing in the system knew how to give up, and that is why runs never
+  ended.** The builder's only exits were `done` and the 40-step cap, so an
+  operation that simply could not be made to work consumed every remaining
+  step: across the 18 logged geometry builds, **7 ended on 5 or more
+  consecutive failed scripts**, with dead tails of 19, 15, 12, 10, 7, 5 and 4.
+  Then the review loop restarted the builder with a **fresh full cap** however
+  badly the last attempt had gone — `20260726_192528`, the one run that has
+  ever reached `analysisAgent`, ran 39 steps into the cap, was critiqued, and
+  immediately started a second builder for 8 more before the user abandoned it.
+  Worst case was 6 builders × 40 = **240 agent calls for one phase**, which at
+  the measured 60–1000 s a call is days. Three fixes, and the order matters
+  because the first is what made the other two necessary:
+  - **`_retry_block` was silenced by its own advice.** It keyed off
+    `steps[-1]`, and a `get_state` step is recorded `status: "success"` — so
+    the entire block, escalation included, vanished on any step following one.
+    Its escalation text says *"call get_state and read what actually exists"*,
+    so taking the advice removed the advice. `20260728_224517` ran
+    fail → get_state → fail → get_state → fail with the identical
+    `'Point3D' object is not callable` **four times** and was never once told
+    it was repeating itself. It now judges on the last **script**
+    (`_scripts()`), which is also why a `get_state` cannot launder a failure
+    streak in `_stall_reason`. **Anything else reading "the last step" inside
+    this block has the same bug** — `explain_fusion_error` arrived on `steps[-1]`
+    and silently inherited it, since a `get_state` step carries neither `error`
+    nor `script`, so the new translation would have gone quiet in precisely the
+    loop it was written for. Use `scripts[-1]` here, always.
+  - **`_stall_reason` stops a build that has stopped getting anywhere**, with
+    `ended="stalled"` — deliberately distinct from `"cap"`, because a capped
+    build was still working when the budget ran out whereas a stalled one will
+    stall again. Both thresholds are **measured, not chosen**, each set one
+    above the worst case a real build ever *recovered* from:
+    `STALL_CONSECUTIVE_FAILURES = 5` (longest recovered run: 4) and
+    `STALL_REPEATED_ERROR = 4` (most repeats recovered from: 2; every build
+    that reached 4 never got that operation working at all). The second exists
+    because a build that alternates a failing operation with successful ones
+    never runs up a streak. Checked **before** the agent call, not after the
+    step — the call is the thing that costs 60–1000 s.
+  - **`MAX_PHASE_BUILDER_STEPS` bounds the phase, not just one build.** Every
+    attempt draws on one budget, and when it is gone — or when a build stalled
+    — the loop hands back to the user instead of starting another builder. A
+    stalled build must never be handed a critique and run again: the critique
+    cannot help, because the problem was never the design.
+
+  The payoff is not only saved time. **Stopping early is what finally lets a
+  run reach the inspector** — the stage CLAUDE.md records as having been
+  reached exactly once in 58 runs sits directly downstream of the builder
+  ending, so a builder that never ends is the reason nothing below it ever ran.
+
+  A guard that only cuts the flailing off would still hand the reviewer a build
+  that ended mid-sentence, so the agent half matters too: `_retry_block` warns
+  one attempt before the stop, and `geometryAgent` rule 10 / `materialsAgent`
+  rule 5 give the builder a **sanctioned exit** it did not have. Its
+  instructions correctly push it to retry (*"never abandon the pass"*, *"fix it
+  and re-check instead of calling done"*) and had no terminal case at all, so
+  flailing was the only behaviour they described. It is now told to build
+  everything else first, try the failing operation one *different* way, then
+  call `done` **naming** what beat it — a result the reviewer can act on. Rule
+  7's fillet ladder (reduce the radius, select fewer edges) is untouched and
+  still load-bearing; rule 10 is only what happens when the ladder runs out.
 
 - **A read-only probe beats an assumption.** The bridge accepts any script, so
   attribute introspection — `hasattr` and `print`, creating nothing — answers

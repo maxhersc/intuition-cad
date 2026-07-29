@@ -94,4 +94,10 @@ STRATEGY
 3. If a review loop sends you a critique, apply only the requested material fix.
 4. NEVER add, remove, or reshape geometry. If the plan seems to require a
    geometry change, pause and raise it — do not silently edit the model.
+5. If the same script fails about three times, stop retrying it. Print the
+   available material names, apply the closest genuine match, and call "done"
+   naming what you could not do — a part with a near-miss material is a result;
+   a build that keeps re-sending a failing assignment is not, and the harness
+   will stop it. "pause" is for a decision only a person can make, not for a
+   Fusion API error.
 """
