@@ -1086,9 +1086,40 @@ def check_script(script: str) -> str | None:
         return None
     return (
         "The script was NOT sent to Fusion — it would have failed immediately:\n"
-        + "\n".join(f"  • {p}" for p in problems)
+        + "\n".join(f"{PREFLIGHT_BULLET}{p}" for p in problems)
         + "\nFix these and resend. Nothing in the design has changed."
     )
+
+
+#: How each problem is marked in a check_script() message, so the objections
+#: can be read back out of one. Kept beside the renderer deliberately: a parser
+#: that lives somewhere else silently returns nothing the moment the format
+#: moves, and this one decides whether a build is allowed to reach Fusion.
+PREFLIGHT_BULLET = "  • "
+
+
+def preflight_objections(message: str | None) -> list[str]:
+    """The individual objections inside a check_script() message.
+
+    The rendered message is the only form the harness keeps — it is what the
+    agent was shown and what the step records — so the override that stops this
+    heuristic blocking a build forever has to read the objections back out of
+    it. Keying that override on the SCRIPT TEXT instead does not work, because
+    the message the agent receives tells it to "fix these and resend": varying
+    the script is the instructed response, so an identical-script counter is
+    keyed on the one thing the prompt discourages. Measured on a builder that
+    reworded its script every step around a single objection: the override
+    never fired once and not one script reached Fusion.
+
+    The syntax-error and empty-script branches return a single sentence with no
+    bullets; that is one objection, not none.
+    """
+    if not message:
+        return []
+    found = [line[len(PREFLIGHT_BULLET):].strip()
+             for line in message.splitlines()
+             if line.startswith(PREFLIGHT_BULLET)]
+    return found or [message.strip()]
 
 
 #: `NameError: name 'x' is not defined` out of a Fusion script.

@@ -892,8 +892,24 @@ inspector at all. Two guards, both with tests:
   the design changes, and the agent gets a precise correction. It only flags
   what is *certainly* wrong: a false positive would block a valid build, so the
   name scan deliberately over-approximates what counts as defined — and after
-  `PREFLIGHT_OVERRIDE_AFTER` rejections of the same script it steps aside and
-  lets Fusion judge, so the heuristic can never permanently block a build.
+  `PREFLIGHT_OVERRIDE_AFTER` rejections it steps aside and lets Fusion judge,
+  so the heuristic can never permanently block a build.
+  **That override counts OBJECTIONS, and counting scripts made it unreachable
+  in the only case it exists for.** The rejection message ends *"Fix these and
+  resend"*, so the agent sends different code every step — that is the
+  instructed response — and a same-script counter never leaves zero. Driven
+  against a builder that reworded its script around one objection each step,
+  the override fired **zero times and not one script reached Fusion**; the
+  build then stalled out on a heuristic's verdict Fusion was never asked to
+  confirm. `llm.preflight_objections()` reads the bullets back out of the
+  rendered message — the only form the harness keeps — and the count is per
+  objection across every rejected script. Still narrow in both directions: a
+  builder making a genuinely *different* mistake each step never trips it
+  (nothing repeats, and it is being told something new each time), and an
+  objection already raised twice keeps its count when a second one is fixed
+  alongside it, which keying on the whole message would have reset. All three
+  are tests, and the reworded-script pair fails when the old version is put
+  back.
 - **`_retry_block` escalates on two different patterns** — the same error
   repeating (agent re-sending one bad call) *and* a run of `STUCK_AFTER_FAILURES`
   failures with different errors (agent guessing at the API). Only checking the

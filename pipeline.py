@@ -1198,8 +1198,16 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
 #: Consecutive failed scripts before the builder is told to stop guessing.
 STUCK_AFTER_FAILURES = 3
 
-#: Times the SAME script may be rejected by check_script before it is sent to
+#: Times check_script may raise the SAME OBJECTION before the script is sent to
 #: Fusion regardless. check_script is a heuristic; Fusion is the ground truth.
+#:
+#: The objection, not the script text. Keying on the text made this override
+#: unreachable in the case it exists for: the rejection message ends "Fix these
+#: and resend", so the agent rewrites the script — that is the instructed
+#: response — and an identical-script counter never leaves zero. Driven against
+#: a builder that reworded its script around one objection every step, the
+#: override fired zero times and not one script reached Fusion; the build then
+#: stalled on a verdict Fusion was never asked for.
 PREFLIGHT_OVERRIDE_AFTER = 2
 
 # ─── Giving up on a build that is going nowhere ───────────────────────────────
@@ -1637,14 +1645,26 @@ def run_builder(
         # with a precise correction and without touching the design.
         preflight = llm.check_script(script)
         # ...but check_script is a heuristic and Fusion is the ground truth.
-        # If the agent insists on a script this rejects, let it through: a
+        # If the agent cannot get past this check, let the script through: a
         # false positive that cannot be overridden would burn the whole step
         # cap without the script ever running, which is far worse than the
         # round-trip this check exists to save.
-        if preflight and sum(
-            1 for s in steps
-            if s.get("preflight") and s.get("script") == script
-        ) >= PREFLIGHT_OVERRIDE_AFTER:
+        #
+        # Counted per OBJECTION across every rejected script, not per script.
+        # The rejection tells the agent to "fix these and resend", so it sends
+        # different code each time and a same-script counter stays at zero —
+        # which made this override unreachable in exactly the case it exists
+        # for. Per objection it also stays narrow: a builder making a genuinely
+        # different mistake each step never trips it, because nothing repeats.
+        # And an objection already raised twice does not stop counting when a
+        # SECOND one is fixed alongside it, which keying on the whole message
+        # would have done.
+        raised = [objection for s in steps if s.get("preflight")
+                  for objection in llm.preflight_objections(s.get("error"))]
+        if preflight and any(
+            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
+            for objection in llm.preflight_objections(preflight)
+        ):
             console.print(f"  [{STYLE_WARNING}]! pre-flight still objects; "
                           f"sending to Fusion anyway[/]")
             emit("note", text="Pre-flight override — letting Fusion judge the script")
