@@ -115,6 +115,24 @@ Two gotchas that bite constantly:
 - `self_correction_logs/{timestamp}/` — per-run logs (spec, plan, design verdict,
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
+  **`summary.txt` is written on every exit, and used not to be** — which is
+  why this file could say in one breath that the logs are the primary debugging
+  tool and that *no run has ever written a `summary.txt`*. Both were true and
+  they were the same fact: the write sat at the bottom of `run_pipeline`, past
+  the materials review, so it happened only on the one path the whole record
+  says almost never runs. The runs actually worth reading — cancelled at step
+  19, dead on a `PipelineError`, abandoned after an hour — left a numbered pile
+  of decision/response pairs with **no verdict on it at all**, and "where did
+  this get to, and why did it stop" meant reading the pile backwards.
+  `_write_outcome` records how the run ended, the stage it was in when it
+  stopped, and every build attempt with its steps/scripts/failures — the last
+  of these because `ctx.build_outcome` holds only the *latest*, which is what
+  the agents need and loses the phase that took three tries. Best-effort by
+  construction, and the exception is re-raised untouched: a run already ending
+  badly must not end worse because its epitaph could not be written, and
+  swallowing the error to write a file would be a worse bug than the one being
+  fixed (the GUI turns that exception into its error banner). Both halves are
+  tested.
 
 ## Every run starts in a clean document — it never used to, and that was the single most expensive fact about this system
 

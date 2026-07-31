@@ -223,6 +223,11 @@ class PipelineContext:
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
     build_outcome: BuildOutcome | None = None
+    # The stage the run is in, and every build attempt it has made. Neither is
+    # read by an agent: they exist so the run log can say how a run ENDED, for
+    # the runs that do not reach the end. See `_write_outcome`.
+    stage: str = "starting"
+    attempts: list[BuildOutcome] = field(default_factory=list)
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -1523,6 +1528,10 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
         steps_used=len(steps), scripts_run=len(scripts), failures=len(failures),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
+    # Appended as well as stored: `build_outcome` is the LAST attempt, which is
+    # what the agents need, and the run log needs all of them — a phase that
+    # took three attempts is the interesting case and the single slot loses it.
+    ctx.attempts.append(outcome)
     return outcome
 
 
@@ -2126,6 +2135,62 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
 # Full pipeline
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: Stages in order, so a run log can say how far a run got rather than leaving
+#: the reader to infer it from which step directories happen to exist.
+STAGES = ("requirements", "plan", "design gate", "geometry", "materials plan",
+          "materials", "finished")
+
+
+def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
+                   summary: str = "", error: str = "") -> None:
+    """Record how this run ended, in the run's own log directory.
+
+    CLAUDE.md calls `self_correction_logs/` the primary debugging tool, and
+    says in the same breath that **no run has ever written a summary.txt**.
+    Both were true, and they were the same fact: the write sat at the bottom of
+    `run_pipeline`, after the materials review, so it happened only on the one
+    path this project's whole record says almost never runs. The runs that
+    matter — cancelled at step 19, dead on a PipelineError, abandoned after an
+    hour — left a numbered pile of decision/response pairs with no verdict on
+    it at all, and reconstructing "where did this get to, and why did it stop"
+    meant reading the pile backwards.
+
+    So it is written on EVERY exit, and says the three things that pile cannot:
+    how the run ended, how far it got, and what each build attempt did. Nothing
+    reads this but a person; it is deliberately plain text for that reason.
+
+    Best-effort by construction: a run already ending badly must not end worse
+    because its epitaph could not be written.
+    """
+    lines = [f"ended:  {ended}", f"reached: {ctx.stage}", f"brief:  {ctx.brief}"]
+    if summary:
+        lines.append(f"summary: {summary}")
+    if error:
+        lines.append(f"error:  {error}")
+    if ctx.requirements:
+        lines.append(f"part:   {ctx.requirements.get('part', '?')}")
+    if ctx.materials_plan:
+        lines.append(f"material: {ctx.materials_plan.get('material', '?')}")
+    if ctx.attempts:
+        lines.append("")
+        lines.append("build attempts:")
+        for i, a in enumerate(ctx.attempts, 1):
+            note = f" — {a.stall_reason}" if a.stall_reason else ""
+            lines.append(
+                f"  {i}. {a.phase:<9} {a.ended:<8} "
+                f"{a.steps_used} step(s), {a.scripts_run} script(s), "
+                f"{a.failures} failure(s){note}")
+            if a.final_error:
+                lines.append(f"       last error: {a.final_error.splitlines()[0][:120]}")
+    lines.append("")
+    lines.append(f"bodies at exit: {len(ctx.state.get('bodies') or [])}")
+    try:
+        (run_dir / "summary.txt").write_text("\n".join(lines) + "\n",
+                                             encoding="utf-8")
+    except OSError as exc:      # noqa: BLE001 — an epitaph is never worth raising over
+        console.print(f"  [{STYLE_DIM}](could not write the run summary: {exc})[/]")
+
+
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     """Run the nine-agent pipeline for *brief*. Returns a summary string.
 
@@ -2161,24 +2226,44 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         emit("note", text=note)
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
-    stage_requirements(ctx, log=log)
-    raise_if_cancelled()
-    stage_plan(ctx, log=log)
-    raise_if_cancelled()
-    stage_design_gate(ctx, log)
-    raise_if_cancelled()
-    build_and_review("geometryAgent", ctx, "geometry", log)
-    raise_if_cancelled()
-    stage_materials_planning(ctx, log=log)
-    raise_if_cancelled()
-    build_and_review("materialsAgent", ctx, "materials", log)
+    # Every exit writes the run's outcome, not just the one that reaches the
+    # bottom. See _write_outcome: the write used to sit after the materials
+    # review, so the runs worth debugging — cancelled, failed, abandoned — were
+    # exactly the ones that left no verdict in the log.
+    try:
+        ctx.stage = STAGES[0]
+        stage_requirements(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[1]
+        stage_plan(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[2]
+        stage_design_gate(ctx, log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[3]
+        build_and_review("geometryAgent", ctx, "geometry", log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[4]
+        stage_materials_planning(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[5]
+        build_and_review("materialsAgent", ctx, "materials", log)
 
-    # ── finishDesign ─────────────────────────────────────────────────────
-    ctx.refresh_state()
-    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
-    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-    summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
-    (run_dir / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+        # ── finishDesign ─────────────────────────────────────────────────
+        ctx.stage = STAGES[6]
+        ctx.refresh_state()
+        part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
+        material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
+        summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    except PipelineCancelled as exc:
+        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        raise
+    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
+        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
+                       error=str(exc))
+        raise
+
+    _write_outcome(run_dir, ctx, "completed", summary=summary)
     emit("state", state=ctx.state, state_text=ctx.state_text)
     emit("pipeline_done", summary=summary)
     return summary
