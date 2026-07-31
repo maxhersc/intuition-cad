@@ -360,12 +360,12 @@ what it was load-bearing for.
   design rather than mug-shaped text.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
-  build. Bounded by `MAX_DESIGN_REVISIONS`. **Its model half has never once
-  rejected anything** — 12 of 12 logged verdicts passed, 11 with zero issues
-  and near-identical wording ("The plan appears to be well-structured and
-  follows the design intent"). That is not a reason to delete it, but it is
-  the reason every claim about the gate having teeth has to name a
-  `design_checks` finding rather than the reviewer.
+  build. Bounded by `MAX_DESIGN_REVISIONS` and by `_gate_stalled`. **Its model
+  half rejected nothing for 12 straight verdicts** — 11 with zero issues and
+  near-identical wording ("The plan appears to be well-structured and follows
+  the design intent") — so every claim about the gate having teeth has to name
+  a `design_checks` finding rather than the reviewer. It has since rejected
+  once, and that run diverged; see **The gate has to converge** below.
 - **`_brief_block`** — the user's own words go to **every** stage. The brief
   used to reach `requirementsAgent` and stop there, becoming a spec
   (`part` / `process` / `dimensions_mm` / `features` / `constraints` /
@@ -403,7 +403,9 @@ what it was load-bearing for.
   that ignored it and changed something else. With only `MAX_DESIGN_REVISIONS`
   replans, a fresh objection each round exhausts the budget without the design
   converging, which is why the block also tells it that a settled objection is
-  settled and a new one needs to be a real defect.
+  settled and a new one needs to be a real defect. **Its first version caused
+  the divergence it was written to prevent** — it attributed the harness's own
+  measurements to the reviewer and asked it to verify them; see below.
 - **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
   front/right/top, plus the user's photo as a `WANTED` cell when they attached
   one) instead of one ISO screenshot, since proportion, stance and edge
@@ -443,12 +445,15 @@ what it was load-bearing for.
   does not depend on a weak vision model noticing.
 
 **A measured finding must be worded for the agent that receives it.** The same
-`design_checks` output reaches a reviewer, which records verdicts, and the
-builder, which writes scripts — and only one of them can "report an issue" or
-"pass". Both used to get the reviewer's wording, so the builder in the run above
-carried a `FAIL D5` and a −92% envelope for nineteen steps under an instruction
-it had no tool to obey. `render(..., audience=)` and `_BLOCKING_ACTION` now split
-them, and an unknown audience raises rather than defaulting.
+`design_checks` output reaches a reviewer, which records verdicts, a builder,
+which writes scripts, and a planner, which rewrites the plan — and only the
+first of the three can "report an issue" or "pass". They all used to get the
+reviewer's wording, so the builder in the run above carried a `FAIL D5` and a
+−92% envelope for nineteen steps under an instruction it had no tool to obey.
+`render(..., audience=)`, `_BLOCKING_ACTION` and `_NOTE_ACTION` now split all
+three, and an unknown audience raises rather than defaulting. (The planner did
+not merely get the wrong wording — it got **nothing**; see *The gate has to
+converge* below.)
 
 The builder's wording is the harder half, because **it reads these mid-build,
 where several findings are the correct state of a correct part**: there is no
@@ -471,6 +476,92 @@ the last word on anything the harness can measure** — `designReviewAgent` runs
 on the same `NVIDIA_MODEL` as the planner whose numbers it is judging, so it
 shares that model's blind spots by construction. A measurement does not, which
 is the only reason the gate can now catch what it approves.
+
+## The gate has to converge, and the first time it ever rejected anything it did not
+
+For twelve verdicts the design gate approved everything, so nothing downstream
+of "rejected" had ever run. `20260729_154924` is the **first logged run this
+gate rejected**, and it shows what was waiting there: **three plans, five agent
+calls, no Fusion work at all, and the user abandoned it before the third review
+returned.** The three plans had *identical* parameters and steps. The only
+edits between them were `design_intent` prose and, on the third, `"4 deg"` to
+`"3.5 deg"` in a `stance` whose real taper was 7.1°.
+
+At the measured 138–700 s a planner call this is the same failure as a runaway
+build, one stage earlier and cheaper to miss: **an unconverging gate spends the
+user's whole patience before Fusion is touched once.** Three causes, all fixed,
+and they are worth telling apart because two of them were self-inflicted.
+
+**The planner was the only agent in the system that never saw the arithmetic,
+and it is the only one that can act on a finding about a plan.** The reviewer
+gets `check_plan`'s output through `_plan_check_block`; the builder gets
+`check_geometry`'s. The planner got the reviewer's *paraphrase* of it, via
+`feedback=issues` — and a paraphrase drops the number. The D9 finding read *"at
+4° the foot would be Ø71.0"*; what reached the planner was *"Inconsistent taper
+in design intent and parameters"*, so it changed 4° to 3.5° and was rejected
+again. Across the **19 logged plans that reached the gate the harness computed
+23 non-blocking findings and the planner saw none of them** — 14 self-consistency
+notes, 7 handle-opening mismatches, 2 missing finishing passes, every one
+naming the number to change. `stage_plan(..., findings=)` now renders them with
+`audience="planner"`, which is a third `_BLOCKING_ACTION` entry for the same
+reason the builder needed the second: a planner cannot "report an issue" or
+"pass", it rewrites the plan. `_NOTE_ACTION` splits too — a reviewer *weighs* a
+note, a planner can simply fix it, and "weigh this" is an invitation to shrug
+that the 14 unfixed notes above are the record of.
+
+**A measurement could add an issue and never withdraw one.** `_merge_measured`
+runs one way only, so a measured finding the reviewer copied into its own
+issue list **outlived the measurement that produced it**. Round 1 measured D2
+(the intent was the worked example verbatim, correctly caught). Round 2 the
+planner rewrote the prose and D2 stopped firing — and the reviewer re-raised it
+anyway, in its own words, twice, failing a plan that no longer had the defect
+and carrying a false claim into `ctx.design_notes`. `_drop_settled` retracts a
+finding the arithmetic has cleared, by exact equality against text the harness
+itself generated, so it can only ever drop the harness's own words.
+
+**And `_gate_history_block` caused this, by asking the reviewer a question it
+had no evidence to answer.** Because `_merge_measured` prepends the measured
+findings, they came back the next round *attributed to the reviewer*, under
+"you rejected it for exactly these reasons … check it was fixed". The reviewer
+cannot check that one: `designPlannerAgent.EXAMPLE_PLAN` is not in its prompt,
+so "is this intent the example verbatim" is not decidable from anything it can
+see. Asked anyway, it guessed conservatively. The block now keeps the two lists
+apart — the reviewer re-judges only its **own** objections, and each measured
+finding is reported with the verdict the arithmetic reached *this* round
+(`STILL FIRING` / `RESOLVED`), because that verdict is a fact and the
+reviewer's opinion of it is not evidence either way.
+
+**`_gate_stalled` is the give-up the gate never had** — the last loop in the
+system without one, after `_stall_reason` gave the builder theirs. A replan
+that changed **no parameter and no step**, answered by the **same set of
+issues**, is the next round already played: stop, hand the findings to the
+builder, and build. Both halves are required and neither alone would do,
+because each on its own is a normal round of a healthy loop — a plan can come
+back with the same numbers while the reviewer moves on to a real new defect,
+and a reviewer can repeat itself while the planner converges on exactly what it
+asked for. `design_intent` is deliberately **not** in `_PLAN_SUBSTANCE`:
+rewording the prose is precisely the non-fix this catches, and whether the
+prose changed for real is judged by whether the measured findings moved.
+
+**Be exact about what it buys, because replaying the run against it shows one
+thing and not another.** On `20260729_154924` it fires on round 2 — plan 04 to
+plan 06, identical parameters and steps — and correctly stays silent on round 1,
+where the planner really had fixed the D2 it was rejected for. But round 2 is
+also `MAX_DESIGN_REVISIONS`, so on **that** run it saves no calls; what it
+changes there is the reason recorded, and "the replan changed no parameter and
+no step" is a diagnosis where "design revision cap reached" is a shrug. The
+saved calls arrive whenever a stall starts earlier than the cap, which is the
+only reason the cap can stay at 2. **Do not raise `MAX_DESIGN_REVISIONS`
+because the loop can now give up** — latency is still the system's largest
+problem and the gate spends it before Fusion is touched at all.
+
+`tests/test_design_gate.py` covers all three, and each was **broken on purpose
+to confirm its checks fail** — the vacuity rule from `test_cheatsheet` applies
+here too. Note the fixture change that came with them: the fake agent's script
+cursor is now per-script rather than derived from `CALLS`, because the old
+version served a scenario's first replan the same entry as the plan that set
+the scenario up — so a planner scripted to *move* returned the identical plan
+and tripped the stall guard it was written to avoid.
 
 ## Builder reliability
 

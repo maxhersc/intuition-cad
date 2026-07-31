@@ -1181,6 +1181,35 @@ _BLOCKING_ACTION = {
         "standing at the end: the review fails automatically on a FAIL, so "
         "calling done with one live sends the build straight back to you."
     ),
+    # THE PLANNER WAS THE ONE AGENT THAT NEVER SAW ANY OF THIS, and it is the
+    # only one that can act on a finding about a PLAN. The reviewer saw the
+    # findings and paraphrased them into its issue list, which is what reached
+    # the planner — and a paraphrase drops the arithmetic. Run 20260729_154924
+    # was told "Inconsistent taper in design intent and parameters" where the
+    # finding said "at 4° the foot would be Ø71.0", so it changed 4° to 3.5°
+    # and was rejected again, on a plan whose real taper was 7.1°.
+    "planner": (
+        "Every FAIL above was measured by the harness on YOUR plan, not judged "
+        "by eye, and this plan cannot be approved while one stands. Each names "
+        "the number it measured and what it should be — change the plan so the "
+        "measurement comes out different, and do not re-emit the same plan with "
+        "the wording adjusted."
+    ),
+}
+
+#: What a NOTE means, per audience — same split, same reason. A reviewer weighs
+#: a note against everything else it can see; a planner can simply fix it, and
+#: telling it to "weigh" one invites the shrug that left fourteen self-
+#: consistency notes unfixed across the logged plans.
+_NOTE_ACTION = {
+    "reviewer": ("NOTE lines are evidence, not verdicts — weigh them with "
+                 "everything else you can see."),
+    "builder": ("NOTE lines are evidence, not verdicts — weigh them with "
+                "everything else you can see."),
+    "planner": ("NOTE lines are not blocking, but each is a number in your own "
+                "plan that disagrees with another number in it. Fixing one costs "
+                "a word; leaving it means the built part and the plan describe "
+                "different objects."),
 }
 
 
@@ -1207,8 +1236,7 @@ def render(findings: list[Finding], clean_note: str,
     if any(f.blocking for f in findings):
         body += "\n\n" + _BLOCKING_ACTION[audience]
     if any(not f.blocking for f in findings):
-        body += ("\n\nNOTE lines are evidence, not verdicts — weigh them with "
-                 "everything else you can see.")
+        body += "\n\n" + _NOTE_ACTION[audience]
     return body
 
 

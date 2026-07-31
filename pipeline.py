@@ -772,7 +772,9 @@ GEOMETRY_CHECKS_CLEAN = (
 
 
 def _gate_history_block(previous_plan: dict | None,
-                        previous_issues: list[str]) -> str:
+                        previous_issues: list[str],
+                        previous_measured: list[str] | None = None,
+                        still_measured: list[str] | None = None) -> str:
     """What this reviewer demanded last round, and of which plan.
 
     The gate was the only stateless participant in its own loop. The planner
@@ -782,30 +784,91 @@ def _gate_history_block(previous_plan: dict | None,
     one that ignored it and changed something else — and, with only
     MAX_DESIGN_REVISIONS replans, a fresh objection each round exhausts the
     budget without the design ever converging.
+
+    THE FIRST VERSION OF THIS BLOCK CAUSED THE DIVERGENCE IT WAS WRITTEN TO
+    PREVENT, and 20260729_154924 — the first logged run the gate ever rejected
+    — is the whole failure. `_merge_measured` prepends the harness's findings
+    to the reviewer's issue list, so the D2 transcription finding came back the
+    next round attributed to the reviewer, under "you rejected it for exactly
+    these reasons ... check it was fixed". The reviewer CANNOT check that one:
+    `designPlannerAgent.EXAMPLE_PLAN` is not in its prompt, so "is this intent
+    the worked example verbatim" is not a question it has the evidence to
+    answer. Asked anyway, it guessed conservatively and re-raised the finding
+    in its own words — twice — on a replan whose prose the arithmetic had
+    already cleared. Three plans, five agent calls, no build.
+
+    So the two lists are now kept apart. The reviewer's own objections are the
+    only ones it is asked to re-judge; a measured finding is reported with the
+    verdict the arithmetic reached THIS round, because that verdict is a fact
+    and the reviewer's opinion of it is not evidence either way.
     """
-    if not previous_issues:
+    previous_measured = list(previous_measured or [])
+    still = set(still_measured or [])
+    own = [i for i in previous_issues if i not in previous_measured]
+    if not (own or previous_measured):
         return ""
-    return (
-        _hr("WHAT YOU REJECTED LAST TIME — CHECK IT WAS ACTUALLY FIXED")
-        + "\nYou rejected the previous version of this plan for exactly these "
-          "reasons:\n"
-        + "\n".join(f"  {i}. {issue}" for i, issue in enumerate(previous_issues, 1))
-        + "\n\nThe previous plan you said that about:\n"
-        + json.dumps(previous_plan or {}, indent=2)
-        + "\n\nGo through your own list above one at a time and check the new "
-          "plan against it. An objection you raised that is still not addressed "
-          "is the strongest reason to reject again — say which number it is. "
-          "An objection that HAS been addressed is settled: do not re-raise it "
-          "in different words. And raise something new only if it would make "
-          "the built part wrong or unusable, not merely better — you had the "
-          "chance to say it last round, the replan budget is small, and a "
-          "planner chasing a moving target never converges."
-    )
+
+    lines = [_hr("WHAT YOU REJECTED LAST TIME — CHECK IT WAS ACTUALLY FIXED")]
+    if own:
+        lines.append(
+            "You rejected the previous version of this plan for exactly these "
+            "reasons:\n"
+            + "\n".join(f"  {i}. {issue}" for i, issue in enumerate(own, 1)))
+    if previous_measured:
+        verdicts = [
+            ("STILL FIRING" if m in still else
+             "RESOLVED — the measurement no longer fires on the new plan")
+            for m in previous_measured
+        ]
+        lines.append(
+            "The harness ALSO rejected it, for the measured findings below. "
+            "These are not yours to re-judge — the arithmetic has been re-run "
+            "against the new plan and the current verdict is stated on each:\n"
+            + "\n".join(f"  • {verdict}: {m}"
+                        for verdict, m in zip(verdicts, previous_measured))
+            + "\n\nA RESOLVED finding is settled and must not appear in your "
+              "issues in any form, including your own words for it. You do not "
+              "have the evidence the harness used, so re-raising one is not a "
+              "second opinion, it is a guess against a measurement.")
+
+    lines.append(
+        "The previous plan all of that was said about:\n"
+        + json.dumps(previous_plan or {}, indent=2))
+    if own:
+        lines.append(
+            "Go through your own list above one at a time and check the new "
+            "plan against it. An objection you raised that is still not "
+            "addressed is the strongest reason to reject again — say which "
+            "number it is. An objection that HAS been addressed is settled: do "
+            "not re-raise it in different words.")
+    lines.append(
+        "And raise something new only if it would make the built part wrong or "
+        "unusable, not merely better — you had the chance to say it last round, "
+        "the replan budget is small, and a planner chasing a moving target "
+        "never converges.")
+    return "\n\n".join(lines)
 
 
-def _plan_check_block(findings: list) -> str:
+def _drop_settled(issues: list[str], settled: list[str]) -> list[str]:
+    """Retract a measured finding the arithmetic has since cleared.
+
+    `_merge_measured` only ever runs one way: a measurement can ADD an issue,
+    never withdraw one. So once the reviewer had copied a measured finding back
+    out — verbatim, which is the easy half of what 20260729_154924 did — the
+    finding outlived the measurement that produced it and kept failing the gate
+    on a plan that no longer had the defect.
+
+    Exact string equality against text the harness itself generated, so this
+    can only ever drop the harness's own words. A paraphrase still gets through
+    here; the prompt half above is what addresses that, and the stall guard is
+    what stops it costing the whole budget.
+    """
+    return [i for i in issues if i not in settled]
+
+
+def _plan_check_block(findings: list, audience: str = "reviewer") -> str:
     return (_hr(DESIGN_CHECK_TITLE) + "\n"
-            + design_checks.render(findings, PLAN_CHECKS_CLEAN))
+            + design_checks.render(findings, PLAN_CHECKS_CLEAN, audience))
 
 
 def _geometry_check_block(ctx: PipelineContext, audience: str = "reviewer") -> str:
@@ -897,7 +960,23 @@ def _design_feedback_block(feedback: list[str] | None) -> str:
 
 
 def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
-               log=None) -> dict:
+               log=None, findings: list | None = None) -> dict:
+    """Write the plan, or rewrite it against the gate's objections.
+
+    *findings* is `check_plan`'s output on the plan being replaced. THE PLANNER
+    WAS THE ONLY AGENT IN THE SYSTEM THAT NEVER SAW THE ARITHMETIC, and it is
+    the only one that can act on a finding about a plan: the reviewer reads
+    them and the builder reads the geometry ones, while the planner got the
+    reviewer's paraphrase. Across the 19 logged plans that reached the gate the
+    harness computed **23 non-blocking findings and the planner saw none of
+    them** — 14 self-consistency notes, 7 handle-opening mismatches, 2 missing
+    finishing passes — every one of which states the number to change.
+
+    20260729_154924 is what that costs. Its D9 note read "at 4° the foot would
+    be Ø71.0"; the planner was handed the reviewer's "Inconsistent taper in
+    design intent and parameters", changed 4° to 3.5° on a body whose real
+    taper was 7.1°, and was rejected again.
+    """
     _stage_banner("Re-planning" if feedback else "Planning", "designPlannerAgent")
 
     def build(qa):
@@ -908,6 +987,10 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
             + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
+            # Silent when nothing was measured: the clean note is written for a
+            # reviewer deciding whether to approve, and there is nothing for a
+            # planner to do about it.
+            + (_plan_check_block(findings, "planner") if findings else "")
             + _design_feedback_block(feedback)
             + _qa_block(qa)
             + _hr("YOUR TASK")
@@ -943,6 +1026,47 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
 # Stage: designReviewAgent — the design gate, before anything is built
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: The fields a replan has to move for it to count as a replan. `design_intent`
+#: is deliberately OUT: rewording the prose is exactly the non-fix this guard
+#: exists to catch, and it is also the one field a legitimate fix can change on
+#: its own — so it is judged by whether the measured findings moved instead.
+_PLAN_SUBSTANCE = ("parameters", "steps")
+
+
+def _gate_stalled(previous_plan: dict | None, plan: dict | None,
+                  previous_issues: list[str], issues: list[str]) -> str | None:
+    """Has this loop stopped getting anywhere? Returns why, or None.
+
+    THE GATE WAS THE LAST LOOP IN THE SYSTEM WITH NO WAY TO GIVE UP. The build
+    loop learned it (`_stall_reason`); the gate kept spending its whole budget
+    on plans that did not move, and at 138–700 s a call that budget is the
+    user's patience for the entire run.
+
+    20260729_154924 is the case, and it is the reason both halves below are
+    required rather than either alone. Its three plans had **identical**
+    parameters and steps — the only edits were to `design_intent` prose and,
+    on the third, "4 deg" to "3.5 deg" in a `stance` whose real taper was 7.1°.
+    And its two verdicts were the same two objections in a different order, so
+    neither the plan nor the complaint about it changed across five calls.
+
+    Both must hold, because either alone is a normal round of a healthy loop:
+    a plan can be replanned into the same numbers while the reviewer moves on
+    to a real new defect, and a reviewer can repeat itself while the planner is
+    genuinely converging on the fix it asked for. Only the two together mean
+    the next round is the same round.
+    """
+    if previous_plan is None or plan is None:
+        return None
+    unchanged = all(
+        json.dumps(previous_plan.get(k), sort_keys=True, default=str)
+        == json.dumps(plan.get(k), sort_keys=True, default=str)
+        for k in _PLAN_SUBSTANCE)
+    if unchanged and set(previous_issues) == set(issues) and issues:
+        return ("design gate stalled — the replan changed no parameter and no "
+                "step, and came back with the same findings")
+    return None
+
+
 def stage_design_gate(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
@@ -950,9 +1074,19 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
     the only place a weak design can be fixed before a 40-step build makes it
     expensive. The cap matters as much as the gate; an unbounded loop here
     would let two agents argue about taste forever.
+
+    THE CAP ALONE WAS NOT ENOUGH, for the same reason it was not enough in the
+    build loop. 20260729_154924 — the first logged run this gate ever rejected
+    — spent every one of its five calls producing three plans that differed in
+    one adjective and one digit, and the user abandoned it before the third
+    review returned. At the measured 138–700 s a planner call, an unconverging
+    gate costs the whole run before Fusion is touched once. `_gate_stalled`
+    ends it the way `_stall_reason` ends a build that has stopped getting
+    anywhere: with what was found, handed to the builder.
     """
     previous_plan: dict | None = None
     previous_issues: list[str] = []
+    previous_measured: list[str] = []
     for revision in range(MAX_DESIGN_REVISIONS + 1):
         raise_if_cancelled()
         _stage_banner("Design review", "designReviewAgent")
@@ -963,9 +1097,14 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # it judged a plan's numbers entirely by reading them.
         findings = design_checks.check_plan(ctx.plan, ctx.requirements)
         measured = design_checks.blocking_texts(findings)
+        # A measurement that no longer fires is not a lapsed opinion, it is a
+        # fixed defect. Nothing used to say so, so the reviewer's copy of it
+        # outlived it — see `_drop_settled`.
+        settled = [m for m in previous_measured if m not in measured]
 
-        def build(qa, _last=last, _findings=findings,
-                  _prev_plan=previous_plan, _prev_issues=previous_issues):
+        def build(qa, _last=last, _findings=findings, _measured=measured,
+                  _prev_plan=previous_plan, _prev_issues=previous_issues,
+                  _prev_measured=previous_measured):
             budget = (
                 "\nThis is the FINAL design review — no further replans are "
                 "available. Approve unless the plan has a defect that would "
@@ -978,7 +1117,8 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 + _brief_block(ctx)
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
                 + _plan_check_block(_findings)
-                + _gate_history_block(_prev_plan, _prev_issues)
+                + _gate_history_block(_prev_plan, _prev_issues,
+                                      _prev_measured, _measured)
                 + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
@@ -998,7 +1138,13 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # both run on NVIDIA_MODEL, so asking it whether its own numbers are
         # plausible is close to a tautology, and it is the arithmetic — not a
         # second opinion — that breaks the correlation.
-        issues = _merge_measured(measured, verdict.get("issues", []) or [])
+        #
+        # It runs the other way too, and only started to here: an issue that IS
+        # a measured finding the arithmetic has since cleared is withdrawn, not
+        # weighed. That direction is what 20260729_154924 needed and did not
+        # have.
+        issues = _drop_settled(
+            _merge_measured(measured, verdict.get("issues", []) or []), settled)
         # A reviewer that approves while listing fixable defects gets its own
         # findings thrown away — observed in practice ("minor issues that do
         # not significantly impact the design", handle 10 mm too small to use,
@@ -1022,17 +1168,20 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                               f"[{STYLE_DIM}]({marker})[/] {issue}")
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
-        if passed or last:
+        stalled = None if passed else _gate_stalled(previous_plan, ctx.plan,
+                                                    previous_issues, issues)
+        if passed or last or stalled:
             if not passed:
                 # Out of replans, but the findings still stand — hand them to
                 # the builder rather than dropping them on the floor.
                 ctx.design_notes = issues
-                console.print(f"  [{STYLE_WARNING}]building anyway — design "
-                              f"revision cap reached[/]")
+                console.print(f"  [{STYLE_WARNING}]building anyway — "
+                              f"{stalled or 'design revision cap reached'}[/]")
             return verdict
 
         previous_plan, previous_issues = ctx.plan, issues
-        stage_plan(ctx, feedback=issues, log=log)
+        previous_measured = measured
+        stage_plan(ctx, feedback=issues, log=log, findings=findings)
 
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
