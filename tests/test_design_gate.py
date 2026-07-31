@@ -53,8 +53,25 @@ PROMPTS: dict[str, list[str]] = {}
 
 def fake_decision(agent, prompt, image_path=None, status=None):
     PROMPTS.setdefault(agent, []).append(prompt)
+    # Successive calls consume successive scripted replies, holding on the last.
+    # This matters since the gate stops as soon as a replan comes back with the
+    # same buildable substance: a fake that returns one plan forever no longer
+    # reaches the revision cap, and would silently test the stop instead.
+    reply = SCRIPT[agent][min(CALLS.count(agent), len(SCRIPT[agent]) - 1)]
     CALLS.append(agent)
-    return pipeline.parse_agent_output(json.dumps(SCRIPT[agent][0]), agent)
+    return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+
+def vary(plan, n):
+    """The same plan, differing only in a parameter no check looks at.
+
+    Enough to clear the identical-replan guard, so a test about the revision
+    cap still reaches it, without changing a single finding.
+    """
+    out = json.loads(json.dumps(plan))
+    out["parameters"] = list(out.get("parameters") or []) + [
+        {"name": f"aux{n}", "value_mm": n, "description": "filler"}]
+    return out
 
 
 pipeline.get_agent_decision = fake_decision
@@ -64,6 +81,11 @@ ctx = pipeline.PipelineContext(brief="mug")
 ctx.requirements = {"part": "mug"}
 pipeline.stage_plan(ctx)
 CALLS.clear()
+#: Distinct replans (indexed from the cleared call count), so this first case
+#: exercises the revision CAP rather than the identical-replan stop. Both are
+#: real behaviours and each has its own section below; what must not happen is
+#: one silently standing in for the other.
+SCRIPT["designPlannerAgent"] = [vary(PLAN, 1), vary(PLAN, 2)]
 pipeline.stage_design_gate(ctx, lambda *a, **k: None)
 
 section("approving with issues is treated as rework")
@@ -127,7 +149,7 @@ check("the second round came back clean",
 section("a measured finding survives the revision cap")
 # Out of replans, the arithmetic's findings must reach the builder like any
 # other unresolved issue rather than being dropped on the floor.
-SCRIPT["designPlannerAgent"] = [BAD]           # the replan never fixes it
+SCRIPT["designPlannerAgent"] = [vary(BAD, 1), vary(BAD, 2)]  # never fixed
 CALLS.clear()
 ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
@@ -173,6 +195,57 @@ check("the replan prompt tells the planner what it did",
 check("a real intent clears it", not ctx.design_notes)
 
 
+section("a replan that changed nothing buildable stops the loop")
+# Observed 2026-07-29 (20260729_154924): three rounds, six agent calls, 54
+# minutes. The planner answered the same two findings by adding a comma clause
+# and changing "4 deg" to "3.5 deg" while every parameter and step stayed
+# byte-identical. A further round runs the same arithmetic on the same numbers.
+COSMETIC = json.loads(json.dumps(BAD))
+COSMETIC["design_intent"]["stance"] = BAD["design_intent"]["stance"] + ", balanced"
+SCRIPT["designPlannerAgent"] = [COSMETIC]      # the "replan" only edits prose
+SCRIPT["designReviewAgent"] = [{"thought": "no", "tool": "verdict",
+                                "pass": False, "issues": ["fix the finishing"]}]
+CALLS.clear()
+ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+
+check("the gate stopped BEFORE spending the second replan",
+      CALLS.count("designPlannerAgent") == 1,
+      f"{CALLS.count('designPlannerAgent')} replans")
+check("  ...and did not pay for a review of the identical plan",
+      CALLS.count("designReviewAgent") == 1,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+check("the findings still reach the builder", ctx.design_notes)
+check("  ...including the measured ones",
+      any("D1:" in n for n in ctx.design_notes), f"{ctx.design_notes}")
+
+# The guard must not fire on a replan that changed something real, or it would
+# cut the loop short on exactly the plans that were converging.
+section("a replan that changed a real number still gets its round")
+REAL = json.loads(json.dumps(BAD))
+REAL["parameters"] = [{"name": "wall", "value_mm": 3.5, "description": "w"}]
+SCRIPT["designPlannerAgent"] = [vary(REAL, 3), vary(REAL, 4)]
+CALLS.clear()
+ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+check("the loop ran to the cap as before",
+      CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+
+section("_plan_substance reads numbers, not prose")
+check("prose-only edits compare equal",
+      pipeline._plan_substance(BAD) == pipeline._plan_substance(COSMETIC))
+check("a changed parameter does not",
+      pipeline._plan_substance(BAD) != pipeline._plan_substance(REAL))
+ENVELOPE = json.loads(json.dumps(BAD))
+ENVELOPE["design_intent"]["envelope_mm"] = {"width": 120, "depth": 85,
+                                            "height": 95}
+check("a changed envelope does not — the built part is measured against it",
+      pipeline._plan_substance(BAD) != pipeline._plan_substance(ENVELOPE))
+check("a missing plan does not raise", pipeline._plan_substance(None))
+
 section("state formatting distinguishes a cone from a mug")
 # Same bounding box, different objects — this is exactly the case a render
 # review missed, so it has to be readable from the state text.
@@ -197,4 +270,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report(min_checks=27))
+raise SystemExit(report(min_checks=37))

@@ -943,6 +943,38 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
 # Stage: designReviewAgent — the design gate, before anything is built
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _plan_substance(plan: dict | None) -> str:
+    """The part of a plan that can change the built part, as a comparable key.
+
+    Everything the builder executes — `parameters` and `steps` — plus the one
+    intent field the harness measures the result against, `envelope_mm`. The
+    four PROSE fields of `design_intent` are deliberately excluded, because
+    rewriting them is exactly what a planner does INSTEAD of redesigning, and
+    seeing through that is the whole point of this key.
+
+    Observed 2026-07-29 (`20260729_154924`, "a standard coffee mug with a
+    handle"). The gate correctly rejected the plan twice, naming the same two
+    findings both times — a taper stated as 4 deg beside Ø85 → Ø60 over H100,
+    which is 7.1 deg, and an intent transcribed from the prompt's example. Round
+    two answered by adding the clause "with the handle positioned to balance the
+    mug". Round three answered by changing "4 deg" to "3.5 deg" — away from
+    7.1, toward the example's 3. Across all three rounds every parameter and
+    every step was byte-identical. That is 54 minutes and six agent calls, at
+    14-16 minutes each, to change one number in a sentence.
+
+    A further round cannot do what the previous one failed to do: the same
+    arithmetic runs on the same numbers and returns the same findings. So stop
+    buying rounds and hand the findings to the builder, exactly as the revision
+    cap already does. Nothing here can block a build.
+    """
+    plan = plan or {}
+    intent = plan.get("design_intent") or {}
+    return json.dumps({"parameters": plan.get("parameters"),
+                       "steps": plan.get("steps"),
+                       "envelope_mm": intent.get("envelope_mm")},
+                      sort_keys=True, default=str)
+
+
 def stage_design_gate(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
@@ -953,6 +985,10 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
     """
     previous_plan: dict | None = None
     previous_issues: list[str] = []
+    # Every plan this gate has already judged, by its buildable substance. A set
+    # rather than "the last one" so an A → B → A oscillation stops too: the
+    # findings on a plan already seen are the findings already returned.
+    seen_substance: set[str] = {_plan_substance(ctx.plan)}
     for revision in range(MAX_DESIGN_REVISIONS + 1):
         raise_if_cancelled()
         _stage_banner("Design review", "designReviewAgent")
@@ -1033,6 +1069,15 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
 
         previous_plan, previous_issues = ctx.plan, issues
         stage_plan(ctx, feedback=issues, log=log)
+        substance = _plan_substance(ctx.plan)
+        if substance in seen_substance:
+            ctx.design_notes = issues
+            console.print(f"  [{STYLE_WARNING}]building anyway — the replan left "
+                          f"every parameter, step and envelope unchanged[/]")
+            emit("design_verdict", passed=False, issues=issues,
+                 revision=revision + 1)
+            return {"pass": False, "issues": issues}
+        seen_substance.add(substance)
 
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
