@@ -566,6 +566,43 @@ what it was load-bearing for.
   revolved a triangle" and "this was never hollowed"; footprint catches "it
   balances on a point". These make stance and shape *measurable*, so review
   does not depend on a weak vision model noticing.
+- **`FUNCTIONAL_FIT` and `_cavity_findings` — every mechanism above this line
+  measures the OUTSIDE of the part, and a reported mug came back with the right
+  diameter, the right height, the right handle and a cavity too shallow to
+  drink from.** It reads correctly from every angle that does not look into it,
+  and every measured check passes it: the envelope is right, `bbox_fill` for a
+  30 mm cavity in a 95 tall mug is **0.44** against the 0.55 that blocks a
+  solid, `top_opening_mm2` is genuinely open, `base_footprint_mm2` stands, the
+  genus is 1. D4 asked "was this hollowed at all", which a dish satisfies.
+  The cause is upstream of the checks: **no logged plan has ever said how deep
+  its cavity goes.** `design_knowledge` gave dimensions for the body and none
+  for the inside, so the planner wrote "shell it, wall 3.5" and the one number
+  that decides whether a vessel works was left to whatever the build produced —
+  with nothing to compare against afterwards. So the fix is the plan saying it:
+  `FUNCTIONAL_FIT` derives `inner_dia`/`floor`/`cavity_depth`/`capacity_ml` in
+  that order and gives the capacity floors, `designPlannerAgent` must state the
+  cavity in the step that makes it, and `EXAMPLE_PLAN` carries a `cavity_depth`
+  whose 368 ml is checked in `test_knowledge_consistency` against the frustum
+  its own Ø78 → Ø65 taper builds.
+  **The blocking check is the solid left underneath, and its threshold is set
+  from the capacity rather than from tidiness.** On the Ø85 × 95 mug: a 25 mm
+  base leaves 334 ml, which is a heavy mug and a correct one, so nothing may be
+  said about it; the line lands at a 38 mm floor / 272 ml
+  (`FLOOR_HEIGHT_FRACTION`, double the 0.2 the prose asks for), and the
+  observed defect at 143 ml sits far past it. Scoped to the vessel families
+  whose height the table pins — an enclosure states a wall and no height
+  because its interior is set by what goes in it, and a lid with a 5 mm recess
+  in a 10 mm shell would trip any floor ratio.
+  The capacity comparison is **advisory and one-sided**, because π/4 × d² × h
+  is an upper bound on any interior that tapers or necks: coming out *above* a
+  stated capacity is ordinary (the example's own taper takes 437 to 368), while
+  coming out far below it is a claim no shape delivers. A two-sided band
+  reports a necked vase as defective — that is pinned as a test.
+  On the built side `_cavity_volume_findings` compares the part's volume with
+  the one the plan's own interior implies, since `bbox_fill` measures against a
+  constant and cannot see a half-depth cavity. Advisory, and silent until the
+  hollowing has actually run — a base body is *supposed* to weigh that at step
+  2, and the builder reads these findings mid-build.
 
 **A measured finding must be worded for the agent that receives it.** The same
 `design_checks` output reaches a reviewer, which records verdicts, and the
@@ -861,18 +898,26 @@ would reject.
 
 Where they conflict, **the family table wins** — it holds measured ranges; the
 rule is what gets fixed. That is not a preference, it is the observed record:
-six contradictions have been found this way and the general rule was wrong in
-all six (base ≥ 0.5 × height, the H/Ø bands, the two-finger opening, corner
-R = 0.15–0.25 × face, wall = Ø/25, and the accidental-cube rule — which flags a
-mug at Ø95 × H90, 6% apart and squarely inside the Coffee mug entry). The
-tables came from real objects; the rules were inferred over them, and inference
-lost every time. Check a new rule against every family it governs before
-trusting it.
+seven contradictions have been found this way and the general rule was wrong in
+all seven (base ≥ 0.5 × height, the H/Ø bands, the two-finger opening, corner
+R = 0.15–0.25 × face, wall = Ø/25, the accidental-cube rule — which flags a
+mug at Ø95 × H90, 6% apart and squarely inside the Coffee mug entry — and the
+capacity floors below). The tables came from real objects; the rules were
+inferred over them, and inference lost every time. Check a new rule against
+every family it governs before trusting it.
 
 The cube one was found by **making a rule executable** — `design_checks.py`
 drives every corner of every family range through `check_plan` and demands
 silence, which is a stronger test than reading the rule. Expect more of these
 when a rule moves from prose into code; the fix is always the rule.
+
+The seventh was found the same way and never reached a run: `FUNCTIONAL_FIT`
+first said a bottle must hold **≥ 500 ml**, and the table's smallest bottle —
+Ø60 × H200 — holds **451** as a *perfect cylinder*, less once it necks. The
+rule demanded a bottle the table forbids. `test_knowledge_consistency` now
+drives every stated capacity floor against the smallest object its family
+allows, hollowed to one wall of floor, so a floor that cannot be met fails
+rather than quietly steering the planner outside the table.
 
 - **`through_holes`** — *"A handle/grip is a loop you can get fingers through,
   not a flat plate"* is stated in `geometryAgent`'s own instructions and nothing

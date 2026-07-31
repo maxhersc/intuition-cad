@@ -138,6 +138,17 @@ the harness supplies it.
 - **`designPlannerAgent`** is the only agent that decides the part's actual
   design (form, proportions, feature order, finishing) rather than just its
   mechanics or manufacturability, so it gets the whole of `DESIGN_KNOWLEDGE`.
+  **It also decides whether the object WORKS, which is the half that was
+  missing.** A reported mug had the right diameter, the right height and the
+  right handle over a cavity too shallow to drink from — and the plan it was
+  built from never mentioned a cavity at all, because "shell it" is what the
+  prompt asked for and the knowledge described only the outside. The plan is
+  the only place an interior is visible, so `FUNCTIONAL_FIT` (in
+  `design_knowledge.py`) derives it and the planner must state the wall, the
+  floor, the depth and the capacity in the step that hollows the part.
+  `design_checks._cavity_findings` then blocks a cavity that leaves a slab
+  under it. Do not soften that instruction to "shell it, wall N": every check
+  downstream measures the outside, so an unstated cavity is unmeasurable.
   Its `design_intent` is what makes that decision *checkable*: the gate reads
   it before the build, and the builder and inspector are both held to it
   afterwards. Rams' ten principles live in `DESIGN_METHOD` as tie-breakers

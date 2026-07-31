@@ -209,6 +209,33 @@ check("  ...so the rule names the table as overriding it",
 check("  ...and says a part inside its family range is not a cube defect",
       "not\n  a cube defect" in PROPORTION or "not a cube defect" in PROPORTION)
 
+section("the capacity floors are true of the smallest object the table allows")
+# The seventh contradiction of the shape this file keeps finding, and it was
+# caught here rather than in a run: FUNCTION FIRST first said "bottle ≥ 500 ml"
+# — but the table's smallest bottle, Ø60 x H200, holds 451 as a PERFECT
+# cylinder and far less once it necks, so the rule demanded a bottle the table
+# forbids. A floor above what a family's own worst corner can hold sends the
+# planner outside the table it is told is authoritative.
+from agents.design_knowledge import FAMILIES as FAM_DATA  # noqa: E402
+from agents.design_knowledge import FUNCTIONAL_FIT as FIT  # noqa: E402
+
+FLOOR_FAMILY = {"coffee mug": "Coffee mug", "tumbler": "Tumbler / cup",
+                "bowl": "Bowl"}
+floors = re.findall(r"(coffee mug|tumbler|bowl) ≥ (\d+)", FIT)
+check("the knowledge states a capacity floor at all", len(floors) >= 3,
+      f"{floors}")
+for label, stated in floors:
+    fam = FAM_DATA[FLOOR_FAMILY[label]]
+    # The least the entry can hold: narrowest, shortest, thickest-walled, with
+    # one wall of floor under the cavity — the derivation FUNCTION FIRST gives.
+    wall = fam.wall[1]
+    held = (math.pi / 4 * (fam.dia[0] - 2 * wall) ** 2
+            * (fam.height[0] - wall) / 1000)
+    check(f"  the smallest {label} the table allows holds {held:.0f} ml, "
+          f"clearing the {stated} ml floor", held >= float(stated),
+          "the floor and the table cannot both be met — fix the FLOOR, the "
+          "table holds measured values")
+
 section("the machine-readable families agree with the prose table")
 # design_checks does arithmetic on FAMILIES; the agents read PROPORTION_LIBRARY.
 # Two copies of one number is the duplication this file exists to catch, so the
@@ -364,6 +391,44 @@ if None not in (bulge, section_dia, rim, foot, z0, z1):
     check("  ...which meets the finger-depth floor", depth >= 25,
           f"depth {depth:.1f}, floor 25")
 
+# The cavity: the one dimension that decides whether the object works, and the
+# one no logged plan ever stated. Every number in it has to fall out of the
+# ones beside it, or the example teaches a mug whose inside is a guess.
+from agents.design_knowledge import FUNCTIONAL_FIT  # noqa: E402
+
+cavity = PARAMS.get("cavity_depth")
+wall = PARAMS["wall"]
+step_depth = num(r"the inside runs ([\d.]+) deep")
+check("the example states how deep its cavity goes", cavity is not None,
+      f"parameters: {sorted(PARAMS)}")
+if cavity is not None:
+    check("  ...as body_height minus ONE wall of floor, which is what a "
+          "top-face shell leaves",
+          abs(cavity - (PARAMS["body_height"] - wall)) < 0.01,
+          f"{cavity} vs {PARAMS['body_height'] - wall}")
+    check("  ...and the hollowing step states the same depth the parameter does",
+          step_depth is not None and abs(step_depth - cavity) < 0.01,
+          f"step {step_depth}, parameter {cavity}")
+
+# The capacity it quotes, against the frustum its own diameters build: the
+# interior runs from (rim - 2 x wall) to (foot - 2 x wall).
+claimed_ml = num(r"([\d.]+) ml", STEPS)
+check("the example states what its mug holds", claimed_ml is not None,
+      f"{claimed_ml}")
+if None not in (claimed_ml, cavity, rim, foot):
+    d_rim, d_foot = rim - 2 * wall, foot - 2 * wall
+    real_ml = (math.pi / 12 * cavity
+               * (d_rim ** 2 + d_rim * d_foot + d_foot ** 2) / 1000)
+    check(f"  ...and Ø{d_rim:g} tapering to Ø{d_foot:g} over {cavity:g} really "
+          f"is {real_ml:.0f} ml", abs(real_ml - claimed_ml) < 5,
+          f"claimed {claimed_ml:g}, geometry gives {real_ml:.1f}")
+    floor_ml = re.search(r"coffee mug ≥ (\d+) ml", FUNCTIONAL_FIT)
+    check("the knowledge states what a mug has to hold", floor_ml is not None,
+          floor_ml.group(1) if floor_ml else "none")
+    if floor_ml:
+        check(f"  ...and the example clears it ({real_ml:.0f} ≥ "
+              f"{floor_ml.group(1)} ml)", real_ml >= float(floor_ml.group(1)))
+
 check("the handle section is the wall x 3 the derivation rule names",
       section_dia is not None and abs(section_dia - PARAMS["wall"] * 3) <= 1.0,
       f"section {section_dia}, wall x 3 = {PARAMS['wall'] * 3}")
@@ -385,4 +450,4 @@ check("no step of the example creates parameters and nothing else",
               for s in EXAMPLE_PLAN["steps"]),
       str([s[:40] for s in EXAMPLE_PLAN["steps"]]))
 
-raise SystemExit(report(min_checks=76))
+raise SystemExit(report(min_checks=90))
