@@ -237,6 +237,25 @@ for name in sorted(pipeline.BUILDER_AGENTS):
     check(f"  {name} can run scripts",
           "run_script" in pipeline.AGENT_TOOL_SPECS[name])
 
+# EVERY call for an agent, not just the first. The repair pass called
+# call_text_model with no model at all, so a geometryAgent repair went to
+# NVIDIA_MODEL however NVIDIA_CODE_MODEL was set — and that is the call where
+# the routing matters most, because the output being repaired is a whole Fusion
+# script inside a `script` field. Invisible on the default config, where the
+# two models are the same, which is how it survived.
+MODEL_CALLS = re.findall(r"llm\.call_text_model\((.*?)\)", PIPELINE_SRC_REF, re.S)
+check("every call_text_model in the pipeline names a model",
+      MODEL_CALLS and all("model=" in c for c in MODEL_CALLS),
+      f"{sum('model=' not in c for c in MODEL_CALLS)} of {len(MODEL_CALLS)} "
+      f"fall back to the default")
+repair = PIPELINE_SRC_REF[PIPELINE_SRC_REF.index("def _repair_agent_output"):]
+repair = repair[:repair.index("\ndef ")]
+check("  ...and the repair pass routes on the same rule as the first call",
+      "CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL" in repair)
+check("  ...which is the same expression get_agent_decision uses",
+      PIPELINE_SRC_REF.count(
+          "CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL") == 2)
+
 section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
 order = ["ISO", *llm.RENDER_VIEW_PATHS]
@@ -511,4 +530,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=183))
+raise SystemExit(report(min_checks=187))

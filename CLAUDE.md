@@ -911,6 +911,17 @@ inspector at all. Two guards, both with tests:
   `_retry_block` tells the agent to route around the helper rather than retry,
   and `design_checks` D0 reports a check that *could not run* instead of
   letting its silence read as a pass.
+- **The output-repair pass silently opted out of the model routing.**
+  `BUILDER_AGENTS -> CODE_MODEL` is a deliberate decision this file and
+  `agents/CLAUDE.md` both record, and `_repair_agent_output` called
+  `llm.call_text_model(prompt)` with no model — so a `geometryAgent` repair ran
+  on `NVIDIA_MODEL` however `NVIDIA_CODE_MODEL` was configured. That is the
+  call where the routing matters most: the output being repaired is a whole
+  Fusion script inside a `script` field, and this is the one request asking a
+  model to re-emit Python through a JSON string. Invisible on the default
+  config, where the two models are the same, which is exactly how it survived —
+  so `test_contracts` now asserts that **every** `call_text_model` in
+  `pipeline.py` names a model, rather than pinning the one call site.
 - **An agent emitting TWO tool calls used to kill the run.** `json.loads`
   reports `Extra data`, and the old fallback took the first `{` to the **last**
   `}` — which spans both objects and fails with the identical error, so the

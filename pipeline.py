@@ -424,8 +424,20 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
         f"Return ONLY a corrected JSON object — no markdown, no explanation.\n"
         f'It must have "thought" (string), "tool" (one of the below), and that '
         f"tool's required fields:\n{tool_lines}\n"
+        f"Preserve the content of every field exactly as it was — this is a "
+        f"repair of the JSON around it, not a rewrite of the answer.\n"
     )
-    return llm.call_text_model(repair_prompt)
+    # Routed like the call it is repairing. `BUILDER_AGENTS` -> CODE_MODEL is a
+    # deliberate decision documented in both CLAUDE.md files, and this path
+    # silently opted out of it: a geometryAgent repair went to NVIDIA_MODEL
+    # however NVIDIA_CODE_MODEL was configured. The bad output being repaired
+    # is a whole Fusion script inside a `script` field, so this is the call
+    # where the routing matters most — it is the one asked to re-emit Python
+    # through a JSON string. Invisible on the default config, where the two
+    # models are the same, which is exactly how it survived.
+    return llm.call_text_model(
+        repair_prompt,
+        model=CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL)
 
 
 def get_agent_decision(
