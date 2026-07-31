@@ -668,7 +668,19 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
         if abs(delta) > ENVELOPE_TOLERANCE:
             flag = f"   <-- OFF by {delta:+.0%}"
             off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
-            if got / want >= SCALE_ERROR_FACTOR or want / got >= SCALE_ERROR_FACTOR:
+            # Multiplied out rather than `want / got`, because `got` is a
+            # MEASUREMENT and can be zero. `want` cannot — it is guarded above
+            # — so `got / want` is safe, and the second ratio was not: a body
+            # with no extent on an axis took the whole review down with a
+            # ZeroDivisionError, out of a block that is only ever advisory.
+            # That is the same failure the `boxed` filter above already exists
+            # to prevent, left standing on the other side of the same
+            # arithmetic. A surface body is the ordinary way to get one (the
+            # add-in serialises every bRepBody, not only the solids, and
+            # reports `bbox_fill: None` for exactly this reason), and a
+            # zero-extent axis against a declared size is as gross as a scale
+            # error gets, so it lands on the branch that says stop and fix it.
+            if got / want >= SCALE_ERROR_FACTOR or got * SCALE_ERROR_FACTOR <= want:
                 gross = True
         rows.append(f"  {axis:<7} declared {want:.0f} mm   built {got:.1f} mm{flag}")
 

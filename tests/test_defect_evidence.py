@@ -191,6 +191,42 @@ check("one measurable body among unmeasurable ones is still used",
 empty = pipeline.PipelineContext(brief="x")
 empty.plan = {"design_intent": {"envelope_mm": DECLARED}}
 check("no state at all → silent", pipeline._envelope_check(empty) == "")
+
+# A body with NO EXTENT on an axis. The `boxed` filter above already exists so
+# an unmeasurable body cannot take the run down from inside a block that is
+# only ever advisory — and the same arithmetic then divided by the measurement
+# on its other side, so a zero-extent axis raised ZeroDivisionError mid-review.
+# A surface body is the ordinary way to get one: the add-in serialises every
+# bRepBody, not only the solids, and reports `bbox_fill: None` for exactly this
+# reason.
+for label, box in [
+    ("a flat surface body", {"min": [0, 0, 0], "max": [115, 85, 0]}),
+    ("a body with no extent at all", {"min": [0, 0, 0], "max": [0, 0, 0]}),
+]:
+    for audience in ("reviewer", "builder"):
+        try:
+            degenerate = pipeline._envelope_check(ctx_with(DECLARED, box), audience)
+        except Exception as exc:  # noqa: BLE001 — the bug being pinned
+            degenerate = f"RAISED {type(exc).__name__}"
+        check(f"{label} is reported to the {audience}, not raised",
+              "OFF by" in degenerate,
+              degenerate.strip().splitlines()[-1][:70] if degenerate else "(silent)")
+# ...and it lands on the branch that stops the build, since no unbuilt feature
+# explains an axis of zero.
+flat_builder = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 0]}), "builder")
+check("  ...as a scale error the builder must fix now",
+      "factor of several" in flat_builder)
+# The ordinary cases must grade exactly as before — this is a guard against
+# "fixed the crash, changed the verdicts".
+check("a half-size part is still OFF but not a scale error",
+      "OFF by" in (h := pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [57.5, 42.5, 47.5]}),
+          "builder")) and "factor of several" not in h)
+check("a tenth-size part is still a scale error",
+      "factor of several" in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [11.5, 8.5, 9.5]}),
+          "builder"))
 partial = pipeline._envelope_check(
     ctx_with({"height": 95}, GOOD_BOX))
 check("a partly declared envelope still reports the rest",
@@ -252,4 +288,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=62))
