@@ -357,13 +357,44 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     This is the check the design gate never had. The gate is the only review
     that can redesign rather than patch, and it was handed nothing but prose to
     judge — so the numbers in the plan reached the build unexamined.
+
+    EVERY CHECK THAT CAN STILL RUN, RUNS. This function used to open with
+    `if not isinstance(intent, dict): return findings`, which meant a
+    `design_intent` arriving in the wrong SHAPE turned the entire measured half
+    of the design gate off and returned a clean sheet. Not a narrow failure: a
+    plan with a 0.3 mm wall, a 12 mm handle opening, no hollowing step, no
+    finishing step and no envelope — five separate blocking findings — comes
+    back with zero when its intent is a string instead of an object. The
+    reviewer that sees that clean sheet is the one CLAUDE.md records as having
+    passed 12 of 12 logged plans, so nothing else would have stopped it either.
+
+    Nothing about `parameters`, `steps` or the spec needs the intent to be
+    well-formed, and `check_geometry` has always handled the same shape by
+    normalising it (`intent if isinstance(intent, dict) else {}`) rather than
+    giving up — so this was an oversight on one side of a pair, not a decision.
+    A malformed intent is now itself a blocking finding, and every check that
+    does not depend on it still reports.
     """
     findings: list[Finding] = []
-    intent = (plan or {}).get("design_intent")
-    if not isinstance(intent, dict):
-        return findings
+    raw_intent = (plan or {}).get("design_intent")
+    well_formed = isinstance(raw_intent, dict)
+    intent = raw_intent if well_formed else {}
 
-    findings += _intent_findings(intent)
+    if well_formed:
+        findings += _intent_findings(intent)
+    else:
+        # Subsumes both _intent_findings and the missing-envelope finding
+        # below: with no object there, neither has anything to read, and three
+        # findings for one root cause buries the fix under its own symptoms.
+        findings.append(Finding(
+            "D9",
+            f"design_intent is {type(raw_intent).__name__}, not an object. It "
+            f"has to be a JSON object with archetype, stance, key_move, "
+            f"finishing and envelope_mm — those five fields are what every "
+            f"stage after this one checks the part against, and in this shape "
+            f"none of them can be read. Re-emit the plan with design_intent as "
+            f"an object, as the output protocol shows it.",
+            blocking=True))
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -371,13 +402,14 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     envelope = _envelope(intent)
     if envelope is None:
-        findings.append(Finding(
-            "D9",
-            "design_intent.envelope_mm is missing or is not three positive "
-            "numbers. Nothing downstream can then measure the built part "
-            "against this plan. Declare width, depth and height in mm, in the "
-            "orientation the part actually stands in.",
-            blocking=True))
+        if well_formed:
+            findings.append(Finding(
+                "D9",
+                "design_intent.envelope_mm is missing or is not three positive "
+                "numbers. Nothing downstream can then measure the built part "
+                "against this plan. Declare width, depth and height in mm, in "
+                "the orientation the part actually stands in.",
+                blocking=True))
     else:
         findings += _envelope_findings(envelope, fam_name, fam, pinned, intent)
 
