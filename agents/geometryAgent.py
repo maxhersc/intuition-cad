@@ -315,6 +315,11 @@ SHELL (hollow the body, open the top face)
     print('rim loops', max(body.faces,
           key=lambda f: f.boundingBox.maxPoint.z).loops.count)   # 2 = open
 
+  The state you get back measures the same thing and is the one to trust:
+  "top opening N mm²" means the shell opened it, and "TOP SEALED" means it did
+  not. Read that line after every shell — if it says TOP SEALED, redo the shell
+  with the top face in the collection before building anything else on top.
+
   createInput WANTS AN ObjectCollection, NEVER A PYTHON LIST. Both of these
   have actually been sent, and Fusion answers with a C++ overload dump that
   names two prototypes and not the mistake:
@@ -448,13 +453,14 @@ DESIGN STATE (returned after every run_script / get_state)
 {"design_name": "...",
  "bodies": [{"name": "...", "volume_cm3": 0, "is_solid": true,
              "bbox_fill": 0.52, "base_footprint_mm2": 2827,
+             "top_opening_mm2": 4778,
              "bounding_box_mm": {"min": [0,0,0], "max": [100,100,50]}}],
  "sketches": [{"name": "...", "plane": "...", "profile_count": 1}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
 Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
 
-Two fields tell you the SHAPE, which the bounding box cannot — a mug and a
+Three fields tell you the SHAPE, which the bounding box cannot — a mug and a
 cone can share an envelope:
   bbox_fill            fraction of its own bounding box the body occupies.
                        ~1.0 block, ~0.79 cylinder, ~0.26 cone, and a properly
@@ -464,6 +470,13 @@ cone can share an envelope:
   base_footprint_mm2   flat area on the bottom. This is "can it stand up".
                        Near 0 means the part balances on a point or an edge —
                        for anything meant to sit on a surface, that is broken.
+  top_opening_mm2      the hole in the highest flat face — your check that the
+                       shell OPENED the vessel. Printed as "top opening N mm²",
+                       or "TOP SEALED" when it is zero. bbox_fill cannot tell
+                       you this: a body shelled with the top face left on
+                       weighs what a correct one weighs. TOP SEALED after a
+                       shell means fix the shell now, before anything is built
+                       on top of it.
 
 profile_count on a sketch is your closure check: 0 means the loop is open.
 

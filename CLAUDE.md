@@ -581,6 +581,20 @@ what it was load-bearing for.
   with D0 reporting that separately.
   The cause is one line: `fc.add(body)` instead of `fc.add(top)` shells with no
   face removed. Both cheatsheets now show that WRONG/RIGHT pair.
+  **And for a long time the number itself was printed to nobody.** The add-in
+  measured it, `design_checks` read it, and `format_state_for_prompt` — whose
+  own comment says a field the reviewers are told to read and the state never
+  prints "is a measurement that reaches nobody" — rendered `bbox_fill`,
+  `base_footprint_mm2`, `through_holes` and `max_overhang_deg`, and not this
+  one. So the builder got the state back straight after its own shell with no
+  sign that it had sealed the vessel, at the one moment the fix is a single
+  line and nothing is built on top of it yet; and the inspector, which falls
+  back to state-only review whenever the vision call degrades, had nothing
+  either. The blocking D4 finding did still fire — but only for a resolved
+  **vessel** family, so an unresolved or non-vessel part was sealed silently.
+  The state now prints `top opening N mm²` or `TOP SEALED`, `None` stays
+  silent (could-not-measure is not measured-and-sealed; D0 says so separately),
+  and both builder and inspector state-field lists name it.
 - **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
   cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
   revolved a triangle" and "this was never hollowed"; footprint catches "it

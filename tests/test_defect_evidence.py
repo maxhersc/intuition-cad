@@ -82,6 +82,37 @@ cone = state_text([body("MugBody", bbox_fill=0.26, base_footprint_mm2=0.0)])
 # (78.5%) from a shallow taper — the D2 discriminator.
 check("a cone's fill ratio is visible", "fills 26.0%" in cone)
 
+section("D4 SEALED — the half fill ratio provably cannot reach")
+# The measurement existed and reached nobody. `top_opening_mm2` was exported by
+# the add-in and read by design_checks, and the state text — the only thing the
+# builder sees after its own shell, and the only numbers the inspector gets
+# when the vision call degrades — never printed it. Volume cannot substitute:
+# a Ø85x95 mug with a 3.5 wall fills 0.148 of its box open and 0.173 sealed,
+# against the 0.55 that blocks a solid, so both read as correctly hollowed.
+sealed = state_text([body("MugBody", bbox_fill=0.173, top_opening_mm2=0.0)])
+open_top = state_text([body("MugBody", bbox_fill=0.148, top_opening_mm2=4778.4)])
+check("a sealed vessel says so in the state", "TOP SEALED" in sealed)
+check("  ...naming the cause, which is one line of the shell script",
+      "top face left on" in sealed)
+check("an open vessel reports its opening instead",
+      "top opening 4778 mm²" in open_top and "TOP SEALED" not in open_top)
+check("  ...and fill ratio alone could NOT have separated them",
+      abs(0.173 - 0.148) < 0.05 and "fills 17.3%" in sealed
+      and "fills 14.8%" in open_top)
+check("an add-in that cannot measure it stays silent, rather than 'sealed'",
+      "TOP SEALED" not in state_text([body("Odd", top_opening_mm2=None)])
+      and "top opening" not in state_text([body("Odd", top_opening_mm2=None)]))
+# The builder is the audience that matters most: it reads the state
+# immediately after its own shell, when the fix is one line and nothing has
+# been built on top of the mistake yet.
+GEOM_SRC = (ROOT / "agents" / "geometryAgent.py").read_text()
+check("the builder's state-field list documents it",
+      "top_opening_mm2" in GEOM_SRC)
+check("  ...and its SHELL recipe points at the same words the state prints",
+      "TOP SEALED" in GEOM_SRC)
+check("the inspector's state-field list documents it too",
+      "top_opening_mm2" in (ROOT / "agents" / "analysisAgent.py").read_text())
+
 section("D5 DISJOINT — separate bodies that should be one")
 two = state_text([body("MugBody"), body("Handle", volume_cm3=8.0)])
 check("body count is visible", "Bodies (2)" in two)
@@ -221,4 +252,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=55))

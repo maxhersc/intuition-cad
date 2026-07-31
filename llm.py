@@ -614,6 +614,23 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += f"  base {foot:.0f} mm²"
                 if foot < 1.0:
                     extra += " (NO FLAT BASE — cannot stand)"
+            # Is the cavity OPEN? bbox_fill proves one exists and cannot prove
+            # it is reachable: a mug shelled without removing the top face
+            # weighs 0.173 against a correct one's 0.148, so both clear the
+            # 0.55 that blocks a solid, and an observed part was exactly that
+            # sealed canister. This is the only number that separates them, and
+            # it was measured by the bridge, read by design_checks, and printed
+            # to nobody — so the builder that had just sealed a vessel got the
+            # state back with no sign of it, and the inspector judging by eye
+            # had none either. `None` stays silent: could-not-measure is not
+            # measured-and-sealed, and D0 reports that difference separately.
+            opening = b.get("top_opening_mm2")
+            if isinstance(opening, (int, float)) and not isinstance(opening, bool):
+                if opening > 0:
+                    extra += f"  top opening {opening:.0f} mm²"
+                else:
+                    extra += ("  TOP SEALED (no opening — shelled with the top "
+                              "face left on)")
             # Topology and manufacturability. A field the reviewers are told to
             # read and the state never prints is a measurement that reaches
             # nobody — which is what happened here to `bbox_fill`'s precision,
