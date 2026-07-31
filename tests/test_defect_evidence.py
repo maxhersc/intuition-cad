@@ -82,6 +82,37 @@ cone = state_text([body("MugBody", bbox_fill=0.26, base_footprint_mm2=0.0)])
 # (78.5%) from a shallow taper — the D2 discriminator.
 check("a cone's fill ratio is visible", "fills 26.0%" in cone)
 
+section("D4 SEALED — the half fill ratio provably cannot reach")
+# The measurement existed and reached nobody. `top_opening_mm2` was exported by
+# the add-in and read by design_checks, and the state text — the only thing the
+# builder sees after its own shell, and the only numbers the inspector gets
+# when the vision call degrades — never printed it. Volume cannot substitute:
+# a Ø85x95 mug with a 3.5 wall fills 0.148 of its box open and 0.173 sealed,
+# against the 0.55 that blocks a solid, so both read as correctly hollowed.
+sealed = state_text([body("MugBody", bbox_fill=0.173, top_opening_mm2=0.0)])
+open_top = state_text([body("MugBody", bbox_fill=0.148, top_opening_mm2=4778.4)])
+check("a sealed vessel says so in the state", "TOP SEALED" in sealed)
+check("  ...naming the cause, which is one line of the shell script",
+      "top face left on" in sealed)
+check("an open vessel reports its opening instead",
+      "top opening 4778 mm²" in open_top and "TOP SEALED" not in open_top)
+check("  ...and fill ratio alone could NOT have separated them",
+      abs(0.173 - 0.148) < 0.05 and "fills 17.3%" in sealed
+      and "fills 14.8%" in open_top)
+check("an add-in that cannot measure it stays silent, rather than 'sealed'",
+      "TOP SEALED" not in state_text([body("Odd", top_opening_mm2=None)])
+      and "top opening" not in state_text([body("Odd", top_opening_mm2=None)]))
+# The builder is the audience that matters most: it reads the state
+# immediately after its own shell, when the fix is one line and nothing has
+# been built on top of the mistake yet.
+GEOM_SRC = (ROOT / "agents" / "geometryAgent.py").read_text()
+check("the builder's state-field list documents it",
+      "top_opening_mm2" in GEOM_SRC)
+check("  ...and its SHELL recipe points at the same words the state prints",
+      "TOP SEALED" in GEOM_SRC)
+check("the inspector's state-field list documents it too",
+      "top_opening_mm2" in (ROOT / "agents" / "analysisAgent.py").read_text())
+
 section("D5 DISJOINT — separate bodies that should be one")
 two = state_text([body("MugBody"), body("Handle", volume_cm3=8.0)])
 check("body count is visible", "Bodies (2)" in two)
@@ -160,6 +191,42 @@ check("one measurable body among unmeasurable ones is still used",
 empty = pipeline.PipelineContext(brief="x")
 empty.plan = {"design_intent": {"envelope_mm": DECLARED}}
 check("no state at all → silent", pipeline._envelope_check(empty) == "")
+
+# A body with NO EXTENT on an axis. The `boxed` filter above already exists so
+# an unmeasurable body cannot take the run down from inside a block that is
+# only ever advisory — and the same arithmetic then divided by the measurement
+# on its other side, so a zero-extent axis raised ZeroDivisionError mid-review.
+# A surface body is the ordinary way to get one: the add-in serialises every
+# bRepBody, not only the solids, and reports `bbox_fill: None` for exactly this
+# reason.
+for label, box in [
+    ("a flat surface body", {"min": [0, 0, 0], "max": [115, 85, 0]}),
+    ("a body with no extent at all", {"min": [0, 0, 0], "max": [0, 0, 0]}),
+]:
+    for audience in ("reviewer", "builder"):
+        try:
+            degenerate = pipeline._envelope_check(ctx_with(DECLARED, box), audience)
+        except Exception as exc:  # noqa: BLE001 — the bug being pinned
+            degenerate = f"RAISED {type(exc).__name__}"
+        check(f"{label} is reported to the {audience}, not raised",
+              "OFF by" in degenerate,
+              degenerate.strip().splitlines()[-1][:70] if degenerate else "(silent)")
+# ...and it lands on the branch that stops the build, since no unbuilt feature
+# explains an axis of zero.
+flat_builder = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 0]}), "builder")
+check("  ...as a scale error the builder must fix now",
+      "factor of several" in flat_builder)
+# The ordinary cases must grade exactly as before — this is a guard against
+# "fixed the crash, changed the verdicts".
+check("a half-size part is still OFF but not a scale error",
+      "OFF by" in (h := pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [57.5, 42.5, 47.5]}),
+          "builder")) and "factor of several" not in h)
+check("a tenth-size part is still a scale error",
+      "factor of several" in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [11.5, 8.5, 9.5]}),
+          "builder"))
 partial = pipeline._envelope_check(
     ctx_with({"height": 95}, GOOD_BOX))
 check("a partly declared envelope still reports the rest",
@@ -221,4 +288,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=62))

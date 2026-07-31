@@ -351,6 +351,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | General model for the reasoning agents |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
+| `NVIDIA_NO_THINK` | `0` | Send a `/no_think` system turn with every call. Needed by reasoning models — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
 
@@ -370,6 +371,16 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 > within months of being set, and a third turned out to require account
 > access this project's testing key didn't have. It now defaults to
 > `NVIDIA_MODEL` — known to work — rather than guessing again.
+>
+> **Reasoning models need `NVIDIA_NO_THINK=1`.** Several of the fastest models
+> this endpoint offers are reasoning models, and they answer in
+> `reasoning_content` while leaving `content` empty — which every agent here
+> reads as an empty response, so the run dies looking like an outage. Setting
+> `NVIDIA_NO_THINK=1` sends the `/no_think` system turn that suppresses it.
+> Bench a candidate the way the pipeline will call it:
+> `python model_bench.py --candidates --no-think`. A model that passes only
+> with `--no-think` needs the env var set too; one that passes without it
+> doesn't, and leaving the var off costs nothing.
 
 Other knobs (edit `llm.py` / `pipeline.py`):
 

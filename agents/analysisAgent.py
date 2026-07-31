@@ -80,6 +80,16 @@ evidence and you do not need the render to trust them:
                        it has no taper at all, so if the plan declared one the
                        silhouette was never built and the part is the primitive
                        the design meant to move away from (D2).
+  top_opening_mm2      the hole in the part's highest flat face. This is the
+                       one number that separates a mug from a SEALED canister,
+                       and fill ratio cannot: a vessel shelled without removing
+                       the top face weighs almost exactly what a correct one
+                       weighs, so it clears every volume check. The state
+                       prints "TOP SEALED" when it is zero — that is D4 and a
+                       failure, not a nitpick. A sealed vessel holds nothing
+                       and cannot be made: powder, resin and support have no
+                       way out. Printed only when the bridge could measure it,
+                       so its ABSENCE means unknown, never "open".
   through_holes        how many holes go THROUGH the solid. A handle you can
                        get fingers through makes this 1; a slab stuck on the
                        side leaves it 0, and the two look alike in every other

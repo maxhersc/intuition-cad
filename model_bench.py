@@ -75,7 +75,12 @@ REQUIRED_KEYS = {"thought", "tool", "summary"}
 #: shortens the reply, though nothing here depends on that any more: both probes
 #: now send no max_tokens at all, because a cap measured this tool rather than
 #: the model and cost a working candidate its verdict. See `_verdict_plan`.
-NO_THINK = "/no_think"
+#:
+#: Taken from llm.py rather than spelled again here. The pipeline sends this
+#: exact string when NVIDIA_NO_THINK is set, and a bench measuring a DIFFERENT
+#: string would be grading a call the pipeline never makes — which is the whole
+#: value of the --no-think column.
+NO_THINK = llm.NO_THINK_TURN
 
 
 def _client():
@@ -341,7 +346,8 @@ def main() -> int:
     print(f"Endpoint reachable — {len(available)} models listed.")
     print("Configured: " + ", ".join(f"{label} = {m}" for label, m in configured))
     if args.no_think:
-        print(f"Sending a {NO_THINK} system turn.")
+        print(f"Sending a {NO_THINK} system turn "
+              f"(the pipeline sends the same one when NVIDIA_NO_THINK=1).")
     print()
 
     if args.design:
@@ -378,7 +384,16 @@ def main() -> int:
               f"NVIDIA_MODEL ({current:.1f}s). A run makes tens of sequential "
               f"calls, so this is the difference between finishing and not — "
               f"but judge design quality from a real run before switching.")
+    # Both lines, when --no-think was used. The model alone is half the
+    # setting: a reasoning model configured WITHOUT the system turn it was
+    # measured under answers in `reasoning_content`, every agent reads an empty
+    # `content`, and the run dies looking like an outage — which is exactly the
+    # trap `llm.message_text` exists to name.
     print("Set it in .env, e.g.  NVIDIA_MODEL=" + best)
+    if args.no_think:
+        print("...and NVIDIA_NO_THINK=1, which is how it was measured here. "
+              "Without it the pipeline sends no system turn and a reasoning "
+              "model's answer never reaches `content`.")
     return 0
 
 

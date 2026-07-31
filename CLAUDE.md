@@ -115,6 +115,24 @@ Two gotchas that bite constantly:
 - `self_correction_logs/{timestamp}/` — per-run logs (spec, plan, design verdict,
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
+  **`summary.txt` is written on every exit, and used not to be** — which is
+  why this file could say in one breath that the logs are the primary debugging
+  tool and that *no run has ever written a `summary.txt`*. Both were true and
+  they were the same fact: the write sat at the bottom of `run_pipeline`, past
+  the materials review, so it happened only on the one path the whole record
+  says almost never runs. The runs actually worth reading — cancelled at step
+  19, dead on a `PipelineError`, abandoned after an hour — left a numbered pile
+  of decision/response pairs with **no verdict on it at all**, and "where did
+  this get to, and why did it stop" meant reading the pile backwards.
+  `_write_outcome` records how the run ended, the stage it was in when it
+  stopped, and every build attempt with its steps/scripts/failures — the last
+  of these because `ctx.build_outcome` holds only the *latest*, which is what
+  the agents need and loses the phase that took three tries. Best-effort by
+  construction, and the exception is re-raised untouched: a run already ending
+  badly must not end worse because its epitaph could not be written, and
+  swallowing the error to write a file would be a worse bug than the one being
+  fixed (the GUI turns that exception into its error banner). Both halves are
+  tested.
 
 ## Every run starts in a clean document — it never used to, and that was the single most expensive fact about this system
 
@@ -247,6 +265,26 @@ JSON object with the required keys — and nothing about whether the model
 reasons well about form. The two fast entries above are reasoning models; the
 49B needs a `/no_think` system turn, and with thinking off its design judgement
 is untested here.
+
+**And until now the pipeline could not send that system turn at all, so the
+whole route out of the bottleneck ended at a switch that did not exist.**
+`message_text` told the user to "send a `/no_think` system turn",
+`.env.example` said reasoning models "usually need" one, and `model_bench.py
+--no-think` graded them that way — while `call_text_model` sent a single user
+message and nothing anywhere could add a system role. So the one documented
+path from the measured problem (52–212 s a call on the default, 2.2 s on
+`nvidia/llama-3.3-nemotron-super-49b-v1.5`) to a fix was: bench the fast model,
+watch it pass, configure it, and have every agent read an empty `content` while
+the error message repeats advice you cannot take. `NVIDIA_NO_THINK=1` sends it,
+off by default so nothing changes for a model that does not need it.
+`llm.chat_messages()` is the single place that builds a message list, because
+the vision path built its own — a reviewer thinking while the builders do not
+is a run whose two halves behave differently for no visible reason — and
+`model_bench` now imports `llm.NO_THINK_TURN` rather than spelling the string
+again, since a bench measuring a different string grades a call the pipeline
+never makes. **This does not change the default and settles nothing about which
+model is right**; it only makes the answer reachable, which the sections above
+say it has to be before a real run can judge.
 
 **First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
 configured default for both roles):**
@@ -561,6 +599,20 @@ what it was load-bearing for.
   with D0 reporting that separately.
   The cause is one line: `fc.add(body)` instead of `fc.add(top)` shells with no
   face removed. Both cheatsheets now show that WRONG/RIGHT pair.
+  **And for a long time the number itself was printed to nobody.** The add-in
+  measured it, `design_checks` read it, and `format_state_for_prompt` — whose
+  own comment says a field the reviewers are told to read and the state never
+  prints "is a measurement that reaches nobody" — rendered `bbox_fill`,
+  `base_footprint_mm2`, `through_holes` and `max_overhang_deg`, and not this
+  one. So the builder got the state back straight after its own shell with no
+  sign that it had sealed the vessel, at the one moment the fix is a single
+  line and nothing is built on top of it yet; and the inspector, which falls
+  back to state-only review whenever the vision call degrades, had nothing
+  either. The blocking D4 finding did still fire — but only for a resolved
+  **vessel** family, so an unresolved or non-vessel part was sealed silently.
+  The state now prints `top opening N mm²` or `TOP SEALED`, `None` stays
+  silent (could-not-measure is not measured-and-sealed; D0 says so separately),
+  and both builder and inspector state-field lists name it.
 - **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
   cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
   revolved a triangle" and "this was never hollowed"; footprint catches "it
@@ -677,6 +729,25 @@ inspector at all. Two guards, both with tests:
     because a build that alternates a failing operation with successful ones
     never runs up a streak. Checked **before** the agent call, not after the
     step — the call is the thing that costs 60–1000 s.
+  - **`_stall_reason` also stops a build that never fails and never builds.**
+    Both thresholds above count **failures**, and a builder that only calls
+    `get_state`, or only asks questions, has failed nothing — both are recorded
+    `status: "success"`, which is the same reading `_scripts()` exists to
+    prevent. Measured: a builder answering `get_state` every turn and one
+    answering `pause` every turn each ran the **full 40-step cap** — forty agent
+    calls at 60–1000 s, no script sent, the geometry untouched, and in the pause
+    case forty consecutive questions put to the user. `STALL_IDLE_STEPS` is
+    `MAX_PAUSE_ROUNDS`, which is not a new number but the cap every *other*
+    stage already had: `run_stage_with_pause` enforces it and the builder loop,
+    which handles `pause` inline, never did. Widened to cover `get_state` for
+    the reason that makes it safe — two `get_state` calls with no script between
+    them return the **same** state, so after the first there is nothing new to
+    read. Reading the state between every script stays free, which matters more
+    than the catch: the builder is *told* to verify its work, and a guard that
+    punished it would fight the prompt. `_idle_block` carries the warning one
+    step ahead, because `_retry_block` structurally cannot — it returns `""`
+    unless the last **script** failed, and a builder that has only called
+    `get_state` has no last script at all.
   - **`MAX_PHASE_BUILDER_STEPS` bounds the phase, not just one build.** Every
     attempt draws on one budget, and when it is gone — or when a build stalled
     — the loop hands back to the user instead of starting another builder. A
@@ -840,6 +911,17 @@ inspector at all. Two guards, both with tests:
   `_retry_block` tells the agent to route around the helper rather than retry,
   and `design_checks` D0 reports a check that *could not run* instead of
   letting its silence read as a pass.
+- **The output-repair pass silently opted out of the model routing.**
+  `BUILDER_AGENTS -> CODE_MODEL` is a deliberate decision this file and
+  `agents/CLAUDE.md` both record, and `_repair_agent_output` called
+  `llm.call_text_model(prompt)` with no model — so a `geometryAgent` repair ran
+  on `NVIDIA_MODEL` however `NVIDIA_CODE_MODEL` was configured. That is the
+  call where the routing matters most: the output being repaired is a whole
+  Fusion script inside a `script` field, and this is the one request asking a
+  model to re-emit Python through a JSON string. Invisible on the default
+  config, where the two models are the same, which is exactly how it survived —
+  so `test_contracts` now asserts that **every** `call_text_model` in
+  `pipeline.py` names a model, rather than pinning the one call site.
 - **An agent emitting TWO tool calls used to kill the run.** `json.loads`
   reports `Extra data`, and the old fallback took the first `{` to the **last**
   `}` — which spans both objects and fails with the identical error, so the
@@ -857,9 +939,34 @@ inspector at all. Two guards, both with tests:
   conversion above. Nothing is sent, nothing in
   the design changes, and the agent gets a precise correction. It only flags
   what is *certainly* wrong: a false positive would block a valid build, so the
-  name scan deliberately over-approximates what counts as defined — and after
-  `PREFLIGHT_OVERRIDE_AFTER` rejections of the same script it steps aside and
-  lets Fusion judge, so the heuristic can never permanently block a build.
+  name scan deliberately over-approximates what counts as defined. **The one
+  gap in that over-approximation was `match`**, which is the only Python
+  construct that binds a name with no `Name` node anywhere — the identifier
+  sits on the pattern — so all four binding forms (`case n:`, `case [a, *rest]:`,
+  `case {**rest}:`, `case P(x=got):`) came back as undefined and a valid script
+  was stopped before Fusion. Worse than a bare rejection: the "did you mean"
+  hint is drawn from the builtins, so the agent was told *"`got` is not
+  defined. Did you mean `oct`?"* and sent after a typo it had not made.
+  `MatchAs` / `MatchStar` / `MatchMapping.rest` are the whole of it — of the
+  eight pattern nodes no other one introduces an identifier. And after
+  `PREFLIGHT_OVERRIDE_AFTER` rejections it steps aside and lets Fusion judge,
+  so the heuristic can never permanently block a build.
+  **That override counts OBJECTIONS, and counting scripts made it unreachable
+  in the only case it exists for.** The rejection message ends *"Fix these and
+  resend"*, so the agent sends different code every step — that is the
+  instructed response — and a same-script counter never leaves zero. Driven
+  against a builder that reworded its script around one objection each step,
+  the override fired **zero times and not one script reached Fusion**; the
+  build then stalled out on a heuristic's verdict Fusion was never asked to
+  confirm. `llm.preflight_objections()` reads the bullets back out of the
+  rendered message — the only form the harness keeps — and the count is per
+  objection across every rejected script. Still narrow in both directions: a
+  builder making a genuinely *different* mistake each step never trips it
+  (nothing repeats, and it is being told something new each time), and an
+  objection already raised twice keeps its count when a second one is fixed
+  alongside it, which keying on the whole message would have reset. All three
+  are tests, and the reworded-script pair fails when the old version is put
+  back.
 - **`_retry_block` escalates on two different patterns** — the same error
   repeating (agent re-sending one bad call) *and* a run of `STUCK_AFTER_FAILURES`
   failures with different errors (agent guessing at the API). Only checking the

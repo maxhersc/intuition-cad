@@ -96,6 +96,27 @@ MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-in
 CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
+
+#: The system turn NVIDIA's reasoning models accept to skip thinking. Shared
+#: with model_bench.py rather than duplicated: the bench measures a model with
+#: this turn and the pipeline then has to send the SAME string, or the bench's
+#: verdict is about a call the pipeline never makes.
+NO_THINK_TURN = "/no_think"
+
+#: Whether to send it. Off by default, so nothing changes for a model that
+#: does not need it.
+#:
+#: This exists because the advice was unfollowable. `message_text` below tells
+#: the user to "send a /no_think system turn", `.env.example` says reasoning
+#: models "usually need" one, and `model_bench.py --no-think` measures them
+#: that way — while call_text_model sent a single user message and nothing in
+#: the pipeline could send a system turn at all. So the one path from the
+#: measured problem (52-212 s per call on the default, against 2.2 s on
+#: nvidia/llama-3.3-nemotron-super-49b-v1.5) to a fix ended at an error message
+#: naming a switch that did not exist: configure that model and every agent
+#: reads an empty `content` and the run dies.
+NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "").strip().lower() \
+                           in {"1", "true", "yes", "on"}
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -593,6 +614,23 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += f"  base {foot:.0f} mm²"
                 if foot < 1.0:
                     extra += " (NO FLAT BASE — cannot stand)"
+            # Is the cavity OPEN? bbox_fill proves one exists and cannot prove
+            # it is reachable: a mug shelled without removing the top face
+            # weighs 0.173 against a correct one's 0.148, so both clear the
+            # 0.55 that blocks a solid, and an observed part was exactly that
+            # sealed canister. This is the only number that separates them, and
+            # it was measured by the bridge, read by design_checks, and printed
+            # to nobody — so the builder that had just sealed a vessel got the
+            # state back with no sign of it, and the inspector judging by eye
+            # had none either. `None` stays silent: could-not-measure is not
+            # measured-and-sealed, and D0 reports that difference separately.
+            opening = b.get("top_opening_mm2")
+            if isinstance(opening, (int, float)) and not isinstance(opening, bool):
+                if opening > 0:
+                    extra += f"  top opening {opening:.0f} mm²"
+                else:
+                    extra += ("  TOP SEALED (no opening — shelled with the top "
+                              "face left on)")
             # Topology and manufacturability. A field the reviewers are told to
             # read and the state never prints is a measurement that reaches
             # nobody — which is what happened here to `bbox_fill`'s precision,
@@ -784,6 +822,26 @@ class _BoundNames(ast.NodeVisitor):
         self.generic_visit(node)
 
     visit_Global = visit_Nonlocal = _visit_scope_decl
+
+    # A `match` statement binds names WITHOUT a Name node anywhere: the
+    # identifier lives on the pattern itself, so every capture read as an
+    # undefined name and a valid script was rejected before Fusion — with a
+    # hint invented off the builtins ("`got` is not defined. Did you mean
+    # `oct`?"), which would send the agent after a typo it did not make.
+    #
+    # These three are the whole of it. Of the eight pattern nodes only
+    # MatchAs (`case n:`, `case [x] as pair:`), MatchStar (`case [a, *rest]:`)
+    # and MatchMapping's `rest` (`case {**rest}:`) introduce an identifier;
+    # MatchClass's kwd_attrs are attribute names being READ, and any name it
+    # binds is a MatchAs underneath. Each is optional in the grammar —
+    # `case _:` is a MatchAs with no name — hence the guards.
+    def _visit_pattern_binding(self, node):
+        name = getattr(node, "name", None) or getattr(node, "rest", None)
+        if name:
+            self.names.add(name)
+        self.generic_visit(node)
+
+    visit_MatchAs = visit_MatchStar = visit_MatchMapping = _visit_pattern_binding
 
 
 def _called_name(node: ast.AST) -> str | None:
@@ -1048,9 +1106,40 @@ def check_script(script: str) -> str | None:
         return None
     return (
         "The script was NOT sent to Fusion — it would have failed immediately:\n"
-        + "\n".join(f"  • {p}" for p in problems)
+        + "\n".join(f"{PREFLIGHT_BULLET}{p}" for p in problems)
         + "\nFix these and resend. Nothing in the design has changed."
     )
+
+
+#: How each problem is marked in a check_script() message, so the objections
+#: can be read back out of one. Kept beside the renderer deliberately: a parser
+#: that lives somewhere else silently returns nothing the moment the format
+#: moves, and this one decides whether a build is allowed to reach Fusion.
+PREFLIGHT_BULLET = "  • "
+
+
+def preflight_objections(message: str | None) -> list[str]:
+    """The individual objections inside a check_script() message.
+
+    The rendered message is the only form the harness keeps — it is what the
+    agent was shown and what the step records — so the override that stops this
+    heuristic blocking a build forever has to read the objections back out of
+    it. Keying that override on the SCRIPT TEXT instead does not work, because
+    the message the agent receives tells it to "fix these and resend": varying
+    the script is the instructed response, so an identical-script counter is
+    keyed on the one thing the prompt discourages. Measured on a builder that
+    reworded its script every step around a single objection: the override
+    never fired once and not one script reached Fusion.
+
+    The syntax-error and empty-script branches return a single sentence with no
+    bullets; that is one objection, not none.
+    """
+    if not message:
+        return []
+    found = [line[len(PREFLIGHT_BULLET):].strip()
+             for line in message.splitlines()
+             if line.startswith(PREFLIGHT_BULLET)]
+    return found or [message.strip()]
 
 
 #: `NameError: name 'x' is not defined` out of a Fusion script.
@@ -1454,10 +1543,11 @@ def message_text(response, model: str) -> str:
         raise PipelineError(
             f"`{model}` returned an empty `content` and put its answer in "
             f"`reasoning_content` — it is a REASONING model, and every agent "
-            f"here reads `content`. Either send a '/no_think' system turn, or "
-            f"configure a non-reasoning model. Run `python model_bench.py "
-            f"--candidates` to see which ones satisfy this pipeline's contract "
-            f"and how fast they are. (It began: {thought.strip()[:120]!r})"
+            f"here reads `content`. Set NVIDIA_NO_THINK=1 in .env to send it a "
+            f"'{NO_THINK_TURN}' system turn, or configure a non-reasoning "
+            f"model. Run `python model_bench.py --candidates` to see which ones "
+            f"satisfy this pipeline's contract and how fast they are. "
+            f"(It began: {thought.strip()[:120]!r})"
         )
     raise PipelineError(
         f"`{model}` returned an empty response with no reasoning trace. If this "
@@ -1465,12 +1555,28 @@ def message_text(response, model: str) -> str:
     )
 
 
+def chat_messages(content) -> list[dict]:
+    """The message list for one agent turn, honouring NVIDIA_NO_THINK.
+
+    *content* is either a prompt string or an OpenAI content-parts list (the
+    vision path builds one to attach the render). Both call sites go through
+    here so the two cannot disagree about whether the system turn was sent —
+    a reviewer silently thinking while the builders do not would make the two
+    halves of a run behave differently for no visible reason.
+    """
+    messages = []
+    if NO_THINK:
+        messages.append({"role": "system", "content": NO_THINK_TURN})
+    messages.append({"role": "user", "content": content})
+    return messages
+
+
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
     def _do_call():
         return _get_client().chat.completions.create(
             model=model or MODEL,
-            messages=[{"role": "user", "content": prompt}],
+            messages=chat_messages(prompt),
         )
     try:
         response = call_interruptibly(_do_call)

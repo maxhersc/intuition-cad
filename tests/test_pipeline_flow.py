@@ -610,6 +610,80 @@ check("the plan is recorded", "designPlannerAgent" in logged)
 check("the design verdict is recorded", "designReviewAgent" in logged)
 check("builder steps are recorded", "geometryAgent" in logged)
 
+section("...and the log says how the run ENDED")
+# CLAUDE.md calls self_correction_logs/ the primary debugging tool and records
+# in the same breath that no run had ever written a summary.txt. Both were
+# true, and they were the same fact: the write sat at the bottom of
+# run_pipeline, past the materials review, so it happened only on the path this
+# project's whole record says almost never runs. The runs worth debugging —
+# cancelled at step 19, dead on a PipelineError — left a numbered pile of
+# decision/response pairs with no verdict on it at all.
+done_text = (tmp / "summary.txt").read_text()
+check("a completed run records that it completed", "ended:  completed" in done_text)
+check("  ...and how far it got", "reached: finished" in done_text)
+check("  ...and the brief, so the file stands on its own",
+      "make me a mug" in done_text)
+check("  ...and every build attempt, not just the last",
+      done_text.count("geometry ") >= 1 and "build attempts:" in done_text)
+
+
+def outcome_of(fail_at, exc):
+    """Run the pipeline again, raising *exc* from the *fail_at* stage.
+    Returns the summary.txt it left behind."""
+    where = Path(tempfile.mkdtemp(prefix="ai_cad_end_"))
+    llm.create_run_log_dir = lambda brief: where
+    real = getattr(pipeline, fail_at)
+
+    def boom(*a, **k):
+        raise exc
+
+    setattr(pipeline, fail_at, boom)
+    try:
+        pipeline.run_pipeline("make me a mug")
+    except BaseException:                       # noqa: BLE001 — re-raised below
+        pass
+    finally:
+        setattr(pipeline, fail_at, real)
+    path = where / "summary.txt"
+    return path.read_text() if path.exists() else ""
+
+
+cancelled = outcome_of("stage_plan",
+                       pipeline.PipelineCancelled("stopped by user"))
+check("a cancelled run still writes a summary", cancelled != "",
+      "this is the case that never wrote one")
+check("  ...saying it was cancelled, not that it finished",
+      "ended:  cancelled" in cancelled and "completed" not in cancelled)
+# "reached" is the stage the run was IN when it stopped, not the last one it
+# finished — which is the useful reading: it names the stage that failed.
+check("  ...and naming the stage it died in",
+      "reached: plan" in cancelled, cancelled.splitlines()[1])
+
+failed = outcome_of("stage_design_gate", llm.PipelineError("gate blew up"))
+check("a failed run writes one too", failed != "")
+check("  ...naming the exception type, which the pile of steps cannot show",
+      "PipelineError" in failed)
+check("  ...and the message", "gate blew up" in failed)
+check("  ...and how far it got before that", "reached: design gate" in failed,
+      failed.splitlines()[1])
+
+# The exception must still reach the caller — the GUI turns it into the error
+# banner, and swallowing it to write a file would be a worse bug than the one
+# being fixed.
+llm.create_run_log_dir = lambda brief: Path(tempfile.mkdtemp(prefix="ai_cad_re_"))
+_broke = getattr(pipeline, "stage_requirements")
+pipeline.stage_requirements = lambda *a, **k: (_ for _ in ()).throw(
+    llm.PipelineError("still raised"))
+try:
+    pipeline.run_pipeline("make me a mug")
+    reraised = ""
+except llm.PipelineError as exc:
+    reraised = str(exc)
+finally:
+    pipeline.stage_requirements = _broke
+check("recording the failure does not swallow it", reraised == "still raised",
+      reraised or "(the exception was swallowed)")
+
 section("a run starts from a clean sheet")
 # Nothing ever cleared the Fusion document between runs, and it is the largest
 # error class in the logs: 74 of 217 Fusion failures are `param name is not
@@ -747,4 +821,4 @@ check("the escalation names the real reason, not the review count",
       and stuck.build_outcome.scripts_run == 0)
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=122))
+raise SystemExit(report(min_checks=134))

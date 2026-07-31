@@ -223,6 +223,11 @@ class PipelineContext:
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
     build_outcome: BuildOutcome | None = None
+    # The stage the run is in, and every build attempt it has made. Neither is
+    # read by an agent: they exist so the run log can say how a run ENDED, for
+    # the runs that do not reach the end. See `_write_outcome`.
+    stage: str = "starting"
+    attempts: list[BuildOutcome] = field(default_factory=list)
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -266,7 +271,7 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             def _do_call():
                 return llm._get_client().chat.completions.create(
                     model=VISION_MODEL,
-                    messages=[{"role": "user", "content": content}],
+                    messages=llm.chat_messages(content),
                 )
             response = llm.call_interruptibly(_do_call)
             # Same diagnosis as the text path: an empty reply here is usually a
@@ -419,8 +424,20 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
         f"Return ONLY a corrected JSON object — no markdown, no explanation.\n"
         f'It must have "thought" (string), "tool" (one of the below), and that '
         f"tool's required fields:\n{tool_lines}\n"
+        f"Preserve the content of every field exactly as it was — this is a "
+        f"repair of the JSON around it, not a rewrite of the answer.\n"
     )
-    return llm.call_text_model(repair_prompt)
+    # Routed like the call it is repairing. `BUILDER_AGENTS` -> CODE_MODEL is a
+    # deliberate decision documented in both CLAUDE.md files, and this path
+    # silently opted out of it: a geometryAgent repair went to NVIDIA_MODEL
+    # however NVIDIA_CODE_MODEL was configured. The bad output being repaired
+    # is a whole Fusion script inside a `script` field, so this is the call
+    # where the routing matters most — it is the one asked to re-emit Python
+    # through a JSON string. Invisible on the default config, where the two
+    # models are the same, which is exactly how it survived.
+    return llm.call_text_model(
+        repair_prompt,
+        model=CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL)
 
 
 def get_agent_decision(
@@ -668,7 +685,19 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
         if abs(delta) > ENVELOPE_TOLERANCE:
             flag = f"   <-- OFF by {delta:+.0%}"
             off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
-            if got / want >= SCALE_ERROR_FACTOR or want / got >= SCALE_ERROR_FACTOR:
+            # Multiplied out rather than `want / got`, because `got` is a
+            # MEASUREMENT and can be zero. `want` cannot — it is guarded above
+            # — so `got / want` is safe, and the second ratio was not: a body
+            # with no extent on an axis took the whole review down with a
+            # ZeroDivisionError, out of a block that is only ever advisory.
+            # That is the same failure the `boxed` filter above already exists
+            # to prevent, left standing on the other side of the same
+            # arithmetic. A surface body is the ordinary way to get one (the
+            # add-in serialises every bRepBody, not only the solids, and
+            # reports `bbox_fill: None` for exactly this reason), and a
+            # zero-extent axis against a declared size is as gross as a scale
+            # error gets, so it lands on the branch that says stop and fix it.
+            if got / want >= SCALE_ERROR_FACTOR or got * SCALE_ERROR_FACTOR <= want:
                 gross = True
         rows.append(f"  {axis:<7} declared {want:.0f} mm   built {got:.1f} mm{flag}")
 
@@ -1186,8 +1215,16 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
 #: Consecutive failed scripts before the builder is told to stop guessing.
 STUCK_AFTER_FAILURES = 3
 
-#: Times the SAME script may be rejected by check_script before it is sent to
+#: Times check_script may raise the SAME OBJECTION before the script is sent to
 #: Fusion regardless. check_script is a heuristic; Fusion is the ground truth.
+#:
+#: The objection, not the script text. Keying on the text made this override
+#: unreachable in the case it exists for: the rejection message ends "Fix these
+#: and resend", so the agent rewrites the script — that is the instructed
+#: response — and an identical-script counter never leaves zero. Driven against
+#: a builder that reworded its script around one objection every step, the
+#: override fired zero times and not one script reached Fusion; the build then
+#: stalled on a verdict Fusion was never asked for.
 PREFLIGHT_OVERRIDE_AFTER = 2
 
 # ─── Giving up on a build that is going nowhere ───────────────────────────────
@@ -1214,6 +1251,25 @@ STALL_CONSECUTIVE_FAILURES = 5
 #: working at all.
 STALL_REPEATED_ERROR = 4
 
+#: Steps in a row that run NO SCRIPT before the build is abandoned. Catches
+#: what both of the above miss by construction: they count failures, and a
+#: builder that only calls get_state or only asks questions never fails
+#: anything. Both are recorded `status: "success"` — they do succeed — which is
+#: the same reading that `_scripts()` exists to prevent.
+#:
+#: Measured: a builder answering `get_state` every turn, and one answering
+#: `pause` every turn, both ran the full 40-step cap. Forty agent calls at
+#: 60-1000 s each, no script sent, the geometry untouched — and in the pause
+#: case forty consecutive questions put to the user.
+#:
+#: Set to MAX_PAUSE_ROUNDS, which is the cap every OTHER stage already has on
+#: consecutive questions: `run_stage_with_pause` enforces it and the builder
+#: loop, which handles `pause` inline, never did. So this is the existing rule
+#: applied to the one agent it was missing from, widened to cover the
+#: equivalent `get_state` case — two `get_state` calls with no script between
+#: them return the SAME state, so after the first there is nothing new to read.
+STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
+
 
 def _scripts(steps: list[dict]) -> list[dict]:
     """The run_script steps, which are the only ones that can fail.
@@ -1223,6 +1279,54 @@ def _scripts(steps: list[dict]) -> list[dict]:
     fail / get_state / identical-fail indefinitely (see _retry_block).
     """
     return [s for s in steps if s.get("tool") == "run_script"]
+
+
+def _idle_steps(steps: list[dict]) -> int:
+    """How many steps in a row have run no script at all.
+
+    Only a `run_script` can move the geometry — the same fact `scripts_run == 0`
+    already uses to stop the review loop rebuilding an unchanged part. This is
+    that fact applied INSIDE one build, where the cost is the same and nothing
+    was measuring it.
+    """
+    idle = 0
+    for step in reversed(steps):
+        if step.get("tool") == "run_script":
+            break
+        idle += 1
+    return idle
+
+
+def _idle_block(steps: list[dict]) -> str:
+    """Warn a builder that is spending steps without building anything.
+
+    The stall guard below stops it, and a guard that only cuts the drift off
+    still hands the reviewer a build that ended mid-sentence — the same reason
+    `_retry_block` warns one attempt before the failure stop. This is the
+    equivalent warning for the case where nothing has failed, so `_retry_block`
+    is silent by construction: it returns "" unless the last SCRIPT failed, and
+    a builder that has only ever called get_state has no last script at all.
+
+    Kept out of `_retry_block` rather than folded into it because the two are
+    about different situations — one is "your last call was wrong", this is
+    "your last calls were not calls" — and only one of them has an error to
+    explain.
+    """
+    idle = _idle_steps(steps)
+    if idle < STALL_IDLE_STEPS - 1:
+        return ""
+    return _hr("YOU HAVE NOT BUILT ANYTHING FOR SEVERAL STEPS") + "\n" + (
+        f"The last {idle} steps ran no script, so the design is exactly as it "
+        f"was {idle} steps ago. Only run_script changes the model — get_state "
+        f"reads it back, and two get_state calls with no script between them "
+        f"return the same text, so re-reading is not progress.\n"
+        f"This build is stopped at {STALL_IDLE_STEPS} such steps, and whatever "
+        f"is unbuilt then stays unbuilt. Send the next run_script from the plan "
+        f"now. If you cannot — because you are waiting on something the answer "
+        f"will not give you, or the plan's next step is not buildable — call "
+        f"\"done\" and say so in your summary, which is the one thing here that "
+        f"reaches the reviewer."
+    ) + "\n"
 
 
 def _retry_block(steps: list[dict], state: dict | None = None) -> str:
@@ -1374,6 +1478,17 @@ def _stall_reason(steps: list[dict]) -> str:
     Returns a sentence naming the evidence, which is what the user and the
     reviewer see; the finding is the harness's, so it has to stand on its own.
     """
+    # Checked before the failure counts, and NOT gated on there being any
+    # failure: a builder that only calls get_state, or only asks questions, has
+    # not failed anything and would return "" from every test below. Both were
+    # measured running the full 40-step cap with no script sent at all.
+    idle = _idle_steps(steps)
+    if idle >= STALL_IDLE_STEPS:
+        since = (f"step {len(steps) - idle}" if len(steps) > idle
+                 else "the build started")
+        return (f"{idle} steps in a row ran no script — the design has not "
+                f"changed since {since}")
+
     scripts = _scripts(steps)
     failures = [s for s in scripts if s.get("status") == "failure"]
     if not failures:
@@ -1425,6 +1540,10 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
         steps_used=len(steps), scripts_run=len(scripts), failures=len(failures),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
+    # Appended as well as stored: `build_outcome` is the LAST attempt, which is
+    # what the agents need, and the run log needs all of them — a phase that
+    # took three attempts is the interesting case and the single slot loses it.
+    ctx.attempts.append(outcome)
     return outcome
 
 
@@ -1577,6 +1696,7 @@ def run_builder(
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
             + _retry_block(steps, ctx.state)
+            + _idle_block(steps)
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
         )
@@ -1625,14 +1745,26 @@ def run_builder(
         # with a precise correction and without touching the design.
         preflight = llm.check_script(script)
         # ...but check_script is a heuristic and Fusion is the ground truth.
-        # If the agent insists on a script this rejects, let it through: a
+        # If the agent cannot get past this check, let the script through: a
         # false positive that cannot be overridden would burn the whole step
         # cap without the script ever running, which is far worse than the
         # round-trip this check exists to save.
-        if preflight and sum(
-            1 for s in steps
-            if s.get("preflight") and s.get("script") == script
-        ) >= PREFLIGHT_OVERRIDE_AFTER:
+        #
+        # Counted per OBJECTION across every rejected script, not per script.
+        # The rejection tells the agent to "fix these and resend", so it sends
+        # different code each time and a same-script counter stays at zero —
+        # which made this override unreachable in exactly the case it exists
+        # for. Per objection it also stays narrow: a builder making a genuinely
+        # different mistake each step never trips it, because nothing repeats.
+        # And an objection already raised twice does not stop counting when a
+        # SECOND one is fixed alongside it, which keying on the whole message
+        # would have done.
+        raised = [objection for s in steps if s.get("preflight")
+                  for objection in llm.preflight_objections(s.get("error"))]
+        if preflight and any(
+            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
+            for objection in llm.preflight_objections(preflight)
+        ):
             console.print(f"  [{STYLE_WARNING}]! pre-flight still objects; "
                           f"sending to Fusion anyway[/]")
             emit("note", text="Pre-flight override — letting Fusion judge the script")
@@ -2015,6 +2147,62 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
 # Full pipeline
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: Stages in order, so a run log can say how far a run got rather than leaving
+#: the reader to infer it from which step directories happen to exist.
+STAGES = ("requirements", "plan", "design gate", "geometry", "materials plan",
+          "materials", "finished")
+
+
+def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
+                   summary: str = "", error: str = "") -> None:
+    """Record how this run ended, in the run's own log directory.
+
+    CLAUDE.md calls `self_correction_logs/` the primary debugging tool, and
+    says in the same breath that **no run has ever written a summary.txt**.
+    Both were true, and they were the same fact: the write sat at the bottom of
+    `run_pipeline`, after the materials review, so it happened only on the one
+    path this project's whole record says almost never runs. The runs that
+    matter — cancelled at step 19, dead on a PipelineError, abandoned after an
+    hour — left a numbered pile of decision/response pairs with no verdict on
+    it at all, and reconstructing "where did this get to, and why did it stop"
+    meant reading the pile backwards.
+
+    So it is written on EVERY exit, and says the three things that pile cannot:
+    how the run ended, how far it got, and what each build attempt did. Nothing
+    reads this but a person; it is deliberately plain text for that reason.
+
+    Best-effort by construction: a run already ending badly must not end worse
+    because its epitaph could not be written.
+    """
+    lines = [f"ended:  {ended}", f"reached: {ctx.stage}", f"brief:  {ctx.brief}"]
+    if summary:
+        lines.append(f"summary: {summary}")
+    if error:
+        lines.append(f"error:  {error}")
+    if ctx.requirements:
+        lines.append(f"part:   {ctx.requirements.get('part', '?')}")
+    if ctx.materials_plan:
+        lines.append(f"material: {ctx.materials_plan.get('material', '?')}")
+    if ctx.attempts:
+        lines.append("")
+        lines.append("build attempts:")
+        for i, a in enumerate(ctx.attempts, 1):
+            note = f" — {a.stall_reason}" if a.stall_reason else ""
+            lines.append(
+                f"  {i}. {a.phase:<9} {a.ended:<8} "
+                f"{a.steps_used} step(s), {a.scripts_run} script(s), "
+                f"{a.failures} failure(s){note}")
+            if a.final_error:
+                lines.append(f"       last error: {a.final_error.splitlines()[0][:120]}")
+    lines.append("")
+    lines.append(f"bodies at exit: {len(ctx.state.get('bodies') or [])}")
+    try:
+        (run_dir / "summary.txt").write_text("\n".join(lines) + "\n",
+                                             encoding="utf-8")
+    except OSError as exc:      # noqa: BLE001 — an epitaph is never worth raising over
+        console.print(f"  [{STYLE_DIM}](could not write the run summary: {exc})[/]")
+
+
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     """Run the nine-agent pipeline for *brief*. Returns a summary string.
 
@@ -2050,24 +2238,44 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         emit("note", text=note)
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
-    stage_requirements(ctx, log=log)
-    raise_if_cancelled()
-    stage_plan(ctx, log=log)
-    raise_if_cancelled()
-    stage_design_gate(ctx, log)
-    raise_if_cancelled()
-    build_and_review("geometryAgent", ctx, "geometry", log)
-    raise_if_cancelled()
-    stage_materials_planning(ctx, log=log)
-    raise_if_cancelled()
-    build_and_review("materialsAgent", ctx, "materials", log)
+    # Every exit writes the run's outcome, not just the one that reaches the
+    # bottom. See _write_outcome: the write used to sit after the materials
+    # review, so the runs worth debugging — cancelled, failed, abandoned — were
+    # exactly the ones that left no verdict in the log.
+    try:
+        ctx.stage = STAGES[0]
+        stage_requirements(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[1]
+        stage_plan(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[2]
+        stage_design_gate(ctx, log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[3]
+        build_and_review("geometryAgent", ctx, "geometry", log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[4]
+        stage_materials_planning(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[5]
+        build_and_review("materialsAgent", ctx, "materials", log)
 
-    # ── finishDesign ─────────────────────────────────────────────────────
-    ctx.refresh_state()
-    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
-    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-    summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
-    (run_dir / "summary.txt").write_text(summary + "\n", encoding="utf-8")
+        # ── finishDesign ─────────────────────────────────────────────────
+        ctx.stage = STAGES[6]
+        ctx.refresh_state()
+        part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
+        material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
+        summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    except PipelineCancelled as exc:
+        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        raise
+    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
+        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
+                       error=str(exc))
+        raise
+
+    _write_outcome(run_dir, ctx, "completed", summary=summary)
     emit("state", state=ctx.state, state_text=ctx.state_text)
     emit("pipeline_done", summary=summary)
     return summary

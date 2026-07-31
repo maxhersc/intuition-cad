@@ -9,6 +9,7 @@ check can never start blocking valid builds.
 
 from _harness import check, report, section
 
+import llm
 from llm import check_script
 
 
@@ -260,6 +261,42 @@ print(f"size {(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}")
 for i, b in enumerate(root.bRepBodies):
     print(i, b.name)""")
 
+section("...including the one Python construct that binds without a Name node")
+# A `match` statement puts the identifier on the PATTERN, not in a Name node,
+# so _BoundNames saw nothing bound and every capture read as undefined. All
+# four binding forms were rejected — valid scripts stopped before Fusion, with
+# a hint invented off the builtins ("`got` is not defined. Did you mean
+# `oct`?") that would send the agent after a typo it did not make.
+accepts("match with a bare capture", """match root.bRepBodies.count:
+    case 0:
+        print("nothing built yet")
+    case n:
+        print(n, "bodies")""")
+accepts("match with a star pattern", """names = [b.name for b in root.bRepBodies]
+match names:
+    case [first, *others]:
+        print(first, others)""")
+accepts("match with a mapping rest", """sizes = {"w": 10}
+match sizes:
+    case {"w": w, **rest}:
+        print(w, rest)""")
+accepts("match with a class pattern binding", """match root.bRepBodies.item(0):
+    case object() as solid:
+        print(solid)""")
+accepts("match with a wildcard and an or-pattern", """match root.bRepBodies.count:
+    case 0 | 1:
+        print("few")
+    case _:
+        print("many")""")
+
+# The other half — over-approximating what is bound must not swallow a real
+# mistake made inside the same statement.
+rejects("a genuine undefined name inside a match arm",
+        "match root.bRepBodies.count:\n"
+        "    case n:\n"
+        "        print(n + missing_thing)",
+        "`missing_thing` is not defined")
+
 section("a false positive must not be able to block a build forever")
 # check_script is a heuristic; Fusion is the ground truth. If the agent keeps
 # insisting on a script this rejects, it has to reach Fusion — otherwise one
@@ -302,6 +339,88 @@ check(f"...after exactly {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections",
       len(sent_to_fusion) == pipeline.MAX_BUILDER_STEPS - pipeline.PREFLIGHT_OVERRIDE_AFTER,
       f"{pipeline.MAX_BUILDER_STEPS} steps, "
       f"{pipeline.MAX_BUILDER_STEPS - len(sent_to_fusion)} rejected first")
+
+# ...and the case above is the one an agent does NOT produce. The rejection
+# message ends "Fix these and resend", so it sends different code every time —
+# that is the instructed response. Keyed on the script text, the override then
+# never left zero, and a build could die on this heuristic's verdict with
+# Fusion never once consulted. Measured before the fix: 0 of 12 scripts sent.
+section("...even when the agent reworks the script, as it is told to")
+
+
+def run_builder_over(scripts):
+    """Drive one build whose agent emits *scripts* in order. Returns what
+    reached Fusion."""
+    reached, seq = [], iter(scripts)
+
+    def emit_next(agent, prompt, image_path=None, status=None):
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "t", "tool": "run_script", "script": next(seq)}), agent)
+
+    def fusion(script):
+        reached.append(script)
+        return {"status": "success", "stdout": "ran", "state": {}, "error": None}
+
+    pipeline.get_agent_decision = emit_next
+    pipeline.run_script_in_fusion = fusion
+    c = pipeline.PipelineContext(brief="x")
+    c.requirements = {"part": "x"}
+    c.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
+    pipeline.run_builder("geometryAgent", c, "geometry", None,
+                         lambda *a, **k: None, max_steps=len(scripts))
+    return reached
+
+
+# Same single objection every step, never the same text twice.
+REWORDED = [f"x{i} = 1\nundefined_thing.do({i})" for i in range(1, 6)]
+check("the reworded scripts really are all different", len(set(REWORDED)) == 5)
+check("  ...and all rejected for the same reason",
+      len({check_script(s) for s in REWORDED}) == 1,
+      "one identical objection across five different scripts")
+reworded_sent = run_builder_over(REWORDED)
+check("a reworded script still reaches Fusion", bool(reworded_sent),
+      f"{len(reworded_sent)}/{len(REWORDED)} sent")
+check(f"  ...after {pipeline.PREFLIGHT_OVERRIDE_AFTER} rejections of that objection",
+      len(reworded_sent) == len(REWORDED) - pipeline.PREFLIGHT_OVERRIDE_AFTER)
+
+# The other half. A builder making a genuinely DIFFERENT mistake each step is
+# being told something new each time, and must keep being told — overriding
+# there would send known-broken scripts to Fusion for no reason.
+DISTINCT = ["alpha_one.go()", "beta_two.go()", "gamma_three.go()",
+            "delta_four.go()", "epsilon_five.go()"]
+check("the distinct scripts really do draw distinct objections",
+      len({check_script(s) for s in DISTINCT}) == 5)
+check("a different mistake every step is never overridden",
+      run_builder_over(DISTINCT) == [],
+      "nothing broken was sent to Fusion")
+
+# An objection already raised twice keeps counting when a second one is fixed
+# alongside it — the failure mode of keying on the whole rendered message.
+PAIRED = ["undefined_thing.do(1)\nother_thing.do(1)",
+          "undefined_thing.do(2)\nother_thing.do(2)",
+          "undefined_thing.do(3)"]
+check("fixing one of two objections does not reset the other's count",
+      run_builder_over(PAIRED) == [PAIRED[-1]],
+      "the twice-raised objection still overrode on its third showing")
+
+section("reading the objections back out of a rejection")
+one = check_script("undefined_thing.do()")
+check("a single objection parses to one entry",
+      llm.preflight_objections(one) == ["`undefined_thing` is not defined."],
+      str(llm.preflight_objections(one)))
+two = check_script("undefined_thing.do()\nsecond_thing.do()")
+check("two objections parse to two entries",
+      len(llm.preflight_objections(two)) == 2)
+check("  ...without the header or the footer, which are not objections",
+      not any("NOT sent to Fusion" in o or "Nothing in the design" in o
+              for o in llm.preflight_objections(two)))
+# The syntax-error and empty-script branches return one sentence, no bullets.
+check("a bulletless message is ONE objection, not none",
+      len(llm.preflight_objections(check_script("def f(:"))) == 1)
+check("nothing at all is no objections", llm.preflight_objections(None) == []
+      and llm.preflight_objections("") == [])
+check("the parser reads the format the renderer writes",
+      llm.PREFLIGHT_BULLET in (check_script("undefined_thing.do()") or ""))
 
 
 
@@ -359,4 +478,4 @@ for src in CORRECT:
     check(f"still passes: {src.splitlines()[0][:58]}", problem is None,
           (problem or "").replace("\n", " ")[:110])
 
-raise SystemExit(report(min_checks=76))
+raise SystemExit(report(min_checks=95))
