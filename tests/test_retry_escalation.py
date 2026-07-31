@@ -11,7 +11,7 @@ reason design_checks does: stopping a build that would have recovered throws
 away real work, so the boundary matters as much as the catch.
 """
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import llm
 import pipeline
@@ -225,6 +225,78 @@ check("preflight rejections count toward the stall too",
       pipeline._stall_reason(pre) != "",
       "they cost an agent call, which is the expensive part")
 
+section("a build that never fails and never builds is stuck too")
+# The third kind of stuck, invisible to both guards above by construction: they
+# count FAILURES, and a builder that only reads the state or only asks
+# questions has failed nothing. get_state and pause are both recorded
+# `status: "success"` — the same reading `_scripts()` exists to prevent.
+#
+# Measured before this existed: a builder answering `get_state` every turn, and
+# one answering `pause` every turn, each ran the full 40-step cap. Forty agent
+# calls at 60-1000 s, no script sent, the geometry untouched — and in the pause
+# case forty consecutive questions put to the user, when MAX_PAUSE_ROUNDS caps
+# every other stage at six.
+IDLE = pipeline.STALL_IDLE_STEPS
+
+
+def pause_step():
+    """A pause step, as run_builder records it — also status "success"."""
+    return {"tool": "pause", "status": "answered",
+            "state_text": "User answered: sure"}
+
+
+check("the idle cap is the same one every other stage already has",
+      IDLE == pipeline.MAX_PAUSE_ROUNDS, f"MAX_PAUSE_ROUNDS = {IDLE}")
+check(f"{IDLE - 1} state reads in a row do not stall",
+      pipeline._stall_reason([state()] * (IDLE - 1)) == "")
+idle_stall = pipeline._stall_reason([state()] * IDLE)
+check(f"{IDLE} do", idle_stall != "")
+check("  ...naming the evidence, not just 'stalled'",
+      "ran no script" in idle_stall and str(IDLE) in idle_stall, idle_stall)
+check("the same is true of questions, which cost the USER as well",
+      pipeline._stall_reason([pause_step()] * IDLE) != "")
+check("  ...and of the two mixed, since neither builds anything",
+      pipeline._stall_reason(([state(), pause_step()] * IDLE)[:IDLE]) != "")
+
+# The false-positive half, which matters more: reading the state between
+# scripts is exactly what the builder is TOLD to do, and a guard that punished
+# it would fight the prompt.
+working = []
+for _ in range(6):
+    working += [ok(), state(), state()]
+check("reading the state between every script is not a stall",
+      pipeline._stall_reason(working) == "",
+      "the builder is told to verify its work — that must stay free")
+check("one script then a long run of reads still stalls",
+      pipeline._stall_reason([ok()] + [state()] * IDLE) != "",
+      "progress before the drift does not excuse the drift")
+check("a run of reads BROKEN by a script does not stall",
+      pipeline._stall_reason([state()] * (IDLE - 1) + [ok()]
+                             + [state()] * (IDLE - 1)) == "")
+check("no steps at all is not idle", pipeline._stall_reason([]) == "")
+
+# And the agent has to be told before it is stopped — the same reason
+# _retry_block warns one attempt ahead. It cannot do this job itself: it
+# returns "" unless the last SCRIPT failed, and a builder that has only called
+# get_state has no last script at all.
+check("_retry_block is silent here, so it could not carry the warning",
+      pipeline._retry_block([state()] * IDLE) == "")
+warned = pipeline._idle_block([state()] * (IDLE - 1))
+check("the builder is warned one step before the stop", warned != "")
+check("  ...told the design is unchanged, which is the actual problem",
+      "no script" in warned and "as it was" in warned,
+      warned.strip().splitlines()[-1][:70])
+check("  ...that the build ends if it continues",
+      "stopped" in warned and "unbuilt" in warned)
+check("  ...and given the sanctioned exit, not just a prohibition",
+      '"done"' in warned)
+check("it stays quiet while the builder is still building",
+      pipeline._idle_block(working) == "")
+check("  ...and while the drift is still short",
+      pipeline._idle_block([state()] * (IDLE - 2)) == "")
+check("the builder actually receives it",
+      "_idle_block(steps)" in (ROOT / "pipeline.py").read_text())
+
 # ═══════════════════════════════════════════════════════════════════════════
 # What the error MEANS, not just what Fusion said
 # ═══════════════════════════════════════════════════════════════════════════
@@ -326,4 +398,4 @@ check("the explanation survives a get_state after the failure",
           PARAM_STATE),
       "explain_fusion_error read steps[-1] and would go silent here")
 
-raise SystemExit(report(min_checks=52))
+raise SystemExit(report(min_checks=70))

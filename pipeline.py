@@ -1234,6 +1234,25 @@ STALL_CONSECUTIVE_FAILURES = 5
 #: working at all.
 STALL_REPEATED_ERROR = 4
 
+#: Steps in a row that run NO SCRIPT before the build is abandoned. Catches
+#: what both of the above miss by construction: they count failures, and a
+#: builder that only calls get_state or only asks questions never fails
+#: anything. Both are recorded `status: "success"` — they do succeed — which is
+#: the same reading that `_scripts()` exists to prevent.
+#:
+#: Measured: a builder answering `get_state` every turn, and one answering
+#: `pause` every turn, both ran the full 40-step cap. Forty agent calls at
+#: 60-1000 s each, no script sent, the geometry untouched — and in the pause
+#: case forty consecutive questions put to the user.
+#:
+#: Set to MAX_PAUSE_ROUNDS, which is the cap every OTHER stage already has on
+#: consecutive questions: `run_stage_with_pause` enforces it and the builder
+#: loop, which handles `pause` inline, never did. So this is the existing rule
+#: applied to the one agent it was missing from, widened to cover the
+#: equivalent `get_state` case — two `get_state` calls with no script between
+#: them return the SAME state, so after the first there is nothing new to read.
+STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
+
 
 def _scripts(steps: list[dict]) -> list[dict]:
     """The run_script steps, which are the only ones that can fail.
@@ -1243,6 +1262,54 @@ def _scripts(steps: list[dict]) -> list[dict]:
     fail / get_state / identical-fail indefinitely (see _retry_block).
     """
     return [s for s in steps if s.get("tool") == "run_script"]
+
+
+def _idle_steps(steps: list[dict]) -> int:
+    """How many steps in a row have run no script at all.
+
+    Only a `run_script` can move the geometry — the same fact `scripts_run == 0`
+    already uses to stop the review loop rebuilding an unchanged part. This is
+    that fact applied INSIDE one build, where the cost is the same and nothing
+    was measuring it.
+    """
+    idle = 0
+    for step in reversed(steps):
+        if step.get("tool") == "run_script":
+            break
+        idle += 1
+    return idle
+
+
+def _idle_block(steps: list[dict]) -> str:
+    """Warn a builder that is spending steps without building anything.
+
+    The stall guard below stops it, and a guard that only cuts the drift off
+    still hands the reviewer a build that ended mid-sentence — the same reason
+    `_retry_block` warns one attempt before the failure stop. This is the
+    equivalent warning for the case where nothing has failed, so `_retry_block`
+    is silent by construction: it returns "" unless the last SCRIPT failed, and
+    a builder that has only ever called get_state has no last script at all.
+
+    Kept out of `_retry_block` rather than folded into it because the two are
+    about different situations — one is "your last call was wrong", this is
+    "your last calls were not calls" — and only one of them has an error to
+    explain.
+    """
+    idle = _idle_steps(steps)
+    if idle < STALL_IDLE_STEPS - 1:
+        return ""
+    return _hr("YOU HAVE NOT BUILT ANYTHING FOR SEVERAL STEPS") + "\n" + (
+        f"The last {idle} steps ran no script, so the design is exactly as it "
+        f"was {idle} steps ago. Only run_script changes the model — get_state "
+        f"reads it back, and two get_state calls with no script between them "
+        f"return the same text, so re-reading is not progress.\n"
+        f"This build is stopped at {STALL_IDLE_STEPS} such steps, and whatever "
+        f"is unbuilt then stays unbuilt. Send the next run_script from the plan "
+        f"now. If you cannot — because you are waiting on something the answer "
+        f"will not give you, or the plan's next step is not buildable — call "
+        f"\"done\" and say so in your summary, which is the one thing here that "
+        f"reaches the reviewer."
+    ) + "\n"
 
 
 def _retry_block(steps: list[dict], state: dict | None = None) -> str:
@@ -1394,6 +1461,17 @@ def _stall_reason(steps: list[dict]) -> str:
     Returns a sentence naming the evidence, which is what the user and the
     reviewer see; the finding is the harness's, so it has to stand on its own.
     """
+    # Checked before the failure counts, and NOT gated on there being any
+    # failure: a builder that only calls get_state, or only asks questions, has
+    # not failed anything and would return "" from every test below. Both were
+    # measured running the full 40-step cap with no script sent at all.
+    idle = _idle_steps(steps)
+    if idle >= STALL_IDLE_STEPS:
+        since = (f"step {len(steps) - idle}" if len(steps) > idle
+                 else "the build started")
+        return (f"{idle} steps in a row ran no script — the design has not "
+                f"changed since {since}")
+
     scripts = _scripts(steps)
     failures = [s for s in scripts if s.get("status") == "failure"]
     if not failures:
@@ -1597,6 +1675,7 @@ def run_builder(
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + history
             + _retry_block(steps, ctx.state)
+            + _idle_block(steps)
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
         )

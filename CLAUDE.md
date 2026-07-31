@@ -711,6 +711,25 @@ inspector at all. Two guards, both with tests:
     because a build that alternates a failing operation with successful ones
     never runs up a streak. Checked **before** the agent call, not after the
     step — the call is the thing that costs 60–1000 s.
+  - **`_stall_reason` also stops a build that never fails and never builds.**
+    Both thresholds above count **failures**, and a builder that only calls
+    `get_state`, or only asks questions, has failed nothing — both are recorded
+    `status: "success"`, which is the same reading `_scripts()` exists to
+    prevent. Measured: a builder answering `get_state` every turn and one
+    answering `pause` every turn each ran the **full 40-step cap** — forty agent
+    calls at 60–1000 s, no script sent, the geometry untouched, and in the pause
+    case forty consecutive questions put to the user. `STALL_IDLE_STEPS` is
+    `MAX_PAUSE_ROUNDS`, which is not a new number but the cap every *other*
+    stage already had: `run_stage_with_pause` enforces it and the builder loop,
+    which handles `pause` inline, never did. Widened to cover `get_state` for
+    the reason that makes it safe — two `get_state` calls with no script between
+    them return the **same** state, so after the first there is nothing new to
+    read. Reading the state between every script stays free, which matters more
+    than the catch: the builder is *told* to verify its work, and a guard that
+    punished it would fight the prompt. `_idle_block` carries the warning one
+    step ahead, because `_retry_block` structurally cannot — it returns `""`
+    unless the last **script** failed, and a builder that has only called
+    `get_state` has no last script at all.
   - **`MAX_PHASE_BUILDER_STEPS` bounds the phase, not just one build.** Every
     attempt draws on one budget, and when it is gone — or when a build stalled
     — the loop hands back to the user instead of starting another builder. A
