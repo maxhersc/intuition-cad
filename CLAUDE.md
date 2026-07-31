@@ -359,6 +359,28 @@ what it was load-bearing for.
   positive reports a fault in a correct part, and nothing here can permanently
   block a build (both loops are capped and fall through to the user), so the
   worst case for a wrong finding is a wasted replan.
+  **The whole of it could be switched off by one field arriving in the wrong
+  shape, and nothing said so.** `check_plan` opened with
+  `if not isinstance(intent, dict): return findings`, so a `design_intent`
+  emitted as a *string* — which nothing rejects, since `AGENT_TOOL_SPECS` only
+  requires the field to be **present** — returned a clean sheet for every check
+  in the file. Not a narrow loss: a plan carrying a 0.3 mm wall, a 12 mm handle
+  opening, no hollowing step for a vessel, no finishing step and no envelope
+  came back with **zero of its five blocking findings**, and the only thing
+  downstream of that is the reviewer this file records as having passed 12 of
+  12 logged plans. Nothing about `parameters`, `steps` or the spec ever needed
+  the intent to be well-formed, and `check_geometry` has always handled the
+  same shape by normalising it (`intent if isinstance(intent, dict) else {}`)
+  rather than giving up — so this was an oversight on one side of a pair, not a
+  decision. The malformed intent is now itself a blocking D9 naming the type it
+  got, and every check that does not depend on it still runs. One finding, not
+  six: the four empty-prose notes and the missing-envelope FAIL are suppressed
+  in that case, because they are symptoms of it and would bury the fix.
+  The trap worth knowing about is how this survived: `test_design_checks`
+  already drove `{"design_intent": "not a dict"}` through `check_plan` — and
+  asserted only that it *returned a list*. It passed for as long as the
+  function returned nothing at all. A degradation test has to assert what still
+  works, not merely that nothing raised.
 - **`design_intent`** — the planner must commit to archetype, stance, key move,
   finishing and `envelope_mm`, which makes the design *checkable* downstream
   instead of implicit in a list of steps. `envelope_mm` is the one part that is
@@ -398,6 +420,22 @@ what it was load-bearing for.
   follows the design intent"). That is not a reason to delete it, but it is
   the reason every claim about the gate having teeth has to name a
   `design_checks` finding rather than the reviewer.
+  **Do not "save" the reviewer call on a round the arithmetic already blocks.**
+  It looks free, and the argument for it is airtight up to the point where it
+  stops being about the right thing: `passed` is `verdict["pass"] and not
+  issues`, `issues` already contains `measured`, so with a blocking finding
+  standing the round ends in rework whatever the reviewer says — its **verdict**
+  provably cannot change the outcome, at 138–700 s a call. But the verdict is
+  not what the round spends. The **issue list** is, and it feeds the replan;
+  the reviewer is the only participant that can name a defect no arithmetic
+  reaches. `test_pipeline_flow`'s own fixture is the counter-example: a plan
+  whose step 2 extrudes a straight cylinder while its intent promises a taper
+  is blocked by `check_plan` for the *missing shell* and not for the cylinder,
+  so dropping the reviewer from that round has the planner fix the shell, keep
+  the cylinder, and need another round to hear about it — a planner call and a
+  reviewer call spent to save one. This was implemented, measured against that
+  fixture, and backed out; the comment in `stage_design_gate` is what remains
+  of it.
 - **`_brief_block`** — the user's own words go to **every** stage. The brief
   used to reach `requirementsAgent` and stop there, becoming a spec
   (`part` / `process` / `dimensions_mm` / `features` / `constraints` /
@@ -427,6 +465,21 @@ what it was load-bearing for.
   overclaiming would steer the critic away from a fix that does work. Silent
   when a build finished cleanly, and phase-scoped, so the materials builder is
   never handed the geometry build's revolve errors.
+- **`_approved_plan_block`** — the critic proposed fixes to a plan it had never
+  been shown. `critiqueAgent`'s own prompt says it receives *"the spec/plan the
+  build was meant to satisfy"*, and it did not: `_intent_block` carries the
+  requirements and `design_intent`, and the plan's `parameters` and `steps`
+  stopped at the builder. So the one agent whose entire output is instructions
+  **for** the builder was writing them blind to the plan the builder is holding
+  at the same time — and its proposals arrive next to that plan under
+  *"FIX EXACTLY THESE"*, with nothing to say which wins where they disagree.
+  It now gets the steps and the parameter names, and is told to cite the step
+  number a fix belongs to, reuse the existing parameter names, and say outright
+  when a fix contradicts a step — an unflagged contradiction leaves the builder
+  to pick one at random. Geometry only: the materials plan is three fields that
+  `_intent_block` already carries in full. This is also the shape `test_contracts`
+  guards — a prompt asserting something about the harness that is not true —
+  and the cheap correction was to make the claim true rather than delete it.
 - **`_gate_history_block`** — the design gate was **the only stateless
   participant in its own loop**. `designPlannerAgent` is handed "DESIGN REVIEW
   REJECTED YOUR PREVIOUS PLAN — FIX THESE" plus the plan it wrote;
@@ -592,6 +645,22 @@ inspector at all. Two guards, both with tests:
     — the loop hands back to the user instead of starting another builder. A
     stalled build must never be handed a critique and run again: the critique
     cannot help, because the problem was never the design.
+  - **A rebuild that ran no scripts stops the review loop.** Both guards above
+    count **steps**, and that leaves a hole they cannot see: a builder that
+    answers a critique with two `get_state` calls and `done` spends steps
+    without touching the geometry, and one that calls `done` immediately spends
+    **none at all** — so `MAX_PHASE_BUILDER_STEPS` never decrements and the
+    loop runs its full `MAX_REVIEW_ITERATIONS` rounds over a byte-for-byte
+    identical part, at three agent calls a round. This is the review loop's
+    `_plan_substance`: the design gate stopped paying for replans that changed
+    nothing and nothing did the same for rebuilds. `scripts_run == 0` is the
+    test, because only a `run_script` can move the geometry, and it is exact
+    rather than a heuristic — no scripts means the next verdict is already
+    known. Deliberately **not** applied to the first build: a zero-script
+    attempt there is bad but is not evidence that the next one fails too, since
+    that attempt had no critique to work from and the one after it does. The
+    test pins both halves — 5 reviews become 2, and the first build must still
+    be allowed its rebuild.
 
   The payoff is not only saved time. **Stopping early is what finally lets a
   run reach the inspector** — the stage CLAUDE.md records as having been

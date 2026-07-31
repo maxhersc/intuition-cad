@@ -80,11 +80,25 @@ the harness supplies it.
 - **The harness owns the iteration cap, and owns knowing when to give up.**
   `analysisAgent` judges honestly and `critiqueAgent` proposes fixes without
   counting attempts; `pipeline.py` stops the loop and escalates to the user.
-  Three separate budgets do that — `MAX_REVIEW_ITERATIONS` (analysis passes),
+  Four separate budgets do that — `MAX_REVIEW_ITERATIONS` (analysis passes),
   `MAX_PHASE_BUILDER_STEPS` (builder calls across *every* attempt in a phase,
-  not per build), and `_stall_reason`, which stops a build that has stopped
-  making progress. A **stalled** build is never handed a critique and re-run:
-  the critique cannot help, because the problem was never the design.
+  not per build), `_stall_reason`, which stops a build that has stopped
+  making progress, and a stop when a **rebuild ran no scripts at all**. A
+  **stalled** build is never handed a critique and re-run: the critique cannot
+  help, because the problem was never the design. The last one closes what the
+  step budgets cannot see — a builder answering a critique with `done` spends
+  no steps, so the phase budget never moves and the loop reviews the same
+  unchanged part five times over.
+- **`critiqueAgent` is given the approved plan, and its prompt always claimed
+  it was.** It said it receives "the spec/plan the build was meant to satisfy";
+  what reached it was the requirements and `design_intent`, never `parameters`
+  or `steps`. Its proposals go to the builder *alongside* that plan under "FIX
+  EXACTLY THESE", so a proposal written blind to step 3 can contradict step 3
+  with nothing to break the tie. `pipeline._approved_plan_block` supplies it
+  for the geometry phase (the materials plan is short and already carried in
+  full) and tells the critic to cite step numbers, reuse the plan's parameter
+  names, and flag a contradiction outright instead of leaving the builder to
+  pick one at random.
 - **The builder has a sanctioned way to stop, and needs one.** Everything else
   in `geometryAgent` correctly pushes it to retry — *"never abandon the pass"*,
   *"fix it and re-check instead of calling done"* — and for the first retry or

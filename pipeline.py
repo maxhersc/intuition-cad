@@ -1022,6 +1022,18 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                   "then emit the verdict JSON." + budget
             )
 
+        # The reviewer is called even when `measured` already forces rework,
+        # and that is deliberate rather than an oversight. Its pass/fail cannot
+        # change this round — `passed` below is `verdict["pass"] and not
+        # issues`, and `issues` already contains `measured` — so skipping the
+        # call looks like free money at 138-700 s each. It is not: what the
+        # replan actually consumes is the ISSUE LIST, and the reviewer is the
+        # only participant that can name a defect no arithmetic reaches. A plan
+        # whose step 2 extrudes a straight cylinder while its intent promises a
+        # taper is blocked by `check_plan` for the missing shell and not for the
+        # cylinder; drop the reviewer from that round and the planner fixes the
+        # shell, keeps the cylinder, and needs another round to hear about it —
+        # which costs a planner call and a reviewer call to save one.
         verdict = run_stage_with_pause("designReviewAgent", build,
                                        image_path=ctx.ref_photo(),
                                        status="reviewing the design...")
@@ -1752,6 +1764,45 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     return verdict
 
 
+def _approved_plan_block(ctx: PipelineContext, phase: str) -> str:
+    """The parameters and steps the build was executing, for the critic.
+
+    critiqueAgent's own prompt says it receives "the spec/plan the build was
+    meant to satisfy", and it did not: `_intent_block` carries the requirements
+    and `design_intent`, and the plan's parameters and steps stopped at the
+    builder. So the one agent whose entire output is instructions FOR the
+    builder was writing them without the plan the builder is simultaneously
+    being handed — and its proposals arrive alongside that plan under the
+    heading "FIX EXACTLY THESE", with no way for either agent to tell which
+    wins when they disagree.
+
+    That is also the shape `test_contracts` guards against: a prompt asserting
+    something about the harness that is not true. The cheapest correction is to
+    make the claim true, since the plan is a few hundred characters and the
+    critic is already reading a full state dump.
+
+    Geometry only — the materials plan is short and `_intent_block` already
+    carries the whole of it.
+    """
+    if phase == "materials" or not ctx.plan:
+        return ""
+    steps = "\n".join(
+        f"{i}. {s if isinstance(s, str) else json.dumps(s)}"
+        for i, s in enumerate(ctx.plan.get("steps", []), 1)
+    )
+    return (
+        _hr("THE APPROVED BUILD PLAN THE BUILDER IS WORKING FROM")
+        + "\nParameters:\n" + json.dumps(ctx.plan.get("parameters", []), indent=2)
+        + "\n\nSteps:\n" + steps
+        + "\n\nYour proposals reach the builder ALONGSIDE this plan, so write "
+          "them to fit it: name the step number a fix belongs to, and reuse the "
+          "parameter names above rather than inventing new ones. Where a fix "
+          "genuinely contradicts a step, say so outright and say which one to "
+          "ignore — an unflagged contradiction leaves the builder to choose, "
+          "and it will build one of the two at random."
+    )
+
+
 def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
     _stage_banner(f"Critiquing {phase}", "critiqueAgent")
     render = review_image(ctx.ref_photo())
@@ -1760,6 +1811,7 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
         return (
             _instructions("critiqueAgent")
             + _intent_block(ctx, phase)
+            + _approved_plan_block(ctx, phase)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
             + _qa_block(qa)
@@ -1802,24 +1854,33 @@ def _escalate_cap(phase: str, issues: list[str], reason: str = "") -> str:
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> None:
     """Build, then loop analysis -> critique -> rebuild until pass or budget.
 
-    Three things end the loop besides a pass, and all three hand back to the
+    Four things end the loop besides a pass, and all four hand back to the
     user rather than starting another builder:
 
       * the review budget (MAX_REVIEW_ITERATIONS) — the original one;
       * the build STALLED — the builder stopped making progress. Handing it a
         critique and starting it again is the single worst thing to do here:
         the critique cannot help, because the problem was never the design;
-      * the phase ran out of builder steps (MAX_PHASE_BUILDER_STEPS).
+      * the phase ran out of builder steps (MAX_PHASE_BUILDER_STEPS);
+      * a REBUILD ran no scripts, so the part under review is byte-for-byte the
+        one that just failed and the next verdict is already known.
 
-    The last two are the fix for the runaway. Every rebuild used to get a fresh
-    full step cap no matter how much had already been spent or how badly the
-    previous attempt had gone, so the loop's answer to a build that could not
-    execute was to run the same builder again, up to five more times.
+    The middle two are the fix for the runaway. Every rebuild used to get a
+    fresh full step cap no matter how much had already been spent or how badly
+    the previous attempt had gone, so the loop's answer to a build that could
+    not execute was to run the same builder again, up to five more times.
+
+    The last one closes what those left open. Both of them are counted in
+    STEPS, and a builder that answers a critique with a couple of get_state
+    calls and `done` spends steps without touching the design — while one that
+    calls `done` immediately spends none at all, so the phase budget never
+    moves and the loop can run its full five rounds over unchanged geometry.
     """
     budget = MAX_PHASE_BUILDER_STEPS
     outcome = run_builder(agent_name, ctx, phase, critique=None, log=log,
                           max_steps=budget)
     budget -= outcome.steps_used
+    rebuilt = False
 
     issues: list[str] = []
     reason = ""
@@ -1830,6 +1891,34 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
             return
         issues = verdict.get("issues", [])
         if attempt >= MAX_REVIEW_ITERATIONS:
+            break
+        # A REBUILD that ran no scripts cannot have changed the geometry, so
+        # the next review is guaranteed to see the same part and reach the same
+        # verdict — the loop would spend an analysis, a critique and a builder
+        # call per round to re-derive an answer it already has. This is the
+        # review loop's version of `_plan_substance`: the design gate stopped
+        # paying for replans that changed nothing, and nothing here did the
+        # same for rebuilds.
+        #
+        # `scripts_run`, not `steps_used`: a builder that answers a critique
+        # with three get_state calls and `done` spends steps, leaves the design
+        # untouched, and — because the phase budget is decremented by steps —
+        # would not even be caught by running out. Only a run_script can move
+        # the geometry.
+        #
+        # Deliberately not applied to the FIRST build. An empty document after
+        # a builder that never ran a script is a bad outcome, but it is not
+        # evidence that a rebuild would fail too: that attempt had no critique
+        # to work from, and the one after it does.
+        if rebuilt and outcome.scripts_run == 0:
+            reason = (
+                f"The {phase} rebuild ran no scripts at all, so the geometry is "
+                f"identical to the version that just failed review. Another "
+                f"round would re-review the same part and reach the same "
+                f"verdict, so it is being put to you instead."
+            )
+            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the last "
+                          f"rebuild changed nothing[/]")
             break
         if outcome.ended == "stalled":
             reason = (
@@ -1853,6 +1942,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
         outcome = run_builder(agent_name, ctx, phase, critique=proposals,
                               log=log, max_steps=budget)
         budget -= outcome.steps_used
+        rebuilt = True
 
     # ── budget exhausted — escalate to the user ───────────────────────────
     choice = _escalate_cap(phase, issues, reason)

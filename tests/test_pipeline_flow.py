@@ -664,5 +664,87 @@ check("a step with no digest still shows what it has",
           1, {"tool": "pause", "thought": "t", "status": "answered",
               "state_text": "User answered: yes"}))
 
+section("the critic writes builder instructions against the plan the builder has")
+# critiqueAgent's own prompt says it receives "the spec/plan the build was meant
+# to satisfy", and it did not: _intent_block carries the requirements and
+# design_intent, and the plan's parameters and steps stopped at the builder. So
+# the one agent whose entire output is instructions FOR the builder wrote them
+# without the plan the builder is simultaneously holding — and its proposals
+# arrive alongside that plan under "FIX EXACTLY THESE", with nothing to say
+# which wins where they disagree.
+critique_prompt = PROMPTS["critiqueAgent"][0]
+check("the critic is shown the approved plan's steps",
+      "THE APPROVED BUILD PLAN" in critique_prompt
+      and "sweep handle joined" in critique_prompt)
+check("  ...and its parameter names, so a fix can reuse them",
+      "body_dia" in critique_prompt)
+check("  ...and is told its proposals land beside that plan",
+      "name the step number" in critique_prompt)
+check("  ...and to flag a fix that contradicts a step rather than leave it",
+      "build one of the two at random" in critique_prompt)
+# Scoped: the materials plan is three fields and _intent_block already has it,
+# so repeating the geometry plan there would be weight with no signal.
+check("the materials critique is not handed the geometry plan",
+      pipeline._approved_plan_block(ctx_flow := pipeline.PipelineContext(brief="m"),
+                                    "materials") == "")
+ctx_flow.plan = PLAN_V2
+check("  ...even once a plan exists",
+      pipeline._approved_plan_block(ctx_flow, "materials") == "")
+check("a geometry critique with no plan yet degrades to silence",
+      pipeline._approved_plan_block(pipeline.PipelineContext(brief="m"),
+                                    "geometry") == "")
+
+
+section("a rebuild that changed nothing does not buy another round")
+# The design gate stopped paying for replans that changed nothing
+# (_plan_substance). The review loop had no equivalent, and it needs one for
+# the same reason: a rebuild that runs no run_script leaves the geometry
+# byte-for-byte as it was, so the next analysis is guaranteed to reach the
+# verdict it just reached. Both existing guards count STEPS, and a builder that
+# answers a critique by calling `done` immediately spends none — so the phase
+# budget never moves either, and the loop runs its full five rounds over one
+# unchanged part, at three agent calls a round.
+loop_calls: list[str] = []
+
+
+def _never_builds(agent, prompt, image_path=None, status=None):
+    loop_calls.append(agent)
+    reply = {
+        "geometryAgent": {"thought": "nothing to do", "tool": "done",
+                          "summary": "left as-is"},
+        "analysisAgent": {"thought": "still sharp", "tool": "verdict",
+                          "pass": False, "issues": ["D1: no fillets."]},
+        "critiqueAgent": {"thought": "fix", "tool": "proposals",
+                          "proposals": ["Fillet the rim at R2."]},
+    }[agent]
+    return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+
+stuck = pipeline.PipelineContext(brief="mug")
+stuck.plan = PLAN_V2
+stuck.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+stuck.state = STATE
+_saved = pipeline.get_agent_decision
+pipeline.get_agent_decision = _never_builds
+pipeline.build_and_review("geometryAgent", stuck, "geometry", lambda *a, **k: None)
+pipeline.get_agent_decision = _saved
+
+check("the loop stopped after the first unchanged REBUILD",
+      loop_calls.count("analysisAgent") == 2,
+      f"{loop_calls.count('analysisAgent')} reviews — "
+      f"{pipeline.MAX_REVIEW_ITERATIONS} without the guard")
+check("  ...so only one critique was ever bought",
+      loop_calls.count("critiqueAgent") == 1)
+check("  ...and only one rebuild",
+      loop_calls.count("geometryAgent") == 2)
+# The FIRST build is deliberately exempt: it had no critique to work from, so a
+# zero-script attempt there is not evidence that the next one fails too. If the
+# guard fired on it, the review above would have run exactly once.
+check("the first build is not judged by this guard",
+      loop_calls.count("analysisAgent") > 1)
+check("the escalation names the real reason, not the review count",
+      stuck.build_outcome is not None
+      and stuck.build_outcome.scripts_run == 0)
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=110))
+raise SystemExit(report(min_checks=122))

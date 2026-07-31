@@ -818,6 +818,64 @@ check("no findings renders the caller's clean note", render([], "clean") == "cle
 check("blocking_texts carries the rubric code into the issue list",
       blocking_texts(hard + soft) == ["D4: solid lump"])
 
+section("a design_intent of the wrong SHAPE must not disable the whole gate")
+# check_plan used to open with `if not isinstance(intent, dict): return
+# findings`. So a planner that emitted design_intent as a STRING — a shape
+# nothing rejects, since AGENT_TOOL_SPECS only requires the field to be present
+# — turned the entire measured half of the design gate off and handed the
+# reviewer a clean sheet. The reviewer is the one that passed 12 of 12 logged
+# plans, so nothing else was going to stop it either.
+#
+# The plan below carries FIVE separate blocking defects that have nothing to do
+# with the intent: a wall under the process minimum, an opening nothing fits
+# through, no hollowing step for a vessel, no finishing step, and (by way of
+# the intent itself) no envelope to measure against. It returned zero findings.
+WRONG_SHAPE = {
+    "design_intent": "A mug, Ø85 x 95, tapering to a Ø72 foot, R2 on the rim.",
+    "parameters": [{"name": "wall", "value_mm": 0.3},
+                   {"name": "handle_opening", "value_mm": 12}],
+    "steps": ["1. revolve the profile", "2. sweep the handle"],
+}
+shaped = check_plan(WRONG_SHAPE, {"part": "coffee mug"})
+check("the malformed intent is itself reported", "D9" in blocking(shaped))
+check("  ...naming the type it actually got, so the fix is obvious",
+      any("str, not an object" in f.text for f in shaped))
+for code, what in (("D1", "the missing finishing pass"),
+                   ("D4", "the vessel nobody hollowed"),
+                   ("D8", "the 0.3 mm wall"),
+                   ("D3", "the 12 mm opening")):
+    check(f"{code} still reports — {what} does not need the intent",
+          code in blocking(shaped))
+check("that is five blocking findings where there were none",
+      len(blocking(shaped)) == 5, f"{blocking(shaped)}")
+
+# Every other shape the same field can arrive in, for the same reason.
+for wrong in ("prose", ["a", "list"], 42, None):
+    variant = dict(WRONG_SHAPE, design_intent=wrong)
+    found = blocking(check_plan(variant, {"part": "coffee mug"}))
+    check(f"design_intent={json.dumps(wrong)!r} still reaches the parameters",
+          "D8" in found and "D3" in found, f"{found}")
+
+# The false-positive half: a WELL-FORMED intent must not pick up the shape
+# finding, and must not be told its envelope is missing twice over.
+good = check_plan(plan())
+check("a well-formed plan is unaffected", blocking(good) == [], f"{blocking(good)}")
+check("  ...and gets no shape complaint",
+      not any("not an object" in f.text for f in good))
+# One root cause, one finding: a missing intent must not also produce the four
+# empty-prose notes and a separate missing-envelope FAIL on top of the shape
+# finding, or the fix is buried under its own symptoms.
+envelope_gripes = [f for f in shaped if "envelope_mm is missing" in f.text]
+check("the missing envelope is not reported a second time",
+      envelope_gripes == [], f"{len(envelope_gripes)}")
+check("nor are the four prose fields reported empty one by one",
+      not any("is empty" in f.text for f in shaped))
+# ...but a well-formed intent that really is missing its envelope still says so.
+no_env = check_plan({"design_intent": {"archetype": "Mug"}, "steps": [], "parameters": []})
+check("a real missing envelope is still reported on a well-formed intent",
+      any("envelope_mm is missing" in f.text for f in no_env))
+
+
 section("malformed input degrades instead of raising")
 for bad in (None, {}, {"design_intent": "not a dict"}, {"design_intent": {}},
             {"design_intent": {"envelope_mm": {"width": "x"}}, "steps": None}):
@@ -828,4 +886,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=199))
+raise SystemExit(report(min_checks=215))
