@@ -823,6 +823,26 @@ class _BoundNames(ast.NodeVisitor):
 
     visit_Global = visit_Nonlocal = _visit_scope_decl
 
+    # A `match` statement binds names WITHOUT a Name node anywhere: the
+    # identifier lives on the pattern itself, so every capture read as an
+    # undefined name and a valid script was rejected before Fusion — with a
+    # hint invented off the builtins ("`got` is not defined. Did you mean
+    # `oct`?"), which would send the agent after a typo it did not make.
+    #
+    # These three are the whole of it. Of the eight pattern nodes only
+    # MatchAs (`case n:`, `case [x] as pair:`), MatchStar (`case [a, *rest]:`)
+    # and MatchMapping's `rest` (`case {**rest}:`) introduce an identifier;
+    # MatchClass's kwd_attrs are attribute names being READ, and any name it
+    # binds is a MatchAs underneath. Each is optional in the grammar —
+    # `case _:` is a MatchAs with no name — hence the guards.
+    def _visit_pattern_binding(self, node):
+        name = getattr(node, "name", None) or getattr(node, "rest", None)
+        if name:
+            self.names.add(name)
+        self.generic_visit(node)
+
+    visit_MatchAs = visit_MatchStar = visit_MatchMapping = _visit_pattern_binding
+
 
 def _called_name(node: ast.AST) -> str | None:
     """The bare function name of a Call, or None if it is not a plain call."""

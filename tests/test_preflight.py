@@ -261,6 +261,42 @@ print(f"size {(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}")
 for i, b in enumerate(root.bRepBodies):
     print(i, b.name)""")
 
+section("...including the one Python construct that binds without a Name node")
+# A `match` statement puts the identifier on the PATTERN, not in a Name node,
+# so _BoundNames saw nothing bound and every capture read as undefined. All
+# four binding forms were rejected — valid scripts stopped before Fusion, with
+# a hint invented off the builtins ("`got` is not defined. Did you mean
+# `oct`?") that would send the agent after a typo it did not make.
+accepts("match with a bare capture", """match root.bRepBodies.count:
+    case 0:
+        print("nothing built yet")
+    case n:
+        print(n, "bodies")""")
+accepts("match with a star pattern", """names = [b.name for b in root.bRepBodies]
+match names:
+    case [first, *others]:
+        print(first, others)""")
+accepts("match with a mapping rest", """sizes = {"w": 10}
+match sizes:
+    case {"w": w, **rest}:
+        print(w, rest)""")
+accepts("match with a class pattern binding", """match root.bRepBodies.item(0):
+    case object() as solid:
+        print(solid)""")
+accepts("match with a wildcard and an or-pattern", """match root.bRepBodies.count:
+    case 0 | 1:
+        print("few")
+    case _:
+        print("many")""")
+
+# The other half — over-approximating what is bound must not swallow a real
+# mistake made inside the same statement.
+rejects("a genuine undefined name inside a match arm",
+        "match root.bRepBodies.count:\n"
+        "    case n:\n"
+        "        print(n + missing_thing)",
+        "`missing_thing` is not defined")
+
 section("a false positive must not be able to block a build forever")
 # check_script is a heuristic; Fusion is the ground truth. If the agent keeps
 # insisting on a script this rejects, it has to reach Fusion — otherwise one
@@ -442,4 +478,4 @@ for src in CORRECT:
     check(f"still passes: {src.splitlines()[0][:58]}", problem is None,
           (problem or "").replace("\n", " ")[:110])
 
-raise SystemExit(report(min_checks=89))
+raise SystemExit(report(min_checks=95))

@@ -928,7 +928,16 @@ inspector at all. Two guards, both with tests:
   conversion above. Nothing is sent, nothing in
   the design changes, and the agent gets a precise correction. It only flags
   what is *certainly* wrong: a false positive would block a valid build, so the
-  name scan deliberately over-approximates what counts as defined — and after
+  name scan deliberately over-approximates what counts as defined. **The one
+  gap in that over-approximation was `match`**, which is the only Python
+  construct that binds a name with no `Name` node anywhere — the identifier
+  sits on the pattern — so all four binding forms (`case n:`, `case [a, *rest]:`,
+  `case {**rest}:`, `case P(x=got):`) came back as undefined and a valid script
+  was stopped before Fusion. Worse than a bare rejection: the "did you mean"
+  hint is drawn from the builtins, so the agent was told *"`got` is not
+  defined. Did you mean `oct`?"* and sent after a typo it had not made.
+  `MatchAs` / `MatchStar` / `MatchMapping.rest` are the whole of it — of the
+  eight pattern nodes no other one introduces an identifier. And after
   `PREFLIGHT_OVERRIDE_AFTER` rejections it steps aside and lets Fusion judge,
   so the heuristic can never permanently block a build.
   **That override counts OBJECTIONS, and counting scripts made it unreachable
