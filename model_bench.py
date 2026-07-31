@@ -71,8 +71,10 @@ USER = (
 REQUIRED_KEYS = {"thought", "tool", "summary"}
 
 #: Some NVIDIA reasoning models accept this as a system turn and skip thinking,
-#: which is the difference between 0.6 s and 17 s on nemotron-super-49b — and
-#: between a usable `content` and an empty one truncated by max_tokens.
+#: which is the difference between 0.6 s and 17 s on nemotron-super-49b. It also
+#: shortens the reply, though nothing here depends on that any more: both probes
+#: now send no max_tokens at all, because a cap measured this tool rather than
+#: the model and cost a working candidate its verdict. See `_verdict_plan`.
 NO_THINK = "/no_think"
 
 
@@ -84,8 +86,15 @@ def _listed(client) -> set[str]:
     return {m.id for m in client.models.list().data}
 
 
-def _verdict(message) -> tuple[bool, str]:
-    """Does this reply meet the contract every agent depends on?"""
+def _verdict(choice) -> tuple[bool, str]:
+    """Does this reply meet the contract every agent depends on?
+
+    Takes the `choice`, not its message, so a `finish_reason` of "length" can be
+    named as such. See `_verdict_plan`: a truncated answer is not a model that
+    fails the contract, and this tool used to report the two identically.
+    """
+    message = getattr(choice, "message", choice)
+    truncated = getattr(choice, "finish_reason", None) == "length"
     content = getattr(message, "content", None)
     if not isinstance(content, str) or not content.strip():
         extra = getattr(message, "model_extra", None) or {}
@@ -95,10 +104,15 @@ def _verdict(message) -> tuple[bool, str]:
                            "left `content` empty. Every agent would read this "
                            f"as an empty response. Try the {NO_THINK} system "
                            "turn, or pick a non-reasoning model.")
+        if truncated:
+            return False, "TRUNCATED before any content — raise the token budget"
         return False, "empty `content`"
     try:
         parsed = _loads_lenient(content)
     except Exception as exc:
+        if truncated:
+            return False, ("TRUNCATED mid-answer, not a contract failure — the "
+                           "model reasons in prose before the JSON")
         return False, f"not JSON ({type(exc).__name__}): {content.strip()[:60]!r}"
     if not isinstance(parsed, dict):
         return False, f"JSON is {type(parsed).__name__}, not an object"
@@ -119,12 +133,14 @@ def probe(client, model: str, samples: int, no_think: bool):
     for _ in range(samples):
         start = time.time()
         try:
+            # Uncapped, like `llm.py` and like probe_design — a cap measures
+            # this tool's budget, not the model's ability to answer.
             response = client.chat.completions.create(
-                model=model, messages=messages, temperature=0, max_tokens=400)
+                model=model, messages=messages, temperature=0)
         except Exception as exc:
             return False, time.time() - start, f"{type(exc).__name__}: {str(exc)[:90]}"
         times.append(time.time() - start)
-        ok, note = _verdict(response.choices[0].message)
+        ok, note = _verdict(response.choices[0])
         if not ok:
             break
     return ok, statistics.median(times) if times else 0.0, note
@@ -205,14 +221,23 @@ def probe_design(client, model: str, no_think: bool):
             f"REQUIREMENTS SPEC: {spec}\n\nEmit your plan now.")})
         start = time.time()
         try:
+            # No max_tokens, deliberately: `llm.py` sets none either, so a cap
+            # here measures the bench rather than the pipeline. It did. At 2000
+            # this scored `nvidia/nemotron-3-super-120b-a12b` as "not JSON" on
+            # the mug and the vase while passing it on the cube — because that
+            # model reasons in PROSE inside `content` before emitting the
+            # object, so the long briefs stopped at `finish_reason='length'`
+            # mid-sentence and the short one finished. A truncated answer is not
+            # a contract failure, and reporting it as one condemned the fastest
+            # candidate on the strength of a limit the pipeline does not impose.
             response = client.chat.completions.create(
-                model=model, messages=messages, temperature=0, max_tokens=2000)
+                model=model, messages=messages, temperature=0)
         except Exception as exc:
             rows.append((brief, None, time.time() - start,
                          f"{type(exc).__name__}: {str(exc)[:60]}"))
             continue
         elapsed = time.time() - start
-        ok, note = _verdict_plan(response.choices[0].message)
+        ok, note = _verdict_plan(response.choices[0])
         if not ok:
             rows.append((brief, None, elapsed, note))
             continue
@@ -221,14 +246,27 @@ def probe_design(client, model: str, no_think: bool):
     return rows
 
 
-def _verdict_plan(message):
-    """(True, plan_dict) or (False, why). Uses the pipeline's own parser."""
+def _verdict_plan(choice):
+    """(True, plan_dict) or (False, why). Uses the pipeline's own parser.
+
+    Takes the whole `choice` rather than its message so `finish_reason` is
+    readable. That distinction is the difference between "this model cannot
+    answer the contract" and "we did not let it finish", and conflating the two
+    is what made this tool reject a working model.
+    """
+    message = getattr(choice, "message", choice)
+    truncated = getattr(choice, "finish_reason", None) == "length"
     content = getattr(message, "content", None)
     if not isinstance(content, str) or not content.strip():
+        if truncated:
+            return False, "TRUNCATED before any content — raise the token budget"
         return False, "empty `content` (a reasoning model? try --no-think)"
     try:
         parsed = _loads_lenient(content)
     except Exception as exc:
+        if truncated:
+            return False, ("TRUNCATED mid-answer, not a contract failure — the "
+                           "model reasons in prose before the JSON")
         return False, f"not JSON ({type(exc).__name__})"
     if not isinstance(parsed, dict):
         return False, f"JSON is {type(parsed).__name__}, not an object"

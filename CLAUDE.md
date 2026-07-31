@@ -290,6 +290,38 @@ anyone would want; for those, still run the thing. `test_model_contract` drives
 the grader against a clean plan, the example, an off-proportion mug and three
 kinds of junk, so the tool itself is checked without spending a call.
 
+**And the tool was capping its own candidates, which is why its verdicts read
+worse than the models are.** `probe_design` passed `max_tokens=2000` and the
+contract probe `max_tokens=400`, while `llm.py` sets **no cap at all** — so both
+measured the bench's budget rather than the model. Run 2026-07-29 on
+`nvidia/nemotron-3-super-120b-a12b`: the cube brief finished in 7.9 s and graded
+clean, while the mug and the vase came back **"not JSON (JSONDecodeError)"**.
+Neither was malformed. That model reasons in **prose inside `content`** before
+emitting the object, so the two longer briefs stopped at
+`finish_reason='length'` after exactly 2000 completion tokens, mid-word
+(`"...handle_depth"`), and the parser was handed half an answer. Uncapped, all
+three briefs return `finish_reason='stop'` and parse — the mug at **4451**
+completion tokens, so 2000 was never going to be enough. The one tool whose
+whole purpose is to settle the model decision was therefore **condemning the
+fastest candidate on a limit the pipeline does not impose** — and "the bench
+says it fails the contract" is
+exactly the evidence that would keep the default where it is. Both verdicts now
+read `finish_reason` and report `TRUNCATED` separately from a parse failure,
+because those two demand opposite responses: one is a budget, the other is a
+model. The distinction is tested in both directions — unparseable output from a
+model that ran to `finish_reason='stop'` is still a real failure and must not be
+excused as truncation.
+
+**Do not read this table's `sec` column as a property of the model.** The same
+three briefs on the same model, two runs an hour apart, measured 17.3 / 7.9 /
+10.6 s and then 105.2 / 39.4 / 261.7 s — a **24x** spread on the vase with
+nothing changed but the queue. That is the free tier behaving as the top of this
+file already warns it does, and it means the bench can prove the *contract*
+(does the model answer in one parseable JSON object) but cannot rank candidates
+by speed from a single run. Any latency claim taken from it needs repeats, and
+the failure mode to avoid is the one above in miniature: reading one bad draw as
+a fact about the model.
+
 The trap that motivated the tool: a reasoning model returns `content=None` and
 puts its answer in `reasoning_content`, so **every agent reads an empty
 response** and the run dies looking like an outage. `llm.message_text()` now
@@ -404,6 +436,46 @@ what it was load-bearing for.
   replans, a fresh objection each round exhausts the budget without the design
   converging, which is why the block also tells it that a settled objection is
   settled and a new one needs to be a real defect.
+- **`_plan_substance` — the gate used to pay for a replan that changed nothing.**
+  A rejection sends the plan back, and nothing checked whether what came back
+  differed. `20260729_154924` ("a standard coffee mug with a handle") spent
+  **54 minutes and six agent calls** on three plans that were the same plan.
+  The gate was right both rounds and named the same two findings — a taper
+  stated as 4° beside Ø85 → Ø60 over H100, which is 7.1°, and an intent
+  transcribed from `EXAMPLE_PLAN`. Round two answered by adding the clause
+  "with the handle positioned to balance the mug". Round three answered by
+  changing "4 deg" to **"3.5 deg"** — *away* from 7.1, toward the example's 3.
+  Across all three, **every parameter and every step was byte-identical.** The
+  planner was editing the thing being criticised, which is the prose, and the
+  measurement runs on the numbers; so the same arithmetic returned the same
+  findings and a further round could not have done otherwise. The gate now keys
+  each plan by its buildable substance — `parameters`, `steps`, and
+  `envelope_mm` because the built part is measured against it — and stops when
+  one repeats, handing the findings to the builder exactly as the revision cap
+  already does. The four PROSE fields are **excluded on purpose**: rewriting
+  them is the behaviour being detected, and including them makes the guard
+  blind to it (confirmed — the test fails when they are added). A set rather
+  than "the last plan", so an A → B → A oscillation stops too.
+  Worth knowing if you touch `tests/test_design_gate.py`: its fake planner
+  returned one plan forever, so three pre-existing cases were *relying* on the
+  identical replan to reach the revision cap. They now script materially
+  distinct replans via `vary()`, because a fake that repeats itself would test
+  the stop while claiming to test the cap.
+- **`_spec_conflict_findings`** — a plan parameter contradicting the spec
+  dimension of the same name. Nothing in `check_plan` had ever compared a plan
+  against the **spec**; every other check measures it against the knowledge,
+  and `_envelope_findings` reads the spec only to decide whether to *soften* a
+  family-range finding. Unlike everything else here this is a **gap, not a
+  regression** — driving it over all 19 logged (spec, plan) pairs returns
+  **zero** — which is exactly why it is advisory. The blocking tier is for
+  defects with a run behind them; blocking on a hypothesis just spends a
+  replan. Matched on the exact name after case and separators are stripped, and
+  deliberately not loosened: spec and plan names genuinely differ in the logs
+  (`body_diameter` vs `body_dia`, `wall_thickness` vs `wall`), so token-subset
+  matching is the obvious repair — and it also matches a spec's `diameter`
+  against a plan's `hole_diameter`, reporting `20260726_230418`'s Ø67.5 vase as
+  contradicting its own Ø4 holes. That false positive is pinned as a test, and
+  it fails when the loose match is put in.
 - **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
   front/right/top, plus the user's photo as a `WANTED` cell when they attached
   one) instead of one ISO screenshot, since proportion, stance and edge

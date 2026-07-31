@@ -309,6 +309,71 @@ check("  ...but not blocked — absence is weaker evidence than a refusal",
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("D9 — a plan that contradicts the SPEC it was given")
+# Nothing in check_plan had ever compared a plan against the spec — every other
+# check measures it against the knowledge — so a pinned dimension could be
+# replaced with no stage noticing. This is the one check here with NO logged
+# instance behind it: sweeping all 19 (spec, plan) pairs in
+# self_correction_logs/ finds zero. That is exactly why it is advisory. It is
+# also why the false-positive block below is the larger half of this section.
+BRACKET_SPEC = {"part": "L-bracket",
+                "dimensions_mm": {"thickness": 4, "leg_length": 60}}
+BRACKET = plan("L-bracket: two legs at 90 deg", (40, 40, 40),
+               ["1. extrude the L profile", "2. two Ø4 holes",
+                "3. fillet R1 and chamfer the edges"],
+               params=(("leg_length", 40), ("thickness", 4)))
+found = check_plan(BRACKET, BRACKET_SPEC)
+check("the replaced dimension is reported", "D9" in advisory(found))
+check("  ...but does NOT block — no run has ever shown this defect",
+      not any("pins the same dimension" in f.text
+              for f in found if f.blocking))
+check("  ...naming both numbers, so the fix is unambiguous",
+      any("'leg_length' is 40 mm" in f.text and "60 mm" in f.text
+          for f in found))
+check("the dimension the plan kept is silent",
+      not any("thickness" in f.text for f in found))
+
+check("a name that differs only in case and separators still matches",
+      any("pins the same dimension" in f.text for f in check_plan(
+          plan("L-bracket", (40, 40, 40), params=(("Leg Length", 40),)),
+          BRACKET_SPEC)))
+check("agreement inside the rounding slack is not a contradiction",
+      not any("pins the same dimension" in f.text for f in check_plan(
+          plan("L-bracket", (40, 40, 40), params=(("leg_length", 60.4),)),
+          BRACKET_SPEC)))
+
+# The false-positive half, which is the half that matters. Loose matching was
+# the natural repair for spec/plan naming drift and would have reported faults
+# in these correct plans.
+VASE_SPEC = {"part": "Vase",
+             "dimensions_mm": {"diameter": 67.5, "height": 225,
+                               "neck_diameter": 27.5}}
+check("a plan's hole_diameter is NOT read as the spec's diameter",
+      not any("pins the same dimension" in f.text for f in check_plan(
+          plan("Vase", (67.5, 67.5, 225), params=(("hole_diameter", 4),)),
+          VASE_SPEC)))
+MUG_SPEC = {"part": "mug",
+            "dimensions_mm": {"body_diameter": 85, "height": 100,
+                              "wall_thickness": 4}}
+check("differently-named plan parameters are simply not compared",
+      not any("pins the same dimension" in f.text for f in check_plan(
+          plan(envelope=(85, 85, 100),
+               params=(("body_dia", 85), ("wall", 4), ("body_height", 100))),
+          MUG_SPEC)))
+check("a plan agreeing with the spec is silent",
+      not any("pins the same dimension" in f.text for f in check_plan(
+          plan("L-bracket", (40, 40, 40),
+               params=(("leg_length", 60), ("thickness", 4))), BRACKET_SPEC)))
+for junk, why in [(None, "no spec"), ({}, "an empty spec"),
+                  ({"dimensions_mm": None}, "a null dimensions block"),
+                  ({"dimensions_mm": [60, 40]}, "a list of dimensions"),
+                  ({"dimensions_mm": {"leg_length": "sixty"}}, "a non-numeric")]:
+    check(f"{why} degrades to silence",
+          not any("pins the same dimension" in f.text
+                  for f in check_plan(BRACKET, junk)))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("the plan must agree with ITSELF, not just with the knowledge")
 # Every check above measures the plan against design_knowledge. None noticed a
 # plan contradicting its own steps — and all three cases below were sitting in
@@ -763,4 +828,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=185))
+raise SystemExit(report(min_checks=199))

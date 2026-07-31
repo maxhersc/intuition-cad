@@ -383,6 +383,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameter_findings(plan, fam_name, fam)
+    findings += _spec_conflict_findings(plan, requirements)
     findings += _self_consistency_findings(plan, intent, envelope)
     return findings
 
@@ -652,6 +653,89 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             f"(top face removed) or cut an inner pocket — a solid one is a lump, "
             f"not a {fam_name}.",
             blocking=True))
+    return findings
+
+
+#: mm a plan parameter may differ from the spec dimension of the SAME name
+#: before it is a contradiction rather than rounding.
+SPEC_SLACK_MM = 0.5
+
+
+def _dim_name(name) -> str:
+    """A dimension name reduced for comparison: case and separators only."""
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def _spec_dims(requirements) -> dict[str, float]:
+    """Every size the spec pinned, by normalised name."""
+    out: dict[str, float] = {}
+    if not isinstance(requirements, dict):
+        return out
+    for key in _DIM_KEYS:
+        block = requirements.get(key)
+        if not isinstance(block, dict):
+            continue
+        for name, raw in block.items():
+            value = _number(raw)
+            if value is not None:
+                out[_dim_name(name)] = value
+    return out
+
+
+def _spec_conflict_findings(plan, requirements) -> list[Finding]:
+    """A plan parameter contradicting the SPEC dimension of the same name.
+
+    Every other check in this file measures the plan against the design
+    KNOWLEDGE. None of them ever compared it against the spec, so a dimension
+    `requirementsAgent` pinned could be silently replaced and no stage would
+    notice — `_envelope_findings` reads the spec only to decide whether to
+    soften a family-range finding, never to compare a number against it.
+
+    ADVISORY, and unlike almost everything else here it is a gap rather than a
+    regression: **no logged run has ever contained one.** Driving this function
+    over all 19 (spec, plan) pairs in `self_correction_logs/` returns nothing.
+    It is written because `_brief_block` tells every stage the spec decides WHAT
+    to build and nothing enforced that, not because a plan was caught breaking
+    it — so it reports and does not block. The blocking tier is for defects with
+    a run behind them; a blocking finding with no observed case is a replan
+    spent on a hypothesis.
+
+    (An earlier draft of this claimed the L-bracket runs as its evidence. They
+    do not show it: `20260729_122847`'s spec pinned `leg_length: 60` and its
+    plan used 60, while `20260729_124821`'s spec pinned `length: 40` and its
+    plan used 40. Those are two runs, and the contradiction was in reading them
+    together. The real L-bracket defect was downstream and is not this shape:
+    the plan's step 1 said "fold a 40x40 mm rectangle at a 90-degree angle",
+    which is not a Fusion operation, and the builder answered it with a diagonal
+    chord and extruded an arbitrary profile into a 20x20x2 triangle.)
+
+    Matched on the EXACT name once case and separators are stripped, and on
+    nothing else. The obvious loosening was tried and rejected: spec and plan
+    names really do differ in the logs (`body_diameter` vs `body_dia`,
+    `wall_thickness` vs `wall`), so token-subset matching is the natural repair
+    — but it also matches a spec's `diameter` against a plan's `hole_diameter`,
+    which would report the Ø67.5 vase of `20260726_230418` as contradicting its
+    own Ø4 holes. That is a fault reported in a correct plan, the one failure
+    this file must not have. Same reasoning as `_intent_findings`: catch the
+    observed shape exactly, stay silent everywhere else.
+    """
+    findings: list[Finding] = []
+    pinned = _spec_dims(requirements)
+    if not pinned:
+        return findings
+    for name, value in _parameters(plan):
+        want = pinned.get(_dim_name(name))
+        if want is None or abs(want - value) <= SPEC_SLACK_MM:
+            continue
+        findings.append(Finding(
+            "D9",
+            f"Parameter '{name}' is {value:g} mm, but the requirements spec "
+            f"pins the same dimension at {want:g} mm. The spec decides WHAT to "
+            f"build — every stage is told so — and nothing else in this plan "
+            f"mentions the difference, so the part would be built to a number "
+            f"no stage agreed. Use {want:g}, or state in the plan why the spec "
+            f"is wrong.",
+            blocking=False))
     return findings
 
 

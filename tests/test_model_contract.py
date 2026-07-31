@@ -34,6 +34,14 @@ class FakeMessage:
         self.model_extra = extra
 
 
+class FakeChoice:
+    """A `choices[0]` — carries finish_reason, which the verdicts now read."""
+
+    def __init__(self, message, finish_reason="stop"):
+        self.message = message
+        self.finish_reason = finish_reason
+
+
 class FakeResponse:
     def __init__(self, message):
         self.choices = [type("C", (), {"message": message})()]
@@ -249,6 +257,42 @@ for junk, why in [("not a dict", "a bare string"), (None, "nothing at all"),
 
 check("the briefs cover more than one object family",
       len({spec.get("part") for _, spec in model_bench.DESIGN_BRIEFS}) >= 3)
+
+section("a truncated answer is not a contract failure")
+# Observed 2026-07-29. probe_design capped completions at max_tokens=2000 while
+# `llm.py` caps nothing, so the cap measured the BENCH. On the real planner
+# prompt `nvidia/nemotron-3-super-120b-a12b` reasons in prose inside `content`
+# before emitting the object: the mug stopped at finish_reason='length' after
+# exactly 2000 tokens, mid-word, and was reported as "not JSON" — while the
+# short cube brief finished and passed. The tool that exists to settle the model
+# decision was therefore condemning the fastest candidate for its own budget.
+# Both verdicts now read finish_reason, so the two can never merge again.
+TRUNCATED_PROSE = ("Let's compute some numbers for parameters:\n\n"
+                   "body_dia: 80\nbody_height: 95\nwall: 3\nhandle_depth")
+ok, note = model_bench._verdict_plan(
+    FakeChoice(FakeMessage(content=TRUNCATED_PROSE), finish_reason="length"))
+check("a truncated plan reply fails", not ok)
+check("  ...and is named as truncation, not as bad JSON",
+      "TRUNCATED" in note and "not a contract failure" in note)
+ok, note = model_bench._verdict(
+    FakeChoice(FakeMessage(content=TRUNCATED_PROSE), finish_reason="length"))
+check("the contract probe says the same", not ok and "TRUNCATED" in note, note)
+ok, note = model_bench._verdict(
+    FakeChoice(FakeMessage(content=None), finish_reason="length"))
+check("truncated before any content is distinguished from an empty reply",
+      not ok and "TRUNCATED before any content" in note, note)
+
+# The distinction has to cut BOTH ways: unparseable output from a model that
+# ran to completion is still a real failure, and must not be excused as budget.
+ok, note = model_bench._verdict_plan(
+    FakeChoice(FakeMessage(content="I cannot help with that."),
+               finish_reason="stop"))
+check("prose from a model that FINISHED is still a contract failure",
+      not ok and "TRUNCATED" not in note, note)
+check("a complete plan still passes with the choice wrapper",
+      model_bench._verdict_plan(
+          FakeChoice(FakeMessage(content=json.dumps(GOOD)),
+                     finish_reason="stop"))[0] is True)
 check("a reply with no design_intent is rejected before grading",
       model_bench._verdict_plan(FakeMessage(content='{"thought":"t"}'))[0] is False)
 check("  ...and a plan-shaped one is accepted",
@@ -256,8 +300,9 @@ check("  ...and a plan-shaped one is accepted",
           FakeMessage(content=json.dumps(GOOD)))[0] is True)
 
 # 36 = 2 + 8 + 3 + 10 + 8 + 3 + 2, counted per section against the
-# source; +11 for the --design grader (1+2+2+3+1+1+1). Set from the
+# source; +11 for the --design grader (1+2+2+3+1+1+1); +6 for the truncation
+# section. Set from the
 # verified count, not
 # estimated down from a tripped floor — if this trips, something stopped
 # running.
-raise SystemExit(report(min_checks=47))
+raise SystemExit(report(min_checks=53))
