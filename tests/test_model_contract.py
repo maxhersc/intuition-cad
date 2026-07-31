@@ -19,7 +19,7 @@ Two things are checked here:
 
 import json
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import llm
 import model_bench
@@ -91,6 +91,56 @@ check("  ...but does NOT blame a reasoning model it has no evidence of",
       "REASONING model" not in (err or ""))
 check("  ...and still says how to check the model",
       "model_bench.py" in (err or ""))
+
+section("the /no_think escape has to EXIST, not just be recommended")
+# The diagnosis above was unfollowable for as long as it stood. It told the
+# user to send a "/no_think" system turn; call_text_model sent a single user
+# message and nothing in the pipeline could send a system turn at all. So the
+# one documented route from the measured bottleneck (52-212 s per call on the
+# default against 2.2 s on a reasoning model) to a fix ended at a switch that
+# did not exist.
+_, reasoning_err = text_of(FakeMessage(content=None, reasoning_content="hm"))
+check("the diagnosis names the env var, not just the concept",
+      "NVIDIA_NO_THINK" in (reasoning_err or ""))
+check("  ...and that var is one llm actually reads",
+      "NVIDIA_NO_THINK" in (ROOT / "llm.py").read_text())
+
+check("the pipeline sends no system turn by default", llm.chat_messages("p")
+      == [{"role": "user", "content": "p"}])
+
+_was = llm.NO_THINK
+try:
+    llm.NO_THINK = True
+    turned_on = llm.chat_messages("p")
+finally:
+    llm.NO_THINK = _was
+check("with it on, a system turn leads the message list",
+      turned_on[0] == {"role": "system", "content": llm.NO_THINK_TURN},
+      str(turned_on[0]))
+check("  ...and the user's prompt still follows it, unchanged",
+      turned_on[1] == {"role": "user", "content": "p"})
+check("  ...it is exactly the string the bench measures, so the verdict "
+      "transfers", model_bench.NO_THINK == llm.NO_THINK_TURN)
+check("  ...and that string is the one the docs name",
+      llm.NO_THINK_TURN == "/no_think")
+
+# The vision path is the half most easily forgotten: it builds its own message
+# list to attach the render. A reviewer thinking while the builders do not is
+# a run whose two halves behave differently for no visible reason.
+PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
+check("the vision call goes through the same builder",
+      "messages=llm.chat_messages(content)" in PIPELINE_SRC)
+check("  ...so no call site hand-rolls a user-only message list",
+      'messages=[{"role": "user"' not in PIPELINE_SRC
+      and 'messages=[{"role": "user"' not in (ROOT / "llm.py").read_text())
+
+# Content parts, not a string — the vision path passes a list of parts.
+parts = [{"type": "text", "text": "p"}, {"type": "image_url", "image_url": {}}]
+check("a content-parts list is carried through untouched",
+      llm.chat_messages(parts) == [{"role": "user", "content": parts}])
+
+check("the env var is documented where a user would set it",
+      "NVIDIA_NO_THINK" in (ROOT / ".env.example").read_text())
 
 section("two tool calls in one reply — the shape that killed a run")
 # Observed: "geometryAgent output was not valid JSON: Extra data: line 1
@@ -301,8 +351,8 @@ check("  ...and a plan-shaped one is accepted",
 
 # 36 = 2 + 8 + 3 + 10 + 8 + 3 + 2, counted per section against the
 # source; +11 for the --design grader (1+2+2+3+1+1+1); +6 for the truncation
-# section. Set from the
+# section; +11 for the /no_think escape. Set from the
 # verified count, not
 # estimated down from a tripped floor — if this trips, something stopped
 # running.
-raise SystemExit(report(min_checks=53))
+raise SystemExit(report(min_checks=64))

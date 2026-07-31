@@ -96,6 +96,27 @@ MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-in
 CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
+
+#: The system turn NVIDIA's reasoning models accept to skip thinking. Shared
+#: with model_bench.py rather than duplicated: the bench measures a model with
+#: this turn and the pipeline then has to send the SAME string, or the bench's
+#: verdict is about a call the pipeline never makes.
+NO_THINK_TURN = "/no_think"
+
+#: Whether to send it. Off by default, so nothing changes for a model that
+#: does not need it.
+#:
+#: This exists because the advice was unfollowable. `message_text` below tells
+#: the user to "send a /no_think system turn", `.env.example` says reasoning
+#: models "usually need" one, and `model_bench.py --no-think` measures them
+#: that way — while call_text_model sent a single user message and nothing in
+#: the pipeline could send a system turn at all. So the one path from the
+#: measured problem (52-212 s per call on the default, against 2.2 s on
+#: nvidia/llama-3.3-nemotron-super-49b-v1.5) to a fix ended at an error message
+#: naming a switch that did not exist: configure that model and every agent
+#: reads an empty `content` and the run dies.
+NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "").strip().lower() \
+                           in {"1", "true", "yes", "on"}
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -1454,10 +1475,11 @@ def message_text(response, model: str) -> str:
         raise PipelineError(
             f"`{model}` returned an empty `content` and put its answer in "
             f"`reasoning_content` — it is a REASONING model, and every agent "
-            f"here reads `content`. Either send a '/no_think' system turn, or "
-            f"configure a non-reasoning model. Run `python model_bench.py "
-            f"--candidates` to see which ones satisfy this pipeline's contract "
-            f"and how fast they are. (It began: {thought.strip()[:120]!r})"
+            f"here reads `content`. Set NVIDIA_NO_THINK=1 in .env to send it a "
+            f"'{NO_THINK_TURN}' system turn, or configure a non-reasoning "
+            f"model. Run `python model_bench.py --candidates` to see which ones "
+            f"satisfy this pipeline's contract and how fast they are. "
+            f"(It began: {thought.strip()[:120]!r})"
         )
     raise PipelineError(
         f"`{model}` returned an empty response with no reasoning trace. If this "
@@ -1465,12 +1487,28 @@ def message_text(response, model: str) -> str:
     )
 
 
+def chat_messages(content) -> list[dict]:
+    """The message list for one agent turn, honouring NVIDIA_NO_THINK.
+
+    *content* is either a prompt string or an OpenAI content-parts list (the
+    vision path builds one to attach the render). Both call sites go through
+    here so the two cannot disagree about whether the system turn was sent —
+    a reviewer silently thinking while the builders do not would make the two
+    halves of a run behave differently for no visible reason.
+    """
+    messages = []
+    if NO_THINK:
+        messages.append({"role": "system", "content": NO_THINK_TURN})
+    messages.append({"role": "user", "content": content})
+    return messages
+
+
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
     def _do_call():
         return _get_client().chat.completions.create(
             model=model or MODEL,
-            messages=[{"role": "user", "content": prompt}],
+            messages=chat_messages(prompt),
         )
     try:
         response = call_interruptibly(_do_call)

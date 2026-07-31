@@ -266,7 +266,7 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             def _do_call():
                 return llm._get_client().chat.completions.create(
                     model=VISION_MODEL,
-                    messages=[{"role": "user", "content": content}],
+                    messages=llm.chat_messages(content),
                 )
             response = llm.call_interruptibly(_do_call)
             # Same diagnosis as the text path: an empty reply here is usually a

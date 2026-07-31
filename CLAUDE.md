@@ -248,6 +248,26 @@ reasons well about form. The two fast entries above are reasoning models; the
 49B needs a `/no_think` system turn, and with thinking off its design judgement
 is untested here.
 
+**And until now the pipeline could not send that system turn at all, so the
+whole route out of the bottleneck ended at a switch that did not exist.**
+`message_text` told the user to "send a `/no_think` system turn",
+`.env.example` said reasoning models "usually need" one, and `model_bench.py
+--no-think` graded them that way — while `call_text_model` sent a single user
+message and nothing anywhere could add a system role. So the one documented
+path from the measured problem (52–212 s a call on the default, 2.2 s on
+`nvidia/llama-3.3-nemotron-super-49b-v1.5`) to a fix was: bench the fast model,
+watch it pass, configure it, and have every agent read an empty `content` while
+the error message repeats advice you cannot take. `NVIDIA_NO_THINK=1` sends it,
+off by default so nothing changes for a model that does not need it.
+`llm.chat_messages()` is the single place that builds a message list, because
+the vision path built its own — a reviewer thinking while the builders do not
+is a run whose two halves behave differently for no visible reason — and
+`model_bench` now imports `llm.NO_THINK_TURN` rather than spelling the string
+again, since a bench measuring a different string grades a call the pipeline
+never makes. **This does not change the default and settles nothing about which
+model is right**; it only makes the answer reachable, which the sections above
+say it has to be before a real run can judge.
+
 **First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
 configured default for both roles):**
 
