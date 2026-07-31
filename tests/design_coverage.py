@@ -88,10 +88,13 @@ COVERAGE = {
     ),
     "D4 HOLLOW MISSING": (
         MEASURED,
-        "plan: no hollowing step for a vessel family. built: bbox_fill above "
-        "the shelled/solid divide, AND top_opening_mm2 == 0 for a cavity that "
-        "was shelled but never opened — the two are the same volume, so fill "
-        "alone passes a sealed canister",
+        "plan: no hollowing step for a vessel family, and a stated cavity that "
+        "leaves more solid under it than the knowledge allows — a shallow dish "
+        "in a nearly solid body. built: bbox_fill above the shelled/solid "
+        "divide, AND top_opening_mm2 == 0 for a cavity that was shelled but "
+        "never opened — the two are the same volume, so fill alone passes a "
+        "sealed canister — plus the built volume against the one the plan's own "
+        "interior implies",
         None,
     ),
     "D5 DISJOINT": (
@@ -169,6 +172,21 @@ TAPER_PLAN = _plan(["1. parameters",
 HANDLE_PLAN = _plan(["1. parameters", "2. revolve the half-profile",
                      "3. shell it", "4. sweep the handle as an arc, joined",
                      "5. fillet the rim R2"])
+#: The same mug with its cavity stated — 30 deep in a 95 tall body, and then
+#: to within one wall of the base. Only a plan that SAYS how deep its inside
+#: goes can be checked on it, which is why designPlannerAgent now has to.
+def _cavity_plan(depth):
+    return dict(_plan(["1. parameters", "2. revolve the half-profile",
+                       "3. shell it, top face removed", "4. fillet the rim R2"]),
+                parameters=[{"name": "body_dia", "value_mm": 85},
+                            {"name": "body_height", "value_mm": 95},
+                            {"name": "wall", "value_mm": 3.5},
+                            {"name": "cavity_depth", "value_mm": depth}])
+
+
+SHALLOW_PLAN = _cavity_plan(30)
+DEEP_PLAN = _cavity_plan(91.5)
+
 #: A plan whose intent prose is the planner prompt's own worked example, which
 #: is what six of the twelve logged plans returned.
 COPIED_PLAN = dict(GOOD_PLAN,
@@ -217,12 +235,20 @@ MEASURED_PROOF = {
         # leaves the other supplying D4 and the proof passes vacuously —
         # confirmed by deleting the opening check and watching this still go
         # green. `&` demands that EACH form is caught on its own.
+        #
+        # Three independent forms now: a solid lump, a cavity sealed shut, and
+        # a cavity that stops far short of the base. The third passes both of
+        # the others — a mug hollowed 30 deep into a 95 tall body fills 0.44 of
+        # its box and is genuinely open at the top — and it is the one that
+        # produced a mug nobody could drink from.
         lambda: _codes(design_checks.check_geometry(GOOD_PLAN,
                                                     _state(bbox_fill=0.78)))
                 & _codes(design_checks.check_geometry(
-                    GOOD_PLAN, _state(top_opening_mm2=0.0))),
+                    GOOD_PLAN, _state(top_opening_mm2=0.0)))
+                & _codes(design_checks.check_plan(SHALLOW_PLAN)),
         lambda: _codes(design_checks.check_geometry(
-            GOOD_PLAN, _state(top_opening_mm2=4778.4))),
+            GOOD_PLAN, _state(top_opening_mm2=4778.4)))
+                | _codes(design_checks.check_plan(DEEP_PLAN)),
         "bbox_fill"),
     # INTERSECTION again, and for the same reason as D4: the two halves are
     # independent defects. A plan whose intent was transcribed from the prompt's

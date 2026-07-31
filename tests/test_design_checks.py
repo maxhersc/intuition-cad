@@ -474,7 +474,9 @@ for why, steps in [
 PLANNER = agents.designPlannerAgent.INSTRUCTIONS
 for what, needle in [("the taper cross-check", "3.9°"),
                      ("the opening cross-check", "39 mm clear span"),
-                     ("the envelope cross-check", "reported as the wrong size")]:
+                     ("the envelope cross-check", "reported as the wrong size"),
+                     ("the cavity cross-check", "65 mm of solid under it"),
+                     ("the capacity cross-check", "437 ml straight-sided")]:
     check(f"designPlannerAgent's prompt describes {what}", needle in PLANNER)
 check("  ...and tells the planner to derive rather than assert",
       "DERIVE every figure" in PLANNER)
@@ -482,6 +484,118 @@ check("  ...and tells the planner to derive rather than assert",
 check("a plan with no taper angle stated is not judged on one",
       not any("in the same breath" in f.text for f in check_plan(self_plan(
           stance="Stands on XY, H95 x Ø85, tapering to a Ø72 foot."))))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("D4 — the cavity, which is the only part of a vessel that does anything")
+# The defect this whole section exists for, reported off a real run: a mug with
+# the right diameter, the right height and the right handle, whose drink cavity
+# was a shallow dish. It looked correct from every angle that did not look into
+# it. NOTHING caught it, and the reason is upstream of the checks — no logged
+# plan has ever stated how deep its cavity goes, so there was no number to
+# check. Every measured check passes it: the envelope is right, bbox_fill for a
+# 30 mm cavity in a 95 tall mug is 0.44 against a 0.55 threshold, the top face
+# is genuinely open, and it stands.
+SHELL_STEP = ("3. Shell 'MugBody' with the top face removed, wall 3.5 — one "
+              "wall of floor, so the inside runs 91.5 deep from the rim.")
+SHALLOW_STEP = ("3. Cut a Ø78 pocket 30 mm deep into the top face to form the "
+                "interior.")
+
+
+def mug(steps=None, params=(), **intent):
+    return plan(envelope=(85, 85, 95), params=params,
+                steps=steps if steps is not None else
+                ["1. parameters", "2. revolve the half-profile", SHELL_STEP,
+                 "4. fillet the rim R2"], **intent)
+
+
+BODY = (("body_dia", 85), ("body_height", 95), ("wall", 3.5))
+
+shallow = check_plan(mug(params=BODY + (("cavity_depth", 30),)))
+check("a 30 mm cavity in a 95 tall mug is blocked", "D4" in blocking(shallow))
+check("  ...naming the solid left under it, which is the fix",
+      any("65 mm of solid" in f.text and "68%" in f.text
+          for f in shallow if f.code == "D4"))
+check("  ...and what it holds against what it could hold",
+      any("143 ml" in f.text and "437" in f.text for f in shallow))
+check("  ...and the depth to take it to", any("down to 91.5" in f.text
+                                              for f in shallow))
+check("the same defect stated in a STEP rather than a parameter is caught too",
+      "D4" in blocking(check_plan(mug(
+          steps=["1. parameters", "2. revolve", SHALLOW_STEP, "4. fillet R2"],
+          params=BODY))),
+      "a plan need not name a parameter to have decided the cavity")
+
+# ── the false-positive half, which is the larger one ─────────────────────────
+check("the correct mug — cavity to within one wall of the base — is silent",
+      not check_plan(mug(params=BODY + (("cavity_depth", 91.5),))))
+# 334 ml. A heavy stoneware mug really is built like this, and the threshold is
+# set from exactly this case: nothing may be said about a usable part.
+check("a deliberately heavy 25 mm base is NOT blocked — it still holds 334 ml",
+      not blocking(check_plan(mug(params=BODY + (("cavity_depth", 70),)))))
+check("a plan that states no cavity at all is not judged on one",
+      not blocking(check_plan(mug(params=BODY))),
+      "silence is what an extractor does when the plan phrases it differently")
+# These two must NOT state the depth anywhere else, or the extractor takes the
+# real cavity from the shell step and the guard under test never runs. Both
+# were written that way first and passed with the guard deleted.
+check("a foot ring is not read as the cavity — it is a pocket in the BASE",
+      not blocking(check_plan(mug(
+          steps=["1. parameters", "2. revolve", "3. shell it, top face removed",
+                 "4. Recess the base: cut a Ø60 pocket 1.5 mm deep into the "
+                 "underside, so the rim of the foot is what meets the table",
+                 "5. fillet R2"], params=BODY))),
+      "it names the rim, so only the underside guard keeps it out")
+check("nor is a rim detail — a groove is not a hollowing step",
+      not blocking(check_plan(mug(
+          steps=["1. parameters", "2. revolve", "3. shell it, top face removed",
+                 "4. Cut a 5 mm deep decorative groove around the rim",
+                 "5. fillet R2"], params=BODY))))
+check("a handle_depth is not mistaken for the cavity's depth",
+      not blocking(check_plan(mug(params=BODY + (("handle_depth", 35),)))))
+# An enclosure states a wall and no height, because its interior is decided by
+# what goes in it: a lid with a 5 mm recess in a 10 mm shell is a correct part
+# that any floor ratio would reject.
+check("a family whose height the table does not pin is left alone",
+      not blocking(check_plan(plan(
+          "Enclosure / box", (120, 80, 50),
+          ["1. parameters", "2. extrude the block",
+           "3. cut a 15 mm deep pocket into the top face to seat the PCB",
+           "4. fillet the corners R3"],
+          params=(("height", 50),)))),
+      "35 mm under a 15 mm well is a correct instrument base, and no entry in "
+      "the table says how tall an enclosure is")
+deeper = check_plan(mug(params=BODY + (("cavity_depth", 120),)))
+check("a cavity deeper than the part is tall is reported", "D9" in advisory(deeper))
+check("  ...but not blocked — one of two numbers is wrong, not the design",
+      "D9" not in blocking(deeper))
+
+section("D4 — a capacity the plan's own interior cannot reach")
+claimed = check_plan(mug(
+    steps=["1. parameters", "2. revolve",
+           "3. Shell it, top face removed — a 30 deep cavity holding 350 ml",
+           "4. fillet R2"], params=BODY))
+check("claiming 350 ml over an interior that builds 143 is reported",
+      any("350 ml" in f.text and "143 ml" in f.text for f in claimed))
+check("  ...as advisory — the blocking finding above is the same defect "
+      "measured without an extractor in the way",
+      not any("brim-full" in f.text for f in claimed if f.blocking))
+# One-sided on purpose: pi/4 x dia^2 x depth is an UPPER bound on any interior
+# that curves, tapers or necks inward, so a computed figure ABOVE the claim is
+# the ordinary case. A necked vase is the extreme of it — its interior is
+# nowhere near the cylinder that encloses it — and a two-sided band reports it.
+NECKED = plan("Vase", (100, 100, 250),
+              ["1. parameters", "2. revolve the profile, Ø100 belly, Ø40 neck",
+               "3. Shell it, top face removed, wall 4 — the inside runs 246 "
+               "deep and holds 800 ml of water to the shoulder",
+               "4. fillet the rim R2"],
+              params=(("body_dia", 100), ("body_height", 250), ("wall", 4)))
+check("a capacity far BELOW the cylinder figure is not a contradiction",
+      not any("its own numbers build" in f.text for f in check_plan(NECKED)),
+      "1635 ml of enclosing cylinder against 800 claimed — the neck is real")
+check("a plan that quotes no capacity is not judged on one",
+      not any("its own numbers build" in f.text
+              for f in check_plan(mug(params=BODY))))
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -586,6 +700,41 @@ check("  ...and D0 stays quiet for a non-vessel, which never needed it",
       "D0" not in {f.code for f in check_geometry(
           plan("Coaster", (95, 95, 8)),
           state({"top_opening_mm2": None, "bbox_fill": 0.95}))})
+
+section("D4 built — a cavity that was cut, but not to the depth it was planned")
+# `bbox_fill` answers "was this ever hollowed" against a fixed constant, and a
+# half-depth cavity clears it: the shallow mug above fills 0.44 of its box
+# against the 0.55 that blocks a solid, its top face is genuinely open, and it
+# stands. So the build side passed the defect too. This compares the part with
+# its own PLAN rather than with a constant — Ø85 x 95 outside and Ø78 x 91.5
+# inside is ~102 cm³ of material.
+PLANNED = mug(params=BODY + (("cavity_depth", 91.5),))
+check("a mug built to its planned cavity is silent — 120 cm³ against ~102",
+      "D4" not in {f.code for f in check_geometry(
+          PLANNED, state({"volume_cm3": 120.0}))},
+      "the margin has to hold the handle, the foot and the fillets")
+heavy = check_geometry(PLANNED, state({"volume_cm3": 396.0}))
+check("the same mug hollowed only 30 deep is reported — 396 cm³",
+      "D4" in {f.code for f in heavy})
+check("  ...naming the inside the plan asked for, so the fix is locatable",
+      any("Ø78 x 91.5 inside" in f.text for f in heavy if f.code == "D4"))
+check("  ...but never blocking — a solid foot or a heavy handle land here too",
+      "D4" not in blocking(heavy))
+# Mid-build a base body is SUPPOSED to weigh this, and the builder reads these
+# findings. Reporting it before the shell would send it after a step it has
+# not reached — the mistake this project has made six times.
+check("before the hollowing step runs, nothing is said at all",
+      "D4" not in {f.code for f in check_geometry(
+          PLANNED, state({"volume_cm3": 539.0, "top_opening_mm2": None,
+                          "bbox_fill": 0.31},
+                         timeline=GOOD_TIMELINE[:2]))})
+check("a plan that states no interior is not judged on one",
+      "D4" not in {f.code for f in check_geometry(
+          plan(), state({"volume_cm3": 396.0}))})
+check("a non-vessel is never judged on its cavity",
+      "D4" not in {f.code for f in check_geometry(
+          plan("Coaster", (95, 95, 8)),
+          state({"volume_cm3": 396.0, "bbox_fill": 0.95}))})
 
 section("D6 built — nothing flat to stand on")
 cone = check_geometry(plan(), state({"base_footprint_mm2": 0.0}))
@@ -886,4 +1035,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=215))
+raise SystemExit(report(min_checks=240))

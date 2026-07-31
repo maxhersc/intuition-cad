@@ -95,6 +95,37 @@ MIN_OPENING = 25.0
 #: mm. PROCESS_RULES' absolute FDM minimum wall — below this nothing prints.
 MIN_WALL = 0.8
 
+#: How much solid a vessel may carry UNDER its cavity before the cavity is a
+#: dish sunk into a lump rather than the inside of the vessel. Stated two ways
+#: and the larger wins, because both are legitimate: a base is a few walls
+#: thick (thermal mass, a recessed foot) and a taller vessel scales that with
+#: its size. FUNCTIONAL_FIT states the rule — the floor is one wall, "never
+#: past 0.2 x height" — and these are DOUBLE it, because the rule describes
+#: good practice while a block has to describe a broken part.
+#:
+#: Set from the capacity, not from taste. On the Ø85 x 95 mug this file keeps
+#: coming back to: a 25 mm base leaves a 70 mm cavity holding 334 ml, which is
+#: a heavy mug and a perfectly good one, so nothing may be said about it. The
+#: line lands at a 38 mm floor / 272 ml, and the observed defect — a 30 mm
+#: cavity in a 95 tall body, 143 ml — sits far past it.
+FLOOR_WALL_MULTIPLE = 6.0
+FLOOR_HEIGHT_FRACTION = 0.4
+
+#: Fraction of a stated capacity the plan's own interior must reach. The
+#: comparison is one-sided on purpose: π/4 x dia² x depth is an UPPER bound on
+#: any interior that curves, tapers or necks inward, so a computed volume ABOVE
+#: the claim means the planner quoted a fill line or a tapered interior (both
+#: real — the worked example's own taper takes 437 to 368), while one far below
+#: it is a claim the geometry cannot deliver at any shape.
+CAPACITY_SHORTFALL = 0.6
+
+#: How many times its own planned solid volume a hollowed vessel may weigh
+#: before the cavity is reported as unbuilt. Wide, and only ever advisory: the
+#: expected figure treats the part as a straight tube, so a handle, a foot and
+#: the fillets all sit inside it, while a rounded or necked form makes it an
+#: overestimate — which errs toward silence, since only an EXCESS is reported.
+CAVITY_VOLUME_FACTOR = 2.0
+
 #: What a mathematically bare solid fills of its own bounding box, exactly.
 #: These are constants, not measurements: a right cylinder is π/4 whatever its
 #: size, and a right prism fills its box completely. Nothing SHAPED lands on
@@ -138,6 +169,25 @@ _MULTI_BODY = re.compile(
 #: misreading HUMAN_FACTORS warns about.
 _OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
+#: Parameters naming the INSIDE of a vessel — the dimension that decides
+#: whether it works, and the one no logged plan has ever stated. An interior
+#: word AND a dimension word are both required: `inner_dia` is not a depth,
+#: and `handle_depth` is not the cavity.
+_CAVITY_DEPTH_PARAM = re.compile(
+    r"(?:cavity|interior|internal|inner|bore|pocket)_?\s*(?:depth|height)"
+    r"|(?:depth|height)_?\s*(?:of_)?\s*(?:cavity|interior|bore|pocket)", re.I)
+_CAVITY_DIA_PARAM = re.compile(
+    r"(?:cavity|interior|internal|inner|bore)_?\s*(?:dia|diameter|width)", re.I)
+#: The part's own overall dimensions. Anchored on the whole name, so a
+#: `handle_depth` or a `hole_diameter` can never be read as the body's.
+_BODY_HEIGHT_PARAM = re.compile(
+    r"^(?:body|overall|total|outer|part|vessel)?_?height$", re.I)
+_BODY_DIA_PARAM = re.compile(
+    r"^(?:body|overall|outer|part|vessel)?_?(?:dia|diameter)$", re.I)
+#: Only a name that says THICKNESS. A bare `base` is as likely to be the foot
+#: diameter, and reading 72 mm as a floor would block a correct mug outright.
+_FLOOR_PARAM = re.compile(r"^floor$|^(?:floor|base|bottom)_?(?:thickness|thick)$",
+                          re.I)
 #: A plan declaring that the base body's SILHOUETTE is not straight-sided.
 #: Deliberately excludes "arc", "curve" and "sweep": every logged mug plan
 #: describes its HANDLE as an arc while the body is legitimately a straight
@@ -149,6 +199,19 @@ _SHAPED_SILHOUETTE = re.compile(
     re.I)
 #: Intent text that says the part is meant to sit on a surface.
 _STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
+
+#: A step is read as stating the CAVITY's depth only when it hollows something
+#: (`_HOLLOW`), names the inside, and says nothing about the underside. All
+#: three are needed: "cut a Ø60 pocket 1.5 deep in the base" is a foot ring and
+#: "a 5 mm deep groove around the rim" is a detail, and reading either as the
+#: cavity would report a fault in a correct plan.
+_INTERIOR_MARKER = re.compile(r"\btop\b|\brim\b|inside|interior|cavity|inner",
+                              re.I)
+_UNDERSIDE_MARKER = re.compile(r"\bbase\b|\bfoot\b|underside|bottom", re.I)
+_DEPTH_MM = re.compile(r"(\d+(?:\.\d+)?)\s*(?:mm\s*)?deep", re.I)
+#: A capacity the plan states in words, in any of the units a planner uses.
+_CAPACITY_ML = re.compile(r"(\d+(?:\.\d+)?)\s*(?:ml\b|millilit|milliliter|cc\b)",
+                          re.I)
 
 #: A design_intent field that says there is no design. Anchored at the START of
 #: the field and required to END there or run into a reason clause, because the
@@ -415,6 +478,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameter_findings(plan, fam_name, fam)
+    findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
     findings += _self_consistency_findings(plan, intent, envelope)
     return findings
@@ -799,6 +863,161 @@ def _parameter_findings(plan, fam_name, fam) -> list[Finding]:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Is the INSIDE of the vessel usable? — the one dimension nothing measured
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every check above measures the outside of the part: the envelope against the
+# family band, the wall against the process, the opening against a hand. A
+# vessel is not its outside, and an observed mug proved it — right diameter,
+# right height, right handle, and a cavity too shallow to drink from. It looks
+# correct from every angle that does not look into it.
+#
+# Nothing could catch that, and the reason is upstream of the checks: no logged
+# plan has ever STATED how deep its cavity goes. "Shell it" leaves the depth to
+# whatever the build produces, so there was no number to check. FUNCTIONAL_FIT
+# and designPlannerAgent now require the cavity to be stated; these are the
+# arithmetic on it.
+#
+# One check blocks and it is the unambiguous one: how much solid the plan's own
+# numbers leave underneath. A capacity claim is corroboration only, because the
+# volume formula is an upper bound rather than an equality — see the constants.
+
+
+def _cavity_depth_from_steps(plan) -> float | None:
+    """The cavity depth a hollowing step states, if one does.
+
+    Degrades to silence like every other extractor here. All three conditions
+    are required: a foot ring is also "a Ø60 pocket 1.5 deep" and a bead is
+    also "a 5 mm deep groove around the rim", and reading either as the cavity
+    would report a fault in a correct plan.
+    """
+    for step in (plan or {}).get("steps") or []:
+        text = step if isinstance(step, str) else json.dumps(step)
+        if not (_HOLLOW.search(text) and _INTERIOR_MARKER.search(text)):
+            continue
+        if _UNDERSIDE_MARKER.search(text):
+            continue
+        depth = _group_mm(_DEPTH_MM.search(text))
+        if depth is not None:
+            return depth
+    return None
+
+
+def _interior(plan, envelope) -> dict:
+    """The vessel's inside, as far as the plan's own numbers describe it.
+
+    Every key may be None; a check that needs a missing one does not run. The
+    envelope is a fallback for the OUTSIDE only — it is measured against the
+    built part, so it is the one dimension the plan is already obliged to get
+    right — and `across` is its smaller horizontal axis for the same reason
+    `_envelope_findings` uses that: a handle widens one axis and not the body.
+    """
+    params = list(_parameters(plan))
+
+    def first(pattern):
+        for name, value in params:
+            if pattern.search(name):
+                return value
+        return None
+
+    height = first(_BODY_HEIGHT_PARAM)
+    dia = first(_BODY_DIA_PARAM)
+    wall = first(_WALL_PARAM)
+    if envelope:
+        height = height if height is not None else envelope["height"]
+        dia = dia if dia is not None else min(envelope["width"], envelope["depth"])
+    inner_dia = first(_CAVITY_DIA_PARAM)
+    if inner_dia is None and dia is not None and wall is not None and dia > 2 * wall:
+        inner_dia = dia - 2 * wall
+    depth = first(_CAVITY_DEPTH_PARAM)
+    if depth is None:
+        depth = _cavity_depth_from_steps(plan)
+    return {"height": height, "dia": dia, "wall": wall,
+            "floor": first(_FLOOR_PARAM), "depth": depth, "inner_dia": inner_dia}
+
+
+def _capacity_ml(inner_dia, depth) -> float | None:
+    """Brim-full volume of a straight interior, in ml. An UPPER bound: any
+    taper, neck or rounded base takes the real figure below it."""
+    if not inner_dia or not depth or inner_dia <= 0 or depth <= 0:
+        return None
+    return math.pi / 4 * inner_dia ** 2 * depth / 1000.0
+
+
+def _cavity_findings(plan, fam_name, fam, envelope, intent: dict) -> list[Finding]:
+    # Scoped to the vessels whose SIZE the table pins, which is the same set
+    # whose whole function is the volume they hold. An enclosure states a wall
+    # and no height, because its interior is set by what goes inside it — a
+    # lid with a 5 mm recess in a 10 mm shell is a correct part and would trip
+    # any floor ratio, so the family that cannot be reasoned about this way is
+    # left out rather than given a threshold invented for it.
+    if fam is None or not fam.vessel or not fam.height:
+        return []
+    inside = _interior(plan, envelope)
+    height, depth, wall = inside["height"], inside["depth"], inside["wall"]
+    findings: list[Finding] = []
+
+    if height and depth:
+        if depth > height + 0.5:
+            findings.append(Finding(
+                "D9",
+                f"The cavity is {depth:g} mm deep in a body {height:g} mm tall, "
+                f"which cannot be built — the inside would come out through the "
+                f"base. One of the two numbers is wrong.",
+                blocking=False))
+        else:
+            floor = height - depth
+            allowed = max(FLOOR_HEIGHT_FRACTION * height,
+                          FLOOR_WALL_MULTIPLE * wall if wall else 0.0)
+            if floor > allowed:
+                built = _capacity_ml(inside["inner_dia"], depth)
+                full = _capacity_ml(inside["inner_dia"],
+                                    height - (wall if wall else 0.0))
+                holds = (f" That holds about {built:.0f} ml where the same body "
+                         f"hollowed to within a wall of its base holds "
+                         f"{full:.0f}."
+                         if built and full else "")
+                findings.append(Finding(
+                    "D4",
+                    f"The cavity is {depth:g} mm deep in a body {height:g} mm "
+                    f"tall, leaving {floor:g} mm of solid under it — "
+                    f"{floor / height:.0%} of the part.{holds} A vessel's floor "
+                    f"is ONE wall thickness"
+                    + (f" ({wall:g} mm)" if wall else "") +
+                    f" unless the plan says why it is more; a heavy base is "
+                    f"still under a fifth of the height, and nothing is said "
+                    f"here until it passes {allowed:g} mm. As planned this is a "
+                    f"shallow dish sunk into a lump — it meets every dimension "
+                    f"in the table and cannot be used for what it is. Take the "
+                    f"cavity down to {height - (wall if wall else 0.0):g}.",
+                    blocking=True))
+
+    # The claim against the geometry. Advisory, and one-sided: `_capacity_ml`
+    # is an upper bound, so coming out ABOVE a stated capacity is ordinary (a
+    # fill line, a tapered interior — the worked example's own taper takes 437
+    # to 368), while coming out far below it is a claim no shape delivers.
+    claimed = _group_mm(_CAPACITY_ML.search(
+        " ".join([_steps_text(plan), json.dumps(intent or {}, default=str)])))
+    usable = depth
+    if usable is None and height:
+        under = inside["floor"] if inside["floor"] is not None else wall
+        if under is not None and _HOLLOW.search(_steps_text(plan)):
+            usable = height - under
+    built = _capacity_ml(inside["inner_dia"], usable)
+    if claimed and built and built < CAPACITY_SHORTFALL * claimed:
+        findings.append(Finding(
+            "D4",
+            f"This plan says {claimed:g} ml, but its own numbers build an "
+            f"interior of Ø{inside['inner_dia']:g} x {usable:g} deep, which is "
+            f"{built:.0f} ml brim-full — and that is the straight-sided upper "
+            f"bound, so a taper makes it less. The capacity is what the object "
+            f"is for; size the inside from it and derive the outside, rather "
+            f"than quoting a figure the geometry does not reach.",
+            blocking=False))
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # check_geometry — after the build, on what Fusion reports
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -825,6 +1044,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _finishing_findings(state)
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _hollow_findings(bodies, fam_name, fam)
+    findings += _cavity_volume_findings(bodies, plan, fam, intent, state)
     findings += _stance_findings(bodies, fam, intent)
     findings += _form_findings(bodies, plan, intent)
     findings += _loop_findings(bodies, plan, intent)
@@ -1049,6 +1269,77 @@ def _hollow_findings(bodies, fam_name, fam) -> list[Finding]:
 
     findings += _opening_findings(body, fam_name)
     return findings
+
+
+def _hollowed(body, state) -> bool:
+    """Has the hollowing step actually run yet?
+
+    Everything below is meaningless before it — a base body is SUPPOSED to be
+    solid at step 2 — and the builder reads these findings mid-build, so
+    reporting a full-weight solid as a shallow cavity would send it after a
+    step it has not reached.
+    """
+    opening = body.get("top_opening_mm2")
+    if (isinstance(opening, (int, float)) and not isinstance(opening, bool)
+            and opening > 0):
+        return True
+    timeline = (state or {}).get("timeline")
+    return isinstance(timeline, list) and any(
+        isinstance(e, dict)
+        and _HOLLOW.search(f"{e.get('entity_type', '')} {e.get('name', '')}")
+        for e in timeline)
+
+
+def _cavity_volume_findings(bodies, plan, fam, intent: dict,
+                            state) -> list[Finding]:
+    """Does the built vessel weigh what its own plan says a hollow one weighs?
+
+    `bbox_fill` answers "was this ever hollowed" against a fixed constant, and
+    a half-depth cavity clears it comfortably: a Ø85 x 95 mug hollowed only
+    30 deep fills 0.44 of its box, against the 0.55 that blocks a solid. So the
+    defect that started all of this — a cavity too shallow to drink from —
+    passes every measured check the build side has.
+
+    This one compares the part against the PLAN instead of against a constant,
+    which is what makes a partial cavity visible. Advisory, deliberately: the
+    expected figure treats the vessel as a straight tube, so a solid foot, a
+    handle and the fillets all sit inside its margin, and a necked or rounded
+    form makes it an overestimate — which errs toward silence, since only an
+    excess is ever reported.
+    """
+    if fam is None or not fam.vessel:
+        return []
+    body = _largest(bodies)
+    measured = _number(body.get("volume_cm3"))
+    if measured is None or not _hollowed(body, state):
+        return []
+
+    inside = _interior(plan, _envelope(intent))
+    height, dia, inner = inside["height"], inside["dia"], inside["inner_dia"]
+    depth = inside["depth"]
+    if depth is None and height is not None:
+        under = inside["floor"] if inside["floor"] is not None else inside["wall"]
+        depth = height - under if under is not None else None
+    if None in (height, dia, inner, depth) or depth <= 0:
+        return []
+
+    solid = math.pi / 4 * dia ** 2 * height / 1000.0
+    expected = solid - (_capacity_ml(inner, depth) or 0.0)
+    if expected <= 0 or measured <= CAVITY_VOLUME_FACTOR * expected:
+        return []
+    return [Finding(
+        "D4",
+        f"'{body.get('name', '?')}' is {measured:.0f} cm³. The plan describes "
+        f"Ø{dia:g} x {height:g} outside and Ø{inner:g} x {depth:g} inside, "
+        f"which is about {expected:.0f} cm³ of material — the part carries "
+        f"{measured / expected:.1f}x that. The hollowing ran, so the likeliest "
+        f"reading is a cavity that never reached its planned depth: it would "
+        f"still look right from outside and still hold a fraction of "
+        f"{_capacity_ml(inner, depth):.0f} ml. Check the shell's thickness and "
+        f"that the cavity runs to within a wall of the base. (A solid foot, a "
+        f"heavy handle or a rounded underside also add material — this is "
+        f"evidence, not a verdict.)",
+        blocking=False)]
 
 
 def _opening_findings(body, fam_name) -> list[Finding]:

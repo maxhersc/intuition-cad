@@ -517,7 +517,8 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   `materialsAgent.py`); each holds the `INSTRUCTIONS` string that teaches that
   agent its job
   - `design_knowledge.py` – Not an agent: the shared design facts (ergonomic
-    clearances, typical dimensions by object family, process rules, edge
+    clearances, typical dimensions by object family, how to size the working
+    dimension — a vessel's cavity, a slot's width — process rules, edge
     treatment, the D1–D9 defect rubric) that several agents compose into their
     own instructions, plus `FAMILIES` — the checkable subset of the object
     table as data, so `design_checks.py` can measure against it

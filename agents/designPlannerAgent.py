@@ -52,13 +52,14 @@ EXAMPLE_PLAN = {
         {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
         {"name": "body_height", "value_mm": 95, "description": "Overall height"},
         {"name": "wall", "value_mm": 3.5, "description": "Wall thickness — body_dia/25 = 3.4, rounded"},
+        {"name": "cavity_depth", "value_mm": 91.5, "description": "body_height − one wall of floor; Ø78 at the rim tapering to Ø65 = 368 ml brim-full"},
         {"name": "handle_span", "value_mm": 50, "description": "Clear opening, VERTICAL — two fingers need 45"},
         {"name": "handle_depth", "value_mm": 35, "description": "Clear opening, HORIZONTAL — fingers need 25"},
         {"name": "handle_section", "value_mm": 11, "description": "Handle rod diameter — wall x 3"},
     ],
     "steps": [
-        "1. Create user parameters body_dia, body_height, wall, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
-        "2. Shell 'MugBody' with the top face removed, wall thickness 3.5 mm.",
+        "1. Create user parameters body_dia, body_height, wall, cavity_depth, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
+        "2. Shell 'MugBody' with ONLY the top face removed, wall 3.5 mm — that leaves one wall of floor, so the inside runs 91.5 deep from the rim, Ø78 narrowing to Ø65: 368 ml brim-full, a full mug of coffee with headroom.",
         "3. Sketch the handle path as an arc from (40,0,20) to (40,0,81) bulging to x=80; sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (81-20-11 = 50 clear span; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
         "4. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
     ],
@@ -144,6 +145,11 @@ MODELING ORDER (follow this sequence)
 3. HOLLOWING — shell or pocket any vessel before the detail features. A shell
    with the top face removed is the correct way to make a mug or box; never
    plan a vessel as a solid.
+   SAY WHAT THE CAVITY IS, in the step that makes it: the wall, the floor left
+   under it, the depth it reaches, the capacity that gives. "Shell it" alone
+   leaves the one dimension that decides whether the object works to whatever
+   falls out of the build, and no later stage can tell a correct cavity from a
+   shallow one — everything downstream measures the outside.
 4. ADDITIVE features — handles, bosses, ribs, feet. Plan these to JOIN the
    base body (a join-operation extrude, or a combine afterwards) so the part
    ends up as ONE body, not several touching ones.
@@ -162,8 +168,14 @@ BEFORE YOU EMIT — check your own plan
 ────────────────────────────────────────────────────────────
 - Does every dimension trace back to the spec, the design intent, or the
   typical-dimensions table? Any number you cannot justify is a guess — fix it.
+- WOULD IT WORK? Work out the space the part gives what it is for — the
+  capacity of the cavity, the width of the slot — and compare that number with
+  what has to fit. This is the check that catches the mug you cannot drink out
+  of, and it is the one that has actually failed here: a plan can hit every
+  dimension in the table, be built exactly as written, and hold 100 ml.
 - Is every hand-contact feature big enough for a hand (human-factors numbers)?
-- Is a vessel actually hollowed, and does the part end as ONE body?
+- Is a vessel actually hollowed to within a wall of its base, and does the part
+  end as ONE body?
 - Does the last step break the edges?
 - Would you recognise this object from its silhouette alone? If it is still a
   box with holes, go back to the key move.
@@ -187,6 +199,15 @@ harness recomputes these from your own plan before the reviewer sees it:
   x=72 with a Ø11 section stands 77.5 off the axis, so with a Ø85 body the part
   is 120 wide. Declare it too small and the BUILT part, correct, gets measured
   against your envelope and reported as the wrong size.
+- the CAVITY, against the part it is inside. A 95 tall vessel whose cavity is
+  30 deep carries 65 mm of solid under it — a dish sunk into a lump, and it is
+  rejected outright. The floor under a cavity is ONE wall thickness unless you
+  state why it is more, and never past a fifth of the height.
+- a CAPACITY you state, against the interior your own numbers build. A Ø78
+  interior 91.5 deep is 437 ml straight-sided, 368 once it tapers to Ø65 —
+  either is a real answer. Writing "holds 350 ml" beside an interior that
+  gives 95 is the plan describing two different objects — and the geometry is
+  the one that gets built, so change the geometry, not the sentence.
 
 ────────────────────────────────────────────────────────────
 TWO WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY

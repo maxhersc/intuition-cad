@@ -121,6 +121,47 @@ DERIVING DIMENSIONS (for whoever is choosing them)
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Function — the working dimension, which is the one nothing was measuring
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every rule above this line is about the OUTSIDE of the part: proportion,
+# stance, wall, edges. A vessel is not its outside. An observed mug came back
+# with the right diameter, the right height, the right handle and a cavity too
+# shallow to drink from — correct from every angle that does not look into it,
+# and useless. Nothing in the knowledge said how deep the inside goes, so
+# nothing in the plan said it either, and every measured check passed the part.
+
+FUNCTIONAL_FIT = """
+FUNCTION FIRST — SIZE THE WORKING DIMENSION, THEN DRAW THE PART AROUND IT
+What an object gives the thing it holds is what the object is. Fix that space
+first and derive the outside from it; a part sized from the outside in comes
+out looking right and doing nothing.
+
+A VESSEL IS ITS CAVITY. Derive it in this order, and state every line:
+    inner_dia    = outer_dia − 2 × wall
+    floor        = wall        (a shell with the top face removed leaves
+                                exactly one wall under the cavity — thicken it
+                                only on purpose, never past 0.2 × height)
+    cavity_depth = height − floor
+    capacity_ml  = π/4 × inner_dia² × cavity_depth ÷ 1000
+Then check that capacity against what the object is FOR, brim-full:
+    coffee mug ≥ 250 ml   tumbler ≥ 250   bowl ≥ 400
+    pen cup — not a volume: a pen is ~140 long, so the cavity needs ≥ 60 deep
+    vase, bottle — water ≥ 60 deep, and the neck has to pass what goes in
+Those floors are what the SMALLEST entry in the family table below still
+clears; they say "this cannot be used", not "this is the right size".
+
+A cavity that stops short is what this prevents: a mug hollowed 30 deep into a
+95 tall body holds a mouthful, looks right from every angle that does not look
+into it, and passes the bounding box, the fill ratio, the opening and the
+stance. The plan is the only place it is visible, so the plan has to say it.
+
+ANY working dimension gets the same treatment: a phone slot takes the phone
+plus its case, a hook takes what hangs on it, a boss takes its screw. Name it
+as a parameter and derive the enclosing form from it.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Object families — typical real-world dimensions, so nothing is invented cold
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -129,7 +170,8 @@ TYPICAL DIMENSIONS BY OBJECT FAMILY (starting points, mm — a dimension the
 user gave always wins; use these only where the brief is silent)
   Coffee mug      Ø80–95 body, H90–105, wall 3–6, handle opening 50 span
                   (vertical) × 35 depth (body to handle) for two fingers,
-                  handle section 10–12, recessed base ~1.5 deep (~350 ml)
+                  handle section 10–12, recessed base ~1.5 deep, cavity floor
+                  = wall (~400 ml brim-full, ~350 at the fill line)
   Tumbler / cup   Ø70–80, H100–140, 2–5° outward taper, wall 2.5–4
   Bowl            Ø140–180, H60–80, wall 3–5, foot ring Ø0.5 × body
   Vase            H150–300, widest Ø = 0.35–0.5 × H, neck = 0.4–0.6 × widest,
@@ -321,7 +363,9 @@ HOW TO DESIGN THE PART (not just satisfy the spec)
    primitive. "Mug" is a vessel with a rim, a foot and a graspable handle —
    not a cylinder with a hole.
 2. FIX THE PRIMARY DIMENSION FIRST, then derive every other dimension from it
-   so the part is coherent at any scale.
+   so the part is coherent at any scale. For anything that holds or fits
+   something, the primary dimension is the SPACE IT GIVES that thing — the
+   cavity, the slot, the opening — never the outside. See FUNCTION FIRST.
 3. GIVE IT ONE IDEA. A good part has a single organising move — a taper, a
    sweep, a continuous curve, a deliberate stance. Decide it and commit.
 4. EARN EVERY FEATURE. If a feature serves neither the stated purpose nor the
@@ -349,6 +393,11 @@ meets the spec but exhibits any of them is NOT done:
                    (check it against the human-factors numbers).
   D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that
                    is still a solid lump. It must be shelled or pocketed.
+                   A cavity that stops far short of the base is the same
+                   defect: a shallow dish sunk into a nearly solid body holds
+                   nothing and looks right from every angle but the one
+                   looking into it. Read the capacity the plan states, not
+                   just whether a hollow exists.
   D5 DISJOINT      Parts described as one object left as separate bodies, or
                    geometry floating without touching what it attaches to.
   D6 WRONG STANCE  Lying on its side when it should stand up, or a base too
@@ -377,6 +426,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_METHOD,
     PROPORTION,
     DESIGN_DERIVATION,
+    FUNCTIONAL_FIT,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     PROCESS_RULES,
@@ -407,6 +457,7 @@ __all__ = [
     "DESIGN_REVIEW_RUBRIC",
     "DESIGN_METHOD",
     "DESIGN_DERIVATION",
+    "FUNCTIONAL_FIT",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",
