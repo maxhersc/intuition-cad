@@ -1,5 +1,5 @@
 """
-ai_CAD — multi-agent design pipeline harness.
+Datum — multi-agent design pipeline harness.
 
 This is the runtime that drives the nine agents in `agents/` through the exact
 pipeline they were written for:
@@ -524,7 +524,7 @@ def ask_user(question: str) -> str:
         answer = (_ask_handler(question) or "").strip()
     else:
         console.print()
-        console.print(Panel(question, title="ai_CAD needs your input",
+        console.print(Panel(question, title="Datum needs your input",
                             border_style=STYLE_WARNING, style=STYLE_WARNING))
         try:
             answer = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
@@ -2333,7 +2333,7 @@ def handle_input(user_input: str, history: list[dict]) -> None:
 
 def _print_banner():
     console.print()
-    console.print(f"[{STYLE_ACCENT}]ai_CAD[/] [{STYLE_DIM}]· multi-agent pipeline[/]")
+    console.print(f"[{STYLE_ACCENT}]Datum[/] [{STYLE_DIM}]· multi-agent pipeline[/]")
     console.print(f"[{STYLE_DIM}]Describe a part to design it, chat normally, "
                   f"or /exit to quit[/]")
     console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via NVIDIA  ·  "

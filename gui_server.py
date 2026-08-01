@@ -1,5 +1,5 @@
 """
-ai_CAD — web GUI server.
+Datum — web GUI server.
 
 A local, Cursor/Antigravity-style front end for the multi-agent pipeline. It
 wraps `pipeline.py` without changing its logic: pipeline events are streamed to
@@ -153,10 +153,10 @@ def _run_demo(text: str) -> None:
             raise pipeline.PipelineCancelled("Stopped by user.")
         _broadcast(event)
 
-    state1 = {"design_name": "ai_CAD Demo", "bodies": [], "sketches": [],
+    state1 = {"design_name": "Datum Demo", "bodies": [], "sketches": [],
               "parameters": [], "timeline": []}
     state2 = {
-        "design_name": "ai_CAD Demo",
+        "design_name": "Datum Demo",
         "bodies": [{"name": "Bracket", "volume_cm3": 12.4, "is_solid": True,
                     "face_count": 14, "edge_count": 24,
                     "bounding_box_mm": {"min": [0, 0, 0], "max": [40, 20, 5]}}],
@@ -522,7 +522,7 @@ def _sse(obj: dict) -> str:
 
 def main():
     global DEMO
-    parser = argparse.ArgumentParser(description="ai_CAD web GUI")
+    parser = argparse.ArgumentParser(description="Datum web GUI")
     parser.add_argument("--demo", action="store_true",
                         help="scripted run — no NVIDIA key or Fusion needed")
     parser.add_argument("--host", default="127.0.0.1")
@@ -531,7 +531,7 @@ def main():
     DEMO = args.demo
 
     banner = "DEMO" if DEMO else llm.MODEL
-    print(f"\n  ai_CAD GUI  ·  {banner}")
+    print(f"\n  Datum GUI  ·  {banner}")
     print(f"  → http://{args.host}:{args.port}\n")
     app.run(host=args.host, port=args.port, threaded=True, debug=False)
 

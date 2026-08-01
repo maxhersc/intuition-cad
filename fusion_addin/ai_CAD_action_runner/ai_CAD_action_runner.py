@@ -1,5 +1,5 @@
 """
-ai_CAD Action Runner — Fusion 360 add-in.
+Datum Action Runner — Fusion 360 add-in.
 
 Dual-protocol watcher:
 

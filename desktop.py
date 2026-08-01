@@ -1,5 +1,5 @@
 """
-ai_CAD — desktop app.
+Datum — desktop app.
 
 Launches the multi-agent pipeline GUI in a native OS window (pywebview),
 backed by the same local server the web GUI uses. On macOS the window uses
@@ -21,7 +21,7 @@ import urllib.request
 
 import gui_server
 
-WINDOW_TITLE = "ai_CAD"
+WINDOW_TITLE = "Datum"
 
 
 def _free_port() -> int:
@@ -57,18 +57,18 @@ def start_backend(demo: bool = False) -> str:
     threading.Thread(target=_serve, args=(host, port), daemon=True).start()
     url = f"http://{host}:{port}/"
     if not _wait_until_up(url):
-        raise RuntimeError("ai_CAD backend did not start in time.")
+        raise RuntimeError("Datum backend did not start in time.")
     return url
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ai_CAD desktop app")
+    parser = argparse.ArgumentParser(description="Datum desktop app")
     parser.add_argument("--demo", action="store_true",
                         help="scripted run — no NVIDIA key or Fusion needed")
     args = parser.parse_args()
 
     url = start_backend(demo=args.demo)
-    print(f"  ai_CAD desktop  ·  {'demo' if args.demo else gui_server.llm.MODEL}")
+    print(f"  Datum desktop  ·  {'demo' if args.demo else gui_server.llm.MODEL}")
 
     import webview
     webview.create_window(
