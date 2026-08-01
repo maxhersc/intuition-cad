@@ -1,8 +1,6 @@
 openai
 python-dotenv
 rich
-flask
-pywebview
 # Optional: stitches the Fusion ortho views into one contact sheet for design
 # review. Without it, reviewers fall back to the single ISO render.
 pillow>=10.1
