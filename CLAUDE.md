@@ -434,6 +434,56 @@ what it was load-bearing for.
   asserted only that it *returned a list*. It passed for as long as the
   function returned nothing at all. A degradation test has to assert what still
   works, not merely that nothing raised.
+- **The fix above covered `design_checks.py`. It never reached `pipeline.py`,
+  which reads the same field first and crashed the whole run on it.**
+  `stage_design_gate`'s first line inside the loop is
+  `_plan_substance(ctx.plan)`, keying a plan by its buildable substance so a
+  replan that changed nothing gets caught before `check_plan` is even called.
+  `_plan_substance` normalised with `intent = plan.get("design_intent") or
+  {}`, which only replaces a FALSY value — a non-empty **string**, the exact
+  shape the sibling fix exists to turn into a blocking D9 rather than a dead
+  run, passed straight through, and `intent.get("envelope_mm")` two lines
+  later raised `AttributeError`. Not a wasted replan: an uncaught exception
+  out of `run_pipeline`, on the one shape the earlier fix was written to
+  handle gracefully. Fixed the same way `check_geometry` already normalises:
+  `intent if isinstance(intent, dict) else {}`.
+  **The plan's other two required fields had the identical gap, in both
+  directions, and neither had ever been touched.** `parameters` is documented
+  as a list of `{name, value_mm}` objects; a plan emitting it as a dict
+  (`{"wall": 0.1, "handle_opening": 5}`) does not crash `_parameters()` —
+  iterating a dict yields its KEYS, plain strings, which `isinstance(param,
+  dict)` filters out — but it silently drops every parameter, and with it the
+  checks that read them: a 0.1 mm wall and a 5 mm handle opening, both
+  blocking floor violations, came back clean. The identical silent-clean-sheet
+  failure the `design_intent` fix exists to prevent, on a field the fix never
+  reached — so `_parameters_shape_findings` reports it the way
+  `_unmeasurable_findings` reports an unmeasurable body field: **advisory**,
+  because there is no logged run of this shape and a blocking finding with no
+  observed case is a replan spent on a hypothesis (same reasoning as
+  `_spec_conflict_findings`). `steps` failed the opposite way: documented as a
+  list of per-step strings, a plan emitting the whole thing as one block of
+  prose was iterated CHARACTER BY CHARACTER — each one-character string still
+  passes `isinstance(s, str)` — and rejoined with a newline between every
+  character. Every keyword this file matches ("shell", "fillet", a Ø figure)
+  is more than one character long, so a plan that genuinely hollows and
+  finishes the part came back **FAILING** D1 and D4 — a fault reported in
+  correct work, the one failure this module's own docstring says it is most
+  careful about. Fixed by using the string directly instead of iterating it.
+  All three share the root cause the earlier fix names but did not
+  generalise: `AGENT_TOOL_SPECS` checks that `design_intent`, `parameters` and
+  `steps` are *present*, never their *shape* — a gap only `check_plan`'s own
+  call sites had been hardened against, one field at a time.
+  `tests/test_design_gate.py` now drives a non-dict `design_intent` through
+  `_plan_substance` directly (the sibling fix's own test never touched this
+  function, which is how it went unnoticed). `tests/test_design_checks.py`
+  adds the dict-shaped `parameters` and the string-shaped `steps` case to the
+  existing "malformed input degrades instead of raising" section — plus a raw
+  `int` for `parameters`, which surfaced a second bug while writing the first:
+  `_parameters()` did `for param in (plan or {}).get("parameters") or []`,
+  and a non-list, non-falsy value (`42`) is not iterable at all, so
+  `TypeError` propagated through `check_plan` before the advisory finding
+  could ever fire. `_parameters()` now checks `isinstance(raw, list)` before
+  iterating, the same guard `_steps_text` uses.
 - **`design_intent`** — the planner must commit to archetype, stance, key move,
   finishing and `envelope_mm`, which makes the design *checkable* downstream
   instead of implicit in a list of steps. `envelope_mm` is the one part that is

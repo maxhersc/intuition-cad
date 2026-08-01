@@ -995,9 +995,19 @@ def _plan_substance(plan: dict | None) -> str:
     arithmetic runs on the same numbers and returns the same findings. So stop
     buying rounds and hand the findings to the builder, exactly as the revision
     cap already does. Nothing here can block a build.
+
+    `intent` is normalised the same way `design_checks.check_geometry` already
+    does — `or {}` only replaces a FALSY design_intent, so a non-empty STRING
+    (the actual observed shape: a planner returning prose instead of an
+    object) passed straight through and `intent.get("envelope_mm")` raised
+    `AttributeError` two lines later. That crashed the whole design gate, on
+    this function's very first call, on exactly the shape
+    `design_checks.check_plan` was hardened to turn into a blocking finding
+    rather than a dead run — the fix on that side never reached this one.
     """
     plan = plan or {}
-    intent = plan.get("design_intent") or {}
+    intent = plan.get("design_intent")
+    intent = intent if isinstance(intent, dict) else {}
     return json.dumps({"parameters": plan.get("parameters"),
                        "steps": plan.get("steps"),
                        "envelope_mm": intent.get("envelope_mm")},

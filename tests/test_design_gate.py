@@ -246,6 +246,19 @@ check("a changed envelope does not — the built part is measured against it",
       pipeline._plan_substance(BAD) != pipeline._plan_substance(ENVELOPE))
 check("a missing plan does not raise", pipeline._plan_substance(None))
 
+# design_checks.check_plan was hardened to treat a non-dict design_intent as a
+# blocking finding rather than silently passing (see design_checks.py), but
+# _plan_substance reads the same field first — before check_plan ever runs,
+# at the top of stage_design_gate — and `intent = plan.get("design_intent")
+# or {}` only replaces a FALSY value. A non-empty STRING (the actual observed
+# shape) passed straight through, and `intent.get("envelope_mm")` two lines
+# later raised AttributeError: the whole design gate died instead of
+# replanning, on the very shape the check_plan fix exists to handle.
+for wrong in ("A mug, prose instead of an object.", ["a", "list"], 42):
+    check(f"design_intent={wrong!r} does not crash _plan_substance",
+          isinstance(pipeline._plan_substance(
+              {"design_intent": wrong, "parameters": [], "steps": []}), str))
+
 section("state formatting distinguishes a cone from a mug")
 # Same bounding box, different objects — this is exactly the case a render
 # review missed, so it has to be readable from the state text.
