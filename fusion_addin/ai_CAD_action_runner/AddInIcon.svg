@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <!-- Datum mark: an isometric solid with its top face resolved and the rest
+  <!-- Nurbs mark: an isometric solid with its top face resolved and the rest
        still open outline — a part being built up feature by feature, which is
        what the pipeline does.
 

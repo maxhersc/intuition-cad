@@ -1,5 +1,5 @@
 """
-System prompt for the Datum agentic design loop.
+System prompt for the Nurbs agentic design loop.
 
 The LLM is given this on every design turn, along with the current Fusion
 design state and conversation history.  It must output a single JSON tool-call

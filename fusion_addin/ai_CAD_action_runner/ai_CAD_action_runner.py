@@ -1,5 +1,5 @@
 """
-Datum Action Runner — Fusion 360 add-in.
+Nurbs Action Runner — Fusion 360 add-in.
 
 Dual-protocol watcher:
 

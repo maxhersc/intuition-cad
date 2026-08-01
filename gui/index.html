@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Datum</title>
+<title>Nurbs</title>
 <!-- Inline so index.html stays a single self-contained file (see gui/CLAUDE.md)
      — a linked asset would need a route in gui_server.py and would 404 in the
      desktop window. Same mark as fusion_addin/*/AddInIcon.svg. -->
@@ -314,7 +314,7 @@
             <path d="M16 16 V27"/>
           </g>
         </svg>
-        <span class="name">Datum</span>
+        <span class="name">Nurbs</span>
       </span>
       <span class="model" id="model"></span>
     </header>
@@ -345,7 +345,7 @@
           </button>
         </div>
         <input type="file" id="fileInput" accept="image/*" hidden>
-        <div class="foot">Datum runs nine agents to design your part, then measures what they built.</div>
+        <div class="foot">Nurbs runs nine agents to design your part, then measures what they built.</div>
       </div>
     </div>
   </div>
@@ -932,7 +932,7 @@ function handle(ev){
     case "render": mutate(r => r.hasRender = true); break;
     case "escalation": mutate(r => r.log.push({label:"review", text:`${ev.phase} review stalled — answer below`, dim:true})); break;
 
-    case "pause": paused = true; setPauseUI(true); announce("Datum needs your input: " + ev.question); record(c => c.items.push({type:"assistant", text: ev.question})); break;
+    case "pause": paused = true; setPauseUI(true); announce("Nurbs needs your input: " + ev.question); record(c => c.items.push({type:"assistant", text: ev.question})); break;
     case "pause_answered": break;
 
     case "pipeline_done": finalizeRun(ev.summary); break;
@@ -1237,7 +1237,7 @@ async function dispatchMessage(c, text, imageDataURL){
     // Server unreachable — nothing will ever emit "idle", so release the UI
     // here instead of leaving it stuck mid-run.
     busy = false; runningId = null; updateSend(); renderSidebar();
-    c.items.push({type:"error", message:"Couldn't reach the Datum server. Check that it's still running, then try again."});
+    c.items.push({type:"error", message:"Couldn't reach the Nurbs server. Check that it's still running, then try again."});
     touch(c); renderThread(); save();
     return;
   }

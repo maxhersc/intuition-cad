@@ -1,5 +1,5 @@
 """
-Datum — agentic parametric CAD pipeline.
+Nurbs — agentic parametric CAD pipeline.
 
 Usage:
     python llm.py
@@ -125,7 +125,7 @@ STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
 ERROR_PREVIEW_CHARS      = 600      # how much of a condensed error to echo
 
 CHAT_SYSTEM_PROMPT = """
-You are Datum, an assistant for an AI-to-Autodesk-Fusion CAD pipeline.
+You are Nurbs, an assistant for an AI-to-Autodesk-Fusion CAD pipeline.
 
 You can chat normally, answer questions about the project, and help the user
 use the tool.
@@ -255,7 +255,7 @@ def _print_script_result(success: bool, preview: str):
 
 def _print_banner():
     console.print()
-    console.print(f"[{STYLE_ACCENT}]Datum[/]")
+    console.print(f"[{STYLE_ACCENT}]Nurbs[/]")
     console.print(f"[{STYLE_DIM}]Local AI-powered parametric CAD for Fusion 360[/]")
     console.print(
         f"[{STYLE_DIM}]/design <request>[/]  generate geometry  ·  "
@@ -360,7 +360,7 @@ def _wait_for_response(request_id: str) -> dict:
 
     raise PipelineError(
         f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
-        "Make sure the Datum Action Runner add-in is running and a design is open."
+        "Make sure the Nurbs Action Runner add-in is running and a design is open."
     )
 
 
@@ -471,10 +471,10 @@ def ensure_fusion_ready():
     """
     if not RESPONSE_PATH.exists():
         raise PipelineError(
-            "Fusion has not started the Datum Action Runner add-in yet.\n"
+            "Fusion has not started the Nurbs Action Runner add-in yet.\n"
             "  1. Open Autodesk Fusion and open or create a design.\n"
             "  2. Go to Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins.\n"
-            "  3. Select 'Datum Action Runner', enable 'Run on Startup', click Run.\n"
+            "  3. Select 'Nurbs Action Runner', enable 'Run on Startup', click Run.\n"
             "  4. The add-in will create fusion_response.json when it starts."
         )
 
@@ -1189,12 +1189,12 @@ def stale_addin_note(helper: str) -> str:
     """
     return (
         f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of Datum expects it to inject.\n\n"
+        f"which this version of Nurbs expects it to inject.\n\n"
         f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
         f"in memory until the add-in is stopped and re-run, so a correct file "
         f"on disk changes nothing by itself. Do this first:\n"
         f"    In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins "
-        f"tab, select 'Datum Action Runner', press Stop, then Run.\n"
+        f"tab, select 'Nurbs Action Runner', press Stop, then Run.\n"
         f"    (Restarting Fusion does the same thing.)\n\n"
         f"Only if it still fails after that are the installed FILES behind this "
         f"checkout. Then run, from your main checkout and not a worktree:\n"
@@ -1645,7 +1645,7 @@ def repair_tool_call(raw_output: str, error: Exception) -> str:
     """Ask the model to repair an invalid tool-call output."""
     repair_prompt = (
         "The output below was supposed to be a tool-call JSON object for the "
-        "Datum Fusion 360 pipeline, but it failed validation.\n\n"
+        "Nurbs Fusion 360 pipeline, but it failed validation.\n\n"
         f"Validation error:\n{error}\n\n"
         f"Bad output:\n{raw_output}\n\n"
         "Return ONLY a corrected JSON object.  No markdown, no explanation.\n"

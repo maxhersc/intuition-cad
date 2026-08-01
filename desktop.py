@@ -1,5 +1,5 @@
 """
-Datum — desktop app.
+Nurbs — desktop app.
 
 Launches the multi-agent pipeline GUI in a native OS window (pywebview),
 backed by the same local server the web GUI uses. On macOS the window uses
@@ -21,7 +21,7 @@ import urllib.request
 
 import gui_server
 
-WINDOW_TITLE = "Datum"
+WINDOW_TITLE = "Nurbs"
 
 
 def _free_port() -> int:
@@ -57,18 +57,18 @@ def start_backend(demo: bool = False) -> str:
     threading.Thread(target=_serve, args=(host, port), daemon=True).start()
     url = f"http://{host}:{port}/"
     if not _wait_until_up(url):
-        raise RuntimeError("Datum backend did not start in time.")
+        raise RuntimeError("Nurbs backend did not start in time.")
     return url
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Datum desktop app")
+    parser = argparse.ArgumentParser(description="Nurbs desktop app")
     parser.add_argument("--demo", action="store_true",
                         help="scripted run — no NVIDIA key or Fusion needed")
     args = parser.parse_args()
 
     url = start_backend(demo=args.demo)
-    print(f"  Datum desktop  ·  {'demo' if args.demo else gui_server.llm.MODEL}")
+    print(f"  Nurbs desktop  ·  {'demo' if args.demo else gui_server.llm.MODEL}")
 
     import webview
     webview.create_window(

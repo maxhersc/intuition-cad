@@ -3,12 +3,12 @@
   "type": "addin",
   "author": "Max",
   "description": {
-    "": "Datum, legacy bridge. Watches ai_CAD/latest_actions.json and runs generated CAD actions in Autodesk Fusion. Superseded by Datum Action Runner — install that one instead."
+    "": "Nurbs, legacy bridge. Watches ai_CAD/latest_actions.json and runs generated CAD actions in Autodesk Fusion. Superseded by Nurbs Action Runner — install that one instead."
   },
   "supportedOS": "windows|mac",
   "editEnabled": true,
   "id": "ai_CAD",
-  "name": "Datum (legacy)",
+  "name": "Nurbs (legacy)",
   "version": "0.1.0",
   "runOnStartup": true,
   "iconFilename": "AddInIcon.svg"

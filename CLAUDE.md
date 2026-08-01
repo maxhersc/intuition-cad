@@ -1,16 +1,17 @@
-# Datum
+# Nurbs
 
-**The product was renamed from `ai_CAD` to `Datum`.** In GD&T a datum is the
-reference every measurement is taken from, which is what this system's whole
-design apparatus does — see **Brand** in `README.md` for the mark, palette,
-type and the 16 px test any new mark has to pass.
+**The product was renamed from `ai_CAD` to `Nurbs`.** A non-uniform rational
+B-spline is the mathematics real CAD is built on, and the name is the shortest
+statement of what this outputs: parametric solids in Fusion's own kernel, not a
+mesh. See **Brand** in `README.md` for the mark, palette, type, the six names
+killed by collision screening, and the 16 px test any new mark has to pass.
 
 Two things deliberately kept the old name, and both would break installs if
 changed: the Fusion add-in **directory and manifest `id`**
 (`ai_CAD_action_runner` — renaming it leaves the old add-in installed and
 running, so two bridges race on the same `fusion_request.json`) and the
 **`AI_CAD_*` environment variables** (renaming them silently ignores existing
-`.env` files). The manifest's display `name` *is* `Datum Action Runner`, and
+`.env` files). The manifest's display `name` *is* `Nurbs Action Runner`, and
 that is what Fusion's Add-Ins panel lists — so every instruction telling a user
 what to click must say that, not the directory name.
 

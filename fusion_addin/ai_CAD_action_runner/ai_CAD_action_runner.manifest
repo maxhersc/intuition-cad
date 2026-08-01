@@ -3,12 +3,12 @@
   "type": "addin",
   "author": "Max",
   "description": {
-    "": "Datum's Fusion bridge. Watches fusion_request.json, runs the requested script on Fusion's main thread, and writes fusion_response.json plus latest_render.png."
+    "": "The Nurbs Fusion bridge. Watches fusion_request.json, runs the requested script on Fusion's main thread, and writes fusion_response.json plus latest_render.png."
   },
   "supportedOS": "windows|mac",
   "editEnabled": true,
   "id": "ai_CAD_action_runner",
-  "name": "Datum Action Runner",
+  "name": "Nurbs Action Runner",
   "version": "0.1.1",
   "runOnStartup": true,
   "iconFilename": "AddInIcon.svg"
