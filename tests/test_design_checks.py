@@ -1025,9 +1025,53 @@ check("a real missing envelope is still reported on a well-formed intent",
       any("envelope_mm is missing" in f.text for f in no_env))
 
 
+section("parameters or steps arriving in the wrong SHAPE")
+# `parameters` is documented as a list of {name, value_mm} objects and `steps`
+# as a list of per-step strings — the same kind of undocumented-shape gap the
+# design_intent section above exists to close, on the plan's other two
+# required fields. AGENT_TOOL_SPECS only checks presence, never shape.
+
+# A dict silently drops every parameter: iterating it yields its KEYS, plain
+# strings, which `isinstance(param, dict)` filters out. Before this was
+# reported, a 0.1 mm wall and a 5 mm handle opening — both blocking floor
+# violations — came back clean, the same silent-clean-sheet failure the
+# design_intent fix above exists to prevent.
+list_params = plan(params=(("wall", 0.1), ("handle_opening", 5)))
+dict_params = dict(list_params, parameters={"wall": 0.1, "handle_opening": 5})
+list_found = check_plan(list_params)
+dict_found = check_plan(dict_params)
+check("the list form catches both floor violations",
+      "D8" in blocking(list_found) and "D3" in blocking(list_found))
+check("the dict form catches neither — nothing could read it",
+      "D8" not in blocking(dict_found) and "D3" not in blocking(dict_found))
+check("  ...but says so, rather than a quiet pass", "D0" in advisory(dict_found))
+check("  ...naming the type it actually got",
+      any("dict, not a list" in f.text for f in dict_found))
+check("a well-formed list gets no shape complaint", "D0" not in advisory(list_found))
+check("parameters simply absent is not a shape complaint — that is normal",
+      "D0" not in advisory(check_plan({"design_intent": plan()["design_intent"],
+                                       "steps": DEFAULT_STEPS})))
+
+# A single string used to be iterated CHARACTER BY CHARACTER — every keyword
+# this file matches ("shell", "fillet", a Ø figure) is more than one
+# character, so a plan that genuinely hollows and finishes the part came back
+# FAILING both — a fault reported in a correct plan.
+list_steps = plan()
+string_steps = dict(list_steps, steps="\n".join(DEFAULT_STEPS))
+check("the list form is silent — it is a correctly finished, hollowed plan",
+      blocking(check_plan(list_steps)) == [], f"{blocking(check_plan(list_steps))}")
+check("the string form must be equally silent, not report D1/D4 that aren't there",
+      blocking(check_plan(string_steps)) == [],
+      f"{blocking(check_plan(string_steps))}")
+
+
 section("malformed input degrades instead of raising")
 for bad in (None, {}, {"design_intent": "not a dict"}, {"design_intent": {}},
-            {"design_intent": {"envelope_mm": {"width": "x"}}, "steps": None}):
+            {"design_intent": {"envelope_mm": {"width": "x"}}, "steps": None},
+            {"design_intent": {"envelope_mm": {"width": "x"}}, "parameters": 42},
+            {"design_intent": {"envelope_mm": {"width": "x"}}, "parameters": "x"},
+            {"design_intent": {"envelope_mm": {"width": "x"}}, "steps": 42},
+            {"design_intent": {"envelope_mm": {"width": "x"}}, "steps": {}}):
     check(f"check_plan survives {json.dumps(bad, default=str)[:34]!r}",
           isinstance(check_plan(bad), list))
 for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},

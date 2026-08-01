@@ -281,18 +281,81 @@ def _envelope(intent: dict) -> dict | None:
 
 
 def _steps_text(plan: dict) -> str:
-    steps = (plan or {}).get("steps") or []
+    """The plan's steps, joined into one block of text for the regex checks.
+
+    `steps` is documented as a LIST of per-step strings, and AGENT_TOOL_SPECS
+    only checks the field is PRESENT, never that shape. A model that instead
+    emits the whole plan as one block of prose used to iterate that string
+    CHARACTER BY CHARACTER — each one already `isinstance(s, str)` — and
+    rejoin them with a newline between every character. Every keyword this
+    file matches ("shell", "fillet", a Ø figure) is more than one character
+    long, so it could never match the mangled text again: a plan that
+    genuinely hollows and finishes the part came back with a blocking D1 (no
+    finishing step) and D4 (no hollowing step) — a fault reported in a correct
+    plan, which is the one failure this module's own docstring says it is
+    most careful about. A bare string is used as-is instead. Anything else
+    that is not a list (None, a number, a dict) degrades to empty, as before.
+    """
+    steps = (plan or {}).get("steps")
+    if isinstance(steps, str):
+        return steps
+    if not isinstance(steps, list):
+        return ""
     return "\n".join(s if isinstance(s, str) else json.dumps(s) for s in steps)
 
 
 def _parameters(plan: dict):
-    """(name, value_mm) for every parameter that states a usable number."""
-    for param in (plan or {}).get("parameters") or []:
+    """(name, value_mm) for every parameter that states a usable number.
+
+    `raw` has to be checked as a list before it is iterated. A dict degrades
+    safely on its own — iterating one yields its KEYS, plain strings, and
+    `isinstance(param, dict)` filters every one of them out — but a number
+    (`"parameters": 42`) is not iterable at all and raised `TypeError`
+    straight through `check_plan`, which is a harder failure than the silent
+    drop `_parameters_shape_findings` exists to report.
+    """
+    raw = (plan or {}).get("parameters")
+    if not isinstance(raw, list):
+        return
+    for param in raw:
         if not isinstance(param, dict):
             continue
         value = _number(param.get("value_mm"))
         if value is not None:
             yield str(param.get("name", "?")), value
+
+
+def _parameters_shape_findings(plan: dict) -> list[Finding]:
+    """Say when `parameters` cannot be read at all, instead of a quiet pass.
+
+    `parameters` is documented as a LIST of `{name, value_mm}` objects, and
+    AGENT_TOOL_SPECS only requires the field to be PRESENT, never that shape.
+    A plan that instead emits it as a dict (`{"wall": 0.1, "handle_opening":
+    5}`) does not crash `_parameters()` — iterating a dict yields its KEYS,
+    plain strings, and `isinstance(param, dict)` filters every one of them
+    out — but it silently drops every parameter, and with it the checks that
+    read them: a 0.1 mm wall under the process floor and a 5 mm handle
+    opening nothing fits through both come back clean. That is the same
+    silent-clean-sheet failure `check_plan` was hardened against for a
+    malformed `design_intent`, on a different field the fix never reached.
+
+    Advisory, not blocking, unlike the `design_intent` case — there is no
+    logged run of this shape to point to, and this file's own rule is that a
+    blocking finding with no observed case is a replan spent on a hypothesis
+    (`_spec_conflict_findings` states the same reasoning). What this can say
+    for certain is that the parameter-based checks did not run.
+    """
+    raw = (plan or {}).get("parameters")
+    if raw is None or isinstance(raw, list):
+        return []
+    return [Finding(
+        "D0",
+        f"`parameters` is a {type(raw).__name__}, not a list of "
+        f"{{name, value_mm}} objects — so nothing could read it, and "
+        f"every check that depends on a parameter (the opening floor, the "
+        f"wall-thickness band) ran with none to look at. Re-emit `parameters` "
+        f"as the documented list.",
+        blocking=False)]
 
 
 def _spec_part(requirements) -> str:
@@ -477,6 +540,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
         findings += _envelope_findings(envelope, fam_name, fam, pinned, intent)
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
+    findings += _parameters_shape_findings(plan)
     findings += _parameter_findings(plan, fam_name, fam)
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
