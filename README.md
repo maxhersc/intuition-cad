@@ -1,6 +1,8 @@
-# ai_CAD
+# Nurbs
 
 Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
+
+*Real parametric solids in Fusion's own kernel — not a mesh that looks like the part.*
 
 Describe what you want, and an LLM generates real Autodesk Fusion API Python scripts, executes them inside Fusion, reads back the resulting geometry, and iterates until the design is correct.
 
@@ -20,7 +22,7 @@ User prompt (/design)
       │   │
       │   ├── run_script(python_code)      ← LLM generates Fusion API Python
       │   │         │
-      │   │   fusion_request.json  →  ai_CAD_action_runner add-in
+      │   │   fusion_request.json  →  Nurbs Action Runner add-in
       │   │   fusion_response.json ←  (state + stdout + render.png)
       │   │
       │   ├── get_state()                  ← Query current geometry/parameters
@@ -67,7 +69,7 @@ Then enable it in Fusion:
 1. Open Autodesk Fusion and open or create a design.
 2. Go to **Utilities > Add-Ins > Scripts and Add-Ins**.
 3. Open the **Add-Ins** tab.
-4. Select `ai_CAD_action_runner`.
+4. Select `Nurbs Action Runner`.
 5. Enable **Run on Startup** and click **Run**.
 
 The add-in writes `fusion_response.json` on startup. `llm.py` will check for this file and raise a clear error if it doesn't exist.
@@ -79,7 +81,7 @@ python llm.py
 ```
 
 ```
-ai_CAD  (type /design <request> to generate Fusion geometry, or /exit to quit)
+Nurbs  (type /design <request> to generate Fusion geometry, or /exit to quit)
 > /design Create a 100 mm diameter cylinder that is 50 mm tall with 2 mm fillets
 ```
 
@@ -468,7 +470,7 @@ For non-design queries, prompt without `/design`:
 
 ```
 > What's your name?
-I'm ai_CAD, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
+I'm Nurbs, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
 > How do I create a hole?
 You can create a hole by sketching a circle and using extrude with the "cut" operation.
 > /design Create a box with a 5mm hole in the center
@@ -479,9 +481,9 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 
 ## Troubleshooting
 
-### "Fusion has not started the ai_CAD Action Runner add-in yet"
+### "Fusion has not started the Nurbs Action Runner add-in yet"
 - Ensure Fusion is open with an active design.
-- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > ai_CAD_action_runner > Run**.
+- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > Nurbs Action Runner > Run**.
 - Check that `fusion_response.json` exists in the project root.
 
 ### Script execution fails with "Timed out after 90s"
@@ -590,6 +592,66 @@ scripts wasting Fusion round-trips on typos.
 - `export_design_state(design)` – State serialization
 - `save_render()` – Viewport screenshot
 - `handle_execute_script(request, design)` – Main request handler
+
+---
+
+## Brand
+
+**Nurbs.** A non-uniform rational B-spline is the mathematics real CAD is built
+on — the reason a solid modeller can hold a true curved surface rather than an
+approximation of one. It is the shortest way to state what this tool outputs:
+parametric solids in Fusion's own kernel, not a mesh that merely looks like the
+part. Insiders read it instantly; nobody else has to.
+
+Names are screened against existing products before adoption, and that screening
+is not a formality — **six candidates were killed by it**. Scribe (a
+[3ds Max CAD plugin](https://www.sinisoftware.com/Plugins/IgNite/Scribe) and an
+[AI product](https://scribe.com)), Vernier (an established
+[measurement-software company](https://www.vernier.com/products/software/)), Jig
+([JigSpace](https://www.jig.com/engineering) owns the domain and sells to
+engineering teams), Toolpath (a [funded AI CAM startup](https://toolpath.com/)),
+Swarf ([an AI CNC copilot](https://www.swarf.app/)) and Cusp
+([CuspAI](https://cusp.ai/)). Search before you fall in love with a word.
+
+**The mark** is an isometric solid with its top face resolved and the rest still
+open outline — a part being built up feature by feature. It ships as
+`fusion_addin/*/AddInIcon.svg` (white on ink, rounded square), as the inline
+favicon in `gui/index.html`, and as the header mark, which draws in
+`currentColor` so it tracks the accent from CSS.
+
+Anything new carrying the mark should be checked at **16 px** before adoption.
+That test is not a formality: a first draft built on the GD&T datum-feature
+symbol — a filled triangle and leader on a baseline, which is the literally
+correct symbol — rendered as an unmistakable **download glyph** at every size,
+and nothing but rendering it would have shown that. Four of six candidates died
+the same way (a desktop monitor, a resize handle, a play button, a blob).
+
+**Colour.** Warm paper ground, ink blue accent. The ink is `#1d3b5c`, and it is
+written out in both `gui/index.html` (`--accent`) and the two `AddInIcon.svg`
+files, which cannot read a CSS variable — change them together. The icons
+previously used `#1f6feb`, a blue that appeared nowhere else in the product.
+
+`--faint`, `--red` and `--green` carry 10–13 px text, so they must clear WCAG AA
+4.5:1 against **all six** surfaces, not just `--bg`. The surface that decides it
+is `--surface-2` (`#e7e3d9`), not the background: `--faint` at `#626871`
+measures 5.33 on `--bg` and **4.38** on `--surface-2`, which fails. The shipped
+`#5b6069` measures 4.93 at its worst.
+
+**Type.** Prose in the system sans stack. The wordmark, and every measured value
+— model name, dimensions, status metadata — in `--mono`, because this is a
+measuring instrument and its numbers should read like one. The sans stack used
+to lead with `"Söhne"`, a licensed face that resolves on no user's machine and
+silently fell through to the system font; the stack now names what actually
+renders.
+
+**One deliberate holdout.** The Fusion add-in *directory* and manifest `id`
+remain `ai_CAD_action_runner`. Renaming them would leave the previously
+installed add-in in place and still running — two bridges watching the same
+`fusion_request.json` and racing to answer it. The manifest's display `name` is
+`Nurbs Action Runner`, which is what Fusion's Add-Ins panel actually lists, so
+every instruction that tells you what to click names that. The `AI_CAD_*`
+environment variables are unchanged for the same reason: renaming them would
+silently ignore existing `.env` files.
 
 ---
 

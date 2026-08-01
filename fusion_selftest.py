@@ -196,7 +196,7 @@ def check_provider(lister=None) -> None:
 def main() -> int:
     argparse.ArgumentParser(description=__doc__).parse_args()
 
-    llm.console.print("\n[bold]ai_CAD Fusion self-test[/]")
+    llm.console.print("\n[bold]Nurbs Fusion self-test[/]")
     llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "
                       f"document and closed without saving — your open design is "
                       f"never touched.[/]\n")
@@ -531,7 +531,7 @@ def main() -> int:
         llm.console.print(
             f"\n[{llm.STYLE_DIM}]If the helpers or state fields are missing, the "
             f"installed add-in is stale:\n  python install_action_runner_addin.py\n"
-            f"then stop and re-run ai_CAD_action_runner in Fusion.[/]")
+            f"then stop and re-run 'Nurbs Action Runner' in Fusion.[/]")
         return 1
     llm.console.print(f"[{llm.STYLE_SUCCESS}]All checks passed — the add-in is "
                       f"working as the agents are told it does.[/]")

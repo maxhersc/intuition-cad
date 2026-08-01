@@ -1,5 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#1f6feb"/>
-  <path d="M8 20L16 6l8 14h-5l-3-6-3 6z" fill="#ffffff"/>
-  <rect x="10" y="23" width="12" height="3" fill="#ffffff"/>
+  <!-- Nurbs mark: an isometric solid with its top face resolved and the rest
+       still open outline — a part being built up feature by feature, which is
+       what the pipeline does.
+
+       Ink is #1d3b5c, the same literal as --accent in gui/index.html; the two
+       must stay in step. The mark this replaced was a generic chevron in
+       #1f6feb, a blue that appeared nowhere else in the product.
+
+       Checked by rendering at 16/20/28/44/84 px before it was adopted. Earlier
+       drafts built on the GD&T datum-feature symbol (triangle + leader on a
+       baseline) were rejected for reading as a download glyph at every size. -->
+  <rect width="32" height="32" rx="7" fill="#1d3b5c"/>
+  <path d="M16 7.8 L23.1 11.9 L16 16 L8.9 11.9 Z" fill="#ffffff"/>
+  <g fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M16 7.8 L23.1 11.9 V20.1 L16 24.2 L8.9 20.1 V11.9 Z"/>
+    <path d="M16 16 V24.2"/>
+  </g>
 </svg>

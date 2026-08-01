@@ -111,7 +111,7 @@ def main():
     print()
     print("Next, in Fusion:")
     print("  Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins tab")
-    print("  select 'ai_CAD_action_runner', tick Run on Startup, click Run.")
+    print("  select 'Nurbs Action Runner', tick Run on Startup, click Run.")
     print("  Already running from a previous install? Stop it and Run again —")
     print("  Fusion keeps the old copy loaded otherwise.")
     print()

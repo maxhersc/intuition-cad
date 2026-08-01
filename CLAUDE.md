@@ -1,4 +1,19 @@
-# ai_CAD
+# Nurbs
+
+**The product was renamed from `ai_CAD` to `Nurbs`.** A non-uniform rational
+B-spline is the mathematics real CAD is built on, and the name is the shortest
+statement of what this outputs: parametric solids in Fusion's own kernel, not a
+mesh. See **Brand** in `README.md` for the mark, palette, type, the six names
+killed by collision screening, and the 16 px test any new mark has to pass.
+
+Two things deliberately kept the old name, and both would break installs if
+changed: the Fusion add-in **directory and manifest `id`**
+(`ai_CAD_action_runner` — renaming it leaves the old add-in installed and
+running, so two bridges race on the same `fusion_request.json`) and the
+**`AI_CAD_*` environment variables** (renaming them silently ignores existing
+`.env` files). The manifest's display `name` *is* `Nurbs Action Runner`, and
+that is what Fusion's Add-Ins panel lists — so every instruction telling a user
+what to click must say that, not the directory name.
 
 Natural-language → parametric CAD. A user describes a part in plain English; a
 pipeline of LLM agents plans it, writes Autodesk Fusion 360 API Python, executes

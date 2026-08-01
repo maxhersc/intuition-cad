@@ -86,7 +86,9 @@ runs the installed copy, not this repo copy.** After editing anything here:
 
 1. `python install_action_runner_addin.py`
 2. In Fusion: **Utilities → Add-Ins → Scripts and Add-Ins → Add-Ins → stop &
-   re-run** `ai_CAD_action_runner`.
+   re-run** `Nurbs Action Runner` (the panel lists the manifest's display name;
+   the directory is still `ai_CAD_action_runner` — see the rename note in the
+   root `CLAUDE.md`).
 
 If you skip this, your edit does nothing and the behaviour looks unchanged.
 
