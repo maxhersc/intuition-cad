@@ -160,6 +160,10 @@ than allowed to wrap, because a wrapped row breaks the alignment of every row
 above it. The banner sets on one line when the window is wide enough to hold
 it and stacks otherwise.
 
+`prompt_toolkit` and `pillow` are both optional: without them you get a plain
+input box and a single-view render instead of a pinned box and a contact sheet.
+Neither absence stops a run.
+
 ### Commands
 
 | | |
