@@ -27,7 +27,7 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
 1. **Single-agent loop** — `llm.py`. One LLM iterates with three tools
    (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
 2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Nine specialized agents.
-   This is the primary system. Run via the desktop app / web GUI / CLI (below).
+   This is the primary system, and the only one with a UI over it (below).
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
 formatting, the NVIDIA client, logging, the Rich console. `pipeline.py` imports
@@ -37,14 +37,12 @@ these from `llm.py`; don't duplicate them.
 
 | Command | What it is |
 |---|---|
-| `python desktop.py [--demo]` | **Native desktop app** (pywebview window). Primary UX. |
-| `python gui_server.py [--demo]` | Flask web server for the same UI at http://127.0.0.1:5000 |
-| `python pipeline.py` | Multi-agent pipeline in the terminal |
+| `python pipeline.py [--demo] [-v]` | **The app.** Multi-agent pipeline in the terminal. Primary UX. |
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
 `--demo` runs a **scripted pipeline with no NVIDIA key or Fusion needed** — use it
 to exercise/verify the GUI. The desktop app and web server are thin layers over
-`pipeline.py`; the GUI talks to it via structured events over SSE (see `gui/`).
+`pipeline.py`; `tui.py` renders it from the same event stream (see below).
 
 ## LLM provider — NVIDIA (not Gemini/Ollama)
 
@@ -120,8 +118,28 @@ Two gotchas that bite constantly:
   over a plan dict and a state dict, no Fusion and no model. See below.
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
-- `gui_server.py` / `gui/index.html` — web backend + single-page app. See `gui/CLAUDE.md`.
-- `desktop.py` — wraps the GUI in a native window
+- `tui.py` — **the terminal UI, and the only thing that decides what a user
+  sees.** A renderer over `pipeline.emit()`, plus the REPL, the slash commands
+  and `--demo`. Monochrome on purpose: weight and dimming carry every
+  distinction, so it reads the same in any terminal theme. The brand ink is for
+  the mark and the add-in icons and deliberately does not apply here. The
+  wordmark is `PROJECT NURBS` as Unicode banner text — full blocks for the
+  face, box-drawing for the bevel. It is ~105 cells on one line, so it stacks
+  onto two whenever that would not fit, measured against the real glyph widths
+  rather than a guess; `_check_glyphs()` asserts every row of a letter is the
+  same width, since a ragged glyph is hard to see in source and obvious on
+  screen.
+  `_STAGE_NAMES` maps the pipeline's engineering labels to user-facing ones and
+  `test_contracts` pins every label to an entry — it has already caught one,
+  since `pipeline.py` emits `Re-building geometry` (hyphenated) and the map
+  said `Rebuilding`, which shipped as `Re-building ge…`.
+  The `+N −M` counter is read off Fusion's timeline length across `state`
+  events; the first is the run's baseline and is not counted as added, and
+  removals are shown separately because they are the add-in rolling a failed
+  script back. Tokens come from `llm.note_usage`, hooked into
+  `llm.message_text` — the single funnel both the text and vision paths return
+  through — and recorded **before** the empty-content checks, since a call that
+  came back useless still spent its tokens.
 - `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
 - `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
   `latest_actions.json` protocol, kept only for backward compat. Don't build on it.
@@ -1250,7 +1268,7 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
-  `flask`, `pywebview`, and `pillow` (optional — only the review sheet needs it).
+  and `pillow` (optional — only the review sheet needs it).
 - **Lint before done:** `python -m ruff check . --select F,E9 --exclude fusion_addin`
   (the add-in `import adsk`, which only exists inside Fusion, so it can't be
   imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).

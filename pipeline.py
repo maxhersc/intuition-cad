@@ -68,7 +68,6 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rich.panel import Panel
 
 import design_checks
 import llm
@@ -280,11 +279,7 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             return llm.message_text(response, VISION_MODEL)
         except PipelineCancelled:
             raise  # a stop request is not a vision failure — don't degrade, propagate
-        except Exception as exc:  # noqa: BLE001 — degrade to text-only, don't abort
-            console.print(
-                f"[{STYLE_WARNING}]  vision model unavailable "
-                f"({str(exc)[:80]}); reviewing from state only[/]"
-            )
+        except Exception:  # noqa: BLE001 — degrade to text-only, don't abort
             emit("note", text="Vision model unavailable — reviewing from state only")
 
     # text-only call (no image) — text_model lets builder agents use the code model
@@ -458,7 +453,7 @@ def get_agent_decision(
     try:
         return parse_agent_output(raw, agent_name)
     except PipelineError as first_error:
-        console.print(f"[{STYLE_WARNING}]  repairing {agent_name} output...[/]")
+        emit("note", detail=True, text=f"repairing {agent_name} output")
         with console.status(f"[{STYLE_ACCENT}]{agent_name}: repairing...[/]", spinner="dots"):
             repaired = _repair_agent_output(raw, first_error, agent_name)
         try:
@@ -506,28 +501,28 @@ def emit(kind: str, **data) -> None:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _stage_banner(label: str, agent_name: str):
-    console.print()
-    console.print(f"[{STYLE_ACCENT}]▸ {label}[/] [{STYLE_DIM}]({agent_name})[/]")
     emit("stage", label=label, agent=agent_name)
 
 
 def _thought(thought: str):
     if thought:
-        console.print(f"  [{STYLE_DIM} italic]{thought}[/]")
         emit("thought", text=thought)
 
 
 def ask_user(question: str) -> str:
-    """Surface an agent's question to the user (the orchestrator's channel)."""
+    """Surface an agent's question to the user (the orchestrator's channel).
+
+    The question itself is DISPLAYED by the renderer, off the `pause` event —
+    this only collects the answer. Printing it here as well is the split that
+    `tui.py` exists to close, and it would also draw over the live region,
+    which the renderer stops on `pause` for exactly that reason.
+    """
     emit("pause", question=question)
     if _ask_handler is not None:
         answer = (_ask_handler(question) or "").strip()
     else:
-        console.print()
-        console.print(Panel(question, title="Nurbs needs your input",
-                            border_style=STYLE_WARNING, style=STYLE_WARNING))
         try:
-            answer = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
+            answer = console.input(f"    [{STYLE_ACCENT}]❯[/] ").strip()
         except (EOFError, KeyboardInterrupt):
             answer = ""
     answer = answer or "(no answer given — use your best engineering judgement)"
@@ -900,8 +895,6 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
         image_path=ctx.reference_image if has_ref else None,
         status="specifying...")
     ctx.requirements = decision["spec"]
-    console.print(f"  [{STYLE_SUCCESS}]✓[/] spec captured "
-                  f"[{STYLE_DIM}]({len(ctx.requirements.get('features', []))} feature(s))[/]")
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})
@@ -952,14 +945,6 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
         "parameters":    decision["parameters"],
         "steps":         decision["steps"],
     }
-    intent = ctx.plan["design_intent"]
-    if isinstance(intent, dict):
-        for key in ("archetype", "stance", "key_move", "finishing"):
-            if intent.get(key):
-                console.print(f"  [{STYLE_DIM}]{key}:[/] {intent[key]}")
-    for i, step in enumerate(ctx.plan["steps"], 1):
-        text = step if isinstance(step, str) else json.dumps(step)
-        console.print(f"  [{STYLE_DIM}]{i}.[/] {text}")
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
          design_intent=ctx.plan["design_intent"])
     if log:
@@ -1092,21 +1077,6 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # passed). If it was worth writing down, it is worth a replan, so the
         # harness decides that rather than trusting the flag.
         passed = bool(verdict.get("pass")) and not issues
-        if passed:
-            console.print(f"  [{STYLE_SUCCESS}]✓ design approved[/]")
-        else:
-            if measured and verdict.get("pass"):
-                console.print(f"  [{STYLE_WARNING}]✗ approved by the reviewer, "
-                              f"rejected by measurement — treating as rework[/]")
-            elif verdict.get("pass"):
-                console.print(f"  [{STYLE_WARNING}]✗ approved with unresolved "
-                              f"issues — treating as rework[/]")
-            else:
-                console.print(f"  [{STYLE_FAILURE}]✗ design rejected[/]")
-            for issue in issues:
-                marker = "measured" if issue in measured else "reviewer"
-                console.print(f"    [{STYLE_FAILURE}]•[/] "
-                              f"[{STYLE_DIM}]({marker})[/] {issue}")
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
         if passed or last:
@@ -1114,8 +1084,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 # Out of replans, but the findings still stand — hand them to
                 # the builder rather than dropping them on the floor.
                 ctx.design_notes = issues
-                console.print(f"  [{STYLE_WARNING}]building anyway — design "
-                              f"revision cap reached[/]")
+                emit("note", text="building anyway — design revision cap reached")
             return verdict
 
         previous_plan, previous_issues = ctx.plan, issues
@@ -1123,8 +1092,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         substance = _plan_substance(ctx.plan)
         if substance in seen_substance:
             ctx.design_notes = issues
-            console.print(f"  [{STYLE_WARNING}]building anyway — the replan left "
-                          f"every parameter, step and envelope unchanged[/]")
+            emit("note", text="building anyway — the replan left every parameter, step and envelope unchanged")
             emit("design_verdict", passed=False, issues=issues,
                  revision=revision + 1)
             return {"pass": False, "issues": issues}
@@ -1683,10 +1651,6 @@ def run_builder(
         # proved it cannot execute must not buy one more.
         stall = _stall_reason(steps)
         if stall:
-            console.print(f"  [{STYLE_WARNING}]! {agent_name} is not making "
-                          f"progress — {stall}[/]")
-            console.print(f"  [{STYLE_DIM}]  stopping this build with "
-                          f"{max_steps - step_num + 1} step(s) unspent[/]")
             emit("build_stalled", agent=agent_name, phase=phase,
                  steps=len(steps), reason=stall)
             return _record_outcome(ctx, phase, "stalled", steps, "", stall)
@@ -1714,8 +1678,6 @@ def run_builder(
         decision = get_agent_decision(agent_name, prompt, status=f"step {step_num}...")
         tool    = decision["tool"]
         thought = decision["thought"]
-        console.print(f"  [{STYLE_DIM}][{step_num}][/] "
-                      f"[{llm.TOOL_COLORS.get(tool, 'white')} bold]{tool}[/]")
         emit("tool", agent=agent_name, tool=tool, step=step_num)
         _thought(thought)
 
@@ -1730,7 +1692,6 @@ def run_builder(
         if tool == "done":
             summary = decision.get("summary", f"{phase} build complete.")
             log(agent_name, decision, {"status": "done", "summary": summary})
-            console.print(f"  [{STYLE_SUCCESS}]✓[/] {summary}")
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
             return _record_outcome(ctx, phase, "done", steps, summary)
 
@@ -1775,16 +1736,15 @@ def run_builder(
             raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
             for objection in llm.preflight_objections(preflight)
         ):
-            console.print(f"  [{STYLE_WARNING}]! pre-flight still objects; "
-                          f"sending to Fusion anyway[/]")
+            emit("note", detail=True, text="pre-flight still objects; sending to Fusion anyway")
             emit("note", text="Pre-flight override — letting Fusion judge the script")
             preflight = None
 
         if preflight:
-            console.print(f"  [{STYLE_WARNING}]! rejected before Fusion[/]")
+            emit("note", detail=True, text="rejected before Fusion")
             for line in preflight.splitlines()[1:]:
                 if line.strip():
-                    console.print(f"    [{STYLE_DIM}]{line.strip()}[/]")
+                    emit("note", detail=True, text=line.strip())
             emit("script_result", ok=False, stdout="", error=preflight)
             steps.append({
                 "tool": "run_script", "thought": thought, "script": script,
@@ -1816,8 +1776,6 @@ def run_builder(
             if stale and stale not in stale_reported:
                 stale_reported.add(stale)
                 note = llm.stale_addin_note(stale)
-                console.print(Panel(note, title="Fusion add-in is out of date",
-                                    border_style=STYLE_WARNING))
                 emit("note", text=note)
 
         emit("script_result", ok=status == "success",
@@ -1834,8 +1792,6 @@ def run_builder(
         })
         log(agent_name, decision, response)
 
-    console.print(f"  [{STYLE_WARNING}]! {agent_name} hit the "
-                  f"{max_steps}-step build cap[/]")
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")
 
@@ -1850,7 +1806,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     ctx.refresh_state()
     render = review_image(ctx.ref_photo())
     if render is None:
-        console.print(f"  [{STYLE_DIM}](no render available — judging from state only)[/]")
+        emit("note", detail=True, text="no render available — judging from state only")
 
     def build(qa):
         remaining = MAX_REVIEW_ITERATIONS - attempt
@@ -1894,14 +1850,6 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     passed = bool(verdict.get("pass")) and not measured
     issues = _merge_measured(measured, verdict.get("issues", []) or [])
     verdict = {**verdict, "pass": passed, "issues": issues}
-    if passed:
-        console.print(f"  [{STYLE_SUCCESS}]✓ PASS[/]")
-    else:
-        console.print(f"  [{STYLE_FAILURE}]✗ FAIL[/]")
-        for issue in issues:
-            marker = "measured" if issue in measured else "inspector"
-            console.print(f"    [{STYLE_FAILURE}]•[/] "
-                          f"[{STYLE_DIM}]({marker})[/] {issue}")
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
 
@@ -1965,8 +1913,6 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
                                     status="proposing fixes...")
     proposals = decision["proposals"]
     log("critiqueAgent", decision, {"phase": phase})
-    for p in proposals:
-        console.print(f"  [{STYLE_ACCENT}]→[/] {p}")
     emit("proposals", phase=phase, items=proposals)
     return proposals
 
@@ -2059,8 +2005,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
                 f"round would re-review the same part and reach the same "
                 f"verdict, so it is being put to you instead."
             )
-            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the last "
-                          f"rebuild changed nothing[/]")
+            emit("note", text="not rebuilding — the last rebuild changed nothing")
             break
         if outcome.ended == "stalled":
             reason = (
@@ -2068,8 +2013,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
                 f"Rebuilding would restart the same builder on the same plan, "
                 f"so it is being put to you instead."
             )
-            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the last "
-                          f"build stalled[/]")
+            emit("note", text="not rebuilding — the last build stalled")
             break
         if budget <= 0:
             reason = (
@@ -2077,8 +2021,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
                 f"{MAX_PHASE_BUILDER_STEPS}-step build budget across "
                 f"{attempt} attempt(s) without passing review."
             )
-            console.print(f"  [{STYLE_WARNING}]! not rebuilding — the "
-                          f"{phase} step budget is spent[/]")
+            emit("note", text=f"not rebuilding — the {phase} step budget is spent")
             break
         proposals = stage_critique(ctx, phase, issues, log)
         outcome = run_builder(agent_name, ctx, phase, critique=proposals,
@@ -2090,7 +2033,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
     choice = _escalate_cap(phase, issues, reason)
     low = choice.lower()
     if low in {"accept", "keep", "ok", "yes", ""}:
-        console.print(f"  [{STYLE_WARNING}]accepting {phase} as-is at user request[/]")
+        emit("note", text=f"accepting {phase} as-is at user request")
         return
     if low in {"abort", "cancel", "stop", "no"}:
         raise PipelineCancelled(f"Pipeline stopped by user during {phase} review.")
@@ -2106,7 +2049,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
                 max_steps=MAX_BUILDER_STEPS)
     # logged for the record; accepted regardless — hence the final-attempt budget
     stage_analysis(ctx, phase, log, attempt=MAX_REVIEW_ITERATIONS)
-    console.print(f"  [{STYLE_WARNING}]accepting {phase} after final guided attempt[/]")
+    emit("note", text=f"accepting {phase} after final guided attempt")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2143,10 +2086,6 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
         "process":   decision.get("process", "unspecified"),
         "rationale": decision.get("rationale", ""),
     }
-    console.print(f"  [{STYLE_SUCCESS}]✓[/] {ctx.materials_plan['material']} "
-                  f"[{STYLE_DIM}]({ctx.materials_plan['process']})[/]")
-    if ctx.materials_plan["rationale"]:
-        console.print(f"    [{STYLE_DIM}]{ctx.materials_plan['rationale']}[/]")
     emit("materials_plan", **ctx.materials_plan)
     if log:
         log("materialsPlanningAgent", decision, ctx.materials_plan)
@@ -2210,7 +2149,7 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         (run_dir / "summary.txt").write_text("\n".join(lines) + "\n",
                                              encoding="utf-8")
     except OSError as exc:      # noqa: BLE001 — an epitaph is never worth raising over
-        console.print(f"  [{STYLE_DIM}](could not write the run summary: {exc})[/]")
+        emit("note", detail=True, text=f"could not write the run summary: {exc}")
 
 
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
@@ -2244,7 +2183,6 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     # will actually build in.
     note = start_in_clean_document(ctx)
     if note:
-        console.print(f"  [{STYLE_DIM}]{note}[/]")
         emit("note", text=note)
     emit("state", state=ctx.state, state_text=ctx.state_text)
 
@@ -2320,57 +2258,39 @@ def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
 
 
 def handle_input(user_input: str, history: list[dict]) -> None:
+    """Triage one turn and, if it is a design request, run the pipeline.
+
+    Emits rather than prints: the shell in `tui.py` owns every character that
+    reaches the screen. The one exception is the chat reply, which is returned
+    so the caller can render it — it is the agent's answer to the user, not
+    pipeline progress, and it has no event of its own.
+    """
     decision = orchestrator_triage(user_input, history)
 
     if decision["tool"] == "chat":
         message = decision.get("message", "")
-        console.print(message)
         history.append({"user": user_input, "assistant": message})
-        return
+        return message
 
-    # start_design
     brief = decision.get("brief", user_input)
-    console.print(f"[{STYLE_DIM}]Brief: {brief}[/]")
     try:
         summary = run_pipeline(brief)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise
-    console.print()
-    console.print(Panel(summary, title="Done", border_style="green", style="green"))
     history.append({"user": user_input, "assistant": f"[pipeline] {summary}"})
-
-
-def _print_banner():
-    console.print()
-    console.print(f"[{STYLE_ACCENT}]Nurbs[/] [{STYLE_DIM}]· multi-agent pipeline[/]")
-    console.print(f"[{STYLE_DIM}]Describe a part to design it, chat normally, "
-                  f"or /exit to quit[/]")
-    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via NVIDIA  ·  "
-                  f"[{STYLE_DIM}]{len(agents.AGENTS)} agents[/]")
-    console.print()
+    return None
 
 
 def main():
-    _print_banner()
-    history: list[dict] = []
-    while True:
-        try:
-            user_input = console.input(f"[{STYLE_ACCENT}]❯[/] ").strip()
-        except (EOFError, KeyboardInterrupt):
-            console.print()
-            break
-        if not user_input:
-            continue
-        if user_input.lower() in {"/exit", "/quit"}:
-            break
-        try:
-            handle_input(user_input, history)
-        except PipelineError as exc:
-            console.print(Panel(str(exc), title="Error", border_style="red", style="red"))
-        except Exception as exc:  # noqa: BLE001 — top-level REPL guard
-            console.print(Panel(str(exc), title="Unexpected Error",
-                                border_style="red", style="red"))
+    # The terminal UI lives in tui.py, imported here rather than at module
+    # scope so `pipeline` stays importable by the test suite without dragging
+    # in a console renderer. This module is handed to tui by reference: under
+    # `python pipeline.py` it is `__main__`, and letting tui `import pipeline`
+    # would build a second copy whose event sink nothing reads.
+    import sys
+    import tui
+    tui.main(sys.modules[__name__])
 
 
 if __name__ == "__main__":

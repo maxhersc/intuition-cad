@@ -95,38 +95,82 @@ The LLM will:
 
 ---
 
-## Desktop app
+## The app
 
-A native desktop app (Codex-style) for the multi-agent pipeline. Describe a part
-and watch the nine agents plan, review the design, model, review the render,
-pick a material, and review again — the whole run folds into one collapsible "Worked for Ns" line and
-the finished part appears inline.
+One UI: the terminal, monochrome by design.
 
 ```bash
-python desktop.py            # real pipeline (needs an NVIDIA key + Fusion running)
-python desktop.py --demo     # scripted run — no key or Fusion needed
+python pipeline.py            # the app (needs an NVIDIA key + Fusion running)
+python pipeline.py --demo     # scripted run — no key or Fusion needed
+python pipeline.py -v         # agent names, thoughts, scripts and errors
 ```
 
-This opens a native window (macOS WKWebView / Windows WebView2 / Linux GTK
-WebKit — no browser, no bundled Chromium). Inside:
+```
+  ██████╗ ██████╗  ██████╗      ██╗███████╗ ██████╗████████╗
+  ██╔══██╗██╔══██╗██╔═══██╗     ██║██╔════╝██╔════╝╚══██╔══╝
+  ██████╔╝██████╔╝██║   ██║     ██║█████╗  ██║        ██║   
+  ██╔═══╝ ██╔══██╗██║   ██║██   ██║██╔══╝  ██║        ██║   
+  ██║     ██║  ██║╚██████╔╝╚█████╔╝███████╗╚██████╗   ██║   
+  ╚═╝     ╚═╝  ╚═╝ ╚═════╝  ╚════╝ ╚══════╝ ╚═════╝   ╚═╝   
+  ███╗   ██╗██╗   ██╗██████╗ ██████╗ ███████╗
+  ████╗  ██║██║   ██║██╔══██╗██╔══██╗██╔════╝
+  ██╔██╗ ██║██║   ██║██████╔╝██████╔╝███████╗
+  ██║╚██╗██║██║   ██║██╔══██╗██╔══██╗╚════██║
+  ██║ ╚████║╚██████╔╝██║  ██║██████╔╝███████║
+  ╚═╝  ╚═══╝ ╚═════╝ ╚═╝  ╚═╝╚═════╝ ╚══════╝
 
-- **Sidebar** — past chats with New chat, rename, and delete; collapses open/closed.
-  Chats persist locally and survive restarts.
-- **Conversation** — your request, then a compact collapsible activity log
-  (expand it for every agent step: thoughts, scripts, pass/fail verdicts,
-  critique fixes), then the inline result (render + summary).
-- **Pauses** — when an agent needs input, the composer switches to answer mode.
+  N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D
 
-### Run it in a browser instead (optional)
+  ✓  Requirements   Standard coffee mug · 85 × 95 mm · FDM print       0:42
+  ✓  Design         9 steps · 5 parameters                             2:18
+  ✗  Design check   1 issue — redesigning                              1:04
+     · the stated 4 deg taper does not match Ø85 to Ø60 over H100,
+       which is 7.1 deg
+  ✓  Redesign       9 steps · 5 parameters                             2:55
+  ⠹  geometryAgent  step 7                                             4:12
 
-The same UI is also served as a plain web app if you'd rather not use the window:
-
-```bash
-python gui_server.py --demo   # then open http://127.0.0.1:5000
+  ctrl-c to stop                    +14 −2                   ~4,821 tokens
+  ╭──────────────────────────────────────────────────────────────────────╮
+  │ ›
+  ╰──────────────────────────────────────────────────────────────────────╯
 ```
 
-Both are a thin layer over `pipeline.py` (structured events over SSE); the
-pipeline logic and the `python pipeline.py` CLI are unchanged.
+**One line per stage**, updating in place and settling into a result. The
+spinner carries the agent currently working; finished stages carry a summary of
+what that agent produced. Nothing else — no thoughts, no scripts, no Fusion
+errors — reaches the default view.
+
+**The elapsed column is not decoration.** The free NVIDIA tier queues for
+minutes, and a run that is working looks exactly like one that has hung.
+
+**`+14 −2`** is the net feature change for this prompt, read off Fusion's
+timeline length. Added and removed are shown separately on purpose: a run that
+built fourteen features and rolled back two did different work from one that
+built twelve, and the rollbacks are the interesting half.
+
+**`~4,821 tokens`** is what the prompt has cost so far. It uses the API's own
+`usage.total_tokens` where the provider reports it, and a ~4-chars-per-token
+estimate where it does not. Counted for failed calls too — a run that is
+failing and retrying is the one whose cost matters most.
+
+### Commands
+
+| | |
+|---|---|
+| `/stop` | stop the current run (or press ctrl-c) |
+| `/help` | show the list |
+| `/clear` | clear the screen |
+| `/exit` | quit |
+
+Stopping is **cooperative**: it sets the flag `pipeline.raise_if_cancelled()`
+checks at stage boundaries and `llm.call_interruptibly()` checks during a
+blocking model call, so a run unwinds cleanly instead of dying mid-write with a
+half-built body in Fusion.
+
+The pipeline runs synchronously, so there is no prompt to type at while a run
+is in flight — **ctrl-c is the stop that fires mid-run**, routed to that same
+cooperative cancel rather than raising. `/stop` becomes typeable the moment the
+pipeline moves onto a worker thread.
 
 ---
 
@@ -538,14 +582,13 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   - `__init__.py` – Documents the exact pipeline order and exposes the `AGENTS`
     registry the harness dispatches through
 
-**Desktop app / GUI** (`python desktop.py`):
-- **desktop.py** – Desktop launcher: starts the backend on a localhost port and
-  opens a native pywebview window pointed at it.
-- **gui_server.py** – Flask backend: streams pipeline events over SSE, relays
-  agent pauses, serves the render and the app. `--demo` runs a scripted pipeline
-  with no NVIDIA key or Fusion needed. Also runnable standalone as a web server.
-- **gui/index.html** – The single-page app (Codex-style: chat sidebar, collapsible
-  activity log, inline result, pause composer). Self-contained; no build step.
+**The terminal UI** (`python pipeline.py`):
+- **tui.py** – The renderer, the REPL and `--demo`, and **the only place that
+  decides what a user sees**. `pipeline.py` emits structured events; this turns
+  them into the view. Presentation used to be written twice — a `console.print`
+  for the terminal beside an `emit()` for the web GUI — so restraint was
+  unenforceable. Adding a `console.print` back into `pipeline.py` re-opens that
+  split; emit an event and handle it here instead.
 
 **Fusion add-ins** — install one, run it inside Fusion:
 - **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`
@@ -616,8 +659,8 @@ Swarf ([an AI CNC copilot](https://www.swarf.app/)) and Cusp
 **The mark** is an isometric solid with its top face resolved and the rest still
 open outline — a part being built up feature by feature. It ships as
 `fusion_addin/*/AddInIcon.svg` (white on ink, rounded square), as the inline
-favicon in `gui/index.html`, and as the header mark, which draws in
-`currentColor` so it tracks the accent from CSS.
+favicon of the app's own README, and as the ink the terminal UI
+accents with.
 
 Anything new carrying the mark should be checked at **16 px** before adoption.
 That test is not a formality: a first draft built on the GD&T datum-feature
@@ -627,8 +670,7 @@ and nothing but rendering it would have shown that. Four of six candidates died
 the same way (a desktop monitor, a resize handle, a play button, a blob).
 
 **Colour.** Warm paper ground, ink blue accent. The ink is `#1d3b5c`, and it is
-written out in both `gui/index.html` (`--accent`) and the two `AddInIcon.svg`
-files, which cannot read a CSS variable — change them together. The icons
+written out in the two `AddInIcon.svg` files. The icons
 previously used `#1f6feb`, a blue that appeared nowhere else in the product.
 
 `--faint`, `--red` and `--green` carry 10–13 px text, so they must clear WCAG AA

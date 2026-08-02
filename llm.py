@@ -175,7 +175,7 @@ _cancel_executor = concurrent.futures.ThreadPoolExecutor(
 
 
 def request_cancel() -> None:
-    """Ask the current run to stop at its next checkpoint (GUI Stop button)."""
+    """Ask the current run to stop at its next checkpoint (`/stop`, ctrl-c)."""
     _cancel_flag.set()
 
 
@@ -1519,6 +1519,44 @@ def _get_client() -> OpenAI:
 _REASONING_FIELDS = ("reasoning", "reasoning_content")
 
 
+#: Cumulative tokens for the current run, for the UI's footer. A module global
+#: rather than an event because it changes inside `llm`, which cannot import
+#: `pipeline` — and the renderer redraws several times a second anyway, so
+#: polling it costs nothing and needs no new event kind.
+_tokens_used = 0
+
+
+def reset_tokens() -> None:
+    """Zero the counter. The UI calls this at the start of each prompt."""
+    global _tokens_used
+    _tokens_used = 0
+
+
+def tokens_used() -> int:
+    return _tokens_used
+
+
+def note_usage(response) -> None:
+    """Add one call's tokens to the run total.
+
+    Prefers the API's own `usage.total_tokens`, which is exact. The fallback
+    estimate exists because a provider that omits `usage` would otherwise make
+    the footer read zero for a whole run, which is worse than approximate:
+    a user watching the number decide whether to keep going needs it to move.
+    """
+    global _tokens_used
+    usage = getattr(response, "usage", None)
+    total = getattr(usage, "total_tokens", None)
+    if isinstance(total, (int, float)) and total > 0:
+        _tokens_used += int(total)
+        return
+    try:                       # ~4 chars per token is the usual rough ratio
+        text = response.choices[0].message.content or ""
+        _tokens_used += max(1, len(text) // 4)
+    except Exception:          # noqa: BLE001 — accounting must never break a run
+        pass
+
+
 def message_text(response, model: str) -> str:
     """The assistant's text, or a PipelineError that says what went wrong.
 
@@ -1531,6 +1569,12 @@ def message_text(response, model: str) -> str:
     call than the current default, and swapping to it naively breaks every
     stage. Name the cause and the fix instead.
     """
+    # Before the empty-content checks below: a call that came back useless
+    # still spent its tokens, and a footer that only counts successes
+    # understates a run that is failing and retrying — the exact run whose
+    # cost the user most wants to see.
+    note_usage(response)
+
     message = response.choices[0].message
     raw = getattr(message, "content", None)
     if isinstance(raw, str) and raw.strip():

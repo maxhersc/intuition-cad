@@ -304,33 +304,54 @@ check("the cell size is a 16:9 match for the Fusion render",
       abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,
       f"{llm._SHEET_CELL}")
 
-section("every event the backend emits is handled by the GUI")
-# An event kind the GUI has no case for does not error — it vanishes. The
-# stage never appears in the activity log and nothing anywhere says why, so
-# this seam fails silently in exactly the way that is hardest to notice.
-GUI_SRC = (ROOT / "gui" / "index.html").read_text()
-SERVER_SRC = (ROOT / "gui_server.py").read_text()
+section("every event the pipeline emits is handled by the renderer")
+# An event kind the renderer has no handler for does not error — it vanishes,
+# and the stage it described never reaches the screen with nothing anywhere
+# saying why. This seam fails silently in exactly the way that is hardest to
+# notice, which is why it is pinned rather than trusted.
+#
+# This used to read `gui/index.html` for `case "..."` arms. The GUI is gone and
+# `tui.py` is the only renderer, so the same contract is now checked against
+# its `_on_<kind>` handlers.
+TUI_SRC = (ROOT / "tui.py").read_text()
 PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
 
 emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', PIPELINE_SRC))
-# Server-side kinds include conditional forms like
-# {"kind": "busy" if value else "idle"}, so take every string literal that
-# follows a "kind": key rather than only the simple case.
-broadcast = set()
-for match in re.finditer(r'"kind":\s*([^,}\n]+)', SERVER_SRC):
-    broadcast.update(re.findall(r'"([a-z_]+)"', match.group(1)))
-handled = set(re.findall(r'case\s+"([a-z_]+)"', GUI_SRC))
+handled = set(re.findall(r'def _on_([a-z_]+)\(', TUI_SRC)) - {"unknown"}
 
 check("pipeline emits a non-trivial number of kinds", len(emitted) >= 15,
       f"{len(emitted)}")
-missing = sorted((emitted | broadcast) - handled)
-check("every emitted kind has a GUI case", not missing, f"unhandled: {missing}")
-dead = sorted(handled - (emitted | broadcast))
-check("no GUI case for an event nothing sends", not dead, f"dead: {dead}")
+missing = sorted(emitted - handled)
+check("every emitted kind has a renderer handler", not missing,
+      f"unhandled: {missing}")
+dead = sorted(handled - emitted)
+check("no renderer handler for an event nothing sends", not dead, f"dead: {dead}")
+
+section("every stage label the pipeline can raise has a user-facing name")
+# `_STAGE_NAMES` turns the pipeline's engineering labels into the words the
+# user reads. A miss is not fatal — the raw label falls through — but it
+# leaks agent vocabulary into the UI and overflows the label column, which is
+# how "Re-building geometry" shipped as "Re-building ge…".
+stage_labels = set(re.findall(r'_stage_banner\(\s*"([^"]+)"', PIPELINE_SRC))
+for prefix in re.findall(r'_stage_banner\(f"\{label\} \{phase\}"', PIPELINE_SRC):
+    stage_labels |= {f"{a} {b}" for a in ("Building", "Re-building")
+                     for b in ("geometry", "materials")}
+for verb in re.findall(r'_stage_banner\(f"(\w+) \{phase\}"', PIPELINE_SRC):
+    stage_labels |= {f"{verb} geometry", f"{verb} materials"}
+named = set(re.findall(r'^\s+"([^"]+)":\s*"', TUI_SRC, re.M))
+check("stage labels were actually found in pipeline.py", len(stage_labels) >= 8,
+      f"{len(stage_labels)}")
+unnamed = sorted(stage_labels - named)
+check("every stage label has a short name", not unnamed, f"unnamed: {unnamed}")
+longest = max((len(n) for n in re.findall(r'^\s+"[^"]+":\s*"([^"]+)"', TUI_SRC, re.M)
+               if n in ("Build", "Rebuild", "Inspect", "Critique", "Material",
+                        "Design", "Redesign", "Requirements", "Design check",
+                        "Finish", "Refinish", "Inspect finish", "Critique finish")),
+              default=0)
+check("no short name overflows the label column", longest <= 15, f"longest {longest}")
 
 section("--demo covers the flows it is meant to verify")
-demo_src = SERVER_SRC[SERVER_SRC.index("def _run_demo"):]
-demo_src = demo_src[:demo_src.index("\n# ─── Routes")]
+demo_src = TUI_SRC[TUI_SRC.index("def run_demo"):]
 demo_kinds = set(re.findall(r'"kind":\s*"([a-z_]+)"', demo_src))
 if "ask_user" in demo_src:                 # the real pause path, not faked
     demo_kinds |= {"pause", "pause_answered"}
@@ -340,6 +361,11 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
     check(f"  demo exercises `{kind}`", kind in demo_kinds)
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
+# Every label the demo raises must also be named, or the demo teaches a view
+# the real pipeline would not produce.
+demo_labels = set(re.findall(r'"label":\s*"([^"]+)"', demo_src))
+check("  every stage label the demo raises has a short name",
+      not (demo_labels - named), f"unnamed: {sorted(demo_labels - named)}")
 
 section("the envelope/stance contradiction is guarded on both sides")
 # Observed from the real model on an L-bracket: stance said leg_a (60) was
