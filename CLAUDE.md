@@ -134,6 +134,14 @@ Two gotchas that bite constantly:
   widths, and the load-bearing assertion is that a one-line element renders as
   **one line**: the obvious "no line exceeds the terminal" check passes even
   when broken, because Rich wraps rather than overflowing.
+  **`prompt_toolkit` is an ENHANCEMENT, never a dependency**, and the same
+  goes for Pillow: missing Pillow costs the contact sheet, missing
+  prompt_toolkit costs the pinned box. It was briefly imported unconditionally
+  inside `message_box`, so a checkout whose requirements had not been
+  reinstalled died on `ModuleNotFoundError` at the first prompt — *after* the
+  banner had drawn, which reads as the app being broken rather than one package
+  being absent. `_prompt_toolkit()` probes and returns `None`; `_plain_box()`
+  is the rich fallback and says how to get the good one.
   The input box is `prompt_toolkit`, not `console.input`, for one reason — it
   keeps the chrome PINNED and re-renders it on resize. With line-based input
   the box top prints, the user types, and only then can the closing border and

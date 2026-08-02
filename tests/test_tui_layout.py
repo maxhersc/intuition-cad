@@ -155,4 +155,65 @@ check("the block wordmark is dropped below TINY",
       not any("█" in ln for ln in tiny), "\n".join(tiny))
 check("  but the product is still named", any("N U R B S" in ln for ln in tiny))
 
-report(min_checks=70)
+section("a missing prompt_toolkit costs the pinned box, not the app")
+# Observed: a checkout whose requirements had not been reinstalled died on
+# `ModuleNotFoundError: No module named 'prompt_toolkit'` at the first prompt,
+# AFTER the banner had drawn — which reads as the app being broken rather than
+# one package being absent. prompt_toolkit is an enhancement and gets the same
+# contract Pillow has always had here: without it you lose the pinned chrome,
+# not the run.
+import builtins
+import sys
+
+
+class _TTY(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def without_prompt_toolkit(fn):
+    """Run *fn* with any prompt_toolkit import raising, as on a fresh clone."""
+    real_import = builtins.__import__
+    cached = {m: sys.modules.pop(m) for m in list(sys.modules)
+              if m.startswith("prompt_toolkit")}
+
+    def blocked(name, *a, **k):
+        if name == "prompt_toolkit" or name.startswith("prompt_toolkit."):
+            raise ImportError("No module named 'prompt_toolkit'")
+        return real_import(name, *a, **k)
+
+    builtins.__import__ = blocked
+    try:
+        return fn()
+    finally:
+        builtins.__import__ = real_import
+        sys.modules.update(cached)
+
+
+check("the probe reports absence instead of raising",
+      without_prompt_toolkit(tui._prompt_toolkit) is None)
+
+real_stdin, real_file = sys.stdin, tui.console.file
+typed, drawn, raised = None, "", None
+try:
+    sys.stdin = _TTY("design a coffee mug\n")
+    tui.console.file = io.StringIO()
+    tui._warned_no_pt = False
+    try:
+        typed = without_prompt_toolkit(lambda: tui.message_box(a_renderer()))
+    except BaseException as exc:            # noqa: BLE001 — that IS the defect
+        raised = exc
+    drawn = tui.console.file.getvalue()
+finally:
+    sys.stdin, tui.console.file = real_stdin, real_file
+
+# Caught rather than allowed to propagate so the failure reports as one line in
+# the summary instead of a traceback that buries the rest of the module.
+check("message_box does not raise when prompt_toolkit is missing",
+      raised is None, f"{type(raised).__name__}: {raised}" if raised else "")
+check("  and still returns what was typed", typed == "design a coffee mug",
+      repr(typed))
+check("  the fallback still draws a box", "╭" in drawn and "╰" in drawn)
+check("  and says how to get the pinned one", "pip install" in drawn)
+
+report(min_checks=75)

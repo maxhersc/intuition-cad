@@ -674,12 +674,60 @@ def _pt_width(default: int = 80) -> int:
         return console.width or default
 
 
+_warned_no_pt = False
+
+
+def _prompt_toolkit():
+    """The prompt_toolkit module, or None when it is not installed.
+
+    It is an ENHANCEMENT, never a dependency. It used to be imported
+    unconditionally inside `message_box`, so a checkout whose requirements had
+    not been reinstalled died on `ModuleNotFoundError` at the first prompt —
+    after the banner had already drawn, which makes it look like the app
+    itself is broken rather than one package being absent. Pillow has been
+    treated this way here all along (missing Pillow costs the contact sheet,
+    not the run) and the input box gets the same contract: without it you get
+    the plain box, with it you get the pinned one.
+    """
+    try:
+        import prompt_toolkit
+        return prompt_toolkit
+    except ImportError:
+        return None
+
+
+def _plain_box(renderer: Renderer | None) -> str | None:
+    """The unpinned fallback box, drawn with rich.
+
+    The closing border and the footer can only be printed once the line has
+    been submitted, so the hint arrives after the typing rather than before —
+    which is the whole reason prompt_toolkit is preferred. It still adapts to
+    the terminal width, and it still reads back what was typed.
+    """
+    global _warned_no_pt
+    if not _warned_no_pt:
+        _warned_no_pt = True
+        console.print(Text(" " * _INDENT + "· pip install -r requirements.txt "
+                           "for the pinned input box", style=FAINT))
+    inner = max(8, _width() - _INDENT * 2 - 2)
+    pad = " " * _INDENT
+    console.print(Text(pad + "╭" + "─" * inner + "╮", style=FAINT))
+    try:
+        text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
+    except (EOFError, KeyboardInterrupt):
+        text = None
+    console.print(Text(pad + "╰" + "─" * inner + "╯", style=FAINT))
+    console.print(footer(renderer, running=False))
+    return text
+
+
 def message_box(renderer: Renderer | None = None) -> str | None:
     """The pinned input box. None means the user wants out.
 
-    Falls back to a plain prompt whenever stdin is not a terminal — piping a
-    script in is how `--demo` gets verified, and prompt_toolkit's renderer
-    needs a real tty to address.
+    Degrades twice over, and neither degradation is fatal: to a plain rich box
+    when prompt_toolkit is absent, and to a bare `input()` when stdin is not a
+    terminal — piping a script in is how `--demo` gets verified, and
+    prompt_toolkit's renderer needs a real tty to address.
     """
     import sys
     if not sys.stdin.isatty():
@@ -687,6 +735,9 @@ def message_box(renderer: Renderer | None = None) -> str | None:
             return input("  > ").strip()
         except (EOFError, KeyboardInterrupt):
             return None
+
+    if _prompt_toolkit() is None:
+        return _plain_box(renderer)
 
     global _session
     from prompt_toolkit import PromptSession
