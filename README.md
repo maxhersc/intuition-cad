@@ -153,6 +153,13 @@ built twelve, and the rollbacks are the interesting half.
 estimate where it does not. Counted for failed calls too — a run that is
 failing and retrying is the one whose cost matters most.
 
+The whole layout is measured against the terminal on every draw, so it tracks
+the window as you resize it. Below about 52 columns the stage labels shorten;
+below that the elapsed column and then the footer's hint are dropped rather
+than allowed to wrap, because a wrapped row breaks the alignment of every row
+above it. The banner sets on one line when the window is wide enough to hold
+it and stacks otherwise.
+
 ### Commands
 
 | | |
