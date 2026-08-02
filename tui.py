@@ -739,7 +739,6 @@ def _plain_box(renderer: Renderer | None) -> str | None:
         text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
     except (EOFError, KeyboardInterrupt):
         text = None
-    console.print(Text(pad + "╰" + "─" * inner + "╯", style=FAINT))
     console.print(footer(renderer, running=False))
     return text
 
@@ -776,14 +775,13 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 
     def toolbar_fragments():
         width = _pt_width()
-        inner = max(8, width - _INDENT * 2 - 2)
         pad = " " * _INDENT
         hint, delta, tokens = _layout_footer(
             *_footer_parts(renderer, running=False), width - _INDENT * 2)
         gap = max(2, (width - _INDENT * 2) - len(hint) - len(delta) - len(tokens))
         left = max(1, gap // 2)
         return FormattedText([
-            ("class:box", f"{pad}╰{'─' * inner}╯\n{pad}"),
+            ("", pad),
             ("class:hint", hint),
             ("", " " * left),
             ("class:delta", delta),
