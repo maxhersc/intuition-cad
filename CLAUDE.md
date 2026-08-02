@@ -123,7 +123,25 @@ Two gotchas that bite constantly:
   and `--demo`. Monochrome on purpose: weight and dimming carry every
   distinction, so it reads the same in any terminal theme. The brand ink is for
   the mark and the add-in icons and deliberately does not apply here. The
-  wordmark is `PROJECT NURBS` as Unicode banner text — full blocks for the
+  **Every width is measured, never assumed.** `_width()` is uncapped in both
+  directions and read fresh on each draw; it used to be
+  `max(60, min(width, 96))`, which drew an 80-column layout on a 40-column
+  terminal (every row wrapped, and a wrapped row destroys the column alignment
+  of every row above it) and held a 200-column terminal at 96. The elapsed
+  column and the footer's three parts are dropped by *fitting*, worst-first,
+  rather than at a threshold — a blanket `NARROW` constant dropped the clock at
+  70 cells where it fits easily. `tests/test_tui_layout.py` pins this across 11
+  widths, and the load-bearing assertion is that a one-line element renders as
+  **one line**: the obvious "no line exceeds the terminal" check passes even
+  when broken, because Rich wraps rather than overflowing.
+  The input box is `prompt_toolkit`, not `console.input`, for one reason — it
+  keeps the chrome PINNED and re-renders it on resize. With line-based input
+  the box top prints, the user types, and only then can the closing border and
+  the hint be drawn, so a hint meant to be read *before* typing appears after.
+  The toolbar carries two lines (closing border + hint/counters), which is what
+  puts the hint under the box. It falls back to plain `input()` when stdin is
+  not a tty, since that is how `--demo` gets verified.
+  The wordmark is `PROJECT NURBS` as Unicode banner text — full blocks for the
   face, box-drawing for the bevel. It is ~105 cells on one line, so it stacks
   onto two whenever that would not fit, measured against the real glyph widths
   rather than a guess; `_check_glyphs()` asserts every row of a letter is the

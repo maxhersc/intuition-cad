@@ -199,8 +199,35 @@ _LABEL_W = 15    # stage/agent column
 _TIME_W = 7      # right-aligned elapsed column
 
 
+#: Below this the stage-label column is shortened. A wrapped line is worse than
+#: a truncated one: it breaks the column alignment for every row above it too.
+NARROW = 52
+
+#: The result column must keep at least this much or it says nothing useful,
+#: and the elapsed column is dropped to protect it.
+_MIN_RESULT = 20
+
+#: Below this even the stacked banner cannot fit, so the wordmark falls back to
+#: plain letterspaced text. `NURBS` is 43 cells wide plus the margins.
+TINY = 48
+
+
 def _width() -> int:
-    return max(60, min(console.width or 80, 96))
+    """The terminal's real width, read fresh on every draw.
+
+    Deliberately uncapped in both directions. It used to be
+    `max(60, min(console.width, 96))`, which broke at both ends: an 80-column
+    layout was forced onto a 40-column terminal, where every line wrapped into
+    rubble, and a 200-column terminal was held at 96 so the box never filled
+    the window. The cap also lied to `wordmark()`, which asks whether the
+    single-line banner fits — at 96 the answer was always no, so a terminal
+    wide enough to hold it still got the stacked version.
+
+    Anything drawn after a resize picks the new width up here. Lines already in
+    the scrollback keep the width they were drawn at; no terminal program
+    reflows its own history, and trying would mean redrawing the whole session.
+    """
+    return max(20, console.width or 80)
 
 
 def _clock(seconds: float) -> str:
@@ -236,15 +263,25 @@ def _row(mark: str, mark_style: str, label: str, body: str,
     redraws several times a second inside a Live region, and a table reflows on
     every refresh — the columns visibly twitch.
     """
-    room = max(12, _width() - _INDENT - 3 - _LABEL_W - _TIME_W - 1)
+    width = _width()
+    # Both decisions are measured, not thresholded. A blanket "narrow means no
+    # clock" dropped the elapsed column at 70 cells, where it fits with room to
+    # spare. The rule instead: keep the clock only while doing so still leaves
+    # the result column enough to say something, since the result is what
+    # actually happened and the clock is context.
+    label_w = _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
+    chrome = _INDENT + 3 + label_w + 1
+    timed = width - chrome - _TIME_W >= _MIN_RESULT
+    room = max(6, width - chrome - (_TIME_W if timed else 0))
     text = _trim(body, room)
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(mark, style=mark_style)
     line.append("  ")
-    line.append(_trim(label, _LABEL_W).ljust(_LABEL_W), style=NORM)
+    line.append(_trim(label, label_w).ljust(label_w), style=NORM)
     line.append(text, style=body_style)
-    line.append(" " * max(1, room - len(text) + 1))
-    line.append(right.rjust(_TIME_W - 1), style=FAINT)
+    if timed:
+        line.append(" " * max(1, room - len(text) + 1))
+        line.append(right.rjust(_TIME_W - 1), style=FAINT)
     return line
 
 
@@ -535,50 +572,158 @@ class Renderer:
 # Chrome
 # ═══════════════════════════════════════════════════════════════════════════
 
+SUBTITLE = "N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D"
+SUBTITLE_TINY = "P A R A M E T R I C   C A D"
+
+
 def banner() -> None:
     console.print()
-    for row in wordmark():
-        console.print(Text(" " * _INDENT + row, style=BRIGHT))
+    width = _width()
+    if width < TINY:
+        # Even the stacked banner needs 45 cells. Below that the wordmark
+        # becomes plain text rather than a wall of broken box-drawing.
+        console.print(Text(" " * _INDENT + "P R O J E C T   N U R B S", style=BRIGHT))
+    else:
+        for row in wordmark(width=width):
+            console.print(Text(" " * _INDENT + row, style=BRIGHT))
     console.print()
-    console.print(Text(" " * _INDENT + "N A T U R A L - L A N G U A G E   "
-                                       "P A R A M E T R I C   C A D", style=FAINT))
-    console.print()
+    subtitle = SUBTITLE if width >= len(SUBTITLE) + _INDENT * 2 else SUBTITLE_TINY
+    if width >= len(subtitle) + _INDENT * 2:
+        console.print(Text(" " * _INDENT + subtitle, style=FAINT))
+        console.print()
 
 
-def message_box(placeholder: str = "Describe a part…") -> str | None:
-    """Claude-Code-style input box. None means the user wants out.
-
-    The box is opened before the prompt and closed after, so the line the user
-    types on is the box's own middle row. Drawing all three borders up front
-    would need cursor addressing, which fights readline for the same cells —
-    and losing that fight corrupts what the user typed.
-    """
-    inner = _width() - _INDENT - 2
-    pad = " " * _INDENT
-    console.print(Text(pad + "╭" + "─" * inner + "╮", style=FAINT))
-    try:
-        text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
-    except (EOFError, KeyboardInterrupt):
-        text = None
-    console.print(Text(pad + "╰" + "─" * inner + "╯", style=FAINT))
-    return text
-
-
-def footer(renderer: Renderer | None = None, running: bool = False) -> Text:
-    """Hint on the left, feature delta in the middle, tokens on the right."""
+def _footer_parts(renderer: Renderer | None, running: bool) -> tuple[str, str, str]:
     hint = "ctrl-c to stop" if running else "/ for commands"
     delta = renderer.delta_text() if renderer else ""
     tokens = renderer.tokens_text() if renderer else ""
-    width = _width() - _INDENT
+    return hint, delta, tokens
+
+
+def _layout_footer(hint: str, delta: str, tokens: str, width: int
+                   ) -> tuple[str, str, str]:
+    """Drop pieces, worst-first, until the three fit on one line.
+
+    Priority is tokens, then the +/- delta, then the hint: the two counters are
+    live state a user is watching, while the hint is a fixed string they have
+    already read. Dropping nothing and letting the line wrap was the old
+    behaviour, and a wrapped footer pushes the input box up the screen every
+    time a number gets one digit wider.
+    """
+    for h, d, t in ((hint, delta, tokens), ("", delta, tokens),
+                    ("", "", tokens), ("", "", "")):
+        if len(h) + len(d) + len(t) + 4 <= width:
+            return h, d, t
+    return "", "", ""
+
+
+def footer(renderer: Renderer | None = None, running: bool = False) -> Text:
+    """Hint left, feature delta centred, tokens right — for the live region."""
+    width = _width() - _INDENT * 2
+    hint, delta, tokens = _layout_footer(*_footer_parts(renderer, running), width)
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(hint, style=FAINT)
-    gap = width - len(hint) - len(delta) - len(tokens)
+    gap = max(2, width - len(hint) - len(delta) - len(tokens))
     left = max(1, gap // 2)
     line.append(" " * left)
     line.append(delta, style=DIM)
     line.append(" " * max(1, gap - left))
     line.append(tokens, style=FAINT)
     return line
+
+
+# ── the input box ───────────────────────────────────────────────────────────
+#
+# Built on prompt_toolkit rather than `console.input`, and the reason is the
+# one thing Rich cannot do: keep the chrome PINNED. With line-based input the
+# box top is printed, the user types, and only then can the bottom border and
+# the hint be drawn — so the hint a user is meant to read while deciding what
+# to type appears after they have already typed it, and every redraw lands in
+# the scrollback where it scrolls away and never reflows.
+#
+# prompt_toolkit re-renders its prompt and toolbar on every keystroke AND on
+# every resize, so the box tracks the window and stays at the bottom. The
+# toolbar carries two lines — the closing border and the hint/counter row —
+# which is what puts the hint UNDER the box the way it was asked for.
+#
+# `patch_stdout` matters just as much: it lets the pipeline print above a live
+# prompt without tearing it.
+
+_session = None
+
+
+def _pt_style():
+    from prompt_toolkit.styles import Style as PTStyle
+    return PTStyle.from_dict({
+        "box": "#6c6c6c",
+        "caret": "bold #ffffff",
+        "hint": "#6c6c6c",
+        "delta": "#9e9e9e",
+        "tokens": "#6c6c6c",
+        # The default toolbar is reverse-video, which reads as a solid bar and
+        # fights the monochrome ramp everything else uses.
+        "bottom-toolbar": "noreverse bg:default #6c6c6c",
+    })
+
+
+def _pt_width(default: int = 80) -> int:
+    try:
+        from prompt_toolkit.application.current import get_app
+        return get_app().output.get_size().columns
+    except Exception:              # noqa: BLE001 — no app yet, or not a tty
+        return console.width or default
+
+
+def message_box(renderer: Renderer | None = None) -> str | None:
+    """The pinned input box. None means the user wants out.
+
+    Falls back to a plain prompt whenever stdin is not a terminal — piping a
+    script in is how `--demo` gets verified, and prompt_toolkit's renderer
+    needs a real tty to address.
+    """
+    import sys
+    if not sys.stdin.isatty():
+        try:
+            return input("  > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+
+    global _session
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.formatted_text import FormattedText
+
+    def prompt_fragments():
+        inner = max(8, _pt_width() - _INDENT * 2 - 2)
+        pad = " " * _INDENT
+        return FormattedText([
+            ("class:box", f"{pad}╭{'─' * inner}╮\n{pad}│ "),
+            ("class:caret", "› "),
+        ])
+
+    def toolbar_fragments():
+        width = _pt_width()
+        inner = max(8, width - _INDENT * 2 - 2)
+        pad = " " * _INDENT
+        hint, delta, tokens = _layout_footer(
+            *_footer_parts(renderer, running=False), width - _INDENT * 2)
+        gap = max(2, (width - _INDENT * 2) - len(hint) - len(delta) - len(tokens))
+        left = max(1, gap // 2)
+        return FormattedText([
+            ("class:box", f"{pad}╰{'─' * inner}╯\n{pad}"),
+            ("class:hint", hint),
+            ("", " " * left),
+            ("class:delta", delta),
+            ("", " " * max(1, gap - left)),
+            ("class:tokens", tokens),
+        ])
+
+    if _session is None:
+        _session = PromptSession(style=_pt_style())
+    try:
+        return _session.prompt(prompt_fragments,
+                               bottom_toolbar=toolbar_fragments).strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -862,8 +1007,10 @@ def main(pipeline=None) -> None:
     banner()
     history: list[dict] = []
     while True:
-        console.print(footer(renderer, running=False))
-        text = message_box()
+        # No footer print here: the box's own toolbar carries it, pinned to the
+        # bottom of the terminal, so it neither scrolls away nor gets reprinted
+        # once per turn into the history.
+        text = message_box(renderer)
         if text is None:
             break
         if not text:

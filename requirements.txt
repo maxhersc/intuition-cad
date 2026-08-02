@@ -1,6 +1,9 @@
 openai
 python-dotenv
 rich
+# Pins the input box and its toolbar to the bottom of the terminal and
+# re-renders both on resize — the one thing rich's line-based input cannot do.
+prompt_toolkit
 # Optional: stitches the Fusion ortho views into one contact sheet for design
 # review. Without it, reviewers fall back to the single ISO render.
 pillow>=10.1
