@@ -128,8 +128,6 @@ python pipeline.py -v         # agent names, thoughts, scripts and errors
        which is 7.1 deg
   ✓  Redesign       9 steps · 5 parameters                             2:55
   ⠹  geometryAgent  step 7                                             4:12
-
-  ⠹  geometryAgent  step 7                                             4:12
 ────────────────────────────────────────────────────────────────────────
   ›
 ────────────────────────────────────────────────────────────────────────
@@ -185,10 +183,9 @@ checks at stage boundaries and `llm.call_interruptibly()` checks during a
 blocking model call, so a run unwinds cleanly instead of dying mid-write with a
 half-built body in Fusion.
 
-The pipeline runs synchronously, so there is no prompt to type at while a run
-is in flight — **ctrl-c is the stop that fires mid-run**, routed to that same
-cooperative cancel rather than raising. `/stop` becomes typeable the moment the
-pipeline moves onto a worker thread.
+The pipeline runs on a worker thread, so the input stays live while it works —
+**`/stop` is typeable mid-run**, and ctrl-c does the same thing. Outside a run
+ctrl-c clears the input, and again on an empty line quits.
 
 ---
 

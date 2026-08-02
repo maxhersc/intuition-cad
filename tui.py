@@ -1020,12 +1020,12 @@ def run_demo(text: str, sink, pipeline) -> None:
 # model call — so a run ends cleanly at the next checkpoint rather than dying
 # mid-write with a half-built body in Fusion.
 #
-# WORTH KNOWING: the pipeline runs synchronously on this thread, so there is no
-# prompt to type at while a run is in flight. Ctrl-C is therefore the stop that
-# actually fires mid-run, and it is routed to the SAME cancel rather than
-# raising KeyboardInterrupt. `/stop` is kept and documented because it is the
-# name the user reaches for, and because it becomes typeable the moment the
-# pipeline moves onto a worker thread.
+# `Shell` runs the pipeline on a worker thread, so the input stays live and
+# `/stop` is genuinely typeable mid-run. Ctrl-C is bound to the same cancel
+# rather than raising KeyboardInterrupt, so both routes end a run the same way.
+# In the line-based fallback there is no prompt during a run and Ctrl-C is the
+# only route — which is why the two are kept as equals rather than one being
+# documented as the real one.
 
 COMMANDS: dict[str, str] = {
     "/stop":  "stop the current run (or press ctrl-c)",
