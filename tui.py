@@ -576,6 +576,29 @@ SUBTITLE = "N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D"
 SUBTITLE_TINY = "P A R A M E T R I C   C A D"
 
 
+def clear_screen() -> None:
+    """Wipe the visible screen AND the terminal's scrollback buffer.
+
+    `console.clear()` only erases what is on screen, so everything from before
+    the app started stayed one scroll-wheel away — you could scroll up out of
+    the UI and into the shell session that launched it.
+
+    `ESC[3J` is the piece that clears the saved scrollback; `ESC[2J` clears the
+    screen and `ESC[H` homes the cursor. Deliberately NOT the alternate screen
+    buffer, which would also stop you scrolling back through the run's own
+    output — long builds print a line per stage and that history is worth
+    keeping. This removes what is above the app, not what the app writes.
+
+    Only emitted to a real terminal: written into a pipe these are just stray
+    control bytes in the captured output.
+    """
+    if console.is_terminal:
+        console.file.write("\033[3J\033[2J\033[H")
+        console.file.flush()
+    else:
+        console.clear()
+
+
 def banner() -> None:
     console.print()
     width = _width()
@@ -716,7 +739,6 @@ def _plain_box(renderer: Renderer | None) -> str | None:
         text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
     except (EOFError, KeyboardInterrupt):
         text = None
-    console.print(Text(pad + "╰" + "─" * inner + "╯", style=FAINT))
     console.print(footer(renderer, running=False))
     return text
 
@@ -753,14 +775,13 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 
     def toolbar_fragments():
         width = _pt_width()
-        inner = max(8, width - _INDENT * 2 - 2)
         pad = " " * _INDENT
         hint, delta, tokens = _layout_footer(
             *_footer_parts(renderer, running=False), width - _INDENT * 2)
         gap = max(2, (width - _INDENT * 2) - len(hint) - len(delta) - len(tokens))
         left = max(1, gap // 2)
         return FormattedText([
-            ("class:box", f"{pad}╰{'─' * inner}╯\n{pad}"),
+            ("", pad),
             ("class:hint", hint),
             ("", " " * left),
             ("class:delta", delta),
@@ -771,10 +792,23 @@ def message_box(renderer: Renderer | None = None) -> str | None:
     if _session is None:
         _session = PromptSession(style=_pt_style())
     try:
-        return _session.prompt(prompt_fragments,
-                               bottom_toolbar=toolbar_fragments).strip()
+        # erase_when_done leaves NOTHING behind: prompt_toolkit's default is to
+        # re-render the finished prompt into the scrollback, so every turn
+        # deposited another box and the screen filled with dead input boxes
+        # while the live one sat at the bottom. There is exactly one box now,
+        # and it only exists while it is waiting for you.
+        text = _session.prompt(prompt_fragments,
+                               bottom_toolbar=toolbar_fragments,
+                               erase_when_done=True).strip()
     except (EOFError, KeyboardInterrupt):
         return None
+    # Erasing takes the typed line with it, so the turn is echoed back into the
+    # transcript. Without this the box clears and the request that started the
+    # run is nowhere on screen.
+    if text:
+        console.print(Text(" " * _INDENT, style=BRIGHT).append("› ", style=BRIGHT)
+                      .append(text, style=NORM))
+    return text
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1001,7 +1035,7 @@ def run_command(name: str, renderer: Renderer) -> bool:
     if name == "/help":
         show_help()
     elif name == "/clear":
-        console.clear()
+        clear_screen()
         banner()
     elif name == "/stop":
         if renderer.running:
@@ -1054,7 +1088,7 @@ def main(pipeline=None) -> None:
             raise KeyboardInterrupt
     signal.signal(signal.SIGINT, on_sigint)
 
-    console.clear()
+    clear_screen()
     banner()
     history: list[dict] = []
     while True:
