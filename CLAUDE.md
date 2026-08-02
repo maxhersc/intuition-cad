@@ -119,7 +119,23 @@ Two gotchas that bite constantly:
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `tui.py` — **the terminal UI, and the only thing that decides what a user
-  sees.** A renderer over `pipeline.emit()`, plus the REPL and `--demo`.
+  sees.** A renderer over `pipeline.emit()`, plus the REPL, the slash commands
+  and `--demo`. Monochrome on purpose: weight and dimming carry every
+  distinction, so it reads the same in any terminal theme. The brand ink is for
+  the mark and the add-in icons and deliberately does not apply here. The
+  wordmark is a 5x5 bitmap per letter drawn two cells wide, because a terminal
+  cell is about twice as tall as it is wide.
+  `_STAGE_NAMES` maps the pipeline's engineering labels to user-facing ones and
+  `test_contracts` pins every label to an entry — it has already caught one,
+  since `pipeline.py` emits `Re-building geometry` (hyphenated) and the map
+  said `Rebuilding`, which shipped as `Re-building ge…`.
+  The `+N −M` counter is read off Fusion's timeline length across `state`
+  events; the first is the run's baseline and is not counted as added, and
+  removals are shown separately because they are the add-in rolling a failed
+  script back. Tokens come from `llm.note_usage`, hooked into
+  `llm.message_text` — the single funnel both the text and vision paths return
+  through — and recorded **before** the empty-content checks, since a call that
+  came back useless still spent its tokens.
 - `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
 - `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
   `latest_actions.json` protocol, kept only for backward compat. Don't build on it.

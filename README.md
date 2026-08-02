@@ -97,38 +97,73 @@ The LLM will:
 
 ## The app
 
-One UI: the terminal. Describe a part and watch the nine agents plan it, vet the
-design, model it, inspect the render, pick a material and check it again.
+One UI: the terminal, monochrome by design.
 
 ```bash
 python pipeline.py            # the app (needs an NVIDIA key + Fusion running)
 python pipeline.py --demo     # scripted run — no key or Fusion needed
-python pipeline.py -v         # show agent names, thoughts, scripts and errors
+python pipeline.py -v         # agent names, thoughts, scripts and errors
 ```
 
-Each stage is **one line** that updates in place and settles into a result:
-
 ```
-    ✓  Requirements   Standard coffee mug · 85 × 95 mm · FDM print         0:42
-    ✓  Design         9 steps · 5 parameters                               2:18
-    ✗  Design check   1 issue — redesigning                                1:04
-       • the stated 4 deg taper does not match Ø85 to Ø60 over H100,
-         which is 7.1 deg
-    ✓  Redesign       9 steps · 5 parameters                               2:55
-    ⠹  Build          step 7 · 1 body · 412 cm³                            4:12
+  ██      ██  ██      ██  ████████    ████████      ████████
+  ████    ██  ██      ██  ██      ██  ██      ██  ██
+  ██  ██  ██  ██      ██  ████████    ████████      ██████
+  ██    ████  ██      ██  ████  ██    ██      ██          ██
+  ██      ██    ██████    ██    ████  ████████    ████████
+
+  N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D
+
+  ✓  Requirements   Standard coffee mug · 85 × 95 mm · FDM print       0:42
+  ✓  Design         9 steps · 5 parameters                             2:18
+  ✗  Design check   1 issue — redesigning                              1:04
+     · the stated 4 deg taper does not match Ø85 to Ø60 over H100,
+       which is 7.1 deg
+  ✓  Redesign       9 steps · 5 parameters                             2:55
+  ⠹  geometryAgent  step 7                                             4:12
+
+  ctrl-c to stop                    +14 −2                   ~4,821 tokens
+  ╭──────────────────────────────────────────────────────────────────────╮
+  │ ›
+  ╰──────────────────────────────────────────────────────────────────────╯
 ```
 
-The elapsed column is not decoration. The free NVIDIA tier queues for minutes
-and a run that is working looks exactly like one that has hung; the timer is
-the difference.
+**One line per stage**, updating in place and settling into a result. The
+spinner carries the agent currently working; finished stages carry a summary of
+what that agent produced. Nothing else — no thoughts, no scripts, no Fusion
+errors — reaches the default view.
 
-Everything else — agent names, their reasoning, every script and every Fusion
-error — is behind `-v`. The default view is deliberately quiet, and the rule
-for adding to it is in `tui.py`: **if a user could not act on it, it belongs
-behind verbose.**
+**The elapsed column is not decoration.** The free NVIDIA tier queues for
+minutes, and a run that is working looks exactly like one that has hung.
 
-When an agent needs a decision, the run stops and asks; type the answer at the
-prompt and it continues.
+**`+14 −2`** is the net feature change for this prompt, read off Fusion's
+timeline length. Added and removed are shown separately on purpose: a run that
+built fourteen features and rolled back two did different work from one that
+built twelve, and the rollbacks are the interesting half.
+
+**`~4,821 tokens`** is what the prompt has cost so far. It uses the API's own
+`usage.total_tokens` where the provider reports it, and a ~4-chars-per-token
+estimate where it does not. Counted for failed calls too — a run that is
+failing and retrying is the one whose cost matters most.
+
+### Commands
+
+| | |
+|---|---|
+| `/stop` | stop the current run (or press ctrl-c) |
+| `/help` | show the list |
+| `/clear` | clear the screen |
+| `/exit` | quit |
+
+Stopping is **cooperative**: it sets the flag `pipeline.raise_if_cancelled()`
+checks at stage boundaries and `llm.call_interruptibly()` checks during a
+blocking model call, so a run unwinds cleanly instead of dying mid-write with a
+half-built body in Fusion.
+
+The pipeline runs synchronously, so there is no prompt to type at while a run
+is in flight — **ctrl-c is the stop that fires mid-run**, routed to that same
+cooperative cancel rather than raising. `/stop` becomes typeable the moment the
+pipeline moves onto a worker thread.
 
 ---
 

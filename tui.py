@@ -1,33 +1,32 @@
 """
 Nurbs — the terminal UI.
 
-THIS IS THE ONLY PLACE THAT DECIDES WHAT A USER SEES. That is the whole point
-of the module. Presentation used to be written twice: `pipeline.py` carried a
-`console.print` for the terminal and an `emit()` for the web GUI side by side
-in twelve functions, so "what does the user see" was answered in fifty-two
-scattered places and two of them could disagree. The GUI is gone; `emit()`
-stayed, because a single structured event stream with one renderer over it is
-what makes restraint enforceable. Adding a `console.print` back into
-`pipeline.py` re-opens the split — emit an event and handle it here instead.
+THIS IS THE ONLY PLACE THAT DECIDES WHAT A USER SEES. Presentation used to be
+written twice: `pipeline.py` carried a `console.print` for the terminal and an
+`emit()` for the web GUI side by side, so "what does the user see" was answered
+in fifty-two scattered places. The GUI is gone; `emit()` stayed, because one
+structured stream with one renderer over it is what makes restraint
+enforceable. Adding a `console.print` back into `pipeline.py` re-opens the
+split — emit an event and handle it here instead.
 
-## The default view is deliberately quiet
+## Monochrome, on purpose
+
+No colour. Weight and dimming carry every distinction the old view used hue
+for, which means the UI reads the same in any terminal theme, over SSH, and in
+a pasted screenshot. The ink blue in `README.md`'s brand section is for the
+mark and the add-in icons; it deliberately does not apply here.
+
+## The default view is quiet
 
 A run makes tens of sequential agent calls, each measured at 50–1000 s
-(CLAUDE.md), so the user is looking at this screen for a long time with nothing
-to do. What they need is: which phase, is it alive, how long, and what came
-out. What they do not need is the agent's name, its internal monologue, every
-build step, the script it sent, or the pre-flight objection it got back — all
-of which the old terminal printed by default.
+(CLAUDE.md), so the user watches this screen for a long time with nothing to
+do. They get: which agent is working, how long it has been, one line of
+summary per stage that finished, the net feature change, and what it has cost
+in tokens. Everything else — thoughts, scripts, Fusion errors, pre-flight
+objections — is behind `-v`.
 
-So each stage is ONE line that updates in place and settles into a result, and
-everything else is `--verbose`. The rule for adding output: if a user could not
-act on it, it belongs behind verbose.
-
-## Elapsed time is not decoration
-
-It is the single most useful thing on the screen for this particular product.
-The free NVIDIA tier queues for minutes and a run that is working looks exactly
-like a run that has hung. The timer is the difference.
+The rule for adding output: **if a user could not act on it, it belongs behind
+verbose.**
 """
 
 from __future__ import annotations
@@ -38,29 +37,59 @@ import time
 
 from rich.console import Console, Group
 from rich.live import Live
-from rich.panel import Panel
 from rich.text import Text
 
 import llm
 
 console: Console = llm.console
 
-ACCENT = llm.STYLE_ACCENT
-DIM = llm.STYLE_DIM
-OK = llm.STYLE_SUCCESS
-BAD = llm.STYLE_FAILURE
-WARN = llm.STYLE_WARNING
+# Monochrome ramp. Rich resolves these against the terminal's own palette, so
+# they stay legible on light and dark backgrounds alike.
+BRIGHT = "bold bright_white"
+NORM = "white"
+DIM = "grey62"
+FAINT = "grey42"
 
-#: Braille spinner. Frames are advanced by the refresh loop rather than by
-#: events, because events arrive minutes apart — a spinner driven by them
-#: would sit still for exactly as long as the user needs reassurance.
+#: Braille spinner, advanced by the refresh loop rather than by events —
+#: events arrive minutes apart, and a spinner driven by them would sit still
+#: for exactly as long as the user needs reassurance that anything is alive.
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
+# ── the wordmark ────────────────────────────────────────────────────────────
+# A 5x5 bitmap per letter, each pixel drawn two cells wide so the strokes come
+# out square: a terminal cell is about twice as tall as it is wide.
+_GLYPHS = {
+    "N": ("X...X", "XX..X", "X.X.X", "X..XX", "X...X"),
+    "U": ("X...X", "X...X", "X...X", "X...X", ".XXX."),
+    "R": ("XXXX.", "X...X", "XXXX.", "XX.X.", "X..XX"),
+    "B": ("XXXX.", "X...X", "XXXX.", "X...X", "XXXX."),
+    "S": (".XXXX", "X....", ".XXX.", "....X", "XXXX."),
+}
+_PIXEL = "██"
+_BLANK = "  "
+
+
+def wordmark(word: str = "NURBS") -> list[str]:
+    """The blocky wordmark, one string per row."""
+    rows = []
+    for r in range(5):
+        cells = []
+        for ch in word:
+            glyph = _GLYPHS.get(ch)
+            if glyph is None:
+                continue
+            cells.append("".join(_PIXEL if p == "X" else _BLANK
+                                 for p in glyph[r]))
+        rows.append((_BLANK).join(cells))
+    return rows
+
+
 #: The pipeline's stage labels name the engineering phase; these name it to a
-#: user. "Reviewing geometry (analysisAgent)" is what the old view printed and
-#: it is two pieces of vocabulary the user did not ask to learn. Unmapped
-#: labels fall through unchanged, so a new stage degrades to its raw name
-#: rather than vanishing.
+#: user. Unmapped labels fall through unchanged, so a new stage degrades to its
+#: raw name rather than vanishing — but it will also overflow the column, which
+#: is why `test_contracts` pins every label the pipeline can raise to an entry
+#: here. That check has already caught one: "Re-building geometry" is
+#: hyphenated in pipeline.py and shipped as "Re-building ge…" without it.
 _STAGE_NAMES = {
     "Requirements": "Requirements",
     "Planning": "Design",
@@ -77,13 +106,17 @@ _STAGE_NAMES = {
     "Material planning": "Material",
 }
 
-_INDENT = 4      # left margin, in spaces
-_LABEL_W = 15    # widest short name is "Critique finish" (15)
-_TIME_W = 8      # right-aligned elapsed column
+_INDENT = 2      # left margin, in spaces
+_LABEL_W = 15    # stage/agent column
+_TIME_W = 7      # right-aligned elapsed column
+
+
+def _width() -> int:
+    return max(60, min(console.width or 80, 96))
 
 
 def _clock(seconds: float) -> str:
-    """m:ss, or h:mm:ss once a stage passes the hour. Runs do pass the hour."""
+    """m:ss, or h:mm:ss once past the hour. Runs do pass the hour."""
     seconds = int(seconds)
     h, rem = divmod(seconds, 3600)
     m, s = divmod(rem, 60)
@@ -92,15 +125,13 @@ def _clock(seconds: float) -> str:
 
 def _plural(n: int, word: str) -> str:
     """`1 issue`, `2 issues`, `2 fixes`. "1 issue(s)" is the tell of a UI
-    nobody read, and a bare +s gives "2 fixs" — which is the same tell."""
+    nobody read, and a bare +s gives "2 fixs" — the same tell."""
     if n == 1:
         return f"1 {word}"
-    suffix = "es" if word.endswith(("s", "x", "z", "ch", "sh")) else "s"
-    return f"{n} {word}{suffix}"
+    return f"{n} {word}{'es' if word.endswith(('s', 'x', 'z', 'ch', 'sh')) else 's'}"
 
 
 def _flat(text: str) -> str:
-    """Collapse to a single line. A result that wraps stops being a column."""
     return " ".join(str(text or "").split())
 
 
@@ -109,62 +140,94 @@ def _trim(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(1, limit - 1)].rstrip() + "…"
 
 
-def _result_width() -> int:
-    """Space left for the result text after the fixed columns."""
-    width = min(console.width or 80, 100)
-    return max(12, width - _INDENT - 3 - _LABEL_W - _TIME_W - 1)
+def _row(mark: str, mark_style: str, label: str, body: str,
+         body_style: str, right: str) -> Text:
+    """One line on a fixed grid: mark, label, body, right-aligned time.
 
-
-def _row(mark: str, mark_style: str, label: str, result: str,
-         result_style: str, elapsed: str) -> Text:
-    """One stage line on a fixed grid: mark, label, result, right-aligned time.
-
-    Built by padding rather than by a Rich table because the same shape has to
-    render inside a Live region that redraws eight times a second; a table
-    reflows on every refresh and the columns visibly twitch.
+    Padded by hand rather than built as a Rich table because this same shape
+    redraws several times a second inside a Live region, and a table reflows on
+    every refresh — the columns visibly twitch.
     """
+    room = max(12, _width() - _INDENT - 3 - _LABEL_W - _TIME_W - 1)
+    text = _trim(body, room)
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(mark, style=mark_style)
     line.append("  ")
-    line.append(_trim(label, _LABEL_W).ljust(_LABEL_W))
-    body = _trim(result, _result_width())
-    line.append(body, style=result_style)
-    line.append(" " * max(1, _result_width() - len(body) + 1))
-    line.append(elapsed.rjust(_TIME_W - 1), style=DIM)
+    line.append(_trim(label, _LABEL_W).ljust(_LABEL_W), style=NORM)
+    line.append(text, style=body_style)
+    line.append(" " * max(1, room - len(text) + 1))
+    line.append(right.rjust(_TIME_W - 1), style=FAINT)
     return line
 
 
 class Renderer:
-    """Turns the pipeline's event stream into the terminal view.
+    """Turns the pipeline's event stream into the view.
 
-    Registered with `pipeline.set_event_sink`. Every method must tolerate a
-    malformed or unexpected event: `pipeline.emit` swallows what this raises,
-    so a bug here degrades the display silently rather than killing the run —
-    but it would still cost the user the rest of their output, so the handlers
-    read defensively rather than trusting payload shapes.
+    Registered with `pipeline.set_event_sink`. Handlers read payloads
+    defensively: `pipeline.emit` swallows what this raises, so a bug here
+    degrades the display silently rather than killing the run — but it would
+    still cost the user the rest of their output.
     """
 
     def __init__(self, verbose: bool = False) -> None:
         self.verbose = verbose
         self._live: Live | None = None
-        self._label = ""          # stage currently running
-        self._detail = ""         # live sub-status, e.g. "step 7"
-        self._started = 0.0       # this stage's start
+        self._label = ""          # stage currently running (settled lines)
+        self._agent = ""          # agent currently working (live line)
+        self._detail = ""
+        self._started = 0.0
         self._run_started = 0.0
         self._frames = itertools.cycle(_SPINNER)
         self._render_path: str | None = None
-        self._failed = False
+        # Net feature change for this run, read off the Fusion timeline length.
+        self._added = 0
+        self._removed = 0
+        self._timeline = None     # None until the first state event lands
+        self.running = False
+
+    # ── counters ─────────────────────────────────────────────────────────
+
+    def reset(self) -> None:
+        """New prompt, new totals. The counters are per-run by design."""
+        llm.reset_tokens()
+        self._added = self._removed = 0
+        self._timeline = None
+        self._render_path = None
+        self._run_started = time.monotonic()
+
+    def delta_text(self) -> str:
+        """`+14 −2` — features added and removed since this prompt started.
+
+        Both are shown when both happened rather than collapsing to a net
+        figure: a run that added fourteen features and rolled back two did
+        different work from one that added twelve, and the rollbacks are the
+        interesting half.
+        """
+        bits = []
+        if self._added:
+            bits.append(f"+{self._added}")
+        if self._removed:
+            bits.append(f"−{self._removed}")
+        return " ".join(bits)
+
+    def tokens_text(self) -> str:
+        return f"~{llm.tokens_used():,} tokens"
 
     # ── live region ──────────────────────────────────────────────────────
 
-    def _active_line(self) -> Text:
-        return _row(next(self._frames), ACCENT, self._label, self._detail, DIM,
-                    _clock(time.monotonic() - self._started))
+    def _live_group(self) -> Group:
+        rows = []
+        if self._label or self._agent:
+            rows.append(_row(next(self._frames), BRIGHT,
+                             self._agent or self._label, self._detail, DIM,
+                             _clock(time.monotonic() - self._started)))
+        rows.append(footer(self, running=True))
+        return Group(*rows)
 
     def _start_live(self) -> None:
         if self._live is None:
-            self._live = Live(Group(), console=console, refresh_per_second=8,
-                              transient=True, get_renderable=self._active_line)
+            self._live = Live(console=console, refresh_per_second=8,
+                              transient=True, get_renderable=self._live_group)
             self._live.start()
 
     def _stop_live(self) -> None:
@@ -173,85 +236,63 @@ class Renderer:
             self._live = None
 
     def _settle(self, mark: str, style: str, result: str = "") -> None:
-        """Freeze the running stage into a finished line above the live region."""
         if not self._label:
             return
-        console.print(_row(mark, style, self._label, result,
-                           DIM if mark == "✓" else style,
+        console.print(_row(mark, style, self._label, result, DIM,
                            _clock(time.monotonic() - self._started)))
-        self._label = ""
-        self._detail = ""
+        self._label = self._agent = self._detail = ""
 
-    def _note(self, text: str, style: str = DIM, mark: str = " ") -> None:
-        """A note under the current stage, for things a user can act on.
+    def _note(self, text: str, mark: str = "·") -> None:
+        """A note under the current stage, wrapped with a hanging indent.
 
-        Wrapped with a hanging indent so a long finding stays inside the same
-        visual block as its bullet. Rich's own wrapping returns the overflow to
-        column zero, which reads as a new top-level line.
+        Rich's own wrapping returns the overflow to column zero, which reads as
+        a new top-level line rather than a continuation.
         """
         prefix = " " * (_INDENT + 3) + mark + " "
-        width = max(24, min(console.width or 80, 100) - len(prefix))
-        for i, chunk in enumerate(textwrap.wrap(_flat(text), width) or [""]):
-            pad = prefix if i == 0 else " " * len(prefix)
-            console.print(Text(pad + chunk, style=style))
+        for i, chunk in enumerate(textwrap.wrap(_flat(text),
+                                                max(24, _width() - len(prefix))) or [""]):
+            console.print(Text((prefix if i == 0 else " " * len(prefix)) + chunk,
+                               style=DIM))
 
     def _v(self, text: str) -> None:
-        """Verbose-only detail. Everything the old default view printed."""
         if self.verbose:
-            console.print(Text("       ").append(str(text), style=DIM))
+            console.print(Text(" " * (_INDENT + 5) + _flat(text), style=FAINT))
 
     # ── the sink ─────────────────────────────────────────────────────────
 
     def handle(self, ev: dict) -> None:
-        kind = ev.get("kind", "")
-        getattr(self, f"_on_{kind}", self._on_unknown)(ev)
+        getattr(self, f"_on_{ev.get('kind', '')}", self._on_unknown)(ev)
 
     def _on_unknown(self, ev: dict) -> None:
-        # test_contracts asserts every emitted kind has a handler, so reaching
-        # here means the contract test was skipped or a kind was added without
-        # it. Surfacing it in verbose beats vanishing, which is what the GUI
-        # did with unhandled kinds for as long as it existed.
+        # test_contracts pins every emitted kind to a handler, so reaching here
+        # means a kind was added without it. Surfacing it beats vanishing.
         self._v(f"(unhandled event: {ev.get('kind')!r})")
 
     # run lifecycle -------------------------------------------------------
 
     def _on_pipeline_start(self, ev: dict) -> None:
-        self._run_started = time.monotonic()
-        self._failed = False
-        self._render_path = None
+        self.running = True
         console.print()
 
     def _on_stage(self, ev: dict) -> None:
-        # A new stage means the previous one finished without announcing a
-        # result of its own (a review that passed silently, say). Settle it.
-        self._settle("✓", OK)
+        self._settle("✓", NORM)
         raw = str(ev.get("label", "Working"))
         self._label = _STAGE_NAMES.get(raw, raw)
+        self._agent = str(ev.get("agent", "")) or self._label
         self._detail = ""
         self._started = time.monotonic()
         self._start_live()
-        if self.verbose:
-            self._v(f"agent: {ev.get('agent', '?')}")
+        self._v(f"agent: {ev.get('agent', '?')}")
 
     def _on_pipeline_done(self, ev: dict) -> None:
-        self._settle("✓", OK)
+        self._settle("✓", NORM)
         self._stop_live()
-        summary = str(ev.get("summary", "")).strip()
+        self.running = False
+        summary = _flat(ev.get("summary", ""))
         console.print()
         if summary:
-            width = max(24, min(console.width or 80, 100) - _INDENT)
-            for chunk in textwrap.wrap(_flat(summary), width):
-                console.print(Text(" " * _INDENT + chunk))
-            console.print()
-        total = _clock(time.monotonic() - self._run_started)
-        tail = Text("    ")
-        if self._render_path:
-            tail.append("render  ", style=DIM)
-            tail.append(self._render_path)
-            tail.append("     ")
-        tail.append("total  ", style=DIM)
-        tail.append(total)
-        console.print(tail)
+            for chunk in textwrap.wrap(summary, max(24, _width() - _INDENT - 2)):
+                console.print(Text(" " * (_INDENT + 2) + chunk, style=NORM))
         console.print()
 
     # stage results -------------------------------------------------------
@@ -259,180 +300,211 @@ class Renderer:
     def _on_requirements(self, ev: dict) -> None:
         spec = ev.get("spec") or {}
         dims = spec.get("dimensions_mm") or {}
-        bits = [str(spec.get("part", "")).strip()]
+        bits = [_flat(spec.get("part", ""))]
         if isinstance(dims, dict) and dims:
-            bits.append(" × ".join(f"{v}" for v in list(dims.values())[:3]) + " mm")
+            bits.append(" × ".join(str(v) for v in list(dims.values())[:3]) + " mm")
         if spec.get("process"):
-            bits.append(str(spec["process"]))
-        self._settle("✓", OK, " · ".join(b for b in bits if b))
+            bits.append(_flat(spec["process"]))
+        self._settle("✓", NORM, " · ".join(b for b in bits if b))
 
     def _on_plan(self, ev: dict) -> None:
-        steps = ev.get("steps") or []
-        params = ev.get("parameters") or []
-        self._settle("✓", OK, f"{_plural(len(steps), 'step')} · {_plural(len(params), 'parameter')}")
+        self._settle("✓", NORM,
+                     f"{_plural(len(ev.get('steps') or []), 'step')} · "
+                     f"{_plural(len(ev.get('parameters') or []), 'parameter')}")
 
     def _on_design_verdict(self, ev: dict) -> None:
         issues = ev.get("issues") or []
         if ev.get("passed"):
-            self._settle("✓", OK, "approved")
+            self._settle("✓", NORM, "approved")
         else:
-            self._settle("✗", WARN, f"{_plural(len(issues), 'issue')} — redesigning")
+            self._settle("✗", BRIGHT, f"{_plural(len(issues), 'issue')} — redesigning")
         for issue in issues[:3]:
-            self._note(issue, WARN, "•")
+            self._note(issue, "·")
 
     def _on_verdict(self, ev: dict) -> None:
         issues = ev.get("issues") or []
         if ev.get("passed"):
-            self._settle("✓", OK, "passed review")
+            self._settle("✓", NORM, "passed")
         else:
-            self._settle("✗", WARN, f"{_plural(len(issues), 'issue')} — revising")
+            self._settle("✗", BRIGHT, f"{_plural(len(issues), 'issue')} — revising")
         for issue in issues[:3]:
-            self._note(issue, WARN, "•")
+            self._note(issue, "·")
 
     def _on_materials_plan(self, ev: dict) -> None:
-        material = str(ev.get("material", "")).strip()
-        self._settle("✓", OK, material)
-        if ev.get("rationale"):
-            self._v(str(ev["rationale"]))
+        self._settle("✓", NORM, _flat(ev.get("material", "")))
+        self._v(str(ev.get("rationale", "")))
+
+    def _on_proposals(self, ev: dict) -> None:
+        items = ev.get("items") or []
+        self._settle("✓", NORM, _plural(len(items), "fix") + " proposed")
+        for item in items[:5]:
+            self._v(f"→ {item}")
 
     # the build -----------------------------------------------------------
 
     def _on_build_done(self, ev: dict) -> None:
-        self._settle("✓", OK, str(ev.get("summary") or "built"))
+        self._settle("✓", NORM, str(ev.get("summary") or "built"))
 
     def _on_build_capped(self, ev: dict) -> None:
-        self._settle("!", WARN, f"ran out of steps at {ev.get('steps', '?')}")
+        self._settle("!", BRIGHT, f"ran out of steps at {ev.get('steps', '?')}")
 
     def _on_build_stalled(self, ev: dict) -> None:
-        # Distinct from capped on purpose (see CLAUDE.md): a capped build was
-        # still working, a stalled one had stopped getting anywhere. A user
-        # deciding whether to retry needs to know which.
-        self._settle("✗", BAD, "stopped — going in circles")
+        # Distinct from capped on purpose (CLAUDE.md): a capped build was still
+        # working when the budget ran out, a stalled one had stopped getting
+        # anywhere. Deciding whether to retry needs to know which.
+        self._settle("✗", BRIGHT, "stopped — going in circles")
         if ev.get("reason"):
-            self._note(str(ev["reason"]), BAD, "•")
+            self._note(str(ev["reason"]), "·")
 
     def _on_tool(self, ev: dict) -> None:
-        # The live sub-status. This is the only thing that moves during the
-        # long middle of a run, so it stays in the default view — but as an
-        # in-place update, not a new line per step.
         step = ev.get("step")
         self._detail = f"step {step}" if step else ""
         self._v(f"[{step}] {ev.get('tool', '')}")
 
     def _on_script(self, ev: dict) -> None:
-        if self.verbose:
-            console.print(Text("       ").append(
-                _trim(str(ev.get("code", "")).splitlines()[0] if ev.get("code") else "", 90),
-                style=DIM))
+        code = str(ev.get("code", "") or "")
+        self._v(code.splitlines()[0] if code else "")
 
     def _on_script_result(self, ev: dict) -> None:
         if ev.get("ok"):
             self._v("ok")
             return
-        error = _trim(str(ev.get("error", "")).strip().splitlines()[-1]
-                      if ev.get("error") else "failed", 90)
-        # A failed script is normal mid-build and the builder retries it, so
-        # this is not an error the user must act on — but it is the one thing
-        # that explains a stage taking twenty minutes, so it shows.
-        self._detail = f"{self._detail} · retrying".strip(" ·")
-        self._v(f"failed: {error}")
+        error = str(ev.get("error", "") or "").strip().splitlines()
+        self._v(f"failed: {error[-1] if error else 'no error text'}")
 
     def _on_state(self, ev: dict) -> None:
         state = ev.get("state") or {}
+        # The +/- counter. Fusion's timeline length is the feature count, so a
+        # rise is features added and a fall is the add-in rolling a failed
+        # script back. Both are worth showing; a net figure hides the rollbacks.
+        timeline = state.get("timeline")
+        if isinstance(timeline, list):
+            if self._timeline is not None:
+                change = len(timeline) - self._timeline
+                if change > 0:
+                    self._added += change
+                elif change < 0:
+                    self._removed += -change
+            self._timeline = len(timeline)
         bodies = state.get("bodies") or []
-        if bodies:
+        if bodies and not self._detail.startswith("step"):
             volume = sum(float(b.get("volume_cm3") or 0) for b in bodies)
-            self._detail = f"{len(bodies)} body · {volume:.0f} cm³" if len(bodies) == 1 \
-                else f"{len(bodies)} bodies · {volume:.0f} cm³"
+            self._detail = f"{_plural(len(bodies), 'body')} · {volume:.0f} cm³"
 
     def _on_render(self, ev: dict) -> None:
         # A terminal cannot show a PNG portably, so the path is the deliverable.
-        self._render_path = str(llm.RENDER_PATH.name if hasattr(llm, "RENDER_PATH")
-                                else "latest_render.png")
+        self._render_path = llm.RENDER_PATH.name
 
     # things the user must read -------------------------------------------
 
     def _on_note(self, ev: dict) -> None:
-        # `detail=True` marks a note the pipeline wants on the record but that
-        # a user cannot act on — an output repair, a pre-flight objection, a
-        # skipped rebuild. Those were the bulk of the old default view.
-        if ev.get("detail") and not self.verbose:
+        # `detail=True` marks a note the pipeline wants recorded but that a
+        # user cannot act on — an output repair, a pre-flight objection. Those
+        # were the bulk of the old default view.
+        if ev.get("detail"):
+            self._v(str(ev.get("text", "")))
             return
-        self._note(str(ev.get("text", "")), DIM, "·")
+        self._note(str(ev.get("text", "")), "·")
 
     def _on_escalation(self, ev: dict) -> None:
-        self._settle("!", WARN, "needs your call")
+        self._settle("!", BRIGHT, "needs your call")
         self._stop_live()
-        reason = str(ev.get("reason", "")).strip()
-        if reason:
-            console.print()
-            console.print(Panel(reason, title="Needs your decision",
-                                border_style="yellow", style="yellow"))
+        if ev.get("reason"):
+            self._note(str(ev["reason"]), "!")
 
     def _on_thought(self, ev: dict) -> None:
         self._v(str(ev.get("text", "")))
 
-    def _on_proposals(self, ev: dict) -> None:
-        items = ev.get("items") or []
-        self._settle("✓", OK, _plural(len(items), "fix") + " proposed")
-        for item in items[:5]:
-            self._v(f"→ {item}")
-
     # pauses --------------------------------------------------------------
 
     def _on_pause(self, ev: dict) -> None:
-        # The live region owns the cursor line; leaving it running would draw
-        # the spinner straight over the prompt the user is typing into.
+        # The live region owns the bottom line; leaving it running draws the
+        # spinner straight over the prompt the user is typing into.
         self._stop_live()
-        question = _flat(ev.get("question", ""))
         console.print()
-        console.print(Panel(question, title="Nurbs needs your input",
-                            border_style=WARN, style=WARN))
+        self._note(_flat(ev.get("question", "")), "?")
 
     def _on_pause_answered(self, ev: dict) -> None:
-        console.print()
         if self._label:
-            self._started = self._started or time.monotonic()
             self._start_live()
 
-    # ── failure ──────────────────────────────────────────────────────────
+    # ── endings ──────────────────────────────────────────────────────────
 
-    def fail(self, message: str, title: str = "Error") -> None:
-        """Report a run that ended on an exception. Called by the shell."""
-        self._settle("✗", BAD, "failed")
+    def fail(self, message: str, mark: str = "✗") -> None:
+        self._settle(mark, BRIGHT, "failed")
         self._stop_live()
-        self._failed = True
+        self.running = False
         console.print()
-        console.print(Panel(str(message), title=title,
-                            border_style="red", style="red"))
+        self._note(str(message), mark)
         console.print()
 
     def close(self) -> None:
         self._stop_live()
+        self.running = False
 
 
-def banner(demo: bool = False) -> None:
-    line = Text("    ◆ ", style=ACCENT).append("Nurbs", style="bold")
-    line.append("    ")
-    line.append("demo" if demo else str(llm.MODEL), style=DIM)
+# ═══════════════════════════════════════════════════════════════════════════
+# Chrome
+# ═══════════════════════════════════════════════════════════════════════════
+
+def banner() -> None:
     console.print()
-    console.print(line)
-    console.print(Text("      describe a part, or /exit", style=DIM))
+    for row in wordmark():
+        console.print(Text(" " * _INDENT + row, style=BRIGHT))
     console.print()
+    console.print(Text(" " * _INDENT + "N A T U R A L - L A N G U A G E   "
+                                       "P A R A M E T R I C   C A D", style=FAINT))
+    console.print()
+
+
+def message_box(placeholder: str = "Describe a part…") -> str | None:
+    """Claude-Code-style input box. None means the user wants out.
+
+    The box is opened before the prompt and closed after, so the line the user
+    types on is the box's own middle row. Drawing all three borders up front
+    would need cursor addressing, which fights readline for the same cells —
+    and losing that fight corrupts what the user typed.
+    """
+    inner = _width() - _INDENT - 2
+    pad = " " * _INDENT
+    console.print(Text(pad + "╭" + "─" * inner + "╮", style=FAINT))
+    try:
+        text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
+    except (EOFError, KeyboardInterrupt):
+        text = None
+    console.print(Text(pad + "╰" + "─" * inner + "╯", style=FAINT))
+    return text
+
+
+def footer(renderer: Renderer | None = None, running: bool = False) -> Text:
+    """Hint on the left, feature delta in the middle, tokens on the right."""
+    hint = "ctrl-c to stop" if running else "/ for commands"
+    delta = renderer.delta_text() if renderer else ""
+    tokens = renderer.tokens_text() if renderer else ""
+    width = _width() - _INDENT
+    line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
+    line.append(hint, style=FAINT)
+    gap = width - len(hint) - len(delta) - len(tokens)
+    left = max(1, gap // 2)
+    line.append(" " * left)
+    line.append(delta, style=DIM)
+    line.append(" " * max(1, gap - left))
+    line.append(tokens, style=FAINT)
+    return line
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Demo mode
 # ═══════════════════════════════════════════════════════════════════════════
 #
-# Ported verbatim from the deleted gui_server.py, with the SSE broadcast
-# swapped for the renderer. CLAUDE.md documents this as THE way to verify UI
-# changes without an NVIDIA key or Fusion, and two things in the sequence are
-# there to reach surfaces nothing else could: it pauses for a real answer
-# through `pipeline.ask_user`, and its first build stalls after five
-# consecutive failures — `pipeline.STALL_CONSECUTIVE_FAILURES`, not a number
-# picked for the demo. Retune that threshold and this has to move with it or
-# the demo teaches a wrong one.
+# Ported from the deleted gui_server.py with the SSE broadcast swapped for the
+# renderer. CLAUDE.md documents this as THE way to verify UI changes without an
+# NVIDIA key or Fusion, and two things in the sequence reach surfaces nothing
+# else can: it pauses for a real answer through `pipeline.ask_user`, and its
+# first build stalls after five consecutive failures —
+# `pipeline.STALL_CONSECUTIVE_FAILURES`, not a number picked for the demo.
+# Retune that threshold and this has to move with it, or the demo teaches a
+# wrong one.
 
 def run_demo(text: str, sink, pipeline) -> None:
     def step(delay, event):
@@ -604,28 +676,75 @@ def run_demo(text: str, sink, pipeline) -> None:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Slash commands
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# `/stop` is the old GUI's Stop button. It cancels COOPERATIVELY through
+# `llm.request_cancel()` — the same flag `pipeline.raise_if_cancelled()` checks
+# at stage boundaries and `llm.call_interruptibly()` checks during a blocking
+# model call — so a run ends cleanly at the next checkpoint rather than dying
+# mid-write with a half-built body in Fusion.
+#
+# WORTH KNOWING: the pipeline runs synchronously on this thread, so there is no
+# prompt to type at while a run is in flight. Ctrl-C is therefore the stop that
+# actually fires mid-run, and it is routed to the SAME cancel rather than
+# raising KeyboardInterrupt. `/stop` is kept and documented because it is the
+# name the user reaches for, and because it becomes typeable the moment the
+# pipeline moves onto a worker thread.
+
+COMMANDS: dict[str, str] = {
+    "/stop":  "stop the current run (or press ctrl-c)",
+    "/help":  "show this list",
+    "/clear": "clear the screen",
+    "/exit":  "quit",
+}
+
+
+def show_help() -> None:
+    console.print()
+    for name, blurb in COMMANDS.items():
+        console.print(Text(" " * (_INDENT + 2))
+                      .append(name.ljust(8), style=BRIGHT)
+                      .append(blurb, style=DIM))
+    console.print()
+
+
+def run_command(name: str, renderer: Renderer) -> bool:
+    """Handle a slash command. Returns False when the user wants to quit."""
+    name = name.split()[0].lower()
+    if name in {"/exit", "/quit"}:
+        return False
+    if name == "/help":
+        show_help()
+    elif name == "/clear":
+        console.clear()
+        banner()
+    elif name == "/stop":
+        if renderer.running:
+            llm.request_cancel()
+        else:
+            console.print(Text(" " * (_INDENT + 2) + "nothing is running.", style=FAINT))
+    else:
+        console.print(Text(" " * (_INDENT + 2) + f"unknown command {name} — "
+                           f"/help for the list", style=FAINT))
+    return True
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # The shell
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _read(prompt: str = "❯") -> str | None:
-    """One line from the user. None means they want out."""
-    try:
-        return console.input(f"    [{ACCENT}]{prompt}[/] ").strip()
-    except (EOFError, KeyboardInterrupt):
-        console.print()
-        return None
-
 
 def main(pipeline=None) -> None:
     """The single entry point for the terminal UI.
 
-    `pipeline` is passed in rather than imported. Running `python pipeline.py`
-    makes that module `__main__`, so importing it here by name would create a
-    SECOND instance — and `set_event_sink` on one instance leaves the other
-    one, the one actually running the pipeline, with no renderer attached. The
-    symptom would be a run that produces no output at all.
+    `pipeline` is passed in rather than imported: `python pipeline.py` makes
+    that module `__main__`, so importing it by name here would build a SECOND
+    instance, and `set_event_sink` on one leaves the other — the one actually
+    running — with no renderer attached. The symptom is a run that prints
+    nothing at all.
     """
     import argparse
+    import signal
     if pipeline is None:                      # `python tui.py`
         import pipeline as pipeline_module
         pipeline = pipeline_module
@@ -640,31 +759,53 @@ def main(pipeline=None) -> None:
     renderer = Renderer(verbose=args.verbose)
     pipeline.set_event_sink(renderer.handle)
 
-    banner(demo=args.demo)
+    def on_sigint(_sig, _frame):
+        # Mid-run, Ctrl-C is the Stop button: flip the cooperative cancel flag
+        # instead of raising, so the run unwinds at its next checkpoint with
+        # the Fusion document in a known state. Outside a run there is nothing
+        # to cancel, so let the default KeyboardInterrupt reach the prompt.
+        if renderer.running:
+            llm.request_cancel()
+        else:
+            raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, on_sigint)
+
+    console.clear()
+    banner()
     history: list[dict] = []
     while True:
-        user_input = _read()
-        if user_input is None or user_input.lower() in {"/exit", "/quit"}:
+        console.print(footer(renderer, running=False))
+        text = message_box()
+        if text is None:
             break
-        if not user_input:
+        if not text:
             continue
+        if text.startswith("/"):
+            if not run_command(text, renderer):
+                break
+            continue
+
+        renderer.reset()
+        llm.reset_cancel()
         try:
             if args.demo:
-                run_demo(user_input, renderer.handle, pipeline)
+                renderer.running = True
+                run_demo(text, renderer.handle, pipeline)
             else:
-                reply = pipeline.handle_input(user_input, history)
+                reply = pipeline.handle_input(text, history)
                 if reply:
                     console.print()
-                    for chunk in textwrap.wrap(_flat(reply),
-                                               max(24, min(console.width or 80, 100) - _INDENT)):
-                        console.print(Text(" " * _INDENT + chunk))
+                    for chunk in textwrap.wrap(_flat(reply), max(24, _width() - _INDENT - 2)):
+                        console.print(Text(" " * (_INDENT + 2) + chunk, style=NORM))
                     console.print()
         except pipeline.PipelineCancelled:
-            renderer.fail("Stopped.", title="Cancelled")
+            renderer.fail("Stopped.", mark="■")
         except pipeline.PipelineError as exc:
             renderer.fail(exc)
+        except KeyboardInterrupt:
+            renderer.fail("Stopped.", mark="■")
         except Exception as exc:  # noqa: BLE001 — top-level REPL guard
-            renderer.fail(exc, title="Unexpected error")
+            renderer.fail(exc)
         finally:
             renderer.close()
 
