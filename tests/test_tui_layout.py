@@ -138,14 +138,14 @@ check("  and still says what is happening", "revolv" in row_at(30))
 section("the footer sheds parts worst-first instead of wrapping")
 # Priority: tokens, then the +/- delta, then the hint — the counters are live
 # state the user is watching, the hint is a fixed string they have read once.
-wide_parts = tui._layout_footer("/ for commands", "+14 −2", "~4,821 tokens", 80)
+wide_parts = tui._layout_footer("/help for commands", "+14 −2", "~4,821 tokens", 80)
 check("all three fit at 80", all(wide_parts), f"{wide_parts}")
-mid = tui._layout_footer("/ for commands", "+14 −2", "~4,821 tokens", 32)
+mid = tui._layout_footer("/help for commands", "+14 −2", "~4,821 tokens", 32)
 check("the hint goes first when squeezed", mid[0] == "" and mid[2], f"{mid}")
-tight = tui._layout_footer("/ for commands", "+14 −2", "~4,821 tokens", 20)
+tight = tui._layout_footer("/help for commands", "+14 −2", "~4,821 tokens", 20)
 check("  the delta goes next, tokens last", tight[2] == "~4,821 tokens", f"{tight}")
 for w in (12, 20, 32, 80):
-    parts = tui._layout_footer("/ for commands", "+14 −2", "~4,821 tokens", w)
+    parts = tui._layout_footer("/help for commands", "+14 −2", "~4,821 tokens", w)
     check(f"  what survives at {w} fits in {w}",
           sum(len(p) for p in parts) <= w, f"{parts}")
 
