@@ -771,10 +771,23 @@ def message_box(renderer: Renderer | None = None) -> str | None:
     if _session is None:
         _session = PromptSession(style=_pt_style())
     try:
-        return _session.prompt(prompt_fragments,
-                               bottom_toolbar=toolbar_fragments).strip()
+        # erase_when_done leaves NOTHING behind: prompt_toolkit's default is to
+        # re-render the finished prompt into the scrollback, so every turn
+        # deposited another box and the screen filled with dead input boxes
+        # while the live one sat at the bottom. There is exactly one box now,
+        # and it only exists while it is waiting for you.
+        text = _session.prompt(prompt_fragments,
+                               bottom_toolbar=toolbar_fragments,
+                               erase_when_done=True).strip()
     except (EOFError, KeyboardInterrupt):
         return None
+    # Erasing takes the typed line with it, so the turn is echoed back into the
+    # transcript. Without this the box clears and the request that started the
+    # run is nowhere on screen.
+    if text:
+        console.print(Text(" " * _INDENT, style=BRIGHT).append("› ", style=BRIGHT)
+                      .append(text, style=NORM))
+    return text
 
 
 # ═══════════════════════════════════════════════════════════════════════════
