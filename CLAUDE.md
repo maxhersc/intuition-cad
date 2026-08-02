@@ -123,8 +123,12 @@ Two gotchas that bite constantly:
   and `--demo`. Monochrome on purpose: weight and dimming carry every
   distinction, so it reads the same in any terminal theme. The brand ink is for
   the mark and the add-in icons and deliberately does not apply here. The
-  wordmark is a 5x5 bitmap per letter drawn two cells wide, because a terminal
-  cell is about twice as tall as it is wide.
+  wordmark is `PROJECT NURBS` as Unicode banner text — full blocks for the
+  face, box-drawing for the bevel. It is ~105 cells on one line, so it stacks
+  onto two whenever that would not fit, measured against the real glyph widths
+  rather than a guess; `_check_glyphs()` asserts every row of a letter is the
+  same width, since a ragged glyph is hard to see in source and obvious on
+  screen.
   `_STAGE_NAMES` maps the pipeline's engineering labels to user-facing ones and
   `test_contracts` pins every label to an entry — it has already caught one,
   since `pipeline.py` emits `Re-building geometry` (hyphenated) and the map

@@ -56,32 +56,120 @@ FAINT = "grey42"
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 # ── the wordmark ────────────────────────────────────────────────────────────
-# A 5x5 bitmap per letter, each pixel drawn two cells wide so the strokes come
-# out square: a terminal cell is about twice as tall as it is wide.
+# Unicode banner text: full blocks for the face, box-drawing for the bevel, so
+# the letters read as extruded rather than as a flat bitmap. Six rows, and the
+# glyphs are ragged-width on purpose — proportional spacing is what stops it
+# looking like a monospaced grid.
+_BANNER_ROWS = 6
 _GLYPHS = {
-    "N": ("X...X", "XX..X", "X.X.X", "X..XX", "X...X"),
-    "U": ("X...X", "X...X", "X...X", "X...X", ".XXX."),
-    "R": ("XXXX.", "X...X", "XXXX.", "XX.X.", "X..XX"),
-    "B": ("XXXX.", "X...X", "XXXX.", "X...X", "XXXX."),
-    "S": (".XXXX", "X....", ".XXX.", "....X", "XXXX."),
+    "P": ("██████╗ ",
+          "██╔══██╗",
+          "██████╔╝",
+          "██╔═══╝ ",
+          "██║     ",
+          "╚═╝     "),
+    "R": ("██████╗ ",
+          "██╔══██╗",
+          "██████╔╝",
+          "██╔══██╗",
+          "██║  ██║",
+          "╚═╝  ╚═╝"),
+    "O": (" ██████╗ ",
+          "██╔═══██╗",
+          "██║   ██║",
+          "██║   ██║",
+          "╚██████╔╝",
+          " ╚═════╝ "),
+    "J": ("     ██╗",
+          "     ██║",
+          "     ██║",
+          "██   ██║",
+          "╚█████╔╝",
+          " ╚════╝ "),
+    "E": ("███████╗",
+          "██╔════╝",
+          "█████╗  ",
+          "██╔══╝  ",
+          "███████╗",
+          "╚══════╝"),
+    "C": (" ██████╗",
+          "██╔════╝",
+          "██║     ",
+          "██║     ",
+          "╚██████╗",
+          " ╚═════╝"),
+    "T": ("████████╗",
+          "╚══██╔══╝",
+          "   ██║   ",
+          "   ██║   ",
+          "   ██║   ",
+          "   ╚═╝   "),
+    "N": ("███╗   ██╗",
+          "████╗  ██║",
+          "██╔██╗ ██║",
+          "██║╚██╗██║",
+          "██║ ╚████║",
+          "╚═╝  ╚═══╝"),
+    "U": ("██╗   ██╗",
+          "██║   ██║",
+          "██║   ██║",
+          "██║   ██║",
+          "╚██████╔╝",
+          " ╚═════╝ "),
+    "B": ("██████╗ ",
+          "██╔══██╗",
+          "██████╔╝",
+          "██╔══██╗",
+          "██████╔╝",
+          "╚═════╝ "),
+    "S": ("███████╗",
+          "██╔════╝",
+          "███████╗",
+          "╚════██║",
+          "███████║",
+          "╚══════╝"),
+    " ": ("   ",) * _BANNER_ROWS,
 }
-_PIXEL = "██"
-_BLANK = "  "
+
+WORDMARK = "PROJECT NURBS"
 
 
-def wordmark(word: str = "NURBS") -> list[str]:
-    """The blocky wordmark, one string per row."""
+def _render_word(word: str) -> list[str]:
+    """One word as banner rows. Unknown characters are skipped, not guessed."""
     rows = []
-    for r in range(5):
-        cells = []
-        for ch in word:
-            glyph = _GLYPHS.get(ch)
-            if glyph is None:
-                continue
-            cells.append("".join(_PIXEL if p == "X" else _BLANK
-                                 for p in glyph[r]))
-        rows.append((_BLANK).join(cells))
+    for r in range(_BANNER_ROWS):
+        rows.append("".join(_GLYPHS[ch][r] for ch in word if ch in _GLYPHS))
     return rows
+
+
+def wordmark(text: str = WORDMARK, width: int | None = None) -> list[str]:
+    """The banner, stacked onto two lines when one would not fit.
+
+    `PROJECT NURBS` is ~105 cells set on a single line, so on the 80-column
+    terminal most people still run it would wrap into unreadable rubble. It
+    stacks by default and only goes wide when the terminal can actually hold
+    it — measured against the real glyph widths rather than a guess, so a
+    change to any letter cannot silently reintroduce the wrap.
+    """
+    width = _width() if width is None else width
+    single = _render_word(text)
+    if single and len(single[0]) + _INDENT <= width:
+        return single
+    lines = []
+    for word in text.split():
+        lines.extend(_render_word(word))
+    return lines
+
+
+def _check_glyphs() -> None:
+    """Every row of a glyph must be the same width, or the banner comes out
+    ragged in a way that is hard to see in source and obvious on screen."""
+    for ch, rows in _GLYPHS.items():
+        assert len(rows) == _BANNER_ROWS, f"{ch!r} has {len(rows)} rows"
+        assert len({len(r) for r in rows}) == 1, f"{ch!r} rows differ in width"
+
+
+_check_glyphs()
 
 
 #: The pipeline's stage labels name the engineering phase; these name it to a
