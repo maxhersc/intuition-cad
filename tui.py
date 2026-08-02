@@ -576,6 +576,29 @@ SUBTITLE = "N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D"
 SUBTITLE_TINY = "P A R A M E T R I C   C A D"
 
 
+def clear_screen() -> None:
+    """Wipe the visible screen AND the terminal's scrollback buffer.
+
+    `console.clear()` only erases what is on screen, so everything from before
+    the app started stayed one scroll-wheel away — you could scroll up out of
+    the UI and into the shell session that launched it.
+
+    `ESC[3J` is the piece that clears the saved scrollback; `ESC[2J` clears the
+    screen and `ESC[H` homes the cursor. Deliberately NOT the alternate screen
+    buffer, which would also stop you scrolling back through the run's own
+    output — long builds print a line per stage and that history is worth
+    keeping. This removes what is above the app, not what the app writes.
+
+    Only emitted to a real terminal: written into a pipe these are just stray
+    control bytes in the captured output.
+    """
+    if console.is_terminal:
+        console.file.write("\033[3J\033[2J\033[H")
+        console.file.flush()
+    else:
+        console.clear()
+
+
 def banner() -> None:
     console.print()
     width = _width()
@@ -1014,7 +1037,7 @@ def run_command(name: str, renderer: Renderer) -> bool:
     if name == "/help":
         show_help()
     elif name == "/clear":
-        console.clear()
+        clear_screen()
         banner()
     elif name == "/stop":
         if renderer.running:
@@ -1067,7 +1090,7 @@ def main(pipeline=None) -> None:
             raise KeyboardInterrupt
     signal.signal(signal.SIGINT, on_sigint)
 
-    console.clear()
+    clear_screen()
     banner()
     history: list[dict] = []
     while True:
