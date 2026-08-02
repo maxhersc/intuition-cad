@@ -86,7 +86,6 @@ from llm import (
 import agents
 
 # ─── Styles (reuse llm's theme) ───────────────────────────────────────────────
-STYLE_ACCENT  = llm.STYLE_ACCENT
 STYLE_DIM     = llm.STYLE_DIM
 STYLE_SUCCESS = llm.STYLE_SUCCESS
 STYLE_FAILURE = llm.STYLE_FAILURE
@@ -443,19 +442,18 @@ def get_agent_decision(
 ) -> dict:
     """
     Call an agent, parse+validate its output, and make one repair attempt if the
-    first response is malformed. The status spinner exits before returning so a
-    following pause can read user input cleanly.
+    first response is malformed. Draws nothing: `tui.py` shows which agent is
+    working, off the `stage` event, and a spinner here fought that one for the
+    bottom line.
     """
     text_model = CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL
-    with console.status(f"[{STYLE_ACCENT}]{agent_name}: {status}[/]", spinner="dots"):
-        raw = call_vision_model(prompt, image_path, text_model=text_model)
+    raw = call_vision_model(prompt, image_path, text_model=text_model)
 
     try:
         return parse_agent_output(raw, agent_name)
     except PipelineError as first_error:
         emit("note", detail=True, text=f"repairing {agent_name} output")
-        with console.status(f"[{STYLE_ACCENT}]{agent_name}: repairing...[/]", spinner="dots"):
-            repaired = _repair_agent_output(raw, first_error, agent_name)
+        repaired = _repair_agent_output(raw, first_error, agent_name)
         try:
             return parse_agent_output(repaired, agent_name)
         except PipelineError as second_error:
@@ -522,7 +520,7 @@ def ask_user(question: str) -> str:
         answer = (_ask_handler(question) or "").strip()
     else:
         try:
-            answer = console.input(f"    [{STYLE_ACCENT}]❯[/] ").strip()
+            answer = console.input("  [bold bright_white]›[/] ").strip()
         except (EOFError, KeyboardInterrupt):
             answer = ""
     answer = answer or "(no answer given — use your best engineering judgement)"
@@ -1757,8 +1755,7 @@ def run_builder(
                                        "error": preflight})
             continue
 
-        with console.status(f"[{STYLE_ACCENT}]executing in Fusion...[/]", spinner="dots"):
-            response = run_script_in_fusion(script)
+        response = run_script_in_fusion(script)
         status      = response.get("status", "failure")
         stdout_text = response.get("stdout", "")
         error_text  = response.get("error")
