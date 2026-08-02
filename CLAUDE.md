@@ -142,6 +142,30 @@ Two gotchas that bite constantly:
   banner had drawn, which reads as the app being broken rather than one package
   being absent. `_prompt_toolkit()` probes and returns `None`; `_plain_box()`
   is the rich fallback and says how to get the good one.
+  **`tui.Shell` is a FULL-SCREEN prompt_toolkit app, and owning the screen is
+  the point.** Two things line-based output cannot do: keep the input at the
+  bottom of the *window* rather than after whatever was last printed, and stop
+  the wheel reaching the shell session underneath. Clearing the scrollback with
+  `ESC[3J` was the earlier attempt and does not hold — the app keeps printing,
+  the terminal keeps saving, and by the end of a run there is plenty above the
+  banner to scroll to. The alternate screen has no scrollback at all; PgUp/PgDn
+  scroll the transcript instead, so nothing is lost.
+  The input is **two horizontal rules bracketing one caret row**, not a
+  bordered box. **There is exactly one input, ever**: a clarifying question is
+  printed into the transcript and `Shell._ask` blocks on the same box, wired
+  through `pipeline.set_ask_handler`. Opening a second prompt mid-run is what
+  put two boxes on screen with no way to tell which took the answer.
+  The pipeline runs on a **worker thread** so the input stays live while it
+  works, which is what finally makes `/stop` typeable mid-run. The renderer
+  prints into a buffered `Console` the app draws (`_capture`/`_drain`) rather
+  than to the terminal, since anything printed directly lands underneath the
+  layout. `_drain` strips rich's trailing newline — splitting on it as-is
+  yields a `""` per call and double-spaces the whole transcript.
+  `tests/test_tui_shell.py` drives the real app over a pipe input, because a
+  full-screen app that has never been run is the failure this guards.
+  The rules are drawn one cell short of the width: filling the last column
+  leaves the cursor past the edge and wraps a lone `─` onto the next line,
+  which pushes the input row down and unpins the box.
   The input box is `prompt_toolkit`, not `console.input`, for one reason — it
   keeps the chrome PINNED and re-renders it on resize. With line-based input
   the box top prints, the user types, and only then can the closing border and

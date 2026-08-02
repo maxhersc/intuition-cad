@@ -129,11 +129,18 @@ python pipeline.py -v         # agent names, thoughts, scripts and errors
   ✓  Redesign       9 steps · 5 parameters                             2:55
   ⠹  geometryAgent  step 7                                             4:12
 
+  ⠹  geometryAgent  step 7                                             4:12
+────────────────────────────────────────────────────────────────────────
+  ›
+────────────────────────────────────────────────────────────────────────
   ctrl-c to stop                    +14 −2                   ~4,821 tokens
-  ╭──────────────────────────────────────────────────────────────────────╮
-  │ ›
-  ╰──────────────────────────────────────────────────────────────────────╯
 ```
+
+The input is **pinned to the bottom of the window** and there is only ever one
+of it — a clarifying question from an agent is printed into the transcript and
+answered in that same box, not in a second prompt that appears mid-run. The app
+owns the screen, so scrolling stays inside the UI; PgUp and PgDn move through
+the transcript.
 
 **One line per stage**, updating in place and settling into a result. The
 spinner carries the agent currently working; finished stages carry a summary of
