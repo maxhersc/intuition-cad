@@ -31,8 +31,11 @@ verbose.**
 
 from __future__ import annotations
 
+import io
 import itertools
+import queue
 import textwrap
+import threading
 import time
 
 from rich.console import Console, Group
@@ -294,8 +297,12 @@ class Renderer:
     still cost the user the rest of their output.
     """
 
-    def __init__(self, verbose: bool = False) -> None:
+    def __init__(self, verbose: bool = False, live: bool = True) -> None:
         self.verbose = verbose
+        # The full-screen shell draws the status row itself as part of its
+        # layout, so rich's Live must stay out of the way: two things owning
+        # the bottom of the screen is two things fighting over the same cells.
+        self.live_enabled = live
         self._live: Live | None = None
         self._label = ""          # stage currently running (settled lines)
         self._agent = ""          # agent currently working (live line)
@@ -349,7 +356,16 @@ class Renderer:
         rows.append(footer(self, running=True))
         return Group(*rows)
 
+    def status_row(self) -> Text | None:
+        """The spinner line, for a caller that renders it into its own layout."""
+        if not (self._label or self._agent):
+            return None
+        return _row(next(self._frames), BRIGHT, self._agent or self._label,
+                    self._detail, DIM, _clock(time.monotonic() - self._started))
+
     def _start_live(self) -> None:
+        if not self.live_enabled:
+            return
         if self._live is None:
             self._live = Live(console=console, refresh_per_second=8,
                               transient=True, get_renderable=self._live_group)
@@ -686,6 +702,7 @@ def _pt_style():
         # The default toolbar is reverse-video, which reads as a solid bar and
         # fights the monochrome ramp everything else uses.
         "bottom-toolbar": "noreverse bg:default #6c6c6c",
+        "rule": "#3a3a3a",
     })
 
 
@@ -1003,12 +1020,12 @@ def run_demo(text: str, sink, pipeline) -> None:
 # model call — so a run ends cleanly at the next checkpoint rather than dying
 # mid-write with a half-built body in Fusion.
 #
-# WORTH KNOWING: the pipeline runs synchronously on this thread, so there is no
-# prompt to type at while a run is in flight. Ctrl-C is therefore the stop that
-# actually fires mid-run, and it is routed to the SAME cancel rather than
-# raising KeyboardInterrupt. `/stop` is kept and documented because it is the
-# name the user reaches for, and because it becomes typeable the moment the
-# pipeline moves onto a worker thread.
+# `Shell` runs the pipeline on a worker thread, so the input stays live and
+# `/stop` is genuinely typeable mid-run. Ctrl-C is bound to the same cancel
+# rather than raising KeyboardInterrupt, so both routes end a run the same way.
+# In the line-based fallback there is no prompt during a run and Ctrl-C is the
+# only route — which is why the two are kept as equals rather than one being
+# documented as the real one.
 
 COMMANDS: dict[str, str] = {
     "/stop":  "stop the current run (or press ctrl-c)",
@@ -1048,9 +1065,386 @@ def run_command(name: str, renderer: Renderer) -> bool:
     return True
 
 
+
+
 # ═══════════════════════════════════════════════════════════════════════════
-# The shell
+# The full-screen shell
 # ═══════════════════════════════════════════════════════════════════════════
+#
+# The app owns the whole screen, which is the only way to satisfy two things
+# that line-based output cannot:
+#
+#   * THE INPUT SITS AT THE BOTTOM OF THE WINDOW, not after whatever was last
+#     printed. Printing the box each turn put it wherever the transcript
+#     happened to end, and left a dead copy behind every time.
+#   * YOU CANNOT SCROLL OUT OF THE UI. The alternate screen buffer has no
+#     scrollback, so the wheel cannot reach the shell session underneath.
+#     Clearing the scrollback with ESC[3J was the earlier attempt and it does
+#     not hold: the app keeps printing, the terminal keeps saving, and by the
+#     end of a run there is plenty above the banner to scroll to.
+#
+# The transcript follows the tail and PgUp/PgDn scroll back through it, so
+# owning the screen costs nothing that the terminal's own scrollback was doing.
+#
+# ONE INPUT, ALWAYS. A clarifying question does not open a second prompt — the
+# question is printed into the transcript and `_ask` blocks on the same box the
+# user is already looking at.
+#
+# The pipeline runs on a worker thread so the input stays live while it works.
+# That is what finally makes `/stop` typeable mid-run.
+
+def _ansi(renderable, width: int) -> str:
+    """Render a rich object to an ANSI string prompt_toolkit can display."""
+    buf = io.StringIO()
+    Console(file=buf, force_terminal=True, color_system="standard",
+            width=max(20, width), soft_wrap=False).print(renderable)
+    return buf.getvalue().rstrip("\n")
+
+
+class Shell:
+    """Transcript above, one input pinned below."""
+
+    def __init__(self, pipeline, verbose: bool = False, demo: bool = False):
+        self.pipeline = pipeline
+        self.demo = demo
+        self.history: list[dict] = []
+        self.lines: list[str] = []      # transcript, one ANSI string per line
+        self.scroll = 0                 # lines scrolled back from the tail
+        self.answers: queue.Queue = queue.Queue()
+        self.awaiting = False           # a pause is waiting on the input
+        self.worker: threading.Thread | None = None
+        self.app = None
+
+        # The renderer prints into a buffer this app draws, rather than to the
+        # terminal — otherwise its output would land underneath the layout.
+        self._buf = io.StringIO()
+        self._console = Console(file=self._buf, force_terminal=True,
+                                color_system="standard", width=80,
+                                soft_wrap=False)
+        self.renderer = Renderer(verbose=verbose, live=False)
+
+    # ── transcript ───────────────────────────────────────────────────────
+
+    def _capture(self, ev: dict) -> None:
+        """Event sink: render through the buffered console, then redraw."""
+        global console
+        was, llm_was = console, llm.console
+        console = llm.console = self._console
+        try:
+            self.renderer.handle(ev)
+        finally:
+            console, llm.console = was, llm_was
+        self._drain()
+        self.invalidate()
+
+    def _drain(self) -> None:
+        text = self._buf.getvalue()
+        if not text:
+            return
+        self._buf.seek(0)
+        self._buf.truncate(0)
+        # rich terminates every print with a newline; splitting on it as-is
+        # yields a trailing "" per call and double-spaces the whole transcript.
+        if text.endswith("\n"):
+            text = text[:-1]
+        self.lines.extend(text.split("\n"))
+        self.scroll = 0                 # new output pulls the view back to the tail
+
+    def say(self, renderable) -> None:
+        """Put something into the transcript directly."""
+        self.lines.extend(_ansi(renderable, self._console.width).split("\n"))
+        self.scroll = 0
+        self.invalidate()
+
+    def invalidate(self) -> None:
+        if self.app is not None:
+            try:
+                self.app.invalidate()
+            except Exception:           # noqa: BLE001 — redraw must never raise
+                pass
+
+    # ── the panes ────────────────────────────────────────────────────────
+
+    def _visible(self, height: int) -> str:
+        end = len(self.lines) - self.scroll
+        return "\n".join(self.lines[max(0, end - height):end])
+
+    def _transcript_fragments(self):
+        from prompt_toolkit.formatted_text import ANSI
+        from prompt_toolkit.application.current import get_app
+        try:
+            height = max(1, get_app().output.get_size().rows - 4)
+        except Exception:               # noqa: BLE001 — before the app exists
+            height = 20
+        return ANSI(self._visible(height))
+
+    def _status_fragments(self):
+        from prompt_toolkit.formatted_text import ANSI
+        row = self.renderer.status_row()
+        if row is None:
+            return ANSI("")
+        return ANSI(_ansi(row, self._width()))
+
+    def _rule_fragments(self):
+        # One short of the terminal width. Filling the last column leaves the
+        # cursor past the edge, and the renderer wraps a lone "─" onto the next
+        # line — which pushes the input row down by one and unpins the box.
+        return [("class:rule", "─" * max(1, self._width() - 1))]
+
+    def _footer_fragments(self):
+        width = self._width()
+        hint, delta, tokens = _layout_footer(
+            *_footer_parts(self.renderer, running=self.renderer.running),
+            width - _INDENT * 2)
+        gap = max(2, (width - _INDENT * 2) - len(hint) - len(delta) - len(tokens))
+        left = max(1, gap // 2)
+        return [("", " " * _INDENT), ("class:hint", hint), ("", " " * left),
+                ("class:delta", delta), ("", " " * max(1, gap - left)),
+                ("class:tokens", tokens)]
+
+    def _width(self) -> int:
+        try:
+            from prompt_toolkit.application.current import get_app
+            return get_app().output.get_size().columns
+        except Exception:               # noqa: BLE001 — before the app exists
+            return 80
+
+    # ── running the pipeline ─────────────────────────────────────────────
+
+    def _ask(self, question: str) -> str:
+        """pipeline.ask_user, answered through the one input box.
+
+        The question is already in the transcript — the renderer prints it off
+        the `pause` event — so this only waits. Opening a second prompt here is
+        what used to put a new box on the screen mid-run.
+        """
+        self.awaiting = True
+        self.invalidate()
+        try:
+            return self.answers.get()
+        finally:
+            self.awaiting = False
+            self.invalidate()
+
+    def _fail(self, message: str, mark: str) -> None:
+        global console
+        was, llm_was = console, llm.console
+        console = llm.console = self._console
+        try:
+            self.renderer.fail(message, mark=mark)
+        finally:
+            console, llm.console = was, llm_was
+        self._drain()
+        self.invalidate()
+
+    def _run(self, text: str) -> None:
+        self.renderer.reset()
+        llm.reset_cancel()
+        try:
+            if self.demo:
+                self.renderer.running = True
+                run_demo(text, self._capture, self.pipeline)
+            else:
+                reply = self.pipeline.handle_input(text, self.history)
+                if reply:
+                    body = Text()
+                    for chunk in textwrap.wrap(_flat(reply),
+                                               max(24, self._console.width - 6)):
+                        body.append(" " * (_INDENT + 2) + chunk + "\n", style=NORM)
+                    self.say(body)
+        except self.pipeline.PipelineCancelled:
+            self._fail("Stopped.", "■")
+        except self.pipeline.PipelineError as exc:
+            self._fail(str(exc), "✗")
+        except Exception as exc:        # noqa: BLE001 — top-level worker guard
+            self._fail(str(exc), "✗")
+        finally:
+            self.renderer.running = False
+            self.worker = None
+            self.invalidate()
+
+    def submit(self, text: str) -> None:
+        text = text.strip()
+        if not text:
+            return
+        # An answer to a pause goes to the waiting stage, never to a new run.
+        if self.awaiting:
+            self.say(Text(" " * _INDENT).append("› ", style=BRIGHT)
+                     .append(text, style=NORM))
+            self.answers.put(text)
+            return
+        if text.startswith("/"):
+            self._command(text)
+            return
+        if self.renderer.running:       # a run holds the pipeline
+            self.say(Text(" " * (_INDENT + 2) + "still working — /stop to cancel",
+                          style=FAINT))
+            return
+        self.say(Text(" " * _INDENT).append("› ", style=BRIGHT)
+                 .append(text, style=NORM))
+        self.worker = threading.Thread(target=self._run, args=(text,), daemon=True)
+        self.worker.start()
+
+    def _command(self, text: str) -> None:
+        name = text.split()[0].lower()
+        if name in {"/exit", "/quit"}:
+            self.app.exit()
+        elif name == "/help":
+            body = Text()
+            for cmd, blurb in COMMANDS.items():
+                body.append("\n" + " " * (_INDENT + 2))
+                body.append(cmd.ljust(8), style=BRIGHT)
+                body.append(blurb, style=DIM)
+            self.say(body)
+        elif name == "/clear":
+            self.lines.clear()
+            self.scroll = 0
+            self.say(_banner_renderable(self._width()))
+        elif name == "/stop":
+            if self.renderer.running:
+                llm.request_cancel()
+            else:
+                self.say(Text(" " * (_INDENT + 2) + "nothing is running.",
+                              style=FAINT))
+        else:
+            self.say(Text(" " * (_INDENT + 2)
+                          + f"unknown command {name} — /help for the list",
+                          style=FAINT))
+
+    # ── assembly ─────────────────────────────────────────────────────────
+
+    def build(self):
+        from prompt_toolkit.application import Application
+        from prompt_toolkit.buffer import Buffer
+        from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.layout import HSplit, Layout, Window
+        from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+        from prompt_toolkit.layout.processors import BeforeInput
+
+        self.input = Buffer(multiline=False)
+        keys = KeyBindings()
+
+        @keys.add("enter")
+        def _(event):
+            text = self.input.text
+            self.input.reset()
+            self.submit(text)
+
+        @keys.add("c-c")
+        def _(event):
+            # Mid-run this is Stop, cooperatively: the run unwinds at its next
+            # checkpoint rather than dying with a half-built body in Fusion.
+            if self.renderer.running:
+                llm.request_cancel()
+            elif self.input.text:
+                self.input.reset()
+            else:
+                event.app.exit()
+
+        @keys.add("c-d")
+        def _(event):
+            if not self.input.text:
+                event.app.exit()
+
+        @keys.add("pageup")
+        def _(event):
+            self.scroll = min(len(self.lines), self.scroll + 10)
+
+        @keys.add("pagedown")
+        def _(event):
+            self.scroll = max(0, self.scroll - 10)
+
+        layout = Layout(HSplit([
+            Window(FormattedTextControl(self._transcript_fragments), wrap_lines=True),
+            Window(FormattedTextControl(self._status_fragments), height=1,
+                   wrap_lines=False),
+            Window(FormattedTextControl(self._rule_fragments), height=1,
+                   wrap_lines=False),
+            Window(BufferControl(self.input,
+                                 input_processors=[BeforeInput("  › ", "class:caret")]),
+                   height=1),
+            Window(FormattedTextControl(self._rule_fragments), height=1,
+                   wrap_lines=False),
+            Window(FormattedTextControl(self._footer_fragments), height=1,
+                   wrap_lines=False),
+        ]), focused_element=None)
+
+        self.app = Application(layout=layout, key_bindings=keys,
+                               style=_pt_style(), full_screen=True,
+                               refresh_interval=0.12, mouse_support=False)
+        return self.app
+
+    def run(self) -> None:
+        self.pipeline.set_event_sink(self._capture)
+        self.pipeline.set_ask_handler(self._ask)
+        self.say(_banner_renderable(80))
+        self.build().run()
+
+
+def _banner_renderable(width: int):
+    """The banner as one rich object, for the transcript."""
+    body = Text()
+    if width < TINY:
+        body.append(" " * _INDENT + "P R O J E C T   N U R B S\n", style=BRIGHT)
+    else:
+        for row in wordmark(width=width):
+            body.append(" " * _INDENT + row + "\n", style=BRIGHT)
+    subtitle = SUBTITLE if width >= len(SUBTITLE) + _INDENT * 2 else SUBTITLE_TINY
+    if width >= len(subtitle) + _INDENT * 2:
+        body.append("\n" + " " * _INDENT + subtitle + "\n", style=FAINT)
+    return body
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Entry point
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _plain_main(pipeline, args) -> None:
+    """Line-based fallback: no prompt_toolkit, or stdin is not a terminal.
+
+    Piping a script in is how `--demo` gets verified, and a full-screen app
+    needs a real tty to address. Everything the pipeline does still works; what
+    is lost is the pinning.
+    """
+    renderer = Renderer(verbose=args.verbose)
+    pipeline.set_event_sink(renderer.handle)
+    banner()
+    history: list[dict] = []
+    while True:
+        text = message_box(renderer)
+        if text is None or text.lower() in {"/exit", "/quit"}:
+            break
+        if not text:
+            continue
+        if text.startswith("/"):
+            if not run_command(text, renderer):
+                break
+            continue
+        renderer.reset()
+        llm.reset_cancel()
+        try:
+            if args.demo:
+                renderer.running = True
+                run_demo(text, renderer.handle, pipeline)
+            else:
+                reply = pipeline.handle_input(text, history)
+                if reply:
+                    console.print()
+                    for chunk in textwrap.wrap(_flat(reply),
+                                               max(24, _width() - _INDENT - 2)):
+                        console.print(Text(" " * (_INDENT + 2) + chunk, style=NORM))
+                    console.print()
+        except pipeline.PipelineCancelled:
+            renderer.fail("Stopped.", mark="■")
+        except pipeline.PipelineError as exc:
+            renderer.fail(exc)
+        except KeyboardInterrupt:
+            renderer.fail("Stopped.", mark="■")
+        except Exception as exc:        # noqa: BLE001 — top-level REPL guard
+            renderer.fail(exc)
+        finally:
+            renderer.close()
+
 
 def main(pipeline=None) -> None:
     """The single entry point for the terminal UI.
@@ -1062,7 +1456,7 @@ def main(pipeline=None) -> None:
     nothing at all.
     """
     import argparse
-    import signal
+    import sys
     if pipeline is None:                      # `python tui.py`
         import pipeline as pipeline_module
         pipeline = pipeline_module
@@ -1074,60 +1468,11 @@ def main(pipeline=None) -> None:
                         help="show agent names, thoughts, scripts and errors")
     args = parser.parse_args()
 
-    renderer = Renderer(verbose=args.verbose)
-    pipeline.set_event_sink(renderer.handle)
-
-    def on_sigint(_sig, _frame):
-        # Mid-run, Ctrl-C is the Stop button: flip the cooperative cancel flag
-        # instead of raising, so the run unwinds at its next checkpoint with
-        # the Fusion document in a known state. Outside a run there is nothing
-        # to cancel, so let the default KeyboardInterrupt reach the prompt.
-        if renderer.running:
-            llm.request_cancel()
-        else:
-            raise KeyboardInterrupt
-    signal.signal(signal.SIGINT, on_sigint)
-
-    clear_screen()
-    banner()
-    history: list[dict] = []
-    while True:
-        # No footer print here: the box's own toolbar carries it, pinned to the
-        # bottom of the terminal, so it neither scrolls away nor gets reprinted
-        # once per turn into the history.
-        text = message_box(renderer)
-        if text is None:
-            break
-        if not text:
-            continue
-        if text.startswith("/"):
-            if not run_command(text, renderer):
-                break
-            continue
-
-        renderer.reset()
-        llm.reset_cancel()
-        try:
-            if args.demo:
-                renderer.running = True
-                run_demo(text, renderer.handle, pipeline)
-            else:
-                reply = pipeline.handle_input(text, history)
-                if reply:
-                    console.print()
-                    for chunk in textwrap.wrap(_flat(reply), max(24, _width() - _INDENT - 2)):
-                        console.print(Text(" " * (_INDENT + 2) + chunk, style=NORM))
-                    console.print()
-        except pipeline.PipelineCancelled:
-            renderer.fail("Stopped.", mark="■")
-        except pipeline.PipelineError as exc:
-            renderer.fail(exc)
-        except KeyboardInterrupt:
-            renderer.fail("Stopped.", mark="■")
-        except Exception as exc:  # noqa: BLE001 — top-level REPL guard
-            renderer.fail(exc)
-        finally:
-            renderer.close()
+    if _prompt_toolkit() is None or not sys.stdin.isatty():
+        clear_screen()
+        _plain_main(pipeline, args)
+        return
+    Shell(pipeline, verbose=args.verbose, demo=args.demo).run()
 
 
 if __name__ == "__main__":

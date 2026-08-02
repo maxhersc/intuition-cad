@@ -128,12 +128,17 @@ python pipeline.py -v         # agent names, thoughts, scripts and errors
        which is 7.1 deg
   ✓  Redesign       9 steps · 5 parameters                             2:55
   ⠹  geometryAgent  step 7                                             4:12
-
+────────────────────────────────────────────────────────────────────────
+  ›
+────────────────────────────────────────────────────────────────────────
   ctrl-c to stop                    +14 −2                   ~4,821 tokens
-  ╭──────────────────────────────────────────────────────────────────────╮
-  │ ›
-  ╰──────────────────────────────────────────────────────────────────────╯
 ```
+
+The input is **pinned to the bottom of the window** and there is only ever one
+of it — a clarifying question from an agent is printed into the transcript and
+answered in that same box, not in a second prompt that appears mid-run. The app
+owns the screen, so scrolling stays inside the UI; PgUp and PgDn move through
+the transcript.
 
 **One line per stage**, updating in place and settling into a result. The
 spinner carries the agent currently working; finished stages carry a summary of
@@ -178,10 +183,9 @@ checks at stage boundaries and `llm.call_interruptibly()` checks during a
 blocking model call, so a run unwinds cleanly instead of dying mid-write with a
 half-built body in Fusion.
 
-The pipeline runs synchronously, so there is no prompt to type at while a run
-is in flight — **ctrl-c is the stop that fires mid-run**, routed to that same
-cooperative cancel rather than raising. `/stop` becomes typeable the moment the
-pipeline moves onto a worker thread.
+The pipeline runs on a worker thread, so the input stays live while it works —
+**`/stop` is typeable mid-run**, and ctrl-c does the same thing. Outside a run
+ctrl-c clears the input, and again on an empty line quits.
 
 ---
 
