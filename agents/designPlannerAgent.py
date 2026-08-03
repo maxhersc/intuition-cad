@@ -80,6 +80,8 @@ executes or checks. If the design is mediocre here, nothing downstream can
 rescue it — the geometryAgent will faithfully build exactly the mediocre thing
 you specified.
 
+Fillet all/most edges on items humans touch, this does not apply to mechanical parts.
+
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL
 ────────────────────────────────────────────────────────────
