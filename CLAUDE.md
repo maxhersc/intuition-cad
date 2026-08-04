@@ -122,7 +122,30 @@ Two gotchas that bite constantly:
   sees.** A renderer over `pipeline.emit()`, plus the REPL, the slash commands
   and `--demo`. Monochrome on purpose: weight and dimming carry every
   distinction, so it reads the same in any terminal theme. The brand ink is for
-  the mark and the add-in icons and deliberately does not apply here. The
+  the mark and the add-in icons and deliberately does not apply here.
+  **The one exception is the settled stage row, which is drawn as a filled
+  chip** — green when that stage added features, red when it removed any, and
+  greyscale when it touched no geometry, which is what keeps the hue meaning
+  something rather than decorating. It is a *chip*, not a coloured line: two
+  half-circles (`_CAP_L`/`_CAP_R`) drawn in the FILL colour on the ordinary
+  background, which is what curves the ends — a cap painted as a *background*
+  cell is a square edge with a shape sitting inside it. Three things about it
+  are load-bearing. The opening cap takes the second of the two spaces after
+  the mark rather than adding a column, so a chipped row lands in exactly the
+  same columns as the plain rows around it; adding a column instead makes the
+  settled list zigzag wherever a stage happened to touch geometry, and
+  `test_tui_layout` fails on both the label and the clock when it does. The
+  chip spans the whole label+result run rather than hugging the words, because
+  a chip sized to its own text puts every row's result in a different column.
+  And the ink is per hue — black on green, bright white on red — because ANSI
+  green sits light in every theme and ANSI red sits dark, so one ink is
+  illegible on one of them (white on green computes to 2.2:1, black on red to
+  1.9:1, against 9.7:1 and 10.8:1 for the pairing that shipped). It is dropped
+  by *fitting*, like the clock: below the width where paying two cells for it
+  still leaves `_MIN_RESULT`, the tinted text underneath carries the same fact,
+  so what is lost is emphasis rather than information. Only **settled** rows
+  are chipped — the live row's counters are still moving, and colouring it
+  would change its meaning under the user while they read it.
   **Every width is measured, never assumed.** `_width()` is uncapped in both
   directions and read fresh on each draw; it used to be
   `max(60, min(width, 96))`, which drew an 80-column layout on a 40-column

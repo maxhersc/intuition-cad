@@ -140,6 +140,42 @@ check("a 60-column row keeps the clock", "4:12" in row_at(60))
 check("a 30-column row drops it rather than wrapping", "4:12" not in row_at(30))
 check("  and still says what is happening", "revolv" in row_at(30))
 
+section("a tinted row draws its chip without breaking the line or the grid")
+# The chip costs cells the row had already budgeted — one padding space and the
+# closing cap — and two cells of overflow wraps a row into the same rubble the
+# old width cap did. So it gets the load-bearing check the plain row gets, at
+# every width, plus the one that is specific to it: a chipped row has to sit in
+# the SAME columns as the untinted rows above and below, or the settled list
+# zigzags wherever a stage happened to touch geometry.
+def tinted(w, tint=tui.GREEN, body="9 steps · 7 features"):
+    return render(w, lambda: tui.console.print(
+        tui._row("✓", tint, "Build", body, tint, "2:41",
+                 label_style=tint, tint=tint)))
+
+
+for w in WIDTHS:
+    row = tinted(w)
+    check(f"  width {w:>3}: a chipped row is 1 line", len(row) == 1,
+          f"wrapped into {len(row)}: {row}")
+    check(f"  width {w:>3}: and fits the terminal",
+          len(row[0]) <= w, f"{len(row[0])} > {w}")
+
+plain_row = render(100, lambda: tui.console.print(
+    tui._row("✓", tui.NORM, "Build", "9 steps · 7 features", tui.DIM, "2:41")))[0]
+chipped = tinted(100)[0]
+check("the chipped label starts in the same column as an untinted one",
+      chipped.index("Build") == plain_row.index("Build"),
+      f"{chipped.index('Build')} vs {plain_row.index('Build')}")
+check("  and the clock still lands on the same right edge",
+      chipped.rindex("2:41") == plain_row.rindex("2:41"),
+      f"{chipped.rindex('2:41')} vs {plain_row.rindex('2:41')}")
+check("the caps are drawn when the window can afford them",
+      tui._CAP_L in chipped and tui._CAP_R in chipped, chipped)
+check("  and dropped rather than wrapped when it cannot",
+      tui._CAP_L not in tinted(36)[0], tinted(36)[0])
+check("  the result survives that drop, which is why the chip goes first",
+      "9 steps" in tinted(36)[0], tinted(36)[0])
+
 section("the footer sheds parts worst-first instead of wrapping")
 # Priority: tokens, then the +/- delta, then the hint — the counters are live
 # state the user is watching, the hint is a fixed string they have read once.
@@ -228,4 +264,4 @@ check("  and says how to get the pinned one", "pip install" in drawn)
 # PASS. Both TUI modules did exactly that from the day they were added, which
 # is the same vacuity `min_checks` guards against, one level up: the checks ran
 # and their verdict reached nobody.
-raise SystemExit(report(min_checks=75))
+raise SystemExit(report(min_checks=100))

@@ -225,6 +225,25 @@ NARROW = 52
 #: and the elapsed column is dropped to protect it.
 _MIN_RESULT = 20
 
+#: Half-circles, drawn in the FILL colour on the ordinary background — that is
+#: what curves the ends. A cap drawn as a background cell would be a square
+#: edge with a shape sitting inside it. Both measure one cell in rich's own
+#: width table, which is what the layout arithmetic below counts in.
+_CAP_L, _CAP_R = "◖", "◗"
+
+#: What the pill costs beyond a plain row: one padding space and the closing
+#: cap. The OPENING cap takes the second of the two spaces after the mark, so
+#: the label column lands in the same place whether a row is tinted or not — a
+#: tinted row that shifted by a cell would make the settled list zigzag.
+_PILL_W = 2
+
+#: The pill's ink, per hue rather than one for both. ANSI green sits light in
+#: essentially every theme and ANSI red sits dark, so a single foreground is
+#: illegible on one of them: against the values those two slots usually carry,
+#: white on green computes to 2.2:1 and black on red to 1.9:1 — both far under
+#: any usable contrast, while the pairing below measures 9.7:1 and 10.8:1.
+_PILL_INK = {"green": "black", "red": "bright_white"}
+
 #: Below this not even the stacked block face fits, so the wordmark falls back
 #: to plain letterspaced text. The stacked form is 58 cells plus the margins.
 TINY = 60
@@ -274,12 +293,20 @@ def _trim(text: str, limit: int) -> str:
 
 
 def _row(mark: str, mark_style: str, label: str, body: str,
-         body_style: str, right: str, label_style: str | None = None) -> Text:
+         body_style: str, right: str, label_style: str | None = None,
+         tint: str | None = None) -> Text:
     """One line on a fixed grid: mark, label, body, right-aligned time.
 
     Padded by hand rather than built as a Rich table because this same shape
     redraws several times a second inside a Live region, and a table reflows on
     every refresh — the columns visibly twitch.
+
+    `tint` fills the label and result columns as a rounded chip in that colour,
+    for a settled stage that added or removed geometry. It spans the whole
+    label+result run rather than hugging the words, because the grid is what
+    makes the settled rows readable as a list: a chip sized to its own text
+    would put every row's result in a different column. The mark and the clock
+    stay outside it — they are chrome, not what the stage did.
     """
     width = _width()
     # Both decisions are measured, not thresholded. A blanket "narrow means no
@@ -289,14 +316,27 @@ def _row(mark: str, mark_style: str, label: str, body: str,
     # actually happened and the clock is context.
     label_w = _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
     chrome = _INDENT + 3 + label_w + 1
+    # The chip is dropped by the same rule, and it is the right thing to drop
+    # first: the tinted TEXT underneath carries the same fact, so a terminal too
+    # narrow to afford the caps loses emphasis rather than information.
+    pilled = tint is not None and width - chrome - _PILL_W >= _MIN_RESULT
+    if pilled:
+        chrome += _PILL_W
+        ink = _PILL_INK.get(tint, "black")
+        label_style = f"bold {ink} on {tint}"
+        body_style = f"{ink} on {tint}"
     timed = width - chrome - _TIME_W >= _MIN_RESULT
     room = max(6, width - chrome - (_TIME_W if timed else 0))
     text = _trim(body, room)
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(mark, style=mark_style)
-    line.append("  ")
+    line.append(" ")
+    line.append(_CAP_L if pilled else " ", style=tint if pilled else None)
     line.append(_trim(label, label_w).ljust(label_w), style=label_style or NORM)
     line.append(text, style=body_style)
+    if pilled:
+        line.append(" ", style=body_style)
+        line.append(_CAP_R, style=tint)
     if timed:
         line.append(" " * max(1, room - len(text) + 1))
         line.append(right.rjust(_TIME_W - 1), style=FAINT)
@@ -426,13 +466,19 @@ class Renderer:
         return None
 
     def _settle(self, mark: str, style: str, result: str = "") -> None:
+        """Print the finished stage as one line, chipped if it moved geometry.
+
+        Only settled rows are tinted. The live row is still running, so its
+        counters are still moving — colouring it would have the row change
+        meaning under the user while they read it.
+        """
         if not self._label:
             return
         tint = self._stage_tint()
         console.print(_row(mark, tint or style, self._label, result,
                            tint or DIM,
                            _clock(time.monotonic() - self._started),
-                           label_style=tint))
+                           label_style=tint, tint=tint))
         self._label = self._agent = self._detail = ""
 
     def _note(self, text: str, mark: str = "·") -> None:
