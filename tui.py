@@ -144,37 +144,6 @@ _GLYPHS = {
 
 WORDMARK = "PROJECT NURBS"
 
-# A compact face, four rows to the big one's six, used when `PROJECT NURBS`
-# will not fit on ONE line in the big face. Setting it on one line is the
-# point: the stacked two-line form is now the last resort rather than the
-# default, because at 80 columns — where most people run — the big face needs
-# 104 cells and the small one needs 62.
-_SMALL_ROWS = 4
-_SMALL_GLYPHS = {
-    "P": ("███ ", "█  █", "███ ", "█   "),
-    "R": ("███ ", "█  █", "███ ", "█  █"),
-    "O": (" ██ ", "█  █", "█  █", " ██ "),
-    "J": ("   █", "   █", "█  █", " ██ "),
-    "E": ("████", "███ ", "█   ", "████"),
-    "C": (" ███", "█   ", "█   ", " ███"),
-    "T": ("████", " ██ ", " ██ ", " ██ "),
-    "N": ("█  █", "██ █", "█ ██", "█  █"),
-    "U": ("█  █", "█  █", "█  █", " ██ "),
-    "B": ("███ ", "█  █", "███ ", "███ "),
-    "S": (" ███", "██  ", "  ██", "███ "),
-    " ": ("  ",) * _SMALL_ROWS,
-}
-
-
-def _render_small(text: str) -> list[str]:
-    """The compact face, one line, letters separated by a single cell."""
-    rows = []
-    for r in range(_SMALL_ROWS):
-        rows.append(" ".join(_SMALL_GLYPHS[ch][r]
-                             for ch in text if ch in _SMALL_GLYPHS))
-    return rows
-
-
 
 def _render_word(word: str) -> list[str]:
     """One word as banner rows. Unknown characters are skipped, not guessed."""
@@ -185,23 +154,22 @@ def _render_word(word: str) -> list[str]:
 
 
 def wordmark(text: str = WORDMARK, width: int | None = None) -> list[str]:
-    """The banner, on ONE line wherever one line is possible.
+    """The banner, stacked onto two lines when one would not fit.
 
-    Three faces, tried widest first: the big six-row face (104 cells), the
-    compact four-row face (62), and only then the stacked two-line form. Every
-    choice is measured against the real summed glyph widths rather than a
-    guessed character count, so editing a letter cannot silently push it into
-    the next fallback.
+    ONE FACE, on purpose. A compact four-row face was added to force the title
+    onto a single line at 80 columns, and was rejected: the six-row face IS the
+    wordmark, and setting the same words in a lighter face to save two rows
+    changes the brand to fit the window. `PROJECT NURBS` needs 104 cells; a
+    terminal at least that wide gets it on one line, and anything narrower
+    stacks rather than restyling.
+
+    Measured against the real summed glyph widths rather than a guessed
+    character count, so editing a letter cannot silently reintroduce a wrap.
     """
     width = _width() if width is None else width
-    big = _render_word(text)
-    if big and len(big[0]) + _INDENT <= width:
-        return big
-    small = _render_small(text)
-    if small and len(small[0]) + _INDENT <= width:
-        return small
-    # Last resort. Stacking is what the compact face exists to avoid, so this
-    # is reached only on a terminal too narrow for even 62 cells.
+    single = _render_word(text)
+    if single and len(single[0]) + _INDENT <= width:
+        return single
     lines = []
     for word in text.split():
         lines.extend(_render_word(word))
@@ -217,6 +185,7 @@ def _check_glyphs() -> None:
 
 
 _check_glyphs()
+
 
 
 #: The pipeline's stage labels name the engineering phase; these name it to a
@@ -257,8 +226,7 @@ NARROW = 52
 _MIN_RESULT = 20
 
 #: Below this not even the stacked block face fits, so the wordmark falls back
-#: to plain letterspaced text. The stacked form is 58 cells plus the margins;
-#: at 48 it overflowed, which the layout test now catches.
+#: to plain letterspaced text. The stacked form is 58 cells plus the margins.
 TINY = 60
 
 
