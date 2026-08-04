@@ -109,15 +109,16 @@ single_w = len(tui._render_word(tui.WORDMARK)[0])
 check("the single-line banner is measured, not guessed", single_w > 96, f"{single_w}")
 check("  and sets on one line at exactly its own width",
       len(tui.wordmark(width=single_w + tui._INDENT)) == tui._BANNER_ROWS)
-# ONE line is the requirement; below the big face's width the compact face
-# takes over rather than stacking, which is what stacking used to do at 80.
-check("  one cell below that it drops to the compact face, still one line",
-      len(tui.wordmark(width=single_w + tui._INDENT - 1)) == tui._SMALL_ROWS)
-check("  at 80 it is one line, not two", len(tui.wordmark(width=80)) == tui._SMALL_ROWS)
-check("  and the compact face fits an 80-column terminal",
+# ONE FACE. A compact four-row face was tried, to force one line at 80, and
+# rejected — restyling the wordmark to fit the window is not the same thing as
+# fitting it. Below the big face's width it stacks; it does not change face.
+check("  one cell below that it stacks rather than restyling",
+      len(tui.wordmark(width=single_w + tui._INDENT - 1)) == tui._BANNER_ROWS * 2)
+check("  it stacks at 80", len(tui.wordmark(width=80)) == tui._BANNER_ROWS * 2)
+check("  the stacked form fits an 80-column terminal",
       max(len(r) for r in tui.wordmark(width=80)) + tui._INDENT <= 80)
-check("  stacking is only reached below the compact face's width",
-      len(tui.wordmark(width=40)) == tui._BANNER_ROWS * 2)
+check("  and TINY is above the stacked width, so nothing overflows below it",
+      max(len(r) for r in tui.wordmark(width=80)) + tui._INDENT <= tui.TINY)
 
 section("every glyph is rectangular")
 # A ragged glyph is nearly invisible in source and unmissable on screen.
