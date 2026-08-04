@@ -281,4 +281,4 @@ text = r5.tokens_text()
 check("both figures are present", "tokens" in text and ":" in text, text)
 check("  the run time reads as elapsed, not a timestamp", text.startswith("17:0"), text)
 
-report(min_checks=18)
+raise SystemExit(report(min_checks=18))   # see the note in test_tui_layout.py

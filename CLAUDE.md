@@ -1370,6 +1370,17 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
   stopped finding runs zero times, so it cannot fail and the module still
   reports ALL PASSED. If a floor trips, find what stopped being found — do not
   lower the floor.
+- **A module must end `raise SystemExit(report(...))`, not a bare `report(...)`.**
+  `run_tests.py` drives each module as a subprocess and decides PASS/FAIL from
+  its **return code**; a module that prints `RESULT: 2 FAILED` and then falls
+  off the end exits 0, and the suite summarises it as PASS. Both TUI modules
+  did precisely that from the day they were added, so for as long as they
+  existed neither could fail the suite — every "verified by reintroducing the
+  bug" claim about them had been checked by reading the FAIL lines rather than
+  the runner's verdict, which is how it survived. It is the vacuity
+  `min_checks` guards against, one level up: the checks ran, and their verdict
+  reached nobody. 15 of the 17 modules already did this; the two that did not
+  were the two newest.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end. `--demo` now **pauses for an answer** partway through, on
   purpose: the pause composer drives `setPauseUI()` and an a11y

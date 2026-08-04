@@ -222,4 +222,10 @@ check("  the fallback draws the same two rules as the shell",
       drawn.count("─" * 8) >= 2, drawn)
 check("  and says how to get the pinned one", "pip install" in drawn)
 
-report(min_checks=75)
+# `raise SystemExit`, not a bare `report()`. run_tests.py drives each module as
+# a subprocess and reads its RETURN CODE; a module that prints "RESULT: 2
+# FAILED" and then falls off the end exits 0, and the suite summarises it as
+# PASS. Both TUI modules did exactly that from the day they were added, which
+# is the same vacuity `min_checks` guards against, one level up: the checks ran
+# and their verdict reached nobody.
+raise SystemExit(report(min_checks=75))
