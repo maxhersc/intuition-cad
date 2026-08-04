@@ -38,7 +38,9 @@ import textwrap
 import threading
 import time
 
+from rich.box import ROUNDED
 from rich.console import Console, Group
+from rich.panel import Panel
 from rich.live import Live
 from rich.text import Text
 
@@ -52,6 +54,12 @@ BRIGHT = "bold bright_white"
 NORM = "white"
 DIM = "grey62"
 FAINT = "grey42"
+# The ONE place colour is allowed, and it is carrying information the greyscale
+# ramp cannot: whether a stage grew the model or rolled part of it back. Every
+# other distinction is still weight and dimming, so this stays readable as the
+# only hue on screen.
+GREEN = "green"
+RED = "red"
 
 #: Braille spinner, advanced by the refresh loop rather than by events —
 #: events arrive minutes apart, and a spinner driven by them would sit still
@@ -136,6 +144,37 @@ _GLYPHS = {
 
 WORDMARK = "PROJECT NURBS"
 
+# A compact face, four rows to the big one's six, used when `PROJECT NURBS`
+# will not fit on ONE line in the big face. Setting it on one line is the
+# point: the stacked two-line form is now the last resort rather than the
+# default, because at 80 columns — where most people run — the big face needs
+# 104 cells and the small one needs 62.
+_SMALL_ROWS = 4
+_SMALL_GLYPHS = {
+    "P": ("███ ", "█  █", "███ ", "█   "),
+    "R": ("███ ", "█  █", "███ ", "█  █"),
+    "O": (" ██ ", "█  █", "█  █", " ██ "),
+    "J": ("   █", "   █", "█  █", " ██ "),
+    "E": ("████", "███ ", "█   ", "████"),
+    "C": (" ███", "█   ", "█   ", " ███"),
+    "T": ("████", " ██ ", " ██ ", " ██ "),
+    "N": ("█  █", "██ █", "█ ██", "█  █"),
+    "U": ("█  █", "█  █", "█  █", " ██ "),
+    "B": ("███ ", "█  █", "███ ", "███ "),
+    "S": (" ███", "██  ", "  ██", "███ "),
+    " ": ("  ",) * _SMALL_ROWS,
+}
+
+
+def _render_small(text: str) -> list[str]:
+    """The compact face, one line, letters separated by a single cell."""
+    rows = []
+    for r in range(_SMALL_ROWS):
+        rows.append(" ".join(_SMALL_GLYPHS[ch][r]
+                             for ch in text if ch in _SMALL_GLYPHS))
+    return rows
+
+
 
 def _render_word(word: str) -> list[str]:
     """One word as banner rows. Unknown characters are skipped, not guessed."""
@@ -146,18 +185,23 @@ def _render_word(word: str) -> list[str]:
 
 
 def wordmark(text: str = WORDMARK, width: int | None = None) -> list[str]:
-    """The banner, stacked onto two lines when one would not fit.
+    """The banner, on ONE line wherever one line is possible.
 
-    `PROJECT NURBS` is ~105 cells set on a single line, so on the 80-column
-    terminal most people still run it would wrap into unreadable rubble. It
-    stacks by default and only goes wide when the terminal can actually hold
-    it — measured against the real glyph widths rather than a guess, so a
-    change to any letter cannot silently reintroduce the wrap.
+    Three faces, tried widest first: the big six-row face (104 cells), the
+    compact four-row face (62), and only then the stacked two-line form. Every
+    choice is measured against the real summed glyph widths rather than a
+    guessed character count, so editing a letter cannot silently push it into
+    the next fallback.
     """
     width = _width() if width is None else width
-    single = _render_word(text)
-    if single and len(single[0]) + _INDENT <= width:
-        return single
+    big = _render_word(text)
+    if big and len(big[0]) + _INDENT <= width:
+        return big
+    small = _render_small(text)
+    if small and len(small[0]) + _INDENT <= width:
+        return small
+    # Last resort. Stacking is what the compact face exists to avoid, so this
+    # is reached only on a terminal too narrow for even 62 cells.
     lines = []
     for word in text.split():
         lines.extend(_render_word(word))
@@ -198,7 +242,9 @@ _STAGE_NAMES = {
 }
 
 _INDENT = 2      # left margin, in spaces
-_LABEL_W = 15    # stage/agent column
+#: Wide enough for `materialsPlanningAgent` (22), the longest name the
+#: pipeline can put on the live row. At 15 it truncated four of the nine.
+_LABEL_W = 22    # stage/agent column
 _TIME_W = 7      # right-aligned elapsed column
 
 
@@ -210,9 +256,10 @@ NARROW = 52
 #: and the elapsed column is dropped to protect it.
 _MIN_RESULT = 20
 
-#: Below this even the stacked banner cannot fit, so the wordmark falls back to
-#: plain letterspaced text. `NURBS` is 43 cells wide plus the margins.
-TINY = 48
+#: Below this not even the stacked block face fits, so the wordmark falls back
+#: to plain letterspaced text. The stacked form is 58 cells plus the margins;
+#: at 48 it overflowed, which the layout test now catches.
+TINY = 60
 
 
 def _width() -> int:
@@ -259,7 +306,7 @@ def _trim(text: str, limit: int) -> str:
 
 
 def _row(mark: str, mark_style: str, label: str, body: str,
-         body_style: str, right: str) -> Text:
+         body_style: str, right: str, label_style: str | None = None) -> Text:
     """One line on a fixed grid: mark, label, body, right-aligned time.
 
     Padded by hand rather than built as a Rich table because this same shape
@@ -280,7 +327,7 @@ def _row(mark: str, mark_style: str, label: str, body: str,
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(mark, style=mark_style)
     line.append("  ")
-    line.append(_trim(label, label_w).ljust(label_w), style=NORM)
+    line.append(_trim(label, label_w).ljust(label_w), style=label_style or NORM)
     line.append(text, style=body_style)
     if timed:
         line.append(" " * max(1, room - len(text) + 1))
@@ -315,6 +362,10 @@ class Renderer:
         self._added = 0
         self._removed = 0
         self._timeline = None     # None until the first state event lands
+        # Same counts, but scoped to the stage currently running, so the row it
+        # settles into can say whether THAT action built or rolled back.
+        self._stage_added = 0
+        self._stage_removed = 0
         self.running = False
 
     # ── counters ─────────────────────────────────────────────────────────
@@ -323,9 +374,11 @@ class Renderer:
         """New prompt, new totals. The counters are per-run by design."""
         llm.reset_tokens()
         self._added = self._removed = 0
+        self._stage_added = self._stage_removed = 0
         self._timeline = None
         self._render_path = None
         self._run_started = time.monotonic()
+        self._ended = 0.0
 
     def delta_text(self) -> str:
         """`+14 −2` — features added and removed since this prompt started.
@@ -343,7 +396,21 @@ class Renderer:
         return " ".join(bits)
 
     def tokens_text(self) -> str:
-        return f"~{llm.tokens_used():,} tokens"
+        """Elapsed run time beside the spend, because the two are read together.
+
+        The clock keeps running after the run ends so the finished figure stays
+        on screen — a total that reset to 0:00 the moment it finished would
+        answer the question only while nobody was asking it.
+        """
+        tokens = f"~{llm.tokens_used():,} tokens"
+        if not self._run_started:
+            return tokens
+        return f"{_clock(self._elapsed())}  ·  {tokens}"
+
+    def _elapsed(self) -> float:
+        if not self._run_started:
+            return 0.0
+        return (self._ended or time.monotonic()) - self._run_started
 
     # ── live region ──────────────────────────────────────────────────────
 
@@ -376,11 +443,28 @@ class Renderer:
             self._live.stop()
             self._live = None
 
+    def _stage_tint(self) -> str | None:
+        """Green when the stage added features, red when it removed any.
+
+        A removal is the add-in rolling a failed script back, so it wins when
+        both happened: the rollback is the part worth seeing. None means the
+        stage touched no geometry and the row stays in the greyscale ramp,
+        which keeps the colour meaningful rather than decorative.
+        """
+        if self._stage_removed:
+            return RED
+        if self._stage_added:
+            return GREEN
+        return None
+
     def _settle(self, mark: str, style: str, result: str = "") -> None:
         if not self._label:
             return
-        console.print(_row(mark, style, self._label, result, DIM,
-                           _clock(time.monotonic() - self._started)))
+        tint = self._stage_tint()
+        console.print(_row(mark, tint or style, self._label, result,
+                           tint or DIM,
+                           _clock(time.monotonic() - self._started),
+                           label_style=tint))
         self._label = self._agent = self._detail = ""
 
     def _note(self, text: str, mark: str = "·") -> None:
@@ -419,6 +503,7 @@ class Renderer:
         self._settle("✓", NORM)
         raw = str(ev.get("label", "Working"))
         self._label = _STAGE_NAMES.get(raw, raw)
+        self._stage_added = self._stage_removed = 0
         self._agent = str(ev.get("agent", "")) or self._label
         self._detail = ""
         self._started = time.monotonic()
@@ -426,6 +511,7 @@ class Renderer:
         self._v(f"agent: {ev.get('agent', '?')}")
 
     def _on_pipeline_done(self, ev: dict) -> None:
+        self._ended = time.monotonic()
         self._settle("✓", NORM)
         self._stop_live()
         self.running = False
@@ -503,8 +589,11 @@ class Renderer:
         self._v(f"[{step}] {ev.get('tool', '')}")
 
     def _on_script(self, ev: dict) -> None:
-        code = str(ev.get("code", "") or "")
-        self._v(code.splitlines()[0] if code else "")
+        # Deliberately nothing. The generated Fusion code is in
+        # self_correction_logs/, which is where it is actually readable; a line
+        # of it in the transcript is noise a user cannot act on, and the whole
+        # script is worse. `-v` shows the ERROR when one fails, not the source.
+        return
 
     def _on_script_result(self, ev: dict) -> None:
         if ev.get("ok"):
@@ -524,8 +613,10 @@ class Renderer:
                 change = len(timeline) - self._timeline
                 if change > 0:
                     self._added += change
+                    self._stage_added += change
                 elif change < 0:
                     self._removed += -change
+                    self._stage_removed += -change
             self._timeline = len(timeline)
         bodies = state.get("bodies") or []
         if bodies and not self._detail.startswith("step"):
@@ -572,6 +663,7 @@ class Renderer:
     # ── endings ──────────────────────────────────────────────────────────
 
     def fail(self, message: str, mark: str = "✗") -> None:
+        self._ended = time.monotonic()
         self._settle(mark, BRIGHT, "failed")
         self._stop_live()
         self.running = False
@@ -703,6 +795,15 @@ def _pt_style():
         # fights the monochrome ramp everything else uses.
         "bottom-toolbar": "noreverse bg:default #6c6c6c",
         "rule": "#3a3a3a",
+        # The slash menu. Greyscale, with the selected row carried by contrast
+        # rather than hue, so it matches the rest of the UI.
+        "completion-menu": "bg:#1c1c1c #9e9e9e",
+        "completion-menu.completion": "bg:#1c1c1c #9e9e9e",
+        "completion-menu.completion.current": "bg:#4e4e4e bold #ffffff",
+        "completion-menu.meta.completion": "bg:#1c1c1c #6c6c6c",
+        "completion-menu.meta.completion.current": "bg:#4e4e4e #d0d0d0",
+        "scrollbar.background": "bg:#1c1c1c",
+        "scrollbar.button": "bg:#5f5f5f",
     })
 
 
@@ -749,13 +850,18 @@ def _plain_box(renderer: Renderer | None) -> str | None:
         _warned_no_pt = True
         console.print(Text(" " * _INDENT + "· pip install -r requirements.txt "
                            "for the pinned input box", style=FAINT))
-    inner = max(8, _width() - _INDENT * 2 - 2)
+    # Two horizontal rules bracketing the caret, the same shape the full-screen
+    # shell draws — the fallback should look like the same component, not a
+    # different one. The closing rule can only be printed once the line is
+    # submitted, which is the whole reason prompt_toolkit is preferred.
+    rule = "─" * max(8, _width() - _INDENT * 2)
     pad = " " * _INDENT
-    console.print(Text(pad + "╭" + "─" * inner + "╮", style=FAINT))
+    console.print(Text(pad + rule, style=FAINT))
     try:
-        text = console.input(f"{pad}[{FAINT}]│[/] [{BRIGHT}]›[/] ").strip()
+        text = console.input(f"{pad}[{BRIGHT}]›[/] ").strip()
     except (EOFError, KeyboardInterrupt):
         text = None
+    console.print(Text(pad + rule, style=FAINT))
     console.print(footer(renderer, running=False))
     return text
 
@@ -1035,6 +1141,29 @@ COMMANDS: dict[str, str] = {
 }
 
 
+def _slash_completer():
+    """Completions for `/`-prefixed input, and nothing otherwise.
+
+    Returning nothing the moment the text stops starting with `/` is what makes
+    the menu vanish when the slash is deleted — prompt_toolkit closes it as
+    soon as a completion pass yields no candidates, so there is no dismissal to
+    implement.
+    """
+    from prompt_toolkit.completion import Completer, Completion
+
+    class _Slash(Completer):
+        def get_completions(self, document, complete_event):
+            text = document.text_before_cursor
+            if not text.startswith("/"):
+                return
+            for name, blurb in COMMANDS.items():
+                if name.startswith(text.split()[0] if text.strip() else "/"):
+                    yield Completion(name, start_position=-len(text),
+                                     display=name, display_meta=blurb)
+
+    return _Slash()
+
+
 def show_help() -> None:
     console.print()
     for name, blurb in COMMANDS.items():
@@ -1118,6 +1247,10 @@ class Shell:
         # The renderer prints into a buffer this app draws, rather than to the
         # terminal — otherwise its output would land underneath the layout.
         self._buf = io.StringIO()
+        # Width is re-set from the real terminal before every render (see
+        # `_capture`). Fixed at 80 it ignored the window entirely, which is why
+        # the UI looked narrow on a wide screen and why long agent names were
+        # cut off with room to spare.
         self._console = Console(file=self._buf, force_terminal=True,
                                 color_system="standard", width=80,
                                 soft_wrap=False)
@@ -1127,6 +1260,7 @@ class Shell:
 
     def _capture(self, ev: dict) -> None:
         """Event sink: render through the buffered console, then redraw."""
+        self._console.width = max(20, self._width())
         global console
         was, llm_was = console, llm.console
         console = llm.console = self._console
@@ -1269,8 +1403,7 @@ class Shell:
             return
         # An answer to a pause goes to the waiting stage, never to a new run.
         if self.awaiting:
-            self.say(Text(" " * _INDENT).append("› ", style=BRIGHT)
-                     .append(text, style=NORM))
+            self.say(_user_box(text, self._console.width))
             self.answers.put(text)
             return
         if text.startswith("/"):
@@ -1280,8 +1413,7 @@ class Shell:
             self.say(Text(" " * (_INDENT + 2) + "still working — /stop to cancel",
                           style=FAINT))
             return
-        self.say(Text(" " * _INDENT).append("› ", style=BRIGHT)
-                 .append(text, style=NORM))
+        self.say(_user_box(text, self._console.width))
         self.worker = threading.Thread(target=self._run, args=(text,), daemon=True)
         self.worker.start()
 
@@ -1317,18 +1449,41 @@ class Shell:
         from prompt_toolkit.application import Application
         from prompt_toolkit.buffer import Buffer
         from prompt_toolkit.key_binding import KeyBindings
-        from prompt_toolkit.layout import HSplit, Layout, Window
+        from prompt_toolkit.layout import (Float, FloatContainer, HSplit,
+                                           Layout, Window)
+        from prompt_toolkit.layout.menus import CompletionsMenu
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
         from prompt_toolkit.layout.processors import BeforeInput
 
-        self.input = Buffer(multiline=False)
+        self.input = Buffer(multiline=False, completer=_slash_completer(),
+                            complete_while_typing=True)
         keys = KeyBindings()
 
         @keys.add("enter")
         def _(event):
+            # With the menu open, Enter takes the highlighted command rather
+            # than submitting a half-typed one — the same as Claude Code.
+            state = self.input.complete_state
+            if state and state.current_completion:
+                self.input.apply_completion(state.current_completion)
+                return
             text = self.input.text
             self.input.reset()
             self.submit(text)
+
+        @keys.add("up")
+        def _(event):
+            if self.input.complete_state:
+                self.input.complete_previous()
+            else:
+                self.scroll = min(len(self.lines), self.scroll + 1)
+
+        @keys.add("down")
+        def _(event):
+            if self.input.complete_state:
+                self.input.complete_next()
+            else:
+                self.scroll = max(0, self.scroll - 1)
 
         @keys.add("c-c")
         def _(event):
@@ -1354,7 +1509,7 @@ class Shell:
         def _(event):
             self.scroll = max(0, self.scroll - 10)
 
-        layout = Layout(HSplit([
+        body = HSplit([
             Window(FormattedTextControl(self._transcript_fragments), wrap_lines=True),
             Window(FormattedTextControl(self._status_fragments), height=1,
                    wrap_lines=False),
@@ -1367,6 +1522,13 @@ class Shell:
                    wrap_lines=False),
             Window(FormattedTextControl(self._footer_fragments), height=1,
                    wrap_lines=False),
+        ])
+        # The menu floats ABOVE the input rather than below it: the input is
+        # pinned to the last rows of the window, so a menu hanging under it
+        # would be drawn off-screen.
+        layout = Layout(FloatContainer(body, floats=[
+            Float(xcursor=True, ycursor=True,
+                  content=CompletionsMenu(max_height=8, scroll_offset=1)),
         ]), focused_element=None)
 
         self.app = Application(layout=layout, key_bindings=keys,
@@ -1379,6 +1541,18 @@ class Shell:
         self.pipeline.set_ask_handler(self._ask)
         self.say(_banner_renderable(80))
         self.build().run()
+
+
+def _user_box(text: str, width: int):
+    """The user's own turn, boxed.
+
+    `expand=False` so the border hugs the message instead of ruling a line
+    across the window: a one-word answer to a clarifying question should not
+    look the same size as a paragraph-long brief.
+    """
+    return Panel(Text(_flat(text), style=NORM), box=ROUNDED,
+                 border_style=FAINT, padding=(0, 1), expand=False,
+                 width=min(max(12, len(_flat(text)) + 4), max(20, width - _INDENT * 2)))
 
 
 def _banner_renderable(width: int):
