@@ -1411,6 +1411,15 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
   reach, so a regression there was invisible to the documented way of
   checking the GUI. It goes through the real `pipeline.ask_user`, not faked
   events, so the whole path runs. Cancel unblocks it.
+  **It also has to MOVE THE TIMELINE, because the timeline's length is what
+  drives the `+N −M` counter and the colour of every settled row.** It emitted
+  exactly two `state` events — an empty one before the run and one during the
+  first build — so the whole removal half of the UI was unreachable by the one
+  way this file documents for verifying it, and the rebuild that adds a hole
+  settled grey. The failed hole attempts now land a sketch and then have it
+  rolled back (which is what a real failed script does, and the only thing that
+  produces a red row), and the rebuild reports its cut, so a demo run shows one
+  red chip, one green one, and a footer reading `+5 −1`.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a
   `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
   `fusion_*.json` / `latest_render.png` runtime files (all gitignored).

@@ -984,6 +984,18 @@ def run_demo(text: str, sink, pipeline) -> None:
                      {"name": "Extrude1", "entity_type": "ExtrudeFeature"}],
     }
 
+    def timeline(*names):
+        """state2 with a different timeline. Its LENGTH is the whole point.
+
+        The `+N −M` counter and the colour of each settled row are both read
+        off it, so a demo that never moves it can only ever draw grey rows —
+        which is exactly what it did, leaving the red chip unreachable by the
+        one way CLAUDE.md documents for verifying the UI.
+        """
+        return {**state2,
+                "timeline": [{"name": n, "entity_type": "Feature"}
+                             for n in names]}
+
     step(0.2, {"kind": "pipeline_start", "brief": text})
     step(0.3, {"kind": "state", "state": state1, "state_text": ""})
 
@@ -1071,6 +1083,14 @@ def run_demo(text: str, sink, pipeline) -> None:
         "RuntimeError: 2 : InternalValidationError : xlTool",
         "RuntimeError: 3 : Some input argument is invalid.",
     ]
+    # A failed script does not always leave the timeline where it found it:
+    # attempt 1 gets its sketch in before the cut fails, and the add-in's
+    # rollback on attempt 2 takes that stray sketch back out again. That fall
+    # is the only thing that produces a red row, so the demo has to contain one
+    # — otherwise the removal half of the UI can be broken without --demo
+    # showing it.
+    rolled = {2: ("Base", "Extrude1", "HoleSketch"),
+              3: ("Base", "Extrude1")}
     for i, err in enumerate(hole_errors, start=2):
         step(0.25, {"kind": "tool", "agent": "geometryAgent",
                     "tool": "run_script", "step": i})
@@ -1082,6 +1102,9 @@ def run_demo(text: str, sink, pipeline) -> None:
                             "adsk.fusion.FeatureOperations.CutFeatureOperation)"})
         step(0.3, {"kind": "script_result", "ok": False, "stdout": "",
                    "error": f'  File "<fusion_script>", line 3\n{err}'})
+        if i in rolled:
+            step(0.15, {"kind": "state", "state": timeline(*rolled[i]),
+                        "state_text": ""})
     step(0.4, {"kind": "build_stalled", "agent": "geometryAgent",
                "phase": "geometry", "steps": len(hole_errors) + 1,
                "reason": "5 scripts in a row failed with nothing built "
@@ -1103,6 +1126,8 @@ def run_demo(text: str, sink, pipeline) -> None:
                        "ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
                        "ci.setDistanceExtent(False, val_mm(200)); ext.add(ci)"})
     step(0.7, {"kind": "script_result", "ok": True, "stdout": "Second hole cut.", "error": None})
+    step(0.2, {"kind": "state", "state": timeline(
+        "Base", "Extrude1", "HoleSketch2", "Cut1"), "state_text": ""})
     step(0.3, {"kind": "render"})
     step(0.3, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
                "summary": "Added the second mounting hole."})
