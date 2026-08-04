@@ -76,6 +76,29 @@ def plain(lines):
     return [re.sub(r"\x1b\[[0-9;]*m", "", ln) for ln in lines]
 
 
+def render_rich(renderable, width):
+    """Draw a rich object at *width* and return its plain lines."""
+    from rich.console import Console
+    buf = io.StringIO()
+    Console(file=buf, width=width, force_terminal=False,
+            no_color=True).print(renderable)
+    return buf.getvalue().splitlines()
+
+
+def render_rich_capture(fn, width):
+    """Run *fn* with tui.console swapped for a buffer, and return what it wrote."""
+    from rich.console import Console
+    buf = io.StringIO()
+    was, llm_was = tui.console, tui.llm.console
+    tui.console = tui.llm.console = Console(file=buf, width=width,
+                                            force_terminal=False, no_color=True)
+    try:
+        fn()
+    finally:
+        tui.console, tui.llm.console = was, llm_was
+    return buf.getvalue()
+
+
 section("a clarifying question is answered in the SAME input box")
 seen = {}
 
@@ -161,5 +184,101 @@ check("full_screen is set on the Application",
       "full_screen=True" in inspect.getsource(tui.Shell.build))
 check("  and the pipeline runs off-thread so the input stays live",
       "threading.Thread" in inspect.getsource(tui.Shell.submit))
+
+section("the slash menu opens on /, filters, and closes when the slash goes")
+from prompt_toolkit.document import Document
+
+comp = tui._slash_completer()
+def completions(text):
+    return [c.text for c in comp.get_completions(Document(text, len(text)), None)]
+
+check("typing / lists every command", set(completions("/")) == set(tui.COMMANDS),
+      f"{completions('/')}")
+check("  /st narrows to the ones that match", completions("/st") == ["/stop"],
+      f"{completions('/st')}")
+check("  ordinary text offers nothing", completions("design a mug") == [],
+      f"{completions('design a mug')}")
+check("  ...which is what makes the menu vanish when the slash is deleted",
+      completions("") == [])
+check("  each command carries its blurb as meta",
+      all(c.display_meta for c in comp.get_completions(Document("/", 1), None)))
+
+menu = {}
+
+
+def probe_menu(shell):
+    state = shell.input.complete_state
+    if state:
+        menu.setdefault("opened", True)
+        menu.setdefault("count", len(state.completions))
+    return bool(state)
+
+
+drive([
+    (lambda s: True, "/"),
+    (probe_menu, "\x1b[B"),          # down arrow moves through the menu
+    (lambda s: True, "\x03"),
+    (lambda s: True, "\x03"),
+])
+check("the live app opens the menu on /", menu.get("opened") is True)
+check("  with every command in it", menu.get("count") == len(tui.COMMANDS),
+      f"{menu.get('count')} of {len(tui.COMMANDS)}")
+
+section("the transcript boxes what the user sent")
+boxed = tui._user_box("design a standard coffee mug", 80)
+rendered = render_rich(boxed, 80)
+check("the message is inside a border", any("╭" in ln for ln in rendered)
+      and any("╰" in ln for ln in rendered), "\n".join(rendered))
+check("  the border hugs the text rather than ruling the window",
+      max(len(ln) for ln in rendered) < 60,
+      f"{max(len(ln) for ln in rendered)}")
+short = render_rich(tui._user_box("M4", 80), 80)
+check("  a short answer gets a short box",
+      max(len(ln) for ln in short) < max(len(ln) for ln in rendered))
+
+section("a stage is tinted by what it did to the model")
+r = tui.Renderer(live=False)
+r.reset()
+check("a stage that added features is green", (
+    r.handle({"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"}),
+    r.handle({"kind": "state", "state": {"timeline": []}}),
+    r.handle({"kind": "state", "state": {"timeline": [0] * 4}}),
+    r._stage_tint())[-1] == tui.GREEN, f"{r._stage_tint()}")
+r2 = tui.Renderer(live=False)
+r2.reset()
+r2.handle({"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
+r2.handle({"kind": "state", "state": {"timeline": [0] * 6}})
+r2.handle({"kind": "state", "state": {"timeline": [0] * 2}})
+check("  a stage that rolled features back is red", r2._stage_tint() == tui.RED,
+      f"{r2._stage_tint()}")
+r3 = tui.Renderer(live=False)
+r3.reset()
+r3.handle({"kind": "stage", "label": "Design review", "agent": "designReviewAgent"})
+check("  a stage that touched no geometry stays greyscale",
+      r3._stage_tint() is None)
+
+section("no agent name is truncated in the live row")
+AGENTS = ("requirementsAgent", "designPlannerAgent", "designReviewAgent",
+          "geometryAgent", "analysisAgent", "critiqueAgent",
+          "materialsPlanningAgent", "materialsAgent", "orchestrator")
+for name in AGENTS:
+    row = render_rich(tui._row("⠹", tui.BRIGHT, name, "step 7", tui.DIM, "4:12"), 100)[0]
+    check(f"  {name} is shown in full", name in row, row)
+
+section("scripts never reach the transcript")
+r4 = tui.Renderer(verbose=True, live=False)
+out = render_rich_capture(lambda: r4.handle(
+    {"kind": "script", "code": "sk = root.sketches.add(root.xYConstructionPlane)"}), 100)
+check("even -v prints nothing for a script", out.strip() == "", repr(out))
+
+section("the footer carries the run time beside the tokens")
+r5 = tui.Renderer(live=False)
+r5.reset()
+r5._run_started = time.monotonic() - 1027
+llm_tokens = tui.llm
+llm_tokens._tokens_used = 4821
+text = r5.tokens_text()
+check("both figures are present", "tokens" in text and ":" in text, text)
+check("  the run time reads as elapsed, not a timestamp", text.startswith("17:0"), text)
 
 report(min_checks=18)

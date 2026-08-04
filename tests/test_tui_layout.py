@@ -107,13 +107,17 @@ check("  ...and it actually reaches near the edge",
 section("the banner sets on one line only when one line fits")
 single_w = len(tui._render_word(tui.WORDMARK)[0])
 check("the single-line banner is measured, not guessed", single_w > 96, f"{single_w}")
-check("  it stacks at 80", len(tui.wordmark(width=80)) == tui._BANNER_ROWS * 2)
-check("  it stacks one cell below its own width",
-      len(tui.wordmark(width=single_w + tui._INDENT - 1)) == tui._BANNER_ROWS * 2)
 check("  and sets on one line at exactly its own width",
       len(tui.wordmark(width=single_w + tui._INDENT)) == tui._BANNER_ROWS)
-check("  the stacked form is narrow enough for an 80-column terminal",
+# ONE line is the requirement; below the big face's width the compact face
+# takes over rather than stacking, which is what stacking used to do at 80.
+check("  one cell below that it drops to the compact face, still one line",
+      len(tui.wordmark(width=single_w + tui._INDENT - 1)) == tui._SMALL_ROWS)
+check("  at 80 it is one line, not two", len(tui.wordmark(width=80)) == tui._SMALL_ROWS)
+check("  and the compact face fits an 80-column terminal",
       max(len(r) for r in tui.wordmark(width=80)) + tui._INDENT <= 80)
+check("  stacking is only reached below the compact face's width",
+      len(tui.wordmark(width=40)) == tui._BANNER_ROWS * 2)
 
 section("every glyph is rectangular")
 # A ragged glyph is nearly invisible in source and unmissable on screen.
@@ -213,7 +217,8 @@ check("message_box does not raise when prompt_toolkit is missing",
       raised is None, f"{type(raised).__name__}: {raised}" if raised else "")
 check("  and still returns what was typed", typed == "design a coffee mug",
       repr(typed))
-check("  the fallback still draws a box", "╭" in drawn and "╰" in drawn)
+check("  the fallback draws the same two rules as the shell",
+      drawn.count("─" * 8) >= 2, drawn)
 check("  and says how to get the pinned one", "pip install" in drawn)
 
 report(min_checks=75)
