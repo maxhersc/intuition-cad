@@ -693,7 +693,7 @@ def banner() -> None:
 
 
 def _footer_parts(renderer: Renderer | None, running: bool) -> tuple[str, str, str]:
-    hint = "ctrl-c to stop" if running else "/help for commands"
+    hint = "ctrl-c to stop" if running else "/ for commands"
     delta = renderer.delta_text() if renderer else ""
     tokens = renderer.tokens_text() if renderer else ""
     return hint, delta, tokens
