@@ -1102,8 +1102,7 @@ def run_demo(text: str, sink, pipeline) -> None:
 # documented as the real one.
 
 COMMANDS: dict[str, str] = {
-    "/stop":  "stop the current run (or press ctrl-c)",
-    "/help":  "show this list",
+    "/stop":  "stop the current run",
     "/clear": "clear the screen",
     "/exit":  "quit",
 }
