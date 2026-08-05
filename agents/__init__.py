@@ -19,6 +19,8 @@ PIPELINE — exact flow as drawn
 
     userPrompt
         → orchestrator
+        → researchAgent                (only when the brief names something
+                                        real to look up — see research.py)
         → requirementsAgent            (may pause to query the user)
         → designPlannerAgent → designIntent + partPlan + parameters
         → designReviewAgent  [design ok? y/n]
@@ -56,6 +58,7 @@ with the orchestrator.
 
 from . import (
     orchestrator,
+    researchAgent,
     requirementsAgent,
     designPlannerAgent,
     designReviewAgent,
@@ -69,6 +72,7 @@ from . import (
 # name → module, in pipeline order
 AGENTS = {
     orchestrator.NAME: orchestrator,
+    researchAgent.NAME: researchAgent,
     requirementsAgent.NAME: requirementsAgent,
     designPlannerAgent.NAME: designPlannerAgent,
     designReviewAgent.NAME: designReviewAgent,

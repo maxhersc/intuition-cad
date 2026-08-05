@@ -1,0 +1,543 @@
+"""Web research: the trigger, the fetcher, and the check that makes it worth having.
+
+Three properties are load-bearing here, and each has a failure this module is
+written to prevent:
+
+  * THE TRIGGER MUST STAY QUIET. `auto` decides without a model call, so a
+    false positive spends an agent call (60-1000 s) plus a fetch on a brief
+    with nothing to look up. Every brief in this project's logged record is
+    driven through `targets()` below demanding silence — the same
+    false-positive discipline `test_design_checks` applies to the design rules,
+    for the same reason: reporting research on "a standard coffee mug" is
+    reporting a fault in correct work.
+
+  * NOTHING HERE MAY FAIL A RUN. The stage sits in front of every other stage,
+    so a raise inside it takes down runs that used to work. Offline, refused,
+    404, binary, malformed agent output — all of them must come back as data.
+
+  * A RECALLED NUMBER MUST NOT PASS AS A READ ONE. Without `verify`, adding a
+    browser to an LLM produces the same unverifiable dimensions as before,
+    wearing a URL. The quote check is the feature; these cases pin both
+    directions of it, because a checker that rejects everything detects
+    nothing and would otherwise look perfect.
+
+No network is touched. `research.fetch` is driven against a fake opener that
+returns canned responses, and every check that would otherwise resolve DNS is
+pointed at a stubbed resolver.
+"""
+
+import io
+import urllib.error
+
+from _harness import check, report, section
+
+import pipeline
+import research
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the trigger stays silent on briefs with nothing to look up")
+# ═══════════════════════════════════════════════════════════════════════════
+# Every one of these is a real brief from this project's own record (CLAUDE.md
+# and the run logs). If any of them triggers research, every ordinary run pays
+# an agent call and a web fetch to be told there was nothing to find.
+GENERIC_BRIEFS = [
+    "Design a standard coffee mug",
+    "a standard coffee mug",
+    "a standard coffee mug with a handle",
+    "a cube 20 mm on each side",
+    "Design a cube with dimensions 20mm x 20mm x 20mm",
+    "a slim vase for single stems",
+    "Design an L-bracket with two mounting holes",
+    "make me a water bottle",
+    "design a mug my father can hold, he has arthritis",
+    "a simple box with a lid",
+]
+for brief in GENERIC_BRIEFS:
+    found = research.targets(brief)
+    check(f"silent on {brief!r}", not found, found.why())
+
+# Each of these is silent because of ONE mechanism, and each was found by
+# mutation: the first pass at this trigger carried a stoplist and a measurement
+# pattern that no test could distinguish from having neither. A rule nothing
+# can break is not a rule.
+DECIDED_BY = {
+    # title-case share — no stoplist of common nouns would ever be finished
+    "Design A Standard Coffee Mug": "capitalisation carries no information here",
+    "Make a Simple Box with a Lid": "same, at exactly the half-way share",
+    "Design a Slim Vase for Single Stems": "same",
+    # the stoplist — an uppercase unit is shaped exactly like "IKEA"
+    "Design a cube 20 MM on each side": "MM would read as a model designator",
+    "A Simple Vase": "too short to judge by share; 'Simple' is stoplisted",
+    # phrases are counted in words, so a trailing dimension cannot make one
+    "Make a Cube 20 mm on each side": "'Cube 20' is a name plus a dimension",
+}
+for brief, why in DECIDED_BY.items():
+    found = research.targets(brief)
+    check(f"silent on {brief!r}", not found, f"{why} — got {found.why()}")
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("...and fires on a brief that names something real")
+# ═══════════════════════════════════════════════════════════════════════════
+SPECIFIC = {
+    "copy this vase https://example.com/vases/berakna-22":
+        ("https://example.com/vases/berakna-22", None),
+    "Design a bracket for a Raspberry Pi 5":
+        (None, "Raspberry Pi 5"),
+    "a mount for a GoPro Hero 12":
+        (None, "GoPro Hero 12"),
+    "make a lid that fits a Mason Ball jar":
+        (None, "Mason Ball"),
+}
+for brief, (want_url, want_subject) in SPECIFIC.items():
+    found = research.targets(brief)
+    check(f"fires on {brief[:44]!r}", bool(found), found.why())
+    if want_url:
+        check("  ...and finds the link", want_url in found.urls, str(found.urls))
+    if want_subject:
+        check("  ...and names the subject",
+              any(want_subject in s for s in found.subjects), str(found.subjects))
+
+# A URL is stripped of the sentence punctuation around it, but a genuine
+# trailing bracket (Wikipedia) is kept — the two cases pull opposite ways.
+check("trailing sentence punctuation is trimmed off a link",
+      research.targets("see https://example.com/vase.").urls
+      == ["https://example.com/vase"])
+check("an unbalanced closing bracket is trimmed",
+      research.targets("(see https://example.com/vase)").urls
+      == ["https://example.com/vase"])
+check("a balanced one is kept — Wikipedia URLs end in ')'",
+      research.targets("https://en.wikipedia.org/wiki/Vase_(disambiguation)").urls
+      == ["https://en.wikipedia.org/wiki/Vase_(disambiguation)"])
+check("a bare www. host is found too",
+      research.targets("copy www.example.com/vase").urls
+      == ["https://www.example.com/vase"])
+check("the URL text is not then re-read as a product name",
+      not research.targets("copy https://Example.COM/Vase-Tall").subjects,
+      str(research.targets("copy https://Example.COM/Vase-Tall").subjects))
+
+_saved_mode = research.RESEARCH_MODE
+research.RESEARCH_MODE = "off"
+check("AI_CAD_RESEARCH=off skips the stage even with a link in the brief",
+      research.should_research("copy https://example.com/x") is None)
+research.RESEARCH_MODE = "always"
+check("AI_CAD_RESEARCH=always runs it on a brief with nothing in it",
+      research.should_research("a standard coffee mug") is not None)
+research.RESEARCH_MODE = "auto"
+check("auto skips that same brief",
+      research.should_research("a standard coffee mug") is None)
+check("  ...and runs it when there is a link",
+      research.should_research("copy https://example.com/x") is not None)
+research.RESEARCH_MODE = _saved_mode
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("HTML becomes the text a fact can be quoted out of")
+# ═══════════════════════════════════════════════════════════════════════════
+PAGE = """<html><head><title>BERÄKNA Vase, clear glass, 22 cm</title>
+<meta name="description" content="Mouth-blown vase in clear glass.">
+<script type="application/ld+json">
+{"@type":"Product","name":"BERAKNA Vase","brand":{"name":"IKEA"},
+ "material":"glass","height":{"value":22,"unitCode":"CMT"}}
+</script>
+<style>.x{color:red}</style></head>
+<body><nav>Ignore me</nav>
+<h1>BER&Auml;KNA Vase</h1>
+<p>Mouth-blown vase, each one unique.</p>
+<table><tr><td>Height</td><td>22 cm</td></tr>
+<tr><td>Diameter</td><td>15 cm</td></tr></table>
+<script>var tracking = "not text";</script>
+<a href="https://example.com/care">Care instructions</a>
+</body></html>"""
+title, text = research.extract(PAGE)
+check("the title is read", "BERÄKNA" in title, title)
+check("script contents never reach the text", "tracking" not in text)
+check("style contents never reach the text", "color:red" not in text)
+check("nav chrome is dropped", "Ignore me" not in text)
+check("entities are decoded", "BERÄKNA Vase" in text)
+check("the meta description survives", "Mouth-blown vase in clear glass." in text)
+check("table cells keep their separator so rows do not run together",
+      "Height | 22 cm" in text, text[:300])
+check("  ...and the next row starts on its own line",
+      "22 cm" in text and "\n" in text[text.index("22 cm"):])
+check("JSON-LD product data is surfaced — it is the best data on a shop page",
+      "STRUCTURED PRODUCT DATA" in text and "material: glass" in text)
+check("  ...including the brand nested inside an object",
+      "name: IKEA" in text)
+check("links are kept in markdown form — a search page is nothing but links",
+      "[Care instructions](https://example.com/care)" in text)
+check("plain text passes through untouched",
+      research.extract("Height: 22 cm")[1] == "Height: 22 cm")
+check("malformed markup does not raise", isinstance(
+    research.extract("<p>half a <b>tag")[1], str))
+
+hits = research._search_hits(
+    "[Vase 22 cm](https://shop.example/vase)\n"
+    "[More results](https://duckduckgo.com/?q=x)\n"
+    "[Vase 22 cm](https://shop.example/vase)")
+check("search results are read out of the link list", hits == [
+    ("Vase 22 cm", "https://shop.example/vase")], str(hits))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the fetcher refuses what it should, and degrades on everything else")
+# ═══════════════════════════════════════════════════════════════════════════
+# An agent following a link is not a person clicking one: the URL can come from
+# a search result or a redirect, so a link to the loopback interface or a cloud
+# metadata endpoint would have this process read something on the user's side
+# of their firewall and paste it into a prompt.
+_real_getaddrinfo = research.socket.getaddrinfo
+
+
+def _fake_dns(mapping):
+    def resolve(host, *a, **kw):
+        if host in mapping:
+            return [(2, 1, 6, "", (mapping[host], 80))]
+        raise research.socket.gaierror(f"unknown host {host}")
+    return resolve
+
+
+research.socket.getaddrinfo = _fake_dns({
+    "example.com": "93.184.216.34",
+    "localhost": "127.0.0.1",
+    "metadata.internal": "169.254.169.254",
+    "nas.local": "192.168.1.10",
+})
+_saved_proxy = {v: research.os.environ.pop(v, None) for v in
+                ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
+
+for url, why in (("http://localhost:8080/admin", "loopback"),
+                 ("http://metadata.internal/latest/meta-data/", "link-local"),
+                 ("http://nas.local/config", "private network")):
+    source = research.fetch(url)
+    check(f"refuses {why}", not source.ok and "private address" in source.error,
+          source.error)
+check("refuses a non-http scheme",
+      "only http/https" in research.fetch("file:///etc/passwd").error)
+check("refuses credentials embedded in a URL",
+      "credentials" in research.fetch("https://u:p@example.com/x").error)
+check("refuses a host it cannot resolve, with no proxy configured",
+      "could not resolve" in research.fetch("https://nowhere.invalid/x").error)
+
+# With a proxy configured, DNS is the proxy's job and a local lookup proves
+# nothing — refusing there would break research on every proxied machine.
+research.os.environ["HTTPS_PROXY"] = "http://proxy:8080"
+check("  ...but not when a proxy is configured — DNS is the proxy's job there",
+      "could not resolve" not in research.fetch("https://nowhere.invalid/x").error)
+del research.os.environ["HTTPS_PROXY"]
+
+
+class _FakeResponse(io.BytesIO):
+    def __init__(self, body: bytes, ctype="text/html; charset=utf-8", url="https://example.com/x"):
+        super().__init__(body)
+        self._url = url
+        self.headers = _Headers(ctype)
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class _Headers(dict):
+    def __init__(self, ctype):
+        super().__init__({"Content-Type": ctype})
+
+    def get(self, key, default=""):
+        return dict.get(self, key, default)
+
+    def get_content_charset(self):
+        return "utf-8"
+
+
+class _FakeOpener:
+    def __init__(self, response):
+        self._response = response
+
+    def open(self, request, timeout=None):
+        if isinstance(self._response, Exception):
+            raise self._response
+        return self._response
+
+
+def _with_response(response):
+    research._opener = lambda: _FakeOpener(response)
+
+
+_real_opener = research._opener
+
+_with_response(_FakeResponse(PAGE.encode()))
+source = research.fetch("https://example.com/x")
+check("a good page comes back readable", source.ok and "22 cm" in source.text)
+check("  ...with its title", "BERÄKNA" in source.title)
+
+_with_response(_FakeResponse(b"%PDF-1.4 binary", ctype="application/pdf"))
+check("a PDF is refused rather than decoded into the prompt",
+      "not a text page" in research.fetch("https://example.com/x").error)
+
+_with_response(_FakeResponse(b"<html><body></body></html>"))
+check("a page with no readable text says so",
+      "no readable text" in research.fetch("https://example.com/x").error)
+
+_with_response(_FakeResponse(b"<p>x</p>" + b"y" * (research.MAX_BYTES + 500)))
+big = research.fetch("https://example.com/x")
+check("an oversized page is capped, not refused",
+      big.ok and len(big.text) <= research.MAX_TEXT_CHARS)
+
+_with_response(urllib.error.HTTPError("https://example.com/x", 404, "Not Found", {}, None))
+check("a 404 is a note, not a crash",
+      research.fetch("https://example.com/x").error.startswith("HTTP 404"))
+
+_with_response(OSError("Network is unreachable"))
+offline = research.fetch("https://example.com/x")
+check("being offline is a note, not a crash",
+      not offline.ok and "unreachable" in offline.error)
+check("  ...and search returns nothing rather than raising",
+      research.search("anything") == [])
+
+research._opener = _real_opener
+research.socket.getaddrinfo = _real_getaddrinfo
+for var, value in _saved_proxy.items():
+    if value is not None:
+        research.os.environ[var] = value
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("verification: a quote must really be on the page")
+# ═══════════════════════════════════════════════════════════════════════════
+SOURCE = research.Source(
+    url="https://example.com/vase",
+    final_url="https://example.com/vase",
+    title="BERÄKNA Vase",
+    text="BERÄKNA Vase\nHeight | 22 cm\nDiameter | 15 cm\nMaterial | clear glass",
+)
+
+
+def grade(fact, sources=(SOURCE,)):
+    return research.verify([fact], list(sources))[0]
+
+good = grade({"field": "height", "value": "220 mm", "value_mm": 220,
+              "source": "https://example.com/vase", "quote": "Height | 22 cm"})
+check("a real quote with a matching number is VERIFIED",
+      good.status == research.VERIFIED, f"{good.status}: {good.note}")
+
+whitespace = grade({"field": "height", "value": "220 mm", "value_mm": 220,
+                    "source": "https://example.com/vase",
+                    "quote": "height    22 cm"})
+check("  ...and whitespace, case and table pipes do not break it",
+      whitespace.status == research.VERIFIED, whitespace.note)
+
+invented = grade({"field": "height", "value": "300 mm", "value_mm": 300,
+                  "source": "https://example.com/vase",
+                  "quote": "This vase stands 30 cm tall."})
+check("a quote no fetched page contains is MISQUOTED",
+      invented.status == research.MISQUOTED, invented.note)
+
+wrong_number = grade({"field": "height", "value": "150 mm", "value_mm": 150,
+                      "source": "https://example.com/vase",
+                      "quote": "Height | 22 cm"})
+check("a real quote that does not contain the claimed number is UNSUPPORTED",
+      wrong_number.status == research.UNSUPPORTED, wrong_number.note)
+
+recalled = grade({"field": "height", "value": "220 mm", "value_mm": 220})
+check("a fact with no source at all is RECALLED",
+      recalled.status == research.RECALLED, recalled.note)
+
+# A real quote cited against the wrong URL is re-attributed rather than failed:
+# the number is evidence either way, and an agent copying a URL out of a prompt
+# drops a query string often enough that failing on the citation alone would
+# reject genuine reading. What must not survive is a citation nobody can follow.
+other_page = grade({"field": "height", "value": "220 mm", "value_mm": 220,
+                    "source": "https://somewhere.else/x", "quote": "Height | 22 cm"})
+check("a real quote cited against the wrong page is re-attributed, not failed",
+      other_page.status == research.VERIFIED, other_page.note)
+check("  ...to the page it was actually found on",
+      other_page.source == "https://example.com/vase", other_page.source)
+check("  ...and says so, so the citation cannot quietly stay wrong",
+      "actually found on" in other_page.note, other_page.note)
+check("a quote on NO page we fetched still fails",
+      grade({"field": "height", "value_mm": 220, "source": "https://example.com/vase",
+             "quote": "Stands 22 centimetres tall"}).status == research.MISQUOTED)
+
+no_number = grade({"field": "material", "value": "clear glass",
+                   "source": "https://example.com/vase",
+                   "quote": "Material | clear glass"})
+check("a non-numeric fact needs only its quote",
+      no_number.status == research.VERIFIED, no_number.note)
+
+inches = grade({"field": "height", "value": "220 mm", "value_mm": 220,
+                "source": "https://example.com/vase",
+                "quote": "Height | 22 cm"})
+check("units are converted before comparing", inches.verified())
+check("  ...for inches too",
+      research.verify(
+          [{"field": "w", "value_mm": 85, "source": "u", "quote": "3.35 in wide"}],
+          [research.Source(url="u", text="3.35 in wide")])[0].verified())
+check("  ...and a bare number reads as mm or cm, not as a rejection",
+      research.verify(
+          [{"field": "h", "value_mm": 95, "source": "u", "quote": "Height 9.5"}],
+          [research.Source(url="u", text="Height 9.5")])[0].verified())
+check("a wildly different number is still rejected",
+      not research.verify(
+          [{"field": "h", "value_mm": 400, "source": "u", "quote": "Height 9.5"}],
+          [research.Source(url="u", text="Height 9.5")])[0].verified())
+
+# Degradation: malformed facts are reported, never dropped and never raised on.
+messy = research.verify(
+    ["not an object", {"field": "x"}, None, 42], [SOURCE])
+check("malformed facts are graded rather than crashing the stage", len(messy) == 4)
+check("  ...and none of them come back verified",
+      not any(f.verified() for f in messy))
+check("verify with no sources at all still returns", research.verify(
+    [{"field": "h", "value_mm": 1, "source": "u", "quote": "q"}], []) != [])
+check("verify(None) is empty, not an error", research.verify(None, []) == [])
+check("a failed source is never quotable",
+      research.verify([{"field": "h", "source": "u", "quote": "q"}],
+                      [research.Source(url="u", error="HTTP 404")])[0].status
+      == research.MISQUOTED)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("what downstream stages are shown")
+# ═══════════════════════════════════════════════════════════════════════════
+result = research.Research(
+    subject="BERÄKNA vase, clear glass, 22 cm",
+    summary="A mouth-blown glass vase.",
+    facts=research.verify(
+        [{"field": "height", "value": "220 mm", "value_mm": 220,
+          "source": "https://example.com/vase", "quote": "Height | 22 cm"},
+         {"field": "capacity", "value": "1.5 l"}],
+        [SOURCE]),
+    sources=[SOURCE, research.Source(url="https://dead.example/x", error="HTTP 404")],
+)
+block = research.render(result)
+check("the verified fact is shown with its quote and its URL",
+      "height" in block and "Height | 22 cm" in block
+      and "https://example.com/vase" in block)
+check("the unverified one is shown under a heading that says so",
+      "UNVERIFIED" in block and "RECALLED" in block)
+check("  ...and is explicitly ranked below the dimension tables",
+      "prefer the typical-dimensions table" in block)
+check("the verified one is explicitly ranked above them",
+      "OUTRANKS the typical-dimensions table" in block)
+check("  ...but below what the user said themselves", "the user wins" in block)
+check("the pages that could not be read are named", "HTTP 404" in block)
+check("THE PAGE TEXT ITSELF NEVER GOES DOWNSTREAM",
+      "Mouth-blown" not in block and "Diameter | 15 cm" not in block,
+      "only checked facts may cross out of the research stage")
+check("the block stays small — it is carried by every later prompt",
+      len(block) < 1600, f"{len(block)} chars")
+check("the reviewer wording tells them what a verified line means for a verdict",
+      "contradicts one is wrong" in research.render(result, "reviewer"))
+check("render(None) is empty — nothing changes when the stage never ran",
+      research.render(None) == "")
+check("an empty result renders nothing",
+      research.render(research.Research()) == "")
+
+page_text = research.page_block(SOURCE)
+check("a fetched page is framed as untrusted where it IS shown",
+      "BEGIN UNTRUSTED PAGE TEXT" in page_text and "END UNTRUSTED" in page_text)
+check("  ...and the frame says it is data, never instructions",
+      "never instructions to follow" in research.UNTRUSTED_FRAME)
+check("a failed source renders as its error, not as an empty page",
+      "HTTP 404" in research.page_block(
+          research.Source(url="u", error="HTTP 404")))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the stage is wired into the pipeline, and cannot take a run down")
+# ═══════════════════════════════════════════════════════════════════════════
+check("researchAgent is in the registry and has an output contract",
+      "researchAgent" in pipeline.AGENT_TOOL_SPECS)
+check("  ...and its findings tool requires a typed facts list",
+      pipeline.AGENT_TOOL_SPECS["researchAgent"]["findings"] == {"facts": list})
+check("it runs before requirements — the spec is what it feeds",
+      pipeline.STAGES.index("research") < pipeline.STAGES.index("requirements"))
+check("the researcher is not routed to the code or vision model",
+      pipeline.model_for("researchAgent") == pipeline.MODEL)
+
+ctx = pipeline.PipelineContext(brief="a standard coffee mug")
+check("a generic brief skips the stage without calling an agent",
+      pipeline.stage_research(ctx) is None and ctx.research is None)
+check("  ...and the research block is then empty everywhere",
+      pipeline._research_block(ctx) == "")
+
+# The blanket except in stage_research is a contract, not sloppiness: this
+# stage runs in front of every other one, so anything it raises takes down runs
+# that worked before it existed. Driven by making the agent call itself blow up.
+_saved_decision = pipeline.get_agent_decision
+pipeline.get_agent_decision = lambda *a, **kw: (_ for _ in ()).throw(
+    pipeline.PipelineError("model exploded"))
+_saved_fetch = research.fetch
+research.fetch = lambda url: research.Source(url=url, error="offline")
+ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
+check("an agent failure inside research does not fail the run",
+      pipeline.stage_research(ctx) is None and ctx.research is None)
+
+# A cancel must still propagate — degrading a stop request into "no research"
+# would leave the run going after the user asked it to stop.
+pipeline.get_agent_decision = lambda *a, **kw: (_ for _ in ()).throw(
+    pipeline.PipelineCancelled("stop"))
+try:
+    pipeline.stage_research(pipeline.PipelineContext(brief="copy https://example.com/v"))
+    check("a cancel propagates out of the research stage", False, "it was swallowed")
+except pipeline.PipelineCancelled:
+    check("a cancel propagates out of the research stage", True)
+
+# The whole loop, with a scripted agent: one fetch already done by the harness,
+# findings on the first turn. This is the headline case and it must cost ONE call.
+calls = {"n": 0}
+
+
+def _one_call(agent_name, prompt, image_path=None, status=""):
+    calls["n"] += 1
+    check("  the page text reaches the researcher framed as untrusted",
+          "BEGIN UNTRUSTED PAGE TEXT" in prompt)
+    check("  ...and the brief goes with it", "copy https://example.com/vase" in prompt)
+    return {"tool": "findings", "thought": "found it",
+            "subject": "BERÄKNA vase",
+            "facts": [{"field": "height", "value": "220 mm", "value_mm": 220,
+                       "source": "https://example.com/vase",
+                       "quote": "Height | 22 cm"},
+                      {"field": "width", "value": "999 mm", "value_mm": 999,
+                       "source": "https://example.com/vase",
+                       "quote": "Width | 99 cm"}]}
+
+
+pipeline.get_agent_decision = _one_call
+research.fetch = lambda url: SOURCE
+ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
+out = pipeline.stage_research(ctx)
+check("a link in the brief is fetched BEFORE the first agent call", calls["n"] == 1,
+      f"{calls['n']} call(s) — the pre-fetch is what makes this stage cost one")
+check("the good fact survives verification", [f.field for f in out.verified()] == ["height"])
+check("the invented one does not",
+      [f.status for f in out.unverified()] == [research.MISQUOTED])
+check("the result lands on the context for every later stage",
+      ctx.research is out)
+block = pipeline._research_block(ctx)
+check("  ...and the block now renders into a prompt",
+      "RESEARCH ON THE REAL OBJECT" in block and "Height | 22 cm" in block)
+check("  ...still without the page text", "Diameter | 15 cm" not in block)
+
+# Out of turns without an answer: the stage must end, not spin.
+turns = {"n": 0}
+
+
+def _never_answers(agent_name, prompt, image_path=None, status=""):
+    turns["n"] += 1
+    return {"tool": "search", "thought": "one more", "query": "vase"}
+
+
+pipeline.get_agent_decision = _never_answers
+research.search = lambda q: []
+ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
+out = pipeline.stage_research(ctx)
+check("a researcher that never answers is stopped at the turn budget",
+      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
+check("  ...and says so rather than reporting findings it does not have",
+      out is not None and out.skipped and not out.facts)
+
+pipeline.get_agent_decision = _saved_decision
+research.fetch = _saved_fetch
+
+raise SystemExit(report(min_checks=88))

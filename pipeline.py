@@ -1,11 +1,13 @@
 """
 Nurbs — multi-agent design pipeline harness.
 
-This is the runtime that drives the nine agents in `agents/` through the exact
+This is the runtime that drives the ten agents in `agents/` through the exact
 pipeline they were written for:
 
     userPrompt
       -> orchestrator            (chat vs. design triage; user-facing channel)
+      -> researchAgent           (brief  -> checked facts) [only when the brief
+                                                            names something real]
       -> requirementsAgent       (brief  -> spec)          [may pause]
       -> designPlannerAgent      (spec   -> plan)          [may pause]
       -> designReviewAgent       (plan   -> design gate)   [replan loop]
@@ -55,6 +57,13 @@ Design decisions the harness commits to (documented so they're easy to change):
     VISION_MODEL and ignore text_model entirely, which would silently take
     geometryAgent/materialsAgent off NVIDIA_CODE_MODEL; a vision model writes
     worse Fusion API code, and the builders work from the plan anyway.
+  * Research runs BEFORE requirements and only when the brief names something
+    real to look up — a link, a brand and model, something the part must fit.
+    The trigger is deterministic (research.should_research), so an ordinary
+    brief spends no agent call on it, and every fact the researcher reports is
+    verified against the page text the harness fetched itself. Only the checked
+    facts travel downstream, never the pages. Nothing in that stage may fail a
+    run; see stage_research.
   * The design gate runs BEFORE the build, on the plan text alone. Every other
     review here is remedial — it patches built geometry. This one is the only
     place a weak design can still be redesigned rather than patched, and it
@@ -71,6 +80,13 @@ from pathlib import Path
 
 import design_checks
 import llm
+import research
+# Imported by name as well as by module, because `PipelineContext.research`
+# shadows the module inside its own annotation: in a class body the ASSIGNMENT
+# is executed before the annotation is evaluated, so `research: research.X`
+# looks the name up after `research` has already been bound to None and fails
+# at import time with "NoneType has no attribute".
+from research import Research
 from llm import (
     PipelineCancelled,
     PipelineError,
@@ -137,6 +153,13 @@ MAX_PHASE_BUILDER_STEPS = 60
 MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
 MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
+# fetch/search turns the researcher gets before the harness takes what it has.
+# Small, and for the same reason every other budget here is: an agent call is
+# 60-1000 s, and this stage runs BEFORE anything is built, so every turn it
+# spends is one the user waits through with nothing on screen. The common case
+# costs ONE call — the harness pre-fetches the link in the brief, so the
+# researcher's first turn already has the page in front of it and can answer.
+MAX_RESEARCH_STEPS     = 4
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
@@ -180,6 +203,13 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "chat":         {"message": str},
         "start_design": {"brief": str},
         "resume":       {"answer": str},
+    },
+    "researchAgent": {
+        "fetch":    {"url": str},
+        "search":   {"query": str},
+        "findings": {"facts": list},
+        "skip":     {"reason": str},
+        "pause":    {"question": str},
     },
     "requirementsAgent": {
         "requirements": {"spec": dict},
@@ -228,6 +258,11 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
 #: single-letter "issues" — the identical failure the `steps` entry above
 #: records, on a field no fix had ever reached because it is not required.
 AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
+    # `facts` is required and typed above; these two are the prose around it.
+    # A `subject` emitted as a list would be rendered into every later prompt
+    # as its repr, which is the same class of quiet damage the `issues` entry
+    # below records.
+    "researchAgent":     {"findings": {"subject": str, "summary": str}},
     "designReviewAgent": {"verdict": {"issues": list}},
     "analysisAgent":     {"verdict": {"issues": list}},
     "geometryAgent":     {"done": {"summary": str}},
@@ -284,6 +319,10 @@ class PipelineContext:
     requirements: dict | None = None
     plan: dict | None = None
     materials_plan: dict | None = None
+    # What the researchAgent found out about the real object, already graded by
+    # `research.verify`. None when the stage never ran, which is the ordinary
+    # case: a generic brief has nothing to look up.
+    research: Research | None = None
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
     reference_image: Path | None = None
@@ -767,6 +806,30 @@ def _brief_block(ctx: PipelineContext) -> str:
     )
 
 
+def _research_block(ctx: PipelineContext, audience: str = "maker") -> str:
+    """What the harness READ about the real object, for the stages that decide.
+
+    The same argument as `_brief_block`, one source further out. A researched
+    dimension is the only kind this pipeline has that describes *this* object
+    rather than its family: the tables in `design_knowledge` say what a vase is
+    usually like, and nothing anywhere could say how tall THAT vase is.
+
+    Only the graded facts travel — never the pages they came from. A fetched
+    page is 5-8 k characters and there may be several; the facts are a few
+    hundred. Carrying the pages instead would put a stage's whole context
+    budget into every prompt downstream of it, which is the problem CLAUDE.md
+    measures at 49% of a builder prompt and spent a release fixing.
+
+    Silent when the stage never ran, so nothing changes for the ordinary brief.
+    """
+    if ctx.research is None:
+        return ""
+    body = research.render(ctx.research, audience)
+    if not body.strip():
+        return ""
+    return _hr("RESEARCH ON THE REAL OBJECT — FETCHED AND CHECKED") + "\n" + body
+
+
 def _design_intent_block(ctx: PipelineContext) -> str:
     """The form the planner committed to — reviewers check the part against it."""
     intent = (ctx.plan or {}).get("design_intent")
@@ -907,6 +970,11 @@ def _intent_block(ctx: PipelineContext, phase: str) -> str:
         _hr("WHAT THIS SHOULD BE (requirements)")
         + "\n" + json.dumps(ctx.requirements, indent=2)
         + _brief_block(ctx)
+        # The reviewers get the checked facts for the same reason they get the
+        # brief: on a "copy this one" request, whether the part reads as the
+        # real object is the judgement being asked for, and a VERIFIED
+        # dimension is the only thing here that describes THAT object.
+        + _research_block(ctx, "reviewer")
         + _design_intent_block(ctx)
         + _envelope_check(ctx)
         + _geometry_check_block(ctx)
@@ -1013,6 +1081,172 @@ def _merge_measured(measured: list[str], issues: list[str]) -> list[str]:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Stage: researchAgent — the real object, before anyone specifies a generic one
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _research_task_block(targets: research.Targets,
+                         sources: list[research.Source],
+                         hits: list[tuple[str, list]],
+                         qa: list[tuple[str, str]],
+                         turns_left: int) -> str:
+    """Everything the researcher has been given so far, framed as untrusted.
+
+    The pages go in here and nowhere else. This prompt is the only one in the
+    system that carries raw web text, which is what makes the untrusted-data
+    framing a boundary rather than a slogan: exactly one prompt has to say it,
+    and only checked facts cross out of this stage.
+    """
+    parts = [_hr("WHAT THE BRIEF GIVES YOU TO WORK ON")]
+    parts.append(f"Links in the brief: {', '.join(targets.urls) or '(none)'}")
+    parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
+
+    if sources:
+        parts.append(_hr("PAGES THE HARNESS HAS FETCHED FOR YOU"))
+        parts.append(research.UNTRUSTED_FRAME)
+        for source in sources:
+            parts.append("\n" + research.page_block(source))
+    if hits:
+        parts.append(_hr("SEARCH RESULTS"))
+        for query, results in hits:
+            parts.append(f"\nQuery: {query}")
+            if not results:
+                parts.append("  (no results — the search returned nothing usable)")
+            for title, url in results:
+                parts.append(f"  - {title}\n    {url}")
+        parts.append(
+            "\nA result title and URL are not a source. Fetch the one that "
+            "looks like the product's own page before quoting anything from it."
+        )
+    parts.append(_qa_block(qa))
+    parts.append(_hr("YOUR TASK"))
+    parts.append(
+        f"You have {turns_left} turn(s) left, including this one. "
+        + ("Emit `findings` now if what you have been shown answers the "
+           "question — it usually does. " if sources else "")
+        + "If there is nothing here worth looking up, emit `skip` and the run "
+          "continues on the dimension tables, which is a perfectly good outcome."
+    )
+    if turns_left <= 1:
+        parts.append(
+            "THIS IS YOUR LAST TURN. A `fetch` or a `search` now is thrown "
+            "away — the harness takes whatever facts it has and moves on. "
+            "Emit `findings` with what you can quote, or `skip`."
+        )
+    return "\n".join(p for p in parts if p)
+
+
+def stage_research(ctx: PipelineContext, log=None) -> research.Research | None:
+    """Look up the real object the brief names, if it names one.
+
+    Returns None — having spent nothing, emitted nothing and drawn nothing —
+    when the brief has no link and no proper noun in it, which is most briefs.
+    That trigger is deterministic (`research.should_research`) so the ordinary
+    run does not pay an agent call to be told there is nothing to research.
+
+    NOTHING HERE MAY FAIL THE RUN. Research is an enhancement over a pipeline
+    that worked without it: no network, a dead link, a malformed answer from
+    the agent, an unreachable search engine and a page of JavaScript all end
+    the same way — a note, and the run continues on the dimension tables. The
+    blanket except below is that contract, and it is why the stage sits outside
+    the design gate's guarantees rather than inside them.
+    """
+    targets = research.should_research(ctx.brief)
+    if targets is None:
+        return None
+
+    _stage_banner("Research", "researchAgent")
+    try:
+        result = _run_research(ctx, targets, log)
+    except PipelineCancelled:
+        raise                       # a stop request is not a research failure
+    except Exception as exc:        # noqa: BLE001 — see the docstring
+        emit("note", text=f"Research skipped ({type(exc).__name__}: {exc}). "
+                          "Continuing from the dimension tables.")
+        return None
+
+    ctx.research = result
+    emit("research",
+         subject=result.subject,
+         verified=len(result.verified()),
+         unverified=len(result.unverified()),
+         skipped=result.skipped,
+         sources=[s.final_url or s.url for s in result.read()])
+    if log:
+        log("researchAgent",
+            {"tool": "findings", "subject": result.subject,
+             "summary": result.summary, "skipped": result.skipped},
+            {"facts": [vars(f) for f in result.facts],
+             "sources": [{"url": s.url, "final_url": s.final_url,
+                          "title": s.title, "error": s.error,
+                          "chars": len(s.text)} for s in result.sources]})
+    return result
+
+
+def _run_research(ctx: PipelineContext, targets: research.Targets,
+                  log=None) -> research.Research:
+    """The bounded fetch/search/answer loop. Wrapped by stage_research."""
+    sources: list[research.Source] = []
+    hits: list[tuple[str, list]] = []
+    qa: list[tuple[str, str]] = []
+    result = research.Research()
+
+    def _fetch(url: str) -> None:
+        if any(s.url == url or s.final_url == url for s in sources):
+            return              # already read; re-reading buys nothing
+        source = research.fetch(url)
+        sources.append(source)
+        emit("source", url=url, title=source.title, ok=source.ok,
+             error=source.error, chars=len(source.text))
+
+    # The link in the brief is fetched BEFORE the first agent call, so the
+    # headline case — "copy this vase <url>" — costs exactly one call: the
+    # researcher's first turn already has the page in front of it.
+    for url in targets.urls:
+        raise_if_cancelled()
+        _fetch(url)
+
+    for turn in range(MAX_RESEARCH_STEPS):
+        raise_if_cancelled()
+        prompt = (_instructions("researchAgent")
+                  + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
+                  + "\n" + _research_task_block(targets, sources, hits, qa,
+                                                MAX_RESEARCH_STEPS - turn))
+        decision = get_agent_decision("researchAgent", prompt,
+                                      status="researching...")
+        _thought(decision.get("thought", ""))
+        tool = decision["tool"]
+
+        if tool == "findings":
+            result.subject = str(decision.get("subject") or "").strip()
+            result.summary = str(decision.get("summary") or "").strip()
+            result.facts = research.verify(decision.get("facts"), sources)
+            break
+        if tool == "skip":
+            result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
+            break
+        if tool == "fetch":
+            _fetch(str(decision.get("url") or ""))
+            continue
+        if tool == "search":
+            query = str(decision.get("query") or "").strip()
+            hits.append((query, research.search(query)))
+            emit("note", detail=True, text=f"searched: {query}")
+            continue
+        if tool == "pause":
+            qa.append((decision["question"], ask_user(decision["question"])))
+            continue
+    else:
+        # Out of turns with no answer. Everything read is still worth keeping:
+        # the run log records which pages were fetched, and `render` reports
+        # that nothing was verified rather than implying the object is unknown.
+        result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} turns "
+                          "without producing findings")
+
+    result.sources = sources
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Stage: requirementsAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -1036,6 +1270,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             _instructions("requirementsAgent")
             + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
             + ref_note
+            + _research_block(ctx)
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nProduce the requirements JSON now, or pause to ask a question."
@@ -1078,6 +1313,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
             _instructions("designPlannerAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
+            + _research_block(ctx)
             + (_hr("REFERENCE PHOTO") + "\nThe user attached the photo shown to you as an image. The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
@@ -1187,6 +1423,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 _instructions("designReviewAgent")
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
                 + _brief_block(ctx)
+                + _research_block(ctx, "reviewer")
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
                 + _plan_check_block(_findings)
                 + _gate_history_block(_prev_plan, _prev_issues)
@@ -2393,6 +2630,7 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
             _instructions("materialsPlanningAgent")
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
+            + _research_block(ctx)
             + _design_intent_block(ctx)
             + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
             + (_hr("REFERENCE PHOTO")
@@ -2426,8 +2664,8 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
 
 #: Stages in order, so a run log can say how far a run got rather than leaving
 #: the reader to infer it from which step directories happen to exist.
-STAGES = ("requirements", "plan", "design gate", "geometry", "materials plan",
-          "materials", "finished")
+STAGES = ("research", "requirements", "plan", "design gate", "geometry",
+          "materials plan", "materials", "finished")
 
 
 def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
@@ -2460,6 +2698,26 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         lines.append(f"part:   {ctx.requirements.get('part', '?')}")
     if ctx.materials_plan:
         lines.append(f"material: {ctx.materials_plan.get('material', '?')}")
+
+    # What was looked up, and — the part that matters when a dimension turns
+    # out wrong — whether it was actually READ or merely recalled. Without the
+    # per-fact status this section would be indistinguishable from the model
+    # having made the numbers up, which is precisely the failure the check
+    # exists to make visible.
+    if ctx.research is not None:
+        good, bad = ctx.research.verified(), ctx.research.unverified()
+        lines.append("")
+        lines.append(f"research: {ctx.research.subject or '(no subject named)'}"
+                     f" — {len(good)} verified, {len(bad)} unverified")
+        if ctx.research.skipped:
+            lines.append(f"  skipped: {ctx.research.skipped}")
+        for source in ctx.research.sources:
+            state = f"{len(source.text)} chars" if source.ok else f"FAILED: {source.error}"
+            lines.append(f"  read {source.final_url or source.url}  ({state})")
+        for fact in ctx.research.facts:
+            lines.append(f"  [{fact.status}] {fact.field} = {fact.value}"
+                         + (f"  ({fact.note})" if fact.note else ""))
+
     if ctx.attempts:
         lines.append("")
         lines.append("build attempts:")
@@ -2494,7 +2752,7 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
 
 
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
-    """Run the nine-agent pipeline for *brief*. Returns a summary string.
+    """Run the ten-agent pipeline for *brief*. Returns a summary string.
 
     *reference_image*, when given, is a photo the user attached; the
     requirements stage shows it to the vision model to read the part's shape.
@@ -2533,25 +2791,30 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     # exactly the ones that left no verdict in the log.
     try:
         ctx.stage = STAGES[0]
-        stage_requirements(ctx, log=log)
+        # Skips itself, silently and without an agent call, unless the brief
+        # actually names something to look up. See research.should_research.
+        stage_research(ctx, log=log)
         raise_if_cancelled()
         ctx.stage = STAGES[1]
-        stage_plan(ctx, log=log)
+        stage_requirements(ctx, log=log)
         raise_if_cancelled()
         ctx.stage = STAGES[2]
-        stage_design_gate(ctx, log)
+        stage_plan(ctx, log=log)
         raise_if_cancelled()
         ctx.stage = STAGES[3]
-        build_and_review("geometryAgent", ctx, "geometry", log)
+        stage_design_gate(ctx, log)
         raise_if_cancelled()
         ctx.stage = STAGES[4]
-        stage_materials_planning(ctx, log=log)
+        build_and_review("geometryAgent", ctx, "geometry", log)
         raise_if_cancelled()
         ctx.stage = STAGES[5]
+        stage_materials_planning(ctx, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[6]
         build_and_review("materialsAgent", ctx, "materials", log)
 
         # ── finishDesign ─────────────────────────────────────────────────
-        ctx.stage = STAGES[6]
+        ctx.stage = STAGES[7]
         ctx.refresh_state()
         part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
         material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
