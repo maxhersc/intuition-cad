@@ -439,7 +439,8 @@ if "ask_user" in demo_src:                 # the real pause path, not faked
     demo_kinds |= {"pause", "pause_answered"}
 for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
              "script", "script_result", "verdict", "proposals", "render",
-             "materials_plan", "pipeline_done", "pause", "research", "source"):
+             "materials_plan", "pipeline_done", "pause", "research", "source",
+             "photo"):
     check(f"  demo exercises `{kind}`", kind in demo_kinds)
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
@@ -666,6 +667,70 @@ check("requirementsAgent is told where a verified number ranks",
       "OUTRANKS" in agents.requirementsAgent.INSTRUCTIONS
       or "VERIFIED line" in agents.requirementsAgent.INSTRUCTIONS)
 
+section("the product photo: provenance is provable, scale is not")
+# The image half of research turns on one distinction the harness must keep:
+# it can PROVE a picture was fetched in this run, and it can prove nothing
+# about what a picture measures. OBSERVED asserts the first and the rejection
+# of a photo-sourced dimension enforces the second. Both are driven.
+_shot = research.Photo(url="https://ex.com/v.jpg", path="/tmp/v.png",
+                       page="https://ex.com/v", width=800, height=600)
+_page = research.Source(url="https://ex.com/v", final_url="https://ex.com/v",
+                        text="Height | 22 cm")
+_photo_facts = research.verify(
+    [{"field": "stance", "value": "upright", "source": "https://ex.com/v.jpg"},
+     {"field": "height", "value_mm": 220, "source": "https://ex.com/v.jpg"}],
+    [_page], [_shot])
+check("a form claim citing the fetched photo is OBSERVED",
+      _photo_facts[0].status == research.OBSERVED, _photo_facts[0].status)
+check("a DIMENSION citing it is rejected — a photograph has no scale",
+      _photo_facts[1].status == research.UNSUPPORTED, _photo_facts[1].status)
+check("  ...and the researcher's prompt states that same rule",
+      "no scale" in researcher and "value_mm" in researcher)
+check("  ...and the harness tells it so where the photo is handed over",
+      "must NOT read a dimension off it" in PIPELINE_SRC_REF)
+check("OBSERVED is never presented as VERIFIED",
+      research.OBSERVED != research.VERIFIED
+      and research.OBSERVED not in research.render(
+          research.Research(facts=research.verify(
+              [{"field": "h", "value_mm": 220, "source": "https://ex.com/v",
+                "quote": "Height | 22 cm"}], [_page]))))
+
+# The image fetcher must not become a second, weaker route to the network: the
+# photo's URL comes off a page, so it is exactly as attacker-influenced as the
+# page URL was. One guard, one redirect handler, one size cap.
+RESEARCH_SRC = (ROOT / "research.py").read_text(encoding="utf-8")
+check("page and image fetches share one guarded reader",
+      RESEARCH_SRC.count("def _read(") == 1
+      and RESEARCH_SRC.count("_opener().open(") == 1,
+      "a second call site is a second place the address guard must be repeated")
+check("  ...and the address check is written exactly once",
+      RESEARCH_SRC.count("_validate(url)") == 1)
+check("SVG is not fetchable — it is XML that can carry script",
+      "image/svg" not in str(research.IMAGE_TYPES))
+check("a fetched photo is re-encoded through Pillow, not passed through",
+      "img.save(dest" in RESEARCH_SRC and "img.load()" in RESEARCH_SRC,
+      "the content-type header is a claim; decoding is the proof")
+check("  ...and without Pillow the feature switches off",
+      "Pillow is not installed" in RESEARCH_SRC)
+
+# The two pictures mean different things, and four prompts used to assert the
+# wrong one. This is the exact class of claim this module exists to catch.
+check("the photo's provenance is described in one place",
+      PIPELINE_SRC_REF.count("def _photo_origin") == 1)
+check("  ...and no prompt still hardcodes that the user attached it",
+      PIPELINE_SRC_REF.count("The user attached the photo") == 1,
+      "only _photo_origin may say that, and only when it is true")
+_mine = pipeline.PipelineContext(brief="b", reference_image=__file__)
+_theirs = pipeline.PipelineContext(brief="b")
+_theirs.photo_is_researched = True
+check("a user photo is described as the user's",
+      "The user attached" in pipeline._photo_origin(_mine))
+check("a fetched one is described as evidence, not as a preference",
+      "not one the user chose" in pipeline._photo_origin(_theirs))
+check("the reviewers' WANTED cell is fed from the same ref_photo()",
+      PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2,
+      "which is what makes a fetched photo reach the built-part comparison")
+
 section("the defect rubric the reviewers share")
 from agents.design_knowledge import DESIGN_DEFECTS, DESIGN_REVIEW_RUBRIC  # noqa: E402
 
@@ -724,4 +789,4 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=290))
+raise SystemExit(report(min_checks=305))

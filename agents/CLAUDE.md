@@ -108,6 +108,14 @@ the harness supplies it.
   runs would remove the agent's only reason to quote rather than recall.
   It is told to `skip` a generic brief on purpose: importing one product's
   numbers into "a coffee mug" makes that design worse, not better.
+  **It is also the only agent shown a picture it did not render.** When the
+  page names its own product photo the harness fetches it and attaches it, so
+  this one call runs on `NVIDIA_VISION_MODEL` — harmless here, unlike for a
+  builder, because this agent emits prose and a small JSON object rather than
+  Fusion API Python. Its prompt spends a section on the one rule that keeps
+  that honest: report FORM from the picture and never a dimension, because a
+  photograph has no scale in it. The harness enforces it rather than trusting
+  it — a fact citing the photo with a `value_mm` comes back UNSUPPORTED.
 - **Separation of concerns is deliberate.** `geometryAgent` is told *not* to
   apply materials; `materialsAgent` is told *not* to change geometry. Keeping
   each agent's job narrow keeps its context small and focused — don't merge them.

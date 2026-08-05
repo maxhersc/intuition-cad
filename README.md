@@ -483,6 +483,37 @@ Some details worth knowing:
   JavaScript, a malformed answer: all of them end with a note and a run that
   continues on the dimension tables. Set `AI_CAD_RESEARCH=off` to disable it.
 
+### It looks at the product photo too
+
+When the page names its own product picture (`og:image`, schema.org `image`, or
+the largest `srcset` candidate), the harness downloads it, re-encodes it through
+Pillow, downscales it, and shows it to the researcher as an image. That answers
+what no spec table can — silhouette, proportion, stance, how the parts meet,
+colour, finish.
+
+**And if you did not attach a reference photo yourself, the fetched one becomes
+your reference photo.** It then reaches the planner, the design gate and the
+materials stage, and is composited into the reviewers' contact sheet as the
+`WANTED` cell — so on a "copy this one" request, the built part is finally
+compared against a picture of the thing you linked to. Your own photo is never
+replaced: the two are different claims (yours says what you want, a fetched one
+says what that object looks like), and the prompts are told which they are
+looking at.
+
+Claims read off a photo are recorded **OBSERVED**, never VERIFIED — and the
+harness **rejects any of them that carries a dimension.** A photograph has no
+scale in it: the same picture is a thimble or a water tower. A size "read off"
+one would be a guess wearing the authority of a fetched image, which is the
+exact failure the quote check exists to prevent, arriving by a different door.
+Numbers still have to come from a quote in the page text.
+
+The picture goes through the same guards as the page — private-address refusal
+on every hop, a size cap, a content-type allowlist (no SVG: it is XML that can
+carry script) — and one more that a header cannot give you: it must actually
+decode as an image, because a `Content-Type` is a claim, not proof. Without
+Pillow the whole thing switches off rather than putting unvalidated bytes in
+front of a model. Set `AI_CAD_RESEARCH_IMAGES=0` to turn it off.
+
 ---
 
 ## Configuration
@@ -501,6 +532,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real — a link, a brand and model, or something the part must fit. See below. |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
+| `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch the product photo off the page and show it to the researcher. Needs Pillow; switches itself off without it. |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).

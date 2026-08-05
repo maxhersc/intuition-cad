@@ -69,6 +69,10 @@ REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
 RESPONSE_PATH = Path(__file__).with_name("fusion_response.json")
 RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
+#: A product photo the research stage fetched off a page. Kept separate from
+#: REFERENCE_PATH so a fetched picture can never overwrite the one the user
+#: attached — the two mean different things (see pipeline.PipelineContext).
+RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
 LOG_DIR       = Path(__file__).with_name("self_correction_logs")
 
 # Orthographic companions to RENDER_PATH, written by the same save_render() in

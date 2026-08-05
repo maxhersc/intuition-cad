@@ -655,6 +655,37 @@ Six things are load-bearing:
   dimension tables. `test_contracts` asserts the shape of that except clause,
   because narrowing it is the natural-looking edit that breaks the contract.
 
+**The researcher also SEES the product photo, and the rule that makes that
+safe is that a picture proves provenance and never scale.** When a page names
+its own image (`og:image`, schema.org `image`, the widest `srcset` candidate)
+the harness fetches it, re-encodes it through Pillow — a `Content-Type` is a
+claim, decoding is the proof — downscales it, and attaches it to the
+researcher's call. Claims read off it are `OBSERVED`, a status that is
+deliberately **not** a tier of `VERIFIED`: a quote is checked character by
+character and nothing equivalent exists for an image, so inventing a weaker
+check that still returned VERIFIED would dissolve the one distinction this
+module exists to hold. What the harness *can* prove is that the picture was
+fetched in this run, and `OBSERVED` asserts that and no more. The rule that
+follows is enforced, not merely asked for: **a fact citing the photo and
+carrying a `value_mm` is rejected** (`UNSUPPORTED`), because a photograph has
+no scale in it and a size taken from one is a guess wearing the authority of a
+fetched image. `OBSERVED` is also excluded from `unverified()` — filing it with
+the guesses would tell every later stage to discount the object's actual form,
+which is the whole reason the photo was fetched.
+
+**The fetched photo then becomes `ctx.reference_image` when the user attached
+none**, which is where it earns its keep for free: `ctx.ref_photo()` is already
+wired to the planner, the design gate and the materials stage, and composited
+into the reviewers' contact sheet as the `WANTED` cell — the cell that was
+empty on every "copy this one" request until now. **The user's own photo is
+never overwritten**, and that is not politeness: the two are different claims,
+one a statement of what they want and one evidence about what the linked object
+looks like. `ctx.photo_is_researched` tells the prompts which they hold, via
+`_photo_origin` — four prompts asserted "the user attached the photo", which
+stopped being true the moment this landed, and that is exactly the class of
+false claim `test_contracts` exists to catch. Off with
+`AI_CAD_RESEARCH_IMAGES=0`, and off by itself without Pillow.
+
 One Python trap, since it cost an import-time crash: `PipelineContext.research`
 shadows the `research` module **inside its own annotation**. In a class body the
 assignment executes before the annotation is evaluated, so `research:
