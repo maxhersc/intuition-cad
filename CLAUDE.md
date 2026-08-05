@@ -262,9 +262,14 @@ Two gotchas that bite constantly:
   of decision/response pairs with **no verdict on it at all**, and "where did
   this get to, and why did it stop" meant reading the pile backwards.
   `_write_outcome` records how the run ended, the stage it was in when it
-  stopped, and every build attempt with its steps/scripts/failures — the last
+  stopped, every build attempt with its steps/scripts/failures — the last
   of these because `ctx.build_outcome` holds only the *latest*, which is what
-  the agents need and loses the phase that took three tries. Best-effort by
+  the agents need and loses the phase that took three tries — and **what the
+  run cost, per agent** (`llm.format_usage_table`: calls, tokens, seconds,
+  seconds-per-call, ordered worst-first by seconds because these runs are
+  abandoned on wall clock, not on tokens). That last section is why a logged
+  run can now say anything at all about the model question; see **The loop has
+  to close** above. Best-effort by
   construction, and the exception is re-raised untouched: a run already ending
   badly must not end worse because its epitaph could not be written, and
   swallowing the error to write a file would be a worse bug than the one being
@@ -369,6 +374,41 @@ size, ~25 000 characters saved at the 40-step cap. Steps recorded without a
 digest, and the `pause` step whose `state_text` is the user's *answer* rather
 than a state, still render in full.
 
+**What that fix left behind was one 450-char script preview per step, and
+`llm.format_history` now compacts those too.** Measured on the current code, a
+geometry builder's prompt is **36 949 characters at step 1 and 73 171 at step
+40** — the history is 49.5% of it by the cap. The agentic-retrieval literature
+handles this with the same move twice over: AgenticRAG's harness watches its
+token budget and, at the threshold, drops every tool message not tied to a
+reference the model asked to keep; A-RAG's context tracker answers a re-read
+with a notice instead of the content. Both keep what is still being cited and
+drop the rest, and here the harness knows exactly which steps those are, so it
+is a rule rather than a threshold: **a FAILED step keeps its script source at
+any age** — that source is what `_retry_block`, `explain_fusion_error` and the
+repeat detection all read, and a rebuild must not re-learn the previous
+attempt's dead ends — **the last `HISTORY_FULL_STEPS` (8) keep theirs whatever
+their status**, and an older step that *succeeded* keeps its thought, result,
+output and digest and loses only the source. What a superseded success has to
+carry is that it happened and what it left behind; the digest is that. Worth
+**10 136 characters at the 40-step cap, 14% of the whole prompt** and 29% of
+the history.
+That window is set from what reads it, not chosen: `_retry_block` escalates at
+`STUCK_AFTER_FAILURES` (3) and `_stall_reason` stops at 5, so 8 is past both.
+It is also the elide-the-middle rule `TIMELINE_SHOWN` already follows, for that
+one's second reason as well — the reranking literature's "lost in the middle"
+result is why ListT5 refuses to bury candidates mid-list, and a 40-step history
+buries the recent failures, the exact steps `_retry_block` is trying to get
+acted on, under thirty stale scripts.
+**The trap here is the call site, not the function.** Reverting `run_builder`
+back to the inline join passed every unit check written against
+`format_history` — the same miss CLAUDE.md already records for the settled-row
+chip at `_settle` and for the script panel. `test_context_economy` drives the
+**real** `run_builder` with `call_vision_model` mocked (not
+`get_agent_decision`, which is itself under test) and asserts against the
+prompt that actually goes out. All 15 mutations of these three mechanisms were
+confirmed to fail it, and the three that initially did **not** are recorded in
+that module.
+
 **And the loop had no idea when to stop making calls.** 7 of the 18 logged
 builds ended on 5+ consecutive failed scripts, one spending 19 steps on a
 single fillet, and a rebuild then started a fresh 40-step builder regardless —
@@ -395,6 +435,34 @@ A run makes tens of sequential calls, so at 50–200 s each an observed cube too
 **56 minutes** and still did not reach the inspector. Design quality comes from
 iterating, and nothing here iterates. Fixing a rubric is worth far less than
 making the loop close.
+
+**Every number above this line came from a bench or a stopwatch, because until
+now a real run recorded no cost at all — and the decision is supposed to be
+settled by a real run.** `llm.tokens_used()` was one integer for the whole run,
+shown only in the TUI footer and never written down, so a finished run's
+`summary.txt` could say it took 19 steps and 3 failures and not one second or
+one token. "The planner alone is 138–700 s a call" and "the builder made forty
+calls" are the same entry in that log. Every result in the sources is reported
+the other way round — AgenticRAG's Tables 4 and 5 put tokens-per-query and
+tool-calls-per-query *beside* the quality number, which is the only reason it
+can say a 2.6× token overhead bought a 5.9× recall gain rather than just that
+it was expensive. `llm.usage_scope` / `usage_by_agent` / `format_usage_table`
+record calls, tokens and seconds per agent, and `_write_outcome` prints the
+table into `summary.txt`. **This settles nothing on its own either** — like
+`NVIDIA_NO_THINK` and `NVIDIA_REVIEW_MODEL` before it, it makes the answer
+reachable and does not report it. What it removes is the reason the answer has
+stayed unreachable.
+Three things about it are load-bearing. `get_agent_decision` is the **only**
+place a scope is opened, and it wraps the repair pass too, because a repair is
+a second model call on the same output and filing it elsewhere would credit a
+builder's malformed script to nobody. **Wall clock is measured by the scope,
+not by `note_usage`**: the calls that take minutes are the ones that 504, get
+retried, and return no `usage` at all, so timing the response would report the
+one number that is never the slow one — a raised `PipelineError` still records
+its seconds. And an unscoped call (from `llm.py`'s own single-agent loop, or
+`model_bench`) is filed under `UNATTRIBUTED` rather than dropped, since a cost
+table that silently omits calls understates the run, which is the failure the
+whole block exists to prevent.
 
 **Don't swap a model in on the strength of that table alone.** `model_bench.py`
 proves the *mechanical* contract — a non-empty `message.content` parsing as one
@@ -1053,6 +1121,41 @@ inspector at all. Two guards, both with tests:
   call `done` **naming** what beat it — a result the reviewer can act on. Rule
   7's fillet ladder (reduce the radius, select fewer edges) is untouched and
   still load-bearing; rule 10 is only what happens when the ladder runs out.
+
+- **The state block never said WHEN it was captured, so the only way to find
+  out cost an agent call.** `run_script` returns the full post-script state and
+  `run_builder` stores it into `ctx.state_text`, so the `CURRENT FUSION STATE`
+  section of the next prompt is *always* post-script — but the heading said
+  only "CURRENT FUSION STATE", which is a fact about the section and not about
+  the design. A builder with no way to tell a fresh state from a stale one
+  spends 60–1000 s on `get_state` to check, and the record is full of it:
+  `20260728_224517` ran fail → get_state → fail → get_state → fail with the
+  same error four times, and a builder answering `get_state` every turn ran the
+  **full 40-step cap** with no script sent. `_state_block` stamps the section
+  with the step whose script produced it, whether that script succeeded or
+  failed, and states outright that a `get_state` now would return exactly the
+  text below. This is AgenticRAG's own deployment finding turned on the state —
+  it reports that **line-numbered previews**, which tell the model where in the
+  artifact it is, are what stopped it re-fetching — and it is cheaper here than
+  there, because the answer is already in `steps` and costs one line of prompt
+  and no call at all. Keyed on the last **run_script**, never the last step: a
+  read cannot claim to have moved the state, and keying it on `steps[-1]` is
+  the identical bug `_retry_block` already had (see `_scripts()` above).
+  **Deliberately a statement of fact, not an instruction.** The builder is told
+  elsewhere to verify its work, and the rule for `_idle_block` is that a guard
+  which punished reading would fight the prompt; this removes the *reason* to
+  re-read rather than forbidding it, so reading the state after a script that
+  did something surprising stays free.
+  The other half is A-RAG's **context tracker**, which answers a re-read with a
+  notice instead of the content — "this chunk has been read before", at zero
+  token cost — and reports that the notice, not the saving, is what stops the
+  agent going back. A `get_state` whose result is byte-identical to the text
+  the agent was already shown is recorded `unchanged` and renders as
+  `State after: UNCHANGED`, saying that only a `run_script` can move it. It
+  compares the **rendered text**, not the state dict: two states differing only
+  in a field the formatter drops are, to the reader, the same state. This is
+  the half `_idle_block` structurally cannot do — that warns after the second
+  idle step, this reports the first one truthfully.
 
 - **A read-only probe beats an assumption.** The bridge accepts any script, so
   attribute introspection — `hasattr` and `print`, creating nothing — answers

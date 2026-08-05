@@ -1472,18 +1472,31 @@ def state_digest(state: dict | None) -> str:
             f"{len(state.get('parameters') or [])} parameter(s)")
 
 
-def _format_step_for_history(index: int, step: dict) -> str:
-    """Format one conversation step for the history section of the prompt."""
+def _format_step_for_history(index: int, step: dict, compact: bool = False) -> str:
+    """Format one conversation step for the history section of the prompt.
+
+    *compact* drops the script SOURCE of a step that already succeeded, keeping
+    its thought, its result and its state digest. See `format_history`.
+    """
     parts = [f"Step {index}:"]
     tool = step.get("tool", "?")
     parts.append(f"  Thought: {step.get('thought', '')}")
     parts.append(f"  Tool:    {tool}")
 
     if tool == "run_script" and step.get("script"):
-        preview = step["script"]
-        if len(preview) > SCRIPT_PREVIEW_CHARS:
-            preview = preview[:SCRIPT_PREVIEW_CHARS] + "\n  ...(truncated)"
-        parts.append("  Script:\n    " + preview.replace("\n", "\n    "))
+        if compact:
+            # splitlines, not count("\n") + 1: a script ending in a newline —
+            # which most of them do — would otherwise be reported one line
+            # longer than it is, and the only job this number has is to be true.
+            lines = len(step["script"].splitlines())
+            parts.append(f"  Script:  {lines} line(s), elided — this one worked and "
+                         f"later steps are built on top of it. Its effect is the "
+                         f"state below.")
+        else:
+            preview = step["script"]
+            if len(preview) > SCRIPT_PREVIEW_CHARS:
+                preview = preview[:SCRIPT_PREVIEW_CHARS] + "\n  ...(truncated)"
+            parts.append("  Script:\n    " + preview.replace("\n", "\n    "))
 
     status = step.get("status", "?")
     parts.append(f"  Result:  {status.upper()}")
@@ -1512,6 +1525,23 @@ def _format_step_for_history(index: int, step: dict) -> str:
                 f"{remaining}. Do NOT recreate them; write only the remaining delta."
             )
 
+    # A read that returned what the agent had already been shown says so
+    # instead of repeating it. A-RAG's context tracker does exactly this for a
+    # chunk the agent re-reads — it answers "this chunk has been read before"
+    # at zero token cost, and the paper's reason is not only the tokens: a tool
+    # that silently re-serves what you have encourages you to keep asking.
+    # `get_state` here is that same call. `run_script` already returns the full
+    # post-script state, so a `get_state` straight after one re-reads a state
+    # the agent is being shown live in CURRENT FUSION STATE — and the log has a
+    # build that spent its whole 40-step cap doing it, at 60-1000 s a call.
+    # Saying so is the half `_idle_block` cannot do: that warns after the
+    # second idle step, this reports the first one truthfully.
+    if step.get("unchanged"):
+        parts.append("  State after: UNCHANGED — this read returned exactly the "
+                     "state you had already been shown. Reading it again cannot "
+                     "return anything new; only a run_script can move it.")
+        return "\n".join(parts)
+
     # A digest, not the whole state — see state_digest(). Steps recorded before
     # digests existed, and the pause step (whose "state_text" is the user's
     # answer, not a state at all), still render their text in full.
@@ -1526,6 +1556,61 @@ def _format_step_for_history(index: int, step: dict) -> str:
                 parts.append(f"    {line}")
 
     return "\n".join(parts)
+
+
+#: How many of the most recent steps keep their script source in the history.
+#: Set from what reads it: `_retry_block` escalates on STUCK_AFTER_FAILURES (3)
+#: consecutive failures and `_stall_reason` stops at 5, so the window a builder
+#: is ever asked to reason across is a handful of steps — this is comfortably
+#: past both, and failures keep their source at any age regardless.
+HISTORY_FULL_STEPS = 8
+
+
+def format_history(steps: list[dict]) -> str:
+    """The builder's step history, with long-superseded script source elided.
+
+    History is the half of the builder prompt that grows. `state_digest` already
+    cut the state copies that made it 57% of itself; what is left is one 450-char
+    script preview per step, and at the 40-step cap that is ~18 000 characters,
+    about half the prompt — on a loop whose per-call latency this project has
+    already measured climbing from a minute to twelve as the prompt grew.
+
+    So it is compacted the way AgenticRAG compacts a long agent conversation:
+    keep the evidence that is still being cited, drop the rest. Its harness
+    scans tool messages at a token threshold and removes everything not tied to
+    a reference the model asked to preserve. The equivalent here is exact
+    rather than heuristic, because the harness knows which steps are still
+    live:
+
+      * a FAILED step keeps its script at any age — that source is what
+        `_retry_block`, `explain_fusion_error` and the agent's own repeat
+        detection all read, and a build's dead ends are the thing a rebuild
+        must not re-learn;
+      * the last HISTORY_FULL_STEPS keep theirs whatever the status, because
+        that is the window the agent is actively working in;
+      * an older step that SUCCEEDED keeps its thought, result, output and
+        state digest, and loses only the source. What a superseded success
+        still has to carry is that it happened and what it left behind, and
+        the digest is exactly that.
+
+    This is also the elide-the-middle rule `TIMELINE_SHOWN` already follows for
+    the timeline, and for the second reason that one has: the reranking
+    literature's "lost in the middle" result is why ListT5 avoids burying
+    candidates mid-list, and a 40-step history buries the recent failures —
+    the steps `_retry_block` is trying to get acted on — under thirty stale
+    scripts. Compacting moves them back into view.
+    """
+    if not steps:
+        return ""
+    cutoff = len(steps) - HISTORY_FULL_STEPS
+    rendered = [
+        _format_step_for_history(
+            i, s,
+            compact=(i <= cutoff and s.get("status") == "success"),
+        )
+        for i, s in enumerate(steps, 1)
+    ]
+    return "\n".join(rendered)
 
 
 def build_planning_prompt(user_request: str, current_state_text: str) -> str:
@@ -1642,18 +1727,115 @@ _REASONING_FIELDS = ("reasoning", "reasoning_content")
 _tokens_used = 0
 
 
+#: Per-agent cost for the current run: {agent: {"calls", "tokens", "seconds"}}.
+#: The run total above answers "how much did this cost"; this answers "on
+#: WHAT", which is the question the record cannot currently settle. CLAUDE.md
+#: names the model choice as the open decision and says only a real run can
+#: settle it — and a real run logs the total and nothing else, so "the planner
+#: costs 138-700 s a call while the whole design gate is one call" and "the
+#: builder spent forty calls" are indistinguishable in the log afterwards.
+#: Every agentic-RAG result in the sources is reported this way for the same
+#: reason: AgenticRAG's Tables 4-5 put tokens-per-query and tool-calls-per-query
+#: beside the quality number, which is what lets it say a 2.6x token overhead
+#: bought a 5.9x recall gain rather than just that it was expensive.
+_usage_by_agent: dict[str, dict[str, float]] = {}
+
+#: Who the next `note_usage` belongs to. A module global because the pipeline
+#: runs one agent at a time on one worker thread; `usage_scope` restores the
+#: previous value on exit so a nested call (the repair pass) attributes to the
+#: agent whose output it is repairing rather than to whatever ran last.
+_usage_agent = ""
+
+#: What an unattributed call is filed under — a direct `call_text_model` from
+#: `llm.py`'s own single-agent loop, or from `model_bench`. Named rather than
+#: dropped: a table that silently omits calls understates the run's cost, which
+#: is the failure this whole block exists to prevent.
+UNATTRIBUTED = "(unattributed)"
+
+
 def reset_tokens() -> None:
-    """Zero the counter. The UI calls this at the start of each prompt."""
+    """Zero the counters. The UI calls this at the start of each prompt."""
     global _tokens_used
     _tokens_used = 0
+    _usage_by_agent.clear()
 
 
 def tokens_used() -> int:
     return _tokens_used
 
 
+class usage_scope:
+    """Attribute every model call made inside the block to *agent*.
+
+    Wall clock is measured here rather than in `note_usage` on purpose: a call
+    that times out, 504s, or is retried by the client spends the minutes this
+    project's whole latency problem is about and returns no `usage` at all, so
+    timing the response would report the one number that is never the slow one.
+    Tokens and call count still come from `note_usage`, because those are facts
+    about a response that actually arrived.
+
+    Re-entrant and exception-safe: the previous scope is restored on the way
+    out, so a raised PipelineError still leaves the seconds it burned recorded.
+    """
+
+    __slots__ = ("agent", "_previous", "_started")
+
+    def __init__(self, agent: str):
+        self.agent = agent or UNATTRIBUTED
+
+    def __enter__(self):
+        global _usage_agent
+        self._previous = _usage_agent
+        _usage_agent = self.agent
+        self._started = time.monotonic()
+        return self
+
+    def __exit__(self, *exc):
+        global _usage_agent
+        _usage_agent = self._previous
+        _bucket(self.agent)["seconds"] += time.monotonic() - self._started
+        return False
+
+
+def _bucket(agent: str) -> dict[str, float]:
+    return _usage_by_agent.setdefault(
+        agent or UNATTRIBUTED, {"calls": 0, "tokens": 0, "seconds": 0.0})
+
+
+def usage_by_agent() -> dict[str, dict[str, float]]:
+    """A copy of the per-agent cost table, for the run summary."""
+    return {agent: dict(row) for agent, row in _usage_by_agent.items()}
+
+
+def format_usage_table(usage: dict[str, dict[str, float]] | None = None) -> list[str]:
+    """The per-agent cost table as plain lines, most expensive first.
+
+    Sorted by seconds rather than tokens because seconds are what actually
+    ends these runs: the record is full of builds abandoned by the user, not
+    builds that ran out of tokens.
+    """
+    usage = usage_by_agent() if usage is None else usage
+    if not usage:
+        return []
+    rows = sorted(usage.items(), key=lambda kv: -kv[1].get("seconds", 0.0))
+    lines = [f"  {'agent':<24} {'calls':>6} {'tokens':>10} {'seconds':>9} {'s/call':>8}"]
+    for agent, row in rows:
+        calls = int(row.get("calls", 0))
+        secs = row.get("seconds", 0.0)
+        per = f"{secs / calls:8.1f}" if calls else " " * 8
+        lines.append(f"  {agent:<24} {calls:>6} {int(row.get('tokens', 0)):>10,} "
+                     f"{secs:>9.1f} {per}")
+    total_calls = sum(int(r.get("calls", 0)) for r in usage.values())
+    total_tokens = sum(int(r.get("tokens", 0)) for r in usage.values())
+    total_secs = sum(r.get("seconds", 0.0) for r in usage.values())
+    per = f"{total_secs / total_calls:8.1f}" if total_calls else " " * 8
+    lines.append(f"  {'TOTAL':<24} {total_calls:>6} {total_tokens:>10,} "
+                 f"{total_secs:>9.1f} {per}")
+    return lines
+
+
 def note_usage(response) -> None:
-    """Add one call's tokens to the run total.
+    """Add one call's tokens to the run total and to the current agent's row.
 
     Prefers the API's own `usage.total_tokens`, which is exact. The fallback
     estimate exists because a provider that omits `usage` would otherwise make
@@ -1661,14 +1843,19 @@ def note_usage(response) -> None:
     a user watching the number decide whether to keep going needs it to move.
     """
     global _tokens_used
+    row = _bucket(_usage_agent)
+    row["calls"] += 1
     usage = getattr(response, "usage", None)
     total = getattr(usage, "total_tokens", None)
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
+        row["tokens"] += int(total)
         return
     try:                       # ~4 chars per token is the usual rough ratio
         text = response.choices[0].message.content or ""
-        _tokens_used += max(1, len(text) // 4)
+        estimate = max(1, len(text) // 4)
+        _tokens_used += estimate
+        row["tokens"] += estimate
     except Exception:          # noqa: BLE001 — accounting must never break a run
         pass
 

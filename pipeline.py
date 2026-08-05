@@ -592,23 +592,29 @@ def get_agent_decision(
     first response is malformed. Draws nothing: `tui.py` shows which agent is
     working, off the `stage` event, and a spinner here fought that one for the
     bottom line.
-    """
-    raw = call_vision_model(prompt, image_path,
-                            text_model=model_for(agent_name))
 
-    try:
-        return parse_agent_output(raw, agent_name)
-    except PipelineError as first_error:
-        emit("note", detail=True, text=f"repairing {agent_name} output")
-        repaired = _repair_agent_output(raw, first_error, agent_name)
+    The whole body runs inside `llm.usage_scope`, which is the only place the
+    run learns WHICH agent spent its minutes. It has to wrap the repair pass
+    too: a repair is a second model call on the same output, and filing it
+    anywhere else would credit a builder's malformed script to nobody.
+    """
+    with llm.usage_scope(agent_name):
+        raw = call_vision_model(prompt, image_path,
+                                text_model=model_for(agent_name))
+
         try:
-            return parse_agent_output(repaired, agent_name)
-        except PipelineError as second_error:
-            raise PipelineError(
-                f"{agent_name} failed to produce valid output after repair.\n"
-                f"  first:  {first_error}\n"
-                f"  repair: {second_error}"
-            ) from second_error
+            return parse_agent_output(raw, agent_name)
+        except PipelineError as first_error:
+            emit("note", detail=True, text=f"repairing {agent_name} output")
+            repaired = _repair_agent_output(raw, first_error, agent_name)
+            try:
+                return parse_agent_output(repaired, agent_name)
+            except PipelineError as second_error:
+                raise PipelineError(
+                    f"{agent_name} failed to produce valid output after repair.\n"
+                    f"  first:  {first_error}\n"
+                    f"  repair: {second_error}"
+                ) from second_error
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1484,6 +1490,48 @@ def _no_progress_scripts(steps: list[dict], baseline: int | None = None) -> int:
     return streak
 
 
+def _state_block(ctx: PipelineContext, steps: list[dict]) -> str:
+    """The live Fusion state, headed by WHEN it was captured.
+
+    The heading used to be a bare "CURRENT FUSION STATE", which is a fact about
+    the section and not about the design: it does not say whether this is the
+    state before the agent's last script or after it. `run_script` returns the
+    full post-script state and `run_builder` stores it, so it is always after —
+    but the agent had no way to know that, and the one way to find out costs a
+    whole agent call at 60-1000 s. The log has a build that spent its entire
+    40-step cap on `get_state`, and another that alternated fail/get_state/fail
+    with the same error four times.
+
+    This is AgenticRAG's line-numbered preview finding turned on the state: it
+    reports that surfacing *where in the artifact you are* is what stopped the
+    model re-fetching, and A-RAG's context tracker exists for the same reason
+    one level up. Cheaper than either, since the answer is already in `steps` —
+    it costs one line of prompt and no call at all.
+
+    Deliberately a statement of fact, not an instruction. The builder is told
+    elsewhere to verify its work, and CLAUDE.md's rule for `_idle_block` is
+    that a guard which punished reading would fight the prompt; this removes
+    the *reason* to re-read instead of forbidding it.
+    """
+    header = _hr("CURRENT FUSION STATE")
+    scripts = [i for i, s in enumerate(steps, 1) if s.get("tool") == "run_script"]
+    if not steps:
+        stamp = "As of the start of this build — you have not run anything yet."
+    elif scripts:
+        last = scripts[-1]
+        ran = steps[last - 1].get("status") == "success"
+        stamp = (
+            f"Captured AFTER your step {last} script "
+            f"({'succeeded' if ran else 'failed'}), which is the last thing that "
+            f"could have moved it. This is current: a get_state now would return "
+            f"exactly the text below."
+        )
+    else:
+        stamp = ("No script has run in this build, so this is unchanged from the "
+                 "start. A get_state now would return exactly the text below.")
+    return header + "\n" + stamp + "\n\n" + ctx.state_text
+
+
 def _idle_block(steps: list[dict]) -> str:
     """Warn a builder that is spending steps without building anything.
 
@@ -1928,9 +1976,8 @@ def run_builder(
 
         history = ""
         if steps:
-            history = _hr(f"STEPS SO FAR ({len(steps)})") + "\n" + "\n".join(
-                llm._format_step_for_history(i, s) for i, s in enumerate(steps, 1)
-            )
+            history = (_hr(f"STEPS SO FAR ({len(steps)})") + "\n"
+                       + llm.format_history(steps))
         prompt = (
             _instructions(agent_name)
             + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
@@ -1938,7 +1985,7 @@ def run_builder(
             + _plan_block(ctx, phase)
             + _critique_block(critique)
             + previous_attempt
-            + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
+            + _state_block(ctx, steps)
             + history
             + _retry_block(steps, ctx.state)
             + _idle_block(steps)
@@ -1968,9 +2015,18 @@ def run_builder(
             return _record_outcome(ctx, phase, "done", steps, summary)
 
         if tool == "get_state":
+            # Compared against what the agent was ALREADY shown, so a read that
+            # returned nothing new can say so rather than re-serving itself —
+            # A-RAG's context tracker, which answers a repeat read with a
+            # notice instead of the content. Compared on the rendered text
+            # rather than the state dict because the text is what the agent
+            # sees; two states differing only in a field the formatter drops
+            # are, to the reader, the same state.
+            before = ctx.state_text
             response = ctx.refresh_state()
             steps.append({"tool": "get_state", "thought": thought,
                           "status": "success", "state_text": ctx.state_text,
+                          "unchanged": ctx.state_text == before,
                           "state_digest": llm.state_digest(ctx.state)})
             emit("state", state=ctx.state, state_text=ctx.state_text)
             if response.get("render_updated"):
@@ -2415,6 +2471,19 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
                 f"{a.failures} failure(s){note}")
             if a.final_error:
                 lines.append(f"       last error: {a.final_error.splitlines()[0][:120]}")
+
+    # What the run SPENT, per agent. The step/script/failure counts above say
+    # how much work happened; they say nothing about what it cost, and cost is
+    # the thing this project's record cannot currently answer. Every run in
+    # `self_correction_logs/` was abandoned on wall clock, and not one of them
+    # recorded a second of it — so "the default model is too slow" has stayed a
+    # claim backed by hand-timed benches rather than by any run's own log.
+    usage = llm.format_usage_table()
+    if usage:
+        lines.append("")
+        lines.append("cost by agent:")
+        lines.extend(usage)
+
     lines.append("")
     lines.append(f"bodies at exit: {len(ctx.state.get('bodies') or [])}")
     try:
