@@ -116,6 +116,11 @@ Two gotchas that bite constantly:
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
 - `design_checks.py` — the design rules as arithmetic, not prose: pure functions
   over a plan dict and a state dict, no Fusion and no model. See below.
+- `fusion_api_surface.py` / `fusion_api_probe.py` — the Fusion API surface as
+  data rather than as a hand-written guess: which members are properties, and
+  which exist at all, read out of the running Fusion by a read-only probe. Feeds
+  two `check_script` checks and degrades to silence with no generated table, so
+  it is always an enhancement. See **Builder reliability**.
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `tui.py` — **the terminal UI, and the only thing that decides what a user
@@ -925,6 +930,67 @@ inspector at all. Two guards, both with tests:
   "does this API member exist in the user's Fusion?" without building geometry.
   That is how the ortho-view and planarity assumptions were finally settled (see
   `fusion_addin/CLAUDE.md`); reach for it before writing another fallback chain.
+- **And the same probe answers the WHOLE API at once, which is what
+  `_FUSION_PROPERTIES` had been approximating by hand.** That set is 24 names
+  picked off the back of runs that failed, and its own comment said it was
+  deliberately small because there was no way to know the rest. There is:
+  `adsk` is introspectable from inside Fusion, and `isinstance(member,
+  property)` is exactly the distinction the check needs. Autodesk's own Fusion
+  MCP sample does this to answer API questions for a chat client
+  (`get_api_documentation`); `fusion_api_probe.py` does it once and writes
+  `fusion_api_surface.json`, so the answer costs one probe rather than one
+  failed build step per member. Two checks come out of it:
+  - **the property list stops being a guess.** `_properties_called` unions the
+    hand-written set with the generated one — **union, never replacement**, so
+    a machine with no table behaves exactly as this file always has and the
+    table can only ever add catches. `test_api_surface` fails if that is
+    narrowed to a replacement.
+  - **`_unknown_adsk_members` rejects a member this build does not have.**
+    Only the exact `adsk.<ns>.<Class>.<member>` shape, because that is the only
+    one whose receiver is named in the source — `face.normal` would need to
+    infer what `face` is, and a guess there rejects valid scripts. The payoff
+    is the near-miss suggestion: this add-in's log carries **41 failures of
+    `VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'`** and 58 of
+    `deleteMe`, and nothing in Fusion's message points at
+    `ShadedWithVisibleEdgesOnlyVisualStyle`, which is the answer.
+
+  Three things are load-bearing and each fails the test when reverted.
+  **Member names come from `dir(cls)`, not `cls.__dict__`** — Fusion's classes
+  are SWIG-generated and inherit heavily, so an own-dict read reports `cast`
+  missing on every subclass and then rejects `adsk.fusion.Design.cast(...)`,
+  which nearly every cheatsheet script uses. That mutation was confirmed to
+  produce exactly that false positive. **`property_only_members` subtracts both
+  the methods and the builtins** — a name that is a method on any adsk class
+  might legitimately be called on the object in hand, and `count`/`index` are
+  Fusion properties *and* real `str`/`list` methods, so without the second
+  subtraction `'abc'.count('a')` is rejected. **`members_of` returning None
+  means "cannot speak about this class", not "has no such member"**, and the
+  caller must stay silent — treating it as an empty set rejects every class the
+  table does not carry.
+
+  The table is **generated, gitignored and optional**. It describes one
+  machine's build, so a copy committed by one person would silently become
+  everyone else's ground truth. Staleness is the real risk — a table from an
+  older Fusion can reject a member a newer one added — and it is bounded
+  rather than eliminated: `PREFLIGHT_OVERRIDE_AFTER` already steps aside after
+  enough objections, so a wrong entry costs steps and cannot block a build for
+  good, and `fusion_selftest.py` compares the recorded build against the
+  running one and says to re-probe. A truncated read is refused outright
+  (the probe's terminator carries a class count): half a table looks like a
+  Fusion missing half its API, which produces confident rejections of correct
+  scripts, and that is worse than having no table at all.
+
+  **What was deliberately NOT taken from the Autodesk sample.** Its
+  `best_practices.md` is prose the model is meant to read, and it is wrong in
+  the way `test_contracts` exists to catch — it states "Y is UP" and to sketch
+  floors on XZ, which contradicts this project's own working code (`zmin=0.0
+  zmax=100.0` for an upright cylinder, and the bottom-face recipe comparing
+  `.z`); it instructs the agent to call `execute_fusion_script`, which is not
+  the name of its own tool; and it names a `skip_cleanup` argument no tool
+  takes. Its `get_screenshot` is one view per call where `llm.review_image`
+  already builds a four-cell contact sheet. And its HTTP/MCP transport would be
+  a second bridge racing `fusion_request.json`. The introspection is the part
+  worth having, and it needed none of the rest.
 - **`fusion_selftest.py`** is the answer to "the add-in can't be tested here."
   It drives the real bridge and asserts what the prompts promise — helpers
   injected, `poly()` closing a profile, a cylinder reporting a real base and a

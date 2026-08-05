@@ -74,6 +74,26 @@ Then enable it in Fusion:
 
 The add-in writes `fusion_response.json` on startup. `llm.py` will check for this file and raise a clear error if it doesn't exist.
 
+#### Optional: read your Fusion's API surface
+
+```bash
+python fusion_api_probe.py       # Fusion open, add-in running
+```
+
+Reads every class and member out of the running Fusion — attribute
+introspection only, creating nothing — and writes `fusion_api_surface.json`.
+The preflight (`llm.check_script`) then also rejects two mistakes it otherwise
+can only partly catch: a Fusion **property called as a method**
+(`edge.pointOnEdge(0.5)`, which Fusion answers with an error naming the
+returned type and never the member), and a **member that does not exist**
+(`adsk.core.VisualStyles.ShadedWithEdgesVisualStyle`, which suggests the real
+name instead). Both cost a Fusion round-trip each time they reach it.
+
+Entirely optional: with no table, both checks stay silent and the preflight is
+exactly what it always was. Re-run it after updating Fusion — the table records
+the build it was read from, and `fusion_selftest.py` reports when that no
+longer matches.
+
 ### 2. Start the CLI
 
 ```bash
@@ -569,6 +589,11 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 **Single-agent loop** — one LLM drives the whole build (`python llm.py`):
 - **llm.py** – Agentic loop, Fusion IPC, prompt building, logging
 - **instructions.py** – System prompt with API cheatsheet, injected every turn
+- **fusion_api_surface.py** – The Fusion API surface as data: which members are
+  properties, and which exist at all. Read out of the running Fusion by
+  `fusion_api_probe.py` rather than guessed at, so `check_script` can reject a
+  property called as a method or a member this build does not have. Degrades to
+  silence with no generated table, so it is always optional
 
 **Multi-agent pipeline** — nine specialized agents (`python pipeline.py`):
 - **pipeline.py** – The harness. Drives the agents through the full flow, parses
