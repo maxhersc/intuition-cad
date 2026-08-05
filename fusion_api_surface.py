@@ -1,0 +1,339 @@
+"""The Fusion API surface, read out of Fusion instead of guessed at.
+
+`check_script` has always been able to reject a script for the mistakes this
+repo could enumerate BY HAND — `_FUSION_PROPERTIES` in `llm.py` is 24 names
+picked off the back of runs that failed, and its own comment says it is
+deliberately small because there was no way to know the rest. There is a way.
+Fusion's `adsk` module is introspectable from inside Fusion: every class, every
+member, and — the part that matters — whether a member is a `property` or a
+function. Autodesk's own Fusion MCP sample does exactly this to answer API
+questions for a chat client (`get_api_documentation`); the same read gives this
+harness the ground truth its preflight was approximating.
+
+So a single read-only probe answers the whole surface at once, rather than one
+member per failed build step. That is the "read-only probe beats an assumption"
+pattern the root CLAUDE.md already records for the ortho-view and planarity
+questions, applied to the API rather than to one enum member.
+
+## Two checks come out of this, and both are narrow on purpose
+
+* **property-called-as-method.** `e.pointOnEdge(0.5)` answers `TypeError:
+  'Point3D' object is not callable`, which names the value the property already
+  returned and never the member that returned it. A name is reported only when
+  it is a property on at least one adsk class, a method on NONE, and not a
+  member of any builtin type — `count` and `index` are Fusion properties AND
+  real methods on `str`/`list`, and flagging `'abc'.count('a')` would reject a
+  valid script.
+* **a member that does not exist on a statically-known adsk class.**
+  `adsk.core.VisualStyles.ShadedWithEdgesVisualStyle` is resolvable without
+  running anything: the receiver is spelled out in the source. This add-in's
+  own log carries 41 failures of that exact name and 58 of `deleteMe`. Only the
+  exact `adsk.<namespace>.<Class>.<member>` shape is checked, because that is
+  the only one where the receiver's type is certain.
+
+## Everything here degrades to silence
+
+The table is generated from the user's own Fusion by `fusion_api_probe.py` and
+is NOT in the repo, because it cannot be produced without Fusion running. With
+no table, both checks return nothing and `check_script` behaves exactly as it
+did before — the hand-written list stays and is unioned with the generated one
+rather than replaced, so the table can only ever add catches, never remove one.
+A malformed or truncated table is treated as no table at all.
+
+The staleness risk is real but bounded: a table generated against an older
+Fusion than the one running could reject a member that a newer build added.
+`PREFLIGHT_OVERRIDE_AFTER` already exists for precisely this — after enough
+objections the preflight steps aside and lets Fusion judge — so a wrong entry
+here can slow a build down but cannot block it forever. The probe records the
+Fusion version it read, and `fusion_selftest.py` reports when that no longer
+matches the running one.
+"""
+
+from __future__ import annotations
+
+import builtins
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+#: Where `fusion_api_probe.py` writes the table. Gitignored: it describes one
+#: machine's Fusion install, and a stale copy checked in by one person would
+#: silently become everyone else's ground truth.
+SURFACE_PATH = ROOT / "fusion_api_surface.json"
+
+#: Bumped when the on-disk shape changes. A table from a different schema is
+#: ignored rather than half-read.
+SCHEMA = 1
+
+#: Marks the probe's first and last line. The count on the terminator is what
+#: makes a TRUNCATED read detectable — the surface runs to hundreds of
+#: kilobytes of stdout, and a half-table would otherwise look like a Fusion
+#: whose API is missing everything after `adsk.fusion.M`, which is exactly the
+#: shape that produces confident false rejections.
+PROBE_HEADER = "APISURFACE"
+PROBE_TERMINATOR = "APISURFACE-END"
+
+#: Sent to Fusion by `fusion_api_probe.py`. A module constant so the test suite
+#: can EXECUTE it against a fake `adsk` rather than assert on its text — the
+#: lesson `HELPER_PROBE` records in `fusion_selftest.py`, where canned stdout
+#: meant the shipped script never ran and a scoping bug in it went unnoticed.
+#:
+#: Creates nothing and reads no document: attribute introspection only.
+#:
+#: Member NAMES come from `dir(cls)`, which includes inherited ones, and that
+#: is the load-bearing choice: Fusion's classes are SWIG-generated and inherit
+#: heavily — `cast` lives on a base — so reading `cls.__dict__` instead would
+#: report it missing on every subclass, and the existence check would then
+#: reject `adsk.fusion.Design.cast(...)`, which nearly every script in the
+#: cheatsheets uses. `tests/test_api_surface.py` fails if this is narrowed.
+#:
+#: The KIND of each member is read from the first `__mro__` entry that defines
+#: it, falling back to `getattr`. Both routes see inherited members, so the
+#: fallback is not what makes inheritance work — it is there for anything a
+#: SWIG class exposes by a route that is not a plain class dict.
+#:
+#: `thisown` and `cast` are deliberately KEPT. Autodesk's documentation tool
+#: filters both out, which is right for a doc listing and wrong here: scripts
+#: genuinely call `.cast`, so a table without it rejects working code.
+API_SURFACE_PROBE = '''\
+_version = ""
+try:
+    _version = str(app.version)
+except Exception:
+    _version = ""
+
+print("APISURFACE 1 " + _version)
+_classes = 0
+_namespaces = sorted(adsk.__dict__)
+for _ns_name in _namespaces:
+    _ns = adsk.__dict__[_ns_name]
+    if _ns_name.startswith("_") or type(_ns).__name__ != "module":
+        continue
+    for _cls_name in sorted(dir(_ns)):
+        if _cls_name.startswith("_"):
+            continue
+        try:
+            _cls = getattr(_ns, _cls_name)
+        except Exception:
+            continue
+        if not isinstance(_cls, type):
+            continue
+        _props = []
+        _methods = []
+        _consts = []
+        for _mem in sorted(dir(_cls)):
+            if _mem.startswith("_"):
+                continue
+            _val = None
+            _found = False
+            for _base in _cls.__mro__:
+                if _mem in _base.__dict__:
+                    _val = _base.__dict__[_mem]
+                    _found = True
+                    break
+            if not _found:
+                try:
+                    _val = getattr(_cls, _mem)
+                except Exception:
+                    continue
+            if isinstance(_val, property):
+                _props.append(_mem)
+            elif callable(_val):
+                _methods.append(_mem)
+            else:
+                _consts.append(_mem)
+        print("C " + _ns_name + "." + _cls_name + "|" + " ".join(_props)
+              + "|" + " ".join(_methods) + "|" + " ".join(_consts))
+        _classes += 1
+print("APISURFACE-END " + str(_classes))
+'''
+
+
+def _builtin_members() -> frozenset[str]:
+    """Every attribute name reachable on a builtin type, plus the builtins.
+
+    The reason this subtraction exists is `count` and `index`: both are Fusion
+    properties and both are real methods on `str`/`list`, so a property check
+    that did not subtract them would reject `'abc'.count('a')`. Generalised to
+    every builtin type rather than those two names, because the same collision
+    can arrive with any Fusion release and a check that rejects valid scripts
+    is the one failure `check_script` must not have.
+    """
+    names: set[str] = set(dir(builtins))
+    for kind in (str, bytes, bytearray, list, tuple, dict, set, frozenset,
+                 int, float, complex, bool, type, object, range, slice):
+        names.update(dir(kind))
+    return frozenset(names)
+
+
+BUILTIN_MEMBERS = _builtin_members()
+
+
+class Surface:
+    """One Fusion install's API surface, as the checks need it."""
+
+    def __init__(self, data: dict):
+        self.schema: int = data.get("schema", 0)
+        self.fusion_version: str = data.get("fusion_version", "")
+        self.class_count: int = data.get("class_count", 0)
+        self._property_only: frozenset[str] = frozenset(
+            data.get("property_only_members", ()))
+        self._classes: dict[str, frozenset[str]] = {
+            name: frozenset(members.split())
+            for name, members in (data.get("class_members") or {}).items()
+        }
+
+    @property
+    def property_only_members(self) -> frozenset[str]:
+        """Names that are a property somewhere and a method nowhere."""
+        return self._property_only
+
+    def members_of(self, qualname: str) -> frozenset[str] | None:
+        """Members of `namespace.Class`, or None if the class is unknown.
+
+        None is not "no members" — it means this table cannot speak about that
+        class, and the caller must stay silent rather than reject.
+        """
+        return self._classes.get(qualname)
+
+    def __len__(self) -> int:
+        return len(self._classes)
+
+
+def parse_probe_output(stdout: str) -> dict:
+    """Turn the probe's stdout into the on-disk table.
+
+    Raises ValueError when the output is not a complete probe read. Truncation
+    is the failure worth catching: stdout arrives through the same JSON
+    response file as everything else, and a table cut off partway would look
+    like a Fusion missing half its API — producing confident rejections of
+    perfectly good scripts, which is worse than having no table at all.
+    """
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
+    header = next((i for i, line in enumerate(lines)
+                   if line.startswith(PROBE_HEADER + " ")), None)
+    if header is None:
+        raise ValueError("no APISURFACE header in the probe output — the "
+                         "script did not run to completion")
+
+    parts = lines[header].split(" ", 2)
+    schema = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    if schema != SCHEMA:
+        raise ValueError(f"probe reported schema {schema}, this checkout "
+                         f"expects {SCHEMA}")
+    fusion_version = parts[2].strip() if len(parts) > 2 else ""
+
+    terminator = next((i for i, line in enumerate(lines)
+                       if line.startswith(PROBE_TERMINATOR)), None)
+    if terminator is None:
+        raise ValueError("probe output has no APISURFACE-END line — it was "
+                         "truncated, so the table would be missing classes "
+                         "and would reject valid scripts")
+
+    classes: dict[str, tuple[list[str], list[str], list[str]]] = {}
+    for line in lines[header + 1:terminator]:
+        if not line.startswith("C "):
+            continue
+        body = line[2:]
+        fields = body.split("|")
+        if len(fields) != 4:
+            continue
+        qualname, props, methods, consts = fields
+        classes[qualname.strip()] = (props.split(), methods.split(),
+                                     consts.split())
+
+    declared = lines[terminator].split(" ", 1)
+    expected = int(declared[1]) if len(declared) > 1 and declared[1].strip().isdigit() else -1
+    if expected >= 0 and expected != len(classes):
+        raise ValueError(f"probe declared {expected} classes but "
+                         f"{len(classes)} parsed — the output was truncated "
+                         f"or corrupted")
+    if not classes:
+        raise ValueError("probe returned no classes")
+
+    return build_table(classes, fusion_version)
+
+
+def build_table(classes: dict[str, tuple[list[str], list[str], list[str]]],
+                fusion_version: str = "") -> dict:
+    """Derive the on-disk table from the per-class member lists.
+
+    The derivation that matters is `property_only_members`: a name qualifies
+    only if it is a property on at least one class, a method on NO class, and
+    not a builtin member. Both subtractions are load-bearing — the first
+    because a name that is a method anywhere might legitimately be called on
+    the object in hand, the second because of the `count`/`index` collision.
+    """
+    props_anywhere: set[str] = set()
+    methods_anywhere: set[str] = set()
+    class_members: dict[str, str] = {}
+
+    for qualname, (props, methods, consts) in classes.items():
+        props_anywhere.update(props)
+        methods_anywhere.update(methods)
+        class_members[qualname] = " ".join(
+            sorted(set(props) | set(methods) | set(consts)))
+
+    property_only = sorted(props_anywhere - methods_anywhere - BUILTIN_MEMBERS)
+
+    return {
+        "schema": SCHEMA,
+        "fusion_version": fusion_version,
+        "class_count": len(class_members),
+        "property_only_members": property_only,
+        "class_members": class_members,
+    }
+
+
+_CACHE: dict[str, Surface | None] = {}
+
+
+def load(path: Path | str | None = None) -> Surface | None:
+    """The generated surface, or None when there is not a usable one.
+
+    None on every failure path — missing file, unreadable file, wrong schema,
+    malformed JSON — because every caller's correct response to "I cannot tell"
+    is to say nothing. A table this function refuses to load leaves
+    `check_script` exactly as it was before the table existed.
+    """
+    target = Path(path) if path is not None else SURFACE_PATH
+    key = str(target)
+    if key in _CACHE:
+        return _CACHE[key]
+
+    surface: Surface | None = None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema") == SCHEMA:
+            candidate = Surface(data)
+            # A table with no classes cannot answer anything, and treating it
+            # as present would only add a load per call.
+            surface = candidate if len(candidate) else None
+    except (OSError, ValueError):
+        surface = None
+
+    _CACHE[key] = surface
+    return surface
+
+
+def clear_cache() -> None:
+    """Forget any loaded surface — for tests, and after a fresh probe."""
+    _CACHE.clear()
+
+
+def property_only_members(path: Path | str | None = None) -> frozenset[str]:
+    """Generated property-only names, empty when there is no table."""
+    surface = load(path)
+    return surface.property_only_members if surface else frozenset()
+
+
+def describe(path: Path | str | None = None) -> str:
+    """One line about the loaded table, for the self-test and the probe CLI."""
+    surface = load(path)
+    if surface is None:
+        return ("no API surface table — run `python fusion_api_probe.py` with "
+                "Fusion open to generate one")
+    version = surface.fusion_version or "unknown build"
+    return (f"API surface: {len(surface)} classes from Fusion {version}, "
+            f"{len(surface.property_only_members)} property-only members")

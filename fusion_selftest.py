@@ -20,7 +20,10 @@ So this drives the real bridge and asserts what the prompts promise:
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
     the check that distinguishes a mug from the cone this system once built;
   * bbox_fill separates a solid from a shelled vessel;
-  * the orthographic renders that make up the review contact sheet get written.
+  * the orthographic renders that make up the review contact sheet get written;
+  * the generated API surface, if there is one, still describes THIS Fusion —
+    a table read from an older build can reject a member a newer one added,
+    and that arrives looking like the agent's mistake.
 
 Test geometry is built in a NEW scratch document that is closed without saving,
 so your open design is never touched. The orientation assertion is the important
@@ -36,6 +39,7 @@ import re
 import sys
 import time
 
+import fusion_api_surface
 import llm
 
 PASS, FAIL, INFO = "PASS", "FAIL", "····"
@@ -487,6 +491,41 @@ def main() -> int:
                    "a known R3 fillet reads back as R3",
                    f"read {', '.join(values)} mm (expect 3.0) — a wrong number "
                    f"here is a unit error, not a missing member")
+
+    # ── 3c. the generated API surface, and whether it still fits ─────────
+    # The table `fusion_api_probe.py` writes is what lets check_script reject a
+    # member this Fusion does not have. It is generated from ONE build, so the
+    # thing worth reporting is not that it exists but whether it still
+    # describes the Fusion now running: a table from an older build can reject
+    # a member a newer one added, and that reads as the agent's mistake.
+    #
+    # An INFO either way, never a FAIL. Nothing here is required — with no
+    # table both checks stay silent and the preflight is what it always was —
+    # and PREFLIGHT_OVERRIDE_AFTER means even a stale one cannot block a build
+    # for good. Telling the user to re-run it is the whole job.
+    llm.console.print("\n[bold]Fusion API surface[/]")
+    surface = fusion_api_surface.load()
+    if surface is None:
+        record(INFO, "no API surface table",
+               "run: python fusion_api_probe.py — check_script will then also "
+               "reject members this Fusion does not have")
+    else:
+        ok, response = run("print('VERSION:' + str(app.version))",
+                           "the running Fusion reports its version")
+        running = ""
+        if ok:
+            line = next((ln for ln in response.get("stdout", "").splitlines()
+                         if ln.startswith("VERSION:")), "")
+            running = line[len("VERSION:"):].strip()
+        recorded = surface.fusion_version
+        fresh = bool(running) and running == recorded
+        record(INFO if fresh else FAIL,
+               fusion_api_surface.describe(),
+               "" if fresh else
+               f"table was read from {recorded or 'an unknown build'} but "
+               f"Fusion is {running or 'not saying'} — re-run "
+               f"`python fusion_api_probe.py` so the preflight is not "
+               f"judging this build against another one's API")
 
     # ── 4. the renders behind the review contact sheet ───────────────────
     llm.console.print("\n[bold]Review imagery[/]")

@@ -33,6 +33,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import fusion_api_surface
 from dotenv import load_dotenv
 from openai import OpenAI
 from rich.console import Console
@@ -787,6 +788,11 @@ _ANGLE_SINKS = frozenset({"setAngleExtent", "setAngleValue"})
 #: and `index` are properties in Fusion and REAL METHODS on str/list, so they
 #: are deliberately absent — flagging `"abc".count("a")` would reject a valid
 #: script, which is the one failure mode this file must not have.
+#:
+#: This list is HAND-WRITTEN and stays that way. `fusion_api_surface` derives
+#: the same thing mechanically from a probe of the user's own Fusion, and the
+#: two are UNIONED rather than swapped: a generated table can only ever add
+#: catches, so a machine without one behaves exactly as this file always has.
 _FUSION_PROPERTIES = frozenset({
     # geometry read off an entity
     "pointOnEdge", "boundingBox", "geometry", "worldGeometry", "evaluator",
@@ -961,10 +967,14 @@ def _properties_called(tree: ast.AST) -> list[str]:
     re-sent the same line, then rewrote it into a temporary variable — which is
     the same call — and burned two steps at roughly eight minutes each.
     """
+    # Union, never replacement — see _FUSION_PROPERTIES. The generated half is
+    # empty on any machine that has not run the probe, so this reduces to the
+    # hand-written list rather than going quiet.
+    known = _FUSION_PROPERTIES | fusion_api_surface.property_only_members()
     problems: dict[str, None] = {}
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr in _FUSION_PROPERTIES):
+                and node.func.attr in known):
             continue
         member = node.func.attr
         problems[
@@ -973,6 +983,69 @@ def _properties_called(tree: ast.AST) -> list[str]:
             f"Fusion answers with \"object is not callable\", which names the "
             f"returned type and not the mistake. Write `.{member}` with no "
             f"parentheses (e.g. `edge.pointOnEdge.z`, `body.faces.item(0)`)."
+        ] = None
+    return list(problems)
+
+
+def _adsk_class_path(node: ast.Attribute) -> tuple[str, str] | None:
+    """`(namespace.Class, member)` when *node* is exactly `adsk.ns.Class.member`.
+
+    Only this shape, because only this shape names its receiver in the source.
+    `face.normal` cannot be resolved without inferring what `face` is, and a
+    guess there would reject valid scripts; `adsk.core.VisualStyles.X` needs no
+    inference at all.
+
+    Deliberately NOT extended to `adsk.ns.Name` (three identifiers). That is
+    the class position, and a namespace legitimately holds module-level
+    functions and constants that this table — which records classes — knows
+    nothing about, so checking it would report every one of them missing.
+    """
+    cls_node = node.value
+    if not isinstance(cls_node, ast.Attribute):
+        return None
+    ns_node = cls_node.value
+    if not (isinstance(ns_node, ast.Attribute) and isinstance(ns_node.value, ast.Name)
+            and ns_node.value.id == "adsk"):
+        return None
+    return f"{ns_node.attr}.{cls_node.attr}", node.attr
+
+
+def _unknown_adsk_members(tree: ast.AST) -> list[str]:
+    """A member that the running Fusion's own API says does not exist.
+
+    Silent without a generated surface, and silent for any class the table does
+    not carry — `members_of` returning None means "cannot speak about this",
+    which is not the same as "has no such member" and must not be reported as
+    one.
+
+    The failure this catches is expensive precisely because Fusion's message is
+    accurate and useless: `VisualStyles has no attribute
+    'ShadedWithEdgesVisualStyle'` appears 41 times in this add-in's own log, and
+    `has no attribute 'deleteMe'` 58 times, because nothing on the writing side
+    could tell a real member from a plausible one. The near-miss suggestion is
+    the whole value — the correct name in that first case is
+    `ShadedWithVisibleEdgesOnlyVisualStyle`, which no amount of retrying finds.
+    """
+    surface = fusion_api_surface.load()
+    if surface is None:
+        return []
+
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        resolved = _adsk_class_path(node)
+        if resolved is None:
+            continue
+        qualname, member = resolved
+        members = surface.members_of(qualname)
+        if members is None or member in members:
+            continue
+        close = difflib.get_close_matches(member, sorted(members), n=1, cutoff=0.6)
+        hint = f" Did you mean `{close[0]}`?" if close else ""
+        problems[
+            f"`adsk.{qualname}.{member}` does not exist — this Fusion's "
+            f"`{qualname}` has no member `{member}`.{hint}"
         ] = None
     return list(problems)
 
@@ -1108,6 +1181,7 @@ def check_script(script: str) -> str | None:
     problems += _raw_dimension_values(tree)
     problems += _list_for_object_collection(tree)
     problems += _properties_called(tree)
+    problems += _unknown_adsk_members(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
