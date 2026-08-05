@@ -61,6 +61,7 @@ project's requirements.txt has four entries for a reason.
 from __future__ import annotations
 
 import gzip
+import io
 import ipaddress
 import json
 import os
@@ -111,6 +112,24 @@ USER_AGENT       = "Nurbs/1.0 (parametric CAD research; +https://build.nvidia.co
 #: which would otherwise hand the model a screenful of binary.
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain",
               "application/json", "text/xml", "application/xml")
+
+#: Whether to fetch the product photo off a page and show it to the researcher.
+#: On by default; `AI_CAD_RESEARCH_IMAGES=0` turns it off for anyone who would
+#: rather not spend a vision call, or whose configured vision model is slow.
+IMAGES = (os.environ.get("AI_CAD_RESEARCH_IMAGES", "1") or "1").strip().lower() \
+         not in {"0", "false", "no", "off"}
+
+#: Image formats worth downloading. Deliberately no SVG: it is XML, it can
+#: carry script, and Pillow does not render it — so it would be bytes we could
+#: neither validate nor look at.
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+MAX_IMAGE_BYTES = 8_000_000
+#: The fetched photo is downscaled to this before it is shown to the model.
+#: A product page's hero image is routinely 2000 px wide, and a vision model
+#: charges for every tile of it while reading nothing from the extra pixels
+#: that a 1024 px copy does not already say.
+IMAGE_MAX_EDGE = 1024
 
 
 def enabled() -> bool:
@@ -344,6 +363,9 @@ class Source:
     title: str = ""
     text: str = ""
     error: str = ""
+    #: Absolute URLs of pictures on the page, best candidate first. Not fetched
+    #: — `fetch_image` does that, once, for the one the harness picks.
+    images: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -416,24 +438,37 @@ def _opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(_GuardedRedirects)
 
 
-def fetch(url: str) -> Source:
-    """Read one page and extract its text. Never raises.
+class _Fetched:
+    """The bytes of one response, plus what the server said they were."""
 
-    Every failure — refused, offline, 404, timeout, a PDF, a page of nothing —
-    comes back as a Source carrying `error`. The agent is shown that error and
-    can try somewhere else; the pipeline is never at risk from it.
+    __slots__ = ("final_url", "ctype", "raw", "truncated", "charset")
+
+    def __init__(self, final_url, ctype, raw, truncated, charset):
+        self.final_url, self.ctype = final_url, ctype
+        self.raw, self.truncated, self.charset = raw, truncated, charset
+
+
+def _read(url: str, accept: str, allowed: tuple[str, ...],
+          max_bytes: int) -> _Fetched | str:
+    """One guarded HTTP GET. Returns the bytes, or a one-line reason it failed.
+
+    Shared by the page fetcher and the image fetcher so that the address guard,
+    the redirect guard, the size cap and the content-type allowlist are written
+    ONCE. An image fetch is a request to an attacker-influenced URL exactly as
+    a page fetch is — the product photo's address comes off the page — so it
+    must not get a second, weaker path to the network.
     """
     try:
         _validate(url)
     except _Refused as exc:
-        return Source(url=url, error=str(exc))
+        return str(exc)
 
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
-        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+        "Accept": accept,
         "Accept-Language": "en",
         # Deliberately no Accept-Encoding: urllib does not decompress, and a
-        # compressed body truncated at MAX_BYTES cannot be decompressed at all
+        # compressed body truncated at the cap cannot be decompressed at all
         # — so asking for gzip buys a smaller download and a class of failure
         # that ends with binary in a prompt. The cap is on the raw bytes either
         # way, so uncompressed is also the honest limit.
@@ -442,12 +477,11 @@ def fetch(url: str) -> Source:
         with _opener().open(request, timeout=TIMEOUT) as response:
             final_url = response.geturl()
             ctype = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype and not any(ctype.startswith(t) for t in TEXT_TYPES):
-                return Source(url=url, final_url=final_url,
-                              error=f"not a text page ({ctype})")
-            raw = response.read(MAX_BYTES + 1)
-            truncated = len(raw) > MAX_BYTES
-            raw = raw[:MAX_BYTES]
+            if ctype and not any(ctype.startswith(t) for t in allowed):
+                return f"not the expected content type ({ctype})"
+            raw = response.read(max_bytes + 1)
+            truncated = len(raw) > max_bytes
+            raw = raw[:max_bytes]
             # Some servers compress regardless of what was asked for. Decode it
             # or report it — never fall through and decode compressed bytes as
             # text, which puts a screenful of mojibake in front of the model.
@@ -455,28 +489,135 @@ def fetch(url: str) -> Source:
                 try:
                     raw = gzip.decompress(raw)
                 except (OSError, EOFError) as exc:
-                    return Source(url=url, final_url=final_url,
-                                  error=f"unreadable gzip response ({exc})")
+                    return f"unreadable gzip response ({exc})"
             charset = response.headers.get_content_charset() or "utf-8"
     except urllib.error.HTTPError as exc:
-        return Source(url=url, error=f"HTTP {exc.code} {exc.reason}")
+        return f"HTTP {exc.code} {exc.reason}"
     except _Refused as exc:                   # raised out of a redirect hop
-        return Source(url=url, error=str(exc))
+        return str(exc)
     except Exception as exc:                  # noqa: BLE001 — offline is a note, not a crash
-        return Source(url=url, error=f"{type(exc).__name__}: {exc}")
+        return f"{type(exc).__name__}: {exc}"
+    return _Fetched(final_url, ctype, raw, truncated, charset)
 
+
+def fetch(url: str) -> Source:
+    """Read one page and extract its text. Never raises.
+
+    Every failure — refused, offline, 404, timeout, a PDF, a page of nothing —
+    comes back as a Source carrying `error`. The agent is shown that error and
+    can try somewhere else; the pipeline is never at risk from it.
+    """
+    got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+                TEXT_TYPES, MAX_BYTES)
+    if isinstance(got, str):
+        return Source(url=url,
+                      error=got.replace("not the expected content type",
+                                        "not a text page"))
     try:
-        body = raw.decode(charset, errors="replace")
+        body = got.raw.decode(got.charset, errors="replace")
     except LookupError:                       # a charset Python does not know
-        body = raw.decode("utf-8", errors="replace")
-    title, text = extract(body)
-    if truncated:
+        body = got.raw.decode("utf-8", errors="replace")
+    title, text, images = extract(body)
+    # Resolved here rather than in `extract`, because only the fetcher knows
+    # the URL the document was finally served from — a relative "/img/a.jpg"
+    # means nothing without it, and that is the common form on a shop page.
+    images = [urllib.parse.urljoin(got.final_url, src) for src in images]
+    if got.truncated:
         text += "\n[page truncated by the fetcher]"
     if not text.strip():
-        return Source(url=url, final_url=final_url, title=title,
+        return Source(url=url, final_url=got.final_url, title=title,
                       error="page had no readable text (scripted page?)")
-    return Source(url=url, final_url=final_url, title=title,
-                  text=text[:MAX_TEXT_CHARS])
+    return Source(url=url, final_url=got.final_url, title=title,
+                  text=text[:MAX_TEXT_CHARS], images=images)
+
+
+@dataclass
+class Photo:
+    """A product photo the harness fetched, normalised and saved to disk."""
+
+    url: str = ""
+    path: str = ""
+    page: str = ""          # the page it was found on
+    width: int = 0
+    height: int = 0
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.path) and not self.error
+
+
+def fetch_image(url: str, dest, page: str = "") -> Photo:
+    """Download one image, prove it is one, and normalise it. Never raises.
+
+    Pillow is REQUIRED here, unlike everywhere else in this project where it is
+    optional. That is not an inconsistency, it is the point: this is the only
+    place that takes bytes from an arbitrary URL and puts them in front of a
+    model, and re-encoding through Pillow is what turns "the server said
+    image/png" into "this decodes as an image". It also bounds two things a
+    content-type header cannot — a decompression bomb (Pillow refuses one) and
+    the token cost of a 4000 px hero image (downscaled to IMAGE_MAX_EDGE).
+
+    Without Pillow the feature simply switches off, which is the same bargain
+    the contact sheet already makes: no photo, and a run that is otherwise
+    unchanged.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return Photo(url=url, page=page,
+                     error="Pillow is not installed — no photo was read "
+                           "(pip install pillow)")
+
+    got = _read(url, "image/*", IMAGE_TYPES, MAX_IMAGE_BYTES)
+    if isinstance(got, str):
+        return Photo(url=url, page=page,
+                     error=got.replace("not the expected content type",
+                                       "not an image"))
+    if got.truncated:
+        return Photo(url=url, page=page,
+                     error=f"image larger than {MAX_IMAGE_BYTES // 1_000_000} MB")
+    try:
+        with Image.open(io.BytesIO(got.raw)) as img:
+            img.load()                      # decodes: this is the real check
+            img = img.convert("RGB")
+            img.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
+            width, height = img.size
+            img.save(dest, format="PNG")
+    except Exception as exc:                # noqa: BLE001 — a bad image is a note
+        return Photo(url=got.final_url or url, page=page,
+                     error=f"could not decode the image ({type(exc).__name__})")
+    # A tracking pixel, a spacer, a logo. Nothing to see, and showing it to a
+    # vision model spends a call to be told the picture is blank.
+    if width < 64 or height < 64:
+        return Photo(url=got.final_url or url, page=page,
+                     error=f"image too small to be a product photo ({width}x{height})")
+    return Photo(url=got.final_url or url, path=str(dest), page=page,
+                 width=width, height=height)
+
+
+#: Attributes whose image is the page's own statement of "this is the product",
+#: best first. `og:image` is what a page hands a link preview, which is exactly
+#: the question being asked here, so it beats guessing from the <img> tags.
+_PHOTO_SOURCES = ("og:image", "twitter:image", "ld+json", "img")
+
+#: Never a product photo: site chrome that appears on every page of a shop.
+_NOT_A_PHOTO = re.compile(
+    r"(sprite|logo|icon|favicon|banner|badge|placeholder|pixel|avatar|"
+    r"payment|visa|mastercard|paypal|flag|arrow|star|loader|spinner)", re.I)
+
+
+def best_photo_url(source: Source) -> str:
+    """The one image on this page most likely to BE the object. "" if none.
+
+    One image, not a gallery: the researcher gets one look, because a vision
+    call is the slowest thing this stage can do and the second angle of the
+    same vase does not change what the object is.
+    """
+    for candidate in source.images:
+        if not _NOT_A_PHOTO.search(candidate):
+            return candidate
+    return ""
 
 
 def search(query: str) -> list[tuple[str, str]]:
@@ -544,11 +685,24 @@ class _Extractor(HTMLParser):
         self.parts: list[str] = []
         self.title = ""
         self.ld_json: list[str] = []
+        # Image candidates by rank — a page's own `og:image` is a far better
+        # answer to "which picture IS the product" than the first <img> tag,
+        # which on a shop page is the site logo.
+        self.photos: dict[str, list[str]] = {k: [] for k in _PHOTO_SOURCES}
         self._skip = 0
         self._in_title = False
         self._in_ld = False
         self._href = ""
         self._link_text: list[str] = []
+
+    def ranked_photos(self) -> list[str]:
+        out, seen = [], set()
+        for key in _PHOTO_SOURCES:
+            for src in self.photos[key]:
+                if src and src not in seen:
+                    seen.add(src)
+                    out.append(src)
+        return out[:8]
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -564,10 +718,25 @@ class _Extractor(HTMLParser):
             self._in_title = True
         elif tag == "meta":
             name = (attrs.get("name") or attrs.get("property") or "").lower()
+            content = (attrs.get("content") or "").strip()
             if name in ("description", "og:description", "og:title", "product:size"):
-                content = (attrs.get("content") or "").strip()
                 if content:
                     self.parts.append(f"\n{content}\n")
+            elif name in ("og:image", "og:image:secure_url", "twitter:image"):
+                key = "twitter:image" if name.startswith("twitter") else "og:image"
+                if content:
+                    self.photos[key].append(content)
+        elif tag == "img":
+            # `srcset` first: where a page offers sizes, the plain `src` is
+            # routinely the smallest placeholder and the real photo is in the
+            # set. Also read the lazy-loading attributes, since on a shop page
+            # `src` is often a 1x1 spacer until JavaScript runs — which it
+            # never does here.
+            src = (self._from_srcset(attrs.get("srcset", ""))
+                   or attrs.get("data-src") or attrs.get("data-original")
+                   or attrs.get("src") or "")
+            if src and not src.startswith("data:"):
+                self.photos["img"].append(src.strip())
         elif tag == "a" and attrs.get("href", "").startswith("http"):
             self._href = attrs["href"]
             self._link_text = []
@@ -575,6 +744,24 @@ class _Extractor(HTMLParser):
             self.parts.append(" | ")
         elif tag in _BREAK:
             self.parts.append("\n")
+
+    @staticmethod
+    def _from_srcset(srcset: str) -> str:
+        """The widest candidate in a `srcset`, which is the one worth reading."""
+        best, best_w = "", -1
+        for entry in srcset.split(","):
+            bits = entry.split()
+            if not bits:
+                continue
+            width = 0
+            if len(bits) > 1 and bits[1].endswith("w"):
+                try:
+                    width = int(bits[1][:-1])
+                except ValueError:
+                    width = 0
+            if width > best_w:
+                best, best_w = bits[0], width
+        return best
 
     def handle_endtag(self, tag):
         if tag == "script" and self._in_ld:
@@ -610,8 +797,13 @@ class _Extractor(HTMLParser):
         self.parts.append(data)
 
 
-def _structured(blocks: list[str]) -> str:
-    """The useful scalars out of schema.org JSON-LD, flattened to `key: value`."""
+def _structured(blocks: list[str], photos: list[str] | None = None) -> str:
+    """The useful scalars out of schema.org JSON-LD, flattened to `key: value`.
+
+    *photos*, when given, collects any `image` URLs found on the way — a
+    Product's own `image` is the page saying which picture is the object, and
+    it is as authoritative as `og:image` and often more precise.
+    """
     keep = {"name", "brand", "model", "sku", "mpn", "material", "color",
             "width", "height", "depth", "weight", "size", "value", "unitCode",
             "unitText", "description", "productid"}
@@ -622,6 +814,11 @@ def _structured(blocks: list[str]) -> str:
             return
         if isinstance(node, dict):
             for key, value in node.items():
+                if key.lower() in ("image", "contenturl") and photos is not None:
+                    for url in ([value] if isinstance(value, str) else
+                                [v for v in value if isinstance(v, str)]
+                                if isinstance(value, list) else []):
+                        photos.append(url.strip())
                 if isinstance(value, (dict, list)):
                     walk(value, key)
                 elif key.lower() in keep or key.lower().rstrip("s") in keep:
@@ -647,10 +844,16 @@ def _structured(blocks: list[str]) -> str:
     return "STRUCTURED PRODUCT DATA (from the page's own markup):\n" + "\n".join(out)
 
 
-def extract(html: str) -> tuple[str, str]:
-    """(title, readable text) for one HTML document. Plain text passes through."""
+def extract(html: str) -> tuple[str, str, list[str]]:
+    """(title, readable text, image candidates) for one HTML document.
+
+    The image candidates are returned in the order they are worth trying and
+    exactly as the page wrote them — relative URLs included, since resolving
+    them needs the address the document was served from, which only the fetcher
+    knows. Plain text passes through with no images.
+    """
     if "<" not in html[:2000]:
-        return "", _tidy(html)
+        return "", _tidy(html), []
     parser = _Extractor()
     try:
         parser.feed(html)
@@ -658,10 +861,10 @@ def extract(html: str) -> tuple[str, str]:
     except Exception:                      # noqa: BLE001 — malformed markup is normal
         pass
     body = _tidy("".join(parser.parts))
-    structured = _structured(parser.ld_json)
+    structured = _structured(parser.ld_json, parser.photos["ld+json"])
     if structured:
         body = structured + "\n\n" + body
-    return " ".join(parser.title.split()), body
+    return " ".join(parser.title.split()), body, parser.ranked_photos()
 
 
 def _tidy(text: str) -> str:
@@ -679,9 +882,26 @@ def _tidy(text: str) -> str:
 
 #: Every status a fact can have. Only VERIFIED means "the harness read this".
 VERIFIED    = "VERIFIED"      # quoted from a page we fetched, number and all
+OBSERVED    = "OBSERVED"      # seen in a photo we fetched — form, not numbers
 UNSUPPORTED = "UNSUPPORTED"   # the quote is real; the number is not in it
 MISQUOTED   = "MISQUOTED"     # nothing we fetched contains that quote
 RECALLED    = "RECALLED"      # no source or no quote — the model's own memory
+
+#: OBSERVED is the honest answer to "how do you verify a picture", and it is
+#: deliberately NOT a tier of VERIFIED. A quote can be checked character by
+#: character against text the harness fetched; nothing equivalent exists for an
+#: image, and inventing a weaker check that returned VERIFIED anyway would
+#: dissolve the one distinction this module is built to hold. What the harness
+#: CAN prove about an image claim is provenance — that the picture was fetched
+#: from a page in this run rather than remembered — and that is exactly what
+#: this status asserts and no more.
+#:
+#: The rule that follows from it: an OBSERVED fact may describe FORM (shape,
+#: stance, proportion, colour, finish, how the parts meet) and may never carry
+#: a measurement. A photograph has no scale in it — the same picture is a
+#: thimble or a water tower — so a number "read off" one is a guess wearing the
+#: authority of a fetched image, which is the exact failure the quote check
+#: exists to prevent, arriving by a different door.
 
 _TO_MM = {
     "mm": 1.0, "millimeter": 1.0, "millimeters": 1.0, "millimetre": 1.0,
@@ -753,7 +973,7 @@ def _quote_supports(value_mm: float, quote: str) -> bool:
     return False
 
 
-def verify(raw_facts, sources: list[Source]) -> list[Fact]:
+def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
 
     This is the whole point of the module. An agent asked to "research the
@@ -767,6 +987,7 @@ def verify(raw_facts, sources: list[Source]) -> list[Fact]:
     never dropped and never raised over: this runs inside a stage whose entire
     contract is that it cannot fail a run.
     """
+    photo_urls = {_normalise(p.url) for p in photos if getattr(p, "ok", False)}
     by_url: dict[str, str] = {}
     corpus: list[tuple[str, str]] = []
     for source in sources:
@@ -795,6 +1016,22 @@ def verify(raw_facts, sources: list[Source]) -> list[Fact]:
             quote=str(raw.get("quote", "") or "")[:400],
             value_mm=float(value_mm) if value_mm is not None else None,
         )
+        # Checked BEFORE the quote rules, because an image claim has no quote
+        # to give and would otherwise be filed as RECALLED — which would be
+        # untrue in the one way that matters: the harness really did fetch that
+        # picture in this run, and it can prove which page it came off.
+        if _normalise(fact.source) in photo_urls:
+            if fact.value_mm is not None:
+                fact.status = UNSUPPORTED
+                fact.note = ("a photograph has no scale in it, so it cannot "
+                             "support a measurement — quote the page text for "
+                             "a number")
+            else:
+                fact.status = OBSERVED
+                fact.note = "seen in the photo the harness fetched, not quoted from text"
+            graded.append(fact)
+            continue
+
         if not fact.quote or not fact.source:
             fact.status, fact.note = RECALLED, "no page was quoted for this"
             graded.append(fact)
@@ -842,17 +1079,36 @@ class Research:
     subject: str = ""
     facts: list[Fact] = field(default_factory=list)
     sources: list[Source] = field(default_factory=list)
+    photos: list[Photo] = field(default_factory=list)
     summary: str = ""
     skipped: str = ""
 
     def verified(self) -> list[Fact]:
         return [f for f in self.facts if f.verified()]
 
+    def observed(self) -> list[Fact]:
+        return [f for f in self.facts if f.status == OBSERVED]
+
     def unverified(self) -> list[Fact]:
-        return [f for f in self.facts if not f.verified()]
+        """The ones that are neither read nor seen — i.e. the guesses.
+
+        OBSERVED is excluded deliberately. It is not evidence for a number and
+        the block says so, but filing it under "treat as a guess" would tell
+        every later stage to discount a description of the object's actual
+        form, which is the whole reason the photo was fetched.
+        """
+        return [f for f in self.facts
+                if not f.verified() and f.status != OBSERVED]
 
     def read(self) -> list[Source]:
         return [s for s in self.sources if s.ok]
+
+    def photo(self) -> Photo | None:
+        """The photo to hand downstream, if one was fetched successfully."""
+        for shot in self.photos:
+            if shot.ok:
+                return shot
+        return None
 
 
 #: Told to a stage that gets verified facts. Deliberately states the RANK —
@@ -866,6 +1122,15 @@ _RANK = (
     "object family rather than this object. It does NOT outrank a dimension "
     "the user stated themselves, or a constraint they gave: if the two "
     "conflict, the user wins and the conflict is worth one clarifying question."
+)
+
+_SEEN = (
+    "An OBSERVED line was read off a photograph the harness fetched from the "
+    "page named beside it — so the picture is genuinely of this object, not "
+    "something the model remembered. Use it for FORM: silhouette, proportion, "
+    "stance, how the parts meet, colour and finish. It is NOT evidence for any "
+    "dimension: a photograph has no scale in it, so where an OBSERVED line and "
+    "a VERIFIED measurement disagree about a size, the measurement wins."
 )
 
 _DOUBT = (
@@ -900,8 +1165,8 @@ def render(result: Research | None, audience: str = "maker") -> str:
     """
     if result is None:
         return ""
-    good, bad = result.verified(), result.unverified()
-    if not good and not bad and not result.sources:
+    good, seen, bad = result.verified(), result.observed(), result.unverified()
+    if not good and not seen and not bad and not result.sources:
         return ""
 
     lines: list[str] = []
@@ -916,13 +1181,21 @@ def render(result: Research | None, audience: str = "maker") -> str:
             lines.append(f"  • {fact.field}: {fact.value}")
             lines.append(f"      “{fact.quote.strip()}”  — {fact.source}")
         lines.append("\n" + _RANK)
-    else:
+    elif not seen:
         lines.append("\nNothing was verified against a fetched page.")
         if result.skipped:
             # Said outright, because "the research stage ran and found nothing"
             # and "there was nothing here to research" call for different
             # things downstream: the first is a gap, the second is normal.
             lines.append(f"The researcher stopped: {result.skipped}")
+
+    if seen:
+        shot = result.photo()
+        lines.append("\nOBSERVED — read off the product photo the harness fetched"
+                     + (f" ({shot.url})" if shot else "") + ":")
+        lines.append(_SEEN)
+        for fact in seen:
+            lines.append(f"  • {fact.field}: {fact.value}")
 
     if bad:
         # The caveat goes ABOVE the list it applies to. Below it, "the lines

@@ -29,7 +29,7 @@ pointed at a stubbed resolver.
 import io
 import urllib.error
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import pipeline
 import research
@@ -147,7 +147,7 @@ PAGE = """<html><head><title>BERÄKNA Vase, clear glass, 22 cm</title>
 <script>var tracking = "not text";</script>
 <a href="https://example.com/care">Care instructions</a>
 </body></html>"""
-title, text = research.extract(PAGE)
+title, text, page_images = research.extract(PAGE)
 check("the title is read", "BERÄKNA" in title, title)
 check("script contents never reach the text", "tracking" not in text)
 check("style contents never reach the text", "color:red" not in text)
@@ -304,6 +304,131 @@ for var, value in _saved_proxy.items():
         research.os.environ[var] = value
 
 # ═══════════════════════════════════════════════════════════════════════════
+section("the product photo: found, fetched, and never trusted for a number")
+# ═══════════════════════════════════════════════════════════════════════════
+SHOP = """<html><head><title>Vase</title>
+<meta property="og:image" content="/img/vase-hero.jpg">
+<script type="application/ld+json">
+{"@type":"Product","name":"Vase","image":"https://cdn.example.com/ld-vase.jpg"}
+</script></head>
+<body>
+<img src="/img/site-logo.png">
+<img src="data:image/gif;base64,R0lGOD">
+<img srcset="/img/small.jpg 320w, /img/large.jpg 1600w" src="/img/tiny.jpg">
+</body></html>"""
+_t, _x, shop_images = research.extract(SHOP)
+check("the page's own og:image ranks first — it is the page saying 'this is it'",
+      shop_images and shop_images[0] == "/img/vase-hero.jpg", str(shop_images))
+check("  ...then the JSON-LD product image",
+      "https://cdn.example.com/ld-vase.jpg" in shop_images[:2], str(shop_images))
+check("a srcset yields its LARGEST candidate, not the placeholder src",
+      "/img/large.jpg" in shop_images and "/img/tiny.jpg" not in shop_images,
+      str(shop_images))
+check("inline data: URIs are not treated as fetchable images",
+      not any(u.startswith("data:") for u in shop_images))
+check("site chrome is skipped when picking the one to fetch",
+      "logo" not in research.best_photo_url(
+          research.Source(url="u", images=["/img/site-logo.png", "/img/vase.jpg"])))
+check("  ...and the real photo is picked instead",
+      research.best_photo_url(
+          research.Source(url="u", images=["/img/sprite.png", "/img/vase.jpg"]))
+      == "/img/vase.jpg")
+check("a page with no images at all yields no candidate",
+      research.best_photo_url(research.Source(url="u")) == "")
+
+# Relative URLs are resolved against the page they came from — the common form
+# on a shop page, and useless without the address the document was served from.
+research.socket.getaddrinfo = _fake_dns({"example.com": "93.184.216.34"})
+_with_response(_FakeResponse(SHOP.encode(), url="https://example.com/shop/vase"))
+resolved = research.fetch("https://example.com/shop/vase")
+check("relative image URLs are made absolute against the final page URL",
+      "https://example.com/img/vase-hero.jpg" in resolved.images,
+      str(resolved.images[:3]))
+
+try:
+    from PIL import Image as _PILImage
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
+if HAVE_PIL:
+    import tempfile
+    from pathlib import Path as _Path
+
+    tmp = _Path(tempfile.mkdtemp())
+
+    def _png(size=(400, 300)) -> bytes:
+        buf = io.BytesIO()
+        _PILImage.new("RGB", size, (120, 140, 160)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    _with_response(_FakeResponse(_png(), ctype="image/png",
+                                 url="https://example.com/img/vase.jpg"))
+    shot = research.fetch_image("https://example.com/img/vase.jpg",
+                                tmp / "p.png", page="https://example.com/shop")
+    check("a real image is fetched, decoded and saved", shot.ok, shot.error)
+    check("  ...and remembers the page it came off",
+          shot.page == "https://example.com/shop")
+
+    _with_response(_FakeResponse(_png((4000, 3000)), ctype="image/png"))
+    big = research.fetch_image("https://example.com/img/huge.png", tmp / "b.png")
+    check("an oversized photo is downscaled, not refused",
+          big.ok and max(big.width, big.height) == research.IMAGE_MAX_EDGE,
+          f"{big.width}x{big.height}")
+
+    _with_response(_FakeResponse(_png((16, 16)), ctype="image/png"))
+    check("a tracking pixel or logo is rejected on size",
+          "too small" in research.fetch_image("https://example.com/i.png",
+                                              tmp / "s.png").error)
+
+    _with_response(_FakeResponse(b"not an image at all", ctype="image/png"))
+    check("bytes that do not decode are rejected even when the server says image",
+          "could not decode" in research.fetch_image("https://example.com/i.png",
+                                                     tmp / "n.png").error,
+          "the content-type header is a claim, not proof")
+
+    _with_response(_FakeResponse(b"<html>", ctype="text/html"))
+    check("an HTML page offered as an image is refused on content type",
+          "not an image" in research.fetch_image("https://example.com/i.png",
+                                                 tmp / "h.png").error)
+
+    _with_response(_FakeResponse(b"x" * (research.MAX_IMAGE_BYTES + 10),
+                                 ctype="image/png"))
+    check("an image past the byte cap is refused rather than truncated",
+          "larger than" in research.fetch_image("https://example.com/i.png",
+                                                tmp / "big.png").error)
+
+    # The image fetcher must not get a second, weaker path to the network: its
+    # URL comes off a page, so it is as attacker-influenced as any other.
+    research.socket.getaddrinfo = _fake_dns({"nas.local": "192.168.1.10"})
+    check("the image fetcher refuses a private address too",
+          "private address" in research.fetch_image("http://nas.local/x.png",
+                                                    tmp / "r.png").error)
+    research.socket.getaddrinfo = _fake_dns({"example.com": "93.184.216.34"})
+    check("  ...and the guard is written once, shared with the page fetcher",
+          (ROOT / "research.py").read_text().count("_validate(url)") == 1)
+else:
+    check("SKIP: Pillow absent — image fetch cases not run", True)
+
+# Without Pillow the feature switches off rather than passing unvalidated bytes
+# to a vision model — the same bargain the contact sheet already makes. Driven
+# by blocking the import the way a machine without Pillow would.
+import sys as _sys
+
+_saved_pil = {k: v for k, v in _sys.modules.items() if k.startswith("PIL")}
+for _mod in list(_saved_pil):
+    _sys.modules[_mod] = None
+try:
+    no_pil = research.fetch_image("https://example.com/i.png", "/tmp/x.png")
+    check("without Pillow the photo is skipped, not guessed at",
+          not no_pil.ok and "Pillow" in no_pil.error, no_pil.error)
+finally:
+    _sys.modules.update(_saved_pil)
+
+research._opener = _real_opener
+research.socket.getaddrinfo = _real_getaddrinfo
+
+# ═══════════════════════════════════════════════════════════════════════════
 section("verification: a quote must really be on the page")
 # ═══════════════════════════════════════════════════════════════════════════
 SOURCE = research.Source(
@@ -382,6 +507,66 @@ check("a wildly different number is still rejected",
       not research.verify(
           [{"field": "h", "value_mm": 400, "source": "u", "quote": "Height 9.5"}],
           [research.Source(url="u", text="Height 9.5")])[0].verified())
+
+# ── a claim read off a picture ────────────────────────────────────────────
+# OBSERVED is the honest answer to "how do you verify a photograph". It is
+# deliberately NOT a tier of VERIFIED: a quote is checked character by
+# character, and nothing equivalent exists for an image. What the harness CAN
+# prove is provenance — that the picture was fetched in this run — and the rule
+# that follows is that a photo may describe form and may never carry a number.
+SHOT = research.Photo(url="https://example.com/img/vase.jpg", path="/tmp/p.png",
+                      page="https://example.com/vase", width=800, height=600)
+
+form = research.verify([{"field": "silhouette", "value": "straight-sided, flat rim",
+                         "source": "https://example.com/img/vase.jpg"}],
+                       [SOURCE], [SHOT])[0]
+check("a description of form citing the fetched photo is OBSERVED",
+      form.status == research.OBSERVED, f"{form.status}: {form.note}")
+check("  ...and is not filed as the model's own memory",
+      form.status != research.RECALLED,
+      "the harness really did fetch that picture — RECALLED would be untrue")
+
+sized = research.verify([{"field": "height", "value": "220 mm", "value_mm": 220,
+                          "source": "https://example.com/img/vase.jpg"}],
+                        [SOURCE], [SHOT])[0]
+check("a MEASUREMENT read off the photo is rejected",
+      sized.status == research.UNSUPPORTED, f"{sized.status}: {sized.note}")
+check("  ...and the reason says why a picture cannot carry one",
+      "no scale" in sized.note, sized.note)
+
+ghost = research.verify([{"field": "colour", "value": "cobalt",
+                          "source": "https://example.com/img/never-fetched.jpg"}],
+                        [SOURCE], [SHOT])[0]
+check("a photo URL the harness never fetched is not OBSERVED",
+      ghost.status != research.OBSERVED, ghost.status)
+
+failed_shot = research.Photo(url="https://example.com/img/x.jpg",
+                             error="could not decode the image (OSError)")
+check("a photo that failed to load cannot be cited either",
+      research.verify([{"field": "colour", "value": "cobalt",
+                        "source": "https://example.com/img/x.jpg"}],
+                      [SOURCE], [failed_shot])[0].status != research.OBSERVED)
+
+both = research.Research(facts=research.verify(
+    [{"field": "height", "value": "220 mm", "value_mm": 220,
+      "source": "https://example.com/vase", "quote": "Height | 22 cm"},
+     {"field": "stance", "value": "upright, flat foot",
+      "source": "https://example.com/img/vase.jpg"},
+     {"field": "capacity", "value": "1.5 l"}], [SOURCE], [SHOT]), photos=[SHOT])
+check("the three tiers stay separate", (len(both.verified()), len(both.observed()),
+                                        len(both.unverified())) == (1, 1, 1),
+      f"{[f.status for f in both.facts]}")
+check("OBSERVED is NOT lumped in with the guesses",
+      both.observed()[0] not in both.unverified(),
+      "telling every stage to discount the object's real form defeats the photo")
+
+seen_block = research.render(both)
+check("the block gives the photo its own section", "OBSERVED" in seen_block)
+check("  ...naming the picture it came from", "img/vase.jpg" in seen_block)
+check("  ...saying it is good for form", "silhouette" in seen_block.lower()
+      or "FORM" in seen_block)
+check("  ...and that a measurement beats it on any size question",
+      "the measurement wins" in seen_block)
 
 # Degradation: malformed facts are reported, never dropped and never raised on.
 messy = research.verify(
@@ -537,7 +722,60 @@ check("a researcher that never answers is stopped at the turn budget",
 check("  ...and says so rather than reporting findings it does not have",
       out is not None and out.skipped and not out.facts)
 
+# ── the fetched photo becomes the reference photo, but never the user's ───
+# This is where the picture earns its keep: ctx.ref_photo() is already wired to
+# the stages that decide the form and to the reviewers' WANTED cell, so a
+# fetched photo fills a slot that was empty on every "copy this one" request.
+def _findings_only(agent_name, prompt, image_path=None, status=""):
+    seen_prompt.append(prompt)
+    seen_image.append(image_path)
+    return {"tool": "findings", "thought": "t", "subject": "Vase", "facts": []}
+
+
+seen_prompt, seen_image = [], []
+pipeline.get_agent_decision = _findings_only
+research.fetch = lambda url: research.Source(
+    url=url, final_url=url, title="Vase", text="Height | 22 cm",
+    images=["https://example.com/img/vase.jpg"])
+# A real file on disk: `_adopt_research_photo` checks the photo EXISTS before
+# handing it downstream, since ref_photo() silently drops a missing file and
+# would leave the provenance flag describing a picture no stage can see.
+import tempfile as _tf
+from pathlib import Path as _P
+
+_shot_path = _P(_tf.mkdtemp()) / "research_photo.png"
+_shot_path.write_bytes(b"not really a png, but it exists")
+research.fetch_image = lambda url, dest, page="": research.Photo(
+    url=url, path=str(_shot_path), page=page, width=800, height=600)
+
+ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
+pipeline.stage_research(ctx)
+check("the photo is shown to the researcher itself", seen_image[0] is not None,
+      str(seen_image))
+check("  ...and the prompt tells it not to read a size off it",
+      "must NOT read a dimension off it" in seen_prompt[0])
+check("with no photo attached by the user, the fetched one becomes the reference",
+      ctx.ref_photo() is not None and ctx.photo_is_researched)
+check("  ...and the prompts say where it came from, not that the user sent it",
+      "fetched by the research stage" in pipeline._photo_origin(ctx))
+
+mine = pipeline.PipelineContext(brief="copy https://example.com/vase",
+                                reference_image=__file__)
+pipeline.stage_research(mine)
+check("THE USER'S OWN PHOTO IS NEVER REPLACED", str(mine.ref_photo()) == __file__,
+      "a fetched photo is evidence; the user's is a statement of what they want")
+check("  ...and it is still described as theirs",
+      "The user attached" in pipeline._photo_origin(mine))
+
+_saved_images = research.IMAGES
+research.IMAGES = False
+off = pipeline.PipelineContext(brief="copy https://example.com/vase")
+pipeline.stage_research(off)
+check("AI_CAD_RESEARCH_IMAGES=0 fetches no photo at all",
+      off.ref_photo() is None and not off.research.photos)
+research.IMAGES = _saved_images
+
 pipeline.get_agent_decision = _saved_decision
 research.fetch = _saved_fetch
 
-raise SystemExit(report(min_checks=88))
+raise SystemExit(report(min_checks=120))

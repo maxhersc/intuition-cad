@@ -611,6 +611,14 @@ class Renderer:
         else:
             self._note(f"could not read {url} — {_flat(str(ev.get('error', '')))}", "·")
 
+    def _on_photo(self, ev: dict) -> None:
+        """The product photo the researcher was shown, or why it wasn't."""
+        if ev.get("ok"):
+            size = f"{ev.get('width', '?')}×{ev.get('height', '?')}"
+            self._note(f"photo {size} from {_flat(str(ev.get('url', '')))}", "·")
+        else:
+            self._note(f"no photo — {_flat(str(ev.get('error', '')))}", "·")
+
     def _on_research(self, ev: dict) -> None:
         verified = int(ev.get("verified") or 0)
         unverified = int(ev.get("unverified") or 0)
@@ -1064,6 +1072,8 @@ def run_demo(text: str, sink, pipeline) -> None:
     step(0.4, {"kind": "thought", "text": "The brief links a product page — reading it before specifying anything."})
     step(0.5, {"kind": "source", "url": "https://example.com/parts/bracket-40",
                "title": "40 mm angle bracket", "ok": True, "chars": 4820})
+    step(0.4, {"kind": "photo", "url": "https://example.com/img/bracket-40.jpg",
+               "ok": True, "width": 1024, "height": 768})
     step(0.4, {"kind": "source", "url": "https://example.com/datasheet.pdf",
                "ok": False, "error": "not a text page (application/pdf)"})
     step(0.5, {"kind": "research", "subject": "40 mm steel angle bracket",
