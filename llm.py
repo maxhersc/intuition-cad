@@ -20,6 +20,7 @@ knows what geometry exists.
 """
 
 import ast
+import base64
 import builtins
 import concurrent.futures
 import difflib
@@ -605,6 +606,50 @@ def review_image(reference: Path | None = None) -> Path | None:
     """The best image available for a design review: sheet > ISO > nothing."""
     return (build_review_sheet(reference)
             or (RENDER_PATH if RENDER_PATH.exists() else None))
+
+
+#: Magic bytes → media type, for the image formats a vision endpoint takes.
+#: A suffix is a claim about a file; these are the file saying it itself, which
+#: matters because the two disagree routinely — a phone photo saved as
+#: `photo.png` is still a JPEG, and the wrong label is sent to the model.
+_IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff",      "image/jpeg"),
+    (b"GIF87a",            "image/gif"),
+    (b"GIF89a",            "image/gif"),
+    (b"BM",                "image/bmp"),
+)
+
+
+def image_mime(data: bytes) -> str | None:
+    """The media type *data* actually is, or None when it is not an image."""
+    for magic, mime in _IMAGE_MAGIC:
+        if data.startswith(magic):
+            return mime
+    # WEBP is the one that needs two reads: "RIFF", four bytes of length, then
+    # the form type. Matching "RIFF" alone would accept a WAV file.
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def image_data_url(path: Path | str) -> str | None:
+    """*path* as a `data:` URL a vision endpoint can read, or None.
+
+    The media type is READ OFF THE BYTES rather than assumed. `call_vision_model`
+    hardcoded `data:image/png;base64,` and was correct only by accident: every
+    image reaching it was written by the add-in or re-encoded by Pillow, and
+    both produce PNG. The first photo a user picks off their own disk is the
+    first one that is not.
+    """
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return None
+    mime = image_mime(raw[:32])
+    if mime is None:
+        return None
+    return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

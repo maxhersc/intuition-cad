@@ -544,10 +544,19 @@ section("configuration and dependencies are documented")
 # documented command whose file has been renamed.
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
 documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
+#: Read, but NOT configuration — these are set by the desktop session itself,
+#: and `filepicker` reads them to answer "is there a display to open a file
+#: dialog on?". Documenting them in .env.example would be worse than leaving
+#: them out: it would tell a user that setting DISPLAY in a dotenv file is a
+#: thing this project expects, which is how you get a picker that fails on a
+#: box that never had a session. The check above is about a var the code
+#: HONOURS that no one knows about; nobody chooses these.
+SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY"}
 read_vars = set()
 for py in ROOT.glob("*.py"):
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
                                 py.read_text()))
+read_vars -= SESSION_VARS
 check("every env var the code reads is in .env.example",
       not (read_vars - documented_vars),
       f"undocumented: {sorted(read_vars - documented_vars)}")

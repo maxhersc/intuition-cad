@@ -125,6 +125,9 @@ Two gotchas that bite constantly:
   which exist at all, read out of the running Fusion by a read-only probe. Feeds
   two `check_script` checks and degrades to silence with no generated table, so
   it is always an enhancement. See **Builder reliability**.
+- `filepicker.py` — the OS file dialog behind `/image`, and the validation of
+  whatever it returns. No model and no Fusion, like `design_checks.py`. See
+  **The reference photo had no way in** below.
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `tui.py` — **the terminal UI, and the only thing that decides what a user
@@ -691,6 +694,82 @@ shadows the `research` module **inside its own annotation**. In a class body the
 assignment executes before the annotation is evaluated, so `research:
 research.Research` looks the name up after it has been bound to `None`. Hence
 the `from research import Research` alongside the module import.
+
+## The reference photo had no way in, and everything built on it ran empty
+
+**`run_pipeline` has taken a `reference_image` since the reference photo
+landed. Nothing ever passed one.** `handle_input(user_input, history)` called
+`run_pipeline(brief)`, full stop — so on the request the whole feature exists
+for, "make me this," there was never a picture in the run. `llm.REFERENCE_PATH`
+named the file it belonged in and was written by nothing;
+`tests/test_review_sheet.py` was the only reader of the constant in the repo.
+
+That is not one dormant parameter, it is five mechanisms this file already
+describes as load-bearing, all reachable only by calling `run_pipeline` from
+Python: `requirementsAgent`'s "treat it as the primary visual description",
+`ctx.ref_photo()` feeding the planner and the design gate — *"the two stages
+that decide and vet the form"* — `_photo_origin`'s claim that the user attached
+it, and the `WANTED` cell of the reviewers' contact sheet, which this file
+already records as *"the cell that was empty on every 'copy this one' request
+until now"*. The research stage's fetched photo, which fills `reference_image`
+when the user attached none, was in practice the **only** thing that ever
+filled it — so `photo_is_researched` was true whenever a photo existed at all.
+
+`/image` is the missing half. `pipeline.handle_input` takes a
+`reference_image` and forwards it; both front ends hold a `tui.Attachment` and
+hand it over on every run.
+
+Five things are worth knowing before touching it.
+
+- **The dialog is an enhancement, never a dependency** — the bargain
+  `prompt_toolkit` and Pillow already make here. `filepicker.backends()` is
+  empty when there is no desktop session to draw on, which over SSH is *normal*
+  rather than broken, so `/image <path>` works with no dialog anywhere in the
+  picture and every failure ends by saying so. Native backends first
+  (`osascript`, `OpenFileDialog`, `zenity`, `kdialog`) and **`tkinter` last,
+  which is about threading rather than looks**: the three native ones are
+  separate processes, while tkinter builds a GUI toolkit inside this
+  interpreter and on macOS may only be driven from the main thread — and the
+  Shell opens the dialog on a worker.
+- **On a worker thread, because this app owns the whole screen.** The dialog
+  blocks for as long as the user browses; inline, that freezes the transcript,
+  the clock and the live stage row behind a window they may take a minute over,
+  which reads as the app having hung. The cost is a race the guard closes:
+  `submit` refuses to start a run while `picking` is set, because a run that
+  read `attachment.path` a second early would build without the photo the user
+  was in the middle of attaching — and nothing downstream can tell that from no
+  photo at all.
+- **An extension is a claim; decoding is the proof.** `research.fetch_image`
+  says this about bytes off the internet and a file off the disk is the same
+  problem one step closer — a `.png` that is a screenshot of a spreadsheet, a
+  HEIC with the wrong suffix, 40 MB from a phone. `attach()` sniffs the magic
+  bytes, re-encodes through Pillow and downscales to the same `IMAGE_MAX_EDGE`
+  the fetched photo uses. Without Pillow the file is passed through as it is,
+  which is tested **with the import blocked** rather than left to a machine that
+  happens not to have it.
+- **The vision call hardcoded `data:image/png;base64,` for every image**, and
+  was right only by accident: everything that had ever reached it was written
+  by the add-in or re-encoded by Pillow, and both produce PNG. The first photo
+  a user picks off their own disk is the first one that is not — a phone photo
+  is a JPEG. `llm.image_data_url` reads the type off the bytes.
+- **The photo stays attached across runs**, because a follow-up ("make it
+  taller") is about the same object and silently dropping the reference there
+  changes what the run is working from. `run_pipeline` already says in the
+  transcript that it is using it, which is what makes that safe to leave on;
+  `/image clear` detaches, and a **cancelled dialog changes nothing**, so
+  dismissing it is not a way to lose the photo you already had.
+
+Two traps found while testing this, both the vacuity this file keeps recording.
+The check that the vision call no longer hardcodes PNG was a substring test
+over the function's source — which is satisfied by the **comment** explaining
+why the old prefix was wrong, and passed with the bug put straight back; it now
+reads the string literals out of the AST. And in `test_tui_shell`, two
+`/image` cases opened with a `lambda s: True` predicate, which is not a wait:
+the command was sent before the app was reading, never ran, and the check for
+`/image clear` **passed on the state the shell starts in**. The stale script
+thread then sat in its wait until the timeout and sent its text into the *next*
+drive's pipe, which is what made a later case attach a photo it never asked
+for. One drive now, every step waiting on something that is false at t=0.
 
 ## Design quality (the thing this system is actually for)
 
