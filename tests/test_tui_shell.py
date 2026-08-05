@@ -239,6 +239,14 @@ check("  ...which is what makes the menu vanish when the slash is deleted",
       completions("") == [])
 check("  each command carries its blurb as meta",
       all(c.display_meta for c in comp.get_completions(Document("/", 1), None)))
+# Every completion is start_position=-len(text), so a menu still open over a
+# typed argument replaces the whole line with the bare command. `/image` is the
+# first command that takes one.
+check("  a command with an argument stops completing at the space",
+      completions("/image ~/photos/mug.jpg") == [],
+      f"{completions('/image ~/photos/mug.jpg')}")
+check("  ...and the bare command still completes",
+      completions("/ima") == ["/image"], f"{completions('/ima')}")
 
 menu = {}
 
@@ -260,6 +268,64 @@ drive([
 check("the live app opens the menu on /", menu.get("opened") is True)
 check("  with every command in it", menu.get("count") == len(tui.COMMANDS),
       f"{menu.get('count')} of {len(tui.COMMANDS)}")
+
+section("/image attaches a reference photo through the live app")
+# Driven for real, like everything else here: the attachment is read by
+# `_run` on the worker thread, so a command that only works when called
+# directly is exactly the failure this module exists to catch. The dialog
+# itself needs a display and a human, so the typed-path form is what runs —
+# `test_image_attach.py` covers the backends and the validation.
+import tempfile
+from pathlib import Path
+
+PHOTO = Path(tempfile.mkdtemp(prefix="nurbs-shell-")) / "bracket.png"
+PHOTO.write_bytes(
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00"
+    b"\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82")
+
+# ONE drive, and every step waits on a real predicate rather than on a sleep.
+# Written as three separate drives first, and two of them raced the app's
+# startup: the opening `/image` was sent before the app was reading, so the
+# command never ran, `attachment.path` stayed None — and the check for `/image
+# clear` PASSED on the state it starts in, testing nothing. The stale script
+# thread then sat in its wait until the timeout and sent its text into the next
+# drive's pipe, which is what made a later case attach a photo it never asked
+# for. A predicate that is `True` at t=0 is not a wait.
+attached = {}
+
+
+def running(s):
+    return s.app is not None and s.app.is_running
+
+
+def once_attached(s):
+    if s.attachment.path is None:
+        return False
+    attached.setdefault("path", s.attachment.path)
+    attached.setdefault("lines", "\n".join(plain(s.lines)))
+    return True
+
+
+shell3, _ = drive([
+    (running, f"/image {PHOTO}\r"),
+    (once_attached, "/image clear\r"),
+    (lambda s: s.attachment.path is None, "/image /nowhere/nothing.png\r"),
+    (lambda s: "no such file" in "\n".join(plain(s.lines)), "\x03"),
+    (lambda s: True, "\x03"),
+])
+check("the live app attached the photo", attached.get("path") is not None,
+      "\n".join(plain(shell3.lines))[-300:])
+check("  and said which file, by the name the user gave",
+      "bracket.png" in attached.get("lines", ""),
+      attached.get("lines", "")[-200:])
+check("  no dialog was opened for a path that was typed",
+      shell3.picking is False)
+check("  /image clear detached it again, and the bad path did not re-attach",
+      shell3.attachment.path is None, f"{shell3.attachment.path}")
+check("  a path that is not there reports why",
+      "no such file" in "\n".join(plain(shell3.lines)),
+      "\n".join(plain(shell3.lines))[-200:])
 
 section("the transcript boxes what the user sent")
 boxed = tui._user_box("design a standard coffee mug", 80)

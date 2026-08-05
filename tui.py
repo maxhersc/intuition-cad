@@ -37,6 +37,7 @@ import queue
 import textwrap
 import threading
 import time
+from pathlib import Path
 
 from rich.box import ROUNDED
 from rich.console import Console, Group
@@ -44,6 +45,7 @@ from rich.panel import Panel
 from rich.live import Live
 from rich.text import Text
 
+import filepicker
 import llm
 
 console: Console = llm.console
@@ -1253,11 +1255,120 @@ def run_demo(text: str, sink, pipeline) -> None:
 # only route — which is why the two are kept as equals rather than one being
 # documented as the real one.
 
+# `/image` opens the desktop's own file dialog. The parameter it fills has
+# existed since the reference photo landed and nothing ever filled it: the TUI
+# called `handle_input(text, history)`, which called `run_pipeline(brief)` with
+# no photo, so on a "make me this" request the reviewers' WANTED cell was empty
+# on every run. See filepicker.py for why the dialog is an enhancement rather
+# than a dependency, and why `/image <path>` has to keep working without one.
+#
+# `/help` belongs in this table rather than only in `_command`. It was handled,
+# and documented in README's command table, and absent here — so the completer
+# never offered it and `show_help` never listed it, which is the one command a
+# user reaches for when they cannot remember the others.
+
 COMMANDS: dict[str, str] = {
+    "/image": "attach a reference photo — opens a file picker",
     "/stop":  "stop the current run",
+    "/help":  "show this list",
     "/clear": "clear the screen",
     "/exit":  "quit",
 }
+
+#: `/image` arguments that DETACH rather than attach. A photo stays attached
+#: across runs — a follow-up ("make it taller") is about the same object, and
+#: dropping the reference there would silently change what the run is working
+#: from — so there has to be a way to say "not this one any more".
+CLEAR_WORDS = {"clear", "none", "off", "remove", "-"}
+
+
+class Attachment:
+    """The reference photo the next run will carry.
+
+    One object rather than a bare `Path` on the Shell, because the line-based
+    fallback needs the same state and `run_command` returns a quit flag. Both
+    front ends hold one of these and hand `.path` to `pipeline.handle_input`.
+    """
+
+    def __init__(self) -> None:
+        self.path: Path | None = None
+        #: What the user picked, for saying so — `.path` may be the normalised
+        #: copy at llm.REFERENCE_PATH, whose name means nothing to them.
+        self.source: str = ""
+
+    def clear(self) -> None:
+        self.path = None
+        self.source = ""
+
+
+def _line(text: str, style: str = FAINT) -> Text:
+    """One indented note, in the column every other note lands in."""
+    return Text(" " * (_INDENT + 2) + text, style=style)
+
+
+def attach_image(arg: str, attachment: Attachment) -> Text:
+    """Apply an `/image` argument that names a path (or clears). Never opens a dialog.
+
+    Split from the dialog on purpose: this half is instant and safe to run on
+    the UI thread, while `filepicker.pick_image()` blocks for as long as the
+    user browses and has to go on a worker thread in the full-screen shell.
+    """
+    arg = arg.strip()
+    if arg.lower() in CLEAR_WORDS:
+        if attachment.path is None:
+            return _line("no reference photo is attached.")
+        attachment.clear()
+        return _line("reference photo detached.")
+    return say_attached(filepicker.attach(arg, llm.REFERENCE_PATH), attachment)
+
+
+def say_attached(result, attachment: Attachment) -> Text:
+    """Record a validated attachment and return the line that reports it.
+
+    The name shown is the one the USER chose, not `result.path.name` — that is
+    normally the normalised copy at `llm.REFERENCE_PATH`, so reporting it would
+    answer "attached what?" with `reference_photo.png` every single time.
+    """
+    if result.error:
+        return _line(result.error)
+    attachment.path = Path(result.path)
+    attachment.source = result.source or Path(result.path).name
+    detail = f" — {result.note}" if result.note else ""
+    return (Text(" " * (_INDENT + 2))
+            .append("attached ", style=DIM)
+            .append(attachment.source, style=NORM)
+            .append(detail, style=FAINT)
+            .append("\n" + " " * (_INDENT + 2)
+                    + "it goes to the next run as the reference photo "
+                      "(/image clear to detach)", style=FAINT))
+
+
+def no_picker_line(reason: str) -> Text:
+    """Every dialog failure ends the same way: a typed path still works."""
+    return (Text(" " * (_INDENT + 2))
+            .append(reason + "\n", style=FAINT)
+            .append(" " * (_INDENT + 2)
+                    + "pass a path instead: /image ~/photo.jpg", style=FAINT))
+
+
+def pick_and_attach(attachment: Attachment) -> Text:
+    """Open the dialog, validate what comes back, and return the line to show.
+
+    BLOCKS for as long as the user browses, which is why the two front ends
+    call it differently — the line-based one directly, the full-screen one on a
+    worker thread so the pinned layout keeps redrawing behind the dialog.
+
+    A cancel is reported as a cancel and changes nothing. Dismissing the dialog
+    is how a user says "not that one", and clearing an already-attached photo
+    on the way out would make the escape key destructive.
+    """
+    picked = filepicker.pick_image()
+    if picked.cancelled:
+        return _line("cancelled — nothing attached.")
+    if picked.error:
+        return no_picker_line(picked.error)
+    return say_attached(filepicker.attach(picked.path, llm.REFERENCE_PATH),
+                        attachment)
 
 
 def _slash_completer():
@@ -1267,13 +1378,20 @@ def _slash_completer():
     the menu vanish when the slash is deleted — prompt_toolkit closes it as
     soon as a completion pass yields no candidates, so there is no dismissal to
     implement.
+
+    It closes on the first SPACE for the same reason, and that became load-
+    bearing with `/image`: it is the first command that takes an argument, and
+    every completion carries `start_position=-len(text)`, so arrowing into a
+    menu still open over `/image ~/photos/mug.jpg` replaces the whole line with
+    `/image` and silently eats the path. Once a space has been typed the
+    command is already chosen and there is nothing left to complete.
     """
     from prompt_toolkit.completion import Completer, Completion
 
     class _Slash(Completer):
         def get_completions(self, document, complete_event):
             text = document.text_before_cursor
-            if not text.startswith("/"):
+            if not text.startswith("/") or " " in text:
                 return
             for name, blurb in COMMANDS.items():
                 if name.startswith(text.split()[0] if text.strip() else "/"):
@@ -1292,12 +1410,30 @@ def show_help() -> None:
     console.print()
 
 
-def run_command(name: str, renderer: Renderer) -> bool:
+def run_command(name: str, renderer: Renderer,
+                attachment: Attachment | None = None) -> bool:
     """Handle a slash command. Returns False when the user wants to quit."""
-    name = name.split()[0].lower()
+    text = name
+    name = text.split()[0].lower()
     if name in {"/exit", "/quit"}:
         return False
-    if name == "/help":
+    if name == "/image":
+        attachment = attachment if attachment is not None else Attachment()
+        arg = text[len(text.split()[0]):]
+        if arg.strip():
+            console.print(attach_image(arg, attachment))
+        elif filepicker.available() is None:
+            # Asked BEFORE announcing the picker: over SSH there is no display
+            # to open a window on, and "opening the file picker..." followed by
+            # "there is no file picker" is a worse answer than the second line
+            # on its own.
+            console.print(no_picker_line("no file picker on this machine"))
+        else:
+            # Blocking here is correct: there is no pinned layout to freeze,
+            # and the dialog is modal to the user anyway.
+            console.print(_line("opening the file picker..."))
+            console.print(pick_and_attach(attachment))
+    elif name == "/help":
         show_help()
     elif name == "/clear":
         clear_screen()
@@ -1362,6 +1498,12 @@ class Shell:
         self.awaiting = False           # a pause is waiting on the input
         self.worker: threading.Thread | None = None
         self.app = None
+        #: The reference photo `/image` attached, carried into every run until
+        #: it is cleared. `run_pipeline` says so in the transcript each time.
+        self.attachment = Attachment()
+        #: True while the file dialog is open. A run must not start under it —
+        #: see `submit`.
+        self.picking = False
 
         # The renderer prints into a buffer this app draws, rather than to the
         # terminal — otherwise its output would land underneath the layout.
@@ -1498,7 +1640,9 @@ class Shell:
                 self.renderer.running = True
                 run_demo(text, self._capture, self.pipeline)
             else:
-                reply = self.pipeline.handle_input(text, self.history)
+                reply = self.pipeline.handle_input(
+                    text, self.history,
+                    reference_image=self.attachment.path)
                 if reply:
                     body = Text()
                     for chunk in textwrap.wrap(_flat(reply),
@@ -1532,14 +1676,55 @@ class Shell:
             self.say(Text(" " * (_INDENT + 2) + "still working — /stop to cancel",
                           style=FAINT))
             return
+        # A run started under an open dialog would read `attachment.path` before
+        # the user had finished choosing, and start without the photo they were
+        # in the middle of attaching — silently, since nothing downstream can
+        # tell a photo that was not attached from one that arrived late.
+        if self.picking:
+            self.say(_line("still choosing a photo — finish or cancel the "
+                           "picker first"))
+            return
         self.say(_user_box(text, self._console.width))
         self.worker = threading.Thread(target=self._run, args=(text,), daemon=True)
         self.worker.start()
+
+    def _open_picker(self) -> None:
+        """Run the file dialog off the UI thread, then report what it gave.
+
+        On a worker thread because the dialog blocks for as long as the user
+        browses, and this app owns the whole screen: doing it inline freezes
+        the transcript, the clock and the live stage row behind a window the
+        user may take a minute over, which reads as the app having hung. The
+        three native backends are separate processes, so nothing about them
+        needs this interpreter's main thread (see filepicker.backends).
+        """
+        try:
+            self.say(pick_and_attach(self.attachment))
+        finally:
+            self.picking = False
+            self.invalidate()
+
+    def _image(self, text: str) -> None:
+        arg = text[len(text.split()[0]):]
+        if arg.strip():                 # a typed path needs no dialog at all
+            self.say(attach_image(arg, self.attachment))
+            return
+        if self.picking:
+            self.say(_line("the file picker is already open."))
+            return
+        if filepicker.available() is None:
+            self.say(no_picker_line("no file picker on this machine"))
+            return
+        self.picking = True
+        self.say(_line("opening the file picker..."))
+        threading.Thread(target=self._open_picker, daemon=True).start()
 
     def _command(self, text: str) -> None:
         name = text.split()[0].lower()
         if name in {"/exit", "/quit"}:
             self.app.exit()
+        elif name == "/image":
+            self._image(text)
         elif name == "/help":
             body = Text()
             for cmd, blurb in COMMANDS.items():
@@ -1703,6 +1888,7 @@ def _plain_main(pipeline, args) -> None:
     pipeline.set_event_sink(renderer.handle)
     banner()
     history: list[dict] = []
+    attachment = Attachment()
     while True:
         text = message_box(renderer)
         if text is None or text.lower() in {"/exit", "/quit"}:
@@ -1710,7 +1896,7 @@ def _plain_main(pipeline, args) -> None:
         if not text:
             continue
         if text.startswith("/"):
-            if not run_command(text, renderer):
+            if not run_command(text, renderer, attachment):
                 break
             continue
         renderer.reset()
@@ -1720,7 +1906,8 @@ def _plain_main(pipeline, args) -> None:
                 renderer.running = True
                 run_demo(text, renderer.handle, pipeline)
             else:
-                reply = pipeline.handle_input(text, history)
+                reply = pipeline.handle_input(text, history,
+                                              reference_image=attachment.path)
                 if reply:
                     console.print()
                     for chunk in textwrap.wrap(_flat(reply),

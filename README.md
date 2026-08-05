@@ -193,10 +193,31 @@ Neither absence stops a run.
 
 | | |
 |---|---|
+| `/image` | attach a reference photo — opens the desktop's file picker |
 | `/stop` | stop the current run (or press ctrl-c) |
 | `/help` | show the list |
 | `/clear` | clear the screen |
 | `/exit` | quit |
+
+**`/image` is how a photo gets into a run.** With no argument it opens the
+OS file dialog — `osascript` on macOS, an `OpenFileDialog` on Windows, `zenity`
+or `kdialog` on a Linux desktop, and `tkinter` if none of those are there.
+`/image <path>` skips the dialog, which is what to use over SSH, where there is
+no display to open a window on; a path dragged into the terminal works, quotes
+and escaped spaces included. `/image clear` detaches.
+
+The photo is decoded and downscaled to 1024 px on its long edge before it goes
+anywhere — an extension is a claim and decoding is the proof, the same rule
+`research.py` applies to an image off the internet — and it stays attached
+until it is cleared, so a follow-up ("make it taller") is still working from
+the same picture. Each run says in the transcript that it is using it.
+
+Where it goes: `requirementsAgent` reads the shape off it, the planner and the
+design gate see it while they decide and vet the form, and it becomes the
+`WANTED` cell of the reviewers' contact sheet — the one thing a "make me this"
+request needs, which nothing could compare against before. The picker needs a
+desktop session and the downscaling needs `pillow`; without either the command
+still takes a path and the run is otherwise unchanged.
 
 Stopping is **cooperative**: it sets the flag `pipeline.raise_if_cancelled()`
 checks at stage boundaries and `llm.call_interruptibly()` checks during a

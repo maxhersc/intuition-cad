@@ -70,7 +70,6 @@ Design decisions the harness commits to (documented so they're easy to change):
     costs one LLM call instead of a Fusion build.
 """
 
-import base64
 import json
 import os
 import shutil
@@ -375,13 +374,18 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
     agents run on the code model).
     """
     has_image = image_path is not None and Path(image_path).exists()
-    if has_image:
+    # The media type is read off the bytes, never assumed: this was
+    # `data:image/png;base64,` for every image, which was right only because
+    # every image reaching it came from the add-in or from Pillow. A photo the
+    # user picks off their own disk is usually a JPEG. `image_data_url` returns
+    # None for a file that is not an image at all, which degrades to the
+    # text-only review below rather than sending the model a broken URL.
+    data_url = llm.image_data_url(image_path) if has_image else None
+    if data_url:
         try:
-            b64 = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
             content = [
                 {"type": "text", "text": prompt},
-                {"type": "image_url",
-                 "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "image_url", "image_url": {"url": data_url}},
             ]
             def _do_call():
                 return llm._get_client().chat.completions.create(
@@ -2968,13 +2972,20 @@ def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
     return decision
 
 
-def handle_input(user_input: str, history: list[dict]) -> None:
+def handle_input(user_input: str, history: list[dict],
+                 reference_image: Path | None = None) -> None:
     """Triage one turn and, if it is a design request, run the pipeline.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
     reaches the screen. The one exception is the chat reply, which is returned
     so the caller can render it — it is the agent's answer to the user, not
     pipeline progress, and it has no event of its own.
+
+    *reference_image* is the photo `/image` attached in the UI. This parameter
+    is why that command can exist: `run_pipeline` has always taken one and
+    nothing ever supplied it, so the whole reference-photo apparatus — the
+    WANTED cell of the reviewers' contact sheet, `_photo_origin`, the planner's
+    and the design gate's copy of the picture — was reachable only from Python.
     """
     decision = orchestrator_triage(user_input, history)
 
@@ -2985,7 +2996,7 @@ def handle_input(user_input: str, history: list[dict]) -> None:
 
     brief = decision.get("brief", user_input)
     try:
-        summary = run_pipeline(brief)
+        summary = run_pipeline(brief, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise
