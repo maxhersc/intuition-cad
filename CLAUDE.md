@@ -123,55 +123,55 @@ Two gotchas that bite constantly:
   and `--demo`. Monochrome on purpose: weight and dimming carry every
   distinction, so it reads the same in any terminal theme. The brand ink is for
   the mark and the add-in icons and deliberately does not apply here.
-  **The one exception is the settled stage row, which is drawn as a filled box
-  with rounded corners** (`_chip`) — green when that stage added features, red
-  when it removed any, and greyscale when it touched no geometry, which is what
-  keeps the hue meaning something rather than decorating.
-  **It is THREE lines, and it has to be.** The first attempt was one line: a
-  background fill capped with the half-circles `◖`/`◗` (U+25D6/7), which look
-  like end caps in a code chart. They are drawn at **x-height** in every mono
-  font on this machine, so beside a full-height fill they render as a small
-  disc stuck to the side rather than a rounded end — and that shipped. A cell
-  grid cannot round the ends of a one-line fill at all; corners need a row
-  above and below to be drawn in. **This was only ever going to be found by
-  rendering it and looking**, which is the same lesson the GD&T logo taught
-  (see `README.md`): rasterise the candidates with PIL at a real font and read
-  the picture.
-  Four things about the shape are load-bearing.
-  The edges between the corners are **half-blocks** (`▄`/`▀`), not a box rule
-  (`─`): the rule sits at mid-cell and leaves a visible gap above the filled
-  row, so the result reads as an outlined box with a coloured bar inside it
-  rather than as one solid box. The half-block fills the half of its cell
-  facing the text row, so it meets the fill with no seam.
-  The corners are the **rounded** box-drawing set `╭╮╰╯` rather than the
-  quadrant blocks that would give a true chamfer — `▗▖▝▘` are **missing from
-  Liberation Mono**, a default mono font on many machines, where they come out
-  as tofu. Verified by rendering, not assumed.
-  The edges are drawn as a **foreground** colour on the ordinary background;
-  painting them as a *background* fills each corner cell completely, which
-  squares the corners off and loses the only thing making the box read round.
-  And the ink is per hue — black on green, bright white on red — because ANSI
-  green sits light in every theme and ANSI red sits dark, so one ink is
-  illegible on one of them (white on green computes to 2.2:1, black on red to
-  1.9:1, against 9.7:1 and 10.8:1 for the pairing that shipped).
-  The interior keeps `_row`'s grid, so the **result column lands in the same
-  place** as on the plain rows around it and only the label shifts by the box's
-  own padding; a box sized to hug its own text would put every row's result in
-  a different column. The mark and the clock stay outside it — chrome, not what
-  the stage did. Dropped by *fitting* (`fits_chip`), like the elapsed column:
-  below the width where the two border columns still leave `_MIN_RESULT`, the
-  stage settles as one tinted line instead. Only **settled** rows are boxed —
-  the live row's counters are still moving, and colouring it would change its
-  meaning under the user while they read it.
-  **Do not assert the box against the constants that draw it.** Three of the
-  first checks written here were self-referential (`top[0] == _BOX_TL`) and
-  passed whatever the constant was changed to — squaring every corner off was
-  MISSED entirely. Assert the literal `╭▄▀╯`. And these rows are drawn
-  `no_wrap=True, overflow="crop"`, so a row budgeted two cells too narrow does
-  **not** wrap: the "one line renders as one line" check that catches every
-  other layout bug passes while the box is visibly broken. What it loses is
-  whatever sits at the right-hand end — the closing corner and the last digit
-  of the clock — so those are the assertions that catch it.
+  **The one exception is the settled stage row, which is drawn as a filled
+  chip** (`_chip`) — green when that stage added features, red when it removed
+  any, and greyscale when it touched no geometry, which is what keeps the hue
+  meaning something rather than decorating.
+  **It is ONE row.** Two shapes were built and rejected before this one, and
+  both failures were only ever findable by rendering it and looking — the same
+  lesson the GD&T logo taught (see `README.md`): rasterise the candidates with
+  PIL at a real font and read the picture.
+  First a one-line fill capped with the half-circles `◖`/`◗` (U+25D6/7), which
+  look like end caps in a code chart. They are drawn at **x-height** in every
+  mono font on this machine, so beside a full-height fill they render as a
+  small disc stuck to the side rather than a rounded end. That shipped.
+  Then a three-line box: a filled row with half-block edges (`▄`/`▀`) above and
+  below and rounded corners `╭╮╰╯`, which is the only portable way to round a
+  corner on a cell grid — the quadrant blocks that would give a true chamfer
+  (`▗▖▝▘`) are **missing from Liberation Mono**, a default mono font on many
+  machines, where they come out as tofu. It read correctly as a box and was
+  still wrong: it tripled the height of every row that moved geometry, and a
+  list alternating one-line and three-line entries stops scanning as a list.
+  **What carries the meaning is the fill, not the corners**, so the chip is one
+  filled row with a pad cell either side and no box art at all.
+  Two things about it are load-bearing. The leading pad takes the **second of
+  the two spaces after the mark** rather than adding a column, so the label and
+  the result both land in exactly the same columns as on a plain row; adding a
+  column instead makes the settled list zigzag wherever a stage happened to
+  touch geometry. And the ink is per hue — black on green, bright white on red
+  — because ANSI green sits light in every theme and ANSI red sits dark, so one
+  ink is illegible on one of them (white on green computes to 2.2:1, black on
+  red to 1.9:1, against 9.7:1 and 10.8:1 for the pairing that shipped).
+  The mark and the clock stay outside the fill — chrome, not what the stage
+  did. Dropped by *fitting* (`fits_chip`), like the elapsed column: below the
+  width where the pad cell still leaves `_MIN_RESULT`, the stage settles as one
+  tinted line. Only **settled** rows are chipped — the live row's counters are
+  still moving, and colouring it would change its meaning under the user while
+  they read it.
+  **Two traps, both of which let a real breakage through here.** *Do not assert
+  the chip against the constants that draw it*: three checks written that way
+  (`top[0] == _BOX_TL`) passed whatever the constant was changed to, and
+  squaring every corner off was MISSED entirely. Assert literals. And *do not
+  check the settled row in plain text*: `render_rich_capture` strips colour, so
+  a chipped row and a plain one are both one line with the label in the same
+  column — that is the whole point of the grid — and disabling the chip at the
+  `_settle` call site was MISSED until the end-to-end check read the ANSI
+  (`render_ansi_capture` / `bg_codes`). Parse background SGR as whole
+  parameters, too: the greyscale ramp is 256-colour, so `38;5;242m` *contains*
+  "42" and a naive substring test reports a green fill on a row that paints
+  nothing. These rows are also drawn `no_wrap=True, overflow="crop"`, so a row
+  budgeted a cell too narrow does **not** wrap — it silently loses the last
+  digit of the clock, which is what the per-width checks assert.
   **Every width is measured, never assumed.** `_width()` is uncapped in both
   directions and read fresh on each draw; it used to be
   `max(60, min(width, 96))`, which drew an 80-column layout on a 40-column
