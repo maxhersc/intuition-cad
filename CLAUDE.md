@@ -122,7 +122,56 @@ Two gotchas that bite constantly:
   sees.** A renderer over `pipeline.emit()`, plus the REPL, the slash commands
   and `--demo`. Monochrome on purpose: weight and dimming carry every
   distinction, so it reads the same in any terminal theme. The brand ink is for
-  the mark and the add-in icons and deliberately does not apply here. The
+  the mark and the add-in icons and deliberately does not apply here.
+  **The one exception is the settled stage row, which is drawn as a filled box
+  with rounded corners** (`_chip`) — green when that stage added features, red
+  when it removed any, and greyscale when it touched no geometry, which is what
+  keeps the hue meaning something rather than decorating.
+  **It is THREE lines, and it has to be.** The first attempt was one line: a
+  background fill capped with the half-circles `◖`/`◗` (U+25D6/7), which look
+  like end caps in a code chart. They are drawn at **x-height** in every mono
+  font on this machine, so beside a full-height fill they render as a small
+  disc stuck to the side rather than a rounded end — and that shipped. A cell
+  grid cannot round the ends of a one-line fill at all; corners need a row
+  above and below to be drawn in. **This was only ever going to be found by
+  rendering it and looking**, which is the same lesson the GD&T logo taught
+  (see `README.md`): rasterise the candidates with PIL at a real font and read
+  the picture.
+  Four things about the shape are load-bearing.
+  The edges between the corners are **half-blocks** (`▄`/`▀`), not a box rule
+  (`─`): the rule sits at mid-cell and leaves a visible gap above the filled
+  row, so the result reads as an outlined box with a coloured bar inside it
+  rather than as one solid box. The half-block fills the half of its cell
+  facing the text row, so it meets the fill with no seam.
+  The corners are the **rounded** box-drawing set `╭╮╰╯` rather than the
+  quadrant blocks that would give a true chamfer — `▗▖▝▘` are **missing from
+  Liberation Mono**, a default mono font on many machines, where they come out
+  as tofu. Verified by rendering, not assumed.
+  The edges are drawn as a **foreground** colour on the ordinary background;
+  painting them as a *background* fills each corner cell completely, which
+  squares the corners off and loses the only thing making the box read round.
+  And the ink is per hue — black on green, bright white on red — because ANSI
+  green sits light in every theme and ANSI red sits dark, so one ink is
+  illegible on one of them (white on green computes to 2.2:1, black on red to
+  1.9:1, against 9.7:1 and 10.8:1 for the pairing that shipped).
+  The interior keeps `_row`'s grid, so the **result column lands in the same
+  place** as on the plain rows around it and only the label shifts by the box's
+  own padding; a box sized to hug its own text would put every row's result in
+  a different column. The mark and the clock stay outside it — chrome, not what
+  the stage did. Dropped by *fitting* (`fits_chip`), like the elapsed column:
+  below the width where the two border columns still leave `_MIN_RESULT`, the
+  stage settles as one tinted line instead. Only **settled** rows are boxed —
+  the live row's counters are still moving, and colouring it would change its
+  meaning under the user while they read it.
+  **Do not assert the box against the constants that draw it.** Three of the
+  first checks written here were self-referential (`top[0] == _BOX_TL`) and
+  passed whatever the constant was changed to — squaring every corner off was
+  MISSED entirely. Assert the literal `╭▄▀╯`. And these rows are drawn
+  `no_wrap=True, overflow="crop"`, so a row budgeted two cells too narrow does
+  **not** wrap: the "one line renders as one line" check that catches every
+  other layout bug passes while the box is visibly broken. What it loses is
+  whatever sits at the right-hand end — the closing corner and the last digit
+  of the clock — so those are the assertions that catch it.
   **Every width is measured, never assumed.** `_width()` is uncapped in both
   directions and read fresh on each draw; it used to be
   `max(60, min(width, 96))`, which drew an 80-column layout on a 40-column
@@ -1370,6 +1419,17 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
   stopped finding runs zero times, so it cannot fail and the module still
   reports ALL PASSED. If a floor trips, find what stopped being found — do not
   lower the floor.
+- **A module must end `raise SystemExit(report(...))`, not a bare `report(...)`.**
+  `run_tests.py` drives each module as a subprocess and decides PASS/FAIL from
+  its **return code**; a module that prints `RESULT: 2 FAILED` and then falls
+  off the end exits 0, and the suite summarises it as PASS. Both TUI modules
+  did precisely that from the day they were added, so for as long as they
+  existed neither could fail the suite — every "verified by reintroducing the
+  bug" claim about them had been checked by reading the FAIL lines rather than
+  the runner's verdict, which is how it survived. It is the vacuity
+  `min_checks` guards against, one level up: the checks ran, and their verdict
+  reached nobody. 15 of the 17 modules already did this; the two that did not
+  were the two newest.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end. `--demo` now **pauses for an answer** partway through, on
   purpose: the pause composer drives `setPauseUI()` and an a11y
@@ -1377,6 +1437,15 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
   reach, so a regression there was invisible to the documented way of
   checking the GUI. It goes through the real `pipeline.ask_user`, not faked
   events, so the whole path runs. Cancel unblocks it.
+  **It also has to MOVE THE TIMELINE, because the timeline's length is what
+  drives the `+N −M` counter and the colour of every settled row.** It emitted
+  exactly two `state` events — an empty one before the run and one during the
+  first build — so the whole removal half of the UI was unreachable by the one
+  way this file documents for verifying it, and the rebuild that adds a hole
+  settled grey. The failed hole attempts now land a sketch and then have it
+  rolled back (which is what a real failed script does, and the only thing that
+  produces a red row), and the rebuild reports its cut, so a demo run shows one
+  red chip, one green one, and a footer reading `+5 −1`.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a
   `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
   `fusion_*.json` / `latest_render.png` runtime files (all gitignored).

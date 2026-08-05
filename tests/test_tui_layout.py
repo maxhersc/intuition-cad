@@ -140,6 +140,86 @@ check("a 60-column row keeps the clock", "4:12" in row_at(60))
 check("a 30-column row drops it rather than wrapping", "4:12" not in row_at(30))
 check("  and still says what is happening", "revolv" in row_at(30))
 
+section("the chip draws its box without overflowing or breaking the grid")
+# The box is three lines and costs two columns, so it can overflow the row the
+# same way the old width cap did. It gets the same load-bearing check the plain
+# row gets — a fixed-height element renders at exactly that height — plus the
+# one specific to it: the RESULT column has to land where the plain rows above
+# and below put it, or the settled list stops reading as a list.
+# The body is deliberately LONGER than any of these terminals: the box is
+# sized from the TRIMMED result, so a short body never reaches the width
+# budget and a broken chrome calculation goes undetected. Verified — with a
+# 20-character body the un-budgeted version passes every width here.
+LONG = ("revolving the tapered body, shelling it to 3.5 mm and sweeping "
+        "the handle arc onto the rim")
+
+
+def chipped(w, tint=tui.GREEN, body=LONG):
+    return render(w, lambda: tui.console.print(
+        tui._chip("✓", "Build", body, "2:41", tint)))
+
+
+afforded = [w for w in WIDTHS if tui.fits_chip(w)]
+check("the box is affordable at some widths and not others, so both branches "
+      "are actually exercised",
+      0 < len(afforded) < len(WIDTHS), f"{afforded} of {list(WIDTHS)}")
+# A row budgeted two cells too narrow does NOT wrap here — `_row` and the box
+# rows are drawn `no_wrap=True, overflow="crop"` — so the "one line renders as
+# one line" check that catches every other layout bug passes while the box is
+# visibly broken. What it loses instead is whatever sits at the right-hand end:
+# the CLOSING CORNER and the last digit of the clock. Those are the assertions
+# that catch it, and they were reached only at width 100 at first, where the
+# error happens to still fit.
+for w in afforded:
+    lines = chipped(w)
+    check(f"  width {w:>3}: the box is exactly 3 lines", len(lines) == 3,
+          f"rendered {len(lines)}: {lines}")
+    check(f"  width {w:>3}: and every line fits the terminal",
+          max(len(ln) for ln in lines) <= w,
+          f"{max(len(ln) for ln in lines)} > {w}")
+    if len(lines) != 3:
+        continue
+    t, m, b = lines
+    check(f"  width {w:>3}: the box is CLOSED — a mis-budgeted row is cropped, "
+          "not wrapped, so the far corner is what goes missing",
+          t.rstrip().endswith("╮") and b.rstrip().endswith("╯"),
+          f"{t.rstrip()[-1]!r} / {b.rstrip()[-1]!r}")
+    check(f"  width {w:>3}: and the clock is not clipped either",
+          "2:41" in m or "2:4" not in m, m)
+
+plain_row = render(100, lambda: tui.console.print(
+    tui._row("✓", tui.NORM, "Build", LONG, tui.DIM, "2:41")))[0]
+top, middle, bottom = chipped(100)
+def col(line, fragment, last=False):
+    """Where *fragment* starts, or -1. `.index` RAISES when a mis-budgeted row
+    has cropped the thing away, and a traceback here buries every check below
+    it — the failure has to report as one FAIL line like any other."""
+    return (line.rfind(fragment) if last else line.find(fragment))
+
+
+check("the result column lands exactly where a plain row puts it",
+      col(middle, "revolving") == col(plain_row, "revolving") != -1,
+      f"{col(middle, 'revolving')} vs {col(plain_row, 'revolving')}")
+check("  and the clock keeps the same right edge",
+      col(middle, "2:41", last=True) == col(plain_row, "2:41", last=True) != -1,
+      f"{col(middle, '2:41', True)} vs {col(plain_row, '2:41', True)}")
+check("the top edge is a ROUNDED corner at each end",
+      top.strip()[0] == "╭" and top.strip()[-1] == "╮", top)
+check("  as is the bottom", bottom.strip()[0] == "╰"
+      and bottom.strip()[-1] == "╯", bottom)
+# Half-blocks rather than a box-drawing rule: the rule sits at mid-cell and
+# leaves a visible gap above the filled row, which reads as an outlined box
+# with a coloured bar inside it rather than as one solid box.
+check("  the edges between the corners are half-blocks, which meet the filled "
+      "row with no seam",
+      set(top.strip()[1:-1]) == {"▄"} and set(bottom.strip()[1:-1]) == {"▀"},
+      f"{top.strip()[1:-1]!r} / {bottom.strip()[1:-1]!r}")
+check("  and the two edges are the same width, so the box is a rectangle",
+      len(top.rstrip()) == len(bottom.rstrip()),
+      f"{len(top.rstrip())} vs {len(bottom.rstrip())}")
+check("  the box hugs its content rather than ruling the window",
+      len(top.rstrip()) < 100 - tui._TIME_W, f"{len(top.rstrip())}")
+
 section("the footer sheds parts worst-first instead of wrapping")
 # Priority: tokens, then the +/- delta, then the hint — the counters are live
 # state the user is watching, the hint is a fixed string they have read once.
@@ -222,4 +302,10 @@ check("  the fallback draws the same two rules as the shell",
       drawn.count("─" * 8) >= 2, drawn)
 check("  and says how to get the pinned one", "pip install" in drawn)
 
-report(min_checks=75)
+# `raise SystemExit`, not a bare `report()`. run_tests.py drives each module as
+# a subprocess and reads its RETURN CODE; a module that prints "RESULT: 2
+# FAILED" and then falls off the end exits 0, and the suite summarises it as
+# PASS. Both TUI modules did exactly that from the day they were added, which
+# is the same vacuity `min_checks` guards against, one level up: the checks ran
+# and their verdict reached nobody.
+raise SystemExit(report(min_checks=118))

@@ -225,6 +225,30 @@ NARROW = 52
 #: and the elapsed column is dropped to protect it.
 _MIN_RESULT = 20
 
+#: The chip's box. Rounded corners at the four corner cells, HALF-BLOCKS along
+#: the top and bottom edges: the half-block fills the half of its cell facing
+#: the text row, so the edge meets the filled middle row with no seam, while
+#: each corner cell keeps enough ordinary background around its curve to read
+#: as rounded. Both sets are Box Drawing / Block Elements, which is what makes
+#: this portable — the QUADRANT blocks that would give a true chamfered corner
+#: are missing from Liberation Mono, a default mono font on a lot of machines,
+#: where they would come out as tofu.
+_BOX_TL, _BOX_TR, _BOX_BL, _BOX_BR = "╭", "╮", "╰", "╯"
+_BOX_TOP, _BOX_BOT = "▄", "▀"
+
+#: What the box costs a row beyond the plain grid: the two border columns, one
+#: of which takes the second of the two spaces after the mark. The result
+#: column therefore starts in exactly the same place on a chipped row as on a
+#: plain one, which is what stops the settled list zigzagging.
+_CHIP_W = 2
+
+#: The chip's ink, per hue rather than one for both. ANSI green sits light in
+#: essentially every theme and ANSI red sits dark, so a single foreground is
+#: illegible on one of them: against the values those two slots usually carry,
+#: white on green computes to 2.2:1 and black on red to 1.9:1 — both far under
+#: any usable contrast, while the pairing below measures 9.7:1 and 10.8:1.
+_CHIP_INK = {"green": "black", "red": "bright_white"}
+
 #: Below this not even the stacked block face fits, so the wordmark falls back
 #: to plain letterspaced text. The stacked form is 58 cells plus the margins.
 TINY = 60
@@ -273,6 +297,10 @@ def _trim(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(1, limit - 1)].rstrip() + "…"
 
 
+def _label_w(width: int) -> int:
+    return _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
+
+
 def _row(mark: str, mark_style: str, label: str, body: str,
          body_style: str, right: str, label_style: str | None = None) -> Text:
     """One line on a fixed grid: mark, label, body, right-aligned time.
@@ -287,7 +315,7 @@ def _row(mark: str, mark_style: str, label: str, body: str,
     # spare. The rule instead: keep the clock only while doing so still leaves
     # the result column enough to say something, since the result is what
     # actually happened and the clock is context.
-    label_w = _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
+    label_w = _label_w(width)
     chrome = _INDENT + 3 + label_w + 1
     timed = width - chrome - _TIME_W >= _MIN_RESULT
     room = max(6, width - chrome - (_TIME_W if timed else 0))
@@ -301,6 +329,68 @@ def _row(mark: str, mark_style: str, label: str, body: str,
         line.append(" " * max(1, room - len(text) + 1))
         line.append(right.rjust(_TIME_W - 1), style=FAINT)
     return line
+
+
+def fits_chip(width: int) -> bool:
+    """Whether the box can be afforded without starving the result column.
+
+    Dropped by *fitting*, exactly like the elapsed column, and it is the right
+    thing to drop first: the tinted text underneath says the same thing, so a
+    terminal too narrow for the box loses emphasis rather than information.
+    """
+    return width - (_INDENT + 3 + _label_w(width) + 1) - _CHIP_W >= _MIN_RESULT
+
+
+def _chip(mark: str, label: str, body: str, right: str, tint: str) -> Group:
+    """A settled stage drawn as a filled box with rounded corners.
+
+    THREE lines, and it has to be three: a terminal cell grid cannot round the
+    ends of a one-line fill. The half-circles that look like end caps in a code
+    chart (U+25D6/7) are drawn at x-height in every mono font checked here, so
+    beside a full-height fill they read as a dot stuck to the side rather than
+    a rounded end — which is what the first attempt at this shipped. Corners
+    need a row above and below to be drawn in at all.
+
+    The grid inside is the same one `_row` lays out, so the result column lands
+    in the same place as on the plain rows around it; only the label text moves
+    right by the box's own padding. The mark and the clock sit OUTSIDE the box
+    — they are chrome, not what the stage did.
+    """
+    width = _width()
+    label_w = _label_w(width)
+    chrome = _INDENT + 3 + label_w + 1 + _CHIP_W
+    timed = width - chrome - _TIME_W >= _MIN_RESULT
+    room = max(6, width - chrome - (_TIME_W if timed else 0))
+    text = _trim(body, room)
+    ink = _CHIP_INK.get(tint, "black")
+    # The box interior, in cells: a pad, the label column less that pad, the
+    # result, a pad. Its width is what the two edge rows are drawn to.
+    inner = label_w + len(text) + 1
+    margin = " " * (_INDENT + 2)
+
+    def edge(left: str, mid: str, rightc: str) -> Text:
+        # Foreground on the ORDINARY background. Painting the edge as a
+        # background instead fills each corner cell completely, which squares
+        # the corners off and loses the only thing making the box read round.
+        return Text(margin + left + mid * inner + rightc, style=tint,
+                    no_wrap=True, overflow="crop")
+
+    middle = Text(" " * _INDENT, no_wrap=True, overflow="crop")
+    middle.append(mark, style=tint)
+    middle.append(" ")
+    # The border columns of the middle row carry no glyph — they are just the
+    # fill, so the box reads as solid rather than as an outline with a bar in
+    # it, which is what an outlined version looked like.
+    middle.append("  ", style=f"on {tint}")
+    middle.append(_trim(label, label_w - 1).ljust(label_w - 1),
+                  style=f"bold {ink} on {tint}")
+    middle.append(text, style=f"{ink} on {tint}")
+    middle.append("  ", style=f"on {tint}")
+    if timed:
+        middle.append(" " * max(1, room - len(text) + 1))
+        middle.append(right.rjust(_TIME_W - 1), style=FAINT)
+    return Group(edge(_BOX_TL, _BOX_TOP, _BOX_TR), middle,
+                 edge(_BOX_BL, _BOX_BOT, _BOX_BR))
 
 
 class Renderer:
@@ -426,13 +516,21 @@ class Renderer:
         return None
 
     def _settle(self, mark: str, style: str, result: str = "") -> None:
+        """Print the finished stage as one line, chipped if it moved geometry.
+
+        Only settled rows are tinted. The live row is still running, so its
+        counters are still moving — colouring it would have the row change
+        meaning under the user while they read it.
+        """
         if not self._label:
             return
         tint = self._stage_tint()
-        console.print(_row(mark, tint or style, self._label, result,
-                           tint or DIM,
-                           _clock(time.monotonic() - self._started),
-                           label_style=tint))
+        clock = _clock(time.monotonic() - self._started)
+        if tint and fits_chip(_width()):
+            console.print(_chip(mark, self._label, result, clock, tint))
+        else:
+            console.print(_row(mark, tint or style, self._label, result,
+                               tint or DIM, clock, label_style=tint))
         self._label = self._agent = self._detail = ""
 
     def _note(self, text: str, mark: str = "·") -> None:
@@ -938,6 +1036,18 @@ def run_demo(text: str, sink, pipeline) -> None:
                      {"name": "Extrude1", "entity_type": "ExtrudeFeature"}],
     }
 
+    def timeline(*names):
+        """state2 with a different timeline. Its LENGTH is the whole point.
+
+        The `+N −M` counter and the colour of each settled row are both read
+        off it, so a demo that never moves it can only ever draw grey rows —
+        which is exactly what it did, leaving the red chip unreachable by the
+        one way CLAUDE.md documents for verifying the UI.
+        """
+        return {**state2,
+                "timeline": [{"name": n, "entity_type": "Feature"}
+                             for n in names]}
+
     step(0.2, {"kind": "pipeline_start", "brief": text})
     step(0.3, {"kind": "state", "state": state1, "state_text": ""})
 
@@ -1025,6 +1135,14 @@ def run_demo(text: str, sink, pipeline) -> None:
         "RuntimeError: 2 : InternalValidationError : xlTool",
         "RuntimeError: 3 : Some input argument is invalid.",
     ]
+    # A failed script does not always leave the timeline where it found it:
+    # attempt 1 gets its sketch in before the cut fails, and the add-in's
+    # rollback on attempt 2 takes that stray sketch back out again. That fall
+    # is the only thing that produces a red row, so the demo has to contain one
+    # — otherwise the removal half of the UI can be broken without --demo
+    # showing it.
+    rolled = {2: ("Base", "Extrude1", "HoleSketch"),
+              3: ("Base", "Extrude1")}
     for i, err in enumerate(hole_errors, start=2):
         step(0.25, {"kind": "tool", "agent": "geometryAgent",
                     "tool": "run_script", "step": i})
@@ -1036,6 +1154,9 @@ def run_demo(text: str, sink, pipeline) -> None:
                             "adsk.fusion.FeatureOperations.CutFeatureOperation)"})
         step(0.3, {"kind": "script_result", "ok": False, "stdout": "",
                    "error": f'  File "<fusion_script>", line 3\n{err}'})
+        if i in rolled:
+            step(0.15, {"kind": "state", "state": timeline(*rolled[i]),
+                        "state_text": ""})
     step(0.4, {"kind": "build_stalled", "agent": "geometryAgent",
                "phase": "geometry", "steps": len(hole_errors) + 1,
                "reason": "5 scripts in a row failed with nothing built "
@@ -1057,6 +1178,8 @@ def run_demo(text: str, sink, pipeline) -> None:
                        "ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
                        "ci.setDistanceExtent(False, val_mm(200)); ext.add(ci)"})
     step(0.7, {"kind": "script_result", "ok": True, "stdout": "Second hole cut.", "error": None})
+    step(0.2, {"kind": "state", "state": timeline(
+        "Base", "Extrude1", "HoleSketch2", "Cut1"), "state_text": ""})
     step(0.3, {"kind": "render"})
     step(0.3, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
                "summary": "Added the second mounting hole."})
