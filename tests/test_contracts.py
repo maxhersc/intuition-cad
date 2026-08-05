@@ -327,6 +327,39 @@ check("every emitted kind has a renderer handler", not missing,
 dead = sorted(handled - emitted)
 check("no renderer handler for an event nothing sends", not dead, f"dead: {dead}")
 
+section("the pipeline emits — it never draws")
+# `tui.py` is "the only place that decides what a user sees", and the whole
+# point of the event stream is that the restraint is enforceable in one file.
+# It was not enforced: `run_builder` called `llm._print_script_panel(script)`
+# on the line ABOVE `emit("script", ...)`, so every generated Fusion script was
+# syntax-highlighted straight into the transcript — while `_on_script` sat
+# there as a deliberate no-op and `-v` was documented as the way to see them.
+# Reported twice, and the second report is what found it: `_on_script` doing
+# nothing looks like a fix, and the grep that "confirmed" it (`console.print`
+# in pipeline.py) came back clean because the call is spelled `llm._print_*`.
+#
+# --demo cannot reach this, which is why the documented way of verifying the
+# UI missed it too: `run_demo` scripts the event stream directly and never
+# enters `run_builder` at all.
+#
+# Checked against llm.py's OWN helper names rather than a hardcoded list, so a
+# new presentation helper is covered the day it is added.
+LLM_SRC = (ROOT / "llm.py").read_text()
+LLM_PRINTERS = set(re.findall(r"^def (_print_\w+)", LLM_SRC, re.M))
+check("llm.py's presentation helpers were actually found",
+      len(LLM_PRINTERS) >= 3, f"{sorted(LLM_PRINTERS)}")
+drawn = sorted(p for p in LLM_PRINTERS if f"llm.{p}(" in PIPELINE_SRC)
+check("pipeline.py calls none of them", not drawn, f"draws via: {drawn}")
+check("  and prints to the console directly nowhere",
+      "console.print" not in PIPELINE_SRC,
+      "pipeline.py must emit an event and let tui.py decide")
+# `console.input` is the exception and stays: it COLLECTS the answer when no
+# ask handler is registered, and `ask_user` already documents that the question
+# itself is displayed by the renderer off the `pause` event.
+check("  ...except the documented console.input fallback in ask_user",
+      PIPELINE_SRC.count("console.input") == 1
+      and "The question itself is DISPLAYED by the renderer" in PIPELINE_SRC)
+
 section("every stage label the pipeline can raise has a user-facing name")
 # `_STAGE_NAMES` turns the pipeline's engineering labels into the words the
 # user reads. A miss is not fatal — the raw label falls through — but it
