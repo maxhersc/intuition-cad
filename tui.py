@@ -225,22 +225,12 @@ NARROW = 52
 #: and the elapsed column is dropped to protect it.
 _MIN_RESULT = 20
 
-#: The chip's box. Rounded corners at the four corner cells, HALF-BLOCKS along
-#: the top and bottom edges: the half-block fills the half of its cell facing
-#: the text row, so the edge meets the filled middle row with no seam, while
-#: each corner cell keeps enough ordinary background around its curve to read
-#: as rounded. Both sets are Box Drawing / Block Elements, which is what makes
-#: this portable — the QUADRANT blocks that would give a true chamfered corner
-#: are missing from Liberation Mono, a default mono font on a lot of machines,
-#: where they would come out as tofu.
-_BOX_TL, _BOX_TR, _BOX_BL, _BOX_BR = "╭", "╮", "╰", "╯"
-_BOX_TOP, _BOX_BOT = "▄", "▀"
-
-#: What the box costs a row beyond the plain grid: the two border columns, one
-#: of which takes the second of the two spaces after the mark. The result
-#: column therefore starts in exactly the same place on a chipped row as on a
-#: plain one, which is what stops the settled list zigzagging.
-_CHIP_W = 2
+#: What the chip costs a row beyond the plain grid: one trailing pad cell. The
+#: LEADING pad takes the second of the two spaces after the mark, so the label
+#: and the result both land in exactly the same columns as on a plain row —
+#: a chipped row that shifted would make the settled list zigzag wherever a
+#: stage happened to touch geometry.
+_CHIP_W = 1
 
 #: The chip's ink, per hue rather than one for both. ANSI green sits light in
 #: essentially every theme and ANSI red sits dark, so a single foreground is
@@ -341,20 +331,19 @@ def fits_chip(width: int) -> bool:
     return width - (_INDENT + 3 + _label_w(width) + 1) - _CHIP_W >= _MIN_RESULT
 
 
-def _chip(mark: str, label: str, body: str, right: str, tint: str) -> Group:
-    """A settled stage drawn as a filled box with rounded corners.
+def _chip(mark: str, label: str, body: str, right: str, tint: str) -> Text:
+    """A settled stage drawn as one filled row in the tint colour.
 
-    THREE lines, and it has to be three: a terminal cell grid cannot round the
-    ends of a one-line fill. The half-circles that look like end caps in a code
-    chart (U+25D6/7) are drawn at x-height in every mono font checked here, so
-    beside a full-height fill they read as a dot stuck to the side rather than
-    a rounded end — which is what the first attempt at this shipped. Corners
-    need a row above and below to be drawn in at all.
+    ONE line. A three-line version with rounded corners was built and backed
+    out: it read as a box, but it tripled the height of every row that moved
+    geometry, and a list that alternates one-line and three-line entries stops
+    scanning as a list. What carries the meaning is the fill, not the corners.
 
-    The grid inside is the same one `_row` lays out, so the result column lands
-    in the same place as on the plain rows around it; only the label text moves
-    right by the box's own padding. The mark and the clock sit OUTSIDE the box
-    — they are chrome, not what the stage did.
+    The grid is `_row`'s, so the label AND the result land in exactly the same
+    columns as on the plain rows around them: the leading pad cell takes the
+    second of the two spaces after the mark rather than adding a column. The
+    mark and the clock stay OUTSIDE the fill — they are chrome, not what the
+    stage did.
     """
     width = _width()
     label_w = _label_w(width)
@@ -363,34 +352,18 @@ def _chip(mark: str, label: str, body: str, right: str, tint: str) -> Group:
     room = max(6, width - chrome - (_TIME_W if timed else 0))
     text = _trim(body, room)
     ink = _CHIP_INK.get(tint, "black")
-    # The box interior, in cells: a pad, the label column less that pad, the
-    # result, a pad. Its width is what the two edge rows are drawn to.
-    inner = label_w + len(text) + 1
-    margin = " " * (_INDENT + 2)
-
-    def edge(left: str, mid: str, rightc: str) -> Text:
-        # Foreground on the ORDINARY background. Painting the edge as a
-        # background instead fills each corner cell completely, which squares
-        # the corners off and loses the only thing making the box read round.
-        return Text(margin + left + mid * inner + rightc, style=tint,
-                    no_wrap=True, overflow="crop")
-
-    middle = Text(" " * _INDENT, no_wrap=True, overflow="crop")
-    middle.append(mark, style=tint)
-    middle.append(" ")
-    # The border columns of the middle row carry no glyph — they are just the
-    # fill, so the box reads as solid rather than as an outline with a bar in
-    # it, which is what an outlined version looked like.
-    middle.append("  ", style=f"on {tint}")
-    middle.append(_trim(label, label_w - 1).ljust(label_w - 1),
-                  style=f"bold {ink} on {tint}")
-    middle.append(text, style=f"{ink} on {tint}")
-    middle.append("  ", style=f"on {tint}")
+    line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
+    line.append(mark, style=tint)
+    line.append(" ")
+    line.append(" ", style=f"on {tint}")
+    line.append(_trim(label, label_w).ljust(label_w),
+                style=f"bold {ink} on {tint}")
+    line.append(text, style=f"{ink} on {tint}")
+    line.append(" ", style=f"on {tint}")
     if timed:
-        middle.append(" " * max(1, room - len(text) + 1))
-        middle.append(right.rjust(_TIME_W - 1), style=FAINT)
-    return Group(edge(_BOX_TL, _BOX_TOP, _BOX_TR), middle,
-                 edge(_BOX_BL, _BOX_BOT, _BOX_BR))
+        line.append(" " * max(1, room - len(text) + 1))
+        line.append(right.rjust(_TIME_W - 1), style=FAINT)
+    return line
 
 
 class Renderer:
