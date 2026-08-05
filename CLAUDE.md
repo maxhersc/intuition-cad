@@ -1401,6 +1401,22 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
   `AGENT_TOOL_SPECS` vs the registry, contact-sheet cell order vs what
   `analysisAgent` is told to expect. Each was verified to fail when the
   contract is deliberately broken.
+  **It now also pins that `pipeline.py` EMITS and never DRAWS**, which the
+  file above states as a rule and nothing enforced. `run_builder` called
+  `llm._print_script_panel(script)` on the line directly above
+  `emit("script", ...)`, so every generated Fusion script was
+  syntax-highlighted straight into the transcript — while `tui._on_script` sat
+  there as a deliberate no-op and `-v` was documented as the way to see one.
+  Reported twice. The first fix "confirmed" itself by grepping `pipeline.py`
+  for `console.print`, which came back clean because the call is spelled
+  `llm._print_*` — a presentation helper belonging to `llm.py`'s own
+  single-agent REPL, where it is still correct. **`--demo` cannot reach this
+  at all**: `run_demo` scripts the event stream directly and never enters
+  `run_builder`, so the documented way of verifying the UI is blind to
+  anything only the real build loop does. The check reads `llm.py`'s own
+  `_print_*` definitions rather than a hardcoded list, so a new helper is
+  covered the day it is added, and `console.input` in `ask_user` is the one
+  sanctioned exception because it collects an answer rather than drawing.
 - **`test_cheatsheet` checks the code the builders copy**, in both
   `geometryAgent.INSTRUCTIONS` and `instructions.py` — the snippets get
   reproduced almost verbatim, so a mistake there is a bug in every build.

@@ -1706,7 +1706,6 @@ def run_builder(
 
         # tool == "run_script"
         script = decision["script"]
-        llm._print_script_panel(script)
         emit("script", agent=agent_name, code=script)
 
         # A Fusion round-trip is the slowest thing in this loop; spending one
@@ -1762,11 +1761,7 @@ def run_builder(
         ctx.state      = response.get("state", {})
         ctx.state_text = format_state_for_prompt(ctx.state)
 
-        if status == "success":
-            llm._print_script_result(True, stdout_text[:200].rstrip())
-        else:
-            tail = error_text.splitlines()[-1][:120] if error_text else ""
-            llm._print_script_result(False, tail)
+        if status != "success":
             # Surfaced once per build: this one is the user's to fix, and no
             # amount of retrying by the agent will get past it.
             stale = llm.missing_injected_helper(error_text or "")
