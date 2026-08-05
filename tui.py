@@ -225,24 +225,29 @@ NARROW = 52
 #: and the elapsed column is dropped to protect it.
 _MIN_RESULT = 20
 
-#: Half-circles, drawn in the FILL colour on the ordinary background — that is
-#: what curves the ends. A cap drawn as a background cell would be a square
-#: edge with a shape sitting inside it. Both measure one cell in rich's own
-#: width table, which is what the layout arithmetic below counts in.
-_CAP_L, _CAP_R = "◖", "◗"
+#: The chip's box. Rounded corners at the four corner cells, HALF-BLOCKS along
+#: the top and bottom edges: the half-block fills the half of its cell facing
+#: the text row, so the edge meets the filled middle row with no seam, while
+#: each corner cell keeps enough ordinary background around its curve to read
+#: as rounded. Both sets are Box Drawing / Block Elements, which is what makes
+#: this portable — the QUADRANT blocks that would give a true chamfered corner
+#: are missing from Liberation Mono, a default mono font on a lot of machines,
+#: where they would come out as tofu.
+_BOX_TL, _BOX_TR, _BOX_BL, _BOX_BR = "╭", "╮", "╰", "╯"
+_BOX_TOP, _BOX_BOT = "▄", "▀"
 
-#: What the pill costs beyond a plain row: one padding space and the closing
-#: cap. The OPENING cap takes the second of the two spaces after the mark, so
-#: the label column lands in the same place whether a row is tinted or not — a
-#: tinted row that shifted by a cell would make the settled list zigzag.
-_PILL_W = 2
+#: What the box costs a row beyond the plain grid: the two border columns, one
+#: of which takes the second of the two spaces after the mark. The result
+#: column therefore starts in exactly the same place on a chipped row as on a
+#: plain one, which is what stops the settled list zigzagging.
+_CHIP_W = 2
 
-#: The pill's ink, per hue rather than one for both. ANSI green sits light in
+#: The chip's ink, per hue rather than one for both. ANSI green sits light in
 #: essentially every theme and ANSI red sits dark, so a single foreground is
 #: illegible on one of them: against the values those two slots usually carry,
 #: white on green computes to 2.2:1 and black on red to 1.9:1 — both far under
 #: any usable contrast, while the pairing below measures 9.7:1 and 10.8:1.
-_PILL_INK = {"green": "black", "red": "bright_white"}
+_CHIP_INK = {"green": "black", "red": "bright_white"}
 
 #: Below this not even the stacked block face fits, so the wordmark falls back
 #: to plain letterspaced text. The stacked form is 58 cells plus the margins.
@@ -292,21 +297,17 @@ def _trim(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(1, limit - 1)].rstrip() + "…"
 
 
+def _label_w(width: int) -> int:
+    return _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
+
+
 def _row(mark: str, mark_style: str, label: str, body: str,
-         body_style: str, right: str, label_style: str | None = None,
-         tint: str | None = None) -> Text:
+         body_style: str, right: str, label_style: str | None = None) -> Text:
     """One line on a fixed grid: mark, label, body, right-aligned time.
 
     Padded by hand rather than built as a Rich table because this same shape
     redraws several times a second inside a Live region, and a table reflows on
     every refresh — the columns visibly twitch.
-
-    `tint` fills the label and result columns as a rounded chip in that colour,
-    for a settled stage that added or removed geometry. It spans the whole
-    label+result run rather than hugging the words, because the grid is what
-    makes the settled rows readable as a list: a chip sized to its own text
-    would put every row's result in a different column. The mark and the clock
-    stay outside it — they are chrome, not what the stage did.
     """
     width = _width()
     # Both decisions are measured, not thresholded. A blanket "narrow means no
@@ -314,33 +315,82 @@ def _row(mark: str, mark_style: str, label: str, body: str,
     # spare. The rule instead: keep the clock only while doing so still leaves
     # the result column enough to say something, since the result is what
     # actually happened and the clock is context.
-    label_w = _LABEL_W if width >= NARROW else max(8, _LABEL_W - 5)
+    label_w = _label_w(width)
     chrome = _INDENT + 3 + label_w + 1
-    # The chip is dropped by the same rule, and it is the right thing to drop
-    # first: the tinted TEXT underneath carries the same fact, so a terminal too
-    # narrow to afford the caps loses emphasis rather than information.
-    pilled = tint is not None and width - chrome - _PILL_W >= _MIN_RESULT
-    if pilled:
-        chrome += _PILL_W
-        ink = _PILL_INK.get(tint, "black")
-        label_style = f"bold {ink} on {tint}"
-        body_style = f"{ink} on {tint}"
     timed = width - chrome - _TIME_W >= _MIN_RESULT
     room = max(6, width - chrome - (_TIME_W if timed else 0))
     text = _trim(body, room)
     line = Text(" " * _INDENT, no_wrap=True, overflow="crop")
     line.append(mark, style=mark_style)
-    line.append(" ")
-    line.append(_CAP_L if pilled else " ", style=tint if pilled else None)
+    line.append("  ")
     line.append(_trim(label, label_w).ljust(label_w), style=label_style or NORM)
     line.append(text, style=body_style)
-    if pilled:
-        line.append(" ", style=body_style)
-        line.append(_CAP_R, style=tint)
     if timed:
         line.append(" " * max(1, room - len(text) + 1))
         line.append(right.rjust(_TIME_W - 1), style=FAINT)
     return line
+
+
+def fits_chip(width: int) -> bool:
+    """Whether the box can be afforded without starving the result column.
+
+    Dropped by *fitting*, exactly like the elapsed column, and it is the right
+    thing to drop first: the tinted text underneath says the same thing, so a
+    terminal too narrow for the box loses emphasis rather than information.
+    """
+    return width - (_INDENT + 3 + _label_w(width) + 1) - _CHIP_W >= _MIN_RESULT
+
+
+def _chip(mark: str, label: str, body: str, right: str, tint: str) -> Group:
+    """A settled stage drawn as a filled box with rounded corners.
+
+    THREE lines, and it has to be three: a terminal cell grid cannot round the
+    ends of a one-line fill. The half-circles that look like end caps in a code
+    chart (U+25D6/7) are drawn at x-height in every mono font checked here, so
+    beside a full-height fill they read as a dot stuck to the side rather than
+    a rounded end — which is what the first attempt at this shipped. Corners
+    need a row above and below to be drawn in at all.
+
+    The grid inside is the same one `_row` lays out, so the result column lands
+    in the same place as on the plain rows around it; only the label text moves
+    right by the box's own padding. The mark and the clock sit OUTSIDE the box
+    — they are chrome, not what the stage did.
+    """
+    width = _width()
+    label_w = _label_w(width)
+    chrome = _INDENT + 3 + label_w + 1 + _CHIP_W
+    timed = width - chrome - _TIME_W >= _MIN_RESULT
+    room = max(6, width - chrome - (_TIME_W if timed else 0))
+    text = _trim(body, room)
+    ink = _CHIP_INK.get(tint, "black")
+    # The box interior, in cells: a pad, the label column less that pad, the
+    # result, a pad. Its width is what the two edge rows are drawn to.
+    inner = label_w + len(text) + 1
+    margin = " " * (_INDENT + 2)
+
+    def edge(left: str, mid: str, rightc: str) -> Text:
+        # Foreground on the ORDINARY background. Painting the edge as a
+        # background instead fills each corner cell completely, which squares
+        # the corners off and loses the only thing making the box read round.
+        return Text(margin + left + mid * inner + rightc, style=tint,
+                    no_wrap=True, overflow="crop")
+
+    middle = Text(" " * _INDENT, no_wrap=True, overflow="crop")
+    middle.append(mark, style=tint)
+    middle.append(" ")
+    # The border columns of the middle row carry no glyph — they are just the
+    # fill, so the box reads as solid rather than as an outline with a bar in
+    # it, which is what an outlined version looked like.
+    middle.append("  ", style=f"on {tint}")
+    middle.append(_trim(label, label_w - 1).ljust(label_w - 1),
+                  style=f"bold {ink} on {tint}")
+    middle.append(text, style=f"{ink} on {tint}")
+    middle.append("  ", style=f"on {tint}")
+    if timed:
+        middle.append(" " * max(1, room - len(text) + 1))
+        middle.append(right.rjust(_TIME_W - 1), style=FAINT)
+    return Group(edge(_BOX_TL, _BOX_TOP, _BOX_TR), middle,
+                 edge(_BOX_BL, _BOX_BOT, _BOX_BR))
 
 
 class Renderer:
@@ -475,10 +525,12 @@ class Renderer:
         if not self._label:
             return
         tint = self._stage_tint()
-        console.print(_row(mark, tint or style, self._label, result,
-                           tint or DIM,
-                           _clock(time.monotonic() - self._started),
-                           label_style=tint, tint=tint))
+        clock = _clock(time.monotonic() - self._started)
+        if tint and fits_chip(_width()):
+            console.print(_chip(mark, self._label, result, clock, tint))
+        else:
+            console.print(_row(mark, tint or style, self._label, result,
+                               tint or DIM, clock, label_style=tint))
         self._label = self._agent = self._detail = ""
 
     def _note(self, text: str, mark: str = "·") -> None:

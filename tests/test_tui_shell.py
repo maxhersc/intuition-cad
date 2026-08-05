@@ -257,7 +257,7 @@ r3.handle({"kind": "stage", "label": "Design review", "agent": "designReviewAgen
 check("  a stage that touched no geometry stays greyscale",
       r3._stage_tint() is None)
 
-section("the tint is a filled chip behind the text, not just coloured text")
+section("the tint is a filled BOX behind the text, with rounded corners")
 # Asserted on the styles the row actually carries rather than on the ANSI bytes
 # they encode to: the greyscale ramp is 256-colour, so `242m` and `247m` both
 # contain the escape for a green background as a substring, and a raw-byte
@@ -278,36 +278,42 @@ def fills(row):
             if st.bgcolor}
 
 
-green_row = tui._row("✓", tui.GREEN, "Build", "9 steps · 7 features", tui.GREEN,
-                     "2:41", label_style=tui.GREEN, tint=tui.GREEN)
-red_row = tui._row("✗", tui.RED, "Rebuild", "rolled back 2 features", tui.RED,
-                   "1:12", label_style=tui.RED, tint=tui.RED)
+green = tui._chip("✓", "Build", "9 steps · 7 features", "2:41", tui.GREEN)
+red = tui._chip("✗", "Rebuild", "rolled back 2 features", "1:12", tui.RED)
 plain_row = tui._row("✓", tui.NORM, "Inspect", "passed", tui.DIM, "0:31")
+top, middle, bottom = green.renderables
 
-check("an added stage is filled green behind its text",
-      fills(green_row) == {"green"}, f"{fills(green_row)}")
-check("  a removal is filled red", fills(red_row) == {"red"}, f"{fills(red_row)}")
-check("  a stage that moved nothing paints no fill at all",
+check("the chip is three lines: top edge, the text, bottom edge",
+      len(green.renderables) == 3, f"{len(green.renderables)}")
+check("  the text row is filled green BEHIND the text, not merely coloured",
+      fills(middle) == {"green"}, f"{fills(middle)}")
+check("  a removal is filled red",
+      fills(list(red.renderables)[1]) == {"red"},
+      f"{fills(list(red.renderables)[1])}")
+check("  a stage that moved nothing paints no fill and stays one line",
       fills(plain_row) == set(), f"{fills(plain_row)}")
 check("  both the label and the result sit inside the fill",
-      all(st.bgcolor for st in styled(green_row, "Build"))
-      and all(st.bgcolor for st in styled(green_row, "9 steps")),
-      green_row.plain)
+      all(st.bgcolor for st in styled(middle, "Build"))
+      and all(st.bgcolor for st in styled(middle, "9 steps")), middle.plain)
 check("  the clock stays outside it — it is chrome, not what the stage did",
-      not any(st.bgcolor for st in styled(green_row, "2:41")), green_row.plain)
+      not any(st.bgcolor for st in styled(middle, "2:41")), middle.plain)
 
-check("the ends are capped with half-circles",
-      tui._CAP_L in green_row.plain and tui._CAP_R in green_row.plain,
-      green_row.plain)
-caps = [st for cap in (tui._CAP_L, tui._CAP_R) for st in styled(green_row, cap)]
-check("  drawn in the FILL colour on the ordinary background, which is what "
-      "curves them — a cap painted as a background is a square edge",
-      len(caps) == 2 and all(st.bgcolor is None and st.color.name == "green"
-                             for st in caps),
-      f"{[(st.color, st.bgcolor) for st in caps]}")
+check("the box has a rounded corner at all four corners",
+      top.plain.strip()[0] == tui._BOX_TL and top.plain.strip()[-1] == tui._BOX_TR
+      and bottom.plain.strip()[0] == tui._BOX_BL
+      and bottom.plain.strip()[-1] == tui._BOX_BR,
+      f"{top.plain.strip()[0]}{top.plain.strip()[-1]} "
+      f"{bottom.plain.strip()[0]}{bottom.plain.strip()[-1]}")
+# The edges are foreground glyphs on the ORDINARY background. Painting them as
+# a background instead fills their whole cell, which squares off the corners
+# and loses the only thing making the box read as rounded.
+for name, edge in (("top", top), ("bottom", bottom)):
+    st = Style.parse(edge.style)
+    check(f"  the {name} edge is drawn in the fill colour on the ordinary "
+          "background", st.color is not None and st.color.name == "green"
+          and st.bgcolor is None, f"{st.color} on {st.bgcolor}")
 check("  and the ink differs per hue, since one ink is illegible on the other",
-      tui._PILL_INK[tui.GREEN] != tui._PILL_INK[tui.RED],
-      f"{tui._PILL_INK}")
+      tui._CHIP_INK[tui.GREEN] != tui._CHIP_INK[tui.RED], f"{tui._CHIP_INK}")
 
 r4 = tui.Renderer(live=False)
 r4.reset()
@@ -316,11 +322,24 @@ r4.handle({"kind": "state", "state": {"timeline": []}})
 r4.handle({"kind": "state", "state": {"timeline": [0] * 4}})
 settled = render_rich_capture(
     lambda: r4.handle({"kind": "build_done", "summary": "9 steps"}), 100)
-check("the renderer settles a geometry stage as the chip, end to end",
-      tui._CAP_L in settled and tui._CAP_R in settled, repr(settled))
+check("the renderer settles a geometry stage as the box, end to end",
+      tui._BOX_TL in settled and tui._BOX_BR in settled, repr(settled))
 check("  and the live row is left alone, since its counters are still moving",
-      tui._CAP_L not in (r4.status_row() or tui.Text("")).plain)
+      tui._BOX_TL not in (r4.status_row() or tui.Text("")).plain)
 
+# Dropped by FITTING, like the elapsed column: too narrow for the box and the
+# stage still has to say what it did, so it falls back to the tinted line.
+r5 = tui.Renderer(live=False)
+r5.reset()
+r5.handle({"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
+r5.handle({"kind": "state", "state": {"timeline": []}})
+r5.handle({"kind": "state", "state": {"timeline": [0] * 4}})
+narrow = render_rich_capture(
+    lambda: r5.handle({"kind": "build_done", "summary": "9 steps"}), 40)
+check("a terminal too narrow for the box gets one tinted line instead",
+      not tui.fits_chip(40) and tui._BOX_TL not in narrow
+      and len(narrow.strip().splitlines()) == 1, repr(narrow))
+check("  and it still says what the stage did", "9 steps" in narrow, repr(narrow))
 section("no agent name is truncated in the live row")
 AGENTS = ("requirementsAgent", "designPlannerAgent", "designReviewAgent",
           "geometryAgent", "analysisAgent", "critiqueAgent",
@@ -345,4 +364,4 @@ text = r5.tokens_text()
 check("both figures are present", "tokens" in text and ":" in text, text)
 check("  the run time reads as elapsed, not a timestamp", text.startswith("17:0"), text)
 
-raise SystemExit(report(min_checks=26))   # see the note in test_tui_layout.py
+raise SystemExit(report(min_checks=54))   # see the note in test_tui_layout.py
