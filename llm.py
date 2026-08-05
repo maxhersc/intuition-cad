@@ -96,6 +96,31 @@ MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-in
 CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
                                           "meta/llama-3.2-90b-vision-instruct")
+# The model that JUDGES, for the reviewers (designReviewAgent, analysisAgent,
+# critiqueAgent). Defaults to MODEL, so nothing changes unless it is set.
+#
+# It exists because the design gate reviews on the same model that wrote the
+# plan, and shares that model's blind spots by construction: 12 of 12 logged
+# verdicts passed, 11 with zero issues and near-identical wording ("The plan
+# appears to be well-structured and follows the design intent"). That is the
+# reason every claim about the gate having teeth has to name a design_checks
+# finding rather than the reviewer — the arithmetic does not share the bias and
+# the reviewer does.
+#
+# Pointing this at a DIFFERENT model is the cheapest available test of whether
+# that reviewer can be made to bite, and it was previously unreachable: the
+# routing existed for the builders (NVIDIA_CODE_MODEL) and for vision, and the
+# one role with measured evidence of a problem had no switch at all.
+#
+# Two limits worth knowing before reading anything into a run. It only reaches
+# a TEXT call, so analysisAgent and critiqueAgent use it only when they have no
+# render to look at — with an image attached, call_vision_model uses
+# VISION_MODEL and ignores this entirely. The stage it really governs is
+# therefore designReviewAgent, which is text-only by design and is also the one
+# the 12/12 record is about. And like every other model choice here it settles
+# nothing on its own: this makes the experiment possible, it does not report a
+# result.
+REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 
 #: The system turn NVIDIA's reasoning models accept to skip thinking. Shared
 #: with model_bench.py rather than duplicated: the bench measures a model with
@@ -1323,6 +1348,23 @@ def explain_fusion_error(error: str, script: str = "",
         )
 
     return "\n".join(notes)
+
+
+def timeline_len(state: dict | None) -> int | None:
+    """How many features the design held, or None if the state cannot say.
+
+    The distinction is the whole value of this function. `len(x or [])` folds a
+    state that never arrived, a state whose export failed, and a genuinely
+    empty document into the same 0 — and the one caller that matters
+    (`pipeline._no_progress_scripts`) has to tell "this script built nothing"
+    apart from "nothing measured this script", because the first stops a build
+    and the second must not. Same reason `top_opening_mm2` reports None rather
+    than 0.0 for could-not-measure.
+    """
+    if not state:
+        return None
+    timeline = state.get("timeline")
+    return len(timeline) if isinstance(timeline, list) else None
 
 
 def state_digest(state: dict | None) -> str:

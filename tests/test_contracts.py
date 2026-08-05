@@ -250,11 +250,60 @@ check("every call_text_model in the pipeline names a model",
       f"fall back to the default")
 repair = PIPELINE_SRC_REF[PIPELINE_SRC_REF.index("def _repair_agent_output"):]
 repair = repair[:repair.index("\ndef ")]
-check("  ...and the repair pass routes on the same rule as the first call",
-      "CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL" in repair)
-check("  ...which is the same expression get_agent_decision uses",
-      PIPELINE_SRC_REF.count(
-          "CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL") == 2)
+check("  ...and the repair pass routes through model_for, like the first call",
+      "model_for(agent_name)" in repair)
+
+# This used to assert the routing EXPRESSION appeared exactly twice, which was
+# the right guard while the rule was written out at both call sites. It is now
+# one function, so the stronger property is that the rule appears exactly ONCE
+# — two copies is how it drifted in the first place. Counted in the function's
+# own body rather than by name, so re-inlining it anywhere fails here.
+decide = PIPELINE_SRC_REF[PIPELINE_SRC_REF.index("def model_for"):]
+decide = decide[:decide.index("\ndef ")]
+check("  ...and the rule itself is written exactly once",
+      PIPELINE_SRC_REF.count("in BUILDER_AGENTS") == 1
+      and "in BUILDER_AGENTS" in decide)
+check("  ...which is the function get_agent_decision calls too",
+      PIPELINE_SRC_REF.count("model_for(agent_name)") == 2)
+
+section("reviewers can be routed off the model that produced the work")
+# designReviewAgent judges a plan written by the same weights on NVIDIA_MODEL,
+# and passed 12 of 12 logged verdicts. REVIEW_MODEL is the switch that makes
+# the alternative reachable; it defaults to MODEL, so this asserts the wiring
+# exists rather than that anything is configured.
+check("REVIEW_AGENTS all exist", pipeline.REVIEW_AGENTS <= registry,
+      f"unknown: {sorted(pipeline.REVIEW_AGENTS - registry)}")
+check("  the design gate is one of them",
+      "designReviewAgent" in pipeline.REVIEW_AGENTS)
+check("  no agent is both a builder and a reviewer",
+      not (pipeline.REVIEW_AGENTS & pipeline.BUILDER_AGENTS))
+
+# Asserted against SENTINELS, not against the configured values, and that is
+# the whole point of this block. All three model variables default to the same
+# string, so `model_for(x) == pipeline.REVIEW_MODEL` is true on a default
+# config however the routing is wired — the first version of this check passed
+# with the review branch deleted outright. That is the same invisibility that
+# hid the builder-routing bug for as long as it existed: on the default config
+# the wrong answer and the right one are the same string.
+_saved_models = (pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL)
+pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL = (
+    "SENTINEL-default", "SENTINEL-code", "SENTINEL-review")
+try:
+    for name in sorted(pipeline.REVIEW_AGENTS):
+        check(f"  {name} routes to the review model",
+              pipeline.model_for(name) == "SENTINEL-review",
+              pipeline.model_for(name))
+    for name in sorted(pipeline.BUILDER_AGENTS):
+        check(f"  {name} still routes to the code model",
+              pipeline.model_for(name) == "SENTINEL-code",
+              pipeline.model_for(name))
+    for name in ("requirementsAgent", "designPlannerAgent", "orchestrator"):
+        check(f"  {name} routes to the default model",
+              pipeline.model_for(name) == "SENTINEL-default",
+              pipeline.model_for(name))
+finally:
+    pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL = _saved_models
+check("the sentinels are put back", pipeline.MODEL == llm.MODEL)
 
 section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.

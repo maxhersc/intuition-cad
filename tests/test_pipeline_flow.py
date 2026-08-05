@@ -11,7 +11,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import llm
 import design_checks
@@ -104,9 +104,28 @@ pipeline.get_fusion_state = lambda: {"state": STATE, "render_updated": False}
 SCRIPTS: list[str] = []
 
 
+#: How many features the fake has built so far. Real Fusion grows the timeline
+#: when a script builds something, and `_no_progress_scripts` now reads exactly
+#: that growth as the definition of progress — so a fake handing back a FIXED
+#: timeline for every successful script models a build the harness (correctly)
+#: considers dead, and every multi-step case below would stop at
+#: STALL_NO_PROGRESS_SCRIPTS instead of testing the budget it was written for.
+#: The no-progress guard gets its own fake, further down, that holds still on
+#: purpose.
+_BUILT = 0
+
+
 def fake_script(script):
+    global _BUILT
     SCRIPTS.append(script)
-    return {"status": "success", "stdout": "ok", "state": STATE,
+    _BUILT += 1
+    grown = STATE["timeline"] + [
+        {"index": 6 + i, "name": f"Extrude{i + 1}",
+         "entity_type": "ExtrudeFeature"} for i in range(_BUILT)]
+    # STATE itself is never mutated — several checks below read it as the
+    # canonical finished build, and one asserts it holds exactly 6 features.
+    return {"status": "success", "stdout": "ok",
+            "state": {**STATE, "timeline": grown},
             "error": None, "render_updated": True}
 
 
@@ -514,6 +533,84 @@ check("a capped build still reads as having run out of budget, not stalled",
       and "STOPPED it early"
       not in pipeline._build_outcome_block(still_capped, "reviewer", "geometry"))
 
+section("a build whose scripts succeed and build nothing is stopped too")
+# End-to-end, because `_stall_reason` returning a sentence is not evidence that
+# run_builder acts on it — and this guard needs a baseline threaded from the
+# context into the loop, which a unit test on the function cannot exercise.
+#
+# The fake holds the timeline still while reporting success, which is what a
+# script guarded by a condition that can never be true actually does.
+noop_calls: list[str] = []
+
+
+def _noop_fusion(script):
+    return {"status": "success", "stdout": "No bottom face found",
+            "state": STATE, "error": None, "render_updated": False}
+
+
+def _keeps_trying(agent, prompt, image_path=None, status=None):
+    noop_calls.append(agent)
+    NOOP_PROMPTS.append(prompt)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "select the bottom face", "tool": "run_script",
+         "script": "print('bottom')"}), agent)
+
+
+NOOP_PROMPTS: list[str] = []
+
+
+pipeline.get_agent_decision = _keeps_trying
+pipeline.run_script_in_fusion = _noop_fusion
+
+frozen_ctx = pipeline.PipelineContext(brief="mug")
+frozen_ctx.plan = PLAN_V2
+frozen_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+frozen_ctx.state = STATE
+noop_outcome = pipeline.run_builder("geometryAgent", frozen_ctx, "geometry",
+                                    None, lambda *a, **k: None)
+
+check("a build that succeeds without building ends 'stalled'",
+      noop_outcome.ended == "stalled", noop_outcome.ended)
+check("  ...with every script recorded as a success, not a failure",
+      noop_outcome.failures == 0 and noop_outcome.scripts_run > 0,
+      f"{noop_outcome.failures} failures in {noop_outcome.scripts_run} scripts")
+check("  ...which is why the other three guards could not see it",
+      pipeline._idle_steps([{"tool": "run_script", "status": "success"}]) == 0)
+check("  ...stopped at the threshold, not at the 40-step cap",
+      noop_outcome.steps_used == pipeline.STALL_NO_PROGRESS_SCRIPTS,
+      f"{noop_outcome.steps_used} steps, cap is {pipeline.MAX_BUILDER_STEPS}")
+check("  ...so the agent calls stop there too",
+      len(noop_calls) == pipeline.STALL_NO_PROGRESS_SCRIPTS,
+      f"{len(noop_calls)} calls instead of {pipeline.MAX_BUILDER_STEPS}")
+check("  ...and the reason names what was measured",
+      "without changing the timeline" in noop_outcome.stall_reason,
+      noop_outcome.stall_reason)
+check("the builder was warned before it was stopped",
+      "YOUR SCRIPTS ARE SUCCEEDING AND BUILDING NOTHING" in NOOP_PROMPTS[-1],
+      "the last prompt it saw must carry the warning")
+check("  ...and not on the first step, when there was nothing to warn about",
+      "YOUR SCRIPTS ARE SUCCEEDING AND BUILDING NOTHING" not in NOOP_PROMPTS[0])
+
+# And the false-positive half end-to-end: a builder that keeps adding features
+# must run to its budget exactly as before. `fake_script` grows the timeline,
+# so this is the same loop with a Fusion that builds.
+pipeline.run_script_in_fusion = fake_script
+building = pipeline.PipelineContext(brief="mug")
+building.plan = PLAN_V2
+building.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+building.state = STATE
+built_outcome = pipeline.run_builder("geometryAgent", building, "geometry",
+                                     None, lambda *a, **k: None, max_steps=8)
+check("a build that keeps adding features is NOT stopped",
+      built_outcome.ended == "cap", built_outcome.ended)
+check("  ...and spends its whole budget",
+      built_outcome.steps_used == 8, f"{built_outcome.steps_used} steps")
+
+# Put the failing Fusion back: the next section runs on it, and leaving a
+# succeeding stub here made it measure a different build than it was written
+# for — which is how this insertion first broke three checks below it.
+pipeline.run_script_in_fusion = _fusion_fails
+
 section("the review loop stops adding builders")
 review_calls: list[str] = []
 
@@ -820,5 +917,159 @@ check("the escalation names the real reason, not the review count",
       stuck.build_outcome is not None
       and stuck.build_outcome.scripts_run == 0)
 
+section("the agent boundary checks SHAPE, not just presence")
+# AGENT_TOOL_SPECS used to record which fields were required and nothing about
+# what they had to contain, and three bugs came out of that one gap — each
+# found in a real run, each patched in whatever function downstream tripped
+# over it rather than at the boundary they all cross:
+#
+#   design_intent as a STRING -> check_plan returned a clean sheet for every
+#     check in the file, and _plan_substance raised AttributeError.
+#   parameters as a DICT      -> iterating yields KEYS, which the isinstance
+#     filter then drops, so every parameter vanished silently.
+#   steps as PROSE            -> iterated character by character, failing D1
+#     and D4 on a plan that was correct.
+#
+# The false-positive half comes first and matters most: this check sits in
+# front of every agent call in the system, so a well-formed call being rejected
+# would break the pipeline outright.
+SAMPLE = {str: "text", dict: {"k": "v"}, list: ["a"], bool: True}
+
+
+def _valid(agent, tool):
+    obj = {"thought": "t", "tool": tool}
+    for f, kind in pipeline.AGENT_TOOL_SPECS[agent][tool].items():
+        obj[f] = SAMPLE[kind]
+    return json.dumps(obj)
+
+
+for _agent, _tools in sorted(pipeline.AGENT_TOOL_SPECS.items()):
+    for _tool in sorted(_tools):
+        try:
+            _got = pipeline.parse_agent_output(_valid(_agent, _tool), _agent)
+            _ok = _got["tool"] == _tool
+        except pipeline.PipelineError as exc:
+            _ok, _got = False, exc
+        check(f"  a well-formed {_agent}.{_tool} still parses", _ok, str(_got))
+
+# ...and every optional field is accepted when present and correct, which is
+# the half that would break a REAL analysisAgent verdict rather than a synthetic
+# one — `issues` is on every failing verdict the system produces.
+for _agent, _tools in sorted(pipeline.AGENT_OPTIONAL_FIELDS.items()):
+    for _tool, _fields in sorted(_tools.items()):
+        _obj = json.loads(_valid(_agent, _tool))
+        _obj.update({f: SAMPLE[k] for f, k in _fields.items()})
+        try:
+            pipeline.parse_agent_output(json.dumps(_obj), _agent)
+            _ok = True
+        except pipeline.PipelineError:
+            _ok = False
+        check(f"  {_agent}.{_tool} accepts its optional fields", _ok)
+
+
+def _rejected(agent, obj):
+    """The error text, or "" if the object was accepted."""
+    try:
+        pipeline.parse_agent_output(json.dumps(obj), agent)
+        return ""
+    except pipeline.PipelineError as exc:
+        return str(exc)
+
+
+PLAN_OK = {"thought": "t", "tool": "plan", "parameters": [{"name": "w"}],
+           "steps": ["1. base"], "design_intent": {"archetype": "Mug"}}
+check("a good plan is accepted", _rejected("designPlannerAgent", PLAN_OK) == "")
+
+intent_str = _rejected("designPlannerAgent",
+                       {**PLAN_OK, "design_intent": "a tapered mug"})
+check("design_intent as a string is rejected at the boundary", intent_str != "")
+check("  ...naming the field and what it should have been",
+      "design_intent" in intent_str and "JSON object" in intent_str, intent_str)
+check("  ...and what it actually got, which is what makes it fixable",
+      "got a string" in intent_str, intent_str)
+
+params_dict = _rejected("designPlannerAgent",
+                        {**PLAN_OK, "parameters": {"wall": 0.1}})
+check("parameters as an object is rejected", params_dict != "")
+check("  ...naming the array it should have been",
+      "parameters" in params_dict and "JSON array" in params_dict, params_dict)
+
+steps_prose = _rejected("designPlannerAgent",
+                        {**PLAN_OK, "steps": "Shell it, then fillet R2."})
+check("steps as one block of prose is rejected", steps_prose != "")
+check("  ...which is what stopped it being iterated character by character",
+      "steps" in steps_prose and "JSON array" in steps_prose, steps_prose)
+
+# The verdict coercion, which is a live bug rather than a shape nicety: every
+# reader does bool(verdict.get("pass")), and "false" is TRUE under that — so a
+# reviewer answering "pass": "false" was recorded as approving the part it had
+# just rejected.
+check("a real bool verdict is accepted",
+      _rejected("analysisAgent", {"thought": "t", "tool": "verdict",
+                                  "pass": False, "issues": []}) == "")
+for _agent in ("analysisAgent", "designReviewAgent"):
+    _said = _rejected(_agent, {"thought": "t", "tool": "verdict",
+                               "pass": "false"})
+    check(f"  {_agent} cannot pass by sending the STRING \"false\"", _said != "",
+          'bool("false") is True — this was a silent approval')
+    check("  ...told to send true/false", "true/false" in _said, _said)
+check("  ...and 1 is not a verdict either",
+      _rejected("analysisAgent", {"thought": "t", "tool": "verdict",
+                                  "pass": 1}) != "")
+
+# Optional is not unchecked. `issues` is read straight into _merge_measured,
+# so a string there gets iterated into ~200 single-letter "issues".
+issues_str = _rejected("analysisAgent", {"thought": "t", "tool": "verdict",
+                                         "pass": False, "issues": "D1: sharp"})
+check("issues as a string is rejected", issues_str != "")
+check("  ...even though the field is optional",
+      "issues" not in pipeline.AGENT_TOOL_SPECS["analysisAgent"]["verdict"])
+check("an absent optional field is still fine",
+      _rejected("analysisAgent", {"thought": "t", "tool": "verdict",
+                                  "pass": True}) == "")
+
+# Choosing between candidates uses the same judgement as reporting on one.
+# Presence alone cannot tell these two apart, and taking the first would hand
+# the prose plan to the stage that reads it as design.
+two = ('{"thought": "draft", "tool": "plan", "parameters": [], '
+       '"steps": "shell it then fillet", "design_intent": {"archetype": "Mug"}}'
+       '\n'
+       '{"thought": "real", "tool": "plan", "parameters": [{"name": "w"}], '
+       '"steps": ["1. base"], "design_intent": {"archetype": "Mug"}}')
+try:
+    picked = pipeline.parse_agent_output(two, "designPlannerAgent")["steps"]
+except pipeline.PipelineError as exc:
+    # Not an incidental guard: with presence-only selection this branch is
+    # exactly what happens — the prose candidate is chosen, then rejected by
+    # the very check that should have skipped it — and an uncaught raise here
+    # takes the whole module down mid-run, so every check below it silently
+    # stops running. A named failure is the point.
+    picked = f"raised: {exc}"
+check("with two candidates, the well-SHAPED one is picked",
+      picked == ["1. base"], f"{picked!r}")
+
+check("a bad tool name is still reported as a bad tool",
+      "invalid tool" in _rejected("analysisAgent",
+                                  {"thought": "t", "tool": "nope"}))
+check("a missing required field is still reported as missing",
+      "missing required field" in _rejected(
+          "designPlannerAgent", {"thought": "t", "tool": "plan",
+                                 "parameters": [], "steps": []}))
+check("both problems at once are reported together, not one per round",
+      _rejected("designPlannerAgent",
+                {"thought": "t", "tool": "plan", "parameters": {},
+                 "steps": "prose"}).count(";") >= 2)
+
+# The repair prompt has to say what shape to send, or the model is told only
+# that something is wrong.
+repair_src = (ROOT / "pipeline.py").read_text()
+repair_src = repair_src[repair_src.index("def _repair_agent_output"):]
+repair_src = repair_src[:repair_src.index("\ndef ")]
+check("the repair prompt spells out the expected types",
+      "_type_name(t)" in repair_src and "in exactly the types shown" in repair_src)
+check("  ...and tells the model to RESHAPE rather than rewrite",
+      "RESHAPE" in repair_src,
+      "a repair that invents new content loses the answer it was fixing")
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=134))
+raise SystemExit(report(min_checks=190))
