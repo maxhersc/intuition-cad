@@ -44,6 +44,22 @@ tool-specific shape. Allowed tools per agent are enforced in
 `pipeline.py:AGENT_TOOL_SPECS` — if you add/rename a tool in an agent's
 instructions, update that dict too, or output will be rejected.
 
+**That table now records each field's TYPE, not just its name, and the type is
+enforced at the boundary.** It used to check only that a field was *present*,
+and three bugs came out of that: a `design_intent` emitted as a string turned
+every check in `design_checks.check_plan` into a clean sheet (and crashed
+`_plan_substance`), `parameters` emitted as an object silently dropped every
+parameter, and `steps` emitted as one block of prose was iterated *character by
+character* — failing D1 and D4 on a plan that was correct. All three were
+patched downstream, one function at a time; the check belongs here, where every
+agent call crosses. A shape violation now goes to `_repair_agent_output` naming
+the field and the type it got, which is a correction a model can act on.
+`AGENT_OPTIONAL_FIELDS` does the same for fields that may be absent but must be
+well-formed when present — `issues` above all, which is read straight into
+`_merge_measured` and would otherwise be iterated the same way `steps` was.
+If you add a field to an agent's protocol, give it a type in one of those two
+dicts.
+
 - Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
   `done` / `pause`.
 - `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
@@ -126,8 +142,20 @@ the harness supplies it.
   what actually exists"*, so taking the advice deleted the advice. A logged run
   repeated one identical error four times without ever being told. If you add
   anything here that inspects the failure, use `_scripts(steps)[-1]`.
-- Builders run on the **code model** (`NVIDIA_CODE_MODEL`); everyone else on
-  `NVIDIA_MODEL`. This routing is in `pipeline.py` (`BUILDER_AGENTS`).
+- Builders run on the **code model** (`NVIDIA_CODE_MODEL`), reviewers on the
+  **review model** (`NVIDIA_REVIEW_MODEL`), everyone else on `NVIDIA_MODEL`.
+  The routing lives in `pipeline.model_for()` — **one function, called by both
+  the agent call and the output-repair pass**, because writing the rule out at
+  both sites is exactly how the repair pass came to send `geometryAgent` output
+  to `NVIDIA_MODEL` whatever `NVIDIA_CODE_MODEL` was set to. Don't inline it;
+  `test_contracts` asserts the rule appears exactly once.
+  `NVIDIA_REVIEW_MODEL` defaults to `NVIDIA_MODEL`, so nothing changes until it
+  is set — it exists because `designReviewAgent` judges a plan written by the
+  same weights and passed 12 of 12 logged verdicts, and there was no switch to
+  try the alternative. It only reaches **text** calls: with a render attached,
+  `analysisAgent`/`critiqueAgent` use `NVIDIA_VISION_MODEL` and ignore it, so
+  the stage it really governs is the design gate — which is also the one the
+  12/12 record is about.
 - **The orchestrator only triages.** It is invoked at exactly one place
   (`orchestrator_triage`) to decide chat vs. design, and is never called again
   during a run. Its prompt used to claim it relayed pauses, handled escalations

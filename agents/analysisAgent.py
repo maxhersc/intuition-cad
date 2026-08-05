@@ -165,7 +165,19 @@ HOW TO REPORT
 ────────────────────────────────────────────────────────────
 Pass only when BOTH axes are satisfied. When you fail, make every issue
 CONCRETE and LOCATED — the critiqueAgent turns your issues into fixes, so
-"looks off" is useless. Say what is wrong, where, and which axis it is:
+"looks off" is useless. Say what is wrong, where, and which axis it is.
+
+CITE THE EVIDENCE IN EVERY ISSUE: the state field and its value, or the view
+in the contact sheet you saw it in. An issue with no evidence in it cannot be
+told apart from one you did not actually check, and the critiqueAgent has to
+act on it blind. Every GOOD line below carries its evidence — a volume, a
+bounding box, an absence from the timeline — and that is the part that makes
+them usable, not the wording.
+
+If a field you need is absent or unreadable, say that instead of guessing:
+"could not measure X" is a real and useful answer, and it is the one thing
+that stops silence being read as a pass. Do not fail a part for a check you
+were unable to run.
   GOOD: "Only 1 mounting hole present; spec requires 2 at (15,0) and (-15,0)."
   GOOD: "Overall height is 45 mm; spec requires 50 mm."
   GOOD: "D1: every edge is sharp — the plan's final R2 fillet pass is missing

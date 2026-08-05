@@ -297,6 +297,107 @@ check("  ...and while the drift is still short",
 check("the builder actually receives it",
       "_idle_block(steps)" in (ROOT / "pipeline.py").read_text())
 
+section("a build whose scripts SUCCEED and build nothing is stuck too")
+# The fourth kind of stuck, and the one all three guards above are blind to for
+# the same reason: `_idle_steps` breaks on any run_script at all, and both
+# failure counters return "" the moment `failures` is empty. So a builder
+# sending scripts that succeed and touch nothing reads as healthy to every test
+# written before this one, and spends the whole 40-step cap.
+#
+# The shape is the one this codebase already calls the dangerous one. Run
+# 20260728_180258 sent `if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z`
+# — never true, because no face of the body lies below the body — so the guarded
+# feature was skipped, "No bottom face found" was printed, and the script
+# exited 0. A silent no-op reporting success.
+NOPE = pipeline.STALL_NO_PROGRESS_SCRIPTS
+
+
+def built(n):
+    """A successful script that left the timeline at *n* features."""
+    return {"tool": "run_script", "status": "success", "error": None,
+            "timeline_len": n}
+
+
+check("the threshold is no tighter than the failure one",
+      NOPE >= STALL_RUN,
+      "a clean script is weaker evidence of trouble than one that raises")
+check(f"{NOPE - 1} no-op scripts do not stall",
+      pipeline._stall_reason([built(6)] * (NOPE - 1), baseline=6) == "")
+frozen = pipeline._stall_reason([built(6)] * NOPE, baseline=6)
+check(f"{NOPE} do", frozen != "")
+check("  ...naming the evidence, not just 'stalled'",
+      "without changing the timeline" in frozen and str(NOPE) in frozen, frozen)
+
+# The false-positive half, which matters more here than anywhere: this is the
+# only guard that fires on a build where NOTHING has gone visibly wrong.
+check("a build that keeps adding features never stalls",
+      pipeline._stall_reason([built(7), built(8), built(9), built(10),
+                              built(11), built(12)], baseline=6) == "")
+check("  ...even when each step adds only one",
+      pipeline._stall_reason([built(6 + i) for i in range(1, NOPE + 3)],
+                             baseline=6) == "")
+check("a no-op run BROKEN by real progress does not stall",
+      pipeline._stall_reason([built(6)] * (NOPE - 1) + [built(7)],
+                             baseline=6) == "")
+check("a script that REMOVES a feature counts as progress, not as a no-op",
+      pipeline._stall_reason([built(5)] * NOPE, baseline=6) == "",
+      "a cut or a combine can shorten the timeline — it still changed it")
+check("reading the state between no-op scripts does not launder the streak",
+      pipeline._stall_reason(
+          ([built(6), state()] * NOPE)[:NOPE * 2], baseline=6) != "",
+      "the same laundering _scripts() exists to prevent for failures")
+check("a FAILED script breaks the run — that is the other guard's case",
+      pipeline._stall_reason([built(6)] * (NOPE - 1) + [fail(tb("boom"))],
+                             baseline=6) == "")
+
+# Degrading to silence on a missing measurement is what makes this safe to
+# ship: every caller that predates it passes steps with no timeline_len, and a
+# state Fusion could not export must not be read as "built nothing".
+check("steps carrying no timeline_len never stall",
+      pipeline._stall_reason([ok()] * (NOPE + 3)) == "",
+      "no measurement is not the same as no progress")
+check("  ...and neither does a baseline that could not be read",
+      pipeline._stall_reason([built(6)] * NOPE, baseline=None) == "")
+check("  ...nor one step in the run missing its length",
+      pipeline._stall_reason(
+          [built(6)] * (NOPE - 1) + [{"tool": "run_script",
+                                      "status": "success"}], baseline=6) == "")
+check("llm.timeline_len reports None rather than 0 when it cannot tell",
+      llm.timeline_len(None) is None and llm.timeline_len({}) is None
+      and llm.timeline_len({"timeline": "??"}) is None)
+check("  ...and 0 for a document that genuinely holds nothing",
+      llm.timeline_len({"timeline": []}) == 0,
+      "an empty document is measured, not unmeasurable")
+
+# Warned one step ahead, like the other two — and neither of them can do it.
+check("_retry_block is silent here (nothing failed)",
+      pipeline._retry_block([built(6)] * NOPE) == "")
+check("_idle_block is silent here (every step ran a script)",
+      pipeline._idle_block([built(6)] * NOPE) == "")
+noprog = pipeline._no_progress_block([built(6)] * (NOPE - 1), baseline=6)
+check("the builder is warned one step before the stop", noprog != "")
+check("  ...told the scripts are succeeding, which is why it looks fine",
+      "succeeding" in noprog.lower() and "timeline" in noprog, noprog[:80])
+check("  ...and given the cause the record actually shows",
+      "can never fire" in noprog and "boundingBox" in noprog,
+      "a guard that is never true is what produced this in the logs")
+check("  ...with the fix the cheatsheet already teaches",
+      "body.faces" in noprog)
+check("  ...and the sanctioned exit, not just a prohibition",
+      '"done"' in noprog)
+check("it stays quiet while the build is progressing",
+      pipeline._no_progress_block([built(7), built(8), built(9)],
+                                  baseline=6) == "")
+check("  ...and when nothing measured it",
+      pipeline._no_progress_block([ok()] * NOPE) == "")
+check("the builder actually receives it",
+      "_no_progress_block(steps, baseline)" in (ROOT / "pipeline.py").read_text())
+check("run_builder reads the baseline before it sends anything",
+      "baseline = llm.timeline_len(ctx.state)" in (ROOT / "pipeline.py").read_text())
+check("  ...and records a length on every script step",
+      (ROOT / "pipeline.py").read_text().count('"timeline_len": llm.timeline_len') == 2,
+      "the preflight-rejected step needs one too, or the run breaks there")
+
 # ═══════════════════════════════════════════════════════════════════════════
 # What the error MEANS, not just what Fusion said
 # ═══════════════════════════════════════════════════════════════════════════
@@ -398,4 +499,4 @@ check("the explanation survives a get_state after the failure",
           PARAM_STATE),
       "explain_fusion_error read steps[-1] and would go silent here")
 
-raise SystemExit(report(min_checks=70))
+raise SystemExit(report(min_checks=95))

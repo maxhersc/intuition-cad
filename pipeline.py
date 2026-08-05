@@ -95,9 +95,32 @@ RENDER_PATH  = llm.RENDER_PATH
 MODEL        = llm.MODEL
 CODE_MODEL   = llm.CODE_MODEL
 VISION_MODEL = llm.VISION_MODEL
+REVIEW_MODEL = llm.REVIEW_MODEL
 
 # Agents that write Fusion API Python — routed through the code model.
 BUILDER_AGENTS = {"geometryAgent", "materialsAgent"}
+
+#: Agents that JUDGE work rather than produce it — routed through the review
+#: model, so a reviewer need not be the same model as the thing it reviews.
+#: See llm.REVIEW_MODEL for why, and for the two limits on what it reaches.
+REVIEW_AGENTS = {"designReviewAgent", "analysisAgent", "critiqueAgent"}
+
+
+def model_for(agent_name: str) -> str:
+    """The text model this agent's calls go to.
+
+    One function, because the routing has already been got wrong once by being
+    written out twice: `_repair_agent_output` spelled the builder rule itself
+    and drifted, sending geometryAgent repairs to NVIDIA_MODEL whatever
+    NVIDIA_CODE_MODEL was set to. `test_contracts` asserts that every
+    call_text_model in this file names a model; this is what they should name.
+    """
+    if agent_name in BUILDER_AGENTS:
+        return CODE_MODEL
+    if agent_name in REVIEW_AGENTS:
+        return REVIEW_MODEL
+    return MODEL
+
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
 MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
@@ -116,49 +139,99 @@ MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before buildi
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 
-# ─── Per-agent output contract: tool -> required fields ───────────────────────
-AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
+# ─── Per-agent output contract: tool -> {required field: expected type} ───────
+#
+# The TYPE half is the point, and it used to be missing. This table checked
+# that a field was PRESENT and never what shape it arrived in, and three
+# separate bugs came out of that one gap — each found in a real run, each fixed
+# downstream in whatever function tripped over it rather than here:
+#
+#   * `design_intent` as a STRING. Nothing rejected it, so check_plan opened
+#     with `if not isinstance(intent, dict): return findings` and handed back a
+#     clean sheet for EVERY check in the file — a plan carrying a 0.3 mm wall,
+#     a 12 mm handle opening and no hollowing step came back with zero of its
+#     five blocking findings. The sibling call site in `_plan_substance` did
+#     not even degrade: `intent.get("envelope_mm")` raised AttributeError and
+#     took the whole run down.
+#   * `parameters` as a DICT. Iterating a dict yields its KEYS — plain strings,
+#     which `isinstance(param, dict)` then filters out — so every parameter was
+#     silently dropped along with every check that reads them.
+#   * `steps` as one block of PROSE. Iterated CHARACTER BY CHARACTER, since a
+#     one-character string still passes `isinstance(s, str)`, so a plan that
+#     genuinely hollows and finishes the part came back FAILING D1 and D4 —
+#     a fault reported in correct work, which is the failure this codebase
+#     guards hardest against.
+#
+# All three are the same bug at the same boundary, and the fix belongs here:
+# a shape violation is now caught before any stage reads the object, and takes
+# the recovery path that already exists (`_repair_agent_output`, one retry)
+# with a message naming the field and the type it actually got.
+#
+# `pass` is checked as a strict bool for a reason of its own. Every reader
+# coerces with `bool(verdict.get("pass"))`, and the string "false" is TRUE
+# under that coercion — so a reviewer answering `"pass": "false"` was recorded
+# as approving the part it had just rejected.
+#
+# Iterating one of these inner dicts still yields the required field NAMES, so
+# it reads the same as the old list — but nothing below relies on that quietly;
+# `.items()` is used wherever the type matters.
+AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "orchestrator": {
-        "chat":         ["message"],
-        "start_design": ["brief"],
-        "resume":       ["answer"],
+        "chat":         {"message": str},
+        "start_design": {"brief": str},
+        "resume":       {"answer": str},
     },
     "requirementsAgent": {
-        "requirements": ["spec"],
-        "pause":        ["question"],
+        "requirements": {"spec": dict},
+        "pause":        {"question": str},
     },
     "designPlannerAgent": {
-        "plan":  ["parameters", "steps", "design_intent"],
-        "pause": ["question"],
+        "plan":  {"parameters": list, "steps": list, "design_intent": dict},
+        "pause": {"question": str},
     },
     "designReviewAgent": {
-        "verdict": ["pass"],
-        "pause":   ["question"],
+        "verdict": {"pass": bool},
+        "pause":   {"question": str},
     },
     "geometryAgent": {
-        "run_script": ["script"],
-        "get_state":  [],
-        "done":       [],
-        "pause":      ["question"],
+        "run_script": {"script": str},
+        "get_state":  {},
+        "done":       {},
+        "pause":      {"question": str},
     },
     "analysisAgent": {
-        "verdict": ["pass"],
-        "pause":   ["question"],
+        "verdict": {"pass": bool},
+        "pause":   {"question": str},
     },
     "critiqueAgent": {
-        "proposals": ["proposals"],
-        "pause":     ["question"],
+        "proposals": {"proposals": list},
+        "pause":     {"question": str},
     },
     "materialsPlanningAgent": {
-        "materials_plan": ["material"],
-        "pause":          ["question"],
+        "materials_plan": {"material": str},
+        "pause":          {"question": str},
     },
     "materialsAgent": {
-        "run_script": ["script"],
-        "get_state":  [],
-        "done":       [],
-        "pause":      ["question"],
+        "run_script": {"script": str},
+        "get_state":  {},
+        "done":       {},
+        "pause":      {"question": str},
     },
+}
+
+#: Fields a tool call MAY carry, and the shape they must have if it does.
+#:
+#: Optional is not the same as unchecked. `issues` is the clearest case: it is
+#: read as `verdict.get("issues", []) or []` and passed straight to
+#: `_merge_measured`, so a verdict emitting it as one string gets iterated
+#: character by character and the review loop is handed a list of ~200
+#: single-letter "issues" — the identical failure the `steps` entry above
+#: records, on a field no fix had ever reached because it is not required.
+AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
+    "designReviewAgent": {"verdict": {"issues": list}},
+    "analysisAgent":     {"verdict": {"issues": list}},
+    "geometryAgent":     {"done": {"summary": str}},
+    "materialsAgent":    {"done": {"summary": str}},
 }
 
 
@@ -358,10 +431,68 @@ def _loads_lenient(text: str) -> dict:
     return json.loads(strip_json_fence(text))
 
 
+def _type_name(expected: type) -> str:
+    """What to call *expected* when telling a model what it should have sent.
+
+    JSON words, not Python ones: a model that just emitted `{...}` is being
+    told to send an object, and "dict" is not what it called that.
+    """
+    return {
+        dict: "JSON object", list: "JSON array", str: "string",
+        bool: "true/false", int: "number", float: "number",
+    }.get(expected, getattr(expected, "__name__", str(expected)))
+
+
+def _json_type_name(value) -> str:
+    """What the model actually sent, in the same vocabulary."""
+    if isinstance(value, bool):          # before int — bool subclasses it
+        return "true/false"
+    for kind, name in ((dict, "JSON object"), (list, "JSON array"),
+                       (str, "string"), (int, "number"), (float, "number")):
+        if isinstance(value, kind):
+            return name
+    return "null" if value is None else type(value).__name__
+
+
+def _shape_violations(obj: dict, agent_name: str, tool: str) -> list[str]:
+    """Every required-field and shape problem with one tool call.
+
+    Returns human sentences rather than raising, so the caller can use the
+    same judgement to CHOOSE between candidate objects and to report on the
+    one it picked — those were separate readings of the spec before, and the
+    chooser's was the looser of the two.
+    """
+    required = AGENT_TOOL_SPECS[agent_name][tool]
+    optional = AGENT_OPTIONAL_FIELDS.get(agent_name, {}).get(tool, {})
+
+    problems = [f"missing required field {f!r}" for f in required if f not in obj]
+    for field_name, expected in {**required, **optional}.items():
+        if field_name not in obj:
+            continue                                   # optional, or already reported
+        value = obj[field_name]
+        # bool subclasses int, so an `isinstance(value, int)` check would
+        # accept True for a number. Nothing here wants a number yet, but the
+        # asymmetry is the kind that gets noticed only after it ships.
+        wrong_type = not isinstance(value, expected) or (
+            expected is not bool and isinstance(value, bool))
+        if wrong_type:
+            problems.append(
+                f"field {field_name!r} must be a {_type_name(expected)}, "
+                f"got a {_json_type_name(value)}")
+    return problems
+
+
 def parse_agent_output(raw: str, agent_name: str) -> dict:
     """
     Validate an agent's JSON output against AGENT_TOOL_SPECS[agent_name].
     Raises PipelineError on any violation.
+
+    Shape is checked here and not only downstream. Three logged bugs came from
+    this function accepting a required field in the wrong type and every stage
+    below trusting it — see the table's own comment. A violation now reaches
+    `_repair_agent_output` naming the field and the type it got, which is a
+    correction a model can act on, instead of becoming a silent clean sheet in
+    `check_plan` or an AttributeError out of `_plan_substance`.
     """
     spec = AGENT_TOOL_SPECS[agent_name]
 
@@ -380,9 +511,14 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     # parseable object is not necessarily the call — and picking wrong turns a
     # recoverable turn into a hard failure. Falls back to the first, so the
     # error messages below still describe something concrete.
+    #
+    # Judged on the FULL contract, shape included: with two objects in the
+    # output, one carrying `steps` as prose and one carrying it as an array,
+    # presence alone cannot tell them apart and this would take whichever came
+    # first — then hand the bad one to a planner stage that reads it as design.
     obj = next((c for c in candidates
                 if c.get("tool") in spec
-                and not [f for f in spec[c["tool"]] if f not in c]),
+                and not _shape_violations(c, agent_name, c["tool"])),
                candidates[0])
 
     tool = obj.get("tool")
@@ -392,11 +528,10 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
             f"Allowed: {', '.join(sorted(spec))}."
         )
 
-    missing = [f for f in spec[tool] if f not in obj]
-    if missing:
+    problems = _shape_violations(obj, agent_name, tool)
+    if problems:
         raise PipelineError(
-            f"{agent_name} '{tool}' call is missing required field(s): "
-            f"{', '.join(missing)}."
+            f"{agent_name} '{tool}' call is invalid: " + "; ".join(problems) + "."
         )
 
     obj.setdefault("thought", "")
@@ -406,10 +541,21 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
 def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
     """Ask the model to repair an invalid agent output."""
     spec = AGENT_TOOL_SPECS[agent_name]
-    tool_lines = "\n".join(
-        f'  "{tool}" -> requires: {fields or "(no extra fields)"}'
-        for tool, fields in spec.items()
-    )
+    optional = AGENT_OPTIONAL_FIELDS.get(agent_name, {})
+
+    def _fields(tool: str) -> str:
+        # The TYPE is the whole reason this is worth spelling out: the error
+        # being repaired is now most often "you sent a string where an array
+        # belongs", and a list of bare field names does not say what to send
+        # instead. Optional fields are listed too — `issues` arriving as a
+        # string is a shape violation like any other, and a repair prompt that
+        # never mentions the field invites the model to drop it.
+        parts = [f'"{f}" ({_type_name(t)})' for f, t in spec[tool].items()]
+        parts += [f'"{f}" ({_type_name(t)}, optional)'
+                  for f, t in optional.get(tool, {}).items()]
+        return ", ".join(parts) or "(no extra fields)"
+
+    tool_lines = "\n".join(f'  "{tool}" -> {_fields(tool)}' for tool in spec)
     repair_prompt = (
         f"The output below was meant to be a single JSON tool call from the "
         f"'{agent_name}' agent, but it failed validation.\n\n"
@@ -417,21 +563,22 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
         f"Bad output:\n{raw}\n\n"
         f"Return ONLY a corrected JSON object — no markdown, no explanation.\n"
         f'It must have "thought" (string), "tool" (one of the below), and that '
-        f"tool's required fields:\n{tool_lines}\n"
+        f"tool's fields in exactly the types shown:\n{tool_lines}\n"
         f"Preserve the content of every field exactly as it was — this is a "
-        f"repair of the JSON around it, not a rewrite of the answer.\n"
+        f"repair of the JSON around it, not a rewrite of the answer. Where a "
+        f"field is the wrong type, RESHAPE what is already there rather than "
+        f"writing new content: prose that should have been an array becomes "
+        f"one entry per item, an object emitted as a string becomes the same "
+        f"information as fields.\n"
     )
-    # Routed like the call it is repairing. `BUILDER_AGENTS` -> CODE_MODEL is a
-    # deliberate decision documented in both CLAUDE.md files, and this path
-    # silently opted out of it: a geometryAgent repair went to NVIDIA_MODEL
-    # however NVIDIA_CODE_MODEL was configured. The bad output being repaired
-    # is a whole Fusion script inside a `script` field, so this is the call
-    # where the routing matters most — it is the one asked to re-emit Python
-    # through a JSON string. Invisible on the default config, where the two
-    # models are the same, which is exactly how it survived.
-    return llm.call_text_model(
-        repair_prompt,
-        model=CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL)
+    # Routed like the call it is repairing, through the same function the call
+    # itself used. This path silently opted out of the routing once — a
+    # geometryAgent repair went to NVIDIA_MODEL however NVIDIA_CODE_MODEL was
+    # configured — and it is the call where routing matters most, being the one
+    # asked to re-emit a whole Fusion script through a JSON string. Invisible
+    # on the default config, where the models are the same, which is exactly
+    # how it survived; sharing `model_for` is what stops it recurring.
+    return llm.call_text_model(repair_prompt, model=model_for(agent_name))
 
 
 def get_agent_decision(
@@ -446,8 +593,8 @@ def get_agent_decision(
     working, off the `stage` event, and a spinner here fought that one for the
     bottom line.
     """
-    text_model = CODE_MODEL if agent_name in BUILDER_AGENTS else MODEL
-    raw = call_vision_model(prompt, image_path, text_model=text_model)
+    raw = call_vision_model(prompt, image_path,
+                            text_model=model_for(agent_name))
 
     try:
         return parse_agent_output(raw, agent_name)
@@ -1246,6 +1393,38 @@ STALL_REPEATED_ERROR = 4
 #: them return the SAME state, so after the first there is nothing new to read.
 STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
 
+#: Successful scripts in a row that leave the timeline exactly as it was,
+#: before the build is abandoned.
+#:
+#: The three guards above between them cannot see this, and they miss it the
+#: same way: `_idle_steps` breaks on any `run_script` at all, and both failure
+#: counters return "" the moment `failures` is empty. So a builder sending
+#: scripts that SUCCEED and build nothing trips none of them and spends the
+#: full 40-step cap — the one shape where every existing test reads the build
+#: as healthy.
+#:
+#: It is not hypothetical, and it is the shape this codebase already calls the
+#: dangerous one. Run 20260728_180258 sent
+#: `if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z`, which can never
+#: be true because a face of the body cannot lie below the body, so the script
+#: "succeeded" having done nothing and printed "No bottom face found". Not an
+#: error — a silent no-op reporting success, which is exactly what a failure
+#: counter is blind to.
+#:
+#: UNLIKE STALL_CONSECUTIVE_FAILURES AND STALL_REPEATED_ERROR, THIS NUMBER IS
+#: NOT MEASURED. Both of those were set one above the worst case a real build
+#: ever recovered from, read off `self_correction_logs/`; those logs are
+#: gitignored and were not available when this landed, so this is reasoned
+#: rather than derived and should be re-derived against the record when it is
+#: at hand. It is deliberately set no tighter than the failure threshold: a
+#: script that runs clean is weaker evidence of trouble than one that raises,
+#: and this codebase's own instruction to prefer a read-only introspection
+#: probe over a guess ("`hasattr` and `print`, creating nothing") sanctions
+#: short runs of scripts that build nothing on purpose. Five is long enough
+#: that no sanctioned probe sequence reaches it and short enough to save ~35
+#: of the 40 steps such a build would otherwise spend.
+STALL_NO_PROGRESS_SCRIPTS = STALL_CONSECUTIVE_FAILURES
+
 
 def _scripts(steps: list[dict]) -> list[dict]:
     """The run_script steps, which are the only ones that can fail.
@@ -1271,6 +1450,38 @@ def _idle_steps(steps: list[dict]) -> int:
             break
         idle += 1
     return idle
+
+
+def _no_progress_scripts(steps: list[dict], baseline: int | None = None) -> int:
+    """Trailing successful scripts that left the timeline exactly as it was.
+
+    *baseline* is the timeline length when the build started, which is what the
+    first script has to be compared against — there is no earlier step to read.
+
+    Degrades to 0 whenever the measurement is absent. A step recorded without a
+    `timeline_len`, or a state Fusion could not export, cannot show progress
+    OR its absence, and reading "no length" as "no progress" would stop a
+    perfectly good build on missing data — the one failure this codebase guards
+    hardest against. Every existing caller passes steps with no length on them
+    at all, and gets 0.
+
+    `get_state` steps are skipped rather than breaking the run, for the reason
+    `_scripts` exists: a build that alternates a no-op script with a state read
+    is the same build, and letting `get_state` interrupt the count would launder
+    the streak exactly as it once laundered a failure streak in `_retry_block`.
+    """
+    scripts = _scripts(steps)
+    lengths = [baseline] + [s.get("timeline_len") for s in scripts]
+
+    streak = 0
+    for i in range(len(scripts), 0, -1):
+        if scripts[i - 1].get("status") != "success":
+            break
+        before, after = lengths[i - 1], lengths[i]
+        if before is None or after is None or before != after:
+            break
+        streak += 1
+    return streak
 
 
 def _idle_block(steps: list[dict]) -> str:
@@ -1302,6 +1513,43 @@ def _idle_block(steps: list[dict]) -> str:
         f"will not give you, or the plan's next step is not buildable — call "
         f"\"done\" and say so in your summary, which is the one thing here that "
         f"reaches the reviewer."
+    ) + "\n"
+
+
+def _no_progress_block(steps: list[dict], baseline: int | None = None) -> str:
+    """Warn a builder whose scripts run clean and build nothing.
+
+    The third of the three warnings, and the only one for a builder with
+    nothing visibly wrong: `_retry_block` needs a failed script and
+    `_idle_block` needs a step that ran no script, and this builder has
+    neither. Without it the stop would arrive with no notice at all, on a
+    build the agent has every reason to believe is going well.
+
+    Worded to name the one cause the record actually shows — a condition that
+    can never be true, so the guarded work never runs and the script still
+    exits 0 — because "your script did nothing" is not actionable and "your
+    `if` never fired" is.
+    """
+    run = _no_progress_scripts(steps, baseline)
+    if run < STALL_NO_PROGRESS_SCRIPTS - 1:
+        return ""
+    return _hr("YOUR SCRIPTS ARE SUCCEEDING AND BUILDING NOTHING") + "\n" + (
+        f"The last {run} scripts all ran without error and the timeline is the "
+        f"same length as before them, so nothing they did reached the design.\n"
+        f"A script that exits 0 has not necessarily built anything. The usual "
+        f"cause is a guard that is never true — `if f.boundingBox.minPoint.z < "
+        f"body.boundingBox.minPoint.z` can never fire, because no face of the "
+        f"body lies below the body — so the feature inside it is skipped and "
+        f"the script still succeeds. Check your own stdout: if it printed a "
+        f"not-found branch, that is this.\n"
+        f"Do not resend the same shape of script. Use min/max over "
+        f"`body.faces`, which always return a face and have no not-found "
+        f"branch to fall into, and print the timeline length before and after "
+        f"so you can see the feature land.\n"
+        f"This build is stopped at {STALL_NO_PROGRESS_SCRIPTS} such scripts. "
+        f"If the operation cannot be made to land, build the rest of the plan "
+        f"first, then call \"done\" naming what beat you — that reaches the "
+        f"reviewer, and another identical script does not."
     ) + "\n"
 
 
@@ -1441,7 +1689,7 @@ def _critique_block(critique: list[str] | None) -> str:
 RECURRING_ERROR_THRESHOLD = 2
 
 
-def _stall_reason(steps: list[dict]) -> str:
+def _stall_reason(steps: list[dict], baseline: int | None = None) -> str:
     """Why this build should be abandoned now, or "" to keep going.
 
     The builder has no way to conclude "this cannot be built" — its
@@ -1450,6 +1698,10 @@ def _stall_reason(steps: list[dict]) -> str:
     were `done` and the 40-step cap, so a build with a dead operation in it
     spent every remaining step on that operation. Seven of the 18 logged builds
     ended on 5+ consecutive failed scripts, one of them wasting 19.
+
+    *baseline* is the timeline length the build started from, needed only by
+    the no-progress test; without it that test is silent and the other three
+    are unchanged, which is what every caller that predates it relies on.
 
     Returns a sentence naming the evidence, which is what the user and the
     reviewer see; the finding is the harness's, so it has to stand on its own.
@@ -1464,6 +1716,18 @@ def _stall_reason(steps: list[dict]) -> str:
                  else "the build started")
         return (f"{idle} steps in a row ran no script — the design has not "
                 f"changed since {since}")
+
+    # Also before the failure counts, and for the same reason one level along:
+    # these scripts did not fail either. This is the case where the build looks
+    # healthy from every angle the other three tests measure — steps are being
+    # spent, scripts are being sent, nothing is raising — and the geometry is
+    # untouched. Checked before them rather than after because a build doing
+    # this while also failing occasionally should be named for the no-op, which
+    # is the thing that will not fix itself.
+    stuck = _no_progress_scripts(steps, baseline)
+    if stuck >= STALL_NO_PROGRESS_SCRIPTS:
+        return (f"{stuck} scripts in a row succeeded without changing the "
+                f"timeline — they ran, and nothing they did reached the design")
 
     scripts = _scripts(steps)
     failures = [s for s in scripts if s.get("status") == "failure"]
@@ -1641,13 +1905,22 @@ def run_builder(
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
     stale_reported: set[str] = set()
     steps: list[dict] = []
+
+    # What the timeline held before this attempt sent anything, so the FIRST
+    # script has something to be compared against. Read once here rather than
+    # per step: a rebuild starts from whatever the previous attempt left, and
+    # re-reading it later would silently move the line the build is measured
+    # from. None when the state cannot say, which turns the no-progress test
+    # off rather than guessing.
+    baseline = llm.timeline_len(ctx.state)
+
     for step_num in range(1, max_steps + 1):
         raise_if_cancelled()
 
         # Checked BEFORE the call, not after the step, because the agent call
         # is the expensive thing here — 60-1000 s of the run. A build that has
         # proved it cannot execute must not buy one more.
-        stall = _stall_reason(steps)
+        stall = _stall_reason(steps, baseline)
         if stall:
             emit("build_stalled", agent=agent_name, phase=phase,
                  steps=len(steps), reason=stall)
@@ -1669,6 +1942,7 @@ def run_builder(
             + history
             + _retry_block(steps, ctx.state)
             + _idle_block(steps)
+            + _no_progress_block(steps, baseline)
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
         )
@@ -1748,6 +2022,7 @@ def run_builder(
                 "status": "failure", "stdout": "", "error": preflight,
                 "state_text": ctx.state_text, "rollback": None,
                 "state_digest": llm.state_digest(ctx.state),
+                "timeline_len": llm.timeline_len(ctx.state),
                 "preflight": True,
             })
             log(agent_name, decision, {"status": "preflight_rejected",
@@ -1781,6 +2056,11 @@ def run_builder(
             "status": status, "stdout": stdout_text, "error": error_text,
             "state_text": ctx.state_text, "rollback": response.get("rollback"),
             "state_digest": llm.state_digest(ctx.state),
+            # Recorded per step because the no-progress test compares each
+            # script against the one before it, and `ctx.state` only ever holds
+            # the latest. None when Fusion could not export a timeline, which
+            # makes that test silent rather than wrong.
+            "timeline_len": llm.timeline_len(ctx.state),
         })
         log(agent_name, decision, response)
 

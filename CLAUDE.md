@@ -532,8 +532,10 @@ what it was load-bearing for.
   **The whole of it could be switched off by one field arriving in the wrong
   shape, and nothing said so.** `check_plan` opened with
   `if not isinstance(intent, dict): return findings`, so a `design_intent`
-  emitted as a *string* — which nothing rejects, since `AGENT_TOOL_SPECS` only
-  requires the field to be **present** — returned a clean sheet for every check
+  emitted as a *string* — which nothing rejected at the time, because
+  `AGENT_TOOL_SPECS` then required only that the field be **present**
+  (it checks the type now; see **The agent boundary checks shape** below) —
+  returned a clean sheet for every check
   in the file. Not a narrow loss: a plan carrying a 0.3 mm wall, a 12 mm handle
   opening, no hollowing step for a vessel, no finishing step and no envelope
   came back with **zero of its five blocking findings**, and the only thing
@@ -586,10 +588,14 @@ what it was load-bearing for.
   finishes the part came back **FAILING** D1 and D4 — a fault reported in
   correct work, the one failure this module's own docstring says it is most
   careful about. Fixed by using the string directly instead of iterating it.
-  All three share the root cause the earlier fix names but did not
-  generalise: `AGENT_TOOL_SPECS` checks that `design_intent`, `parameters` and
-  `steps` are *present*, never their *shape* — a gap only `check_plan`'s own
-  call sites had been hardened against, one field at a time.
+  All three share one root cause, and for a long time it went unaddressed
+  while each symptom was patched where it surfaced: `AGENT_TOOL_SPECS` checked
+  that `design_intent`, `parameters` and `steps` were *present*, never their
+  *shape*, so only `check_plan`'s own call sites were ever hardened — one
+  field at a time, after each had cost a run. **That is now fixed at the
+  boundary itself** (see **The agent boundary checks shape** below), and the
+  normalisations here stay: they are the second line, and a plan can still be
+  constructed by a test or an older log that never crossed it.
   `tests/test_design_gate.py` now drives a non-dict `design_intent` through
   `_plan_substance` directly (the sibling fix's own test never touched this
   function, which is how it went unnoticed). `tests/test_design_checks.py`
@@ -863,10 +869,41 @@ Three review flaws worth not reintroducing: the design gate must never approve
 while listing issues (`stage_design_gate` enforces this in code, because the
 prompt alone did not hold); unresolved gate findings are carried to the builder
 via `ctx.design_notes` rather than dropped; and **a reviewer's verdict is not
-the last word on anything the harness can measure** — `designReviewAgent` runs
-on the same `NVIDIA_MODEL` as the planner whose numbers it is judging, so it
-shares that model's blind spots by construction. A measurement does not, which
-is the only reason the gate can now catch what it approves.
+the last word on anything the harness can measure** — `designReviewAgent`
+defaults to the same `NVIDIA_MODEL` as the planner whose numbers it is judging,
+so it shares that model's blind spots by construction. A measurement does not,
+which is the only reason the gate can now catch what it approves.
+
+**`NVIDIA_REVIEW_MODEL` makes that default changeable, and until now it was
+not.** The routing existed for the builders (`NVIDIA_CODE_MODEL`) and for
+vision, and the one role with measured evidence of a problem — 12 of 12 logged
+verdicts passed, 11 with zero issues and near-identical wording — had no switch
+at all, so "the reviewer shares the planner's blind spots" was a diagnosis with
+no available treatment. `REVIEW_AGENTS` routes the design gate, the inspector
+and the critic through it; it defaults to `NVIDIA_MODEL`, so nothing changes
+until it is set. Two limits, both worth stating before anyone reads a result
+into it. It only reaches **text** calls, so with a render attached the
+inspector and critic use `NVIDIA_VISION_MODEL` and ignore it entirely — the
+stage it actually governs is `designReviewAgent`, which is text-only and is
+also the one the 12/12 record is about. And **this settles nothing on its
+own**: like `NVIDIA_NO_THINK` before it, it makes an experiment reachable and
+does not report its result. The arithmetic in `design_checks` is still what
+blocks a bad plan today, and that is unchanged either way.
+
+**The inspector is now told to cite evidence per issue**, which is the half of
+the same problem that lives in the prompt rather than the routing. Its examples
+already carried evidence — a volume, a bounding box, an absence from the
+timeline — but only as a pattern to imitate, and an issue with no measurement
+in it cannot be told apart from one the reviewer never actually checked. It is
+also told that "could not measure X" is a real answer and not to fail a part
+for a check it was unable to run, which is `design_checks`' own D0 rule
+(a check that *could not run* is reported rather than passing silently) applied
+to the reviewer's own claims. **Deliberately prompt-only.** The enforcement
+half — an advisory finding when a failing verdict cites nothing — was not
+built, because this file's rule for a new check is that a defective input comes
+back blocking *and* a correct one comes back silent, and there is no way to
+establish the false-positive rate on real verdicts without a live run. It stays
+PROMPTED until there is.
 
 ## Builder reliability
 
@@ -930,6 +967,49 @@ inspector at all. Two guards, both with tests:
     step ahead, because `_retry_block` structurally cannot — it returns `""`
     unless the last **script** failed, and a builder that has only called
     `get_state` has no last script at all.
+  - **`_stall_reason` also stops a build whose scripts SUCCEED and build
+    nothing**, which the three tests above are blind to for the same reason
+    twice over: `_idle_steps` breaks on any `run_script` at all, and both
+    failure counters return `""` the moment there are no failures. So a builder
+    sending scripts that run clean and touch nothing reads as healthy to every
+    guard written before this one, and spends the whole 40-step cap.
+    It is the shape this file already calls the dangerous one. Run
+    `20260728_180258` sent
+    `if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z`, which **can
+    never be true** — no face of the body lies below the body — so the guarded
+    feature was skipped, "No bottom face found" was printed, and the script
+    exited 0. Not an error; a silent no-op reporting success.
+    The measurement is Fusion's own timeline length, which the state already
+    carries and the TUI's `+N −M` counter already reads. `llm.timeline_len()`
+    returns **`None`** rather than 0 when the state cannot say, and
+    `_no_progress_scripts` degrades to silence on a missing length at either
+    end — "nothing measured this script" must never be read as "this script
+    built nothing", or a guard meant to save 35 steps stops a good build on
+    absent data. `get_state` steps are skipped rather than breaking the run,
+    the same laundering `_scripts()` exists to prevent for failures, and a
+    script that *shortens* the timeline counts as progress, because a cut or a
+    combine legitimately does. `_no_progress_block` carries the warning one
+    step ahead — neither `_retry_block` (nothing failed) nor `_idle_block`
+    (every step ran a script) can — and names the never-true guard as the
+    cause, since "your script did nothing" is not actionable and "your `if`
+    never fired" is.
+    **`STALL_NO_PROGRESS_SCRIPTS` is the one threshold here that is NOT
+    measured**, and that is worth knowing before trusting it.
+    `STALL_CONSECUTIVE_FAILURES` and `STALL_REPEATED_ERROR` were each set one
+    above the worst case a real build ever *recovered* from, read off
+    `self_correction_logs/`; those logs are gitignored and were not available
+    when this landed, so this number is reasoned rather than derived and
+    should be re-derived against the record. It is deliberately set no tighter
+    than the failure threshold: a script that runs clean is weaker evidence of
+    trouble than one that raises, and this file's own advice to prefer a
+    read-only introspection probe over a guess sanctions short runs of scripts
+    that build nothing on purpose.
+    One thing to know if you touch `tests/test_pipeline_flow.py`: its fake
+    Fusion returned a **fixed** timeline for every successful script, which
+    under this guard is a stalled build by definition — so three cases
+    testing other budgets stopped at 5 steps until the fake was made to grow
+    the timeline the way real Fusion does. The no-progress case has its own
+    fake that holds still on purpose.
   - **`MAX_PHASE_BUILDER_STEPS` bounds the phase, not just one build.** Every
     attempt draws on one budget, and when it is gone — or when a build stalled
     — the loop hands back to the user instead of starting another builder. A
@@ -1104,6 +1184,51 @@ inspector at all. Two guards, both with tests:
   config, where the two models are the same, which is exactly how it survived —
   so `test_contracts` now asserts that **every** `call_text_model` in
   `pipeline.py` names a model, rather than pinning the one call site.
+  **The rule is now written exactly once, in `model_for()`**, and both the
+  agent call and the repair pass call it. Writing it out twice is what let the
+  two drift, so `test_contracts` pins the count at one — and the check that
+  pinned the *duplicated expression* was replaced rather than deleted, since
+  the property it protected still holds, one level up.
+- **The agent boundary checks SHAPE, and for a long time it did not.**
+  `AGENT_TOOL_SPECS` was `{tool: [field names]}` and `parse_agent_output`
+  tested `f not in obj` — presence only. Three separate bugs came out of that
+  one gap, each with a run behind it, each patched in whatever function
+  downstream tripped over it rather than at the boundary all three crossed:
+  `design_intent` as a **string** (a clean sheet from every check in
+  `check_plan`, and an `AttributeError` out of `_plan_substance` that took the
+  run down), `parameters` as a **dict** (iterating yields keys, which the
+  `isinstance` filter then drops, so every parameter vanished silently), and
+  `steps` as one block of **prose** (iterated character by character, failing
+  D1 and D4 on a plan that was correct). The table now carries a type per
+  field, `AGENT_OPTIONAL_FIELDS` does the same for fields that may be absent
+  but must be well-formed when present, and a violation goes down the recovery
+  path that already existed — `_repair_agent_output`, one retry — with a
+  message naming the field, the type it should have been, and the type it got.
+  Three things are worth knowing before touching it.
+  **`pass` is checked as a strict bool because the coercion is a live bug**,
+  not a tidiness point: every reader does `bool(verdict.get("pass"))`, and the
+  string `"false"` is **true** under that — so a reviewer answering
+  `"pass": "false"` was recorded as approving the part it had just rejected.
+  **`issues` is optional and still typed**, because it is read straight into
+  `_merge_measured`; a verdict emitting it as one string gets iterated into
+  ~200 single-letter "issues", which is the `steps` bug again on a field no
+  earlier fix reached precisely because it was not required.
+  And **the candidate chooser uses the same judgement as the reporter**. With
+  two objects in the output, presence alone cannot tell a prose `steps` from an
+  array one, so the old chooser could take the malformed one and hand it to the
+  stage that reads it as design; both now run `_shape_violations`.
+  The downstream normalisations in `design_checks.py` and `pipeline.py` stay
+  as the second line — a plan can still be built by a test or replayed from an
+  older log without crossing this boundary.
+  Two traps found while testing this, both the vacuity this file keeps
+  recording. The two-candidate check *raised* instead of failing, which aborts
+  the module mid-run and silently stops every check below it — it now catches
+  and reports. And the model-routing checks asserted
+  `model_for(x) == pipeline.REVIEW_MODEL`, which is **true whatever the
+  routing does**, because all three model variables default to the same
+  string; they now patch in distinct sentinels. That second one passed with
+  the review branch deleted outright, and the same weakness was already in the
+  pre-existing builder-routing check.
 - **An agent emitting TWO tool calls used to kill the run.** `json.loads`
   reports `Extra data`, and the old fallback took the first `{` to the **last**
   `}` — which spans both objects and fails with the identical error, so the

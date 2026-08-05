@@ -412,6 +412,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | General model for the reasoning agents |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
+| `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
 | `NVIDIA_NO_THINK` | `0` | Send a `/no_think` system turn with every call. Needed by reasoning models — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
@@ -432,6 +433,17 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 > within months of being set, and a third turned out to require account
 > access this project's testing key didn't have. It now defaults to
 > `NVIDIA_MODEL` — known to work — rather than guessing again.
+>
+> **`NVIDIA_REVIEW_MODEL` is worth actually setting.** The design gate reads a
+> plan and decides whether it is any good — on the same model that wrote it,
+> so it shares that model's blind spots by construction. It has never once
+> rejected anything: 12 of 12 logged verdicts passed, 11 with zero issues and
+> near-identical wording. Pointing this at a different model is the cheapest
+> way to find out whether that reviewer can be made to bite. Two caveats: it
+> only affects **text** calls, so with a render attached the inspector and
+> critic still use `NVIDIA_VISION_MODEL`; and the harness's own arithmetic
+> (`design_checks`) is what actually blocks a bad plan today, which is not
+> changed by this either way.
 >
 > **Reasoning models need `NVIDIA_NO_THINK=1`.** Several of the fastest models
 > this endpoint offers are reasoning models, and they answer in
