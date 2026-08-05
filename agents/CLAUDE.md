@@ -26,6 +26,8 @@ and the prose is the one that wins.
 
 ```
 orchestrator (chat vs. design triage; the only agent that talks to the user)
+  → researchAgent       brief → checked facts   [only when there is a real
+                                                 object to look up]  ← the web
   → requirementsAgent   brief → spec            [may pause]  ← dimension tables
   → designPlannerAgent  spec → intent+params+steps [may pause] ← full knowledge
   → DESIGN GATE  designReviewAgent → replan (≤ MAX_DESIGN_REVISIONS)
@@ -64,6 +66,7 @@ dicts.
   `done` / `pause`.
 - `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
   `critiqueAgent`: `proposals`.
+- `researchAgent`: `fetch` / `search` / `findings` / `skip`.
 - `requirementsAgent`: `requirements`. `designPlannerAgent`: `plan`, which
   requires **`design_intent`** (archetype / stance / key_move / finishing)
   alongside `parameters` and `steps`.
@@ -90,6 +93,21 @@ the harness supplies it.
 
 ## Design principles baked into these prompts
 
+- **`researchAgent` is the only agent with access to anything outside the
+  process, and the only one whose output the harness checks character by
+  character.** Both halves are the same decision. It exists because no rule in
+  `design_knowledge` can say how tall *that* vase is, and the usual answer to
+  that — a model big enough to have memorised it — is expensive and stale. But
+  an agent told to "research the dimensions" answers from memory unless
+  something stops it, and a remembered number carrying a URL is worse than an
+  admitted guess, because every stage downstream treats it as looked up. So
+  `research.verify` checks each fact's quote against the page text the harness
+  fetched: quote in page, number in quote. The prompt spends most of its length
+  on that one instruction, and `test_contracts` drives the harness to prove the
+  prompt's claims about it are true — a prompt promising a check that no longer
+  runs would remove the agent's only reason to quote rather than recall.
+  It is told to `skip` a generic brief on purpose: importing one product's
+  numbers into "a coffee mug" makes that design worse, not better.
 - **Separation of concerns is deliberate.** `geometryAgent` is told *not* to
   apply materials; `materialsAgent` is told *not* to change geometry. Keeping
   each agent's job narrow keeps its context small and focused — don't merge them.

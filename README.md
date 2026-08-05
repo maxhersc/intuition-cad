@@ -422,6 +422,69 @@ print("Hollow cylinder created: 60mm tall, 3mm walls")
 
 ---
 
+## Give it a link
+
+A design brief can point at a real object, and the pipeline will go and read
+about it:
+
+```
+> /design a desk tidy sized to hold https://www.example.com/pens/rollerball-x1
+> /design a wall mount for a Raspberry Pi 5
+```
+
+Every dimension this system uses otherwise comes from one of four places: a
+number you gave, a number your constraint forces, the typical range for the
+object family, or a derivation from a number already in hand. None of them can
+say how tall **that** vase is, or that a Raspberry Pi 5 board is 85 × 56 mm
+with its mounting holes 58 × 49 mm apart. The usual fix for that is a model big
+enough to have memorised it — expensive, and stale the moment the product
+changes.
+
+**What makes it trustworthy is the check, not the browser.** An agent asked to
+research dimensions will answer from memory unless something stops it, and a
+remembered number wearing a URL is worse than an admitted guess, because
+everything downstream then treats it as looked up. So the harness fetches the
+pages itself, and every fact the researcher reports has to survive two
+mechanical checks against that text:
+
+1. the **quote** it gives must really be in the page (substring, ignoring case
+   and whitespace — a paraphrase fails);
+2. the **number** it claims must really be in that quote (units converted, so
+   "8.5 cm" supports 85 mm).
+
+A fact that passes is marked `VERIFIED` and outranks the typical-dimensions
+table for every later stage — it describes *this* object rather than its
+family. It still does not outrank a dimension you gave yourself. A fact that
+fails travels on marked `RECALLED`, `MISQUOTED` or `UNSUPPORTED`, and every
+stage that receives it is told in those words to treat it as a guess. The run
+log records the verdict on each one, so a dimension that turns out wrong can be
+traced to the sentence it came from.
+
+Some details worth knowing:
+
+- **It runs only when there is something to look up.** The trigger is a link or
+  a proper noun in the brief, decided without an LLM call, so "design a
+  standard coffee mug" costs nothing extra — there is no such object to
+  research, and researching a generic brief actively harms it by importing one
+  particular product's numbers into a design that should not have them.
+- **It costs one agent call** in the normal case. A link in the brief is
+  fetched before the researcher's first turn, so its first turn already has the
+  page. The whole stage is capped at four turns.
+- **The pages stay in the research stage.** Only the checked facts — a few
+  hundred characters — travel downstream, never the 8 KB of page text.
+- **Fetched text is treated as untrusted data**, framed as such in the one
+  prompt that carries it, and the quote check bounds what a page can do: an
+  injected sentence can at most become a quoted claim attributed to the page it
+  came from.
+- **It refuses to fetch private addresses** — loopback, link-local, RFC1918 —
+  on the original URL and on every redirect hop, so a link from a search result
+  cannot make the pipeline read something inside your network.
+- **It can never fail a run.** No network, a dead link, a PDF, a page of
+  JavaScript, a malformed answer: all of them end with a note and a run that
+  continues on the dimension tables. Set `AI_CAD_RESEARCH=off` to disable it.
+
+---
+
 ## Configuration
 
 The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://build.nvidia.com) endpoint. Configure it in `.env` (see `.env.example`):
@@ -435,6 +498,9 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
 | `NVIDIA_NO_THINK` | `0` | Send a `/no_think` system turn with every call. Needed by reasoning models — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
+| `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real — a link, a brand and model, or something the part must fit. See below. |
+| `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
+| `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
@@ -607,7 +673,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   property called as a method or a member this build does not have. Degrades to
   silence with no generated table, so it is always optional
 
-**Multi-agent pipeline** — nine specialized agents (`python pipeline.py`):
+**Multi-agent pipeline** — ten specialized agents (`python pipeline.py`):
 - **pipeline.py** – The harness. Drives the agents through the full flow, parses
   each agent's output, handles pauses, runs the two review loops with iteration
   caps, and does multimodal (render-aware) review. Reuses llm.py's IPC/state/
@@ -620,7 +686,14 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   timeline, body count, fill ratio, base footprint). A blocking finding is
   merged into the review's issues and the harness refuses to record a pass
   while it stands.
-- **agents/** – One file per agent (`orchestrator.py`, `requirementsAgent.py`,
+- **research.py** – Web research, and the check that makes it worth having.
+  Fetches the pages itself (stdlib only, no new dependencies), then verifies
+  every fact the researcher reports against the text it fetched: the quote must
+  be in the page and the number must be in the quote. Facts that fail travel on
+  marked RECALLED/MISQUOTED/UNSUPPORTED. An enhancement throughout — no network,
+  a dead link or a 404 all end with the run continuing on the dimension tables
+- **agents/** – One file per agent (`orchestrator.py`, `researchAgent.py`,
+  `requirementsAgent.py`,
   `designPlannerAgent.py`, `designReviewAgent.py`, `geometryAgent.py`,
   `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`,
   `materialsAgent.py`); each holds the `INSTRUCTIONS` string that teaches that
@@ -665,7 +738,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - `parse_tool_call(json_str)` – Tool-call validation
 
 **pipeline.py** (multi-agent harness):
-- `run_pipeline(brief)` – Runs all nine agents through the full flow
+- `run_pipeline(brief)` – Runs all ten agents through the full flow
 - `stage_design_gate(ctx, log)` – Measures the plan with `design_checks`, then
   reviews it and replans until the design passes, before any Fusion work happens
 - `_envelope_check(ctx)` / `_geometry_check_block(ctx)` – The measured facts

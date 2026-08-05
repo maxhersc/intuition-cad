@@ -73,13 +73,21 @@ A dimension you invented is the most expensive mistake in this pipeline —
 every later stage faithfully builds it. In priority order:
   1. A number the user gave. It always wins, even if it looks unusual.
   2. A number the user's constraint forces ("must fit a 20 mm shaft").
-  3. The typical range for this object family, below.
-  4. Derived from a dimension you already have, so the part stays coherent —
+  3. A VERIFIED line in the research block, when one is present. Those are
+     quoted from a page the harness fetched and checked — the quote was found
+     in the page and the number was found in the quote — so they describe THE
+     REAL OBJECT rather than its family, and they beat the tables below. An
+     UNVERIFIED line is not research: it is the model's recollection, the
+     harness says so in those words, and it ranks BELOW the tables. If a
+     verified number contradicts something the user said, the user wins, and
+     the contradiction is worth one clarifying question.
+  4. The typical range for this object family, below.
+  5. Derived from a dimension you already have, so the part stays coherent —
      never a fresh round number per feature. Use the derivations in the
      proportion notes rather than inventing a ratio; note that wall thickness
      is the one that does NOT scale with size.
 Round numbers repeated across unrelated features (100 x 50 x 25 for
-everything) mean you skipped steps 3 and 4. Record every choice in
+everything) mean you skipped steps 4 and 5. Record every choice in
 "assumptions" with its source.
 """ + f"""
 {PROPORTION_LIBRARY}

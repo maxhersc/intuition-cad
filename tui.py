@@ -195,6 +195,7 @@ _check_glyphs()
 #: here. That check has already caught one: "Re-building geometry" is
 #: hyphenated in pipeline.py and shipped as "Re-building ge…" without it.
 _STAGE_NAMES = {
+    "Research": "Research",
     "Requirements": "Requirements",
     "Planning": "Design",
     "Re-planning": "Redesign",
@@ -595,6 +596,37 @@ class Renderer:
             self._settle("✗", BRIGHT, f"{_plural(len(issues), 'issue')} — revising")
         for issue in issues[:3]:
             self._note(issue, "·")
+
+    def _on_source(self, ev: dict) -> None:
+        """One page the researcher read — or could not.
+
+        Shown while the stage is still live, because fetching is the part of a
+        research stage that visibly takes time and a stage row with nothing
+        under it reads as a hang. The URL is the useful half: a user who linked
+        a page wants to see that page go past.
+        """
+        url = _flat(str(ev.get("url", "")))
+        if ev.get("ok"):
+            self._note(f"read {url}", "·")
+        else:
+            self._note(f"could not read {url} — {_flat(str(ev.get('error', '')))}", "·")
+
+    def _on_research(self, ev: dict) -> None:
+        verified = int(ev.get("verified") or 0)
+        unverified = int(ev.get("unverified") or 0)
+        if ev.get("skipped") and not (verified or unverified):
+            self._settle("·", DIM, "nothing to look up")
+            self._v(str(ev["skipped"]))
+            return
+        # Kept short so the subject beside it survives the result column: at
+        # "3 facts verified, 1 unverified" the counts pushed the object's own
+        # name off the row, and the name is what tells the user it found the
+        # right thing at all.
+        detail = (f"{verified}/{verified + unverified} verified" if unverified
+                  else _plural(verified, "fact") + " verified")
+        subject = _flat(str(ev.get("subject") or ""))
+        self._settle("✓" if verified else "!", NORM if verified else BRIGHT,
+                     f"{subject} · {detail}" if subject else detail)
 
     def _on_materials_plan(self, ev: dict) -> None:
         self._settle("✓", NORM, _flat(ev.get("material", "")))
@@ -1023,6 +1055,20 @@ def run_demo(text: str, sink, pipeline) -> None:
 
     step(0.2, {"kind": "pipeline_start", "brief": text})
     step(0.3, {"kind": "state", "state": state1, "state_text": ""})
+
+    # Research runs first, and only on a brief that names something real. The
+    # demo always shows it: it is the one stage a user can watch fetch things,
+    # and a page that fails to load is as ordinary as one that works, so both
+    # rows have to be reachable by the documented way of checking the UI.
+    step(0.5, {"kind": "stage", "label": "Research", "agent": "researchAgent"})
+    step(0.4, {"kind": "thought", "text": "The brief links a product page — reading it before specifying anything."})
+    step(0.5, {"kind": "source", "url": "https://example.com/parts/bracket-40",
+               "title": "40 mm angle bracket", "ok": True, "chars": 4820})
+    step(0.4, {"kind": "source", "url": "https://example.com/datasheet.pdf",
+               "ok": False, "error": "not a text page (application/pdf)"})
+    step(0.5, {"kind": "research", "subject": "40 mm steel angle bracket",
+               "verified": 3, "unverified": 1, "skipped": "",
+               "sources": ["https://example.com/parts/bracket-40"]})
 
     step(0.6, {"kind": "stage", "label": "Requirements", "agent": "requirementsAgent"})
     step(0.5, {"kind": "thought", "text": "The brief is under-specified — I'll ask for the mounting spec."})

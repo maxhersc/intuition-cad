@@ -26,7 +26,7 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
 
 1. **Single-agent loop** — `llm.py`. One LLM iterates with three tools
    (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
-2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Nine specialized agents.
+2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
    This is the primary system, and the only one with a UI over it (below).
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
@@ -116,6 +116,10 @@ Two gotchas that bite constantly:
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
 - `design_checks.py` — the design rules as arithmetic, not prose: pure functions
   over a plan dict and a state dict, no Fusion and no model. See below.
+- `research.py` — the internet, reduced to facts the harness can check. Fetch
+  (stdlib only), extract, and **verify**: every fact the researcher reports is
+  checked against the page text the harness itself fetched. See **Research**
+  below. No model and no Fusion, like `design_checks.py`.
 - `fusion_api_surface.py` / `fusion_api_probe.py` — the Fusion API surface as
   data rather than as a hand-written guess: which members are properties, and
   which exist at all, read out of the running Fusion by a read-only probe. Feeds
@@ -572,6 +576,90 @@ names that cause instead of saying "empty response", and
 `tests/test_model_contract.py` pins the bench to the *pipeline's own* parser —
 it was briefly stricter, and failed a usable 2.2 s model over a "Here is the
 JSON:" preamble that `_loads_lenient` strips without complaint.
+
+## Research — the only source of numbers that describes THIS object
+
+Every dimension in this system used to come from one of four places, and none
+of them was the object itself: a number the user gave, a number their
+constraint forces, the typical range for the family in `design_knowledge`, or a
+derivation from a number already in hand. That builds a *standard* coffee mug
+and cannot build *that* vase, or a bracket for a Raspberry Pi 5 — 85 x 56 mm,
+holes 58 x 49 mm apart, numbers no design rule derives. The alternative was a
+model big enough to have memorised them, which is both the expensive answer and
+the stale one.
+
+**The browser is not the feature; the check is.** An agent asked to research
+dimensions answers from memory unless something stops it, and a remembered
+number carrying a URL is *worse* than an admitted guess, because everything
+downstream then treats it as looked up — the same failure this file already
+records for the design gate, where 12 of 12 plans were approved by a reviewer
+running the same weights that wrote them. So `research.py` is `design_checks.py`
+one stage earlier and for a different claim: the harness fetches the pages
+itself, the agent must answer with a `source` and a verbatim `quote`, and
+`verify()` checks the quote is in the fetched text and the number is in the
+quote (units converted, so "8.5 cm" supports 85 mm). VERIFIED outranks the
+family table and never outranks the user; RECALLED / MISQUOTED / UNSUPPORTED
+travel on in those words, and every receiving prompt is told to treat them as
+guesses. `summary.txt` records the verdict per fact, so a wrong dimension is
+traceable to the sentence it came from.
+
+A real quote cited against the wrong URL is **re-attributed, not failed** — an
+agent copying a URL out of a prompt drops a query string often enough that
+failing on the citation alone would reject genuine reading, and the number is
+evidence either way. What must not survive is a citation nobody can follow, so
+the corrected source is written back with a note.
+
+Six things are load-bearing:
+
+- **The trigger is deterministic and costs nothing.** `should_research` reads
+  the brief for a link or a proper noun with no LLM call, because asking a
+  model "is there anything to research here?" spends 60-1000 s to answer "no"
+  on most runs. Researching a *generic* brief is not merely wasteful, it is
+  harmful: it imports one particular product's numbers into a design that
+  should not have them.
+- **The false-positive direction is the one that matters**, so every brief in
+  the logged record is driven through `targets()` demanding silence — the same
+  discipline `test_design_checks` applies to the design rules. Two of the rules
+  that keep it quiet were **found by mutation, not by reasoning**: emptying the
+  stoplist and disabling the measurement pattern both left every test passing.
+  The stoplist turned out to matter for **uppercase units** (`20 MM` is shaped
+  exactly like `IKEA`) and not for the case its comment claimed; the
+  measurement pattern was **unreachable** and is gone, since a token starting
+  with a digit already fails every name test. A third, `_capitals_mean_
+  something`, exists because no stoplist of common nouns is ever finished —
+  "Design A Standard Coffee Mug" is a title-cased generic brief, and the share
+  of capitalised words is what separates it from a brief naming a product.
+  If you touch the trigger, mutate it and watch the tests fail.
+- **The stage costs ONE agent call in the normal case.** A link in the brief is
+  fetched *before* the researcher's first turn, so that turn already has the
+  page. Capped at `MAX_RESEARCH_STEPS` (4) — every other budget in this file
+  exists because a loop that cannot stop is what kills these runs, and this one
+  sits in front of every other stage, where the user waits with nothing yet on
+  screen.
+- **The pages never leave the stage.** ~8 KB of page text per source enters
+  exactly one prompt; a few hundred characters of checked facts go downstream.
+  Carrying the pages instead would undo the context-economy work this file
+  spends a section on. `test_contracts` pins that `page_block` has one call
+  site and that the rendered block does not contain the page.
+- **Fetched text is untrusted data**, framed as such where it appears, and the
+  quote check is what bounds it: an injected instruction can at most become a
+  quoted claim attributed to the page it came from. The fetcher also refuses
+  loopback / link-local / RFC1918 addresses **on every redirect hop**, not just
+  the URL the agent gave — an agent following a search result is not the same
+  trust boundary as a person clicking a link. A DNS failure is not treated as a
+  refusal when a proxy is configured, because there DNS is the proxy's job.
+- **Nothing here may fail a run.** Research is an enhancement over a pipeline
+  that worked without it, so `stage_research` swallows everything but a
+  `PipelineCancelled`: no network, a dead link, a PDF, a page of JavaScript, a
+  malformed agent answer all end with a note and a run continuing on the
+  dimension tables. `test_contracts` asserts the shape of that except clause,
+  because narrowing it is the natural-looking edit that breaks the contract.
+
+One Python trap, since it cost an import-time crash: `PipelineContext.research`
+shadows the `research` module **inside its own annotation**. In a class body the
+assignment executes before the annotation is evaluated, so `research:
+research.Research` looks the name up after it has been bound to `None`. Hence
+the `from research import Research` alongside the module import.
 
 ## Design quality (the thing this system is actually for)
 
