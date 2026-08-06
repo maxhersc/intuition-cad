@@ -45,6 +45,7 @@ import math
 import re
 from dataclasses import dataclass
 
+import fusion_actions
 from agents.design_knowledge import FAMILIES, Family
 from agents.designPlannerAgent import EXAMPLE_PLAN, INTENT_PROSE_FIELDS
 
@@ -545,6 +546,54 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
     findings += _self_consistency_findings(plan, intent, envelope)
+    findings += _action_findings(plan)
+    return findings
+
+
+def _action_findings(plan: dict | None) -> list[Finding]:
+    """A step naming a build action this system does not have.
+
+    The builder can only execute what `fusion_actions` carries, so a plan
+    asking for anything else is unbuildable — and the gate is the only review
+    that can redesign rather than patch. Catching it here costs no agent call
+    and no build step; catching it in the builder costs a bounce back to the
+    planner at 60-1000 s a call, which is the whole reason the planner is shown
+    the catalog in the first place.
+
+    SCOPED TO PLANS THAT USE MARKERS AT ALL. A step with no `[action]` marker
+    is not judged, because every plan in the logged history predates the
+    catalog and blocking those would stop the system dead on its own history.
+    The check tightens by itself as the planner starts emitting markers — the
+    prompt asks for them, and a plan that half-adopts them still gets its named
+    actions checked.
+    """
+    steps = (plan or {}).get("steps")
+    if isinstance(steps, str):
+        lines = [steps]
+    elif isinstance(steps, list):
+        lines = [s for s in steps if isinstance(s, str)]
+    else:
+        return []
+
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for line in lines:
+        for action_id in fusion_actions.actions_named(line):
+            if action_id in seen or fusion_actions.get(action_id) is not None:
+                continue
+            seen.add(action_id)
+            close = fusion_actions.suggest(action_id)
+            hint = f" Did you mean [{close[0]}]?" if close else ""
+            findings.append(Finding(
+                "D9",
+                f"the plan names a build action `[{action_id}]` that does not "
+                f"exist, so that step cannot be built.{hint} The actions this "
+                f"system has are: "
+                + ", ".join(f"[{i}]" for i in fusion_actions.ids())
+                + ". Re-plan the step using one of them, or say in "
+                "design_intent that the part needs an operation this system "
+                "does not have.",
+                blocking=True))
     return findings
 
 
