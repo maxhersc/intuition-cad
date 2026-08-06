@@ -575,6 +575,10 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch the product photo off the page and show it to the researcher. Needs Pillow; switches itself off without it. |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
+| `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one design run (90 min). A run that spends it stops itself and writes its summary, instead of being killed by you and writing nothing. Time spent waiting on your answer isn't charged. `0` removes the ceiling. |
+| `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. Off by default — no logged run has ever ended for want of tokens. |
+| `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. Off by default, same reason. |
+| `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned — see below. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
 >
@@ -622,6 +626,46 @@ Other knobs (edit `llm.py` / `pipeline.py`):
 | `MAX_REVIEW_ITERATIONS` | 5 | Analysis passes per review loop before escalating |
 | `MAX_BUILDER_STEPS` | 40 | Build steps per builder attempt |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
+
+### The run budget
+
+Every other budget in this system counts **steps**. These count what actually
+ends a run: the logs measure a 9-step build at 36 minutes, a 10-step build at
+61, and one abandoned at step 19 after 89. Of 58 logged runs the inspector was
+reached once — not because the steps ran out, but because the person watching
+gave up.
+
+A run that spends its budget **stops itself**, before buying the next agent call
+rather than after it (one call is a measured 60–1000 s, so checking afterwards
+overshoots by up to twelve minutes). What it had built stays in the document,
+and its `summary.txt` gets written — which a run killed by closing the terminal
+never did. The most expensive runs in this project's record are the ones that
+left no record at all.
+
+Two things worth knowing. A spent budget is **not a verdict**: it doesn't mean
+the design failed, and it doesn't mean it succeeded — it means the run was
+stopped, and `summary.txt` says so in those words. And time spent waiting for
+*you* to answer a clarifying question isn't charged, so taking your time over a
+question can't stop your own run.
+
+### Lessons from previous runs
+
+74 of 217 logged Fusion failures are the same error. Until now every run began
+knowing exactly as little as the one before it, and every fix made off that
+record was made by a person reading it by hand.
+
+`AI_CAD_LESSONS` carries failures that happened in **more than one** previous
+run into the builder's prompt. No model is asked what was learned — a lesson is
+a count over what the harness itself recorded (Fusion's own error strings and
+the preflight's own objections), and each one names the runs behind it. Two
+distinct runs is the bar; a failure that repeated 31 times inside a single run
+is one piece of evidence, not 31.
+
+What each lesson carries is the explanation the harness already has for that
+error — the same one the builder gets *after* it makes the mistake today,
+delivered before it costs a step. The block is capped at four entries so it
+can't grow into the prompt bloat it sits next to, and it's empty on a fresh
+checkout, since `self_correction_logs/` is gitignored.
 
 ---
 
@@ -759,6 +803,14 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   timeline, body count, fill ratio, base footprint). A blocking finding is
   merged into the review's issues and the harness refuses to record a pass
   while it stands.
+- **budget.py** – The run's wall-clock, token and call ceilings, and the meter
+  that decides they're spent. Checked before each agent call rather than after,
+  because one call is 60–1000 s; a run that spends its budget stops itself and
+  writes its summary rather than being killed and writing nothing
+- **lessons.py** – Failures that happened in more than one previous run, read
+  out of `self_correction_logs/`. No model is asked what was learned: a lesson
+  is a count over what the harness itself recorded, and each one names the runs
+  behind it. Empty on a fresh checkout, and capped at four entries
 - **research.py** – Web research, and the check that makes it worth having.
   Fetches the pages itself (stdlib only, no new dependencies), then verifies
   every fact the researcher reports against the text it fetched: the quote must
