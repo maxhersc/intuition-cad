@@ -1,0 +1,482 @@
+"""The run ledger, and the two things it must refuse to say.
+
+`ledger.py` exists so a change to this system can be judged by something other
+than memory, and the whole of its value is in what it declines to conclude. So
+this module is written the way CLAUDE.md says these have to be: every check was
+confirmed to FAIL when the mechanism it covers is reverted, because a guard
+that passes with the guard deleted is the vacuity this suite keeps recording.
+
+The four that matter, all found by breaking the module rather than by reading
+it:
+
+* Filling a missing `config` from `llm.MODEL` at READ time passes any test that
+  only builds rows through `ledger.row()` — every row in such a test already
+  carries today's config, so the relabelling is invisible. The check here
+  writes a row with a DIFFERENT model and asserts the reader leaves it alone.
+* Dropping `MIN_RUNS_PER_CONFIG` passes any test whose fixture gives every
+  configuration the same number of runs. The fixture here is deliberately
+  lopsided.
+* `format_table`'s leader line was checked by asserting a name appeared in the
+  output — which is satisfied by the name appearing in the table's own rows,
+  and passed with the whole leader line deleted. It asserts the sentence.
+* The `_write_outcome` call site is not covered by anything that calls
+  `ledger.record` directly. The last section drives the real function.
+"""
+
+import io
+import json
+import os
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from _harness import check, report, section
+
+import ledger
+import revise
+
+
+def _rows(tmp):
+    return ledger.read(Path(tmp))
+
+
+def _write_raw(tmp, *lines):
+    (Path(tmp) / ledger.LEDGER_NAME).write_text("\n".join(lines) + "\n",
+                                                encoding="utf-8")
+
+
+def _row(model="model-a", *, stage="geometry", reached=4, ended="cancelled",
+         seconds=600.0, run="20260101_000000"):
+    """A row built directly, so a test can control the config it carries."""
+    return ledger.Row(run=run, at="2026-01-01T00:00:00", brief="a mug",
+                      ended=ended, stage=stage, reached=reached,
+                      seconds=seconds, config={"model": model})
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a row survives the round trip, and an unwritable one is not fatal")
+
+with tempfile.TemporaryDirectory() as tmp:
+    entry = ledger.row("20260101_120000", brief="a standard coffee mug",
+                       ended="budget (wall clock)", stage="geometry",
+                       steps=19, scripts=14, failures=8, bodies=2,
+                       seconds=3600.0, usage={"geometryAgent":
+                                              {"calls": 12, "tokens": 40_000}})
+    check("record() reports the write", ledger.record(entry, Path(tmp)) is True)
+    back = _rows(tmp)
+    check("one row comes back", len(back) == 1)
+    check("  ...with the outcome verbatim",
+          back[0].ended == "budget (wall clock)", back[0].ended)
+    check("  ...and the counts", (back[0].steps, back[0].scripts,
+                                  back[0].failures, back[0].bodies)
+          == (19, 14, 8, 2))
+    check("usage is summed into the row", (back[0].calls, back[0].tokens)
+          == (12, 40_000))
+
+check("a missing ledger reads as no rows, not as an error",
+      ledger.read(Path("/nonexistent-ledger-dir-xyz")) == [])
+
+with tempfile.TemporaryDirectory() as tmp:
+    # A directory where the file should be: every open() raises IsADirectoryError.
+    (Path(tmp) / ledger.LEDGER_NAME).mkdir()
+    check("an unwritable ledger returns False rather than raising",
+          ledger.record(_row(), Path(tmp)) is False)
+    check("  ...and reading it back is still not an error", _rows(tmp) == [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("one bad line costs its own row and no others")
+
+with tempfile.TemporaryDirectory() as tmp:
+    _write_raw(tmp,
+               _row(run="a").to_json(),
+               "{not json at all",
+               "",
+               '"a bare string, not an object"',
+               "[1, 2, 3]",
+               json.dumps({"run": "b", "ended": "completed",
+                           "a_field_from_the_future": 1}),
+               _row(run="c").to_json())
+    rows = _rows(tmp)
+    check("the three good rows survive four bad ones", len(rows) == 3,
+          str([r.run for r in rows]))
+    check("  ...in order", [r.run for r in rows] == ["a", "b", "c"])
+    check("an unknown field is dropped rather than raising",
+          rows[1].ended == "completed")
+    check("  ...and the missing ones keep their defaults", rows[1].reached == -1)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the configuration is recorded at record time, never at read time")
+# The dangerous mutation is a reader that fills a blank config from llm.MODEL:
+# it silently relabels every historical row with today's setting, and the table
+# then reports that the change made no difference — the one conclusion it is
+# structurally unable to detect. Both cases here fail if that is added.
+
+with tempfile.TemporaryDirectory() as tmp:
+    _write_raw(tmp,
+               json.dumps({"run": "old", "ended": "cancelled", "stage": "plan",
+                           "reached": 2, "config": {"model": "a-retired-model"}}),
+               json.dumps({"run": "older", "ended": "cancelled", "stage": "plan",
+                           "reached": 2}))
+    rows = _rows(tmp)
+    check("a row's own model is read back unchanged",
+          rows[0].config.get("model") == "a-retired-model")
+    check("  ...and is not the model this process is configured with",
+          rows[0].config.get("model") != ledger.config_now()["model"])
+    check("a row with no config stays empty rather than borrowing one",
+          rows[1].config == {}, str(rows[1].config))
+    check("  ...and describes itself as unrecorded",
+          ledger.describe(rows[1].config) == "(unrecorded)")
+    check("the two do not merge into one configuration",
+          len(ledger.compare(rows)) == 2)
+
+check("config_now reads the four roles and the switch",
+      set(ledger.config_now()) == {"model", "code_model", "review_model",
+                                   "vision_model", "no_think"})
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("describe() says only what differs — and never merges two configs")
+
+check("the ordinary configuration is just the model",
+      ledger.describe({"model": "m", "code_model": "m", "review_model": "m",
+                       "vision_model": "m", "no_think": "0"}) == "m")
+check("a differing role is named",
+      ledger.describe({"model": "m", "code_model": "coder"})
+      == "m code=coder")
+check("no_think shows",
+      ledger.describe({"model": "m", "no_think": "1"}) == "m +no_think")
+check("a config that displays differently cannot be the same key",
+      ledger.config_key({"model": "m"}) != ledger.config_key({"model": "n"}))
+
+# The version of this check that asserted two hand-written configs key
+# differently was VACUOUS: it chose two configs whose DISPLAYS also differ, so
+# it passed with config_key rewritten to `(describe(config),)`. What the key
+# protects is the case the display cannot see — the config dict is expected to
+# grow (an endpoint, another switch), and `describe` renders only the five
+# fields it knows, so a key computed from the display would silently merge two
+# runs that differed in whatever was added last.
+grew = [_row("m"), _row("m")]
+grew[1].config = {"model": "m", "endpoint": "some-other-gateway"}
+check("two configs describe identically here",
+      ledger.describe(grew[0].config) == ledger.describe(grew[1].config) == "m")
+check("  ...and are still keyed apart",
+      ledger.config_key(grew[0].config) != ledger.config_key(grew[1].config))
+check("  ...so a field the display cannot render still splits the group",
+      len(ledger.compare(grew)) == 2, str(len(ledger.compare(grew))))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a configuration with one run is reported, never ranked")
+# Lopsided on purpose: an equal-sized fixture passes with MIN_RUNS_PER_CONFIG
+# deleted, because every group clears (or fails) the floor together.
+
+thin_and_thick = [
+    _row("fast-model", stage="materials", reached=6, seconds=120.0),
+    _row("slow-model", stage="plan", reached=2, seconds=3000.0),
+    _row("slow-model", stage="geometry", reached=4, seconds=3600.0),
+    _row("slow-model", stage="geometry", reached=4, seconds=2400.0),
+]
+groups = ledger.compare(thin_and_thick)
+by_model = {g.config["model"]: g for g in groups}
+
+check("both configurations are grouped", set(by_model) == {"fast-model",
+                                                           "slow-model"})
+check("the single-run config is counted", by_model["fast-model"].runs == 1)
+check("  ...and is NOT comparable", by_model["fast-model"].comparable is False)
+check("the three-run config is", by_model["slow-model"].comparable is True)
+check("its numbers are still computed", by_model["fast-model"].reached[0] == 6.0)
+
+lines = ledger.format_table(groups)
+text = "\n".join(lines)
+check("the thin row is printed", "fast-model" in text)
+check("  ...marked", any(line.rstrip().endswith("*")
+                         for line in lines if "fast-model" in line))
+check("  ...and the footnote says why", "not compared" in text and "24x" in text)
+# Asserting the SENTENCE, not the name: the name is in the table already, so a
+# check for "slow-model" in text passes with the leader line deleted outright.
+check("no leader is declared when only one config clears the floor",
+      "furthest on median" not in text, text)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("...and with two that clear it, the leader is stated as a measurement")
+
+ranked = ledger.compare(thin_and_thick + [
+    _row("fast-model", stage="materials", reached=6, seconds=100.0)])
+text = "\n".join(ledger.format_table(ranked))
+check("the leader line appears", "furthest on median" in text)
+check("  ...naming the further config",
+      "furthest on median: fast-model" in text, text)
+check("  ...and refusing to call it a verdict",
+      "not a verdict on the models" in text)
+check("the further configuration sorts first",
+      ranked[0].config["model"] == "fast-model")
+
+# A configuration that gets further but takes longer must still sort first:
+# reached is the question, seconds only the tie-break.
+sorted_pair = ledger.compare([
+    _row("further", stage="materials", reached=6, seconds=9999.0),
+    _row("further", stage="materials", reached=6, seconds=9999.0),
+    _row("quicker", stage="plan", reached=2, seconds=1.0),
+    _row("quicker", stage="plan", reached=2, seconds=1.0),
+])
+check("getting further beats being quick",
+      sorted_pair[0].config["model"] == "further")
+
+tie = ledger.compare([
+    _row("slower", stage="plan", reached=2, seconds=900.0),
+    _row("slower", stage="plan", reached=2, seconds=900.0),
+    _row("faster", stage="plan", reached=2, seconds=60.0),
+    _row("faster", stage="plan", reached=2, seconds=60.0),
+])
+check("  ...and seconds break the tie when they get equally far",
+      tie[0].config["model"] == "faster")
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the spread travels with the middle")
+
+spread = ledger.compare([
+    _row("m", stage="plan", reached=2, seconds=10.0),
+    _row("m", stage="geometry", reached=4, seconds=100.0),
+    _row("m", stage="materials", reached=6, seconds=3600.0),
+])[0]
+check("median, min and max are all reported for reach",
+      spread.reached == (4.0, 2.0, 6.0), str(spread.reached))
+check("  ...and for seconds", spread.seconds == (100.0, 10.0, 3600.0))
+text = "\n".join(ledger.format_table([spread]))
+check("the printed row carries the range, not just the middle",
+      "plan" in text and "materials" in text and "geometry" in text, text)
+check("  ...and the time range too", "60m" in text and "0s" in text, text)
+
+same = ledger.compare([_row("m", seconds=600.0), _row("m", seconds=600.0)])
+text = "\n".join(ledger.format_table(same))
+check("a config with no spread prints no range",
+      "(" not in text.split("\n")[1], text)
+
+check("stage names come from the rows, not from an index into STAGES",
+      spread.stage_named(4.0) == "geometry")
+check("  ...and an ordinal no row carries is not invented",
+      spread.stage_named(99.0) == "?")
+
+# An EVEN number of runs is the case that exposes this: `statistics.median` of
+# [6, 7] is 6.5, which is not a stage, so `stage_named` returned "?" and the
+# column read `? (materials–finished)` on a real ledger. A stage index is an
+# ordinal — the average of two stages is not one — so the median has to be a
+# value some run actually reached.
+even = ledger.compare([
+    _row("m", stage="materials", reached=6),
+    _row("m", stage="finished", reached=7),
+])[0]
+check("an even run count still names a stage some run reached",
+      even.stage_named(even.reached[0]) in {"materials", "finished"},
+      f"{even.reached[0]} -> {even.stage_named(even.reached[0])}")
+check("  ...and it is the lower of the two, not the further",
+      even.reached[0] == 6.0, str(even.reached[0]))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a label names what differs between rows, not what a config contains")
+# `describe()` states a configuration completely and is right for one row. In a
+# table it printed the 38-character vision model on every line — it differs
+# from the base model on EVERY configuration, because it is a vision model —
+# and then `code=` and `review=` repeated the model twice more, so the columns
+# the table exists for were pushed off the edge. Both were seen on a real
+# rendering, not reasoned about.
+
+
+def _cfg(model, **over):
+    base = {"model": model, "code_model": model, "review_model": model,
+            "vision_model": "some/vision-model", "no_think": "0"}
+    base.update(over)
+    return base
+
+
+varied = ledger.compare([
+    _row("a"), _row("a"), _row("b"), _row("b")])
+for group, model in zip(varied, ("a", "b")):
+    group.config = _cfg(group.config["model"])
+varied[0].config["no_think"] = "1"
+shown = ledger.labels(varied)
+
+check("a role that equals its own row's model is not printed",
+      not any("code=" in s for s in shown), str(shown))
+check("a field identical across every row is not printed",
+      not any("vision=" in s for s in shown), str(shown))
+check("a field that varies IS printed", any("no_think" in s for s in shown),
+      str(shown))
+check("  ...on both sides of the difference",
+      sum("no_think" in s for s in shown) == 2, str(shown))
+check("the model is always named, varying or not",
+      all(g.config["model"] in s for g, s in zip(varied, shown)), str(shown))
+
+coder = ledger.compare([_row("a"), _row("a"), _row("b"), _row("b")])
+coder[0].config = _cfg("a", code_model="a/coder-model")
+coder[1].config = _cfg("b")
+check("a role that DIFFERS from its row's model is printed",
+      "code=a/coder-model" in ledger.labels(coder)[0], str(ledger.labels(coder)))
+
+grown = ledger.compare([_row("a"), _row("a"), _row("b"), _row("b")])
+grown[0].config = {"model": "a", "endpoint": "gateway-one"}
+grown[1].config = {"model": "b", "endpoint": "gateway-two"}
+check("a field no short name knows about still distinguishes the rows",
+      all("endpoint=" in s for s in ledger.labels(grown)),
+      str(ledger.labels(grown)))
+
+check("one group alone is labelled by its model",
+      ledger.labels([varied[0]]) == [varied[0].config["model"]],
+      str(ledger.labels([varied[0]])))
+check("a row with no config at all is still labelled",
+      ledger.labels(ledger.compare([ledger.Row(run="x")]))
+      == ["(unrecorded)"])
+
+table = "\n".join(ledger.format_table(varied))
+check("the table uses the label rather than the full description",
+      "some/vision-model" not in table, table)
+check("  ...and so does the leader line",
+      "furthest on median" in table and "some/vision-model" not in table)
+check("describe() still states a configuration in full, for --rows",
+      "vision=some/vision-model" in ledger.describe(varied[0].config),
+      ledger.describe(varied[0].config))
+
+check("format_table on nothing says nothing", ledger.format_table([]) == [])
+check("compare on nothing is empty", ledger.compare([]) == [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the ordinal comes from pipeline.STAGES, and an odd stage is not fatal")
+
+import pipeline  # noqa: E402 — after ledger, deliberately: the import order is the cycle
+
+check("a real stage resolves to its index",
+      ledger.stage_ordinal("geometry") == list(pipeline.STAGES).index("geometry"))
+check("the first stage is 0", ledger.stage_ordinal(pipeline.STAGES[0]) == 0)
+check("a stage that is not one of them is -1, not an exception",
+      ledger.stage_ordinal("starting") == -1)
+check("  ...and neither is nonsense", ledger.stage_ordinal("") == -1)
+check("further down the pipeline is a larger number",
+      ledger.stage_ordinal("materials") > ledger.stage_ordinal("plan"))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("AI_CAD_LEDGER=0 stops the write, and nothing else")
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["AI_CAD_LEDGER"] = "0"
+    try:
+        check("disabled: enabled() is False", ledger.enabled() is False)
+        check("disabled: record() declines", ledger.record(_row(), Path(tmp)) is False)
+        check("  ...and writes no file",
+              not (Path(tmp) / ledger.LEDGER_NAME).exists())
+    finally:
+        os.environ.pop("AI_CAD_LEDGER", None)
+    check("enabled again by default", ledger.enabled() is True)
+    check("  ...and the write happens", ledger.record(_row(), Path(tmp)) is True)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the CLI reads the ledger and says so when there is none")
+
+with tempfile.TemporaryDirectory() as tmp:
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = ledger.main(["--log-dir", tmp])
+    check("an empty ledger exits 0", code == 0)
+    check("  ...and says nothing has been recorded",
+          "No runs recorded yet" in out.getvalue(), out.getvalue()[:120])
+
+    for entry in thin_and_thick:
+        ledger.record(entry, Path(tmp))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = ledger.main(["--log-dir", tmp])
+    text = out.getvalue()
+    check("a populated ledger exits 0", code == 0)
+    check("  ...reports the run count", "4 run(s) recorded" in text, text[:80])
+    check("  ...and prints the comparison", "configuration" in text
+          and "slow-model" in text)
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        ledger.main(["--log-dir", tmp, "--rows"])
+    check("--rows prints one line per run",
+          len([line for line in out.getvalue().splitlines() if line.strip()]) == 4)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the CALL SITE: _write_outcome appends a row, on every exit")
+# The unit checks above all pass with the `ledger.record(...)` call deleted from
+# `_write_outcome` — the miss CLAUDE.md records for the settled-row chip at
+# `_settle` and for `format_history` at `run_builder`. So this drives the real
+# function and asserts on the file it leaves behind.
+
+with tempfile.TemporaryDirectory() as tmp:
+    logs = Path(tmp)
+    ctx = pipeline.PipelineContext(brief="a standard coffee mug")
+    ctx.stage = "geometry"
+    ctx.state = {"bodies": [{"name": "MugBody"}, {"name": "Handle"}]}
+    ctx.attempts = [
+        pipeline.BuildOutcome(phase="geometry", ended="stalled", steps_used=19,
+                              scripts_run=14, failures=8,
+                              stall_reason="5 consecutive failures"),
+        pipeline.BuildOutcome(phase="geometry", ended="cap", steps_used=40,
+                              scripts_run=30, failures=2),
+    ]
+
+    for run_id, ended in (("20260101_000001", "completed"),
+                          ("20260101_000002", "cancelled"),
+                          ("20260101_000003", "budget (wall clock)"),
+                          ("20260101_000004", "failed (PipelineError)")):
+        run_dir = logs / run_id
+        run_dir.mkdir()
+        pipeline._write_outcome(run_dir, ctx, ended)
+
+    rows = ledger.read(logs)
+    check("every exit path appended a row", len(rows) == 4, str(len(rows)))
+    check("  ...including the ones that did not finish",
+          [r.ended for r in rows] == ["completed", "cancelled",
+                                      "budget (wall clock)",
+                                      "failed (PipelineError)"])
+    check("a budget stop is NOT filed as a failure",
+          rows[2].ended.startswith("budget"), rows[2].ended)
+    check("the row names the run directory it came from",
+          rows[0].run == "20260101_000001")
+    check("  ...and the stage it stopped in", rows[0].stage == "geometry")
+    check("  ...as an ordinal that sorts",
+          rows[0].reached == list(pipeline.STAGES).index("geometry"))
+    check("attempts are summed across every build, not just the last",
+          (rows[0].steps, rows[0].scripts, rows[0].failures) == (59, 44, 10),
+          str((rows[0].steps, rows[0].scripts, rows[0].failures)))
+    check("bodies at exit are recorded", rows[0].bodies == 2)
+    check("the brief is carried", rows[0].brief == "a standard coffee mug")
+    check("the config is stamped on the row",
+          rows[0].config.get("model") == ledger.config_now()["model"])
+    check("summary.txt is still written beside it",
+          (logs / "20260101_000001" / "summary.txt").exists())
+
+    # A ledger that cannot be written must not take a run's epitaph with it.
+    (logs / ledger.LEDGER_NAME).unlink()
+    (logs / ledger.LEDGER_NAME).mkdir()
+    run_dir = logs / "20260101_000005"
+    run_dir.mkdir()
+    try:
+        pipeline._write_outcome(run_dir, ctx, "completed")
+        raised = False
+    except Exception as exc:          # noqa: BLE001 — that is the failure
+        raised = repr(exc)
+    check("an unwritable ledger does not raise out of _write_outcome",
+          raised is False, raised)
+    check("  ...and summary.txt is written anyway",
+          (run_dir / "summary.txt").exists())
+
+# A parametric edit gets its own log and NO ledger row, deliberately: it makes
+# no agent call and traverses no stage, so its row would carry reached=-1 and
+# about a second, and every one of them would drag its configuration's medians
+# toward zero. A run that never called a model is not evidence about a model.
+with tempfile.TemporaryDirectory() as tmp:
+    logs = Path(tmp)
+    run_dir = logs / "20260101_000009"
+    edit = revise.Edit(name="height", old="95 mm", new="115 mm",
+                       why="20 mm taller")
+    pipeline._write_edit_log(run_dir, "make it 20 mm taller", edit,
+                             "applied", "volume moved")
+    check("a fast edit writes its own log", (run_dir / "summary.txt").exists())
+    check("  ...and no ledger row", ledger.read(logs) == [],
+          str(ledger.read(logs)))
+
+# 5+3 round trip, 4 bad lines, 6+1 config-at-record, 6 describe, 9 thin,
+# 6 leader, 10 spread, 12 labels, 5 ordinal, 5 flag, 6 CLI, 15 call site —
+# counted against the source, not estimated down from a tripped floor. If this
+# trips, find what stopped running.
+raise SystemExit(report(min_checks=90))

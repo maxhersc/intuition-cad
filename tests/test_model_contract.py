@@ -349,10 +349,108 @@ check("  ...and a plan-shaped one is accepted",
       model_bench._verdict_plan(
           FakeMessage(content=json.dumps(GOOD)))[0] is True)
 
+# ═══════════════════════════════════════════════════════════════════════════
+section("the held-out briefs are never graded unless they are asked for")
+# Meta-Harness's evolution loop is validation-only and reaches its test set
+# exactly once, at an explicit finalisation, and its own test suite asserts
+# that by checking `--test` never appears in the calls an ordinary run makes.
+# The same risk is live here rather than hypothetical: CLAUDE.md records that
+# `EXAMPLE_PLAN` was rewritten in response to what these very briefs returned,
+# so the search set has been optimised against and a clean score on it can mean
+# the tuning landed rather than that the planner improved.
+#
+# Driving `run_design_bench` with `probe_design` replaced, which is the only
+# place a brief becomes a model call — asserting on DESIGN_BRIEFS alone would
+# pass with the held-out set wired into the default path.
+
+_probed: list[list] = []
+
+
+def _fake_probe(client, model, no_think, briefs=None):
+    _probed.append(list(model_bench.DESIGN_BRIEFS if briefs is None else briefs))
+    return [(brief, 0, 1.0, "clean") for brief, _ in _probed[-1]]
+
+
+_real_probe = model_bench.probe_design
+model_bench.probe_design = _fake_probe
+try:
+    import io
+    from contextlib import redirect_stdout
+
+    held_out_texts = {brief for brief, _ in model_bench.HELD_OUT_BRIEFS}
+    search_texts = {brief for brief, _ in model_bench.DESIGN_BRIEFS}
+
+    check("the two sets are disjoint", not (held_out_texts & search_texts),
+          str(held_out_texts & search_texts))
+    check("  ...and the held-out set is not empty",
+          len(model_bench.HELD_OUT_BRIEFS) >= 3)
+    check("  ...and every held-out entry carries a spec dict",
+          all(isinstance(spec, dict) and spec.get("part")
+              for _, spec in model_bench.HELD_OUT_BRIEFS))
+
+    _probed.clear()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        model_bench.run_design_bench(None, ["m"], {"m"}, False)
+    ordinary = {b for batch in _probed for b, _ in batch}
+    check("an ordinary --design run grades the search set",
+          ordinary == search_texts, str(ordinary))
+    check("  ...and touches NO held-out brief", not (ordinary & held_out_texts),
+          str(ordinary & held_out_texts))
+    check("  ...and says the score it just printed was tuned against",
+          "SEARCH SET" in out.getvalue() and "--design --final" in out.getvalue())
+
+    _probed.clear()
+    out = io.StringIO()
+    with redirect_stdout(out):
+        model_bench.run_design_bench(None, ["m"], {"m"}, False, True)
+    final = {b for batch in _probed for b, _ in batch}
+    check("--final grades the held-out briefs", held_out_texts <= final,
+          str(held_out_texts - final))
+    check("  ...as well as the search set, not instead of it",
+          search_texts <= final)
+    check("  ...reported under their own heading",
+          "HELD OUT" in out.getvalue())
+    check("  ...and still refusing to call a graded plan a good part",
+          "still run the thing" in out.getvalue())
+finally:
+    model_bench.probe_design = _real_probe
+
+# Asserting `probe_design.__defaults__[-1] is None` is NOT this check: the
+# parameter defaulting to None says nothing about which list None resolves to,
+# and it passed with the default rewritten to `DESIGN_BRIEFS + HELD_OUT_BRIEFS`
+# — the fake above reimplements that resolution, so the real function was never
+# asked. This drives the real one with a client that refuses to answer, which
+# is enough to see which briefs it walked.
+
+
+class RefusingClient:
+    """Every call raises, so no key is needed and no model is reached. The brief
+    still appears in the row `probe_design` records for the failure."""
+
+    class _Completions:
+        def create(self, **kwargs):
+            raise RuntimeError("no endpoint in a test")
+
+    class _Chat:
+        completions = None
+
+    def __init__(self):
+        self.chat = self._Chat()
+        self.chat.completions = self._Completions()
+
+
+walked = {brief for brief, *_ in model_bench.probe_design(
+    RefusingClient(), "some/model", False)}
+check("the real probe_design walks the search set by default",
+      walked == search_texts, str(walked))
+check("  ...and no held-out brief is in its default set",
+      not (walked & held_out_texts), str(walked & held_out_texts))
+
 # 36 = 2 + 8 + 3 + 10 + 8 + 3 + 2, counted per section against the
 # source; +11 for the --design grader (1+2+2+3+1+1+1); +6 for the truncation
-# section; +11 for the /no_think escape. Set from the
-# verified count, not
+# section; +11 for the /no_think escape; +11 for the held-out split. Set from
+# the verified count, not
 # estimated down from a tripped floor — if this trips, something stopped
 # running.
-raise SystemExit(report(min_checks=64))
+raise SystemExit(report(min_checks=74))
