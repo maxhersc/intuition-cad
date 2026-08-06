@@ -1275,17 +1275,11 @@ def run_demo(text: str, sink, pipeline) -> None:
 # worse than none at all: the machine just stops sleeping and nothing says why.
 # See keepawake.py, which is `filepicker.py`'s bargain again — an enhancement
 # that says so plainly on a machine with no `caffeinate` to run.
-#
-# `/help` belongs in this table rather than only in `_command`. It was handled,
-# and documented in README's command table, and absent here — so the completer
-# never offered it and `show_help` never listed it, which is the one command a
-# user reaches for when they cannot remember the others.
 
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/awake": "keep the machine awake until the run ends",
     "/stop":  "stop the current run",
-    "/help":  "show this list",
     "/clear": "clear the screen",
     "/exit":  "quit",
 }
@@ -1461,15 +1455,6 @@ def _slash_completer():
     return _Slash()
 
 
-def show_help() -> None:
-    console.print()
-    for name, blurb in COMMANDS.items():
-        console.print(Text(" " * (_INDENT + 2))
-                      .append(name.ljust(8), style=BRIGHT)
-                      .append(blurb, style=DIM))
-    console.print()
-
-
 def run_command(name: str, renderer: Renderer,
                 attachment: Attachment | None = None,
                 keeper: keepawake.Keeper | None = None) -> bool:
@@ -1497,8 +1482,6 @@ def run_command(name: str, renderer: Renderer,
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
-    elif name == "/help":
-        show_help()
     elif name == "/clear":
         clear_screen()
         banner()
@@ -1508,8 +1491,8 @@ def run_command(name: str, renderer: Renderer,
         else:
             console.print(Text(" " * (_INDENT + 2) + "nothing is running.", style=FAINT))
     else:
-        console.print(Text(" " * (_INDENT + 2) + f"unknown command {name} — "
-                           f"/help for the list", style=FAINT))
+        console.print(Text(" " * (_INDENT + 2) + f"unknown command {name}",
+                           style=FAINT))
     return True
 
 
@@ -1801,13 +1784,6 @@ class Shell:
             self._image(text)
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
-        elif name == "/help":
-            body = Text()
-            for cmd, blurb in COMMANDS.items():
-                body.append("\n" + " " * (_INDENT + 2))
-                body.append(cmd.ljust(8), style=BRIGHT)
-                body.append(blurb, style=DIM)
-            self.say(body)
         elif name == "/clear":
             self.lines.clear()
             self.scroll = 0
@@ -1820,7 +1796,7 @@ class Shell:
                               style=FAINT))
         else:
             self.say(Text(" " * (_INDENT + 2)
-                          + f"unknown command {name} — /help for the list",
+                          + f"unknown command {name}",
                           style=FAINT))
 
     # ── assembly ─────────────────────────────────────────────────────────
