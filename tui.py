@@ -212,6 +212,9 @@ _STAGE_NAMES = {
     "Critiquing geometry": "Critique",
     "Critiquing materials": "Critique finish",
     "Material planning": "Material",
+    # The parametric fast path. Not an agent stage at all — one parameter
+    # assignment and a Fusion recompute, with no model call anywhere in it.
+    "Editing parameter": "Edit",
 }
 
 _INDENT = 2      # left margin, in spaces

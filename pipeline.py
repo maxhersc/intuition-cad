@@ -80,6 +80,7 @@ from pathlib import Path
 import design_checks
 import llm
 import research
+import revise
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
 # is executed before the annotation is evaluated, so `research: research.X`
@@ -672,6 +673,18 @@ def get_agent_decision(
 
 _event_sink = None    # callable(dict) -> None
 _ask_handler = None   # callable(question: str) -> str
+
+#: The spec from the most recent run, so a follow-up edit knows what the object
+#: is called. Read by `_part_names` for one narrow purpose: recognising "the
+#: mug" as a reference to the whole part rather than to a feature no parameter
+#: defines. Nothing else consults it, and everything works with it None — the
+#: body names in the live document usually carry the same word.
+#:
+#: Module-level rather than threaded through `handle_input`, because the front
+#: ends already own the two pieces of session state that belong to THEM (the
+#: chat history and the attachment) and this is a harness detail neither should
+#: have to hold. `run_pipeline` sets it; nothing else writes it.
+_last_requirements: dict | None = None
 
 
 def set_event_sink(fn) -> None:
@@ -2862,6 +2875,178 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         emit("note", detail=True, text=f"could not write the run summary: {exc}")
 
 
+#: Off with AI_CAD_FAST_EDIT=0, the same escape hatch AI_CAD_FRESH_DOCUMENT
+#: gives the clean-document rule. Someone who wants every request to go through
+#: the full pipeline should be able to say so without editing code.
+FAST_EDIT = os.environ.get("AI_CAD_FAST_EDIT", "1").strip().lower() not in {
+    "0", "off", "false", "no"}
+
+
+def _part_names(state: dict | None,
+                requirements: dict | None = None) -> tuple[str, ...]:
+    """What the user is likely to call the whole object.
+
+    Only ever used to recognise a reference to the part as a whole, so that
+    "make the mug 20 mm taller" is not read as naming a feature the parameter
+    table failed to define. Both sources are things the harness already holds:
+    the spec's `part`, and the names the builder gave the bodies.
+    """
+    names: list[str] = []
+    part = (requirements or {}).get("part")
+    if isinstance(part, str) and part.strip():
+        names.append(part)
+    for body in ((state or {}).get("bodies") or []):
+        if isinstance(body, dict) and isinstance(body.get("name"), str):
+            names.append(body["name"])
+    return tuple(names)
+
+
+def try_parametric_edit(request: str,
+                        requirements: dict | None = None) -> str | None:
+    """Apply *request* as one parameter change, or return None to fall back.
+
+    THIS IS THE ONLY PATH IN THE SYSTEM THAT CHANGES A PART WITHOUT REBUILDING
+    IT, and it exists because the artifact is parametric. See `revise.py` for
+    the reasoning; the short version is that a Fusion design is a program with
+    named inputs, so "make it 20 mm taller" is one assignment and a recompute
+    rather than a re-plan, a re-gate and a 40-step rebuild. Measured against
+    the logged record that is an hour reduced to a second.
+
+    Three properties, each of which was a decision:
+
+    IT RUNS BEFORE THE ORCHESTRATOR. Triage is an agent call at 60–1000 s, and
+    spending one to be told that "make it 20 mm taller" is a design request
+    would cost more than the edit. Nothing here calls a model at all.
+
+    IT IS STILL CHECKED. `design_checks.check_geometry` runs on the result,
+    exactly as it does after a build — a fast path that skipped the checks
+    would be this project's "satisfies the spec and still looks machine-made"
+    failure arriving sooner. A blocking finding is reported and the change is
+    left in place for the user to see, not silently reverted: they asked for
+    it, they can see it, and `/stop` was never a promise to undo.
+
+    IT REPORTS A PARAMETER THAT DRIVES NOTHING. A design can carry a `height`
+    no feature consumes — CLAUDE.md records a build that added five parameters
+    and then hardcoded every millimetre anyway — and the assignment then
+    succeeds having changed no geometry. That is the silent-no-op shape
+    `_no_progress_scripts` exists for, and saying so is the difference between
+    a fast edit and a fast lie.
+    """
+    if not FAST_EDIT:
+        return None
+
+    # THE TRIGGER IS DETERMINISTIC AND TOUCHES NOTHING, the discipline
+    # `research.should_research` already follows. It runs on EVERY message
+    # including "hello", so it must not need Fusion, a model, or a file — and
+    # for a while it did: calling `ensure_fusion_ready()` before this check
+    # made every chat message raise PipelineError on a machine with no add-in
+    # running, which is a working configuration for chat and for the whole
+    # test suite. `test_image_attach` caught it.
+    if not revise.looks_like_edit(request):
+        return None
+
+    try:
+        ensure_fusion_ready()
+        state = get_fusion_state().get("state", {})
+    except PipelineError:
+        # An enhancement, never a dependency — the bargain research.py and
+        # filepicker.py already make here. The full pipeline calls
+        # `ensure_fusion_ready` itself and reports the same problem with the
+        # instructions attached, at the point where it is actually fatal.
+        return None
+
+    if not (state.get("bodies") or []):
+        return None          # nothing built to edit; this is a fresh request
+
+    edit = revise.plan_edit(request, state.get("parameters") or [],
+                            part_names=_part_names(state, requirements))
+    if isinstance(edit, revise.Refusal):
+        # Worth one line: the request WAS shaped like an edit (that is what
+        # got us past the trigger), and saying which part could not be
+        # resolved is the only way the vocabulary gets widened against the
+        # record rather than against a guess.
+        emit("note", text=f"Not a one-parameter change: {edit.reason}.")
+        return None
+
+    emit("pipeline_start", brief=request)
+    _stage_banner("Editing parameter", "harness")
+    emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} "
+                      f"(was {edit.old}).")
+
+    before = state
+    run_dir = llm.create_run_log_dir(request)
+    script = revise.edit_script(edit)
+    problem = llm.check_script(script)
+    if problem:
+        # The script is a constant with one substituted name, so this should be
+        # unreachable — but a preflight that is never consulted is a preflight
+        # that silently stops covering the one script nobody reviews.
+        emit("note", text=f"The edit script did not pass preflight: {problem}")
+        return None
+
+    response = run_script_in_fusion(script)
+    if response.get("status") != "success":
+        emit("note", text="The parameter change failed in Fusion — running the "
+                          "full pipeline instead.")
+        _write_edit_log(run_dir, request, edit, "failed",
+                        str(response.get("error", "")))
+        return None
+
+    after_state = get_fusion_state().get("state", {})
+    state_text = format_state_for_prompt(after_state)
+    emit("state", state=after_state, state_text=state_text)
+    if response.get("render_updated"):
+        emit("render")
+
+    notes: list[str] = []
+    if revise.moved(before, after_state) is False:
+        notes.append(f"WARNING: {edit.name} changed but the geometry did not — "
+                     f"no feature in this design uses that parameter, so the "
+                     f"part is unchanged. Ask again and the full pipeline will "
+                     f"rebuild it.")
+
+    # `blocking_texts`, not `render`: that one formats for a PROMPT and appends
+    # the instruction telling an agent what to do about a FAIL, which is not
+    # something to put in front of a user.
+    findings = design_checks.check_geometry(None, after_state, requirements)
+    blocking = design_checks.blocking_texts(findings)
+    notes.extend(blocking)
+
+    for note in notes:
+        emit("note", text=note)
+
+    summary = (f"Set {edit.name} to {edit.new} (was {edit.old}) and recomputed "
+               f"— no rebuild needed.")
+    if blocking:
+        summary += (f" {len(blocking)} measured check(s) now fail; say what to "
+                    f"change, or ask for a rebuild.")
+    _write_edit_log(run_dir, request, edit, "applied", "\n".join(notes))
+    emit("pipeline_done", summary=summary)
+    return summary
+
+
+def _write_edit_log(run_dir: Path, request: str, edit: revise.Edit,
+                    ended: str, detail: str) -> None:
+    """A one-file record of a fast edit, for the same reason runs get one.
+
+    Best-effort, and swallowing its own errors: `_write_outcome` re-raises
+    because the run was already ending badly, but here the edit has SUCCEEDED
+    and failing to write its epitaph must not turn that into an error the user
+    sees.
+    """
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "summary.txt").write_text(
+            f"PARAMETRIC EDIT ({ended})\n\n"
+            f"request : {request}\n"
+            f"reading : {edit.why}\n"
+            f"change  : {edit.name}  {edit.old} -> {edit.new}\n"
+            f"\n{detail}\n",
+            encoding="utf-8")
+    except Exception:       # noqa: BLE001 — a log is never worth a failed edit
+        pass
+
+
 def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     """Run the ten-agent pipeline for *brief*. Returns a summary string.
 
@@ -2908,6 +3093,10 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         raise_if_cancelled()
         ctx.stage = STAGES[1]
         stage_requirements(ctx, log=log)
+        # Remembered only so a later "make the mug 20 mm taller" can tell that
+        # "mug" names the whole part. See `_last_requirements`.
+        global _last_requirements
+        _last_requirements = ctx.requirements
         raise_if_cancelled()
         ctx.stage = STAGES[2]
         stage_plan(ctx, log=log)
@@ -2986,7 +3175,17 @@ def handle_input(user_input: str, history: list[dict],
     nothing ever supplied it, so the whole reference-photo apparatus — the
     WANTED cell of the reviewers' contact sheet, `_photo_origin`, the planner's
     and the design gate's copy of the picture — was reachable only from Python.
+
+    THE FAST PATH IS TRIED FIRST, before the orchestrator, because triage is
+    itself an agent call at 60–1000 s and "make it 20 mm taller" should not
+    cost one. It returns None for everything it does not handle, which is most
+    input, and nothing about the rest of this function changes.
     """
+    edited = try_parametric_edit(user_input, _last_requirements)
+    if edited is not None:
+        history.append({"user": user_input, "assistant": f"[edit] {edited}"})
+        return None
+
     decision = orchestrator_triage(user_input, history)
 
     if decision["tool"] == "chat":
