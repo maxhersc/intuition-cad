@@ -5,6 +5,7 @@
     python model_bench.py --candidates         # those, plus a shortlist to compare
     python model_bench.py nvidia/foo meta/bar  # specific ones
     python model_bench.py --design             # grade the PLANS, not just the JSON
+    python model_bench.py --design --final     # ...also on the held-out briefs
 
 WHY THIS EXISTS
 Model choice here has been guesswork, and the guesses kept failing in ways that
@@ -176,6 +177,11 @@ def probe(client, model: str, samples: int, no_think: bool):
 
 #: One brief per shape of failure the checks can see, with the spec fields
 #: `check_plan` reads. Small on purpose: every entry is a live call per model.
+#:
+#: THIS IS THE SEARCH SET. Anyone tuning `designPlannerAgent.INSTRUCTIONS`
+#: watches these three numbers while they edit, which is exactly what a search
+#: set is for and exactly why it stops being able to answer the question it was
+#: built for. See HELD_OUT_BRIEFS.
 DESIGN_BRIEFS = [
     ("a standard coffee mug",
      {"part": "Standard coffee mug"}),
@@ -183,6 +189,33 @@ DESIGN_BRIEFS = [
      {"part": "Cube", "dimensions_mm": {"width": 20, "depth": 20, "height": 20}}),
     ("a slim vase for single stems",
      {"part": "Vase"}),
+]
+
+#: Briefs an ordinary `--design` run NEVER touches. Only `--design --final`
+#: does, and the point is that the number it prints has never been optimised
+#: against.
+#:
+#: This is Meta-Harness's held-out set, and the risk it guards is live here
+#: rather than hypothetical. CLAUDE.md records that the mug brief came back as
+#: a verbatim transcription of `EXAMPLE_PLAN`, and that the fix was to rewrite
+#: the example — so the prompt and the grader have both been edited with these
+#: three briefs on screen. A plan that scores clean on a brief the prompt was
+#: tuned against says the tuning landed; it does not say the planner got
+#: better, and those are the two readings this split separates.
+#:
+#: Chosen from families `DESIGN_BRIEFS` does not reach (`design_knowledge.
+#: FAMILIES`), because a fourth mug would test the same paths: a pen cup is a
+#: vessel with a wall range and no handle, a coaster stands without being a
+#: vessel at all and is the shape the accidental-cube rule argues about, and an
+#: enclosure is the one family whose interior height the table deliberately
+#: does not pin.
+HELD_OUT_BRIEFS = [
+    ("a pen cup for a desk",
+     {"part": "Pen cup"}),
+    ("a coaster for a coffee mug",
+     {"part": "Coaster"}),
+    ("an enclosure for a small circuit board",
+     {"part": "Enclosure", "process": "3d_print"}),
 ]
 
 
@@ -210,12 +243,18 @@ def grade_plan(plan, spec) -> tuple[int, str]:
         f"{c}x{n}" if n > 1 else c for c, n in sorted(counts.items()))
 
 
-def probe_design(client, model: str, no_think: bool):
-    """Run the real planner prompt on each brief; grade with the real checks."""
+def probe_design(client, model: str, no_think: bool, briefs=None):
+    """Run the real planner prompt on each brief; grade with the real checks.
+
+    *briefs* defaults to the search set. The held-out set is passed in by
+    `run_design_bench` and only when it was asked for — a default that reached
+    for both would make every ordinary run an evaluation on the held-out
+    briefs, which is the one thing this split exists to prevent.
+    """
     import agents
 
     rows = []
-    for brief, spec in DESIGN_BRIEFS:
+    for brief, spec in (DESIGN_BRIEFS if briefs is None else briefs):
         messages = []
         if no_think:
             messages.append({"role": "system", "content": NO_THINK})
@@ -280,7 +319,10 @@ def _verdict_plan(choice):
     return True, parsed
 
 
-def run_design_bench(client, models, available, no_think: bool) -> int:
+def _design_pass(client, models, available, no_think: bool, briefs,
+                 label: str) -> int:
+    """One graded pass over *briefs*. Returns 0 if anything was gradeable."""
+    print(f"{label}  ({len(briefs)} briefs)")
     print(f"{'model':46} {'brief':28} {'blocking':>8} {'sec':>7}  detail")
     print("─" * 118)
     totals = {}
@@ -288,7 +330,8 @@ def run_design_bench(client, models, available, no_think: bool) -> int:
         if model not in available:
             print(f"{model:46} {'—':28} {'--':>8} {'-':>7}  NOT LISTED")
             continue
-        for brief, score, seconds, note in probe_design(client, model, no_think):
+        for brief, score, seconds, note in probe_design(client, model, no_think,
+                                                        briefs):
             shown = "--" if score is None else str(score)
             print(f"{model:46} {brief[:28]:28} {shown:>8} {seconds:6.1f}s  {note}")
             if score is not None:
@@ -297,15 +340,41 @@ def run_design_bench(client, models, available, no_think: bool) -> int:
     if not totals:
         print("No model produced a gradeable plan.")
         return 1
-    print("Plans with ZERO blocking findings, per model:")
+    print(f"Plans with ZERO blocking findings, per model ({label}):")
     for model, scores in sorted(totals.items(),
                                 key=lambda kv: -sum(1 for s in kv[1] if s == 0)):
         print(f"  {model:46} {sum(1 for s in scores if s == 0)}/{len(scores)}")
+    return 0
+
+
+def run_design_bench(client, models, available, no_think: bool,
+                     final: bool = False) -> int:
+    """Grade the planner's real output. The held-out set runs only for *final*.
+
+    The split is Meta-Harness's, and the reason for it is this project's own
+    record: the example the planner copies has been rewritten to satisfy these
+    checks, and the checks have been extended against what these briefs
+    returned. That is legitimate work on a search set and it is also exactly
+    how a search set stops measuring anything — so the number that answers
+    "is the planner better" has to come from briefs nobody was looking at.
+    """
+    code = _design_pass(client, models, available, no_think,
+                        DESIGN_BRIEFS, "SEARCH SET")
+    if final:
+        print()
+        code = _design_pass(client, models, available, no_think,
+                            HELD_OUT_BRIEFS, "HELD OUT") or code
+    else:
+        print("\nThese are the SEARCH SET — the prompt and the checks have both "
+              "been edited with them on screen, so a clean score here can mean "
+              "the tuning landed rather than that the planner improved. Run "
+              "`--design --final` for the held-out briefs, which nothing has "
+              "been tuned against.")
     print("\nThis grades the PLAN only. It says nothing about whether the "
           "builder can write working Fusion code for it, and nothing about "
           "whether a plan that passes every check is one anyone would want — "
           "for those, still run the thing.")
-    return 0
+    return code
 
 
 def main() -> int:
@@ -320,7 +389,12 @@ def main() -> int:
     parser.add_argument("--design", action="store_true",
                         help="run the real planner prompt and grade the plans "
                              "with design_checks instead of timing a stub call")
+    parser.add_argument("--final", action="store_true",
+                        help="with --design, also grade the held-out briefs "
+                             "(nothing here has been tuned against them)")
     args = parser.parse_args()
+    if args.final and not args.design:
+        parser.error("--final applies to --design")
 
     configured = [
         ("NVIDIA_MODEL (reasoning agents)", llm.MODEL),
@@ -351,7 +425,8 @@ def main() -> int:
     print()
 
     if args.design:
-        return run_design_bench(client, models, available, args.no_think)
+        return run_design_bench(client, models, available, args.no_think,
+                                args.final)
 
     print(f"{'model':46} {'ok':4} {'median':>9}  note")
     print("─" * 108)

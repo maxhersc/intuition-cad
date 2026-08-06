@@ -81,6 +81,7 @@ from pathlib import Path
 import budget as run_budget
 import design_checks
 import fusion_actions
+import ledger
 import lessons
 import llm
 import research
@@ -3154,12 +3155,32 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
                          "not a finished one — the run was stopped, not judged.")
 
     lines.append("")
-    lines.append(f"bodies at exit: {len(ctx.state.get('bodies') or [])}")
+    bodies = len(ctx.state.get("bodies") or [])
+    lines.append(f"bodies at exit: {bodies}")
     try:
         (run_dir / "summary.txt").write_text("\n".join(lines) + "\n",
                                              encoding="utf-8")
     except OSError as exc:      # noqa: BLE001 — an epitaph is never worth raising over
         emit("note", detail=True, text=f"could not write the run summary: {exc}")
+
+    # The same facts as one row in a file that can be grouped. `summary.txt`
+    # answers "what happened in this run" and is addressed to a person; nothing
+    # answered "what happens across runs", which is the question every open
+    # decision in this project turns on — see `ledger.py`. It goes here rather
+    # than at the four call sites because this function is already the funnel
+    # every exit passes through, and it is written after the summary so a
+    # failure to write one cannot cost the other.
+    ledger.record(ledger.row(
+        run_dir.name,
+        brief=ctx.brief,
+        ended=ended,
+        stage=ctx.stage,
+        steps=sum(a.steps_used for a in ctx.attempts),
+        scripts=sum(a.scripts_run for a in ctx.attempts),
+        failures=sum(a.failures for a in ctx.attempts),
+        bodies=bodies,
+        seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
+    ), log_dir=run_dir.parent)
 
 
 #: Off with AI_CAD_FAST_EDIT=0, the same escape hatch AI_CAD_FRESH_DOCUMENT

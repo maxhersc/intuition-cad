@@ -138,6 +138,11 @@ Two gotchas that bite constantly:
 - `lessons.py` — what previous runs met more than once, read out of
   `self_correction_logs/` with no model asked anything. Pure functions over the
   log tree, like `design_checks.py`. See **Lessons across runs** below.
+- `ledger.py` — one row per run: how far it got, how it ended, what it cost,
+  and the configuration it used. Pure functions over a JSONL file, no model and
+  no Fusion, like `lessons.py` — and its sibling in the same sense, since that
+  one counts recurring *errors* while this one records *outcomes*. See
+  **Nothing could be compared across runs** below.
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.
@@ -582,6 +587,14 @@ table into `summary.txt`. **This settles nothing on its own either** — like
 `NVIDIA_NO_THINK` and `NVIDIA_REVIEW_MODEL` before it, it makes the answer
 reachable and does not report it. What it removes is the reason the answer has
 stayed unreachable.
+**And it left one gap, which `ledger.py` closes**: a per-agent table in a
+gitignored `summary.txt` records what ONE run cost, names no model anywhere,
+and cannot be grouped with any other run — so "settle it with a real run" still
+meant reading folders side by side. Every run now also appends one row carrying
+its outcome, its cost and the configuration it used, and `python ledger.py`
+prints the comparison. That still does not report an answer either; what it
+removes is the last reason there was no way to reach one. See **Nothing could
+be compared across runs** below.
 Three things about it are load-bearing. `get_agent_decision` is the **only**
 place a scope is opened, and it wraps the repair pass too, because a repair is
 a second model call on the same output and filing it elsewhere would credit a
@@ -838,6 +851,122 @@ satisfies; it passed with the sort reversed. Both are the vacuity this file
 keeps recording, and neither was visible without breaking the code on purpose.
 
 `AI_CAD_LESSONS=0` turns it off.
+
+## Nothing could be compared across runs, which is why the model question never closed
+
+**`_write_outcome` records how ONE run ended. Nothing recorded how RUNS end**,
+and its own docstring says why that was right as far as it went: *"Nothing
+reads this but a person; it is deliberately plain text for that reason."* So
+the record of 58 runs is 58 folders of prose that no tool can group, sort or
+difference — and the section above on the loop closing is a list of numbers
+counted out of them **by hand**.
+
+That is the whole reason the oldest open decision in this file has stayed open.
+This file says the model default has to be settled **by a real run** and not by
+`model_bench`; `usage_scope` and `format_usage_table` then made a real run
+record what it cost. Both are true and they still do not meet: comparing two
+configurations means opening two `summary.txt` files and holding them in your
+head, and no run records which models it was even using. **Nothing here has
+ever been able to answer "did that change help?"** — not for want of a
+measurement, but for want of anywhere the measurements could meet.
+
+`ledger.py` is Meta-Harness's `evolution_summary.jsonl` (Lee et al., 2026) with
+its mechanism replaced, the same swap `lessons.py` makes on prime-agent's
+`/refine`: **the harness does the reading and no model is asked anything.** One
+JSONL row per run — `reached`, `ended`, steps/scripts/failures, seconds,
+tokens, calls, and the models and switches THAT run used — appended from inside
+`_write_outcome`, which is already the funnel every exit passes through.
+`python ledger.py` groups the rows by configuration and prints the comparison.
+See `META_HARNESS.md` for the full mapping, **including why the outer search
+loop that paper is named after is deliberately NOT built here**: its own
+onboarding screens out a domain with no measurable success metric, and by that
+test this system does not qualify until runs start finishing.
+
+Six things are load-bearing, and all 24 mutations of them fail
+`tests/test_ledger.py`:
+
+- **The configuration is stamped at RECORD time, never at read time.** A reader
+  filling a blank config from `llm.MODEL` would relabel every historical row
+  with today's setting, and the table would then report that the change made no
+  difference — the one conclusion it is structurally incapable of reaching.
+  Every unit check written against `ledger.row()` passes with that mutation in,
+  because rows built that way already carry the current config; the check that
+  catches it writes a row naming a *different* model.
+- **A configuration with one run is printed and never ranked.**
+  `MIN_RUNS_PER_CONFIG` is 2, `lessons.MIN_RUNS`' number and reasoning — the
+  smallest number that can mean "again" — and the evidence is already in this
+  file: the same three briefs on the same model, two runs an hour apart,
+  measured a **24x** spread with nothing changed but the queue. A table that
+  ranks two configurations on one run each ranks the queue. The spread travels
+  with the median for the same reason, and an equal-sized test fixture passes
+  with the floor deleted, so the fixture is deliberately lopsided.
+- **The score is how far the run got**, an ordinal over `STAGES`, because
+  nothing completes and a pass/fail column would read 0/58 forever and could
+  not tell an improvement from a regression. The median is **`median_low`**: a
+  stage index is an ordinal, so the average of two stages is not a stage, and
+  an even run count printed `?` in the reached column. Found by rendering the
+  table, not by reasoning about it — the lesson the GD&T logo and the settled
+  row chip both taught.
+- **`ended` is carried verbatim and never collapsed to success/failure**, since
+  `budget.py` is explicit that a spent budget is a third outcome word: reaching
+  a limit is not a verdict. Folding it into "failed" files every stopped run as
+  a bad design.
+- **A label names what differs BETWEEN rows, not what a config contains.**
+  `describe()` states a configuration completely and is right for one row and
+  wrong for a table: `NVIDIA_VISION_MODEL` differs from the base model on every
+  configuration *by construction*, so describing each row in full printed the
+  same 38-character constant on every line, and `code=`/`review=` then repeated
+  the model twice more — the columns the table exists for were pushed off the
+  edge. Also found by rendering it. A field the display cannot render still
+  splits the group, because `config_key` is the whole dict.
+- **Best-effort, and an enhancement rather than a dependency.** A missing file,
+  a corrupt line or a row from an older schema each cost one row. **JSONL for
+  exactly that reason**: a half-written append costs its own line where a
+  truncated array costs every row ever recorded. It is written *after*
+  `summary.txt` so a failure in one cannot take the other, and an unwritable
+  ledger must not raise out of a run that was already ending badly — both are
+  tested.
+
+The trap worth knowing: **every unit check in that module passes with the
+`ledger.record(...)` call deleted from `_write_outcome`** — the same miss this
+file records for the settled-row chip at `_settle` and `format_history` at
+`run_builder`. The last section of `test_ledger.py` drives the real
+`_write_outcome` down all four exit paths and asserts on the file it leaves
+behind, including that build attempts are summed across *every* attempt rather
+than read off the latest.
+
+`AI_CAD_LEDGER=0` turns it off.
+
+## The benchmark had no held-out set, and everything had been tuned against it
+
+`model_bench.py --design` is the one scored benchmark in this repo, and
+**everything about it has been tuned against its three briefs**. This file
+records that the mug brief came back as a verbatim transcription of
+`EXAMPLE_PLAN`, that the example was then rewritten, and that `_intent_findings`
+exists because of what those briefs returned. That is legitimate work on a
+search set, and it is also exactly how a search set stops measuring anything: a
+clean score on it now says the tuning landed, which is a different claim from
+the planner having improved.
+
+Meta-Harness's answer is validation-only search plus one explicit finalisation,
+and its own suite asserts the discipline mechanically rather than trusting it.
+`--design --final` is that, **additively** — the three existing briefs stay the
+search set and an ordinary `--design` run is unchanged, while `--final` also
+grades three held-out briefs nothing has been tuned against. They are chosen
+from `FAMILIES` entries the search set does not reach, so they exercise
+different check paths: a pen cup (a vessel with a wall range and no handle), a
+coaster (stands without being a vessel at all) and an enclosure (the one family
+whose interior height the table deliberately does not pin).
+
+Two traps, both the vacuity this file keeps recording. Asserting on
+`DESIGN_BRIEFS` passes with the held-out set wired into the default path, so
+the check drives the real `run_design_bench` with `probe_design` replaced and
+asserts on the briefs that actually reached it. And asserting that
+`probe_design`'s parameter defaults to `None` says nothing about what `None`
+resolves to — it passed with the default rewritten to `DESIGN_BRIEFS +
+HELD_OUT_BRIEFS`, because the fake reimplemented the resolution. The real
+`probe_design` is now driven against a client that refuses every call, purely
+to see which briefs it walks.
 
 ## Research — the only source of numbers that describes THIS object
 

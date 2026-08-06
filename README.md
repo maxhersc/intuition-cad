@@ -579,6 +579,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. Off by default — no logged run has ever ended for want of tokens. |
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. Off by default, same reason. |
 | `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned — see below. |
+| `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl` — how far it got, how it ended, what it cost, and which models it used. `python ledger.py` groups the rows by configuration. See below. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
 >
@@ -617,6 +618,16 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 > `python model_bench.py --candidates --no-think`. A model that passes only
 > with `--no-think` needs the env var set too; one that passes without it
 > doesn't, and leaving the var off costs nothing.
+>
+> **`python model_bench.py --design` grades the plans, not just the JSON.** It
+> runs the real `designPlannerAgent` prompt on three briefs and scores each
+> plan with `design_checks.check_plan` — the same arithmetic the design gate
+> uses — so zero blocking findings per plan is the only good score. Those three
+> briefs are the **search set**: the planner's prompt and the checks have both
+> been edited with them on screen, so a clean score there can mean the tuning
+> landed rather than that the planner improved. `--design --final` also grades
+> three **held-out** briefs that nothing has been tuned against. Run the plain
+> form while you work and the `--final` form once, at the end.
 
 Other knobs (edit `llm.py` / `pipeline.py`):
 
@@ -675,8 +686,10 @@ Each `/design` run creates a timestamped directory in `self_correction_logs/`:
 
 ```
 self_correction_logs/
+  runs.jsonl                 (one row per run — see "Comparing runs" below)
   20260626_153045/
     request.txt              (original user prompt)
+    summary.txt              (how the run ended, and what it cost per agent)
     step_01/
       tool_call.json         (LLM tool call)
       response.json          (Fusion response)
@@ -686,6 +699,40 @@ self_correction_logs/
 ```
 
 Inspect these to debug the LLM's reasoning and Fusion execution.
+
+### Comparing runs
+
+`summary.txt` answers "what happened in this run", for a person reading one
+run. It cannot answer "did that change help?", because comparing two
+configurations means opening two files — and neither of them records which
+models the run was using.
+
+So every run also appends one row to `self_correction_logs/runs.jsonl`: how far
+down the pipeline it got, how it ended, its steps, scripts, failures, seconds
+and tokens, and **the models and switches that run used**. Nothing is asked of a
+model; these are numbers the harness already measured.
+
+```bash
+python ledger.py            # group the rows by configuration
+python ledger.py --rows     # one line per run instead
+```
+
+```
+  configuration                              runs reached                        completed  working time
+  nvidia/nemotron-3-super-120b-a12b +no_thin    2 materials (materials–finished)         1  11m (9m–13m)
+  meta/llama-3.3-70b-instruct no_think=off      5 geometry (plan–geometry)               0  60m (35m–89m)
+  nvidia/llama-3.3-nemotron-super-49b-v1.5 n    1 requirements                           0  2m  *
+  * fewer than 2 runs — printed, not compared.
+```
+
+It reports and does not conclude. A configuration with fewer than two runs is
+printed with a `*` and never ranked, and the spread is always shown beside the
+median — the free tier has been measured at a **24x** latency spread on
+identical work an hour apart, so a table that ranks two configurations on one
+run each is ranking the queue rather than the models. The design and the
+reasoning come from [Meta-Harness](https://arxiv.org/abs/2603.28052); see
+`META_HARNESS.md` for the full mapping, including why the automated search loop
+that paper is named after is deliberately not built here.
 
 ---
 
