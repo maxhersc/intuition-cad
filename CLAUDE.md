@@ -132,6 +132,12 @@ Two gotchas that bite constantly:
   a rebuild. Pure functions over the parameter table the bridge already
   exports; no model and no Fusion, like `design_checks.py`. See **The
   parametric fast path** below.
+- `budget.py` — the run's wall-clock, token and call ceilings, and the meter
+  that decides they are spent. Pure functions over three integers; no model and
+  no Fusion, like `design_checks.py`. See **The run stops itself** below.
+- `lessons.py` — what previous runs met more than once, read out of
+  `self_correction_logs/` with no model asked anything. Pure functions over the
+  log tree, like `design_checks.py`. See **Lessons across runs** below.
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.
@@ -696,6 +702,142 @@ names that cause instead of saying "empty response", and
 `tests/test_model_contract.py` pins the bench to the *pipeline's own* parser —
 it was briefly stricter, and failed a usable 2.2 s model over a "Here is the
 JSON:" preamble that `_loads_lenient` strips without complaint.
+
+## The run stops itself — every other budget in this system counts steps
+
+**`MAX_PHASE_BUILDER_STEPS` is 60, the builder loop caps at 40, and
+`MAX_DESIGN_REVISIONS`, `MAX_REVIEW_ITERATIONS`, `MAX_ACTION_BOUNCES` and
+`MAX_RESEARCH_STEPS` all count rounds. Not one of them counts a second**, and
+the section above this one is entirely about seconds being what ends these
+runs. `llm.format_usage_table` even sorts its rows by them and says why in its
+own docstring — *"the record is full of builds abandoned by the user, not
+builds that ran out of tokens"* — and then nothing anywhere reads a number back
+and decides to stop.
+
+The consequence is worse than a long run. `_write_outcome` fires on
+`PipelineCancelled`, on an exception and on success, and **a terminal closed in
+frustration is none of the three** — so the runs this file most wants to learn
+from are precisely the ones that left no `summary.txt` at all. The most
+expensive runs in the record are the ones with no record.
+
+`budget.py` is prime-agent's autonomous limits (`maxTurns`, `maxTokens`,
+`timeoutMs`) with its epistemics attached: *reaching a limit does not imply
+task success*. That is the distinction `_stall_reason` already draws between
+`"cap"` and `"stalled"`, and it is why a spent budget is a **third** outcome
+word rather than either of those — `summary.txt` says `ended: budget (...)` and
+states outright that the run was stopped, not judged.
+
+Five things are load-bearing, and every one of them fails
+`tests/test_budget.py` when reverted (all 15 mutations were confirmed):
+
+- **The check is BEFORE the call, never after.** This is the whole design. A
+  call here is a measured 60–1000 s and the planner's own prompt has been
+  measured at 138–700, so a ceiling tested after the call returns overshoots by
+  up to twelve minutes — spent on the slowest call of the run, which is exactly
+  the stretch the user gives up in. It lives in `get_agent_decision` because
+  that is the one funnel every agent call in `pipeline.py` passes through, and
+  it already opens `llm.usage_scope`, so the meter and the ceiling read the
+  same numbers.
+- **Time blocked on the user is not spent.** `Spend.paused()` wraps
+  `ask_user`, the only place a run waits on a person. A user taking four
+  minutes over a clarifying question is engaged, not absent, and charging them
+  for thinking would stop a live run mid-answer — the false-positive direction
+  this codebase treats as the failure that matters most.
+- **Only the ceiling with evidence behind it is on by default.** Wall clock
+  defaults to 90 minutes because the record measures 36, 61 and 89, all
+  abandoned; **tokens and calls default to unbounded**, because no logged run
+  has ever ended for want of either. This is the same objection CLAUDE.md
+  already records against `STALL_NO_PROGRESS_SCRIPTS` — a threshold nobody has
+  measured stops good runs on a hypothesis. Both are implemented and enforced
+  the moment anyone sets them.
+- **`BudgetExhausted` subclasses `PipelineCancelled`**, so the two handlers
+  that re-raise rather than degrade — *"a stop request is not a vision
+  failure"*, *"a stop request is not a research failure"* — treat it correctly
+  without being touched. As a plain `Exception`, `stage_research` would
+  **swallow it** and the run would carry on spending. `run_pipeline` catches
+  the subclass first so the log can still tell the clock from the user.
+- **The meter is disarmed in a `finally`.** A leftover clock meters the next
+  chat message, and at a 90-minute default an idle session eventually refuses
+  to answer at all. Closing that also moved `run_pipeline`'s setup inside the
+  `try`, which fixes the last case that wrote no `summary.txt`: a run dying in
+  `refresh_state()` or `start_in_clean_document`.
+
+`AI_CAD_MAX_RUN_SECONDS=0` removes the ceiling; `AI_CAD_MAX_RUN_TOKENS` and
+`AI_CAD_MAX_RUN_CALLS` add the other two.
+
+## Lessons across runs — the record was read by people, and only by people
+
+**Nothing in this system has ever survived a run.** Every improvement made off
+`self_correction_logs/` was made by a person reading it: `explain_fusion_error`'s
+three cases, `_FUSION_PROPERTIES`, `_double_conversions`,
+`_list_for_object_collection`, the never-true bottom-face guard, the
+`createByReal` sink check. That works, and it runs at the speed of someone
+having time to read. Meanwhile **74 of 217 logged Fusion failures are the same
+error**, and run N+1 begins knowing exactly as little as run N did — the fifth
+build to reach for `face.normal` reaches for it as confidently as the first.
+`_retry_block` catches the within-run repeat; nothing catches the across-run one.
+
+`lessons.py` is prime-agent's **continual harness** — durable state that
+outlives one session, refined in small evidence-backed steps — with its
+mechanism replaced, and the replacement is the point. prime-agent's `/refine`
+asks a model to read the trajectory and propose the edits, gated by a second
+model. This codebase has watched that arrangement fail three times in the same
+shape: the design gate approving 12 of 12 plans on the model that wrote them, a
+researcher answering from memory and citing a URL for it, 9 of 12
+`design_intent` blocks transcribed from the example. **A model asked "what did
+we learn?" will answer whether or not anything was learned**, and a false
+lesson is a confident instruction to every future build with no review stage
+downstream.
+
+So it is `research.py`'s discipline one tier up: **there the harness fetches
+the page and checks the quote against it; here the harness does the reading and
+there is no claim to check, because no model is asked.** A lesson is a count
+over what the harness itself recorded — Fusion's own error strings and
+`check_script`'s own objections — and the evidence is the run ids, carried into
+the block.
+
+Six things are load-bearing, and all 22 mutations of them fail
+`tests/test_lessons.py`:
+
+- **The bar is two DISTINCT runs, counted per run and never per step.** One
+  logged run met `param name is not valid` 31 times and another sent an
+  identical `pointOnEdge(0.5)` four times; a step count would promote a single
+  bad afternoon into a standing instruction.
+- **The signature under-merges on purpose.** Digits collapse (so `3 :` and
+  `7 : param name is not valid` are one lesson) and absolute paths are dropped
+  (they name a machine), but quoted identifiers are **kept** — `has no
+  attribute 'deleteMe'` and `has no attribute 'ShadedWithEdgesVisualStyle'` are
+  different mistakes with different answers. Over-merging teaches the wrong
+  fix; under-merging just fails to reach the bar.
+- **The status test is a WHITELIST**, not a list of statuses to skip. An
+  exclusion list mines every status nobody thought to exclude, so a status
+  added later starts being read as a failure by a module nobody edited.
+- **It teaches what the harness already knows, earlier.** The content is
+  `explain_fusion_error` — the same push-knowledge `_retry_block` delivers
+  today, except today it arrives *after* the mistake has cost a step.
+  CLAUDE.md's argument for push over pull is that the answer is already on disk
+  when the error arrives; it is also on disk before it, and two prior runs is
+  the reason to believe this build will hit it.
+- **Bounded hard, in entries and in characters.** 4 lessons, 1800 characters.
+  This sits next to a prompt whose growth is one of the two measured causes of
+  runs failing to finish, and a block that grew with the log directory would
+  spend that win back. Scoped per agent, the rule `_build_outcome_block`
+  already follows.
+- **An enhancement, never a dependency.** `self_correction_logs/` is
+  gitignored, so **a fresh checkout has no logs and that is the ordinary case**.
+  A missing directory, a corrupt `response.json`, an older log layout: each
+  ends as a lesson not learned and a prompt unchanged.
+
+Two traps worth knowing, both found by mutation rather than by reasoning. The
+first version of the "successful steps teach nothing" section used success
+steps with **no error field**, so it passed with the status check deleted
+outright — it was asserting that a step with no error yields no lesson, which
+is a different and much weaker claim. And the ordering check gave every lesson
+the **same count**, which makes `sorted(key=-count)` a no-op that any order
+satisfies; it passed with the sort reversed. Both are the vacuity this file
+keeps recording, and neither was visible without breaking the code on purpose.
+
+`AI_CAD_LESSONS=0` turns it off.
 
 ## Research — the only source of numbers that describes THIS object
 

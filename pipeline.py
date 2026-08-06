@@ -70,6 +70,7 @@ Design decisions the harness commits to (documented so they're easy to change):
     costs one LLM call instead of a Fusion build.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -77,8 +78,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+import budget as run_budget
 import design_checks
 import fusion_actions
+import lessons
 import llm
 import research
 import revise
@@ -373,6 +376,10 @@ class PipelineContext:
     # the runs that do not reach the end. See `_write_outcome`.
     stage: str = "starting"
     attempts: list[BuildOutcome] = field(default_factory=list)
+    # What this run has spent, for the same reason: `summary.txt` could say a
+    # run took 19 steps and not one second of the hour it took to take them.
+    # None outside a metered run. See `budget.py`.
+    spend: run_budget.Spend | None = None
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -660,6 +667,54 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
     return llm.call_text_model(repair_prompt, model=model_for(agent_name))
 
 
+#: What the active run has spent, or None when no run is in force — chat, the
+#: parametric fast path, `llm.py`'s own single-agent loop and `model_bench` all
+#: call through here without one, and must be unaffected. Module-level for the
+#: same reason `_last_requirements` and `_event_sink` are: `get_agent_decision`
+#: is reached from a dozen call sites that have no business carrying harness
+#: state, and only one run is ever active at a time (`llm`'s own cancel flag
+#: makes the same assumption, and says so).
+_spend: run_budget.Spend | None = None
+
+#: The ceilings, read once at import. See `budget.from_env`.
+BUDGET = run_budget.from_env()
+
+
+def start_budget() -> run_budget.Spend:
+    """Begin metering a run. Returns the meter, which the caller keeps."""
+    global _spend
+    _spend = run_budget.Spend()
+    return _spend
+
+
+def clear_budget() -> None:
+    """Stop metering. Anything calling an agent after this is unbudgeted."""
+    global _spend
+    _spend = None
+
+
+def _check_budget(agent_name: str) -> None:
+    """Stop the run if it has spent a ceiling — BEFORE buying another call.
+
+    The ordering is the whole point and is argued in `budget.py`: a call here
+    costs a measured 60–1000 s, so a ceiling tested after the call returns can
+    overshoot it by twelve minutes, spent on the slowest call of the run. That
+    is the exact stretch the user would otherwise spend deciding to give up.
+
+    Silent while the run is inside its budget, which is every step of every run
+    that finishes — this must be invisible until the moment it is not.
+    """
+    if _spend is None or BUDGET.unbounded():
+        return
+    _spend.observe(llm.usage_by_agent())
+    reason = run_budget.exceeded(_spend, BUDGET)
+    if reason is None:
+        return
+    emit("note", text=f"Run budget spent ({reason}) — stopping before the "
+                      f"next {agent_name} call.")
+    raise run_budget.BudgetExhausted(reason)
+
+
 def get_agent_decision(
     agent_name: str,
     prompt: str,
@@ -676,7 +731,12 @@ def get_agent_decision(
     run learns WHICH agent spent its minutes. It has to wrap the repair pass
     too: a repair is a second model call on the same output, and filing it
     anywhere else would credit a builder's malformed script to nobody.
+
+    It is also where the run budget is enforced, for the same reason: this is
+    the one funnel every agent call in this file passes through, so a ceiling
+    checked here cannot be walked around by a stage that forgot about it.
     """
+    _check_budget(agent_name)
     with llm.usage_scope(agent_name):
         raw = call_vision_model(prompt, image_path,
                                 text_model=model_for(agent_name))
@@ -758,15 +818,23 @@ def ask_user(question: str) -> str:
     this only collects the answer. Printing it here as well is the split that
     `tui.py` exists to close, and it would also draw over the live region,
     which the renderer stops on `pause` for exactly that reason.
+
+    This is also the ONLY place a run blocks on a human, which is what makes
+    the run budget's pause credit a one-line wrap here rather than a concept
+    threaded through the pipeline. A user taking four minutes over a question
+    is engaged, not absent, and a budget that charged them for thinking would
+    stop a live run mid-answer — the false-positive direction this codebase
+    treats as the failure that matters most.
     """
     emit("pause", question=question)
-    if _ask_handler is not None:
-        answer = (_ask_handler(question) or "").strip()
-    else:
-        try:
-            answer = console.input("  [bold bright_white]›[/] ").strip()
-        except (EOFError, KeyboardInterrupt):
-            answer = ""
+    with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
+        if _ask_handler is not None:
+            answer = (_ask_handler(question) or "").strip()
+        else:
+            try:
+                answer = console.input("  [bold bright_white]›[/] ").strip()
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
     answer = answer or "(no answer given — use your best engineering judgement)"
     emit("pause_answered", answer=answer)
     return answer
@@ -1881,6 +1949,18 @@ def _no_progress_scripts(steps: list[dict], baseline: int | None = None) -> int:
     return streak
 
 
+def _lessons_block(learned: str) -> str:
+    """Wrap the cross-run lessons in a heading, or "" when there are none.
+
+    A separate function from `lessons.block` so the empty case is decided in
+    exactly one place: an early version headed the section unconditionally and
+    a checkout with no logs — the ordinary case, since `self_correction_logs/`
+    is gitignored — got a titled section containing nothing, which reads to an
+    agent as "this system has never failed at anything".
+    """
+    return _hr("SEEN IN PREVIOUS RUNS") + "\n" + learned if learned else ""
+
+
 def _state_block(ctx: PipelineContext, steps: list[dict]) -> str:
     """The live Fusion state, headed by WHEN it was captured.
 
@@ -2341,6 +2421,14 @@ def run_builder(
     # otherwise lost exactly when a rebuild is about to repeat them.
     previous_attempt = _build_outcome_block(ctx, "builder", phase)
 
+    # What PREVIOUS RUNS met more than once, from the run logs. Read once per
+    # build rather than per step for two reasons: it walks the log directory,
+    # which is real I/O to repeat forty times, and it is durable state — a
+    # block that changed mid-build would be describing this run, which is what
+    # `_retry_block` and `_build_outcome_block` are already for. Empty on a
+    # fresh checkout, which is the ordinary case. See lessons.py.
+    learned = lessons.block(agent=agent_name, state=ctx.state)
+
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
     stale_reported: set[str] = set()
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
@@ -2374,6 +2462,13 @@ def run_builder(
                        + llm.format_history(steps))
         prompt = (
             _instructions(agent_name)
+            # Directly after the standing instructions, because that is what
+            # it is: durable knowledge about this system, not a fact about
+            # this run. Everything below it — the plan, the critique, the
+            # state, the retry block — is this run, and stays nearest the
+            # question at the end, which is where TIMELINE_SHOWN's own
+            # "lost in the middle" reasoning says the live material belongs.
+            + _lessons_block(learned)
             + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
             + _plan_block(ctx, phase)
@@ -3040,6 +3135,24 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         lines.append("cost by agent:")
         lines.extend(usage)
 
+    # The wall clock the per-agent table cannot show: it sums only the seconds
+    # spent inside `usage_scope`, so the Fusion round-trips, the preflight and
+    # the time this run sat waiting on the user are all missing from it. What
+    # ended these runs was the number a person watching sees, which is this one.
+    if ctx.spend is not None:
+        lines.append("")
+        lines.append(f"wall clock: {ctx.spend.elapsed():.0f}s working"
+                     + (f", {ctx.spend.credited:.0f}s waiting on the user"
+                        if ctx.spend.credited else "")
+                     + f"  (budget: {run_budget.format_budget(BUDGET)})")
+        if ended.startswith("budget"):
+            # Stated outright because the alternative reading is the dangerous
+            # one, and prime-agent states it in the same words: reaching a
+            # limit is not a verdict on the design. What is in the document is
+            # whatever the run had built when the clock ran out.
+            lines.append("  NOTE: a spent budget is not a failed design and "
+                         "not a finished one — the run was stopped, not judged.")
+
     lines.append("")
     lines.append(f"bodies at exit: {len(ctx.state.get('bodies') or [])}")
     try:
@@ -3244,22 +3357,33 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
 
     emit("pipeline_start", brief=brief)
     ctx = PipelineContext(brief=brief, reference_image=reference_image)
-    if reference_image is not None and Path(reference_image).exists():
-        emit("note", text="Using the attached reference photo.")
-    ctx.refresh_state()
-    # Before the first `state` event, deliberately: the GUI records its revert
-    # baseline from that event, so it has to describe the document this run
-    # will actually build in.
-    note = start_in_clean_document(ctx)
-    if note:
-        emit("note", text=note)
-    emit("state", state=ctx.state, state_text=ctx.state_text)
+    # Metering starts before the first agent call and covers every stage. It is
+    # deliberately not started in `handle_input`: the orchestrator's triage runs
+    # on every chat message, and a run's clock must measure the run.
+    ctx.spend = start_budget()
 
     # Every exit writes the run's outcome, not just the one that reaches the
     # bottom. See _write_outcome: the write used to sit after the materials
     # review, so the runs worth debugging — cancelled, failed, abandoned — were
     # exactly the ones that left no verdict in the log.
+    #
+    # The setup below is INSIDE the try for that same reason. A run that dies
+    # reading the state or opening the clean document wrote no summary at all,
+    # which is the one remaining instance of the gap the paragraph above
+    # describes; it is also what leaves the budget meter armed after a failed
+    # run, so the `finally` that disarms it has to cover this much.
     try:
+        if reference_image is not None and Path(reference_image).exists():
+            emit("note", text="Using the attached reference photo.")
+        ctx.refresh_state()
+        # Before the first `state` event, deliberately: the GUI records its
+        # revert baseline from that event, so it has to describe the document
+        # this run will actually build in.
+        note = start_in_clean_document(ctx)
+        if note:
+            emit("note", text=note)
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+
         ctx.stage = STAGES[0]
         # Skips itself, silently and without an agent call, unless the brief
         # actually names something to look up. See research.should_research.
@@ -3293,6 +3417,13 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
         material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
         summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    # Before the PipelineCancelled arm, which it subclasses. The order is the
+    # mechanism: a budget stop unwinds exactly like a user stop — that is why
+    # it subclasses — but it is a different fact about the run, and filing it
+    # as "cancelled" would lose the one thing this run has to report.
+    except run_budget.BudgetExhausted as exc:
+        _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
+        raise
     except PipelineCancelled as exc:
         _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
         raise
@@ -3300,6 +3431,8 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
                        error=str(exc))
         raise
+    finally:
+        clear_budget()
 
     _write_outcome(run_dir, ctx, "completed", summary=summary)
     emit("state", state=ctx.state, state_text=ctx.state_text)
