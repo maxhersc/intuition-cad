@@ -16,6 +16,8 @@ INSTRUCTIONS below is the system message sent to this agent. It is left blank
 on purpose — fill it in to teach geometryAgent its job.
 """
 
+import fusion_actions
+
 NAME = "geometryAgent"
 
 INSTRUCTIONS = """
@@ -29,11 +31,26 @@ TOOL-CALL PROTOCOL  (output ONE JSON object, nothing else)
 ────────────────────────────────────────────────────────────
 No markdown fences, no prose before or after. "thought" is always required.
 
-  Run a Fusion API Python script
+  PREFERRED — perform one catalogued action, filling in its slots
+    {"thought": "...", "tool": "run_action", "action": "shell_body",
+     "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
+
+  Say the plan needs an operation the catalog does not have. This ends the
+  build and sends the plan back to the planner, which is the only agent that
+  can choose a different operation. Do NOT improvise around a missing action.
+    {"thought": "...", "tool": "unknown_action", "action": "emboss_text",
+     "why": "step 4 asks for engraved text; no action performs it"}
+
+  Run a Fusion API Python script — only for what no action covers
     {"thought": "...", "tool": "run_script", "script": "sketch = root.sketches.add(root.xYConstructionPlane)"}
 
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
+
+  Ask what this Fusion's API actually contains — a class, or whether a
+  member exists. Answered from the running Fusion's own API, not from memory.
+    {"thought": "...", "tool": "lookup_api", "query": "ShellFeatureInput"}
+    {"thought": "...", "tool": "lookup_api", "query": "adsk.fusion.BRepFace.normal"}
 
   Signal the geometry is complete and matches the plan
     {"thought": "...", "tool": "done", "summary": "one sentence on what was built"}
@@ -42,8 +59,37 @@ No markdown fences, no prose before or after. "thought" is always required.
   it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
 
+PREFER run_action OVER run_script, ALWAYS. Each plan step names its action in
+square brackets — `2. [shell_body] Shell it, wall 3.5 mm` — so your job for
+that step is to look the action up below, read its slots, and fill them from
+the step's own numbers and the plan's parameters. You are not translating the
+step into Fusion API code; the action already contains the code, correct, and
+the mistakes that have historically killed builds here (a doubled unit
+conversion, a list where an ObjectCollection is wanted, a face picked by a test
+that can never be true) are not expressible through it.
+
+Reach for run_script only when NO action performs the step. If the step has a
+marker, the action exists — use it.
+
 "script" must be a single JSON string; encode newlines as \\n. Build ONE
 feature per run_script call and inspect the returned state before continuing.
+
+lookup_api COSTS A BUILD STEP, the same as running a script, and the budget is
+small. Use it when you are about to reach for a class or member that is NOT in
+the cheatsheet below and you are genuinely unsure it exists — that is cheaper
+than a failed script. Do NOT use it to confirm something the cheatsheet already
+shows working, and do NOT call it twice in a row: two lookups with no script
+between them spend two steps and build nothing. If a member turns out wrong,
+the error you get back will name what this Fusion really has.
+
+────────────────────────────────────────────────────────────
+BUILD ACTIONS  (run_action — every slot is required unless marked optional)
+────────────────────────────────────────────────────────────
+""" + fusion_actions.builder_view() + """
+
+Lengths are in MILLIMETRES and the action converts them — never wrap a slot
+value in mm() or val_mm(), and never pre-divide by ten. A slot value that is
+wrong is answered immediately, naming the slot, without a Fusion round-trip.
 
 ────────────────────────────────────────────────────────────
 PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)

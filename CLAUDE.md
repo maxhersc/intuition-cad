@@ -120,6 +120,9 @@ Two gotchas that bite constantly:
   (stdlib only), extract, and **verify**: every fact the researcher reports is
   checked against the page text the harness itself fetched. See **Research**
   below. No model and no Fusion, like `design_checks.py`.
+- `fusion_actions.py` — the catalog of build actions: typed slots plus a
+  template per operation, so the builder fills slots instead of writing Fusion
+  API Python. See **The action catalog** below.
 - `fusion_api_surface.py` / `fusion_api_probe.py` — the Fusion API surface as
   data rather than as a hand-written guess: which members are properties, and
   which exist at all, read out of the running Fusion by a read-only probe. Feeds
@@ -1290,6 +1293,61 @@ back blocking *and* a correct one comes back silent, and there is no way to
 establish the false-positive rate on real verdicts without a live run. It stays
 PROMPTED until there is.
 
+## The action catalog — the builder stops writing code
+
+`fusion_actions.py` is the list of operations this system can perform. Each
+carries typed slots and a template; the builder names an action and fills the
+slots, and the harness renders it. **The whole point is that the error classes
+below stop being expressible rather than merely detectable** — units,
+`ObjectCollection` construction, face picking by min/max and profile closure
+live in the template, once, where the test suite drives them through
+`check_script` and `fusion_selftest.py` can execute them for real.
+
+The evidence for doing this is the strongest in the file: 17 of the 17 logged
+geometry builds died inside `geometryAgent`, and the failures are API mechanics
+rather than design reasoning — `poly(s, [(mm(87/2), 0), ...])` (a 8.7 mm mug
+reported as success), `createInput([body], False)` (sent first-try in **both**
+logged mug builds), `e.pointOnEdge(0.5)`, and a face comparison that can never
+be true and so "succeeded" having done nothing.
+
+- **Two views, and the split is deliberate.** `planner_view()` is what exists
+  and what each action does; `builder_view()` adds every slot. Slot detail in
+  the planner's prompt would be the prompt bloat this file already records as
+  one of the two measured causes of runs failing to finish, and the planner is
+  deciding form, not API.
+- **A plan step names its action as `[action_id]`, and that is what makes the
+  gate able to check it.** `_action_findings` blocks a plan naming an action
+  that does not exist — arithmetic, at the gate, costing no agent call and no
+  build step. Catching it in the builder instead costs a bounce at 60–1000 s a
+  call. **Scoped to steps that carry a marker**, because every plan in the
+  logged history predates the catalog and blocking those would stop the system
+  dead on its own record; it tightens by itself as the planner adopts markers.
+- **Steps stay STRINGS.** Making them objects would break `_steps_text`,
+  `_plan_substance`, `_self_consistency_findings` and every keyword check that
+  reads a step's prose (D1 looks for "fillet", D4 for "shell"), for no gain.
+- **`unknown_action` bounces to the PLANNER, and there is no free-form escape
+  hatch.** The builder cannot invent an action and must not improvise around a
+  missing one — improvising is exactly the free-form generation the catalog
+  removes. Only the planner can choose a different operation, so the build ends
+  and `_build_geometry_with_replan` replans, re-gates and rebuilds, bounded by
+  `MAX_ACTION_BOUNCES`. The gate re-runs each round because a replan is a new
+  plan. `build_and_review` hands the bounce straight back rather than reviewing:
+  critiquing an unbuildable part is worse than useless, since the critique's
+  audience is the builder and no instruction to the builder can conjure an
+  action.
+- **Slot rendering is a security property, not a nicety.** Names are `repr`'d,
+  never spliced. A body name carrying a quote and a statement would otherwise
+  terminate the literal and become executable — handing free-form Python back
+  through the side door and defeating the entire mechanism. Tested in both
+  directions, because refusing `Mug Body` or `Body-2` would push the builder
+  back to writing code.
+- **A mistyped action id is answered locally; only a genuinely absent operation
+  bounces.** The planner is not involved in a typo. Slot errors are answered
+  the same way and cost no Fusion round-trip, which is the point of the engine.
+- **The catalog defines what the system can build.** Seeding it thinly makes
+  the machine reliable and narrow, and that trade is the reason the bounce path
+  exists at all: it is how you find out which action to write next.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
@@ -1523,6 +1581,32 @@ inspector at all. Two guards, both with tests:
   (the probe's terminator carries a class count): half a table looks like a
   Fusion missing half its API, which produces confident rejections of correct
   scripts, and that is worse than having no table at all.
+
+  **The agents reach the table two ways, and the free one is worth more.**
+  Autodesk's sample exposes only a *pull* tool and its own tips.md concedes the
+  weakness — its advice is to **force** lookups from the prompt, because the
+  model does not reliably ask. This project cannot afford that: a lookup is an
+  agent call at the measured 60–1000 s, drawn from `MAX_PHASE_BUILDER_STEPS`,
+  so "look up every class" is a lookup per step and the loop stops closing.
+  Worse, a pull tool only helps a builder that knows it is unsure, and the
+  logged failures are the opposite — `20260728_224517` re-sent an identical
+  `pointOnEdge(0.5)` **four times** without ever doubting it.
+  - **PUSH (no agent call).** `explain_fusion_error` now answers
+    `X has no attribute 'y'` with what `X` really has, near-miss first;
+    `_unknown_adsk_members` lists the real members when the agent is not one
+    letter out. The answer is already on disk when the error arrives, so this
+    reaches the *confidently wrong* builder — the one the logs are full of —
+    and costs nothing.
+  - **PULL (`lookup_api`, capped).** For the builder that hesitates *before*
+    writing, which is the cheaper problem but a real one. Bounded by
+    `MAX_API_LOOKUPS`, and past it the call is **refused rather than quietly
+    answered**, because a cap that still answers describes nothing. No new
+    stall mechanism was added: a lookup runs no script, so `_idle_steps`
+    already counts it exactly like `get_state` and a builder that only ever
+    looks things up is stopped by the existing guard well before the cap. The
+    cap is for the other shape — lookups alternating with real work, which
+    resets idle and would otherwise eat half the phase. Both halves are
+    mutation-tested; making a lookup non-idle fails the suite.
 
   **What was deliberately NOT taken from the Autodesk sample.** Its
   `best_practices.md` is prose the model is meant to read, and it is wrong in

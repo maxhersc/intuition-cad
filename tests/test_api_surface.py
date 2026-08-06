@@ -47,6 +47,7 @@ def _fake_adsk() -> types.ModuleType:
     class Point3D(Base):
         @property
         def x(self):
+            """The X coordinate, in internal centimetres."""
             return 0.0
 
         def create(self, x, y, z):
@@ -55,6 +56,16 @@ def _fake_adsk() -> types.ModuleType:
     class VisualStyles:
         ShadedWithVisibleEdgesOnlyVisualStyle = 3
         WireframeVisualStyle = 1
+
+    class ShellFeatures(Base):
+        """Collection that creates shell features, which hollow out a body.
+
+        A second sentence that must NOT be captured.
+        """
+
+        def createInput(self, inputEntities, isTangentChain):
+            """Creates a ShellFeatureInput defining the faces to remove."""
+            return None
 
     class Curve(Base):
         @property
@@ -78,6 +89,7 @@ def _fake_adsk() -> types.ModuleType:
     core.Point3D = Point3D
     core.VisualStyles = VisualStyles
     core.Curve = Curve
+    core.ShellFeatures = ShellFeatures
     core.Evaluator = Evaluator
     core.SOME_CONSTANT = 7          # not a class — must be skipped
 
@@ -131,19 +143,20 @@ def _uninstall_table() -> None:
 section("the shipped probe, executed against a fake adsk")
 
 stdout = _run_probe(_fake_adsk())
-check("probe emits a header", stdout.startswith("APISURFACE 1 2.0.99999"),
+check("probe emits a header", stdout.startswith(f"APISURFACE {fusion_api_surface.SCHEMA} 2.0.99999"),
       stdout.splitlines()[0] if stdout else "(no output)")
 check("probe emits a terminator", "APISURFACE-END" in stdout)
 
 table = fusion_api_surface.parse_probe_output(stdout)
-#: core.{Base,Point3D,VisualStyles,Curve,Evaluator} + fusion.Design
-FAKE_CLASS_COUNT = 6
+#: core.{Base,Point3D,VisualStyles,Curve,Evaluator,ShellFeatures} + fusion.Design
+FAKE_CLASS_COUNT = 7
 table_classes = fusion_api_surface.parse_probe_output(stdout)["class_members"]
 check("probe found both namespaces' classes",
       table["class_count"] == FAKE_CLASS_COUNT, f"got {table['class_count']}")
 check("it found them by name",
       set(table_classes) == {"core.Base", "core.Point3D", "core.VisualStyles",
-                             "core.Curve", "core.Evaluator", "fusion.Design"},
+                             "core.Curve", "core.Evaluator", "fusion.Design",
+                             "core.ShellFeatures"},
       ", ".join(sorted(table_classes)))
 check("a non-module in adsk is skipped",
       not any(k.startswith("doEvents") for k in table["class_members"]))
@@ -166,6 +179,27 @@ check("INHERITED members are recorded (core.Point3D.cast)",
       "cast" in members["core.Point3D"])
 check("INHERITED members are recorded (fusion.Design.cast)",
       "cast" in members["fusion.Design"])
+
+
+# ── signatures and docs: what makes it a SEARCH, not a lookup ───────────────
+
+section("signatures and one-sentence docs")
+
+check("a class doc is captured",
+      "hollow out a body" in table["class_docs"]["core.ShellFeatures"],
+      table["class_docs"].get("core.ShellFeatures", ""))
+check("  ...only the FIRST sentence",
+      "must NOT be captured" not in table["class_docs"]["core.ShellFeatures"],
+      "an uncapped doc puts a paragraph per class into the prompt")
+
+detail = table["member_detail"]["core.ShellFeatures.createInput"]
+check("a method signature is captured", "inputEntities" in detail, detail)
+check("  ...with `self` dropped", "self" not in detail, detail)
+check("a method doc is captured", "ShellFeatureInput" in detail, detail)
+prop_detail = table["member_detail"]["core.Point3D.x"]
+check("a property gets a doc", "internal centimetres" in prop_detail, prop_detail)
+check("  ...but no signature — there is nothing to call",
+      prop_detail.startswith("|"), prop_detail)
 
 
 # ── the property-only derivation ────────────────────────────────────────────
@@ -206,10 +240,17 @@ _raises("stdout with no terminator is rejected",
 _raises("a miscounted terminator is rejected",
         stdout.replace(f"APISURFACE-END {FAKE_CLASS_COUNT}", "APISURFACE-END 99"),
         "truncated")
+# Losing signature/doc lines is a quieter truncation than losing classes — the
+# table still answers "does this exist", so nothing looks wrong, while every
+# lookup silently stops returning the signature that is the point of asking.
+_raises("a dropped member-detail line is rejected",
+        "\n".join(ln for ln in stdout.splitlines()
+                  if not ln.startswith("M core.ShellFeatures.createInput|")),
+        "truncated")
 _raises("a foreign schema is rejected",
-        stdout.replace("APISURFACE 1 ", "APISURFACE 9 "), "schema")
+        stdout.replace(f"APISURFACE {fusion_api_surface.SCHEMA} ", "APISURFACE 9 "), "schema")
 _raises("a header with no classes is rejected",
-        "APISURFACE 1 x\nAPISURFACE-END 0", "no classes")
+        f"APISURFACE {fusion_api_surface.SCHEMA} x\nAPISURFACE-END 0 0", "no classes")
 
 
 # ── loading degrades to None on every bad path ──────────────────────────────
@@ -289,6 +330,11 @@ with TemporaryDirectory() as tmp:
     msg = llm.check_script("c = adsk.fusion.Design.deleteMe()")
     check("a nonexistent method is caught (deleteMe: 58 logged failures)",
           msg is not None and "deleteMe" in msg)
+    # No near miss for `deleteMe` among {cast, rootComponent}, so the useful
+    # reply is what the class really holds — otherwise the agent is told only
+    # that it is wrong, which is what Fusion already said.
+    check("  ...and with no near miss the real members are listed",
+          msg and "rootComponent" in msg and "cast" in msg, (msg or "").strip())
 
     # rootComponent is a generated property-only name and is ALSO hand-listed;
     # geometry is hand-listed but disqualified by the generated table. The
@@ -337,6 +383,161 @@ with TemporaryDirectory() as tmp:
 _uninstall_table()
 
 
+# ── PUSH: the answer arrives with the error, costing no agent call ──────────
+
+section("push — Fusion's error carries the real members")
+
+with TemporaryDirectory() as tmp:
+    _install_table(table, tmp)
+
+    # The three shapes this arrives in: Fusion/SWIG's bare class name, and
+    # CPython's two. All were seen as `has no attribute` in the add-in log.
+    for label, error in [
+        ("SWIG bare class",
+         "AttributeError: VisualStyles has no attribute "
+         "'ShadedWithEdgesVisualStyle'"),
+        ("type object form",
+         "AttributeError: type object 'VisualStyles' has no attribute "
+         "'ShadedWithEdgesVisualStyle'"),
+        ("instance form",
+         "AttributeError: 'VisualStyles' object has no attribute "
+         "'ShadedWithEdgesVisualStyle'"),
+    ]:
+        note = llm.explain_fusion_error(error)
+        check(f"{label}: the real member is named",
+              "ShadedWithVisibleEdgesOnlyVisualStyle" in note, note.strip())
+
+    # No near miss — then the useful reply is what the class actually holds.
+    note = llm.explain_fusion_error(
+        "AttributeError: Point3D has no attribute 'wibble'")
+    check("with no near miss, the members are listed",
+          "create" in note and "x" in note, note.strip())
+
+    # A class the table does not carry must not produce a confident answer.
+    note = llm.explain_fusion_error(
+        "AttributeError: SurfaceEvaluator has no attribute 'wibble'")
+    check("an unknown class stays silent", "SurfaceEvaluator" not in note,
+          note.strip())
+
+_uninstall_table()
+
+with TemporaryDirectory() as tmp:
+    fusion_api_surface.SURFACE_PATH = Path(tmp) / "absent.json"
+    fusion_api_surface.clear_cache()
+    note = llm.explain_fusion_error(
+        "AttributeError: VisualStyles has no attribute 'Nope'")
+    check("without a table the error explanation is unchanged",
+          "VisualStyles" not in note, note.strip())
+_uninstall_table()
+
+
+# ── PULL: the lookup tool ───────────────────────────────────────────────────
+
+section("pull — lookup_api")
+
+with TemporaryDirectory() as tmp:
+    _install_table(table, tmp)
+
+    answer = llm.api_lookup("VisualStyles")
+    check("a class query lists its members",
+          "ShadedWithVisibleEdgesOnlyVisualStyle" in answer, answer)
+
+    answer = llm.api_lookup("adsk.fusion.Design.cast")
+    check("a member query confirms one that exists", "EXISTS" in answer
+          and "DOES NOT EXIST" not in answer, answer)
+
+    answer = llm.api_lookup("adsk.core.VisualStyles.ShadedWithEdgesVisualStyle")
+    check("a member query denies one that does not",
+          "DOES NOT EXIST" in answer, answer)
+
+    answer = llm.api_lookup("pointOnEdge")
+    check("a member-name query finds the class carrying it",
+          "core.Curve" in answer, answer)
+
+    answer = llm.api_lookup("Ext")
+    check("a partial class name matches nothing here but does not crash",
+          isinstance(answer, str) and answer.strip() != "", answer)
+
+    # The three things that make this a SEARCH. Each finds nothing without the
+    # tier it exercises, and each is a question a builder actually has.
+    answer = llm.api_lookup("hollow")
+    check("a query by INTENT finds the class (no name match exists)",
+          "ShellFeatures" in answer,
+          "`hollow` matches no class name — only the doc says it")
+    answer = llm.api_lookup("createInp")
+    check("a PARTIAL member name matches",
+          "ShellFeatures" in answer, answer)
+    answer = llm.api_lookup("ShellFeatures.createInput")
+    check("a member query returns the SIGNATURE, not just existence",
+          "inputEntities" in answer,
+          "knowing createInput exists is what let `createInput([body], False)` "
+          "be sent first-try in BOTH logged mug builds")
+    check("  ...resolved from a bare class name, no namespace needed",
+          "core.ShellFeatures" in answer, answer)
+    answer = llm.api_lookup("ShellFeatures.wibble")
+    check("a member query denies one that does not exist",
+          "DOES NOT EXIST" in answer, answer)
+
+    answer = llm.api_lookup("definitelyNotAFusionThing")
+    check("an unmatched query says so plainly",
+          "Nothing" in answer, answer)
+
+    check("an empty query is refused", "Empty query" in llm.api_lookup(""))
+
+    # Exact class name must outrank a class that merely carries the member.
+    hits = fusion_api_surface.load().search("Curve")
+    check("search ranks the exact class first",
+          hits and hits[0][0] == "core.Curve", str(hits))
+
+    check("resolve finds a bare class name",
+          fusion_api_surface.load().resolve("Design") == ["fusion.Design"])
+    check("resolve accepts an already-qualified name",
+          fusion_api_surface.load().resolve("core.Point3D") == ["core.Point3D"])
+    check("resolve returns nothing for an unknown class",
+          fusion_api_surface.load().resolve("Nonesuch") == [])
+
+_uninstall_table()
+
+with TemporaryDirectory() as tmp:
+    fusion_api_surface.SURFACE_PATH = Path(tmp) / "absent.json"
+    fusion_api_surface.clear_cache()
+    answer = llm.api_lookup("VisualStyles")
+    check("without a table the tool says so", "No API surface table" in answer)
+    check("...and tells the agent not to spend another step",
+          "do not spend another step" in answer.lower(), answer)
+_uninstall_table()
+
+
+# ── the pull tool is bounded ────────────────────────────────────────────────
+
+section("pull — the budget, because a lookup costs a build step")
+
+import pipeline  # noqa: E402  (imported here: it is only needed for the caps)
+
+check("lookup_api is a declared geometryAgent tool",
+      "lookup_api" in pipeline.AGENT_TOOL_SPECS["geometryAgent"])
+check("lookup_api is a declared materialsAgent tool",
+      "lookup_api" in pipeline.AGENT_TOOL_SPECS["materialsAgent"])
+check("it requires a query field, typed as a string",
+      pipeline.AGENT_TOOL_SPECS["geometryAgent"]["lookup_api"] == {"query": str},
+      str(pipeline.AGENT_TOOL_SPECS["geometryAgent"]["lookup_api"]))
+check("there is a lookup cap", pipeline.MAX_API_LOOKUPS > 0)
+check("the cap leaves most of the phase for building",
+      pipeline.MAX_API_LOOKUPS < pipeline.MAX_PHASE_BUILDER_STEPS // 4,
+      f"{pipeline.MAX_API_LOOKUPS} of {pipeline.MAX_PHASE_BUILDER_STEPS}")
+
+# A lookup runs no script, so the EXISTING idle guard must already count it —
+# that is what stops a builder that only ever looks things up, and it is the
+# reason no separate mechanism was added for that case.
+idle_run = [{"tool": "lookup_api", "status": "success"} for _ in range(3)]
+check("a lookup counts as an idle step",
+      pipeline._idle_steps(idle_run) == 3,
+      "if this stops counting, a builder can look things up forever")
+check("a script resets the idle count",
+      pipeline._idle_steps([*idle_run, {"tool": "run_script",
+                                        "status": "success"}]) == 0)
+
+
 # ── the probe is read-only ──────────────────────────────────────────────────
 
 section("the probe creates nothing")
@@ -360,4 +561,4 @@ with TemporaryDirectory() as tmp:
     check("the probe passes check_script", verdict is None, (verdict or "").strip())
 _uninstall_table()
 
-raise SystemExit(report(min_checks=50))
+raise SystemExit(report(min_checks=90))
