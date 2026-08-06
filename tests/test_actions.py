@@ -185,6 +185,16 @@ check("a missing steps field degrades to silence", _codes({}) == [])
 check("steps as one prose block is still read",
       _codes({"steps": "1. [carve_runes] engrave the rim"}) == ["D9"])
 
+# Driven through check_plan, not just _action_findings: the wiring INTO
+# check_plan is what the design gate actually calls, and a test that only
+# exercises the helper passes with the call site deleted.
+via_check_plan = [f for f in design_checks.check_plan(
+    {"design_intent": "x", "steps": ["1. [carve_runes] engrave"]})
+    if "build action" in f.text]
+check("check_plan reports an unbuildable action", len(via_check_plan) == 1,
+      str([f.text[:60] for f in via_check_plan]))
+check("  ...and it blocks", via_check_plan and via_check_plan[0].blocking)
+
 # check_plan as a whole must not have regressed: the example plan is the most
 # copied artifact in the system and carries no markers yet.
 from agents.designPlannerAgent import EXAMPLE_PLAN  # noqa: E402

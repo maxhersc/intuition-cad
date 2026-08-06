@@ -45,7 +45,12 @@ tool-specific shape. Allowed tools per agent are enforced in
 instructions, update that dict too, or output will be rejected.
 
 - Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
-  `done` / `pause`.
+  `lookup_api` / `done` / `pause`. `geometryAgent` additionally has
+  **`run_action`** (perform one catalogued operation, filling its slots — the
+  preferred path) and **`unknown_action`** (the plan needs an operation the
+  catalog lacks; ends the build and sends the plan back to the planner). It
+  must never improvise around a missing action: improvising is the free-form
+  code generation the catalog exists to remove.
 - `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
   `critiqueAgent`: `proposals`.
 - `requirementsAgent`: `requirements`. `designPlannerAgent`: `plan`, which

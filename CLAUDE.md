@@ -116,6 +116,9 @@ Two gotchas that bite constantly:
 - `pipeline.py` — multi-agent harness (drives agents, review loops, events, pauses)
 - `design_checks.py` — the design rules as arithmetic, not prose: pure functions
   over a plan dict and a state dict, no Fusion and no model. See below.
+- `fusion_actions.py` — the catalog of build actions: typed slots plus a
+  template per operation, so the builder fills slots instead of writing Fusion
+  API Python. See **The action catalog** below.
 - `fusion_api_surface.py` / `fusion_api_probe.py` — the Fusion API surface as
   data rather than as a hand-written guess: which members are properties, and
   which exist at all, read out of the running Fusion by a read-only probe. Feeds
@@ -823,6 +826,61 @@ the last word on anything the harness can measure** — `designReviewAgent` runs
 on the same `NVIDIA_MODEL` as the planner whose numbers it is judging, so it
 shares that model's blind spots by construction. A measurement does not, which
 is the only reason the gate can now catch what it approves.
+
+## The action catalog — the builder stops writing code
+
+`fusion_actions.py` is the list of operations this system can perform. Each
+carries typed slots and a template; the builder names an action and fills the
+slots, and the harness renders it. **The whole point is that the error classes
+below stop being expressible rather than merely detectable** — units,
+`ObjectCollection` construction, face picking by min/max and profile closure
+live in the template, once, where the test suite drives them through
+`check_script` and `fusion_selftest.py` can execute them for real.
+
+The evidence for doing this is the strongest in the file: 17 of the 17 logged
+geometry builds died inside `geometryAgent`, and the failures are API mechanics
+rather than design reasoning — `poly(s, [(mm(87/2), 0), ...])` (a 8.7 mm mug
+reported as success), `createInput([body], False)` (sent first-try in **both**
+logged mug builds), `e.pointOnEdge(0.5)`, and a face comparison that can never
+be true and so "succeeded" having done nothing.
+
+- **Two views, and the split is deliberate.** `planner_view()` is what exists
+  and what each action does; `builder_view()` adds every slot. Slot detail in
+  the planner's prompt would be the prompt bloat this file already records as
+  one of the two measured causes of runs failing to finish, and the planner is
+  deciding form, not API.
+- **A plan step names its action as `[action_id]`, and that is what makes the
+  gate able to check it.** `_action_findings` blocks a plan naming an action
+  that does not exist — arithmetic, at the gate, costing no agent call and no
+  build step. Catching it in the builder instead costs a bounce at 60–1000 s a
+  call. **Scoped to steps that carry a marker**, because every plan in the
+  logged history predates the catalog and blocking those would stop the system
+  dead on its own record; it tightens by itself as the planner adopts markers.
+- **Steps stay STRINGS.** Making them objects would break `_steps_text`,
+  `_plan_substance`, `_self_consistency_findings` and every keyword check that
+  reads a step's prose (D1 looks for "fillet", D4 for "shell"), for no gain.
+- **`unknown_action` bounces to the PLANNER, and there is no free-form escape
+  hatch.** The builder cannot invent an action and must not improvise around a
+  missing one — improvising is exactly the free-form generation the catalog
+  removes. Only the planner can choose a different operation, so the build ends
+  and `_build_geometry_with_replan` replans, re-gates and rebuilds, bounded by
+  `MAX_ACTION_BOUNCES`. The gate re-runs each round because a replan is a new
+  plan. `build_and_review` hands the bounce straight back rather than reviewing:
+  critiquing an unbuildable part is worse than useless, since the critique's
+  audience is the builder and no instruction to the builder can conjure an
+  action.
+- **Slot rendering is a security property, not a nicety.** Names are `repr`'d,
+  never spliced. A body name carrying a quote and a statement would otherwise
+  terminate the literal and become executable — handing free-form Python back
+  through the side door and defeating the entire mechanism. Tested in both
+  directions, because refusing `Mug Body` or `Body-2` would push the builder
+  back to writing code.
+- **A mistyped action id is answered locally; only a genuinely absent operation
+  bounces.** The planner is not involved in a typo. Slot errors are answered
+  the same way and cost no Fusion round-trip, which is the point of the engine.
+- **The catalog defines what the system can build.** Seeding it thinly makes
+  the machine reliable and narrow, and that trade is the reason the bounce path
+  exists at all: it is how you find out which action to write next.
 
 ## Builder reliability
 

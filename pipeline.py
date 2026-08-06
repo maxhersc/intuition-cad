@@ -70,6 +70,7 @@ from pathlib import Path
 
 
 import design_checks
+import fusion_actions
 import llm
 from llm import (
     PipelineCancelled,
@@ -128,6 +129,13 @@ MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 # path answers those without spending anything at all.
 MAX_API_LOOKUPS        = 8
 
+# Replans allowed when the plan names a build action the catalog does not have.
+# Matched to MAX_DESIGN_REVISIONS: the failure mode is the same one
+# `_plan_substance` was written for — a planner that answers by RENAMING the
+# action rather than choosing a different operation would bounce forever, at
+# 60-1000 s a call.
+MAX_ACTION_BOUNCES     = 2
+
 # ─── Per-agent output contract: tool -> required fields ───────────────────────
 AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
     "orchestrator": {
@@ -148,11 +156,13 @@ AGENT_TOOL_SPECS: dict[str, dict[str, list[str]]] = {
         "pause":   ["question"],
     },
     "geometryAgent": {
-        "run_script": ["script"],
-        "get_state":  [],
-        "lookup_api": ["query"],
-        "done":       [],
-        "pause":      ["question"],
+        "run_action":     ["action", "args"],
+        "run_script":     ["script"],
+        "get_state":      [],
+        "lookup_api":     ["query"],
+        "unknown_action": ["action", "why"],
+        "done":           [],
+        "pause":          ["question"],
     },
     "analysisAgent": {
         "verdict": ["pass"],
@@ -217,6 +227,12 @@ class BuildOutcome:
     recurring: list[tuple[str, int]] = field(default_factory=list)
     #: The error the build ended on, if its last script failed.
     final_error: str = ""
+    #: Set when `ended` is "unknown_action": what the plan asked for that the
+    #: catalog does not have. The builder cannot invent an action and must not
+    #: improvise around one, so this goes back to the PLANNER — which is the
+    #: only participant that can choose a different operation.
+    missing_action: str = ""
+    missing_action_why: str = ""
 
 
 @dataclass
@@ -1743,6 +1759,63 @@ def run_builder(
             log(agent_name, decision, {"status": "success", "stdout": answer})
             continue
 
+        if tool == "unknown_action":
+            # The plan asked for something the catalog cannot build. The
+            # builder must NOT improvise around it — improvising is exactly the
+            # free-form code generation the catalog exists to remove — and it
+            # cannot invent an action either. Only the planner can choose a
+            # different operation, so the build ends here and goes back to it.
+            missing = str(decision.get("action") or "").strip()
+            why = str(decision.get("why") or "").strip()
+            emit("note", text=f"plan needs an action this system lacks: {missing}")
+            log(agent_name, decision, {"status": "unknown_action",
+                                       "action": missing, "why": why})
+            outcome = _record_outcome(ctx, phase, "unknown_action", steps, "")
+            outcome.missing_action = missing
+            outcome.missing_action_why = why
+            return outcome
+
+        if tool == "run_action":
+            action_id = str(decision.get("action") or "").strip()
+            action = fusion_actions.get(action_id)
+            if action is None:
+                # A mistyped id is the builder's own error and is answered here
+                # rather than bounced: the planner is not involved in a typo,
+                # and `unknown_action` is the deliberate way to escalate.
+                close = fusion_actions.suggest(action_id)
+                hint = f" Did you mean `{close[0]}`?" if close else ""
+                message = (
+                    f"There is no action `{action_id}`.{hint} The actions are: "
+                    + ", ".join(fusion_actions.ids())
+                    + ". If the plan genuinely needs an operation none of these "
+                    + "perform, call unknown_action so the planner can revise it.")
+                steps.append({"tool": "run_action", "thought": thought,
+                              "status": "failure", "error": message,
+                              "preflight": True})
+                emit("note", detail=True, text=f"no such action: {action_id}")
+                log(agent_name, decision, {"status": "failure", "error": message})
+                continue
+            try:
+                script = fusion_actions.render(action, decision.get("args"))
+            except fusion_actions.ActionError as exc:
+                # Recorded with preflight=True so the override that stops a
+                # heuristic blocking a build forever counts these too: slot
+                # validation is a heuristic about the agent's arguments in
+                # exactly the way check_script is a heuristic about its code.
+                steps.append({"tool": "run_action", "thought": thought,
+                              "status": "failure",
+                              "error": f"{llm.PREFLIGHT_BULLET}{exc}",
+                              "preflight": True})
+                emit("note", detail=True, text=f"{action_id}: {exc}")
+                log(agent_name, decision, {"status": "failure", "error": str(exc)})
+                continue
+            emit("note", detail=True, text=f"action {action_id}")
+            # From here it is an ordinary script: rendered from a template the
+            # test suite drives through check_script, so the preflight below is
+            # a formality for it — and must stay, because a template referring
+            # to a body that does not exist is still a real failure.
+            decision = {**decision, "script": script}
+
         # tool == "run_script"
         script = decision["script"]
         llm._print_script_panel(script)
@@ -1975,7 +2048,60 @@ def _escalate_cap(phase: str, issues: list[str], reason: str = "") -> str:
     return "" if answer.startswith("(no answer") else answer
 
 
-def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> None:
+def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
+    """Build the geometry, replanning if the plan names an action we lack.
+
+    The builder cannot invent an action and must not improvise around one, so
+    the only participant that can resolve it is the planner. That is the loop:
+    build -> the plan asked for something unbuildable -> replan with that fact
+    -> re-gate -> build again.
+
+    Bounded like every other loop here, and for the same reason `_plan_substance`
+    exists: a planner that answers by renaming the action rather than choosing a
+    different operation would otherwise bounce forever, at 60-1000 s a call.
+    The gate re-runs each round because a replan is a new plan — `check_plan`
+    catches a second unbuildable action before any build step is spent on it,
+    which is the whole reason the planner is shown the catalog.
+    """
+    outcome = build_and_review("geometryAgent", ctx, "geometry", log)
+    for _ in range(MAX_ACTION_BOUNCES):
+        if outcome is None or outcome.ended != "unknown_action":
+            return
+        missing = outcome.missing_action or "an unnamed action"
+        emit("note", text=f"replanning — the plan needs `{missing}`, "
+                          f"which this system cannot build")
+        feedback = [
+            f"The geometry builder could not execute this plan: it asks for "
+            f"`{missing}`, which is not one of the build actions this system "
+            f"has. " + (f"The builder said: {outcome.missing_action_why} "
+                        if outcome.missing_action_why else "")
+            + "Re-plan that step using only the actions listed for you. If the "
+              "part genuinely cannot be made without that operation, say so in "
+              "design_intent rather than renaming it."
+        ]
+        raise_if_cancelled()
+        ctx.stage = STAGES[1]
+        stage_plan(ctx, feedback=feedback, log=log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[2]
+        stage_design_gate(ctx, log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[3]
+        outcome = build_and_review("geometryAgent", ctx, "geometry", log)
+
+    if outcome is not None and outcome.ended == "unknown_action":
+        raise PipelineError(
+            f"The plan still needs `{outcome.missing_action}`, which this "
+            f"system has no build action for, after "
+            f"{MAX_ACTION_BOUNCES} replan(s). The available actions are: "
+            + ", ".join(fusion_actions.ids())
+            + ". Either the request needs an operation that has to be added to "
+              "fusion_actions.py, or the plan needs to reach the same shape a "
+              "different way.")
+
+
+def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
+                     log) -> "BuildOutcome | None":
     """Build, then loop analysis -> critique -> rebuild until pass or budget.
 
     Four things end the loop besides a pass, and all four hand back to the
@@ -2005,6 +2131,15 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str, log) -> 
                           max_steps=budget)
     budget -= outcome.steps_used
     rebuilt = False
+
+    # The plan asked for an operation the catalog does not have. Reviewing what
+    # got built would be reviewing a part that was never finishable, and
+    # critiquing it is worse — the critic proposes fixes to the BUILDER, and no
+    # instruction to the builder can conjure an action. Hand straight back so
+    # the caller can put it to the planner, which is the only participant that
+    # can choose a different operation.
+    if outcome.ended == "unknown_action":
+        return outcome
 
     issues: list[str] = []
     reason = ""
@@ -2237,7 +2372,7 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         stage_design_gate(ctx, log)
         raise_if_cancelled()
         ctx.stage = STAGES[3]
-        build_and_review("geometryAgent", ctx, "geometry", log)
+        _build_geometry_with_replan(ctx, log)
         raise_if_cancelled()
         ctx.stage = STAGES[4]
         stage_materials_planning(ctx, log=log)
