@@ -128,6 +128,24 @@ Two gotchas that bite constantly:
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.
+- `keepawake.py` — the `caffeinate` behind `/awake`, and the release that has
+  to follow it. No model and no Fusion, like `filepicker.py`. A run this file
+  measures at 36–61 minutes, spent idle at the keyboard while the gateway
+  queues, outlasts any default sleep timer, and a machine that sleeps mid-run
+  takes the run with it — the bridge stops being polled and the call in flight
+  dies, which reads exactly like the outage the top of this file says not to
+  treat as a bug. Three things are load-bearing. **The release is in
+  `Shell._run`'s `finally`, not on its success path**: "until the design is
+  finished or cancelled" is one condition, and a run that died on a
+  `PipelineError` must not leave the machine awake as its legacy. **It is
+  started with `-w <our pid>`**, because `atexit` does not run on a `SIGKILL`
+  and an orphaned `caffeinate` holds the machine awake indefinitely with
+  nothing left on screen to explain it; that flag makes the OS end it whatever
+  happens here. And **it is an enhancement**, the bargain `filepicker.py`
+  already makes — a machine with no `caffeinate` gets one line saying so and an
+  otherwise unchanged run. `-d` is deliberately not passed: what has to survive
+  is the polling and the HTTPS call, and an hour of backlight is the battery
+  this exists to spend on the run instead.
 - `agents/` — one file per agent, each an `INSTRUCTIONS` string, plus the shared
   `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `tui.py` — **the terminal UI, and the only thing that decides what a user
