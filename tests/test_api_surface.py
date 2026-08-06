@@ -518,8 +518,9 @@ check("lookup_api is a declared geometryAgent tool",
       "lookup_api" in pipeline.AGENT_TOOL_SPECS["geometryAgent"])
 check("lookup_api is a declared materialsAgent tool",
       "lookup_api" in pipeline.AGENT_TOOL_SPECS["materialsAgent"])
-check("it requires a query field",
-      pipeline.AGENT_TOOL_SPECS["geometryAgent"]["lookup_api"] == ["query"])
+check("it requires a query field, typed as a string",
+      pipeline.AGENT_TOOL_SPECS["geometryAgent"]["lookup_api"] == {"query": str},
+      str(pipeline.AGENT_TOOL_SPECS["geometryAgent"]["lookup_api"]))
 check("there is a lookup cap", pipeline.MAX_API_LOOKUPS > 0)
 check("the cap leaves most of the phase for building",
       pipeline.MAX_API_LOOKUPS < pipeline.MAX_PHASE_BUILDER_STEPS // 4,
