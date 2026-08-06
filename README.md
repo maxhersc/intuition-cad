@@ -89,7 +89,13 @@ returned type and never the member), and a **member that does not exist**
 (`adsk.core.VisualStyles.ShadedWithEdgesVisualStyle`, which suggests the real
 name instead). Both cost a Fusion round-trip each time they reach it.
 
-Entirely optional: with no table, both checks stay silent and the preflight is
+The same table also reaches the builders two ways. **Push:** when Fusion says
+`X has no attribute 'y'`, the reply now carries what `X` really has — no extra
+agent call, since the answer is already on disk. **Pull:** a `lookup_api` tool
+they can call before writing, capped by `MAX_API_LOOKUPS` because a lookup
+costs a build step like any other.
+
+Entirely optional: with no table, all of this stays silent and the preflight is
 exactly what it always was. Re-run it after updating Fusion — the table records
 the build it was read from, and `fusion_selftest.py` reports when that no
 longer matches.

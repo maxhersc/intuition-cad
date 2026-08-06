@@ -820,5 +820,65 @@ check("the escalation names the real reason, not the review count",
       stuck.build_outcome is not None
       and stuck.build_outcome.scripts_run == 0)
 
+section("lookup_api is bounded — a lookup costs a build step like any other")
+
+# Alternating lookup / script on purpose. A builder that ONLY looks things up
+# is already stopped by the idle guard at STALL_IDLE_STEPS, several steps
+# before the lookup cap could bite; interleaving real work resets that counter,
+# which is the shape MAX_API_LOOKUPS exists for and the only one that reaches
+# it. Without the cap this build spends half its phase reading documentation.
+lookup_prompts: list[str] = []
+
+
+def _lookup_then_build(agent, prompt, image_path=None, status=None):
+    turn = len(lookup_prompts)
+    lookup_prompts.append(prompt)
+    if turn >= 2 * pipeline.MAX_API_LOOKUPS + 4:
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "enough", "tool": "done", "summary": "built"}), agent)
+    if turn % 2 == 0:
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "check the API", "tool": "lookup_api",
+             "query": "ExtrudeFeatures"}), agent)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "build it", "tool": "run_script",
+         "script": "print('ok')"}), agent)
+
+
+_saved_decision = pipeline.get_agent_decision
+pipeline.get_agent_decision = _lookup_then_build
+budgeted = pipeline.PipelineContext(brief="mug")
+budgeted.plan, budgeted.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+budgeted.state = STATE
+budget_outcome = pipeline.run_builder("geometryAgent", budgeted, "geometry",
+                                      None, lambda *a, **k: None)
+pipeline.get_agent_decision = _saved_decision
+
+# The step history is what the next prompt is built from, so reading the
+# refusal back out of a PROMPT proves the thing that matters: the agent is told
+# its budget is gone. A refusal recorded but never rendered would leave the
+# builder asking again every other step for the rest of the phase.
+last_prompt = lookup_prompts[-1]
+attempted = last_prompt.count("lookup_api('ExtrudeFeatures') -> ")
+refused = last_prompt.count("LOOKUP BUDGET SPENT")
+answered = attempted - refused
+
+check("the builder tried to look things up more often than the cap allows",
+      attempted > pipeline.MAX_API_LOOKUPS,
+      f"{attempted} attempts against a cap of {pipeline.MAX_API_LOOKUPS} — "
+      f"fewer would not exercise the cap at all")
+check("  ...exactly MAX_API_LOOKUPS were answered",
+      answered == pipeline.MAX_API_LOOKUPS,
+      f"{answered} answered, {refused} refused, cap "
+      f"{pipeline.MAX_API_LOOKUPS}")
+check("  ...the rest were REFUSED, not quietly answered", refused >= 1,
+      "answering past the cap would leave MAX_API_LOOKUPS describing nothing")
+check("  ...and the refusal reaches the agent, telling it to build instead",
+      "run_script" in last_prompt.split("LOOKUP BUDGET SPENT")[-1][:400],
+      "a refusal recorded but never rendered leaves it asking every step")
+check("  ...while the build kept running scripts throughout",
+      budget_outcome.scripts_run >= pipeline.MAX_API_LOOKUPS,
+      f"{budget_outcome.scripts_run} scripts")
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=134))
+raise SystemExit(report(min_checks=138))

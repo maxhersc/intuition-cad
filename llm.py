@@ -1017,7 +1017,15 @@ def _unknown_adsk_members(tree: ast.AST) -> list[str]:
         if members is None or member in members:
             continue
         close = difflib.get_close_matches(member, sorted(members), n=1, cutoff=0.6)
-        hint = f" Did you mean `{close[0]}`?" if close else ""
+        if close:
+            hint = f" Did you mean `{close[0]}`?"
+        else:
+            # No near miss means the agent is not one letter out, it is in the
+            # wrong place entirely — so the real members are the useful reply.
+            # Fewer than a lookup would show: several of these can land in one
+            # message, and this is a rejection the agent has to read in full.
+            listed = fusion_api_surface.describe_class(qualname, shown=16)
+            hint = f" {listed}" if listed else ""
         problems[
             f"`adsk.{qualname}.{member}` does not exist — this Fusion's "
             f"`{qualname}` has no member `{member}`.{hint}"
@@ -1396,7 +1404,47 @@ def explain_fusion_error(error: str, script: str = "",
                if member else "parentheses and any arguments.")
         )
 
+    # `X has no attribute 'y'` is accurate and gives the agent nothing to act
+    # on: it repeats the name that failed and never offers the one that works.
+    # This add-in's log carries 41 failures of
+    # `VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'` and 58 of
+    # `deleteMe`, and no amount of retrying finds
+    # `ShadedWithVisibleEdgesOnlyVisualStyle`. With a generated surface the
+    # answer is already on disk when the error arrives, so supplying it here
+    # costs NO agent call — which is what makes this worth more than a lookup
+    # tool the agent has to know to reach for. Silent without a table.
+    missing_attr = _MISSING_ATTRIBUTE.search(text)
+    if missing_attr:
+        holder, wanted = missing_attr.group(1), missing_attr.group(2)
+        note = fusion_api_surface.members_note(holder, wanted)
+        if note:
+            notes.append(note)
+
     return "\n".join(notes)
+
+
+#: `X has no attribute 'y'`, in the three shapes Python and SWIG produce it:
+#: a bare class name (Fusion's own), `'X' object has no attribute`, and
+#: `type object 'X' has no attribute`.
+_MISSING_ATTRIBUTE = re.compile(
+    r"(?:type object )?'?(\w+)'?(?: object)? has no attribute '(\w+)'")
+
+
+def api_lookup(query: str) -> str:
+    """Answer a builder's `lookup_api` call against the generated surface.
+
+    A thin seam on purpose: the pipeline calls this rather than reaching into
+    `fusion_api_surface`, so the tool has one place to be mocked and one place
+    to change if the table is ever sourced differently.
+
+    This is the PULL half, and it is the weaker one. It only helps a builder
+    that knows it is unsure, and the logged failures are the opposite —
+    20260728_224517 re-sent an identical `pointOnEdge(0.5)` four times without
+    ever doubting it. The push half (`explain_fusion_error`, `check_script`)
+    reaches that builder and costs no step; this reaches the one that hesitates
+    before writing, which is the cheaper problem but a real one.
+    """
+    return fusion_api_surface.lookup(query)
 
 
 def state_digest(state: dict | None) -> str:
