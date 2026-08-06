@@ -46,6 +46,7 @@ from rich.live import Live
 from rich.text import Text
 
 import filepicker
+import keepawake
 import llm
 
 console: Console = llm.console
@@ -1262,6 +1263,16 @@ def run_demo(text: str, sink, pipeline) -> None:
 # on every run. See filepicker.py for why the dialog is an enhancement rather
 # than a dependency, and why `/image <path>` has to keep working without one.
 #
+# `/awake` runs `caffeinate` for the length of the run. A build measured in
+# CLAUDE.md at 36–61 minutes, spent idle at the keyboard waiting on a gateway
+# that queues for minutes, is longer than any default sleep timer — and a
+# machine that sleeps mid-run takes the run with it. It is released when the
+# run ends, on `/awake off`, and on the way out (`/exit`, ctrl-c), because a
+# keep-awake still holding after the thing it was protecting has finished is
+# worse than none at all: the machine just stops sleeping and nothing says why.
+# See keepawake.py, which is `filepicker.py`'s bargain again — an enhancement
+# that says so plainly on a machine with no `caffeinate` to run.
+#
 # `/help` belongs in this table rather than only in `_command`. It was handled,
 # and documented in README's command table, and absent here — so the completer
 # never offered it and `show_help` never listed it, which is the one command a
@@ -1269,6 +1280,7 @@ def run_demo(text: str, sink, pipeline) -> None:
 
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
+    "/awake": "keep the machine awake until the run ends",
     "/stop":  "stop the current run",
     "/help":  "show this list",
     "/clear": "clear the screen",
@@ -1280,6 +1292,11 @@ COMMANDS: dict[str, str] = {
 #: dropping the reference there would silently change what the run is working
 #: from — so there has to be a way to say "not this one any more".
 CLEAR_WORDS = {"clear", "none", "off", "remove", "-"}
+
+#: `/awake` arguments that RELEASE rather than hold. The same vocabulary as
+#: `/image`, plus the word this project has already taught the user for ending
+#: something: `/awake stop` is what a hand types after `/stop`.
+AWAKE_OFF_WORDS = CLEAR_WORDS | {"stop"}
 
 
 class Attachment:
@@ -1371,6 +1388,46 @@ def pick_and_attach(attachment: Attachment) -> Text:
                         attachment)
 
 
+def run_awake(arg: str, keeper: keepawake.Keeper) -> Text:
+    """Apply an `/awake` argument, and return the line that reports it.
+
+    Both front ends call this rather than each spelling out the same three
+    branches, for the reason `attach_image` exists: `/image` was written twice
+    and the two copies were one edit away from disagreeing about what the
+    command does.
+
+    An argument that is neither empty nor a release word is REFUSED rather than
+    read as bare `/awake`. Taking `/awake 20m` as "hold it indefinitely" would
+    answer a request for a timeout by silently doing something else, and this
+    command's whole contract is about when it lets go.
+    """
+    arg = arg.strip().lower()
+    if arg in AWAKE_OFF_WORDS:
+        return _line(keeper.stop().message)
+    if arg:
+        return _line(f"unknown argument {arg!r} — /awake, or /awake off")
+    result = keeper.start()
+    line = _line(result.message)
+    if result.active:
+        line.append("\n" + " " * (_INDENT + 2)
+                    + "released when the run ends (/awake off to do it now)",
+                    style=FAINT)
+    return line
+
+
+def release_awake(keeper: keepawake.Keeper) -> Text | None:
+    """Let the machine sleep again now the run is over.
+
+    Returns None when nothing was being held. Reporting a release that did not
+    happen would put a line about `caffeinate` at the end of every run a user
+    never asked to stay awake for, which is the kind of output this UI's own
+    rule — if a user could not act on it, it belongs behind verbose — exists to
+    keep out.
+    """
+    result = keeper.stop()
+    return _line(result.message) if result.changed else None
+
+
 def _slash_completer():
     """Completions for `/`-prefixed input, and nothing otherwise.
 
@@ -1411,7 +1468,8 @@ def show_help() -> None:
 
 
 def run_command(name: str, renderer: Renderer,
-                attachment: Attachment | None = None) -> bool:
+                attachment: Attachment | None = None,
+                keeper: keepawake.Keeper | None = None) -> bool:
     """Handle a slash command. Returns False when the user wants to quit."""
     text = name
     name = text.split()[0].lower()
@@ -1433,6 +1491,9 @@ def run_command(name: str, renderer: Renderer,
             # and the dialog is modal to the user anyway.
             console.print(_line("opening the file picker..."))
             console.print(pick_and_attach(attachment))
+    elif name == "/awake":
+        keeper = keeper if keeper is not None else keepawake.Keeper()
+        console.print(run_awake(text[len(text.split()[0]):], keeper))
     elif name == "/help":
         show_help()
     elif name == "/clear":
@@ -1504,6 +1565,10 @@ class Shell:
         #: True while the file dialog is open. A run must not start under it —
         #: see `submit`.
         self.picking = False
+        #: The `caffeinate` `/awake` holds. Released in `_run`'s finally, so a
+        #: run that ended any way at all — done, stopped, cancelled, failed —
+        #: lets the machine sleep again.
+        self.awake = keepawake.Keeper()
 
         # The renderer prints into a buffer this app draws, rather than to the
         # terminal — otherwise its output would land underneath the layout.
@@ -1656,6 +1721,12 @@ class Shell:
         except Exception as exc:        # noqa: BLE001 — top-level worker guard
             self._fail(str(exc), "✗")
         finally:
+            # In the `finally`, not on the success path: "until the design is
+            # finished OR cancelled" is one condition, and a run that died on a
+            # PipelineError must not leave the machine awake as its legacy.
+            note = release_awake(self.awake)
+            if note is not None:
+                self.say(note)
             self.renderer.running = False
             self.worker = None
             self.invalidate()
@@ -1725,6 +1796,8 @@ class Shell:
             self.app.exit()
         elif name == "/image":
             self._image(text)
+        elif name == "/awake":
+            self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/help":
             body = Text()
             for cmd, blurb in COMMANDS.items():
@@ -1844,7 +1917,13 @@ class Shell:
         self.pipeline.set_event_sink(self._capture)
         self.pipeline.set_ask_handler(self._ask)
         self.say(_banner_renderable(80))
-        self.build().run()
+        try:
+            self.build().run()
+        finally:
+            # `/exit` and ctrl-c both leave the app here. `atexit` would catch
+            # this too, but only on the way out of the interpreter — releasing
+            # when the UI closes is the moment the user is actually watching.
+            self.awake.stop()
 
 
 def _user_box(text: str, width: int):
@@ -1889,41 +1968,54 @@ def _plain_main(pipeline, args) -> None:
     banner()
     history: list[dict] = []
     attachment = Attachment()
-    while True:
-        text = message_box(renderer)
-        if text is None or text.lower() in {"/exit", "/quit"}:
-            break
-        if not text:
-            continue
-        if text.startswith("/"):
-            if not run_command(text, renderer, attachment):
+    keeper = keepawake.Keeper()
+    # The whole REPL is wrapped, not each way out of it: `/exit`, an EOF, a
+    # ctrl-c out of the prompt and an exception are four exits, and a keeper
+    # released at three of them is the bug this is guarding against.
+    try:
+        while True:
+            text = message_box(renderer)
+            if text is None or text.lower() in {"/exit", "/quit"}:
                 break
-            continue
-        renderer.reset()
-        llm.reset_cancel()
-        try:
-            if args.demo:
-                renderer.running = True
-                run_demo(text, renderer.handle, pipeline)
-            else:
-                reply = pipeline.handle_input(text, history,
-                                              reference_image=attachment.path)
-                if reply:
-                    console.print()
-                    for chunk in textwrap.wrap(_flat(reply),
-                                               max(24, _width() - _INDENT - 2)):
-                        console.print(Text(" " * (_INDENT + 2) + chunk, style=NORM))
-                    console.print()
-        except pipeline.PipelineCancelled:
-            renderer.fail("Stopped.", mark="■")
-        except pipeline.PipelineError as exc:
-            renderer.fail(exc)
-        except KeyboardInterrupt:
-            renderer.fail("Stopped.", mark="■")
-        except Exception as exc:        # noqa: BLE001 — top-level REPL guard
-            renderer.fail(exc)
-        finally:
-            renderer.close()
+            if not text:
+                continue
+            if text.startswith("/"):
+                if not run_command(text, renderer, attachment, keeper):
+                    break
+                continue
+            renderer.reset()
+            llm.reset_cancel()
+            try:
+                if args.demo:
+                    renderer.running = True
+                    run_demo(text, renderer.handle, pipeline)
+                else:
+                    reply = pipeline.handle_input(text, history,
+                                                  reference_image=attachment.path)
+                    if reply:
+                        console.print()
+                        for chunk in textwrap.wrap(_flat(reply),
+                                                   max(24, _width() - _INDENT - 2)):
+                            console.print(Text(" " * (_INDENT + 2) + chunk,
+                                               style=NORM))
+                        console.print()
+            except pipeline.PipelineCancelled:
+                renderer.fail("Stopped.", mark="■")
+            except pipeline.PipelineError as exc:
+                renderer.fail(exc)
+            except KeyboardInterrupt:
+                renderer.fail("Stopped.", mark="■")
+            except Exception as exc:    # noqa: BLE001 — top-level REPL guard
+                renderer.fail(exc)
+            finally:
+                renderer.close()
+                # The run is over however it ended, which is exactly the
+                # condition `/awake` was armed against.
+                note = release_awake(keeper)
+                if note is not None:
+                    console.print(note)
+    finally:
+        keeper.stop()
 
 
 def main(pipeline=None) -> None:

@@ -14,6 +14,7 @@ never been run is the one thing this file exists to prevent.
 """
 
 import io
+import sys
 import threading
 import time
 
@@ -35,37 +36,66 @@ import tui
 TIMEOUT = 90.0
 
 
-def drive(steps, demo=True, output=None):
+def _app_running(shell):
+    """True once the app exists and is drawing. Read off the shell rather than
+    a local, because `via_run` builds it out of this function's reach."""
+    return shell.app is not None and shell.app.is_running
+
+
+def drive(steps, demo=True, output=None, via_run=False):
     """Run the shell headlessly, feeding *steps* — (predicate, text) pairs.
 
     Each step waits for its predicate then sends its text, so the script tracks
     what the pipeline is actually doing instead of racing it on sleeps.
+
+    `via_run` enters through `Shell.run` instead of driving the app this
+    function built. That is the only way to reach `run`'s own teardown — where
+    `/exit` releases the `/awake` keep-awake — since a drive that builds and
+    runs the app itself steps straight over it.
     """
     captured = io.StringIO()
     out = PlainTextOutput(captured) if output == "text" else DummyOutput()
     with create_pipe_input() as inp, create_app_session(input=inp, output=out):
         shell = tui.Shell(pipeline, demo=demo)
-        shell.say(tui._banner_renderable(80))
-        app = shell.build()
-        pipeline.set_event_sink(shell._capture)
-        pipeline.set_ask_handler(shell._ask)
+        if not via_run:                 # `run` says the banner and binds these
+            shell.say(tui._banner_renderable(80))
+            shell.build()
+            pipeline.set_event_sink(shell._capture)
+            pipeline.set_ask_handler(shell._ask)
 
         def script():
             deadline = time.monotonic() + TIMEOUT
+            while shell.app is None and time.monotonic() < deadline:
+                time.sleep(0.05)        # `via_run` builds it on the main thread
             for ready, text in steps:
                 while not ready(shell) and time.monotonic() < deadline:
                     time.sleep(0.05)
                 time.sleep(0.15)
                 inp.send_text(text)
             # Never leave the app running if the script fell through.
-            while time.monotonic() < deadline and app.is_running:
+            while time.monotonic() < deadline and _app_running(shell):
                 time.sleep(0.1)
-            if app.is_running:
-                app.exit()
+            if _app_running(shell):
+                shell.app.exit()
 
         thread = threading.Thread(target=script, daemon=True)
         thread.start()
-        app.run()
+        if via_run:
+            shell.run()
+        else:
+            shell.app.run()
+        # JOINED INSIDE THE PIPE'S CONTEXT, and this is not tidiness. A script
+        # thread that outlives its drive is the hazard the `/image` section
+        # below already records — except that one caught it as text arriving in
+        # a later drive, and this is the other half: the fd is closed and then
+        # REUSED by the next `create_pipe_input`, so a stale thread's trailing
+        # ctrl-c lands in an app that has not read a keystroke yet, which then
+        # exits before its first step is sent. That is what the `/awake`
+        # section met, and nothing about the failure pointed here — the drive
+        # simply returned a shell that had done nothing. Every thread joins in
+        # about a tenth of a second; the timeout is only so a stuck predicate
+        # cannot hang the suite.
+        thread.join(timeout=10)
     pipeline.set_event_sink(None)
     pipeline.set_ask_handler(None)
     return shell, captured.getvalue()
@@ -460,4 +490,43 @@ text = r5.tokens_text()
 check("both figures are present", "tokens" in text and ":" in text, text)
 check("  the run time reads as elapsed, not a timestamp", text.startswith("17:0"), text)
 
-raise SystemExit(report(min_checks=52))   # see the note in test_tui_layout.py
+section("/awake holds the machine, and the way out is what lets go")
+# `/exit` with nothing running is the one release no per-run `finally` can
+# make, and it lives in `Shell.run`'s teardown — so this is the one case that
+# has to enter through `run` rather than through the app it builds.
+# `test_keepawake.py` covers everything else; the stand-in command is there for
+# the same reason it is here, that this suite runs on machines which have never
+# had a `caffeinate` to start.
+import keepawake
+
+FAKE_AWAKE = [sys.executable, "-c", "import time; time.sleep(120)"]
+awake = {}
+real_keeper = keepawake.Keeper
+
+
+def fake_keeper(*args, **kwargs):
+    awake["keeper"] = real_keeper(FAKE_AWAKE)
+    return awake["keeper"]
+
+
+def once_awake(shell):
+    if shell.awake.active():
+        awake["held"] = True
+    return awake.get("held", False)
+
+
+keepawake.Keeper = fake_keeper
+try:
+    shell4, _ = drive([
+        (running, "/awake\r"),
+        (once_awake, "/exit\r"),
+    ], via_run=True)
+finally:
+    keepawake.Keeper = real_keeper
+
+check("the live app started the keep-awake on /awake", awake.get("held") is True)
+check("  it was the shell's own", awake.get("keeper") is shell4.awake)
+check("  and leaving released it, with no run whose end could have",
+      shell4.awake.active() is False)
+
+raise SystemExit(report(min_checks=55))   # see the note in test_tui_layout.py

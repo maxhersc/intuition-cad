@@ -194,6 +194,7 @@ Neither absence stops a run.
 | | |
 |---|---|
 | `/image` | attach a reference photo — opens the desktop's file picker |
+| `/awake` | keep the machine awake until the run ends (macOS) |
 | `/stop` | stop the current run (or press ctrl-c) |
 | `/help` | show the list |
 | `/clear` | clear the screen |
@@ -218,6 +219,20 @@ design gate see it while they decide and vet the form, and it becomes the
 request needs, which nothing could compare against before. The picker needs a
 desktop session and the downscaling needs `pillow`; without either the command
 still takes a path and the run is otherwise unchanged.
+
+**`/awake` runs `caffeinate` for the length of the run.** A build here is
+measured in tens of minutes — 36 and 61 minutes for the two longest logged —
+spent idle at the keyboard while the gateway queues, which is longer than any
+default sleep timer; a machine that sleeps mid-run takes the run with it. It is
+released the moment the run ends, however it ended, and on `/awake off`,
+`/exit` or ctrl-c. It is also started waiting on this process, so even a
+`kill -9` releases it rather than leaving something holding your machine awake
+with nothing on screen to say why.
+
+The screen is still free to sleep — what has to survive is the polling of
+`fusion_response.json` and the model call in flight, not the backlight.
+`caffeinate` is macOS's, and on any other machine the command says so and
+changes nothing; nothing about a run depends on it.
 
 Stopping is **cooperative**: it sets the flag `pipeline.raise_if_cancelled()`
 checks at stage boundaries and `llm.call_interruptibly()` checks during a
