@@ -1131,5 +1131,144 @@ check("  ...while the build kept running scripts throughout",
       budget_outcome.scripts_run >= pipeline.MAX_API_LOOKUPS,
       f"{budget_outcome.scripts_run} scripts")
 
+section("run_action — the builder fills slots instead of writing code")
+
+action_scripts: list[str] = []
+
+
+def _fake_action_run(script):
+    action_scripts.append(script)
+    return {"status": "success", "stdout": "", "state": STATE,
+            "render_updated": False}
+
+
+ACTION_TURNS = [
+    {"tool": "run_action", "action": "revolve_profile",
+     "args": {"body_name": "MugBody", "rim_dia_mm": 85, "foot_dia_mm": 72,
+              "height_mm": 95}},
+    {"tool": "run_action", "action": "shell_bodies",           # typo
+     "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}},
+    {"tool": "run_action", "action": "shell_body",
+     "args": {"body_name": "MugBody", "wall_mm": -3, "open_face": "top"}},
+    {"tool": "run_action", "action": "shell_body",
+     "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}},
+    {"tool": "done", "summary": "built"},
+]
+action_prompts: list[str] = []
+
+
+def _drive_actions(agent, prompt, image_path=None, status=None):
+    action_prompts.append(prompt)
+    turn = ACTION_TURNS[min(len(action_prompts) - 1, len(ACTION_TURNS) - 1)]
+    return pipeline.parse_agent_output(
+        json.dumps({"thought": "…", **turn}), agent)
+
+
+_saved_decision, _saved_run = pipeline.get_agent_decision, pipeline.run_script_in_fusion
+pipeline.get_agent_decision = _drive_actions
+pipeline.run_script_in_fusion = _fake_action_run
+acted = pipeline.PipelineContext(brief="mug")
+acted.plan, acted.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+acted.state = STATE
+action_outcome = pipeline.run_builder("geometryAgent", acted, "geometry", None,
+                                      lambda *a, **k: None)
+pipeline.get_agent_decision, pipeline.run_script_in_fusion = _saved_decision, _saved_run
+
+check("a valid action reaches Fusion as a rendered script",
+      len(action_scripts) == 2, f"{len(action_scripts)} scripts sent")
+check("  ...rendered from the template, not the agent",
+      action_scripts and "revolveFeatures" in action_scripts[0],
+      (action_scripts[0][:80] if action_scripts else ""))
+check("  ...with the slot value converted by the template, not the agent",
+      action_scripts and "val_deg(360)" in action_scripts[0])
+
+last = action_prompts[-1]
+check("a mistyped action id is answered without a Fusion round-trip",
+      "no action `shell_bodies`" in last, "")
+check("  ...with the real action suggested",
+      "Did you mean `shell_body`" in last,
+      "`shell_body` alone is a SUBSTRING of the typo `shell_bodies`, so a bare containment check passes with no suggestion at all")
+check("a bad slot value is answered naming the slot",
+      "wall_mm" in last and "positive" in last, "")
+check("  ...and neither wasted a Fusion call", len(action_scripts) == 2,
+      "a slot error must cost no round-trip — that is the point of the engine")
+check("the build still completed", action_outcome.ended == "done",
+      action_outcome.ended)
+
+
+section("unknown_action bounces the plan back to the planner")
+
+
+def _bounce(agent, prompt, image_path=None, status=None):
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "no action engraves text", "tool": "unknown_action",
+         "action": "emboss_text", "why": "step 4 asks for engraved text"}), agent)
+
+
+_saved_decision = pipeline.get_agent_decision
+pipeline.get_agent_decision = _bounce
+bouncing = pipeline.PipelineContext(brief="mug")
+bouncing.plan, bouncing.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+bouncing.state = STATE
+bounce_outcome = pipeline.build_and_review("geometryAgent", bouncing, "geometry",
+                                           lambda *a, **k: None)
+pipeline.get_agent_decision = _saved_decision
+
+check("build_and_review hands the bounce straight back",
+      bounce_outcome is not None and bounce_outcome.ended == "unknown_action",
+      getattr(bounce_outcome, "ended", None))
+check("  ...naming the action the plan needs",
+      bounce_outcome.missing_action == "emboss_text")
+check("  ...and why", "engraved text" in bounce_outcome.missing_action_why)
+check("  ...WITHOUT reviewing or critiquing an unbuildable part",
+      "analysisAgent" not in CALLS[-3:] if len(CALLS) >= 3 else True,
+      "critiquing it is worse than useless — no instruction to the builder "
+      "can conjure an action")
+
+
+section("the replan loop is bounded")
+
+for label, bounces_forever, expect_error in [
+    ("a planner that fixes the step", False, False),
+    ("a planner that keeps asking for it", True, True),
+]:
+    rounds = {"n": 0}
+
+    def _bar(agent_name, ctx, phase, log, _forever=bounces_forever, _r=rounds):
+        _r["n"] += 1
+        if _forever or _r["n"] == 1:
+            out = pipeline.BuildOutcome(phase=phase, ended="unknown_action")
+            out.missing_action = "emboss_text"
+            return out
+        return None
+
+    _saved = (pipeline.build_and_review, pipeline.stage_plan,
+              pipeline.stage_design_gate)
+    pipeline.build_and_review = _bar
+    pipeline.stage_plan = lambda ctx, feedback=None, log=None: PLAN_V2
+    pipeline.stage_design_gate = lambda ctx, log: {"pass": True}
+    replanned = pipeline.PipelineContext(brief="mug")
+    replanned.plan = PLAN_V2
+    raised = None
+    try:
+        pipeline._build_geometry_with_replan(replanned, lambda *a, **k: None)
+    except pipeline.PipelineError as exc:
+        raised = str(exc)
+    (pipeline.build_and_review, pipeline.stage_plan,
+     pipeline.stage_design_gate) = _saved
+
+    check(f"{label}: {'stops' if expect_error else 'proceeds'}",
+          bool(raised) == expect_error, (raised or "no error")[:120])
+    if expect_error:
+        check("  ...after the bounce cap, not forever",
+              rounds["n"] == pipeline.MAX_ACTION_BOUNCES + 1,
+              f"{rounds['n']} builds, cap {pipeline.MAX_ACTION_BOUNCES}")
+        check("  ...and says which action is missing",
+              "emboss_text" in raised)
+        check("  ...and lists what does exist", "revolve_profile" in raised)
+    else:
+        check("  ...having replanned exactly once", rounds["n"] == 2,
+              f"{rounds['n']} builds")
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=195))
+raise SystemExit(report(min_checks=210))
