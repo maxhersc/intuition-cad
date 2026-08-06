@@ -277,13 +277,11 @@ check("/exit releases it with no run in flight at all",
       dict(seen2).get("/exit") is True and keeper2.active() is False, f"{seen2}")
 
 section("the command is offered, not merely handled")
-# `/help` was handled, and documented in the README, and absent from COMMANDS —
-# so the completer never offered it and `show_help` never listed it.
 check("/awake is in the table both front ends read",
       "/awake" in tui.COMMANDS, f"{list(tui.COMMANDS)}")
 check("  with a blurb that says when it stops",
       "run ends" in tui.COMMANDS["/awake"], tui.COMMANDS["/awake"])
-check("  and it fits the column /help lays out",
+check("  and it fits the column the command list lays out",
       len("/awake") <= 8, "/awake")
 
 raise SystemExit(report(min_checks=38))

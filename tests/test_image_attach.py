@@ -313,12 +313,12 @@ def rendered(text) -> str:
     return buf.getvalue()
 
 
-check("/image is in the command table the completer and /help read from",
+check("/image is in the command table the completer reads from",
       "/image" in tui.COMMANDS and "picker" in tui.COMMANDS["/image"],
       f"{tui.COMMANDS}")
 # It was handled in _command and documented in README's table and missing from
 # COMMANDS, so the menu never offered it.
-check("  and /help lists itself now", "/help" in tui.COMMANDS)
+check("  and /help is not offered to users", "/help" not in tui.COMMANDS)
 
 if Image is not None:
     att = tui.Attachment()

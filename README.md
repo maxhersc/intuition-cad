@@ -202,7 +202,6 @@ Neither absence stops a run.
 | `/image` | attach a reference photo — opens the desktop's file picker |
 | `/awake` | keep the machine awake until the run ends (macOS) |
 | `/stop` | stop the current run (or press ctrl-c) |
-| `/help` | show the list |
 | `/clear` | clear the screen |
 | `/exit` | quit |
 
