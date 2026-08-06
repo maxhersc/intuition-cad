@@ -125,6 +125,10 @@ Two gotchas that bite constantly:
   which exist at all, read out of the running Fusion by a read-only probe. Feeds
   two `check_script` checks and degrades to silence with no generated table, so
   it is always an enhancement. See **Builder reliability**.
+- `revise.py` — "make it 20 mm taller" as one parameter assignment instead of
+  a rebuild. Pure functions over the parameter table the bridge already
+  exports; no model and no Fusion, like `design_checks.py`. See **The
+  parametric fast path** below.
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.
@@ -361,6 +365,98 @@ the dirty one while reporting a clean sheet. `tests/test_selftest.py` **executes
 that probe against a fake Fusion rather than miming it, which is the lesson
 `HELPER_PROBE` records: canned stdout meant the shipped script never ran, and a
 scoping bug in it went unnoticed.
+
+## The parametric fast path — the one edit shortcut a text editor cannot have
+
+**Every request this system received was built from nothing, including the
+ones that were explicitly edits.** The orchestrator triages *"make it 20 mm
+taller"* to `start_design` (its prompt lists exactly that phrasing),
+`handle_input` passed the brief and nothing else, `PipelineContext` had no
+field that could name a previous run, and `start_in_clean_document` then opened
+an **empty** document. So a follow-up re-derived the requirements from one
+sentence, re-planned the part, re-passed the design gate and rebuilt it from
+scratch — at the 36–61 minutes an iteration this file measures — with no access
+to the plan being amended or the operations that failed last time. The previous
+part stayed open in its own tab beside a new one that is a *different part*
+which happens to be taller. Design is iterative and iteration N+1 did not build
+on iteration N, which is the loop-closing failure above seen from the other end.
+
+**The fix was not a faster model, it was noticing what the artifact is.**
+Cursor's Fast Apply result is that for an EDIT most of the output is identical
+to the input, so you do not regenerate it — *the file you are editing is the
+draft*. In a text editor that has to become speculative decoding, because the
+artifact is text and the only way to change text is to emit text. A Fusion
+design is not text: it is a program with named inputs that Fusion re-executes
+on demand, and `format_state_for_prompt` already exports those inputs with
+their expressions (`Parameters: body_dia=85 mm, height=95 mm, wall=3.5 mm`).
+So the edit is **one parameter assignment and a recompute** — no planner, no
+gate, no builder, no agent call anywhere, including the orchestrator's triage.
+An hour becomes a second.
+
+`revise.plan_edit` resolves the request against that table and `_stray_qualifier`
+decides what it may not touch. Six things are load-bearing, and **every one of
+them was found by mutating the module rather than by reasoning about it** —
+seven guards passed their tests when deleted outright, which is the vacuity
+this file keeps recording:
+
+- **Refusing is the normal outcome and must stay cheap.** `plan_edit` returns a
+  `Refusal`, never a guess, and the caller runs the full pipeline. The
+  dangerous direction is the same one `research.targets` guards, only worse: a
+  false positive silently rewrites a dimension of the user's part, and unlike a
+  wasted replan there is **no review stage downstream** to catch it.
+- **A new part is not an edit, and telling them apart is the whole risk.**
+  "Make a mug 100 mm tall" carries a measurement and a dimension word and
+  resolves perfectly against an open mug's `height` — so without a guard the
+  fast path RESIZES the part the user had instead of designing the one they
+  asked for, and reports success. Two signals: the verb (`design`, `create`,
+  `redo`) and the article — *the* mug is the one on screen, *a* mug does not
+  exist yet. Each catches cases the other misses, and the verb check was
+  vacuous until "design **the** mug 20 mm taller" was added.
+- **An unrecognised qualifier refuses.** "Make the base 3 mm thicker" resolved
+  to `wall` — the keyword matched, `wall` was the plainest name, and the one
+  word saying WHICH feature was meant was never read. The base and the wall are
+  different things (`_cavity_findings` exists to tell them apart). A noun after
+  a determiner must be a parameter name component, a dimension word, a unit, or
+  a name for the whole part; `_part_names` supplies that last one from the spec
+  and the body names, without which "make the mug taller" refuses.
+- **Substring matching has a floor at both ends** (`_MIN_SUBSTRING_NAME`). A
+  design carrying a fillet radius `r` resolves "make it 20 mm talle**r**" onto
+  `r` and turns a 2 mm fillet into a 22 mm one. The same hole reappeared in
+  `_stray_qualifier`, where the one-character unit `m` made every word
+  containing an m "known" — "the mug", "the mount", "the rim" all passed, and
+  the guard quietly stopped covering most of what it was for.
+- **A derived parameter is never overwritten.** Setting `rimThickness = wall*2`
+  to a literal breaks the relationship the plan built, which is the opposite of
+  what a parametric edit is for.
+- **It is still checked, and it reports a parameter that drives nothing.**
+  `design_checks.check_geometry` runs on the result exactly as after a build —
+  a fast path that skipped the checks would be the "satisfies the spec and
+  still looks machine-made" failure arriving sooner. And a design can carry a
+  `height` no feature consumes (`20260728_213222` added five parameters and
+  hardcoded every millimetre anyway), so `revise.moved` compares volume and
+  says so; `None` rather than False when it cannot be told, the degradation
+  rule `_no_progress_scripts` follows.
+
+**The trigger is deterministic and touches nothing**, the discipline
+`research.should_research` already follows — it runs on every message including
+"hello", so anything it needs is something chat now needs too. Calling
+`ensure_fusion_ready()` ahead of it made every chat message raise on a machine
+with no add-in running, which is a working configuration for chat and for the
+whole suite; `test_image_attach` caught it. The stage is an **enhancement,
+never a dependency**: a `PipelineError` out of the bridge falls through to the
+full pipeline, which reports the same problem where it is actually fatal.
+
+Two traps worth knowing. **`test_revise`'s unit half passes with the call site
+deleted** — the miss this file already records for the settled-row chip at
+`_settle` and `format_history` at `run_builder` — so the second half drives the
+real `handle_input` with only the Fusion boundary faked and asserts on what
+happened: no agent call, one script, and the script being the edit. And
+`create_run_log_dir` used a bare `mkdir()` on a timestamp-to-the-second id,
+which was safe only while the sole thing making one took 36–61 minutes; two
+fast edits in the same second raised `FileExistsError` and took the edit down
+with it.
+
+`AI_CAD_FAST_EDIT=0` sends everything through the full pipeline.
 
 ## The loop has to close, or none of the design work below runs
 

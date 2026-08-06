@@ -2081,9 +2081,25 @@ def get_valid_tool_call(prompt: str) -> dict:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def create_run_log_dir(user_prompt: str) -> Path:
+    """A fresh directory for this run's log. Never collides, never overwrites.
+
+    The id is a timestamp to the second, which was safe for as long as the
+    only thing that made one was a pipeline run — those take 36-61 minutes, so
+    two in the same second was not a scenario. The parametric fast path is a
+    second end to end, and a bare `mkdir()` then raises FileExistsError on the
+    second edit and takes the edit down with it.
+
+    Suffixed rather than reused: a run's log is a record of one run, and two
+    of them writing `summary.txt` into the same directory would leave a file
+    describing neither.
+    """
     LOG_DIR.mkdir(exist_ok=True)
     run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir = LOG_DIR / run_id
+    suffix = 2
+    while run_dir.exists():
+        run_dir = LOG_DIR / f"{run_id}_{suffix}"
+        suffix += 1
     run_dir.mkdir()
     (run_dir / "request.txt").write_text(user_prompt + "\n", encoding="utf-8")
     return run_dir

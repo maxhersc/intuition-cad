@@ -456,7 +456,7 @@ this system's binding problem — 17 of 17 pipeline runs that reached
 
 | # | Change | Effort | Why it ranks here |
 |---|---|---|---|
-| 1 | **Parametric fast path** (3.5) | M | Turns an hour into a second for the commonest edit. Only possible because the artifact is parametric. |
+| 1 | ~~**Parametric fast path** (3.5)~~ — **BUILT**, see `revise.py` and CLAUDE.md | M | Turns an hour into a second for the commonest edit. Only possible because the artifact is parametric. |
 | 2 | **Carry the design forward on a revision** (3.1) | M | Without it there is no second iteration, so nothing converges. Prerequisite for #1's fallback. |
 | 3 | **`NURBS.md`** (3.6) | S | Days of work; removes a whole class of unbuildable output. |
 | 4 | **`/revert` to the run baseline** (3.4) | S | The baseline already exists. Cheapest trust mechanism available. |
