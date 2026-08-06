@@ -35,6 +35,11 @@ No markdown fences, no prose before or after. "thought" is always required.
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
 
+  Ask what this Fusion's API actually contains — a class, or whether a
+  member exists. Answered from the running Fusion's own API, not from memory.
+    {"thought": "...", "tool": "lookup_api", "query": "ShellFeatureInput"}
+    {"thought": "...", "tool": "lookup_api", "query": "adsk.fusion.BRepFace.normal"}
+
   Signal the geometry is complete and matches the plan
     {"thought": "...", "tool": "done", "summary": "one sentence on what was built"}
 
@@ -44,6 +49,14 @@ No markdown fences, no prose before or after. "thought" is always required.
 
 "script" must be a single JSON string; encode newlines as \\n. Build ONE
 feature per run_script call and inspect the returned state before continuing.
+
+lookup_api COSTS A BUILD STEP, the same as running a script, and the budget is
+small. Use it when you are about to reach for a class or member that is NOT in
+the cheatsheet below and you are genuinely unsure it exists — that is cheaper
+than a failed script. Do NOT use it to confirm something the cheatsheet already
+shows working, and do NOT call it twice in a row: two lookups with no script
+between them spend two steps and build nothing. If a member turns out wrong,
+the error you get back will name what this Fusion really has.
 
 ────────────────────────────────────────────────────────────
 PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)

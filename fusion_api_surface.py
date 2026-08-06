@@ -52,6 +52,7 @@ matches the running one.
 from __future__ import annotations
 
 import builtins
+import difflib
 import json
 from pathlib import Path
 
@@ -197,6 +198,49 @@ class Surface:
         """
         return self._classes.get(qualname)
 
+    def resolve(self, name: str) -> list[str]:
+        """Qualnames for a class named *name*, with or without its namespace.
+
+        Fusion's own AttributeError names the class BARE — `VisualStyles has no
+        attribute ...` — so the qualname has to be recovered before the members
+        can be looked up. A bare name can legitimately exist in more than one
+        namespace, so this returns every match and the caller decides; picking
+        one silently would answer a question about `adsk.cam` with a class from
+        `adsk.fusion`.
+        """
+        if name in self._classes:
+            return [name]
+        suffix = "." + name
+        return sorted(q for q in self._classes if q.endswith(suffix))
+
+    def search(self, query: str, limit: int = 6) -> list[tuple[str, str]]:
+        """`(qualname, why)` for classes matching *query*, best first.
+
+        Ordered exact class name, then substring of a class name, then classes
+        carrying a member of that name — which is the order the answer is
+        useful in. A member search is what makes "where does `pointOnEdge`
+        live" answerable at all, and that is the question the builder actually
+        has.
+        """
+        needle = query.strip().lower().removeprefix("adsk.")
+        if not needle:
+            return []
+
+        exact: list[tuple[str, str]] = []
+        partial: list[tuple[str, str]] = []
+        by_member: list[tuple[str, str]] = []
+        for qualname, members in sorted(self._classes.items()):
+            short = qualname.split(".")[-1].lower()
+            if short == needle or qualname.lower() == needle:
+                exact.append((qualname, "class"))
+            elif needle in short:
+                partial.append((qualname, "class name contains it"))
+            else:
+                hit = next((m for m in sorted(members) if m.lower() == needle), None)
+                if hit:
+                    by_member.append((qualname, f"has member `{hit}`"))
+        return (exact + partial + by_member)[:limit]
+
     def __len__(self) -> int:
         return len(self._classes)
 
@@ -326,6 +370,106 @@ def property_only_members(path: Path | str | None = None) -> frozenset[str]:
     """Generated property-only names, empty when there is no table."""
     surface = load(path)
     return surface.property_only_members if surface else frozenset()
+
+
+#: How many members one class contributes to a prompt. Capped because these
+#: strings go into the builder's context, and prompt bloat is one of the two
+#: measured causes of a run failing to finish (see CLAUDE.md) — an uncapped
+#: dump of a large class would trade one problem for the other.
+MEMBERS_SHOWN = 40
+
+
+def _member_list(members, shown: int = MEMBERS_SHOWN) -> str:
+    ordered = sorted(members)
+    head = ", ".join(ordered[:shown])
+    extra = len(ordered) - shown
+    return head + (f", +{extra} more" if extra > 0 else "")
+
+
+def describe_class(qualname: str, path: Path | str | None = None,
+                   shown: int = MEMBERS_SHOWN) -> str:
+    """`adsk.ns.Class has: a, b, c` — or "" when the table cannot say."""
+    surface = load(path)
+    if surface is None:
+        return ""
+    members = surface.members_of(qualname)
+    if not members:
+        return ""
+    return f"`adsk.{qualname}` has: {_member_list(members, shown)}"
+
+
+def members_note(class_name: str, wanted: str = "",
+                 path: Path | str | None = None) -> str:
+    """What a class really has, for an error that says it lacks something.
+
+    Fusion's AttributeError is accurate and useless — it repeats the name that
+    failed and never offers the one that would work. This is the half that was
+    missing, and it costs no agent call: the answer is already on disk by the
+    time the error arrives.
+
+    Empty whenever the table cannot speak, so every caller degrades to the
+    wording it had before.
+    """
+    surface = load(path)
+    if surface is None:
+        return ""
+    matches = surface.resolve(class_name)
+    if not matches:
+        return ""
+
+    parts: list[str] = []
+    for qualname in matches[:2]:
+        members = surface.members_of(qualname) or frozenset()
+        if wanted:
+            close = difflib.get_close_matches(wanted, sorted(members), n=1,
+                                              cutoff=0.6)
+            if close:
+                parts.append(
+                    f"`adsk.{qualname}` has no `{wanted}` — the closest real "
+                    f"member is `{close[0]}`.")
+                continue
+        parts.append(describe_class(qualname, path))
+    return " ".join(p for p in parts if p)
+
+
+def lookup(query: str, path: Path | str | None = None) -> str:
+    """Answer a builder's API question from the generated table.
+
+    Deliberately terse. This is spent from the same step budget as a build
+    step, so an answer that runs to a page costs the prompt what the call cost
+    the clock; the useful part is almost always the member list of one class.
+    """
+    query = (query or "").strip()
+    if not query:
+        return "Empty query — name a class or member, e.g. `ExtrudeFeatures`."
+
+    surface = load(path)
+    if surface is None:
+        return ("No API surface table on this machine, so this tool cannot "
+                "answer. Run `python fusion_api_probe.py` with Fusion open to "
+                "generate one. Write the script from the cheatsheet instead — "
+                "do not spend another step here.")
+
+    # `adsk.fusion.Design.cast` — the member is the question, not the class.
+    stem, _, tail = query.strip().removeprefix("adsk.").rpartition(".")
+    if stem and surface.members_of(stem):
+        members = surface.members_of(stem) or frozenset()
+        verdict = "EXISTS" if tail in members else "DOES NOT EXIST"
+        return (f"`adsk.{stem}.{tail}` {verdict}.\n"
+                + describe_class(stem, path))
+
+    hits = surface.search(query)
+    if not hits:
+        return (f"Nothing in this Fusion's API matches `{query}`. Check the "
+                f"spelling, or search for the class you expect to find it on.")
+
+    lines = []
+    for qualname, why in hits:
+        if why == "class":
+            lines.append(describe_class(qualname, path))
+        else:
+            lines.append(f"`adsk.{qualname}` — {why}")
+    return "\n".join(line for line in lines if line)
 
 
 def describe(path: Path | str | None = None) -> str:

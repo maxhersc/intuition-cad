@@ -162,6 +162,18 @@ MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 MAX_RESEARCH_STEPS     = 4
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 
+# `lookup_api` calls one build may spend. A lookup is an agent call like any
+# other, drawn from the same MAX_PHASE_BUILDER_STEPS budget at the measured
+# 60-1000 s, so an uncapped one converts a build budget into a reading budget.
+# The existing idle guard already stops a builder that ONLY looks things up —
+# a lookup runs no script, so `_idle_steps` counts it exactly like get_state —
+# and this bounds the other shape, where lookups alternate with real work and
+# quietly consume half the phase. 8 is generous against the observed need: the
+# API mistakes in the logs cluster on a handful of members (`deleteMe`,
+# `ShadedWithEdgesVisualStyle`, `face.normal`, `pointOnEdge`), and the push
+# path answers those without spending anything at all.
+MAX_API_LOOKUPS        = 8
+
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
 #
 # The TYPE half is the point, and it used to be missing. This table checked
@@ -226,6 +238,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent": {
         "run_script": {"script": str},
         "get_state":  {},
+        "lookup_api": {"query": str},
         "done":       {},
         "pause":      {"question": str},
     },
@@ -244,6 +257,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "materialsAgent": {
         "run_script": {"script": str},
         "get_state":  {},
+        "lookup_api": {"query": str},
         "done":       {},
         "pause":      {"question": str},
     },
@@ -2313,6 +2327,9 @@ def run_builder(
 
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
     stale_reported: set[str] = set()
+    # Per BUILD, not per phase: a rebuild is answering a critique it has not
+    # seen before, so it may legitimately need to look something up again.
+    lookups = 0
     steps: list[dict] = []
 
     # What the timeline held before this attempt sent anything, so the FIRST
@@ -2393,6 +2410,28 @@ def run_builder(
             if response.get("render_updated"):
                 emit("render")
             log(agent_name, decision, response)
+            continue
+
+        if tool == "lookup_api":
+            query = (decision.get("query") or "").strip()
+            lookups += 1
+            if lookups > MAX_API_LOOKUPS:
+                # Refused rather than silently obeyed: the budget is the point,
+                # and an agent told it has run out stops asking. Answering
+                # anyway would leave the cap describing nothing.
+                answer = (
+                    f"LOOKUP BUDGET SPENT — {MAX_API_LOOKUPS} of "
+                    f"{MAX_API_LOOKUPS} used, and this one was not run. Every "
+                    f"lookup costs a build step. Write the next run_script "
+                    f"from the cheatsheet and the plan; if a member turns out "
+                    f"to be wrong, the error will name what this build has."
+                )
+            else:
+                answer = llm.api_lookup(query)
+            steps.append({"tool": "lookup_api", "thought": thought,
+                          "status": "success",
+                          "stdout": f"lookup_api({query!r}) -> {answer}"})
+            log(agent_name, decision, {"status": "success", "stdout": answer})
             continue
 
         # tool == "run_script"

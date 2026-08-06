@@ -1524,6 +1524,32 @@ inspector at all. Two guards, both with tests:
   Fusion missing half its API, which produces confident rejections of correct
   scripts, and that is worse than having no table at all.
 
+  **The agents reach the table two ways, and the free one is worth more.**
+  Autodesk's sample exposes only a *pull* tool and its own tips.md concedes the
+  weakness — its advice is to **force** lookups from the prompt, because the
+  model does not reliably ask. This project cannot afford that: a lookup is an
+  agent call at the measured 60–1000 s, drawn from `MAX_PHASE_BUILDER_STEPS`,
+  so "look up every class" is a lookup per step and the loop stops closing.
+  Worse, a pull tool only helps a builder that knows it is unsure, and the
+  logged failures are the opposite — `20260728_224517` re-sent an identical
+  `pointOnEdge(0.5)` **four times** without ever doubting it.
+  - **PUSH (no agent call).** `explain_fusion_error` now answers
+    `X has no attribute 'y'` with what `X` really has, near-miss first;
+    `_unknown_adsk_members` lists the real members when the agent is not one
+    letter out. The answer is already on disk when the error arrives, so this
+    reaches the *confidently wrong* builder — the one the logs are full of —
+    and costs nothing.
+  - **PULL (`lookup_api`, capped).** For the builder that hesitates *before*
+    writing, which is the cheaper problem but a real one. Bounded by
+    `MAX_API_LOOKUPS`, and past it the call is **refused rather than quietly
+    answered**, because a cap that still answers describes nothing. No new
+    stall mechanism was added: a lookup runs no script, so `_idle_steps`
+    already counts it exactly like `get_state` and a builder that only ever
+    looks things up is stopped by the existing guard well before the cap. The
+    cap is for the other shape — lookups alternating with real work, which
+    resets idle and would otherwise eat half the phase. Both halves are
+    mutation-tested; making a lookup non-idle fails the suite.
+
   **What was deliberately NOT taken from the Autodesk sample.** Its
   `best_practices.md` is prose the model is meant to read, and it is wrong in
   the way `test_contracts` exists to catch — it states "Y is UP" and to sketch

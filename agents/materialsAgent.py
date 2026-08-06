@@ -36,6 +36,10 @@ No markdown fences, no prose before or after. "thought" is always required.
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
 
+  Ask what this Fusion's API actually contains — a class, or whether a
+  member exists. Answered from the running Fusion's own API, not from memory.
+    {"thought": "...", "tool": "lookup_api", "query": "MaterialLibraries"}
+
   Signal the material is applied and verified
     {"thought": "...", "tool": "done", "summary": "one sentence"}
 
@@ -44,6 +48,12 @@ No markdown fences, no prose before or after. "thought" is always required.
     {"thought": "...", "tool": "pause", "question": "..."}
 
 "script" must be a single JSON string; encode newlines as \\n.
+
+lookup_api COSTS A BUILD STEP and the budget is small. Use it when you are
+about to reach for a class or member that is NOT in the cheatsheet below and
+you are genuinely unsure it exists — that is cheaper than a failed script. Do
+not use it to confirm what the cheatsheet already shows working, and do not
+call it twice in a row.
 
 ────────────────────────────────────────────────────────────
 PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
