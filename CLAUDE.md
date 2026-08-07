@@ -2432,6 +2432,52 @@ that remove the **same number of characters** within one second leave CPython
 serving the first one's `.pyc`, and the second mutation then reports as missed
 when it is caught — run the suite with `-B`.
 
+**The plan states a swept path as three points now, and reading only two was
+costing more than one number.** "from (40,0,20) to (40,0,81) bulging to x=80"
+is seven of the eight figures a three-point arc needs — the height the bulge
+happens at is missing, and the builder invented it in every logged build, low
+every time: **47 against a midpoint of 56.5, 35 against 55, 35.5 against
+55.5**. Two things follow and the plan can see neither. The handle sags into a
+form the planner never chose. And the arc stops being symmetric, so the bulge
+the plan derived `envelope_mm.width` from is no longer the curve's furthest
+point — `20260803_225901` declared x=80 and the arc the builder drew reaches
+**85.9**, which with the section that build also doubled is exactly the 141.4
+Fusion measured against a declared 130. `_arc_reach` fits the circle through
+the three points, and the width check measures against that instead of against
+the plan's word for it; `test_design_checks` pins the 85.9 against that
+recorded bounding box, so the arithmetic is checked against Fusion rather than
+against itself.
+
+**The load-bearing half is that a fully-stated arc used to parse as nothing at
+all.** `_handle_geometry` read `points[0]` and `points[1]` positionally, and a
+three-point arc's first two points are the start and the **middle**, which
+differ on two axes — so it returned `None` and the opening floor, the width
+check and the vertical reach check all went silent. The instruction to state
+the path completely would have switched off the checks it exists for. The ends
+are now found as the unique pair differing on one axis, and *unique* is
+load-bearing in the other direction: three collinear positions are every pair
+looking like the ends, so a plan drilling a row of holes beside the word
+"circle" would otherwise be read as a swept handle and judged as one.
+
+The incomplete form is reported as **D0**, which is the honest code — D0 is
+what this file already says when a measurement could not be taken
+(`_unmeasurable_findings`), and this is the same thing one stage earlier: the
+plan did not state the number, so the width check is running on the plan's own
+claim with nothing to check it against. Saying "this is wrong" would be a
+claim; "this could not be checked" is what is true. **Advisory, and it has to
+be** — every plan in the record states its arc this way, and the planner is
+being asked for a format it has never yet produced (it has emitted an action
+marker in **0 of 32** plans), so blocking would spend the whole
+`MAX_DESIGN_REVISIONS` budget at 138–700 s a call and fall through to the
+builder anyway. That is `20260729_154924`'s 54 minutes bought again. Tighten it
+once a run shows the fuller form actually being written.
+
+A second unreachable guard was written and removed here, the same way the
+`0 <= span_top` floor was: `_arc_reach` checked whether the middle point lay on
+the chord, which `_handle_geometry` establishes by construction — `out_axis` is
+*chosen* as an axis the two differ on. It is a precondition in the docstring
+now rather than a branch no test can fail on.
+
 Every extractor there degrades to silence: a plan phrasing its steps
 differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
 error whole-degree rounding can produce, after a first pass at 1.0° let the

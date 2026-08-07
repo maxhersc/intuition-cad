@@ -702,40 +702,123 @@ class HandlePath(NamedTuple):
 
     #: What the opening leaves once the section is swept along the path.
     clear_span: float
-    #: How far the path bulges off the axis, when the steps say.
+    #: How far the path bulges off the axis. The STATED figure — for a
+    #: three-point arc that is the middle point, which is only the furthest
+    #: point of the curve when the arc is symmetric. See `reach`.
     standoff: float | None
     section_dia: float
     #: Which of (x, y, z) the two ends differ on — the span's direction.
     span_axis: int
     #: The higher of the two end coordinates on that axis.
     span_top: float
+    #: How far the centreline ACTUALLY gets from the body, computed from the
+    #: circle through all three stated points. None when the steps give a bulge
+    #: with no coordinate to place it at, which leaves the arc undetermined —
+    #: `standoff` is then the plan's own claim and nothing can check it.
+    reach: float | None = None
+
+
+def _arc_reach(ends, mid, span_axis: int, out_axis: int) -> float | None:
+    """How far the circle through three stated points gets from the body.
+
+    A three-point arc's furthest point is NOT the middle point unless the arc
+    is symmetric, and every logged plan's arc was drawn asymmetric by a builder
+    filling in the coordinate the plan left out. `20260803_225901` stated a
+    bulge at x=80 and the arc the builder drew reaches **85.9** — which, with
+    the section it then also doubled, is the whole of that run's 141.4 mm width
+    against a declared 130.
+
+    Works in the plane of (span axis, standoff axis). The two ends share their
+    coordinate on the standoff axis — `_handle_geometry` only admits endpoints
+    differing on one axis — so the chord is square to the body and the centre
+    sits at the ends' midpoint along the span.
+
+    PRECONDITION: the middle point is off the chord, `mid[out_axis] !=
+    ends[0][out_axis]`. The caller establishes it by construction — `out_axis`
+    is chosen as an axis on which they differ — so there is no guard for it
+    here. One was written and removed: nothing could reach it, which makes it a
+    branch no test can fail on, and this file has already paid for keeping one
+    of those.
+    """
+    v0, v1 = ends[0][span_axis], ends[1][span_axis]
+    u0, um, vm = ends[0][out_axis], mid[out_axis], mid[span_axis]
+    cv = (v0 + v1) / 2
+    cu = ((um ** 2 - u0 ** 2 + (cv - vm) ** 2 - (cv - v0) ** 2)
+          / (2 * (um - u0)))
+    radius = math.hypot(cu - um, cv - vm)
+    # The handle bulges away from the body, so the extreme that matters is the
+    # one on the middle point's side of the chord.
+    return cu + radius if um > u0 else cu - radius
 
 
 def _handle_geometry(steps: str) -> HandlePath | None:
     """The swept handle a plan's steps describe, or None.
 
-    Returns None unless the steps state a path whose two endpoints differ in
-    exactly ONE axis — which both identifies the span direction without being
-    told and rejects a parse that landed on unrelated coordinates.
+    Reads both forms a plan may state the path in:
+
+      two points and a bulge   "from (40,0,20) to (40,0,81) bulging to x=80"
+      three points             "from (40,0,20) through (80,0,50.5) to (40,0,81)"
+
+    The second is the one the planner is now asked for, because the first
+    leaves the arc UNDETERMINED — a bulge with no coordinate to place it at is
+    three of the four numbers a three-point arc needs, and the builder invents
+    the fourth. All three logged mug builds invented it low, which sags the
+    handle and puts the curve's real extreme past the bulge the plan declared
+    its envelope from.
+
+    Returns None unless the two endpoints differ in exactly ONE axis — which
+    both identifies the span direction without being told and rejects a parse
+    that landed on unrelated coordinates.
     """
     points = [tuple(float(v) for v in m) for m in _POINT.findall(steps)]
     if len(points) < 2:
-        return None
-    a, b = points[0], points[1]
-    moved = [i for i in range(3) if abs(a[i] - b[i]) > 1e-9]
-    if len(moved) != 1:
         return None
     section = _SECTION.search(steps)
     if not section:
         return None
     section_dia = _group_mm(next(g for g in section.groups() if g))
-    axis = moved[0]
-    span = abs(a[axis] - b[axis])
-    if section_dia is None or section_dia >= span:
+    if section_dia is None:
+        return None
+
+    # Which of the stated points are the ENDS. Reading points[0] and points[1]
+    # positionally is what made a fully-stated arc parse as nothing at all: its
+    # first two points are the start and the MIDDLE, which differ on two axes,
+    # so the whole function returned None and every handle check — the opening
+    # floor, the width, the vertical reach — went silent on the plans that
+    # described their handle best.
+    ends = mid = None
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        if j >= len(points[:3]):
+            continue
+        moved = [k for k in range(3)
+                 if abs(points[i][k] - points[j][k]) > 1e-9]
+        if len(moved) != 1:
+            continue
+        if ends is not None:
+            return None      # ambiguous: two pairs could be the ends
+        ends, axis = (points[i], points[j]), moved[0]
+        mid = next((p for n, p in enumerate(points[:3])
+                    if n not in (i, j)), None)
+    if ends is None:
+        return None
+
+    span = abs(ends[0][axis] - ends[1][axis])
+    if section_dia >= span:
         return None          # a parse this inconsistent is a parse, not a plan
-    bulge = _BULGE.search(steps)
-    return HandlePath(span - section_dia, _group_mm(bulge), section_dia,
-                      axis, max(a[axis], b[axis]))
+    span_top = max(ends[0][axis], ends[1][axis])
+
+    reach = standoff = None
+    if mid is not None:
+        # The standoff axis is the one the middle point leaves the chord on.
+        off = [k for k in range(3)
+               if k != axis and abs(mid[k] - ends[0][k]) > 1e-9]
+        if len(off) == 1:
+            standoff = mid[off[0]]
+            reach = _arc_reach(ends, mid, axis, off[0])
+    if standoff is None:
+        standoff = _group_mm(_BULGE.search(steps))
+    return HandlePath(span - section_dia, standoff, section_dia,
+                      axis, span_top, reach)
 
 
 def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
@@ -800,21 +883,85 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
     # ── the declared envelope against the reach of those same steps ──────────
     # A too-small envelope is worse than untidy: `_envelope_check` measures the
     # BUILT part against it, so a correct build then reports as oversized.
-    if standoff is not None and envelope:
-        needed = envelope["depth"] / 2 + standoff + section_dia / 2
+    #
+    # Measured off the ARC where the plan states it in full, and off the stated
+    # bulge otherwise. For a symmetric arc the two are the same number, so a
+    # plan that adopts the fuller form sees no change; for a sagging one the
+    # curve's real extreme is further out than the bulge, and only the arc
+    # knows by how much.
+    outer = handle.reach if handle.reach is not None else standoff
+    if outer is not None and envelope:
+        needed = envelope["depth"] / 2 + outer + section_dia / 2
         if needed - envelope["width"] > ENVELOPE_SLACK_MM:
+            drawn = ""
+            if handle.reach is not None and standoff is not None \
+                    and abs(handle.reach - standoff) > 0.5:
+                drawn = (f" The middle point sits at {standoff:g}, but it is "
+                         f"not the furthest point of an arc this lopsided — "
+                         f"the curve through your three points swings out to "
+                         f"{handle.reach:.1f} before it comes back. Put the "
+                         f"middle point at the mid-height of the two ends and "
+                         f"the two figures become one.")
             findings.append(Finding(
                 "D9",
                 f"envelope_mm.width is {envelope['width']:g}, but these steps "
-                f"put the handle's outer face at {standoff + section_dia / 2:g} "
+                f"put the handle's outer face at {outer + section_dia / 2:g} "
                 f"from the axis, which with the Ø{envelope['depth']:g} body "
                 f"needs {needed:g}. The built part is measured against this "
                 f"envelope, so as it stands a correct build will be reported as "
-                f"the wrong size.",
+                f"the wrong size." + drawn,
                 blocking=False))
 
+    findings += _undetermined_arc_findings(handle)
     findings += _handle_reach_findings(handle, envelope)
     return findings
+
+
+def _undetermined_arc_findings(handle: HandlePath) -> list[Finding]:
+    """A handle path stated with one of its four numbers missing.
+
+    A three-point arc needs both coordinates of all three points. "from
+    (40,0,20) to (40,0,81) bulging to x=80" gives seven of eight and leaves the
+    height the bulge happens at to the builder — who has invented it in every
+    logged build, and low every time: 47 against a midpoint of 56.5, 35 against
+    55, 35.5 against 55.5. Two things follow, and the plan can see neither.
+    The handle sags, which is a form the planner never chose. And the arc stops
+    being symmetric, so the bulge the plan declared its envelope width from is
+    no longer the curve's furthest point — `20260803_225901` said x=80 and the
+    arc the builder drew reaches 85.9.
+
+    Reported as D0 rather than as a defect, and that is the honest code for it:
+    D0 is what this file already says when a measurement could not be taken
+    (`_unmeasurable_findings` for a state the bridge did not report), and this
+    is the same thing one stage earlier — the plan did not state the number, so
+    the width check above is running on the plan's own claim with nothing to
+    check it against. Saying "this is wrong" would be a claim; saying "this
+    could not be checked" is what is true.
+
+    ADVISORY, and it has to be. Every plan in the logged record states its arc
+    this way, and `_action_findings` records what blocking the whole history
+    costs: the planner is being asked for a format it has never yet produced —
+    it has emitted an action marker in 0 of 32 plans — so a blocking finding
+    here spends the entire MAX_DESIGN_REVISIONS budget at 138–700 s a call and
+    then falls through to the builder regardless. That is `20260729_154924`'s
+    54 minutes on three identical plans, bought again. Tighten it once a run
+    shows the fuller form actually being written.
+    """
+    if handle.reach is not None or handle.standoff is None:
+        return []
+    return [Finding(
+        "D0",
+        f"This handle's path is stated as two ends and a bulge at "
+        f"{handle.standoff:g}, which leaves the height that bulge happens at "
+        f"for the builder to invent — and it has invented it low in every "
+        f"build on record, which sags the handle and swings the curve out past "
+        f"the {handle.standoff:g} your envelope was derived from. State the "
+        f"arc's middle point in full, as a coordinate: "
+        f"`from (x,0,z0) through ({handle.standoff:g},0,z_mid) to (x,0,z1)`, "
+        f"with z_mid at the mid-height of the two ends. Then the bulge IS the "
+        f"furthest point, and the harness can check the envelope against the "
+        f"curve rather than against your word for it.",
+        blocking=False)]
 
 
 def _handle_reach_findings(handle: HandlePath, envelope) -> list[Finding]:
