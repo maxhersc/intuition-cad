@@ -528,6 +528,126 @@ check("EXAMPLE_PLAN's handle fits inside EXAMPLE_PLAN's envelope",
       not any("above the top of the part" in f.text
               for f in check_plan(agents.designPlannerAgent.EXAMPLE_PLAN)))
 
+
+# ── a path stated in full, so the arc can be measured rather than believed ───
+# "from (40,0,20) to (40,0,81) bulging to x=80" is seven of the eight numbers a
+# three-point arc needs. The builder invents the eighth, and invented it LOW in
+# all three logged builds — which sags the handle and swings the curve out past
+# the bulge the envelope was derived from.
+TWO_POINT = ("4. Sketch the handle path as an arc from (42,0,20) to (42,0,81) "
+             "bulging to x=72; sweep a Ø11 circle along it, joined.")
+THREE_POINT = ("4. Sketch the handle path as an arc from (42,0,20) through "
+               "(72,0,50.5) to (42,0,81); sweep a Ø11 circle along it, joined.")
+
+
+# Width 120 is what the planner's own sum gives for this handle: 42.5 for the
+# far side of the Ø85 body, 72 out to the middle point, 5.5 for half the
+# section. That is the number a plan derives from the bulge it declared, so it
+# is the honest envelope to hold both arcs to below.
+def arc_plan(step, envelope=(120, 85, 95)):
+    return self_plan(envelope=envelope,
+                     steps=SELF_STEPS[:3] + [step, "5. fillet the rim R2"])
+
+
+# THE LOAD-BEARING ONE. Reading points[0] and points[1] positionally made a
+# fully-stated arc parse as NOTHING — its first two points are the start and
+# the MIDDLE, which differ on two axes — so every handle check went silent on
+# exactly the plans that described their handle best. The instruction to state
+# it in full would have switched off the checks that instruction exists for.
+full = design_checks._handle_geometry(THREE_POINT)
+check("a three-point arc is parsed at all", full is not None)
+check("  ...with the ENDS identified, not the first two points listed",
+      full is not None and full.span_top == 81 and full.clear_span == 50,
+      str(full))
+check("  ...and the middle point read as the standoff",
+      full is not None and full.standoff == 72, str(full))
+check("the two-point form still parses exactly as before",
+      (lambda h: h is not None and h.standoff == 72 and h.clear_span == 50
+       and h.reach is None)(design_checks._handle_geometry(TWO_POINT)))
+
+# The arithmetic that makes the fuller form worth asking for. A symmetric arc's
+# furthest point IS its middle point; a sagging one's is further out, and only
+# the curve knows by how much.
+check("a symmetric arc reaches exactly its middle point",
+      abs(design_checks._handle_geometry(THREE_POINT).reach - 72) < 0.05)
+# 20260803_225901's arc as the BUILDER drew it: ends 20..91, middle dropped to
+# 35.5 where the mid-height is 55.5. Fusion measured that part at 141.4 wide;
+# 43.5 (body) + 85.93 (this reach) + 12 (the section the builder also doubled)
+# is 141.4, which is where this number is checked against reality.
+sag = design_checks._handle_geometry(
+    "4. arc from (40,0,20) through (80,0,35.5) to (40,0,91); sweep a Ø12 circle")
+check("a sagging arc reaches PAST the middle point it states",
+      abs(sag.reach - 85.93) < 0.01, f"reach {sag.reach}")
+check("  ...which is the width Fusion actually measured on that build",
+      abs((43.5 + sag.reach + 12) - 141.4) < 0.05,
+      f"{43.5 + sag.reach + 12}")
+
+# A handle on the far side bulges into NEGATIVE x, so its extreme is the other
+# end of the same circle. Taking the +side unconditionally reads a mirrored
+# handle as reaching back through the body.
+mirror = design_checks._handle_geometry(
+    "4. arc from (-40,0,20) through (-80,0,35.5) to (-40,0,91); sweep a Ø12 "
+    "circle")
+check("a handle bulging the other way reaches the other way too",
+      mirror is not None and abs(mirror.reach + 85.93) < 0.01,
+      f"reach {mirror.reach if mirror else None}")
+
+# A middle point off the sketch plane entirely leaves no single standoff axis,
+# so there is no plane to fit a circle in and the reach is not claimed.
+skew_mid = design_checks._handle_geometry(
+    "4. arc from (42,0,20) through (72,15,50.5) to (42,0,81); sweep a Ø11 "
+    "circle")
+check("a middle point off the ends' plane yields no reach",
+      skew_mid is None or skew_mid.reach is None,
+      str(skew_mid))
+
+# So the width check gets sharper when the arc is stated, and unchanged when it
+# is not. Same envelope, same ends, same section — only the sag differs.
+check("an arc that reaches what it says is silent on width",
+      not any("outer face at" in f.text for f in check_plan(arc_plan(
+          "4. arc from (42,0,20) through (72,0,50.5) to (42,0,81); sweep a "
+          "Ø11 circle"))))
+lopsided = check_plan(arc_plan(
+    "4. arc from (42,0,20) through (72,0,30) to (42,0,81); sweep a Ø11 circle"))
+check("the SAME envelope with the middle point dropped is reported",
+      any("outer face at" in f.text for f in lopsided))
+check("  ...saying the middle point is not the furthest point",
+      any("not the furthest point" in f.text for f in lopsided))
+
+# The incomplete form is reported as D0 — could-not-check, which is what is
+# true — and never as a defect. Advisory, because every plan on record states
+# it this way and blocking the whole history is what _action_findings refuses.
+undet = check_plan(arc_plan(TWO_POINT))
+check("a bulge with no height to place it at is reported as unmeasurable",
+      "D0" in advisory(undet))
+check("  ...showing the form that would fix it",
+      any("through (72,0,z_mid)" in f.text for f in undet if f.code == "D0"))
+check("  ...but never blocking — the plan is buildable, just uncheckable",
+      "D0" not in blocking(undet))
+check("stating the arc in full clears it",
+      "D0" not in {f.code for f in check_plan(arc_plan(THREE_POINT))})
+check("a plan with no handle at all raises no D0 about one",
+      not any("bulge" in f.text for f in check_plan(self_plan(
+          steps=["1. parameters", TAPER_STEP, "3. shell it", "4. fillet R2"]))))
+
+# Reading three points instead of two widens what can be MISREAD as a handle,
+# and the guard against it is that exactly one pair may look like the ends.
+# Three collinear positions are every pair looking like the ends, so nothing
+# says which point is the middle — and a plan drilling a row of holes beside
+# the word "circle" is otherwise read as a swept handle and judged as one.
+for why, steps in [
+    ("a row of hole positions", SELF_STEPS[:3] + [
+        "4. drill at (20,20,0), (40,20,0) and (60,20,0); sketch a Ø5 circle "
+        "and cut through", "5. fillet R2"]),
+    ("three points spread along the arc's own axis", SELF_STEPS[:3] + [
+        "4. arc from (42,0,20) through (42,0,50) to (42,0,81); sweep a Ø11 "
+        "circle", "5. fillet R2"]),
+]:
+    found = [f.code for f in check_plan(self_plan(envelope=(128, 85, 95),
+                                                  steps=steps))]
+    check(f"{why} is not read as a handle", "D3" not in found and
+          "D0" not in found, str(found))
+
 # ── the false-positive half ──────────────────────────────────────────────────
 # Every extractor must degrade to silence rather than guess. A plan that says
 # nothing about a handle, or says it differently, is not defective.
@@ -562,6 +682,8 @@ for what, needle in [("the taper cross-check", "3.9°"),
                      ("the opening cross-check", "39 mm clear span"),
                      ("the envelope cross-check", "reported as the wrong size"),
                      ("the handle-reach cross-check", "tops out at 99.75"),
+                     ("the fully-stated-path rule",
+                      "STATE A SWEPT PATH AS THREE FULL POINTS"),
                      ("the cavity cross-check", "65 mm of solid under it"),
                      ("the capacity cross-check", "437 ml straight-sided")]:
     check(f"designPlannerAgent's prompt describes {what}", needle in PLANNER)
@@ -1166,4 +1288,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=275))
+raise SystemExit(report(min_checks=300))

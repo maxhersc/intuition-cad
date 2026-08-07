@@ -358,7 +358,16 @@ check("the H/Ø the stance quotes is the envelope's own", ratio is not None
 
 # The envelope is the field _envelope_check measures against the bounding box,
 # so it has to be derived from the geometry rather than guessed at.
-bulge = num(r"bulging to x=(\d+(?:\.\d+)?)")
+#
+# Read off the arc's MIDDLE POINT, which the example now states in full. This
+# used to read a "bulging to x=N" phrase, and the phrase was the bug: it gives
+# the reach without the height it happens at, so the builder invents that
+# height, the arc stops being symmetric, and the middle point stops being the
+# furthest point the width was derived from. The check below asserts the
+# example does not have that hole — and it caught this rewrite, since dropping
+# the phrase left the old pattern matching nothing.
+bulge = num(r"through \((\d+(?:\.\d+)?),\s*\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?\)")
+bulge_z = num(r"through \(\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?,\s*(\d+(?:\.\d+)?)\)")
 section_dia = PARAMS.get("handle_section")
 if check("the handle path and section are stated",
          None not in (bulge, section_dia, rim)):
@@ -375,6 +384,19 @@ z1 = num(r"to \(\d+(?:\.\d+)?,\s*\d+(?:\.\d+)?,\s*(\d+(?:\.\d+)?)\)")
 check("the opening is given as two named dimensions, not one number",
       {"handle_span", "handle_depth"} <= set(PARAMS),
       f"parameters: {sorted(PARAMS)}")
+if check("the handle arc's middle point is placed at the ends' mid-height",
+         None not in (bulge_z, z0, z1)
+         and abs(bulge_z - (z0 + z1) / 2) < 0.05,
+         f"middle at {bulge_z}, mid-height of {z0}..{z1} is {(z0 + z1) / 2 if None not in (z0, z1) else '?'}"):
+    # Symmetric, so the middle point really is the arc's furthest point — which
+    # is the assumption the width check above and design_checks._arc_reach both
+    # make, and the one the two-point form could not deliver.
+    reach = design_checks._arc_reach(
+        ((0.0, 0.0, z0), (0.0, 0.0, z1)), (bulge, 0.0, bulge_z), 2, 0)
+    check("  ...so the arc's real furthest point IS the middle point it states",
+          reach is not None and abs(reach - bulge) < 0.05,
+          f"arc reaches {reach}, middle point at {bulge}")
+
 if check("the handle arc's ends are stated", None not in (z0, z1, section_dia)):
     span = z1 - z0 - section_dia
     check(f"  ...and the clear span they build is the {PARAMS['handle_span']:g} "
@@ -450,4 +472,4 @@ check("no step of the example creates parameters and nothing else",
               for s in EXAMPLE_PLAN["steps"]),
       str([s[:40] for s in EXAMPLE_PLAN["steps"]]))
 
-raise SystemExit(report(min_checks=90))
+raise SystemExit(report(min_checks=118))
