@@ -1524,6 +1524,44 @@ Getting this wrong would have reported a fault in correct work, which is the
 mistake this codebase has now made six times by trusting a general rule over the
 specific case.
 
+**The envelope tolerance is asymmetric, and one number was hiding the whole
+defect class it exists to catch.** `ENVELOPE_TOLERANCE` was ±10% either way,
+justified as *"fillets, chamfers and the planner's own rounding all move the
+box a little"* — and for the OVER direction that premise is false. A fillet and
+a chamfer only remove material, so neither can grow a bounding box, and
+`envelope_mm` is defined as the finished part **including every protruding
+feature**. The whole 10% budget was therefore spent on a case that does not
+exist, while 10% of a mug's height is **9.7 mm**: five times the entire R2
+fillet it was supposedly allowing for. A mug whose handle stood 7.2 mm above
+its own rim was handed to the reviewer and the builder as *"Within tolerance on
+every axis — the part is the size and orientation the intent commits to. Do not
+raise size as an issue."*
+
+**The 2% is measured, not chosen.** Replaying every logged build's successful
+steps against its own declared envelope gives 306 axis measurements, 164 of
+them over, and the distribution has one clean gap in it: the only overshoot
+below **+6.3%** anywhere in the record is `20260803_005214` at **+0.3 mm**, the
+planner rounding its own figure. Everything from +6.3% up is a known defect —
+the three mug handles proud of their rims, the two sweeps built on the wrong
+plane, the 200 mm "20 mm cube", the basketball at 749 mm. Nothing lands
+between, so 2% sits in that gap with ~3x clearance on both sides and moves
+**seven** real defects out of "within tolerance", including the +10.0% the old
+`abs(delta) > 0.10` let through on the boundary itself.
+`ENVELOPE_OVER_FLOOR_MM` (1.0) sits under it because 2% of a 20 mm cube is
+0.4 mm, finer than the planner states its own envelopes to.
+
+**The builder's marching orders now differ by DIRECTION, not only by degree** —
+the same split `render(..., audience=)` already makes, one level down. For as
+long as one tolerance covered both, a builder whose part was too big read
+*"carry on if the missing size is a feature still ahead of you"*, which is not
+merely unhelpful there but backwards. Being over does not clear itself, so it
+now says so, and names the two causes with runs behind them (a section diameter
+passed to `addByCenterRadius`; a swept path whose ends sit too near the
+envelope) plus the one innocent case: every body in the document is measured
+here, so a scratch body about to be cut away is legitimately oversized. A gross
+overshoot still takes the scale-error branch first, since naming the unit
+mistake is the more useful reading at a factor of four.
+
 Three review flaws worth not reintroducing: the design gate must never approve
 while listing issues (`stage_design_gate` enforces this in code, because the
 prompt alone did not hold); unresolved gate findings are carried to the builder

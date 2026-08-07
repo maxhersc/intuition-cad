@@ -173,9 +173,72 @@ check("a swapped axis is flagged even though the numbers all appear",
 check("  ...and the orientation reading is offered",
       "wrong orientation" in swapped)
 
-check("a 10% difference is tolerated — fillets move the box",
+# THE TOLERANCE IS ASYMMETRIC, because the two directions are not the same
+# claim. This case used to read "a 10% difference is tolerated — fillets move
+# the box", with the part 6% OVER, and the premise was simply false: a fillet
+# and a chamfer only remove material, so neither can grow a bounding box. The
+# 10% budget exists for the part being SHORT mid-build, where a feature is not
+# built yet; spending it on the over side is what let a mug whose handle stood
+# 7.2 mm above its own rim be reported as within tolerance on every axis.
+check("6% short is tolerated — a feature still to come explains it",
       "OFF by" not in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 89]})))
+check("  ...6% OVER on the same axis is not",
+      "OFF by" in pipeline._envelope_check(
           ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 101]})))
+
+# Both halves against the record, which is where the 2% came from. 306 axis
+# measurements across every logged build's successful steps, 164 of them over,
+# and one clean gap: nothing at all lands between +0.3% and +6.3%.
+proud = pipeline._envelope_check(ctx_with(
+    {"width": 130, "depth": 87, "height": 97},
+    {"min": [-43.5, -43.5, 0], "max": [97.9, 43.5, 104.2]}))
+check("20260803_225901's handle-proud mug is no longer 'within tolerance'",
+      "OFF by" in proud and "Within tolerance" not in proud,
+      "built 141.4 x 87 x 104.2 against a declared 130 x 87 x 97")
+check("  ...but 20260803_005214's 0.3 mm of planner rounding still is",
+      "OFF by" not in pipeline._envelope_check(ctx_with(
+          {"width": 125, "depth": 85, "height": 100},
+          {"min": [0, 0, 0], "max": [125, 85, 100.3]})),
+      "the only overshoot below +6.3% anywhere in the record")
+
+# The millimetre floor. 2% of a 20 mm cube is 0.4 mm, finer than the planner
+# states its own envelopes to — every declared figure in the record is a whole
+# or half millimetre — so without it small parts are graded on rounding.
+CUBE = {"width": 20, "depth": 20, "height": 20}
+check("a 20 mm cube 0.8 mm over is inside the millimetre floor",
+      "OFF by" not in pipeline._envelope_check(
+          ctx_with(CUBE, {"min": [0, 0, 0], "max": [20, 20, 20.8]})))
+check("  ...but 2 mm over is not",
+      "OFF by" in pipeline._envelope_check(
+          ctx_with(CUBE, {"min": [0, 0, 0], "max": [20, 20, 22]})))
+
+# The builder's marching orders differ by DIRECTION, not only by degree. It
+# read the under-wording on an over part for as long as one tolerance covered
+# both — "carry on if the missing size is a feature still ahead of you", said
+# to a builder whose part is already too big.
+big = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 108]}), "builder")
+check("an oversize builder is told it will NOT clear itself",
+      "DOES NOT CLEAR ITSELF" in big)
+check("  ...and is NOT told an unbuilt feature explains it",
+      "still to come" not in big)
+check("  ...but is told the scratch-body case is the innocent one",
+      "scratch body" in big)
+short = pipeline._envelope_check(
+    ctx_with(DECLARED, {"min": [0, 0, 0], "max": [84, 85, 95]}), "builder")
+check("a short builder still gets the unbuilt-feature reading",
+      "still to come" in short and "DOES NOT CLEAR ITSELF" not in short)
+check("the reviewer is told an overshoot has no such excuse",
+      "cannot be excused" in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 108]}),
+          "reviewer"))
+# A gross overshoot is still a scale error first — that branch names the unit
+# mistake, which is the more useful reading at a factor of four.
+check("a gross overshoot still takes the scale-error branch",
+      "factor of several" in pipeline._envelope_check(
+          ctx_with(DECLARED, {"min": [0, 0, 0], "max": [115, 85, 400]}),
+          "builder"))
 
 section("the envelope check degrades rather than breaks")
 check("no envelope declared → silent", pipeline._envelope_check(
@@ -288,4 +351,4 @@ check("...with the user's reference photo composited in for comparison",
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
-raise SystemExit(report(min_checks=62))
+raise SystemExit(report(min_checks=72))

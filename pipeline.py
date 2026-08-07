@@ -983,11 +983,44 @@ def _design_intent_block(ctx: PipelineContext) -> str:
     )
 
 
-#: Fraction by which a built envelope may differ from the declared one before
-#: it is called out. Generous, because fillets, chamfers and the planner's own
-#: rounding all move the box a little — this is for catching a part built at
-#: the wrong size or in the wrong orientation, not for policing a millimetre.
-ENVELOPE_TOLERANCE = 0.10
+#: Fraction by which a built envelope may fall SHORT of the declared one before
+#: it is called out. Generous, and the reason is mid-build: the builder reads
+#: this while features are still to come, and a mug without its handle yet is
+#: ~26% narrow. This is for catching a part built at the wrong size or in the
+#: wrong orientation, not for policing a millimetre.
+ENVELOPE_TOLERANCE_UNDER = 0.10
+
+#: Fraction by which it may EXCEED the declared one. Far tighter, because the
+#: two directions are not the same claim and one number was hiding the whole
+#: defect class this exists to catch.
+#:
+#: Being under is explicable: a feature is not built yet. NOTHING makes a part
+#: SMALLER later — a fillet and a chamfer only remove material and cannot grow
+#: a bounding box, and `envelope_mm` is defined as the finished part including
+#: every protruding feature — so an overshoot is a feature already built bigger
+#: than the plan says. The old symmetric ±10% therefore spent its whole budget
+#: on a case that does not exist, and 10% of a mug's height is 9.7 mm: five
+#: times the entire R2 fillet it was supposedly allowing for.
+#:
+#: MEASURED, not chosen. Replaying every logged build's successful steps
+#: against its own declared envelope gives 306 axis measurements, 164 of them
+#: over — and the distribution has one clean gap in it. The only overshoot
+#: below +6.3% anywhere in the record is `20260803_005214` at **+0.3 mm**
+#: (+0.3%), which is the planner rounding its own figure. Every single
+#: measurement from +6.3% up is a known defect: the three mug handles standing
+#: proud of their rims, the two sweeps built on the wrong plane, the 200 mm
+#: "20 mm cube", the basketball at 749 mm. Nothing at all lands between. 2%
+#: sits in that gap with ~3x clearance on both sides, and it moves seven real
+#: defects out of "within tolerance" — including the +10.0% that the old
+#: `abs(delta) > 0.10` let through on the boundary itself.
+ENVELOPE_TOLERANCE_OVER = 0.02
+
+#: ...with a millimetre floor under that fraction, so a small part is not held
+#: to a fraction of a millimetre. 2% of a 20 mm cube is 0.4 mm, which is finer
+#: than the planner states its own envelopes to — every declared figure in the
+#: record is a whole or half millimetre — so without this the check would grade
+#: small parts on the planner's rounding rather than on their geometry.
+ENVELOPE_OVER_FLOOR_MM = 1.0
 
 #: Ratio between declared and built at which a deviation stops being explicable
 #: by an unbuilt feature and can only be a unit mistake. A builder reads this
@@ -1025,6 +1058,7 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
     actual = {"width": hi[0] - lo[0], "depth": hi[1] - lo[1], "height": hi[2] - lo[2]}
 
     rows, off, gross = [], [], False
+    over = False
     for axis in ("width", "depth", "height"):
         want = declared.get(axis)
         got = actual[axis]
@@ -1033,7 +1067,18 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
             continue
         delta = (got - want) / want
         flag = ""
-        if abs(delta) > ENVELOPE_TOLERANCE:
+        # Asymmetric on purpose — see the two constants. The over line carries
+        # a millimetre floor as well, so it is `got - want` against a limit in
+        # mm rather than a comparison of fractions.
+        too_big = got - want > max(ENVELOPE_TOLERANCE_OVER * want,
+                                   ENVELOPE_OVER_FLOOR_MM)
+        too_small = want - got > ENVELOPE_TOLERANCE_UNDER * want
+        if too_big or too_small:
+            # On a part that is over on one axis and short on another, the OVER
+            # reading wins below. It is the half that cannot resolve itself, so
+            # it is the half worth acting on; the short axis is still listed in
+            # `off` either way.
+            over = over or too_big
             flag = f"   <-- OFF by {delta:+.0%}"
             off.append(f"{axis} {got:.1f} vs {want:.0f} mm ({delta:+.0%})")
             # Multiplied out rather than `want / got`, because `got` is a
@@ -1060,6 +1105,31 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
         if audience == "reviewer":
             act = ("Report it as an issue unless the requirements plainly "
                    "override the intent.")
+            if over:
+                act += (" An axis measuring OVER cannot be excused by an "
+                        "unbuilt feature the way a short one can — nothing "
+                        "makes a part smaller later.")
+        elif over and not gross:
+            # A builder read the UNDER wording on an OVER part for as long as
+            # one tolerance covered both, and that advice is not merely
+            # unhelpful here, it is the opposite of true: "carry on if the
+            # missing size is a feature still ahead of you" tells a builder
+            # whose part is already too big to keep building.
+            act = (
+                "BEING OVER DOES NOT CLEAR ITSELF. A fillet and a chamfer only "
+                "remove material, and no feature still ahead of you makes the "
+                "part smaller — so unlike being narrow, this is still here at "
+                "the end. Something already built is bigger than the plan says "
+                "or is in the wrong place. The two that have actually done it: "
+                "a section DIAMETER passed to addByCenterRadius, which takes "
+                "the RADIUS and so builds the feature at twice its thickness; "
+                "and a swept path whose ends sit too near the edge of the "
+                "envelope, since the solid reaches half a section past each "
+                "end of its centreline. The one innocent case is a scratch "
+                "body you are about to cut away or combine — every body in the "
+                "document is measured here, so if the oversize is temporary, "
+                "carry on and re-read this after the boolean."
+            )
         elif gross:
             act = (
                 "This is a factor of several, which no unbuilt feature can "
@@ -1085,10 +1155,15 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
         out += (
             "\n\nThe part is NOT the size its own design intent commits to: "
             + "; ".join(off)
-            + f".\nMeasured from the state, not judged by eye. Anything beyond "
-              f"±{ENVELOPE_TOLERANCE:.0%} is a real deviation — a swapped axis "
-              "means the part was built in the wrong orientation, and a factor "
-              "of ten means a millimetre/centimetre mistake. " + act
+            + f".\nMeasured from the state, not judged by eye. The two "
+              f"directions are held to different lines, because they are not "
+              f"the same claim: {ENVELOPE_TOLERANCE_UNDER:.0%} short, since a "
+              f"feature still to be built legitimately leaves the part small, "
+              f"but only {ENVELOPE_TOLERANCE_OVER:.0%} "
+              f"(or {ENVELOPE_OVER_FLOOR_MM:g} mm) over, since nothing left to "
+              "build makes a part smaller. A swapped axis means the part was "
+              "built in the wrong orientation, and a factor of ten means a "
+              "millimetre/centimetre mistake. " + act
         )
     else:
         out += ("\n\nWithin tolerance on every axis — the part is the size and "
