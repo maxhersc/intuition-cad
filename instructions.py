@@ -366,7 +366,7 @@ root.features.chamferFeatures.add(chamInput)
 
 # Drill a 5 mm diameter hole at (15, 15) mm on the XY plane
 hole_sketch = root.sketches.add(root.xYConstructionPlane)
-hole_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 15), mm(2.5))
+hole_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 15), mm(2.5))  # Ø5
 hole_prof = hole_sketch.profiles.item(0)
 extrudes = root.features.extrudeFeatures
 cutInput = extrudes.createInput(hole_prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
@@ -447,12 +447,23 @@ sketch.sketchCurves.sketchFittedSplines.add(points)
 
 ─── SWEEP ────────────────────────────────────────────────────────────────────
 
-# Sweep a profile along a path (e.g., a pipe or wire)
+# Sweep a profile along a path (e.g., a pipe, a wire, or a handle)
+# THE SECTION GOES IN AS A RADIUS. addByCenterRadius takes the radius, so a
+# plan asking for a Ø11 rod gives mm(5.5) -- halve it here and nowhere else.
+# 6 of the 7 logged handle sweeps passed the DIAMETER straight through and
+# built a rod twice as thick; Fusion reports success, so nothing catches it.
+profile_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(5.5))  # Ø11
 prof = profile_sketch.profiles.item(0)
 path = root.features.createPath(path_sketch.sketchCurves.item(0))
 sweeps = root.features.sweepFeatures
 sweepInput = sweeps.createInput(prof, path, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 sweeps.add(sweepInput)
+# The path is a CENTRELINE and the section is swept ROUND it, so the solid
+# reaches half a section past each end. A handle arc ending at z=91 with a Ø12
+# rod tops out at ~97 -- read the bounding box and check Z DID NOT GROW, or the
+# handle ends up standing above the rim of the vessel it belongs to.
+bb = root.bRepBodies.item(0).boundingBox
+print('top mm', round(bb.maxPoint.z * 10, 1))   # compare with the body height
 
 ─── LOFT ─────────────────────────────────────────────────────────────────────
 

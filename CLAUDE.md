@@ -1921,6 +1921,42 @@ inspector at all. Two guards, both with tests:
   rejects a numeric literal in any length or angle sink — scoped to those
   sinks, because `createByReal` is *correct* for a unitless count and
   `instructions.py` uses it for pattern quantity.
+- **A section DIAMETER passed into `addByCenterRadius` builds a rod twice as
+  thick, and the cheatsheet's own example is what taught it.** The SWEEP recipe
+  showed `mm(5.5)` for its Ø11 handle with no note that 5.5 was half of
+  anything — while `HOLE` and `COUNTERBORE` right above it annotated theirs
+  (`mm(2.5)   # Ø5`, `mm(4)    # Ø8`). **6 of the 7 logged handle sweeps passed
+  the plan's diameter straight through** — `mm(13.5)`, `mm(9)`, `mm(12)`,
+  `mm(11)`, `mm(11)`, `mm(12)` — and the one that got it right was the build
+  that copied `5.5` verbatim without substituting its own number, which is
+  `test_cheatsheet`'s "the builders reproduce these snippets almost verbatim"
+  seen from the wrong end. Silent, like every unit mistake here that is not a
+  `TypeError`: Fusion builds it and reports success.
+  **`check_script` cannot catch this** — `mm(11)` is valid Python and a valid
+  call — so what is enforced is the ANNOTATION: `test_cheatsheet` reads every
+  `addByCenterRadius(..., mm(N))  # ØM` out of both sheets and asserts
+  `N == M/2`. An example whose comment disagrees with its own number teaches
+  the mistake twice.
+  Two traps, both found by mutation. The extractor was one regex over a single
+  line, which matched `HOLE` and `COUNTERBORE` and **silently skipped the
+  handle**, whose call wraps — so the section reported four clean annotations
+  and checked nothing about the recipe that has actually cost builds. And every
+  check in it passes on `HOLE`/`COUNTERBORE` alone, which have never gone
+  wrong, so there is a separate assertion scoped to the SWEEP recipe itself.
+- **The swept solid reaches half a section past each end of its path, and the
+  recipe's verification print did not look at the axis that moved.** It printed
+  the X/Y/Z extents and said *"A handle on +X widens X only. If Y grew instead,
+  the path went on yZ"* — nothing about Z, which is where three logged mugs
+  came out taller than their own body. An arc ending at z=91 with a Ø12 rod
+  tops out at ~97, so the arc's ends belong half a section BELOW the rim rather
+  than on it. Both sheets now print the absolute top and say Z must not grow.
+  The trap here is the assertion, not the prompt: `"maxPoint.z" in prompt` is
+  satisfied by the pre-existing `maxPoint.z-bb.minPoint.z` **span** print in
+  the same recipe, and tightening it to the absolute form was still satisfied
+  by the REVOLVE recipe's own `bb.maxPoint.z*10` — so the check passed with the
+  new line deleted outright, twice running. `sweep_recipe()` scopes it to the
+  recipe under test; a first attempt at that ran to the next ALL-CAPS heading
+  and captured 5896 characters across three unrelated sections.
 - **Selecting a face is where the build loop actually bleeds, and a wasted step
   costs ~8 minutes.** `20260728_180258` lost 3 of its 10 steps to it and was
   abandoned before the inspector. Three distinct mistakes, all now in both
