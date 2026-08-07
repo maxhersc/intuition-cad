@@ -62,7 +62,7 @@ EXAMPLE_PLAN = {
     "steps": [
         "1. Create user parameters body_dia, body_height, wall, cavity_depth, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
         "2. Shell 'MugBody' with ONLY the top face removed, wall 3.5 mm — that leaves one wall of floor, so the inside runs 91.5 deep from the rim, Ø78 narrowing to Ø65: 368 ml brim-full, a full mug of coffee with headroom.",
-        "3. Sketch the handle path as an arc from (40,0,20) to (40,0,81) bulging to x=80; sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (81-20-11 = 50 clear span; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
+        "3. Sketch the handle path as an arc from (40,0,20) through (80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (50.5 is the mid-height of 20 and 81, so the arc is symmetric and x=80 really is its furthest point; 81-20-11 = 50 clear span; 81+5.5 = 86.5 tops out under the 95 rim; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
         "4. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
     ],
 }
@@ -203,6 +203,19 @@ harness recomputes these from your own plan before the reviewer sees it:
   x=72 with a Ø11 section stands 77.5 off the axis, so with a Ø85 body the part
   is 120 wide. Declare it too small and the BUILT part, correct, gets measured
   against your envelope and reported as the wrong size.
+  STATE A SWEPT PATH AS THREE FULL POINTS, never as two ends and a loose bulge.
+  An arc needs both coordinates of all three, and "from (40,0,20) to (40,0,81)
+  bulging to x=80" gives seven of the eight numbers — the height the bulge
+  happens at is missing, so the builder invents it. It has invented it LOW in
+  every build on record (47 where the mid-height was 56.5; 35 where it was 55;
+  35.5 where it was 55.5), which sags the handle into a shape you did not
+  choose AND breaks the sum above: an arc that is not symmetric does not have
+  its furthest point at the bulge, so a path declared to reach x=80 swings out
+  to 85.9 and the width you derived from 80 is wrong. Write it
+  `from (40,0,20) through (80,0,50.5) to (40,0,81)`, with the middle point at
+  the mid-height of the two ends. Then the bulge IS the furthest point, the
+  arithmetic closes, and the harness checks the envelope against the curve
+  instead of against your word for it.
 - envelope_mm.height, against the TOP of that same handle. A PATH IS A
   CENTRELINE: the solid reaches half the section past each end, so an arc
   ending at z=93 swept with a Ø13.5 section tops out at 99.75, and a handle
