@@ -166,10 +166,35 @@ _MULTI_BODY = re.compile(
     r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)",
     re.I)
 #: Parameter names that unambiguously denote a gap something must pass through.
-#: "handle" and "clearance" are excluded on purpose — a handle_section is the
-#: rod's thickness, not its opening, and flagging it would be the exact
-#: misreading HUMAN_FACTORS warns about.
-_OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
+#:
+#: THE CHECK AND THE EXAMPLE HAD TO AGREE ABOUT VOCABULARY, and until now they
+#: did not. `EXAMPLE_PLAN` — the artifact six logged plans copied verbatim —
+#: names the two dimensions `handle_span` and `handle_depth`, and this pattern
+#: matched neither: it wanted the literal word "opening". So the plans that
+#: followed the example most faithfully were the ones the opening checks could
+#: not see, and both checks below silently did nothing on 35 of the logged
+#: parameters. Driving every parameter name in the record through it, the
+#: widened form newly matches exactly `handle_span` (15 uses) and
+#: `handle_depth` (20) and nothing else.
+#:
+#: A bare "span" or "depth" would be far too wide, and the three names it must
+#: not reach are all in the record: `handle_section` is the rod's thickness
+#: rather than its opening (11–13.5 mm, so a bare match blocks every plan that
+#: states one), and `cavity_depth` and `base_depth` are not openings at all.
+#: Hence the handle/grip qualifier — the same care the original comment took,
+#: applied to the names actually in use.
+_OPENING_PARAM = re.compile(
+    r"opening|finger|grip_gap|clear_gap"
+    r"|(?:handle|grip|loop|bail)_?(?:span|depth|gap)", re.I)
+
+#: ...of which THESE name the HORIZONTAL one. Which dimension a parameter means
+#: does not matter to the MIN_OPENING floor — 25 mm is the floor on either
+#: reading, which is why that check can take both — but it matters absolutely
+#: to the cross-check against the arc, which measures the SPAN. Comparing a
+#: 35 mm depth against a 50 mm span reports a fault in a correct handle, and
+#: HUMAN_FACTORS spends a section saying that getting these the wrong way round
+#: is "why a correct handle gets reported as too small".
+_OPENING_DEPTH_PARAM = re.compile(r"depth", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Parameters naming the INSIDE of a vessel — the dimension that decides
 #: whether it works, and the one no logged plan has ever stated. An interior
@@ -783,8 +808,15 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
             f"further apart or thin the section.",
             blocking=True))
     else:
+        # `clear_span` is the VERTICAL opening, so only a span parameter may be
+        # compared with it. A depth parameter is SKIPPED rather than breaking
+        # the loop: the two are listed in either order, and the old
+        # unconditional `break` took whichever came first — so widening the
+        # vocabulary without this would have compared `handle_depth` (35)
+        # against a span of 50 and reported a fault in a correct handle,
+        # depending on nothing but the order the planner happened to emit.
         for name, value in _parameters(plan):
-            if not _OPENING_PARAM.search(name):
+            if not _OPENING_PARAM.search(name) or _OPENING_DEPTH_PARAM.search(name):
                 continue
             if abs(value - clear_span) > 1.0:
                 findings.append(Finding(

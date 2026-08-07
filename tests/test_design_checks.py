@@ -181,6 +181,29 @@ check("a 35 mm opening is NOT blocked — it is a valid depth for two fingers",
 check("a handle SECTION is not mistaken for an opening",
       not blocking(check_plan(plan(params=[("handle_section", 11)]))))
 
+# THE CHECK AND THE EXAMPLE HAD TO AGREE ABOUT VOCABULARY. EXAMPLE_PLAN names
+# the two dimensions handle_span and handle_depth, and _OPENING_PARAM wanted
+# the literal word "opening" — so the plans that copied the example most
+# faithfully were the ones the opening checks could not see. 35 of the logged
+# parameters went unread. The floor is direction-agnostic (25 mm is the minimum
+# on BOTH readings), so both names belong here.
+for name in ("handle_span", "handle_depth", "handle_opening_span",
+             "handle_opening_depth", "grip_gap"):
+    check(f"a 12 mm '{name}' is blocked",
+          "D3" in blocking(check_plan(plan(params=[(name, 12)]))))
+    check(f"  ...and a 50 mm '{name}' is not",
+          not blocking(check_plan(plan(params=[(name, 50)]))))
+
+# The three the widened pattern must NOT reach, all of them in the record: a
+# handle_section is the rod's thickness (11-13.5, so a bare "span|depth" match
+# blocks every plan that states one) and neither depth below is an opening at
+# all. Each would be a blocking D3 raised against a correct plan.
+for name, value in [("handle_section", 12), ("cavity_depth", 15),
+                    ("base_depth", 12), ("body_depth", 20)]:
+    check(f"'{name}' at {value} mm is not read as an opening",
+          "D3" not in blocking(check_plan(plan(params=[(name, value)]))),
+          f"{[f.text[:60] for f in check_plan(plan(params=[(name, value)])) if f.code == 'D3']}")
+
 section("D8 — walls below what any process can make")
 check("a 0.5 mm wall is blocked",
       "D8" in blocking(check_plan(plan(params=[("wall", 0.5)]))))
@@ -406,6 +429,38 @@ check("  ...but not blocking — the part is buildable, just not as described",
 check("the same steps with an honest parameter are silent",
       "D3" not in {f.code for f in check_plan(
           self_plan(params=(("handle_opening", 39),)))})
+
+# The same cross-check, in the vocabulary EXAMPLE_PLAN actually teaches. This
+# is the half that had never run: six logged plans name it handle_span and the
+# pattern wanted the word "opening", so their arcs were never compared with
+# their own parameters.
+by_name = check_plan(self_plan(params=(("handle_span", 45),)))
+check("a handle_span the steps do not build is reported too",
+      "D3" in advisory(by_name))
+check("  ...and an honest handle_span is silent",
+      "D3" not in {f.code for f in check_plan(
+          self_plan(params=(("handle_span", 39),)))})
+
+# ...AND THE DEPTH IS NEVER COMPARED AGAINST IT. clear_span is the VERTICAL
+# opening; handle_depth is the horizontal one, and 35 against a span of 39 is
+# the misreading HUMAN_FACTORS calls out by name — "why a correct handle gets
+# reported as too small". Both orders, because the old unconditional `break`
+# took whichever parameter came first, so widening the vocabulary without the
+# direction test would have made the verdict depend on emission order alone.
+for why, params in [
+    ("depth alone", (("handle_depth", 35),)),
+    ("depth listed first", (("handle_depth", 35), ("handle_span", 39))),
+    ("depth listed second", (("handle_span", 39), ("handle_depth", 35))),
+]:
+    found = check_plan(self_plan(params=params))
+    check(f"a handle_depth is not judged against the span — {why}",
+          not any("claims a 35 mm opening" in f.text for f in found),
+          str([f.text[:60] for f in found if f.code == "D3"]))
+# ...while the span beside it is still read, so skipping the depth is a skip
+# and not an exit from the loop.
+check("  ...and the span beside it is still compared",
+      any("claims a 45 mm opening" in f.text for f in check_plan(self_plan(
+          params=(("handle_depth", 35), ("handle_span", 45))))))
 
 # The one that DOES block: below the floor nothing passes through, which
 # HUMAN_FACTORS calls a broken part rather than a stylistic choice.
@@ -1166,4 +1221,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=275))
+raise SystemExit(report(min_checks=300))

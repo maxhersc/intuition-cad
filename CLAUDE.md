@@ -2432,6 +2432,49 @@ that remove the **same number of characters** within one second leave CPython
 serving the first one's `.pyc`, and the second mutation then reports as missed
 when it is caught — run the suite with `-B`.
 
+**The opening checks and the worked example disagreed about vocabulary, and
+the checks lost.** `_OPENING_PARAM` wanted the literal word "opening";
+`EXAMPLE_PLAN` — the artifact six logged plans copied verbatim — names the two
+dimensions **`handle_span`** and **`handle_depth`**. So the plans that followed
+the example most faithfully were exactly the ones the opening checks could not
+see, and **35 of the logged parameters went unread**: both the `MIN_OPENING`
+floor in `_parameter_findings` and the arc cross-check in
+`_self_consistency_findings` silently did nothing on them. Widened, the pattern
+newly matches exactly `handle_span` (15 uses) and `handle_depth` (20) and
+nothing else, and the cross-check now fires on six logged plans it had never
+been able to read.
+
+**A bare `span|depth` is the wrong widening, and the three names it would reach
+are all in the record.** `handle_section` is the rod's *thickness* (11–13.5 mm),
+so a bare match blocks every plan that states one — with a D3 saying nothing
+passes through it — and `cavity_depth` and `base_depth` are not openings at
+all. Hence the handle/grip qualifier: the same care the original comment took,
+applied to the names actually in use.
+
+**And the two dimensions are not interchangeable, which is what makes the
+obvious fix wrong.** `clear_span` is the VERTICAL opening; `handle_depth` is
+the horizontal one. Adding both names to one pattern would compare 35 against a
+span of 50 and report a fault in a correct handle — the misreading
+`HUMAN_FACTORS` names outright as *"why a correct handle gets reported as too
+small"*. So the floor check takes both (25 mm is the minimum on either reading,
+which is why that one can) and the arc cross-check takes only the span. The
+depth parameter is **skipped rather than breaking the loop**, because the old
+unconditional `break` took whichever parameter came first — so without that,
+the verdict would depend on nothing but the order the planner happened to emit
+them in. Both orders are tested.
+
+**The matching cross-check for the DEPTH was attempted and rejected on
+evidence.** The arithmetic exists — `(standoff − section/2) − the body radius
+at the arc's mid-height` — and `test_knowledge_consistency` already computes it
+for `EXAMPLE_PLAN`. Driven over the seven logged plans that describe a swept
+handle, all of which declare `handle_depth: 35`, it returns **26.8 to 41.5 mm**:
+a ±1 mm comparison like the span's would report 6 of the 7 as defective,
+including plans whose depth clears the 25 mm floor comfortably. The error comes
+from three places at once — the arc's real reach against the stated bulge, where
+the mid-height actually is, and the taper — so the depth stays covered by the
+floor alone. Do not add it back without a formula that comes back silent on
+those seven.
+
 Every extractor there degrades to silence: a plan phrasing its steps
 differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
 error whole-degree rounding can produce, after a first pass at 1.0° let the
