@@ -350,6 +350,140 @@ for sheet in MIN_BLOCKS:
               "(the sheet warns; nothing enforces it)")
 
 
+section("a section diameter goes into addByCenterRadius HALVED")
+# The most-repeated mistake in the record, and the sheet's own example is what
+# caused it: the SWEEP recipe showed `mm(5.5)` for its Ø11 handle with no note
+# that 5.5 was half of anything, while HOLE and COUNTERBORE annotated theirs
+# (`mm(2.5)   # Ø5`). 6 of the 7 logged handle sweeps passed the plan's section
+# DIAMETER straight through — mm(13.5), mm(9), mm(12), mm(11), mm(11), mm(12) —
+# and built a rod twice as thick. The one that got it right was the build that
+# copied 5.5 verbatim without substituting its own number.
+#
+# check_script cannot catch this: mm(11) is valid Python and a valid call. So
+# what is enforced here is the ANNOTATION — that every annotated radius really
+# is half the diameter beside it, and that both sheets say which one the API
+# takes. An example whose comment disagrees with its own number teaches the
+# mistake twice over.
+#: How each sheet ends a recipe. geometryAgent puts the heading at column 0 and
+#: indents the body, so the next unindented line is the next recipe;
+#: instructions.py rules its sections off with box-drawing.
+_RECIPE_END = {"geometryAgent": re.compile(r"^\S", re.M),
+               "instructions.py": re.compile(r"^─", re.M)}
+
+
+def sweep_recipe(sheet):
+    """Just the SWEEP recipe out of a sheet, or None.
+
+    Scoped tightly on purpose. A first attempt ran from the SWEEP heading to
+    the next ALL-CAPS line, which was 5896 characters and swallowed three
+    unrelated sections — so a check meant to be about the handle passed on
+    evidence from the revolve recipe instead.
+    """
+    prompt = prompt_for(sheet)
+    head = re.search(r"^.*\bSWEEP\b.*$", prompt, re.M)
+    if head is None:
+        return None
+    rest = prompt[head.end():]
+    end = _RECIPE_END[sheet].search(rest.lstrip("\n"))
+    body = rest.lstrip("\n")
+    return body[:end.start()] if end else body
+
+
+def annotated_radii(text):
+    """(radius, diameter) for every addByCenterRadius whose comment states a Ø.
+
+    Written as a scan rather than one regex because THE CALL MAY WRAP. The
+    SWEEP recipe's does — the diameter comment sits on the line after the
+    opening paren — and that is precisely the example this section exists for.
+    A single-line pattern was tried first and matched HOLE and COUNTERBORE
+    while silently skipping the handle, so the section reported four clean
+    annotations and checked nothing about the one that has actually cost
+    builds. `sweep_is_annotated` below is the guard against that recurring.
+    """
+    out = []
+    for call in re.finditer(r"addByCenterRadius\(", text):
+        # Bounded, and cut at the next call so one recipe's comment can never
+        # be read as the previous recipe's annotation.
+        window = text[call.end():call.end() + 240].split("addByCenterRadius")[0]
+        note = re.search(r"#\s*Ø\s*([\d.]+)", window)
+        if not note:
+            continue
+        radii = re.findall(r"\bmm\(([\d.]+)\)", window[:note.start()])
+        if radii:
+            out.append((float(radii[-1]), float(note.group(1))))
+    return out
+
+
+annotated = []
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    annotated += [(sheet, r, d) for r, d in annotated_radii(example_text(prompt))]
+    check(f"{sheet}: says addByCenterRadius takes the RADIUS",
+          re.search(r"addByCenterRadius\s+takes\s+the\s+RADIUS", prompt,
+                    re.I) is not None)
+    check(f"  {sheet}: and that passing the diameter is SILENT",
+          re.search(r"reports? success|no error anywhere", prompt, re.I)
+          is not None)
+
+# The floor exists because the regex is the fragile part: a recipe reworded past
+# it contributes nothing and the loop below would then assert nothing at all.
+check("both sheets carry annotated radius examples", len(annotated) >= 3,
+      f"{len(annotated)} found: {annotated}")
+for sheet, radius, dia in annotated:
+    check(f"  {sheet}: mm({radius:g}) really is half of Ø{dia:g}",
+          abs(radius * 2 - dia) < 1e-9,
+          f"mm({radius:g}) builds Ø{radius * 2:g}, the comment says Ø{dia:g}")
+
+# THE ONE THAT MATTERS. Every check above passes on HOLE and COUNTERBORE alone,
+# which were already annotated and have never gone wrong — so without this the
+# section scores full marks while saying nothing about the handle sweep, which
+# is the recipe 6 of 7 builds got wrong.
+for sheet in MIN_BLOCKS:
+    if not TEACHES_DIMENSIONS.search(prompt_for(sheet)):
+        continue
+    sweep = sweep_recipe(sheet)
+    check(f"{sheet}: the SWEEP recipe was located", sweep is not None)
+    if sweep is None:
+        continue
+    swept = annotated_radii(sweep)
+    check(f"  {sheet}: the swept section's radius carries its diameter too",
+          bool(swept),
+          "the recipe HOLE and COUNTERBORE annotate is still bare")
+    for radius, dia in swept:
+        check(f"  {sheet}: and mm({radius:g}) really is half of Ø{dia:g}",
+              abs(radius * 2 - dia) < 1e-9, f"mm({radius:g}) builds Ø{radius * 2:g}")
+
+
+section("the handle sweep must not raise the top of the part")
+# Three logged mugs came out taller than their own body, because the path is a
+# CENTRELINE and the section is swept round it — an arc ending at z=91 with a
+# Ø12 rod tops out at ~97. The recipe's verification print checked X against Y
+# ("if Y grew instead, the path went on yZ") and said nothing about Z, which is
+# the axis the defect actually moved.
+# Read out of the SWEEP recipe itself, never the whole prompt. Both traps here
+# were found by mutation: `maxPoint.z` alone is satisfied by the pre-existing
+# `maxPoint.z-bb.minPoint.z` extent print in the same recipe, and scoping to
+# the absolute form was still satisfied by the REVOLVE recipe's own
+# `bb.maxPoint.z*10` — so the check passed with the new line deleted outright,
+# twice over. A span cannot answer "did the top move", and neither can a print
+# in a different recipe.
+for sheet in MIN_BLOCKS:
+    if not TEACHES_DIMENSIONS.search(prompt_for(sheet)):
+        continue
+    recipe = sweep_recipe(sheet)
+    check(f"{sheet}: has a SWEEP recipe to check", recipe is not None)
+    if recipe is None:
+        continue
+    check(f"  {sheet}: warns the swept solid reaches past the path's ends",
+          "CENTRELINE" in recipe)
+    check(f"  {sheet}: says Z must not grow",
+          re.search(r"Z (?:MUST NOT|DID NOT) GROW", recipe, re.I) is not None)
+    check(f"  {sheet}: and prints the top to check it against",
+          re.search(r"maxPoint\.z\s*\*", recipe) is not None)
+
+
 section("both sheets teach the tapered profile, not the tin can")
 # The example IS the instruction. Every logged vessel build sketched the same
 # straight rectangle the REVOLVE recipe used to show — `poly(s, [(0,0),
@@ -458,4 +592,4 @@ for sheet in MIN_BLOCKS:
     check(f"  {sheet}: warns against finding a body by index",
           re.search(r"never look a body up by index", prompt, re.I) is not None)
 
-raise SystemExit(report(min_checks=149))
+raise SystemExit(report(min_checks=245))

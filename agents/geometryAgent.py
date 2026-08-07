@@ -471,7 +471,16 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   pin.setByDistanceOnPath(path, adsk.core.ValueInput.createByReal(0))
   cs = root.sketches.add(root.constructionPlanes.add(pin))
   cs.sketchCurves.sketchCircles.addByCenterRadius(cs.modelToSketchSpace(
-      arc.startSketchPoint.worldGeometry), mm(5.5))
+      arc.startSketchPoint.worldGeometry), mm(5.5))   # Ø11 section -> RADIUS 5.5
+  #    addByCenterRadius TAKES THE RADIUS, so the plan's section diameter goes
+  #    in HALVED. This is the most-repeated mistake in the record: 6 of the 7
+  #    logged handle sweeps passed the diameter straight through, and the one
+  #    that did not was the build that copied the 5.5 above without
+  #    substituting its own number. It is silent — Fusion builds a handle twice
+  #    the thickness and reports success.
+  #      handle_section 12 -> mm(6)    the Ø12 rod the plan asked for
+  #      handle_section 12 -> mm(12)   a Ø24 rod, and no error anywhere
+  #    Halve it here and nowhere else: mm() takes plain millimetres.
   si = root.features.sweepFeatures.createInput(
            cs.profiles.item(0), path,
            adsk.fusion.FeatureOperations.JoinFeatureOperation)
@@ -485,7 +494,16 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   print('span mm', [round((bb.maxPoint.x-bb.minPoint.x)*10, 1),
                     round((bb.maxPoint.y-bb.minPoint.y)*10, 1),
                     round((bb.maxPoint.z-bb.minPoint.z)*10, 1)])
+  print('top mm', round(bb.maxPoint.z*10, 1))     # compare with the body height
   # A handle on +X widens X only. If Y grew instead, the path went on yZ.
+  # AND Z MUST NOT GROW. The body was already as tall as the part gets, so if
+  # the top moved, the handle is standing above the rim of the mug it belongs
+  # to. The path is a CENTRELINE and the section is swept ROUND it, so the
+  # solid tops out half a section above the arc's upper end: an arc ending at
+  # z=91 with a Ø12 rod reaches ~97. Bury the ends half a section BELOW the
+  # rim, not on it. Three logged mugs came out taller than their own body this
+  # way and every measured check passed them, so this print is the one thing
+  # that catches it — read it, do not just emit it.
 
 PATTERNS / MIRROR / SPLINE / LOFT are available too
   feats = adsk.core.ObjectCollection.create(); feats.add(some_feature)
