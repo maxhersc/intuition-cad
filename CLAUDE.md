@@ -2310,6 +2310,54 @@ still matters, though — `_envelope_check` measures the **built** part against 
 declared envelope, so a too-small one makes a *correct* build report as the
 wrong size.
 
+**The same handle was measured across the width and never upward, and that is
+how three mugs came back with the handle standing proud of the rim**
+(`_handle_reach_findings`). A swept handle's path is a **CENTRELINE**, so the
+solid reaches half the section past each end — and no plan on record has ever
+done that sum. `20260803_001125` ended its arc at z=93 with a Ø13.5 section
+inside a declared 97.5 envelope, which tops out at 99.75; `20260803_225901`
+built to 104.2 against a 97 mug and `20260803_005214` to 100.3 against 100.
+
+**It blocks where the width sibling only advises, and the asymmetry is the
+point.** A too-small width is untidy: the steps are right, the declaration is
+under-stated, and `_envelope_check` then reports a correct part as oversized —
+someone downstream sees a wrong number. Height has no such backstop.
+`ENVELOPE_TOLERANCE` is ±10%, the observed overshoot was **+7.4%**, and what
+the reviewer and the builder were both handed read, verbatim: *"Within
+tolerance on every axis — the part is the size and orientation the intent
+commits to. Do not raise size as an issue unless the requirements themselves
+are unmet."* The one measurement that could catch it instructs everyone
+downstream not to mention it, so an advisory here would leave the defect with
+no enforcement anywhere. `analysisAgent` then reported the handle as *too
+small*.
+
+**It is a contradiction check and never a rule about handles.**
+`design_knowledge` says nothing about a handle clearing the rim, and inventing
+that here would report a fault in a bucket, a basket or a kettle — the seventh
+time a general rule inferred over the family table would have lost to the
+specific case. Those plans pass by declaring the reach in `envelope_mm`, which
+is the plan they should have written anyway.
+
+`HANDLE_REACH_SLACK_MM` is 1.0, not `ENVELOPE_SLACK_MM`'s 3.0: that one absorbs
+rounding across a sum of derived widths, this is an exact sum of two figures
+the plan states outright, and 3.0 was tried first and let the observed case
+through by 0.75 — the failure `TAPER_SLACK_DEG`'s own comment is about. Scoped
+to a path whose ends differ on **Z**, since a tray pull spanning X has no
+vertical reach derivable from its path at all.
+
+Two traps, both found by mutation rather than by reasoning. The horizontal-span
+case was first written with its top past `_REACH_PARSE_LIMIT`, so the
+absurd-coordinate bound made it silent for the wrong reason and the span-axis
+guard **could be deleted outright with nothing failing**; it is now kept inside
+that limit deliberately. And a `0 <= span_top` floor was written here and then
+removed — nothing could reach it that was not already nonsense, so it was a
+branch no test could fail on, which is worse than no branch. Negative sketch
+coordinates are silent because the arithmetic makes them so, not because a
+guard catches them. Worth knowing if you mutation-test this file: two edits
+that remove the **same number of characters** within one second leave CPython
+serving the first one's `.pyc`, and the second mutation then reports as missed
+when it is caught — run the suite with `-B`.
+
 Every extractor there degrades to silence: a plan phrasing its steps
 differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
 error whole-degree rounding can produce, after a first pass at 1.0° let the
