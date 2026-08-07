@@ -442,6 +442,92 @@ check("an envelope that does fit is silent",
       not any("outer face at" in f.text
               for f in check_plan(self_plan(envelope=(120, 85, 95)))))
 
+# ── the same handle, measured UPWARD ─────────────────────────────────────────
+# The reported defect: three logged mugs built a handle standing proud of the
+# rim, and nothing anywhere said so. This is the sibling of the width check
+# above and it BLOCKS, because the width case still gets caught downstream (a
+# correct part reports as oversized) and this one does not — _envelope_check's
+# ±10% swallowed the observed +7.4% and printed "Within tolerance on every
+# axis ... Do not raise size as an issue".
+def reach_plan(top, section, height, bottom=20, envelope_wh=(128, 85)):
+    step = (f"4. Sketch the handle path as an arc from (42,0,{bottom}) to "
+            f"(42,0,{top}) bulging to x=72; sweep a Ø{section} circle along "
+            f"it, joined to 'MugBody' -> one body.")
+    return self_plan(envelope=(*envelope_wh, height),
+                     steps=SELF_STEPS[:3] + [step, "5. fillet the rim R2"])
+
+
+# 20260803_001125, verbatim: an arc ending at 93 swept with Ø13.5 tops out at
+# 99.75 inside a declared 97.5. The one plan of the six on record that
+# overshoots its own envelope.
+proud = check_plan(reach_plan(top=93, section=13.5, height=97.5))
+check("a handle reaching above the envelope it is declared inside is blocked",
+      "D9" in blocking(proud))
+check("  ...naming the centreline, the half-section and the total",
+      any("CENTRELINE" in f.text and "6.75" in f.text and "99.75" in f.text
+          for f in proud if f.code == "D9"))
+check("  ...and the upper end that would finish flush",
+      any("down to 90.75" in f.text for f in proud if f.code == "D9"))
+
+# The false-positive half, which matters more. A handle that fits must be
+# silent, and "fits" includes landing exactly flush: 91 + 6 = 97 is the plan
+# 20260803_225901 actually wrote, and it is self-consistent. Its built part was
+# 104.2 tall — but that came from the BUILDER halving nothing, not from this
+# plan, and reporting the plan for it would be a fault raised in correct work.
+for why, kwargs in [
+    ("a handle with room to spare", dict(top=70, section=11, height=95)),
+    ("a handle landing exactly flush", dict(top=91, section=12, height=97)),
+    ("an overshoot inside the rounding slack",
+     dict(top=91.5, section=12, height=97)),
+]:
+    check(f"{why} is silent", not any(
+        "above the top of the part" in f.text
+        for f in check_plan(reach_plan(**kwargs))), why)
+
+# A bucket bail, a basket handle and a kettle all rise above the body BY
+# DESIGN. design_knowledge has no rule against that and this check must not
+# invent one — it reports a plan contradicting ITSELF, so declaring the reach
+# makes it silent.
+check("a handle above the body, declared in the envelope, is silent",
+      not any("above the top of the part" in f.text
+              for f in check_plan(reach_plan(top=120, section=12, height=130))))
+
+# Degradation. Each of these is a parse that is not describing this part's
+# vertical extent, and a guess would block a plan with nothing wrong with it.
+for why, kwargs in [
+    ("no envelope to measure against", dict(top=93, section=13.5, height=0)),
+    ("coordinates far outside the declared box",
+     dict(top=400, section=12, height=95)),
+    # No guard makes this one silent — the arithmetic does: a negative reach
+    # cannot exceed a positive height. Kept as coverage of the case, not as a
+    # test of a branch, since the `0 <= span_top` floor that used to sit here
+    # was unreachable by any plan that was not already nonsense.
+    ("a path stated in negative sketch coordinates",
+     dict(top=-20, bottom=-91, section=12, height=97)),
+]:
+    check(f"{why} → no reach finding invented", not any(
+        "above the top of the part" in f.text
+        for f in check_plan(reach_plan(**kwargs))), why)
+
+# The span axis identifies the direction without being told, so a handle whose
+# ends differ on X is spanning HORIZONTALLY — a tray or drawer pull lying flat.
+# Its top is not derivable from the path at all, and the coordinate that looks
+# like one is an x. Deliberately kept INSIDE the parse limit (75 against a
+# declared 60, limit 90): with a top past that, the absurd-coordinate bound
+# would make this silent for the wrong reason and the axis guard could be
+# deleted with nothing failing. It was, and it could be.
+side = check_plan(self_plan(envelope=(200, 120, 60), steps=SELF_STEPS[:3] + [
+    "4. arc from (10,0,8) to (75,0,8) bulging to y=40; sweep a Ø11 circle",
+    "5. fillet R2"]))
+check("a handle spanning horizontally is not judged on a vertical reach",
+      not any("above the top of the part" in f.text for f in side))
+
+# EXAMPLE_PLAN is the most-copied artifact here; an error in it is an error in
+# every plan that copies it. Its own handle must clear this.
+check("EXAMPLE_PLAN's handle fits inside EXAMPLE_PLAN's envelope",
+      not any("above the top of the part" in f.text
+              for f in check_plan(agents.designPlannerAgent.EXAMPLE_PLAN)))
+
 # ── the false-positive half ──────────────────────────────────────────────────
 # Every extractor must degrade to silence rather than guess. A plan that says
 # nothing about a handle, or says it differently, is not defective.
@@ -475,6 +561,7 @@ PLANNER = agents.designPlannerAgent.INSTRUCTIONS
 for what, needle in [("the taper cross-check", "3.9°"),
                      ("the opening cross-check", "39 mm clear span"),
                      ("the envelope cross-check", "reported as the wrong size"),
+                     ("the handle-reach cross-check", "tops out at 99.75"),
                      ("the cavity cross-check", "65 mm of solid under it"),
                      ("the capacity cross-check", "437 ml straight-sided")]:
     check(f"designPlannerAgent's prompt describes {what}", needle in PLANNER)
@@ -1079,4 +1166,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=240))
+raise SystemExit(report(min_checks=275))

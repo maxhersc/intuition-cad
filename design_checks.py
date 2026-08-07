@@ -44,6 +44,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import fusion_actions
 from agents.design_knowledge import FAMILIES, Family
@@ -650,6 +651,27 @@ TAPER_SLACK_DEG = 0.5
 #: millimetre or two is rounding; the observed error was 5.
 ENVELOPE_SLACK_MM = 3.0
 
+#: mm of slack on a handle's VERTICAL reach against the declared envelope
+#: height. Deliberately tighter than ENVELOPE_SLACK_MM: that one absorbs
+#: rounding across a sum of derived widths, while this is an exact sum of two
+#: figures the plan states outright — a path endpoint and a section diameter.
+#: 3.0 was tried first and let the one observed case (20260803_001125, which
+#: needs 99.75 against a declared 97.5) through by 0.75, which is the failure
+#: TAPER_SLACK_DEG's own comment is about.
+HANDLE_REACH_SLACK_MM = 1.0
+
+#: Index of the vertical axis in a plan's `(x, y, z)` step coordinates. The
+#: planner is told outright that height is Z, so the check below only speaks
+#: about a handle whose two ends differ on THAT axis.
+_Z_AXIS = 2
+
+#: Multiple of the declared height past which a parsed path endpoint is not
+#: describing this part at all — a plan writing its arc in some other frame,
+#: or a parse that landed on unrelated coordinates. `_handle_geometry` already
+#: refuses a parse this inconsistent; this is the same rule for the one number
+#: it does not itself sanity-check.
+_REACH_PARSE_LIMIT = 1.5
+
 
 def _group_mm(match, group=1) -> float | None:
     """A positive number out of a regex group, or None.
@@ -668,8 +690,29 @@ def _group_mm(match, group=1) -> float | None:
     return value if value > 0 else None
 
 
-def _handle_geometry(steps: str):
-    """(clear_span_mm, standoff_axis_value, section_dia) from a swept handle.
+class HandlePath(NamedTuple):
+    """A swept handle exactly as the plan states it: a centreline and a section.
+
+    The distinction that matters to every reader here is that the path is a
+    CENTRELINE. The solid reaches `section_dia / 2` beyond it in every
+    direction, so nothing about the handle's extent can be read off the
+    coordinates alone — which is precisely the sum the plans on record keep
+    leaving out.
+    """
+
+    #: What the opening leaves once the section is swept along the path.
+    clear_span: float
+    #: How far the path bulges off the axis, when the steps say.
+    standoff: float | None
+    section_dia: float
+    #: Which of (x, y, z) the two ends differ on — the span's direction.
+    span_axis: int
+    #: The higher of the two end coordinates on that axis.
+    span_top: float
+
+
+def _handle_geometry(steps: str) -> HandlePath | None:
+    """The swept handle a plan's steps describe, or None.
 
     Returns None unless the steps state a path whose two endpoints differ in
     exactly ONE axis — which both identifies the span direction without being
@@ -686,11 +729,13 @@ def _handle_geometry(steps: str):
     if not section:
         return None
     section_dia = _group_mm(next(g for g in section.groups() if g))
-    span = abs(a[moved[0]] - b[moved[0]])
+    axis = moved[0]
+    span = abs(a[axis] - b[axis])
     if section_dia is None or section_dia >= span:
         return None          # a parse this inconsistent is a parse, not a plan
     bulge = _BULGE.search(steps)
-    return span - section_dia, _group_mm(bulge), section_dia
+    return HandlePath(span - section_dia, _group_mm(bulge), section_dia,
+                      axis, max(a[axis], b[axis]))
 
 
 def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
@@ -721,7 +766,8 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
     handle = _handle_geometry(steps)
     if handle is None:
         return findings
-    clear_span, standoff, section_dia = handle
+    clear_span, standoff, section_dia = (
+        handle.clear_span, handle.standoff, handle.section_dia)
 
     # ── the opening the steps BUILD, against the floor and the declaration ───
     # This is the one that blocks. HUMAN_FACTORS: 25 mm is the floor on either
@@ -766,7 +812,84 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
                 f"envelope, so as it stands a correct build will be reported as "
                 f"the wrong size.",
                 blocking=False))
+
+    findings += _handle_reach_findings(handle, envelope)
     return findings
+
+
+def _handle_reach_findings(handle: HandlePath, envelope) -> list[Finding]:
+    """The handle's VERTICAL reach against the envelope it is declared inside.
+
+    The sibling check above measures the same handle across the WIDTH, and the
+    two are not symmetrical — which is why this one blocks and that one does
+    not.
+
+    A too-small width is untidy: the steps are right, the declaration is
+    under-stated, and `_envelope_check` then reports a correct part as
+    oversized. Someone downstream sees a number that is wrong. Height has no
+    such backstop. `_envelope_check`'s tolerance is ±10%, and on the observed
+    part (20260803_225901: a 97 mm mug whose handle built to 104.2) that is
+    +7.4% — inside it. The block the reviewer and the builder were both handed
+    read, verbatim:
+
+        Within tolerance on every axis — the part is the size and orientation
+        the intent commits to. Do not raise size as an issue unless the
+        requirements themselves are unmet.
+
+    So the one measurement that could catch a handle standing proud of the rim
+    instead instructs everyone downstream not to mention it, and the defect
+    travels the rest of the run invisible. Advisory here would leave it with no
+    enforcement anywhere.
+
+    THIS IS A CONTRADICTION CHECK, NEVER A RULE ABOUT HANDLES. `design_knowledge`
+    says nothing about a handle clearing the rim, and inventing that here would
+    report a fault in a bucket, a basket or a kettle — objects whose handle is
+    above the body by design, and the seventh time a general rule invented over
+    the family table would have lost to the specific case. Those plans pass by
+    declaring the reach in `envelope_mm`, which is the plan they should have
+    written anyway: the planner's own prompt calls that field the one that
+    cannot be argued with, so it has to include the handle.
+
+    `span_top + section_dia / 2` is the top of the swept solid whenever the
+    path meets the body horizontally, which is every handle that attaches into
+    an upright wall — both shapes on record, and the arc `fusion_actions
+    .sweep_handle` itself renders. Where the path arrives vertically the end
+    cap lies flat and adds less, so the figure is an upper bound there; the
+    slack is what covers that and the planner's rounding.
+    """
+    if handle.span_axis != _Z_AXIS or not envelope:
+        return []
+    height = envelope["height"]
+    # A path endpoint far above the declared box is not describing this part at
+    # all — a parse that landed on unrelated coordinates. `_handle_geometry`
+    # already refuses a parse this inconsistent; staying silent is the same
+    # call for the one figure it does not check itself.
+    #
+    # There is deliberately no matching floor. A plan stating its arc in XZ
+    # SKETCH coordinates puts both ends negative, and the arithmetic below
+    # already makes that silent — `reach` comes out negative and cannot exceed
+    # a positive height. A `0 <= span_top` guard was written here first and
+    # then removed: nothing could reach it that was not already nonsense, so it
+    # was a branch no test could fail on, which is worse than no branch at all.
+    if handle.span_top > height * _REACH_PARSE_LIMIT:
+        return []
+    reach = handle.span_top + handle.section_dia / 2
+    if reach - height <= HANDLE_REACH_SLACK_MM:
+        return []
+    return [Finding(
+        "D9",
+        f"envelope_mm.height is {height:g}, but these steps put the handle's "
+        f"upper end at {handle.span_top:g} and sweep a Ø{handle.section_dia:g} "
+        f"section along it — and the path is a CENTRELINE, so the solid "
+        f"reaches {handle.section_dia / 2:g} past it to {reach:g}. The handle "
+        f"stands {reach - height:g} above the top of the part it is declared "
+        f"inside. Pick one: bring the upper end down to "
+        f"{height - handle.section_dia / 2:g} so it finishes flush, or declare "
+        f"the envelope the handle actually needs. Do not leave it as it "
+        f"stands — the built part is measured against this envelope with a "
+        f"±10% tolerance, so an overshoot this size is reported as being "
+        f"within tolerance and nothing downstream sees it again.",
+        blocking=True)]
 
 
 def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,

@@ -203,6 +203,15 @@ harness recomputes these from your own plan before the reviewer sees it:
   x=72 with a Ø11 section stands 77.5 off the axis, so with a Ø85 body the part
   is 120 wide. Declare it too small and the BUILT part, correct, gets measured
   against your envelope and reported as the wrong size.
+- envelope_mm.height, against the TOP of that same handle. A PATH IS A
+  CENTRELINE: the solid reaches half the section past each end, so an arc
+  ending at z=93 swept with a Ø13.5 section tops out at 99.75, and a handle
+  declared inside a 97.5 envelope is standing 2.25 above the rim of the mug it
+  belongs to. This is rejected outright. Derive the upper end from the height
+  you already have — envelope height minus half the section is the value that
+  finishes flush — or, if the handle is genuinely meant to rise above the body
+  the way a bucket bail does, put that reach in envelope_mm and say so in the
+  stance. What is refused is the plan claiming both at once.
 - the CAVITY, against the part it is inside. A 95 tall vessel whose cavity is
   30 deep carries 65 mm of solid under it — a dish sunk into a lump, and it is
   rejected outright. The floor under a cavity is ONE wall thickness unless you
