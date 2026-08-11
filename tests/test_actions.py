@@ -20,6 +20,8 @@ plans is worse than no check.
 
 from _harness import check, report, section
 
+import re
+
 import design_checks
 import fusion_actions
 import llm
@@ -65,6 +67,48 @@ for action in fusion_actions.ACTIONS:
     check(f"  {action.id} leaves no unfilled placeholder",
           "{" not in code.replace("{{", "").replace("}}", "")
           or "f\"" in code or "f'" in code)
+
+
+# ── the templates must obey the geometry conventions the cheatsheet documents ─
+
+section("a template is executed verbatim, so its conventions must be right")
+# Neither of these can be run from here — that needs a live Fusion, which is
+# what fusion_selftest.py is for. What CAN be checked is that the shipped
+# template agrees with the convention the cheatsheet documents and the logged
+# builds confirm, because the two disagreeing is how both of these got in.
+# sweep_handle had never been executed once when they were found: no geometry
+# build on record post-dates the catalog landing.
+sweep = fusion_actions.render(fusion_actions.get("sweep_handle"),
+                              SAMPLE["sweep_handle"])
+
+# ON xZ, SKETCH-Y RUNS DOWNWARD. geometryAgent's REVOLVE recipe says so in
+# capitals and every logged vessel confirms it — poly() with negative y built a
+# body running z=0..97. The template used POSITIVE values, which puts the
+# handle below the origin, under the body it is meant to join.
+arc_pts = re.findall(r"p3d\(([^)]*)\)", sweep)
+ys = [p.split(",")[1].strip() for p in arc_pts if "," in p]
+check("sweep_handle sketches its path DOWNWARD on xZ, as the cheatsheet says",
+      bool(ys) and all(y.startswith("-") for y in ys),
+      f"sketch-Y values: {ys} — positive puts the handle below the origin")
+
+# THE SECTION MUST SIT ON THE PATH AND ACROSS IT. The template sketched it on
+# xYConstructionPlane, which is neither — the "floating hook" the cheatsheet's
+# own SWEEP recipe uses setByDistanceOnPath to avoid.
+check("  ...and builds the section plane from the path, not a standard plane",
+      "setByDistanceOnPath" in sweep)
+check("  ...so the section is not sketched on a standard plane",
+      "xYConstructionPlane" not in sweep and "yZConstructionPlane" not in sweep,
+      "a circle on a standard plane is not across the path — the floating hook")
+
+# The two arithmetic properties the template exists to get right, since both
+# are mistakes the record is full of when a builder does it by hand.
+check("  ...halves the section diameter for addByCenterRadius",
+      re.search(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)", sweep)
+      is not None,
+      "6 of 7 logged hand-written sweeps passed the diameter in as the radius")
+check("  ...and places the middle point at the ends' mid-height",
+      "/ 2.0)" in sweep and str(SAMPLE["sweep_handle"]["reach_mm"]) in sweep,
+      "an asymmetric arc's furthest point is not the reach it states")
 
 
 # ── slots must validate, and must never become code ─────────────────────────
@@ -226,4 +270,4 @@ check("the builder view states units for every mm slot",
       builder.count(" mm") >= sum(1 for a in fusion_actions.ACTIONS
                                   for s in a.slots if s.kind == "mm"))
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=72))

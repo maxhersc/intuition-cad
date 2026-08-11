@@ -435,15 +435,24 @@ for b in root.bRepBodies:
 if body is None:
     raise ValueError(f"no body named {body_name}")
 x0 = {attach_dia_mm} / 2.0
+# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
+# z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the
+# origin, under the body it is meant to join.
 path_sk = root.sketches.add(root.xZConstructionPlane)
 arc = path_sk.sketchCurves.sketchArcs.addByThreePoints(
-    p3d(x0, {bottom_z_mm}),
-    p3d(x0 + {reach_mm}, ({top_z_mm} + {bottom_z_mm}) / 2.0),
-    p3d(x0, {top_z_mm}))
+    p3d(x0, -{bottom_z_mm}),
+    p3d(x0 + {reach_mm}, -({top_z_mm} + {bottom_z_mm}) / 2.0),
+    p3d(x0, -{top_z_mm}))
 path = root.features.createPath(arc, False)
-sec_sk = root.sketches.add(root.xYConstructionPlane)
+# THE SECTION MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on a
+# standard plane is not on the path, and Fusion sweeps it anyway — that is the
+# floating hook. Build a plane perpendicular to the path's start instead.
+pin = root.constructionPlanes.createInput()
+pin.setByDistanceOnPath(path, adsk.core.ValueInput.createByReal(0))
+sec_sk = root.sketches.add(root.constructionPlanes.add(pin))
 sec_sk.sketchCurves.sketchCircles.addByCenterRadius(
-    p3d(x0, 0.0, {bottom_z_mm}), mm({section_dia_mm} / 2.0))
+    sec_sk.modelToSketchSpace(arc.startSketchPoint.worldGeometry),
+    mm({section_dia_mm} / 2.0))
 inp = root.features.sweepFeatures.createInput(
     sec_sk.profiles.item(0), path,
     adsk.fusion.FeatureOperations.JoinFeatureOperation)
@@ -452,6 +461,13 @@ root.features.sweepFeatures.add(inp)
 # step is the next step — five steps were once lost combining a body with
 # itself after reading this the other way round.
 print(f"bodies now {{root.bRepBodies.count}} (1 means the join worked)")
+# The path is a CENTRELINE and the section is swept ROUND it, so the solid tops
+# out half a section above the arc's upper end. Three logged mugs came out
+# taller than their own body this way.
+top_expected = {top_z_mm} + {section_dia_mm} / 2.0
+bb = root.bRepBodies.itemByName({body_name}).boundingBox
+print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
+      f"(the arc's upper end plus half the section is {{top_expected:.1f}})")
 ''',
     ),
     Action(

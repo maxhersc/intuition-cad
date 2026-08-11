@@ -184,6 +184,18 @@ FALSE_CLAIMS = {
         "the orchestrator is never called again during a run",
     "relay a question":
         "same — there is no relay step",
+    # geometryAgent said "PREFER run_action OVER run_script, ALWAYS". It cannot
+    # be obeyed: the catalog holds six actions and a CHAMFER is not one of
+    # them, while a chamfer is the most-requested operation in the whole logged
+    # record — 32 steps against 29 for a fillet — and EXAMPLE_PLAN's own step 4
+    # chamfers the base. An instruction with a universal in it that the harness
+    # can only satisfy for six operations teaches the builder to look for a
+    # marker that is not there.
+    "PREFER run_action OVER run_script":
+        "the catalog has no chamfer, hole, cut, pattern or loft — most steps "
+        "have no action, so run_script is the ordinary path",
+    "Reach for run_script only when":
+        "same — run_script is the ordinary path, not the exception",
 }
 for name, module in agents.AGENTS.items():
     for claim, why in FALSE_CLAIMS.items():

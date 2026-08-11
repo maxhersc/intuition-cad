@@ -35,13 +35,16 @@ No markdown fences, no prose before or after. "thought" is always required.
     {"thought": "...", "tool": "run_action", "action": "shell_body",
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
 
-  Say the plan needs an operation the catalog does not have. This ends the
-  build and sends the plan back to the planner, which is the only agent that
-  can choose a different operation. Do NOT improvise around a missing action.
+  Say the plan needs an OPERATION this system cannot perform at all — not
+  merely one the catalog has no action for, which you write a script for like
+  any other step. This ends the build and sends the plan back to the planner,
+  which is the only agent that can choose a different operation, so use it only
+  where no script would help either.
     {"thought": "...", "tool": "unknown_action", "action": "emboss_text",
-     "why": "step 4 asks for engraved text; no action performs it"}
+     "why": "step 4 asks for engraved text; nothing here can make it"}
 
-  Run a Fusion API Python script — only for what no action covers
+  Run a Fusion API Python script — the ordinary path, for every step no
+  action covers
     {"thought": "...", "tool": "run_script", "script": "sketch = root.sketches.add(root.xYConstructionPlane)"}
 
   Refresh the design state without running code
@@ -59,17 +62,29 @@ No markdown fences, no prose before or after. "thought" is always required.
   it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
 
-PREFER run_action OVER run_script, ALWAYS. Each plan step names its action in
-square brackets — `2. [shell_body] Shell it, wall 3.5 mm` — so your job for
-that step is to look the action up below, read its slots, and fill them from
-the step's own numbers and the plan's parameters. You are not translating the
-step into Fusion API code; the action already contains the code, correct, and
-the mistakes that have historically killed builds here (a doubled unit
-conversion, a list where an ObjectCollection is wanted, a face picked by a test
-that can never be true) are not expressible through it.
+USE run_action WHERE THE STEP NAMES ONE, and write the script yourself where it
+does not. A plan step names its action in square brackets — `2. [shell_body]
+Shell it, wall 3.5 mm` — and where you see a marker, your job for that step is
+to look the action up below, read its slots, and fill them from the step's own
+numbers and the plan's parameters. There you are not translating the step into
+Fusion API code: the action already contains the code, correct, and the
+mistakes that have historically killed builds here (a doubled unit conversion,
+a list where an ObjectCollection is wanted, a face picked by a test that can
+never be true) are not expressible through it.
 
-Reach for run_script only when NO action performs the step. If the step has a
-marker, the action exists — use it.
+MOST STEPS WILL NOT CARRY A MARKER, AND THAT IS NOT A FAULT IN THE PLAN. The
+catalog covers six operations. A chamfer is not one of them — and a chamfer is
+the single most-requested operation in this system's whole logged history, more
+common even than a fillet — nor is a hole, a cut, a pattern or a loft. So
+run_script is the ordinary path here and the cheatsheet below is what you work
+from; run_action is the better path for the six steps it covers, and there is
+nothing wrong with a plan whose steps are plain prose.
+
+Write the script for an operation the catalog lacks — that is not improvising
+around a missing action, it is the normal way this system builds. Reserve
+unknown_action for a step this system genuinely cannot make at all, where a
+different OPERATION is needed rather than different code, since it ends the
+build and sends the plan back to the planner.
 
 "script" must be a single JSON string; encode newlines as \\n. Build ONE
 feature per run_script call and inspect the returned state before continuing.

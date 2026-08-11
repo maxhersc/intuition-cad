@@ -65,10 +65,19 @@ dicts.
 - Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
   `lookup_api` / `done` / `pause`. `geometryAgent` additionally has
   **`run_action`** (perform one catalogued operation, filling its slots — the
-  preferred path) and **`unknown_action`** (the plan needs an operation the
-  catalog lacks; ends the build and sends the plan back to the planner). It
-  must never improvise around a missing action: improvising is the free-form
-  code generation the catalog exists to remove.
+  better path for the six operations it covers) and **`unknown_action`** (the
+  plan needs an operation this system cannot perform at all; ends the build and
+  sends the plan back to the planner).
+  **`run_script` is the ordinary path, and the prompt used to say the
+  opposite** — *"PREFER run_action OVER run_script, ALWAYS"* — which cannot be
+  obeyed, because the catalog holds six actions and a **chamfer is not one of
+  them**, while a chamfer is the single most-requested operation in the whole
+  logged record (32 steps, against 29 for a fillet). `unknown_action` is
+  likewise for an operation nothing here can make, not for one the catalog
+  merely lacks: bouncing to the planner over a chamfer would end every mug
+  build. See **The action catalog** in the root `CLAUDE.md` for why the
+  alternative — mandatory markers — is not available until the catalog can
+  express a whole plan.
 - `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
   `critiqueAgent`: `proposals`.
 - `researchAgent`: `fetch` / `search` / `findings` / `skip`.
