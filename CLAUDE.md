@@ -1657,6 +1657,55 @@ be true and so "succeeded" having done nothing.
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next.
 
+### `run_script` is the ordinary path, and the prompt used to say otherwise
+
+`geometryAgent` said **"PREFER run_action OVER run_script, ALWAYS"**, and
+`unknown_action` was described as the answer to *any* operation the catalog
+lacks. Neither can be obeyed. **The catalog holds six actions and a CHAMFER is
+not one of them** — while a chamfer is the single most-requested operation in
+the whole logged record, **32 steps against 29 for a fillet** — and neither is
+a hole, a cut, a pattern or a loft. `EXAMPLE_PLAN`'s own step 4 chamfers the
+base, and `PROCESS_RULES` *requires* a chamfer rather than a fillet on the
+underside of a printed part, since a bottom fillet needs support and a 45°
+chamfer does not.
+
+So the two ways out of this were not equal. **Making markers mandatory at the
+gate would reject the system's own worked example**, and every mug plan, on the
+most-requested operation there is; and taking `unknown_action` at its word
+would bounce every chamfer back to the planner and end every build. The prompt
+is what changed instead: `run_action` is the better path for the six operations
+it covers, `run_script` is the ordinary one, and a plan whose steps are plain
+prose is not defective. `unknown_action` is now for an operation this system
+cannot perform **at all**, where a different operation is needed rather than
+different code.
+
+**Mandatory markers stay available, behind one condition: the catalog has to be
+able to express a whole plan first.** Chamfer is the minimum; hole and cut are
+the next two by frequency. Widen it, then `_action_findings` can stop being
+scoped to steps that already carry a marker.
+
+**Two defects in `sweep_handle` were fixed on the way past, because a reachable
+broken template is a defect whichever way that decision goes.** It sketched its
+path with POSITIVE sketch-Y on xZ, where the cheatsheet states in capitals —
+and every logged vessel confirms — that sketch-Y runs downward, so the handle
+was built below the origin, under the body it was meant to join. And it
+sketched the section on `xYConstructionPlane`, which is neither on the path nor
+across it: the "floating hook" the cheatsheet's own SWEEP recipe uses
+`setByDistanceOnPath` to avoid. Neither could be executed from here — that
+needs `fusion_selftest.py` and a live Fusion — so what `test_actions` pins is
+that the template agrees with the convention the cheatsheet documents, since
+the two disagreeing is how both got in.
+
+**Worth knowing before citing the adoption figures.** No plan has emitted a
+marker (0 of 32) and no builder has ever called `run_action` (0 of 261 logged
+tool calls). That is NOT evidence that either agent rejects the catalog: the
+catalog landed 2026-08-06 13:48 and the last logged *geometry* build is
+`20260804_120111`, two days earlier — **no build on record has ever run with it
+present**. An earlier commit here read those zeros as the planner ignoring an
+instruction, and that was an overclaim. The decision above does not rest on
+them; it rests on the chamfer, which is a fact about the catalog rather than
+about adoption.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
