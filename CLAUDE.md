@@ -1299,12 +1299,14 @@ what it was load-bearing for.
   design rather than mug-shaped text.
 - **The design gate** (`designReviewAgent`, before any Fusion work) — the only
   review that can still redesign rather than patch, because it runs before the
-  build. Bounded by `MAX_DESIGN_REVISIONS`. **Its model half has never once
-  rejected anything** — 12 of 12 logged verdicts passed, 11 with zero issues
+  build. Bounded by `MAX_DESIGN_REVISIONS` and by `_plan_substance`. **Its
+  model half rejected nothing for 12 straight verdicts** — 11 with zero issues
   and near-identical wording ("The plan appears to be well-structured and
   follows the design intent"). That is not a reason to delete it, but it is
   the reason every claim about the gate having teeth has to name a
-  `design_checks` finding rather than the reviewer.
+  `design_checks` finding rather than the reviewer. It has since rejected once,
+  and that run diverged rather than converging; see **The gate's first
+  rejection did not converge** below.
   **Do not "save" the reviewer call on a round the arithmetic already blocks.**
   It looks free, and the argument for it is airtight up to the point where it
   stops being about the right thing: `passed` is `verdict["pass"] and not
@@ -1373,7 +1375,10 @@ what it was load-bearing for.
   that ignored it and changed something else. With only `MAX_DESIGN_REVISIONS`
   replans, a fresh objection each round exhausts the budget without the design
   converging, which is why the block also tells it that a settled objection is
-  settled and a new one needs to be a real defect.
+  settled and a new one needs to be a real defect. **Its first version caused
+  the divergence it was written to prevent**, by handing the harness's own
+  measurements back as the reviewer's objections and asking it to verify them;
+  see **The gate's first rejection did not converge** below.
 - **`_plan_substance` — the gate used to pay for a replan that changed nothing.**
   A rejection sends the plan back, and nothing checked whether what came back
   differed. `20260729_154924` ("a standard coffee mug with a handle") spent
@@ -1504,12 +1509,17 @@ what it was load-bearing for.
   2, and the builder reads these findings mid-build.
 
 **A measured finding must be worded for the agent that receives it.** The same
-`design_checks` output reaches a reviewer, which records verdicts, and the
-builder, which writes scripts — and only one of them can "report an issue" or
-"pass". Both used to get the reviewer's wording, so the builder in the run above
-carried a `FAIL D5` and a −92% envelope for nineteen steps under an instruction
-it had no tool to obey. `render(..., audience=)` and `_BLOCKING_ACTION` now split
-them, and an unknown audience raises rather than defaulting.
+`design_checks` output reaches a reviewer, which records verdicts, a builder,
+which writes scripts, and a planner, which rewrites the plan — and only the
+first of the three can "report an issue" or "pass". They all used to get the
+reviewer's wording, so the builder in the run above carried a `FAIL D5` and a
+−92% envelope for nineteen steps under an instruction it had no tool to obey.
+`render(..., audience=)`, `_BLOCKING_ACTION` and `_NOTE_ACTION` now split all
+three, and an unknown audience raises rather than defaulting — checked against
+**both** tables, so an audience added to one and forgotten in the other raises
+instead of reaching a prompt half-worded for somebody else. (The planner did not
+merely get the wrong wording; it got **nothing** — see **The gate's first
+rejection did not converge** below.)
 
 The builder's wording is the harder half, because **it reads these mid-build,
 where several findings are the correct state of a correct part**: there is no
@@ -1601,6 +1611,102 @@ built, because this file's rule for a new check is that a defective input comes
 back blocking *and* a correct one comes back silent, and there is no way to
 establish the false-positive rate on real verdicts without a live run. It stays
 PROMPTED until there is.
+
+## The gate's first rejection did not converge
+
+For twelve verdicts the design gate approved everything, so **nothing
+downstream of "rejected" had ever run.** `20260729_154924` is the first logged
+run this gate rejected, and it shows what was waiting there: **three plans,
+five agent calls, no Fusion work at all**, abandoned before the third review
+returned. The three plans had *identical* parameters and steps; the only edits
+between them were `design_intent` prose and, on the third, `"4 deg"` to
+`"3.5 deg"` in a `stance` whose real taper was 7.1°.
+
+At the measured 138–700 s a planner call this is the same failure as a runaway
+build, one stage earlier and cheaper to miss: **an unconverging gate spends the
+user's whole patience before Fusion is touched once.** Three causes, and they
+are worth telling apart because two of them were self-inflicted. The first was
+answered by `_plan_substance` (above), which stops paying for a replan that
+moved nothing. The other two are below.
+
+**The planner was the only agent in the system that never saw the arithmetic,
+and it is the only one that can act on a finding about a plan.** The reviewer
+gets `check_plan`'s output through `_plan_check_block`; the builder gets
+`check_geometry`'s through `_geometry_check_block`. The planner got the
+reviewer's *paraphrase* of it, via `feedback=issues` — and a paraphrase drops
+the number. The D9 finding read *"at 4° the foot would be Ø71.0"*; what reached
+the planner was *"Inconsistent taper in design intent and parameters"*, so it
+changed 4° to 3.5° and was rejected again. Across the **19 logged plans that
+reached the gate the harness computed 23 non-blocking findings and the planner
+saw none of them** — 14 self-consistency notes, 7 handle-opening mismatches, 2
+missing finishing passes, every one naming the number to change.
+`stage_plan(..., findings=)` renders them with `audience="planner"`: a third
+`_BLOCKING_ACTION` entry for the same reason the builder needed the second, and
+a `_NOTE_ACTION` split beside it, because a reviewer *weighs* a note while a
+planner can simply fix one — and "weigh this" is an invitation to shrug that
+those 14 unfixed notes are the record of. The blocking findings do reach it
+twice, once here intact and once inside `feedback`; that is the bargain
+`_merge_measured`'s own docstring already makes, and losing the text that names
+the number costs a round at 138–700 s.
+
+**A measurement could add an issue and never withdraw one.** `_merge_measured`
+runs one way only, so a measured finding the reviewer copied into its own issue
+list **outlived the measurement that produced it**. Round 1 measured D2 (the
+intent was the worked example verbatim — correctly caught). Round 2 the planner
+rewrote the prose, D2 stopped firing, and the reviewer re-raised it anyway,
+twice, failing a plan that no longer had the defect and carrying a false claim
+into `ctx.design_notes` — a statement about the part the builder was about to
+make. `_drop_settled` retracts it, by exact string equality against text the
+harness itself generated, so it can only ever drop the harness's own words and
+never a reviewer's own judgement that resembles one. A paraphrase still gets
+through; the prompt half below is what addresses that.
+
+**Withdrawing an issue forced the approval rule to run both ways, and the
+observed shape is the one that needed it.** `passed` was
+`verdict["pass"] and not issues` — the "approve-with-issues is rework" rule,
+which reads the reviewer's flag. But the reviewer in `20260729_154924`
+*rejected*, and a rejection resting entirely on a finding the arithmetic has
+since cleared leaves a round with nothing standing and no way to say so:
+`feedback=[]` renders as **nothing**, so the planner is sent back to redo a
+plan the harness has just cleared with no reason given, and the gate can return
+a failed verdict carrying no issues at all. So `passed` is now
+`not issues and (verdict["pass"] or raised)` — a rejection whose every stated
+reason has been withdrawn is not a rejection. **Narrow on purpose, and the
+narrowness is what needed pinning**: it requires the reviewer to have `raised`
+something that is now gone, so a bare `pass: false` with no issues — a
+different defect, and one no logged run has shown — still replans exactly as
+before. `passed = not issues` alone also fixes the observed case and quietly
+turns that one into an approval; it passed every check here until the
+bare-rejection case was written, which is this file's own false-positive
+failure caught by mutation rather than by reasoning. A live blocking finding
+can never be withdrawn, since `settled` excludes everything in `measured`.
+
+**And `_gate_history_block` caused that, by asking the reviewer a question it
+had no evidence to answer.** Because `_merge_measured` prepends the measured
+findings, they came back the next round *attributed to the reviewer*, under
+"you rejected it for exactly these reasons … check it was fixed". The reviewer
+cannot check that one: `designPlannerAgent.EXAMPLE_PLAN` is not in its prompt,
+so "is this intent the example verbatim" is not decidable from anything it can
+see. Asked anyway, it guessed conservatively. The block now keeps the two lists
+apart — the reviewer re-judges only its **own** objections, and each past
+measured finding is reported with the verdict the arithmetic reached *this*
+round (`STILL FIRING` / `RESOLVED`), because that verdict is a fact and the
+reviewer's opinion of it is not evidence either way.
+
+**The trap, and it caught three of these on the way in.** Every unit check
+written against `_drop_settled` and `_gate_history_block` **passes with the
+call sites deleted from `stage_design_gate`** — the same miss this file records
+for the settled-row chip at `_settle` and `format_history` at `run_builder`.
+Dropping the `_drop_settled` call, emptying `settled`, and never recording
+`previous_measured` were all missed by the function-level half and all caught
+only once `tests/test_design_gate.py` drove the **real** gate through the shape
+of the run: round 1 the transcription fires and the reviewer copies it into its
+issues verbatim, round 2 the planner has genuinely fixed it and the reviewer
+re-raises it anyway. All 15 mutations of these mechanisms fail that module.
+**Script that second round as a rejection, not an approval** — `pass: true`
+plus a stale issue is the easy half, and it is satisfied by code that still
+reads the flag; `pass: false` is what the run actually did and what exposes the
+`passed` rule above.
 
 ## The action catalog — the builder stops writing code
 
