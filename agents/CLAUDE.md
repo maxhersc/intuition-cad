@@ -260,7 +260,11 @@ the harness supplies it.
   or `RESOLVED` instead of handing it back as the reviewer's own objection to
   re-verify. **Do not ask `designReviewAgent` to re-judge a transcription
   finding** — `EXAMPLE_PLAN` is not in its prompt, so it has no evidence for
-  that call and will guess; that is exactly how the loop diverged.
+  that call and will guess; that is exactly how the loop diverged. And since a
+  reviewer can now be *overruled downwards*, the approve-with-issues rule runs
+  both ways: a REJECTION whose every stated reason the arithmetic has withdrawn
+  clears the gate, because `feedback=[]` would otherwise send the planner back
+  with nothing said. A bare `pass: false` citing nothing still replans.
 - **`designPlannerAgent` sees `check_plan`'s findings on a replan, and did not
   used to.** It is the only agent that can act on a finding about a plan, and
   it was the only one never shown any: the reviewer's paraphrase reached it

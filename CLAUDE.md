@@ -1661,6 +1661,26 @@ harness itself generated, so it can only ever drop the harness's own words and
 never a reviewer's own judgement that resembles one. A paraphrase still gets
 through; the prompt half below is what addresses that.
 
+**Withdrawing an issue forced the approval rule to run both ways, and the
+observed shape is the one that needed it.** `passed` was
+`verdict["pass"] and not issues` — the "approve-with-issues is rework" rule,
+which reads the reviewer's flag. But the reviewer in `20260729_154924`
+*rejected*, and a rejection resting entirely on a finding the arithmetic has
+since cleared leaves a round with nothing standing and no way to say so:
+`feedback=[]` renders as **nothing**, so the planner is sent back to redo a
+plan the harness has just cleared with no reason given, and the gate can return
+a failed verdict carrying no issues at all. So `passed` is now
+`not issues and (verdict["pass"] or raised)` — a rejection whose every stated
+reason has been withdrawn is not a rejection. **Narrow on purpose, and the
+narrowness is what needed pinning**: it requires the reviewer to have `raised`
+something that is now gone, so a bare `pass: false` with no issues — a
+different defect, and one no logged run has shown — still replans exactly as
+before. `passed = not issues` alone also fixes the observed case and quietly
+turns that one into an approval; it passed every check here until the
+bare-rejection case was written, which is this file's own false-positive
+failure caught by mutation rather than by reasoning. A live blocking finding
+can never be withdrawn, since `settled` excludes everything in `measured`.
+
 **And `_gate_history_block` caused that, by asking the reviewer a question it
 had no evidence to answer.** Because `_merge_measured` prepends the measured
 findings, they came back the next round *attributed to the reviewer*, under
@@ -1682,7 +1702,11 @@ Dropping the `_drop_settled` call, emptying `settled`, and never recording
 only once `tests/test_design_gate.py` drove the **real** gate through the shape
 of the run: round 1 the transcription fires and the reviewer copies it into its
 issues verbatim, round 2 the planner has genuinely fixed it and the reviewer
-re-raises it anyway. All 12 mutations of these mechanisms fail that module.
+re-raises it anyway. All 15 mutations of these mechanisms fail that module.
+**Script that second round as a rejection, not an approval** — `pass: true`
+plus a stale issue is the easy half, and it is satisfied by code that still
+reads the flag; `pass: false` is what the run actually did and what exposes the
+`passed` rule above.
 
 ## The action catalog — the builder stops writing code
 

@@ -301,6 +301,55 @@ check("  ...on one replan, not two",
 check("  ...and the withdrawn finding is not carried to the builder as fact",
       not ctx.design_notes, f"{ctx.design_notes}")
 
+# ...and the case above is the EASY one. The reviewer there said pass=true, so
+# the withdrawal only had to clear `issues`. The shape actually observed in
+# 20260729_154924 is a rejection — the reviewer FAILED the plan on the finding
+# — and there `passed` still read the reviewer's flag after the arithmetic had
+# taken every reason for it away. The round then replans on `feedback=[]`,
+# which `_design_feedback_block` renders as NOTHING, so the planner is asked to
+# redo a plan the harness has just cleared with no reason given, and the gate
+# can end up returning a failed verdict carrying no issues at all.
+VERDICTS: list[tuple] = []
+_emit = pipeline.emit
+pipeline.emit = lambda kind, **kw: (
+    VERDICTS.append((kw.get("passed"), kw.get("issues")))
+    if kind == "design_verdict" else None)
+SCRIPT["designPlannerAgent"] = [PLAN]
+SCRIPT["designReviewAgent"] = [
+    {"thought": "copied", "tool": "verdict", "pass": False, "issues": [D2[0]]},
+    {"thought": "still looks copied", "tool": "verdict", "pass": False,
+     "issues": [D2[0]]},                       # rejects on the settled finding
+]
+CALLS.clear()
+ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+pipeline.emit = _emit
+check("a REJECTION resting entirely on a settled finding clears the gate",
+      VERDICTS[-1][0] is True, f"{VERDICTS}")
+check("  ...rather than spending a replan with an empty feedback block",
+      CALLS.count("designPlannerAgent") == 1,
+      f"{CALLS.count('designPlannerAgent')} replans")
+check("  ...and the gate never ends rejected with nothing to say",
+      all(passed or issues for passed, issues in VERDICTS), f"{VERDICTS}")
+
+# The narrow half of that rule, and it was unasserted until a mutation walked
+# straight through: `passed = not issues` alone also fixes the case above, and
+# additionally clears the gate on a bare pass=false with NO issues — a reviewer
+# rejecting while citing nothing. That is a different defect, no logged run has
+# shown it, and turning it into an approval here would be this file's own
+# false-positive failure. It must still replan.
+SCRIPT["designPlannerAgent"] = [vary(PLAN, 5), vary(PLAN, 6)]
+SCRIPT["designReviewAgent"] = [{"thought": "no", "tool": "verdict",
+                                "pass": False, "issues": []}]
+CALLS.clear()
+ctx.plan = {k: PLAN[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+check("a rejection that never raised anything is NOT read as an approval",
+      CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+
 
 section("a replan that changed nothing buildable stops the loop")
 # Observed 2026-07-29 (20260729_154924): three rounds, six agent calls, 54
@@ -390,4 +439,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report(min_checks=63))
+raise SystemExit(report(min_checks=67))

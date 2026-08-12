@@ -1868,14 +1868,28 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # a measured finding the arithmetic has since cleared is withdrawn
         # rather than weighed. That direction is what 20260729_154924 needed and
         # did not have.
-        issues = _drop_settled(
-            _merge_measured(measured, verdict.get("issues", []) or []), settled)
+        raised = _merge_measured(measured, verdict.get("issues", []) or [])
+        issues = _drop_settled(raised, settled)
         # A reviewer that approves while listing fixable defects gets its own
         # findings thrown away — observed in practice ("minor issues that do
         # not significantly impact the design", handle 10 mm too small to use,
         # passed). If it was worth writing down, it is worth a replan, so the
         # harness decides that rather than trusting the flag.
-        passed = bool(verdict.get("pass")) and not issues
+        #
+        # And it decides the converse too, which is what withdrawing an issue
+        # made necessary. The shape 20260729_154924 actually produced is a
+        # REJECTION resting on the settled finding — pass=false — and reading
+        # the flag there leaves a round with nothing standing and no way to say
+        # so: `feedback=[]` renders as nothing, so the planner is sent back to
+        # redo a plan the arithmetic has just cleared with no reason given, and
+        # the gate can return a failed verdict carrying no issues at all. A
+        # rejection whose every stated reason has been withdrawn is not a
+        # rejection. Narrow on purpose: it needs the reviewer to have raised
+        # something (`raised`) that is now gone, so a bare pass=false with no
+        # issues — a different defect, and one no run has shown — still
+        # replans exactly as before. A live blocking finding can never be
+        # withdrawn here, since `settled` excludes everything in `measured`.
+        passed = not issues and (bool(verdict.get("pass")) or bool(raised))
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
         if passed or last:
