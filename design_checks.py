@@ -1939,12 +1939,13 @@ def _stance_findings(bodies, fam, intent) -> list[Finding]:
 # ═══════════════════════════════════════════════════════════════════════════
 
 #: What to do about a FAIL, per audience. The same measured fact reaches a
-#: reviewer, who records verdicts, and a builder, which writes scripts — and
-#: only one of them can "report an issue" or "pass". A real run showed why this
-#: matters: the builder spent nineteen steps chasing a fillet while carrying a
-#: FAIL D5 whose closing instruction was "do not pass while they stand", an
-#: action it has no tool for. An instruction the reader cannot perform is not a
-#: weaker instruction, it is noise sitting where the strongest signal should be.
+#: reviewer, who records verdicts, a builder, which writes scripts, and a
+#: planner, which rewrites the plan — and only the first of the three can
+#: "report an issue" or "pass". A real run showed why this matters: the builder
+#: spent nineteen steps chasing a fillet while carrying a FAIL D5 whose closing
+#: instruction was "do not pass while they stand", an action it has no tool for.
+#: An instruction the reader cannot perform is not a weaker instruction, it is
+#: noise sitting where the strongest signal should be.
 _BLOCKING_ACTION = {
     "reviewer": (
         "Every FAIL above was measured by the harness, not judged by eye, and "
@@ -1971,6 +1972,36 @@ _BLOCKING_ACTION = {
         "standing at the end: the review fails automatically on a FAIL, so "
         "calling done with one live sends the build straight back to you."
     ),
+    # THE PLANNER WAS THE ONE AGENT THAT NEVER SAW ANY OF THIS, and it is the
+    # only one that can act on a finding about a PLAN. The reviewer read the
+    # findings and paraphrased them into its issue list, and that paraphrase is
+    # what reached the planner — a paraphrase drops the arithmetic. Run
+    # 20260729_154924 was handed "Inconsistent taper in design intent and
+    # parameters" where the finding itself said "at 4° the foot would be Ø71.0",
+    # so it changed 4 deg to 3.5 deg on a body whose real taper was 7.1°, and
+    # was rejected again.
+    "planner": (
+        "Every FAIL above was measured by the harness on YOUR plan, not judged "
+        "by eye, and this plan cannot be approved while one stands. Each names "
+        "the number it measured and what it should be — change the plan so the "
+        "measurement comes out different, and do not re-emit the same plan with "
+        "the wording adjusted."
+    ),
+}
+
+#: What a NOTE means, per audience — the same split, for the same reason. A
+#: reviewer WEIGHS a note against everything else it can see; a planner can
+#: simply fix it, and telling it to "weigh" one invites the shrug that fourteen
+#: unfixed self-consistency notes across the logged plans are the record of.
+_NOTE_ACTION = {
+    "reviewer": ("NOTE lines are evidence, not verdicts — weigh them with "
+                 "everything else you can see."),
+    "builder": ("NOTE lines are evidence, not verdicts — weigh them with "
+                "everything else you can see."),
+    "planner": ("NOTE lines are not blocking, but each is a number in your own "
+                "plan that disagrees with another number in it. Fixing one "
+                "costs a word; leaving it means the built part and the plan "
+                "describe different objects."),
 }
 
 
@@ -1982,10 +2013,13 @@ def render(findings: list[Finding], clean_note: str,
     because a reviewer told to weigh a finding will sometimes weigh it away,
     which is the failure the design gate's approve-with-issues rule exists for.
 
-    *audience* selects what the reader is told to DO about a FAIL; the measured
-    facts themselves are identical either way. See `_BLOCKING_ACTION`.
+    *audience* selects what the reader is told to DO about a FAIL and about a
+    NOTE; the measured facts themselves are identical for all three. See
+    `_BLOCKING_ACTION` and `_NOTE_ACTION`. Both tables are consulted, so an
+    audience added to one and forgotten in the other raises here rather than
+    reaching a prompt half-worded for somebody else.
     """
-    if audience not in _BLOCKING_ACTION:
+    if audience not in _BLOCKING_ACTION or audience not in _NOTE_ACTION:
         raise ValueError(f"unknown audience {audience!r}")
     if not findings:
         return clean_note
@@ -1997,8 +2031,7 @@ def render(findings: list[Finding], clean_note: str,
     if any(f.blocking for f in findings):
         body += "\n\n" + _BLOCKING_ACTION[audience]
     if any(not f.blocking for f in findings):
-        body += ("\n\nNOTE lines are evidence, not verdicts — weigh them with "
-                 "everything else you can see.")
+        body += "\n\n" + _NOTE_ACTION[audience]
     return body
 
 

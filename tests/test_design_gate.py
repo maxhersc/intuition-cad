@@ -19,8 +19,18 @@ import json
 from _harness import check, report, section
 
 import agents.designPlannerAgent
+import design_checks
 import llm
 import pipeline
+
+
+def _raises(call) -> bool:
+    try:
+        call()
+    except Exception:
+        return True
+    return False
+
 
 #: A plan the harness has nothing to say about, so the checks below isolate the
 #: behaviour they are actually about. handle_opening 35 is deliberately kept:
@@ -164,6 +174,37 @@ check("the builder prompt shows them",
       "No step in this plan breaks any edge"
       in pipeline._plan_block(ctx, "geometry"))
 
+section("the planner is shown the arithmetic, not a paraphrase of it")
+# THE PLANNER WAS THE ONLY AGENT THAT NEVER SAW check_plan's output, and it is
+# the only one that can act on a finding about a plan. 20260729_154924 was
+# handed the reviewer's "Inconsistent taper in design intent and parameters"
+# where the finding said "at 4° the foot would be Ø71.0", changed 4 deg to
+# 3.5 deg, and was rejected again. This reads the replan prompt the cap section
+# above actually sent.
+replan = PROMPTS["designPlannerAgent"][-1]
+check("the replan prompt carries the measured findings themselves",
+      "No step in this plan breaks any edge" in replan)
+check("  ...marked FAIL, so they are not read as suggestions",
+      "FAIL  D1" in replan and "FAIL  D4" in replan)
+check("  ...told in the planner's own terms what to do about one",
+      "measured by the harness on YOUR plan" in replan
+      and "do not re-emit the same plan with the wording adjusted" in replan)
+check("the builder's mid-build wording is NOT what the planner got",
+      "part-way through your build" not in replan)
+check("nor the reviewer's, which tells it to pass or not pass",
+      "do not pass while they stand" not in replan)
+NOTE_ONLY = [design_checks.Finding("D9", "taper", blocking=False)]
+check("a note tells the planner to fix it, not to weigh it",
+      "Fixing one costs"
+      in design_checks.render(NOTE_ONLY, "clean", "planner"))
+check("  ...while the reviewer is still told to weigh it",
+      "weigh them with everything else"
+      in design_checks.render(NOTE_ONLY, "clean", "reviewer"))
+check("an unknown audience still raises rather than defaulting",
+      _raises(lambda: design_checks.render([], "clean", "nobody")))
+check("a first plan, with nothing measured yet, gets no findings block",
+      pipeline.DESIGN_CHECK_TITLE not in PROMPTS["designPlannerAgent"][0])
+
 section("the gate rejects the planner's own example, handed back to it")
 # The observed failure this exists for: six logged runs answered a mug brief
 # with the worked example from designPlannerAgent's prompt, verbatim, and the
@@ -193,6 +234,72 @@ check("the reviewer was shown the transcription as an already-failed fact",
 check("the replan prompt tells the planner what it did",
       "worked EXAMPLE from" in PROMPTS["designPlannerAgent"][0])
 check("a real intent clears it", not ctx.design_notes)
+
+section("a measurement that stops firing is withdrawn, not re-raised")
+# The other half of 20260729_154924. `_merge_measured` only ever ran one way,
+# so once the reviewer had copied the D2 finding back out in its own words it
+# outlived the measurement and kept failing a plan that no longer had the
+# defect. The reviewer cannot check that one itself — EXAMPLE_PLAN is not in
+# its prompt — so it was being asked a question it had no evidence to answer,
+# and it guessed conservatively, twice.
+D2 = design_checks.blocking_texts(
+    design_checks.check_plan({k: COPIED[k] for k in
+                              ("design_intent", "parameters", "steps")}, None))
+check("the transcription really does measure as blocking", len(D2) == 1,
+      f"{len(D2)} blocking: {D2}")
+check("a cleared finding is dropped from the issue list",
+      pipeline._drop_settled(["something real", D2[0]], D2) == ["something real"])
+check("  ...and one still firing is kept",
+      pipeline._drop_settled([D2[0]], []) == [D2[0]])
+check("  ...and a reviewer's own words for it are NOT dropped",
+      pipeline._drop_settled(["The intent looks copied from the example."], D2)
+      == ["The intent looks copied from the example."])
+history = pipeline._gate_history_block({"steps": []}, [D2[0], "my own doubt"],
+                                       [D2[0]], [])
+check("the history block reports the arithmetic's current verdict",
+      "RESOLVED — the measurement no longer fires" in history)
+check("  ...and forbids re-raising it in the reviewer's own words",
+      "must not appear in your issues in any form" in history)
+check("the reviewer's OWN objection is still handed back to it to re-check",
+      "my own doubt" in history.split("The harness ALSO rejected it")[0])
+check("  ...and the measurement is not attributed to the reviewer",
+      D2[0] not in history.split("The harness ALSO rejected it")[0])
+check("a finding that still fires is reported as such",
+      "STILL FIRING" in pipeline._gate_history_block(
+          {"steps": []}, [D2[0]], [D2[0]], [D2[0]]))
+check("  ...and not also as resolved — match the VERDICT line, since the word "
+      "'RESOLVED' also appears in the paragraph explaining it",
+      "RESOLVED — the measurement" not in pipeline._gate_history_block(
+          {"steps": []}, [D2[0]], [D2[0]], [D2[0]]))
+check("no history at all when the first round found nothing",
+      pipeline._gate_history_block(None, [], [], []) == "")
+
+# EVERY CHECK ABOVE PASSES WITH `_drop_settled` NEVER CALLED — they drive the
+# function, not the gate. Confirmed by mutation: dropping the call site,
+# emptying `settled`, and never recording `previous_measured` were all missed
+# by the unit half and are all caught here. So this drives the real
+# stage_design_gate through the exact shape of 20260729_154924: round 1 the
+# transcription fires and the reviewer copies it into its own issues verbatim;
+# round 2 the planner has genuinely fixed it and the reviewer re-raises it
+# anyway. The stale copy must not fail a plan that no longer has the defect.
+SCRIPT["designPlannerAgent"] = [PLAN]          # the replan writes a real intent
+SCRIPT["designReviewAgent"] = [
+    {"thought": "copied", "tool": "verdict", "pass": False, "issues": [D2[0]]},
+    {"thought": "still looks copied to me", "tool": "verdict", "pass": True,
+     "issues": [D2[0]]},                       # re-raised after it stopped firing
+]
+CALLS.clear()
+ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+check("the fixed plan is approved instead of grinding to the cap",
+      CALLS.count("designReviewAgent") == 2,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+check("  ...on one replan, not two",
+      CALLS.count("designPlannerAgent") == 1,
+      f"{CALLS.count('designPlannerAgent')} replans")
+check("  ...and the withdrawn finding is not carried to the builder as fact",
+      not ctx.design_notes, f"{ctx.design_notes}")
 
 
 section("a replan that changed nothing buildable stops the loop")
@@ -283,4 +390,4 @@ check("bodies with neither field still format",
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
 
-raise SystemExit(report(min_checks=37))
+raise SystemExit(report(min_checks=63))

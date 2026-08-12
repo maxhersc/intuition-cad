@@ -238,6 +238,10 @@ the harness supplies it.
   here happens after a 40-step build and can therefore only patch geometry,
   never redesign it. `MAX_DESIGN_REVISIONS` caps it, and the final round tells
   the reviewer it is the last so two agents can't argue about taste forever.
+  **The cap alone did not stop a loop that went nowhere**: the first run this
+  gate ever rejected (`20260729_154924`) spent all five of its calls on three
+  plans with identical parameters and steps. `pipeline._plan_substance` ends
+  that the way `_stall_reason` ends a flailing build — see the root CLAUDE.md.
 - **The gate does not rely on the reviewer alone.** `design_checks.check_plan`
   runs *before* it is asked, and its blocking findings force a replan whatever
   the reviewer concludes. This is not redundancy: `designReviewAgent` and
@@ -247,6 +251,24 @@ the harness supplies it.
   against `pipeline.py`), and both are told a FAIL line is already-decided
   arithmetic rather than something to weigh — the approve-with-issues failure
   in the other direction is exactly what this is guarding.
+- **It runs the other way too, and only recently.** A measured finding the
+  reviewer had copied into its own issue list used to outlive the measurement:
+  `_merge_measured` could add an issue and nothing could withdraw one, so a D2
+  the planner had genuinely fixed kept failing the plan and travelled on to the
+  builder as a false claim. `pipeline._drop_settled` retracts it, and
+  `_gate_history_block` now labels every past measured finding `STILL FIRING`
+  or `RESOLVED` instead of handing it back as the reviewer's own objection to
+  re-verify. **Do not ask `designReviewAgent` to re-judge a transcription
+  finding** — `EXAMPLE_PLAN` is not in its prompt, so it has no evidence for
+  that call and will guess; that is exactly how the loop diverged.
+- **`designPlannerAgent` sees `check_plan`'s findings on a replan, and did not
+  used to.** It is the only agent that can act on a finding about a plan, and
+  it was the only one never shown any: the reviewer's paraphrase reached it
+  instead, which drops the arithmetic. 23 non-blocking findings across the 19
+  logged plans went to nobody. It now gets them rendered with
+  `audience="planner"` — a FAIL says *change the plan so the measurement comes
+  out different*, not the reviewer's "do not pass" or the builder's "this may
+  clear itself later", and a NOTE says fix it rather than weigh it.
 - **Design quality is a failable axis, not a footnote.** `analysisAgent`
   judges compliance *and* design, and may fail a spec-conformant part for a
   rubric defect (D1–D9 in `design_knowledge.py`). Before that split existed,
