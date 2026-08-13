@@ -362,9 +362,49 @@ check("  ...and proves material actually left", _guards_no_op(cbore))
 check("combine looks bodies up BY NAME, never by index",
       "itemByName" in _funcs(comb) and "item" not in _funcs(comb),
       f"calls: {sorted(_funcs(comb))}")
-check("  ...refuses to combine a body with itself",
-      "target is tool" in comb,
-      "that is what a build does when it mistakes a finished join for a body")
+# EXECUTED, not grepped for a pattern. The guard used to be `if target is
+# tool:`, which reads correctly and never once fires: Fusion's SWIG bindings
+# hand back a fresh Python wrapper on every itemByName() call, so two lookups
+# of the SAME name compare unequal under `is` — found live, against a real
+# Fusion build, where `app.activeDocument is doc` was False for a document
+# `doc.isActive` reported True on. A source-pattern check would have kept
+# passing while the guard silently did nothing; only running it proves
+# anything. It is now a NAME comparison, checked before either body is ever
+# looked up — so a same-name call raises before touching `root` at all, which
+# this proves by executing with no `root`/`adsk` in scope.
+same = fusion_actions.render(
+    fusion_actions.get("combine"),
+    {"target_body": "MugBody", "tool_body": "MugBody", "operation": "join"})
+try:
+    exec(compile(same, "<combine-same-name>", "exec"), {})
+    check("combine refuses to combine a body with itself", False,
+          "the script ran to completion instead of raising — the guard did "
+          "not fire")
+except ValueError as exc:
+    check("combine refuses to combine a body with itself",
+          "same body name" in str(exc), str(exc))
+except Exception as exc:                                        # noqa: BLE001
+    check("combine refuses to combine a body with itself", False,
+          f"raised the WRONG exception: {type(exc).__name__}: {exc}")
+
+different = fusion_actions.render(
+    fusion_actions.get("combine"),
+    {"target_body": "MugBody", "tool_body": "Handle", "operation": "join"})
+try:
+    exec(compile(different, "<combine-different-names>", "exec"), {})
+    check("  ...and does NOT refuse two genuinely different names", False,
+          "ran to completion with no Fusion in scope — the script should "
+          "have failed reaching `root`, which means it never got that far")
+except NameError as exc:
+    # Control flow reached the first live Fusion reference (root), which is
+    # only possible if the self-combine guard did NOT fire — the correct
+    # behaviour for two different names.
+    check("  ...and does NOT refuse two genuinely different names",
+          "root" in str(exc), str(exc))
+except ValueError as exc:
+    check("  ...and does NOT refuse two genuinely different names", False,
+          f"raised the self-combine guard on DIFFERENT names: {exc}")
+
 check("  ...says so when there are not two bodies to combine",
       "nothing left to combine" in comb)
 check("  ...passes the tools as an ObjectCollection, not a bare body",
@@ -823,4 +863,4 @@ check("  ...and the marked plan's recipes were really trimmed there",
 check("  ...while the fundamentals still reached it",
       SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
 
-raise SystemExit(report(min_checks=225))
+raise SystemExit(report(min_checks=234))
