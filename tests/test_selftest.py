@@ -9,6 +9,7 @@ Fusion is replaced at llm.run_script_in_fusion, the same seam the pipeline
 mocks.
 """
 
+import re
 import importlib
 import io
 import contextlib
@@ -182,6 +183,28 @@ class Bridge:
             return {"status": "success",
                     "stdout": f"GENUS_SOLID:{solid}\nGENUS_HOLED:{holed}\n"
                               f"RADII:{radii}",
+                    "state": {}, "error": None}
+        if "ACTION OK " in script:
+            # A catalog group. The real add-in runs each template and the
+            # template itself prints the line, so the fake echoes back what a
+            # working Fusion would — one result per action, in order, and the
+            # scratch document closed afterwards.
+            #
+            # `broken` fails ONE action rather than the script, which is the
+            # case that actually needs covering: the group must carry on and
+            # name the action that raised instead of losing the whole run to
+            # it. A flavour that failed the script outright would exercise the
+            # `not ok` branch and nothing else.
+            ids = re.findall(r"print\('ACTION OK ([a-z0-9_]+)'\)", script)
+            lines = []
+            for i, action_id in enumerate(ids):
+                if self.flavour == "broken" and i == 1:
+                    lines.append(f"ACTION FAIL {action_id} "
+                                 f"RuntimeError: 3 : Bad index parameter")
+                else:
+                    lines.append(f"ACTION OK {action_id}")
+            lines.append("SCRATCH CLOSED active=UsersOwnDesign")
+            return {"status": "success", "stdout": "\n".join(lines),
                     "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
@@ -398,4 +421,55 @@ check("a Fusion that does not activate the new document is caught",
 check("  ...and the scratch document is still closed on the way out",
       "SCRATCH CLOSED active=UsersOwnDesign" in broken)
 
-raise SystemExit(report(min_checks=45))
+section("the action catalog is actually executed, and reported per action")
+# `fusion_actions`' docstring has always claimed this file "can EXECUTE each one
+# against real Fusion" — and until now fusion_selftest.py did not import
+# fusion_actions at all. Thirteen templates shipped having only ever been
+# syntax-checked, which is the standard `sweep_handle` met while carrying two
+# real geometry defects. So: does the self-test now run them, and does it report
+# per action rather than losing a group to its first failure?
+import fusion_actions as _fa  # noqa: E402
+import fusion_selftest as _cat  # noqa: E402
+
+_cat_ids = {a for _label, steps in _cat.CATALOG_GROUPS for a, _ in steps}
+check("every catalog action has a fixture in the self-test",
+      _cat_ids == set(_fa.ids()),
+      f"never executed: {sorted(set(_fa.ids()) - _cat_ids)}")
+
+# The generated scripts must be valid Python and survive the SAME preflight a
+# real build's script does — otherwise the bridge rejects them before Fusion
+# ever sees them, and the whole section reports failures that are the fixture's.
+for _label, _steps in _cat.CATALOG_GROUPS:
+    _script = _cat.catalog_script(_steps)
+    check(f"the {_label[:26]!r} group survives check_script",
+          llm.check_script(_script) is None,
+          (llm.check_script(_script) or "")[:160])
+    check("  ...and rebinds design/root to the scratch document",
+          "design = adsk.fusion.Design.cast(app.activeProduct)" in _script
+          and "root = design.rootComponent" in _script,
+          "the injected globals point at the USER's document — a template "
+          "using them would build into the design being protected")
+    check("  ...and closes that document in a finally",
+          "finally:" in _script and "nd.close(False)" in _script)
+
+healthy_out = run_selftest("healthy")[1]
+for _action in sorted(_cat_ids):
+    check(f"healthy: {_action} is reported as built",
+          f"{_action} built" in healthy_out,
+          "an action the report never mentions is silently unverified — and "
+          "rich EATS a bracketed id, which is how that happened once already")
+
+# The case that matters: ONE action raises and the rest of the group carries on
+# being reported. A group that lost every later action to its first failure
+# would hide twelve templates behind one.
+broken_out = run_selftest("broken")[1]
+check("broken: the failing action is NAMED",
+      "raised in Fusion" in broken_out,
+      broken_out[-400:] if "raised in Fusion" not in broken_out else "")
+check("  ...with Fusion's own message, so it is actionable",
+      "Bad index parameter" in broken_out)
+check("  ...and the actions after it are still reported",
+      broken_out.count(" built") >= len(_cat_ids) - len(_cat.CATALOG_GROUPS),
+      "a group must not lose its remaining actions to one failure")
+
+raise SystemExit(report(min_checks=70))
