@@ -391,14 +391,39 @@ doc` stayed **False** both before and after an explicit `doc.activate()`.
 Fusion's SWIG bindings hand back a fresh Python wrapper object on every
 property read, so two references to the same live object compare unequal
 under `is` — this is not particular to `Document`; any two Fusion objects
-fetched separately are affected the same way. The probe now compares by
-`.name`, and the false-alarm direction is the one to remember: a check that
-can never pass reads exactly like a real defect, and would have sent whoever
-ran this chasing a bug that was never there. `tests/test_selftest.py` proves
-the fix rather than asserting it — a `_SwigLikeDoc` fake that is never `is`
-any other wrapper of the same document, and a companion check that the
-**old** `is`-based probe genuinely fails against that same fake, so the test
-demonstrates why the comparison had to change rather than merely that it did.
+fetched separately are affected the same way. The false-alarm direction is
+the one to remember: a check that can never pass reads exactly like a real
+defect, and would have sent whoever ran this chasing a bug that was never
+there.
+
+**The first fix — compare by `.name` instead — was itself wrong, and stayed
+wrong until the SAME probe was finally run all the way through against real
+Fusion.** A bare `documents.add()` in isolation "confirmed" `.name` worked,
+because the only two documents in that test were the freshly created one and
+whatever the user already had open, which is essentially never also called
+`Untitled`. The probe's own second branch — create a document, put a
+leftover parameter in it, let `FRESH_DOCUMENT_SCRIPT` create a SECOND
+document to escape it — puts two FRESH documents side by side, and on this
+Fusion build both read back as the literal string `"Untitled"`. Fusion does
+not auto-number new documents the way file-manager naming does. A `.name`
+comparison between two genuinely different documents then reads "nothing
+changed" even though the move worked, which is the false-alarm direction
+again, from a different cause. The probe now asks `doc.isActive` — a
+property Fusion computes ON the object in hand — which needs no second
+reference at all and so cannot be fooled by either quirk.
+
+`tests/test_selftest.py` proves both fixes rather than asserting them.
+`_FakeFusion` gained two independent flags: `swig_like` (a `_SwigLikeDoc`
+that is never `is` any other wrapper of the same document) and `same_name`
+(every new document is literally `"Untitled"`, never auto-numbered) — and
+the regression coverage drives them **together**, since both are true on the
+same real machine. Two companion checks reconstruct the OLD `is`-based and
+`.name`-based probes from the current source by string substitution and
+confirm each genuinely fails against the fake that reproduces the quirk it
+missed, so the test demonstrates why each comparison had to change rather
+than merely that it did. The first version of this coverage only exercised
+`swig_like`, "confirmed" the `.name` fix, and shipped — which is exactly the
+gap that let the second live failure through in the first place.
 
 **The same mistake was live in `fusion_actions.py`'s `combine` action**,
 found only because this investigation prompted a search for the pattern
