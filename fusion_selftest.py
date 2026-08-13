@@ -16,6 +16,10 @@ So this drives the real bridge and asserts what the prompts promise:
     holding a previous run's work is moved out of without anything being
     deleted. Building on the leftovers is the largest error class in the logs;
   * the helpers the agents are told they have are actually injected;
+  * EVERY action in the catalog actually builds — each template is rendered and
+    executed in a scratch document and reported by name. Until this existed the
+    templates were only ever syntax-checked, which is the standard sweep_handle
+    met while carrying two real geometry defects;
   * poly() closes a profile, and profile_of() explains an empty one;
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
     the check that distinguishes a mug from the cone this system once built;
@@ -39,6 +43,7 @@ import re
 import sys
 import time
 
+import fusion_actions
 import fusion_api_surface
 import llm
 
@@ -114,6 +119,147 @@ finally:
 def _indent(text, prefix):
     return "".join(prefix + ln if ln.strip() else ln
                    for ln in text.splitlines(keepends=True))
+
+
+# ── the action catalog, EXECUTED ─────────────────────────────────────────────
+#
+# `fusion_actions`' own docstring has always said this file "can EXECUTE each
+# one against real Fusion, which is a stronger guarantee than the cheatsheet has
+# ever had" — and until now this file did not import fusion_actions at all. So
+# thirteen templates shipped having only ever been syntax-checked, which is the
+# exact standard `sweep_handle` met while carrying two real geometry defects
+# (a path built below the origin, a section on a plane that was not across it).
+# Neither was findable without running it.
+#
+# THREE SCRIPTS, NOT ONE, and the split is geometric rather than tidy. A
+# cut-extrude in Fusion consumes every body it passes through, and
+# `extrude_rectangle` centres every block on the origin — so a hole drilled for
+# the plate would also drill anything else standing there. Each group therefore
+# gets its own scratch document with only the bodies that group needs.
+#
+# Order inside a group is dependency order, and the finishing passes come BEFORE
+# the cuts on purpose: filleting every edge of a plate that already carries a
+# hole, a pocket and a counterbore is a hard ask of Fusion, and a failure there
+# would be my fixture's fault rather than the template's. A false alarm on
+# correct work is the failure this project guards hardest against.
+CATALOG_GROUPS = [
+    ("a plate: parameters, finishing, then the three cuts", [
+        ("user_parameters", {"names": "plate_len, plate_wid, wall",
+                             "values_mm": "100, 80, 3.5"}),
+        ("extrude_rectangle", {"body_name": "Plate", "length_mm": 100,
+                               "width_mm": 80, "height_mm": 12}),
+        ("chamfer_edges", {"body_name": "Plate", "distance_mm": 1.5,
+                           "where": "bottom"}),
+        ("fillet_edges", {"body_name": "Plate", "radius_mm": 2,
+                          "where": "top"}),
+        ("hole", {"body_name": "Plate", "center_x_mm": -30, "center_y_mm": 0,
+                  "dia_mm": 6}),
+        ("cut_pocket", {"body_name": "Plate", "center_x_mm": 20,
+                        "center_y_mm": 0, "length_mm": 30, "width_mm": 20,
+                        "depth_mm": 5}),
+        ("counterbore", {"body_name": "Plate", "center_x_mm": 30,
+                         "center_y_mm": 25, "clearance_dia_mm": 4.5,
+                         "head_dia_mm": 8, "head_depth_mm": 4}),
+        ("pattern_rectangular", {"body_name": "Plate", "count_x": 2,
+                                 "spacing_x_mm": 140, "count_y": 1,
+                                 "spacing_y_mm": 1}),
+    ]),
+    ("a vessel: revolve, shell, swept handle", [
+        ("revolve_profile", {"body_name": "MugBody", "rim_dia_mm": 85,
+                             "foot_dia_mm": 72, "height_mm": 95}),
+        ("shell_body", {"body_name": "MugBody", "wall_mm": 3.5,
+                        "open_face": "top"}),
+        ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 80,
+                          "top_z_mm": 75, "bottom_z_mm": 25, "reach_mm": 35,
+                          "section_dia_mm": 11}),
+    ]),
+    ("a loft, and a boolean over two real bodies", [
+        ("loft", {"body_name": "Neck", "bottom_dia_mm": 60, "top_dia_mm": 30,
+                  "height_mm": 40}),
+        ("extrude_rectangle", {"body_name": "Base", "length_mm": 70,
+                               "width_mm": 70, "height_mm": 8}),
+        ("combine", {"target_body": "Base", "tool_body": "Neck",
+                     "operation": "join"}),
+    ]),
+]
+
+
+def catalog_script(steps) -> str:
+    """One bridge script running *steps* in a scratch document, reporting each.
+
+    Every action gets its own try/except so a failure names the action instead
+    of taking the whole group with it, and the scratch document is closed in a
+    `finally` either way — a selftest that leaves a document open has broken its
+    own promise that the user's design is never touched.
+
+    `design` and `root` are REBOUND after the scratch document is created. The
+    add-in injects them from the design it captured before the script ran, so a
+    template using them would otherwise build into the user's own document —
+    the same handle-staleness CLAUDE.md records for the fresh-document script.
+    """
+    blocks = []
+    for action_id, args in steps:
+        code = fusion_actions.render(fusion_actions.get(action_id), args)
+        blocks.append(
+            "    try:\n"
+            + _indent(code, "        ")
+            + f"        print('ACTION OK {action_id}')\n"
+            "    except Exception as exc:\n"
+            f"        print('ACTION FAIL {action_id} ' + str(exc)[:160])\n")
+    return (
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    design = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    root = design.rootComponent\n"
+        + "".join(blocks)
+        + "finally:\n"
+        "    nd.close(False)\n"
+        "    print('SCRATCH CLOSED active=' + app.activeDocument.name)\n")
+
+
+def check_catalog() -> None:
+    """Execute every catalog template against real Fusion.
+
+    Action ids are printed BARE, never as `[hole]`. `record` prints through
+    rich, which parses square brackets as markup — a label reading
+    "[chamfer_edges] built" renders as " built" with the one word that
+    identifies the action silently removed. Found by a test asserting the name
+    was in the output; the report looked fine until then.
+    """
+    llm.console.print("\n[bold]Action catalog[/]")
+    attempted = set()
+    for label, steps in CATALOG_GROUPS:
+        script = catalog_script(steps)
+        ok, response = run(script, label)
+        out = response.get("stdout", "")
+        if ok:
+            record(PASS if "SCRATCH CLOSED" in out else FAIL,
+                   f"  the scratch document was closed again ({label[:22]}…)",
+                   "the user's own design is never touched")
+        for action_id, _ in steps:
+            attempted.add(action_id)
+            if not ok:
+                record(FAIL, f"  {action_id} never ran",
+                       "the group script failed before reaching it")
+                continue
+            fail = next((ln for ln in out.splitlines()
+                         if ln.startswith(f"ACTION FAIL {action_id} ")), None)
+            if fail:
+                record(FAIL, f"  {action_id} raised in Fusion",
+                       fail[len(f"ACTION FAIL {action_id} "):][:140])
+            else:
+                record(PASS if f"ACTION OK {action_id}" in out else FAIL,
+                       f"  {action_id} built",
+                       "" if f"ACTION OK {action_id}" in out
+                       else "no result line — the script stopped earlier")
+
+    # The same discipline `test_actions` applies to SAMPLE: an action nobody
+    # wrote a fixture for is silently unverified, which is how seven templates
+    # reached `main` having never been executed.
+    missing = sorted(set(fusion_actions.ids()) - attempted)
+    record(PASS if not missing else FAIL,
+           "every catalog action is exercised here",
+           f"never executed: {', '.join(missing)}" if missing else "")
 
 
 def record(status, label, detail=""):
@@ -233,6 +379,12 @@ def main() -> int:
         if missing:
             record(INFO, "→ the installed add-in is out of date",
                    "run: python install_action_runner_addin.py")
+
+    # ── 1a. every catalog template, EXECUTED ─────────────────────────────
+    # Directly after the helper check, because every template calls mm(), p3d(),
+    # poly(), profile_of() or val_mm() — so a missing helper explains a catalog
+    # failure and reading them the other way round wastes the diagnosis.
+    check_catalog()
 
     # ── 1b. a run starts from a clean sheet ──────────────────────────────
     # Building on the previous run's leftovers is the largest error class in
