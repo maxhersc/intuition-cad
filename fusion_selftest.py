@@ -76,14 +76,25 @@ HELPER_PROBE = (
 FRESH_DOCUMENT_PROBE = """\
 kind = getattr(adsk.core.DocumentTypes, "FusionDesignDocumentType", 0)
 dirty = app.documents.add(kind)
+# Captured as a NAME, not held as a reference to compare by `is` later.
+# Fusion's SWIG bindings hand back a fresh Python wrapper object on every
+# property read, so two references to the SAME document compare unequal
+# under `is` — found live, against a real Fusion build: `doc.isActive` read
+# True and `doc.name` matched `app.activeDocument.name`, while
+# `app.activeDocument is doc` stayed False before AND after an explicit
+# `doc.activate()`. A probe written with `is` here does not fail loudly; it
+# reports a WORKING Fusion as broken, which is worse than not checking at
+# all — this whole self-test exists to be trusted over a guess.
+dirty_name = dirty.name
 fresh = None
+fresh_name = None
 try:
     design = adsk.fusion.Design.cast(app.activeProduct)
     root = design.rootComponent
 
     # Branch 1: nothing here yet, so nothing should happen.
 {script}
-    if app.activeDocument is not dirty:
+    if app.activeDocument.name != dirty_name:
         # Two causes, indistinguishable from here and equally bad: an EMPTY
         # document was moved out of, or documents.add() did not bring the new
         # document forward. Either way the build lands in the wrong document
@@ -98,10 +109,11 @@ try:
 
 {script}
     fresh = app.activeDocument
+    fresh_name = fresh.name
     left = adsk.fusion.Design.cast(
         dirty.products.itemByProductType('DesignProductType'))
     made = adsk.fusion.Design.cast(app.activeProduct)
-    print('MOVED_IS_ACTIVE ' + str(fresh is not dirty
+    print('MOVED_IS_ACTIVE ' + str(fresh_name != dirty_name
                                    and app.documents.count == before + 1))
     print('MOVED_IS_EMPTY ' + str(made.userParameters.count == 0
                                   and made.timeline.count == 0
@@ -109,7 +121,10 @@ try:
     print('LEFT_INTACT ' + str(left.userParameters.itemByName(
         'ai_cad_selftest_leftover') is not None))
 finally:
-    if fresh is not None and fresh is not dirty:
+    # `fresh is not None` is safe unchanged: None really is a singleton, so an
+    # identity check against it carries none of the wrapper-identity risk
+    # above — only comparisons between two LIVE Fusion objects do.
+    if fresh is not None and fresh_name != dirty_name:
         fresh.close(False)
     dirty.close(False)
     print('SCRATCH CLOSED active=' + app.activeDocument.name)

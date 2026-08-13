@@ -382,6 +382,46 @@ that probe against a fake Fusion rather than miming it, which is the lesson
 `HELPER_PROBE` records: canned stdout meant the shipped script never ran, and a
 scoping bug in it went unnoticed.
 
+**And when it was finally run against a real Fusion, the assertion itself was
+wrong — in the direction that reports a working add-in as broken.** The probe
+checked the new document was active with `app.activeDocument is dirty`.
+Against a live Fusion 2704.1.36 that read `doc.isActive` **True** and
+`doc.name` matching `app.activeDocument.name`, while `app.activeDocument is
+doc` stayed **False** both before and after an explicit `doc.activate()`.
+Fusion's SWIG bindings hand back a fresh Python wrapper object on every
+property read, so two references to the same live object compare unequal
+under `is` — this is not particular to `Document`; any two Fusion objects
+fetched separately are affected the same way. The probe now compares by
+`.name`, and the false-alarm direction is the one to remember: a check that
+can never pass reads exactly like a real defect, and would have sent whoever
+ran this chasing a bug that was never there. `tests/test_selftest.py` proves
+the fix rather than asserting it — a `_SwigLikeDoc` fake that is never `is`
+any other wrapper of the same document, and a companion check that the
+**old** `is`-based probe genuinely fails against that same fake, so the test
+demonstrates why the comparison had to change rather than merely that it did.
+
+**The same mistake was live in `fusion_actions.py`'s `combine` action**,
+found only because this investigation prompted a search for the pattern
+elsewhere: `if target is tool:` guards against combining a body with itself,
+and `target`/`tool` are two separate `root.bRepBodies.itemByName(...)` calls
+— even for the identical name, two SWIG wrappers, never `is` each other. The
+guard read correctly and could never fire, silently permitting the exact
+mistake CLAUDE.md already records costing one logged run five steps and three
+different Fusion errors. Fixed by comparing the **names**, before either body
+is even looked up — `if {target_body} == {tool_body}:` on the rendered
+string literals, which needs no live Fusion object at all and is therefore
+immune to this whole class of bug. `tests/test_actions.py` proves it the same
+way: not a grep for a source pattern (which is exactly what let the original
+version ship looking correct), but `exec`-ing the rendered code with no
+`root`/`adsk` in scope, so a same-name call must raise before touching Fusion
+and a different-name call must reach the first live reference and fail
+there instead.
+
+Any other object-identity comparison between two live Fusion objects in this
+codebase carries the same risk and has not all been individually verified
+against real Fusion — grep for ` is ` comparisons that are not `is None`
+before trusting one.
+
 ## The parametric fast path — the one edit shortcut a text editor cannot have
 
 **Every request this system received was built from nothing, including the

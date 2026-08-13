@@ -844,6 +844,19 @@ if after >= before:
         ),
         template='''\
 op = {operation}
+# Compared as NAMES, before either lookup, and NOT as fetched objects.
+# Fusion's SWIG bindings hand back a fresh Python wrapper on every property
+# read, so `itemByName(x) is itemByName(x)` compares two different wrapper
+# objects around what might be the SAME body and can NEVER be True — verified
+# against a real Fusion build, where `app.activeDocument is doc` was False
+# for a document `doc.isActive` reported True and `doc.name` matched on. An
+# object-identity guard here would silently let through the exact mistake it
+# exists to catch, which is worse than no guard: it LOOKS like protection.
+if {target_body} == {tool_body}:
+    raise ValueError(
+        "target and tool are the same body name — combining a body with "
+        "itself is what a build does when it mistakes a completed join for "
+        "a loose body")
 target = root.bRepBodies.itemByName({target_body})
 tool = root.bRepBodies.itemByName({tool_body})
 # Named lookups, never an index. `root.bRepBodies.item(1)` is guesswork and
@@ -854,10 +867,6 @@ if target is None or tool is None:
         f"combine needs two EXISTING bodies; the design holds {{have}}. "
         f"If there is only one, a previous step already joined them and "
         f"there is nothing left to combine.")
-if target is tool:
-    raise ValueError(
-        "target and tool are the same body — combining a body with itself is "
-        "what a build does when it mistakes a completed join for a loose body")
 # The tools MUST be an ObjectCollection. A bare body is answered with a SWIG
 # overload dump that names two C++ prototypes and not the mistake.
 tools = adsk.core.ObjectCollection.create()
