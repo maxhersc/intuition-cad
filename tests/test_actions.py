@@ -53,6 +53,16 @@ SAMPLE = {
     # bug from the fix is the vacuity this suite keeps finding.
     "cut_pocket": {"body_name": "Plate", "center_x_mm": -10, "center_y_mm": 7.5,
                    "length_mm": 40, "width_mm": 30, "depth_mm": 5},
+    "counterbore": {"body_name": "Plate", "center_x_mm": -15, "center_y_mm": 8,
+                    "clearance_dia_mm": 4.5, "head_dia_mm": 8,
+                    "head_depth_mm": 4},
+    "combine": {"target_body": "MugBody", "tool_body": "Handle",
+                "operation": "join"},
+    "pattern_rectangular": {"body_name": "Boss", "count_x": 3,
+                            "spacing_x_mm": 20, "count_y": 2,
+                            "spacing_y_mm": 15},
+    "loft": {"body_name": "Neck", "bottom_dia_mm": 60, "top_dia_mm": 30,
+             "height_mm": 40},
 }
 
 
@@ -66,9 +76,18 @@ def _safe_render(action_id: str) -> str:
     two-candidate check. Catch and report, so a broken slot kind is one visible
     FAIL with the rest of the module still running.
     """
+    # KeyError as well as ActionError: a NEW action with no SAMPLE entry used to
+    # abort this module outright — "? assertions" in the runner, every check
+    # below skipped — which is the same failure the ActionError catch exists to
+    # stop, arriving through the fixture instead of through the code. The
+    # "every action has a sample" check above is what should report it.
     try:
         return fusion_actions.render(fusion_actions.get(action_id),
                                      SAMPLE[action_id])
+    except KeyError:
+        check(f"{action_id} has a SAMPLE to render", False,
+              "add one — the render loop cannot check an action without it")
+        return ""
     except fusion_actions.ActionError as exc:
         check(f"{action_id} renders with its own sample", False, str(exc)[:200])
         return ""
@@ -307,6 +326,77 @@ check("  ...and proves material actually left", _guards_no_op(pocket))
 # Both positional actions place their feature from the slot values rather than
 # hardcoding a spot. Checked because a template that ignored the coordinates
 # would render, pass the preflight, and quietly drill every hole in one place.
+# ── the four that complete a whole plan ─────────────────────────────────────
+# CLAUDE.md's condition for making markers mandatory was that the catalog be
+# able to express a whole plan; chamfer/hole/cut closed the first half and
+# these four close the rest. Same standard as above: the conventions the
+# cheatsheet and the logged failures document, read out of the AST.
+cbore = _safe_render("counterbore")
+comb = _safe_render("combine")
+pat = _safe_render("pattern_rectangular")
+loft = _safe_render("loft")
+
+# The cheatsheet's own counterbore cuts the head recess a fixed depth up from
+# xY, which puts it in the BOTTOM of a part standing on z=0. The recess has to
+# be measured down from the top, the same way cut_pocket does it.
+check("counterbore sinks the head recess from the TOP face",
+      "maxPoint" in _attrs(cbore)
+      and re.search(r"setByOffset\([^)]*val_mm\(top_mm - [\d.]+\)", cbore)
+      is not None,
+      "a recess cut up from xY lands in the underside of the part")
+check("  ...and takes the shank all the way through, from below",
+      "lo_mm" in _names_in_call(cbore, "setByOffset")
+      and "minPoint" in _assigned_from(cbore, "lo_mm"))
+check("  ...halves both diameters for addByCenterRadius",
+      len(re.findall(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)",
+                     cbore)) == 2,
+      "a diameter passed straight in builds the hole twice as wide")
+check("  ...refuses a head no wider than the shank, which cuts nothing",
+      "head_dia_mm" not in cbore or "<=" in cbore)
+check("  ...and proves material actually left", _guards_no_op(cbore))
+
+# THERE IS NOTHING LEFT TO COMBINE AFTER A JOIN. One logged run spent five
+# steps combining a body with itself, then with a collection holding only
+# itself, then with its own edges — Fusion answering "Bad index parameter",
+# a SWIG dump, and finally InternalValidationError.
+check("combine looks bodies up BY NAME, never by index",
+      "itemByName" in _funcs(comb) and "item" not in _funcs(comb),
+      f"calls: {sorted(_funcs(comb))}")
+check("  ...refuses to combine a body with itself",
+      "target is tool" in comb,
+      "that is what a build does when it mistakes a finished join for a body")
+check("  ...says so when there are not two bodies to combine",
+      "nothing left to combine" in comb)
+check("  ...passes the tools as an ObjectCollection, not a bare body",
+      "ObjectCollection" in _attrs(comb) and "add" in _funcs(comb))
+check("  ...and reports the resulting body count",
+      "bRepBodies" in _attrs(comb) and "count" in _attrs(comb))
+
+# createByReal is CORRECT for a unitless count and WRONG for a length — it
+# takes Fusion's internal centimetres, which is the silent 10x that built a
+# 20 mm cube 200 mm tall. A pattern is the one action needing both.
+check("pattern uses createByReal for the COUNT",
+      "createByReal" in _funcs(pat))
+check("  ...and val_mm for the SPACING, which is a length",
+      "spacing" in str(_names_in_call(pat, "val_mm")).lower()
+      or re.search(r"val_mm\([\d.]+\)", pat) is not None,
+      "createByReal on a spacing is the 10x error that reports success")
+check("  ...refuses a pattern of one, which would build nothing",
+      "build nothing" in pat)
+check("  ...and proves bodies were actually added",
+      "after <= before" in pat)
+
+check("loft puts each section on its OWN plane",
+      len(re.findall(r"root\.sketches\.add", loft)) == 2
+      and len(re.findall(r"setByOffset", loft)) == 2,
+      "two circles on one plane loft to nothing")
+check("  ...halves both diameters",
+      len(re.findall(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)",
+                     loft)) == 2)
+check("  ...takes its profiles through profile_of, which explains a dead sketch",
+      _funcs(loft) >= {"profile_of"})
+check("  ...and makes a solid, not a surface", "isSolid" in _attrs(loft))
+
 check("hole places the centre from its own slots",
       "p3d(-15.0, 0.0)" in hole, hole[hole.find("addByCenterRadius"):][:80])
 check("cut_pocket centres the rectangle on its own slots",
@@ -530,4 +620,193 @@ check("the builder view states units for every mm slot",
       builder.count(" mm") >= sum(1 for a in fusion_actions.ACTIONS
                                   for s in a.slots if s.kind == "mm"))
 
-raise SystemExit(report(min_checks=138))
+# ── the builder is shown an index, and slots only for what its plan uses ────
+
+section("focused catalog + recipe trim")
+import pipeline  # noqa: E402  (after the catalog checks, same as design_checks)
+
+ALL_IDS = set(fusion_actions.ids())
+
+full_view = fusion_actions.builder_view(None)
+focused = fusion_actions.builder_view({"shell_body"})
+
+check("with no focus every action is rendered in full",
+      all(s.name in full_view for a in fusion_actions.ACTIONS for s in a.slots))
+check("focused, the chosen action keeps its slots",
+      all(s.name in focused
+          for s in fusion_actions.get("shell_body").slots))
+check("  ...and an unfocused action loses them",
+      "rim_dia_mm" not in focused,
+      "revolve_profile's slots should be gone")
+check("  ...but is still LISTED, or the builder cannot know it exists",
+      all(f"[{i}]" in focused for i in ALL_IDS),
+      "an action it cannot see would be bounced as unknown_action")
+check("  ...and is told how to reach the ones without slots",
+      "still call one" in focused)
+check("focusing actually shrinks the catalog",
+      len(focused) < len(full_view),
+      f"{len(focused)} vs {len(full_view)}")
+check("an unknown id in the focus is ignored, not rendered",
+      "[nonesuch]" not in fusion_actions.builder_view({"nonesuch"}))
+
+check("focus_from_plan reads the markers",
+      fusion_actions.focus_from_plan(
+          {"steps": ["1. [shell_body] x", "2. [hole] y"]}) == {"shell_body", "hole"})
+check("  ...ignores an action that does not exist",
+      fusion_actions.focus_from_plan({"steps": ["1. [nonesuch] x"]}) == set())
+check("  ...and a plan with no markers focuses nothing",
+      fusion_actions.focus_from_plan({"steps": ["1. Revolve the body"]}) == set())
+# The malformed shapes design_checks already normalises: a prose `steps`, a
+# non-list, a missing field. None may raise here — this runs on every builder
+# call, so an exception is a dead run rather than a wasted step.
+for bad in ({"steps": 42}, {"steps": None}, {}, None, {"steps": ["1. [hole] x", 7]}):
+    try:
+        fusion_actions.focus_from_plan(bad)
+        ok = True
+    except Exception as exc:                                  # noqa: BLE001
+        ok = False
+        detail = f"{type(exc).__name__}: {exc}"
+    check(f"a malformed plan degrades instead of raising: {str(bad)[:28]}",
+          ok, "" if ok else detail)
+
+
+def _prompt_for(plan):
+    ctx = pipeline.PipelineContext(brief="x")
+    ctx.plan = plan
+    return pipeline._builder_instructions("geometryAgent", ctx)
+
+
+PROSE = _prompt_for({"steps": ["1. Revolve the body", "2. Shell it"]})
+MARKED = _prompt_for({"steps": [f"{i}. [{a}] x"
+                                for i, a in enumerate(fusion_actions.ids())]})
+PARTIAL = _prompt_for({"steps": ["1. [revolve_profile] body",
+                                 "2. Sweep the handle by hand"]})
+
+# The sentinels are prompt-source bookkeeping and must never reach the model.
+for label, text in (("prose", PROSE), ("marked", MARKED), ("partial", PARTIAL)):
+    check(f"no sentinel survives into the {label} prompt",
+          "<<recipe" not in text and "<</recipe>>" not in text
+          and fusion_actions.CATALOG_MARK not in text)
+
+# The whole safety argument: a plan with no markers is EXACTLY as well served
+# as before this existed. No logged plan has ever carried one, so this is the
+# ordinary case and not a fallback.
+check("a plain-prose plan keeps every worked recipe",
+      "REVOLVE" in PROSE and "SWEEP" in PROSE and "SHELL" in PROSE
+      and "COMBINE / BOOLEAN" in PROSE)
+check("a fully-marked plan drops the recipes the catalog now covers",
+      "REVOLVE (" not in MARKED and "SHELL (" not in MARKED
+      and "COMBINE / BOOLEAN" not in MARKED)
+check("  ...and that is a real saving",
+      len(MARKED) < len(PROSE) * 0.8,
+      f"{len(MARKED):,} vs {len(PROSE):,}")
+
+# Partial adoption must not over-cut. A plan that marks its revolve but writes
+# its sweep by hand still needs the SWEEP recipe, or the trim has removed the
+# guidance for the code the builder is about to write.
+check("a partially-marked plan keeps the recipes it did NOT mark",
+      "SWEEP (" in PARTIAL, "the builder still hand-writes that one")
+check("  ...while dropping the one it did",
+      "REVOLVE (" not in PARTIAL)
+
+# The FOCUS half, asserted on the assembled prompt rather than on
+# `builder_view` in isolation — passing `None` at the call site (so every
+# action keeps its slots) was MISSED by every check written against the
+# function directly. The slot lines carry builder_view's own six-space indent,
+# which nothing in the cheatsheet does.
+check("an unfocused action's slots are absent from the real prompt",
+      "      wall_mm:" not in PARTIAL,
+      "shell_body is not in this plan, so its slots should be gone")
+check("  ...while the focused one's slots are present",
+      "      rim_dia_mm:" in PARTIAL)
+
+# A region covering SEVERAL actions is dropped only when the plan marked ALL of
+# them. With `any` instead of `all`, marking `combine` alone would also delete
+# the EXTRUDE recipe sitting in the same region — removing guidance for code
+# the builder is still about to hand-write. Every earlier case had regions
+# either fully marked or not marked at all, so the two rules were
+# indistinguishable and the mutation was MISSED.
+COMBINE_ONLY = _prompt_for({"steps": ["1. [combine] fuse the two bodies",
+                                      "2. Extrude a base plate by hand"]})
+check("a multi-action region survives when only PART of it is marked",
+      "EXTRUDE" in COMBINE_ONLY and "COMBINE / BOOLEAN" in COMBINE_ONLY,
+      "extrude_rectangle is unmarked, so the region it shares must stay")
+check("  ...and the same region does go when both are marked",
+      "COMBINE / BOOLEAN" not in _prompt_for(
+          {"steps": ["1. [combine] x", "2. [extrude_rectangle] y"]}))
+
+# The fundamentals are never inside a cuttable region. These are what a raw
+# script needs whatever it builds, and run_script is the ordinary path.
+for keep in ("CLOSED PROFILES", "PICKING A FACE BY WHICH WAY IT LOOKS",
+             "SKETCHES", "REFERENCE / INSPECT", "DESIGN STATE", "STRATEGY"):
+    check(f"{keep!r} survives even a fully-marked plan", keep in MARKED)
+
+# materialsAgent has no catalog in its prompt; the substitution must no-op
+# rather than mangle it.
+mat_ctx = pipeline.PipelineContext(brief="x")
+mat_ctx.plan = {"steps": ["1. [shell_body] x"]}
+check("an agent with no catalog marker is returned unchanged",
+      pipeline._builder_instructions("materialsAgent", mat_ctx)
+      == pipeline._instructions("materialsAgent"))
+
+# ── the CALL SITE, which every check above passes without ───────────────────
+# Reverting `run_builder` to plain `_instructions(agent_name)` leaves every
+# assertion above green: they call `_builder_instructions` directly. That is
+# the exact miss CLAUDE.md records for the settled-row chip at `_settle` and
+# `format_history` at `run_builder`, so this drives the REAL builder loop and
+# asserts on the prompt that actually goes out. `call_vision_model` is the
+# mock point, the same one `test_context_economy` uses.
+import json  # noqa: E402
+
+SENT: list[str] = []
+_STATE = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+          "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
+_STEPS = [{"thought": "t", "tool": "run_script",
+           "script": "root.sketches.add(root.xYConstructionPlane)"},
+          {"thought": "done", "tool": "done", "summary": "built"}]
+_at = {"i": 0}
+
+
+def _fake_vision(prompt, image_path=None, text_model=None):
+    SENT.append(prompt)
+    i = min(_at["i"], len(_STEPS) - 1)
+    _at["i"] += 1
+    return json.dumps(_STEPS[i])
+
+
+def _fake_script(script):
+    _STATE["timeline"] = _STATE["timeline"] + [
+        {"index": len(_STATE["timeline"]), "name": "F",
+         "entity_type": "ExtrudeFeature"}]
+    return {"status": "success", "stdout": "ok", "state": _STATE,
+            "render_updated": False}
+
+
+pipeline.call_vision_model = _fake_vision
+pipeline.run_script_in_fusion = _fake_script
+pipeline.get_fusion_state = lambda: {"state": _STATE, "render_updated": False}
+
+e2e = pipeline.PipelineContext(brief="a mug")
+e2e.requirements = {"part": "mug", "process": "3d_print"}
+e2e.plan = {"parameters": [],
+            "steps": [f"{i}. [{a}] x" for i, a in enumerate(fusion_actions.ids())],
+            "design_intent": {"archetype": "Mug"}}
+e2e.refresh_state()
+_out = pipeline.run_builder("geometryAgent", e2e, "geometry", None,
+                            lambda *a, **k: None, max_steps=4)
+
+check("the fake build ran, or every check below is vacuous",
+      _out.ended == "done" and SENT, f"ended={_out.ended}, {len(SENT)} prompt(s)")
+check("the prompt that ACTUALLY goes out has the catalog spliced in",
+      SENT and fusion_actions.CATALOG_MARK not in SENT[0]
+      and "[shell_body]" in SENT[0],
+      "the marker reached the model — run_builder is not substituting")
+check("  ...and no recipe sentinel reached the model",
+      SENT and "<<recipe" not in SENT[0] and "<</recipe>>" not in SENT[0])
+check("  ...and the marked plan's recipes were really trimmed there",
+      SENT and "REVOLVE (" not in SENT[0] and "COMBINE / BOOLEAN" not in SENT[0],
+      "run_builder is sending the untrimmed sheet")
+check("  ...while the fundamentals still reached it",
+      SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
+
+raise SystemExit(report(min_checks=225))

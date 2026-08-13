@@ -1785,9 +1785,17 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds nine: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
+  holds thirteen: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`. A pattern and a loft are still absent.
+  `cut_pocket`, `counterbore`, `combine`, `pattern_rectangular`, `loft`.
+- **The builder is shown an INDEX plus slots only for what its plan names.**
+  `builder_view(focus)` renders every action's one-line purpose and the full
+  slot list only for the ids the plan's own `[marker]`s name; `focus_from_plan`
+  reads them and `_builder_instructions` splices the result in at
+  `CATALOG_MARK`. An empty focus renders everything, which is what a plan
+  written in plain prose gets — and that is the ordinary case, not a fallback.
+  The index is never dropped: an action the builder cannot see would be
+  bounced as `unknown_action` when the catalog can in fact build it.
 
 ### `run_script` is the ordinary path, and the prompt used to say otherwise
 
@@ -1833,19 +1841,74 @@ which is not through for a body that does not start at `z=0`; and both raise
 when the volume did not move, because a cut that removes nothing is this
 project's most expensive shape — a script that "succeeded" having done nothing.
 
+**Marking a plan now PAYS, which it never did before.** A marker used to be
+pure cost to the planner — it bought a gate check and nothing else. It now also
+decides how much of this agent's prompt is about operations the build will never
+perform: a fully-marked plan sends 27,879 characters where a prose one sends
+42,405, a **34%** cut, and the saving grows with the catalog. That is a reason
+for the planner to adopt them without anything being made mandatory.
+
 **Mandatory markers are still NOT switched on, and the catalog widening is not
 by itself the reason to.** The stated condition was that the catalog be able to
-express a whole plan, and chamfer/hole/cut were named as the minimum; that much
-is now true, and a mug and a bracket are both expressible. What has not changed
-is adoption: **no plan has emitted a marker (0 of 32) and no builder has ever
-called `run_action` (0 of 261 logged tool calls)**, and no geometry build on
+express a whole plan; that is now met — chamfer, hole and cut were the named
+minimum, and `counterbore`, `combine`, `pattern_rectangular` and `loft` close
+the rest, so a mug, a bracket and an enclosure are all expressible. What has not
+changed is adoption: **no plan has emitted a marker (0 of 32) and no builder has
+ever called `run_action` (0 of 261 logged tool calls)**, and no geometry build on
 record post-dates the catalog at all. Blocking on a format the planner has
 never once produced would spend the whole `MAX_DESIGN_REVISIONS` budget at
 138–700 s a call and fall through to the builder anyway — `20260729_154924`'s 54
 minutes bought again, which is the same argument that keeps
 `_handle_geometry`'s D0 advisory. Tighten it once a run shows a marker actually
-being written. A pattern and a loft are still absent, so `unknown_action` still
-has work to do.
+being written; the incentive above is the cheaper way to get there.
+
+## The cheatsheet is 92% of the builder's prompt, and the cut is self-activating
+
+`geometryAgent`'s system prompt is **42,405 characters, resent on every one of
+10–40 calls**, and the whole action catalog is 7.7% of it. The other 92.3% is
+the hand-written Fusion cheatsheet — and it is the single biggest obstacle to
+running this on a small local model, which is the stated goal.
+
+It is also, today, doing **100%** of the work: no plan has ever carried a marker
+and no builder has ever called `run_action`, so every real build writes raw
+scripts out of those recipes. Deleting them outright would remove the only
+guidance the path every logged build actually takes has, on the strength of a
+mechanism no run has exercised — the "spend the budget on a hypothesis" failure
+this file records against `STALL_NO_PROGRESS_SCRIPTS` and against mandatory
+markers.
+
+So `_trim_recipes` drops a worked recipe **only when every action it duplicates
+is one this plan named**. Four things are load-bearing:
+
+- **A prose plan is byte-for-byte as well served as before.** That is the
+  ordinary case, not a fallback, and it is what makes the change safe to ship
+  before any run has used a marker.
+- **A region covering several actions needs all of them marked.** Marking
+  `combine` alone must not delete the EXTRUDE recipe sharing its region — the
+  builder is still about to hand-write that one. `any` instead of `all` was
+  MISSED by every test until a plan marking exactly one of a pair was written.
+- **The fundamentals are never inside a region**: units and the injected
+  helpers, SKETCHES, CLOSED PROFILES, PICKING A FACE BY WHICH WAY IT LOOKS,
+  REFERENCE / INSPECT, the threads advice, DESIGN STATE, STRATEGY. `run_script`
+  remains the ordinary path and those are what it needs whatever it builds.
+- **The sentinels never reach the model.** `<<recipe:ids>>` / `<</recipe>>` are
+  prompt-source bookkeeping, stripped whether or not the region is dropped, and
+  `INSTRUCTIONS` still contains everything so `test_cheatsheet`'s 252
+  assertions read the full sheet unchanged.
+
+Measured end to end: 42,405 characters for a prose plan, 36,343 with one action
+marked, 30,679 with five, **27,879 fully marked — 34%**. Not the 90% a naive
+reading of "the cheatsheet is 92%" suggests, because a third of the sheet is
+fundamentals that are never cut.
+
+**The trap here is the call site, again.** Every check written against
+`_builder_instructions`, `builder_view` and `focus_from_plan` passes with
+`run_builder` reverted to plain `_instructions(agent_name)` — the same miss this
+file records for the settled-row chip at `_settle` and `format_history` at
+`run_builder`. `test_actions` drives the **real** `run_builder` with
+`call_vision_model` mocked and asserts on the prompt that actually goes out.
+Eight mutations of these mechanisms were run; three initially passed and each
+was a real gap in the test, not in the code.
 
 **Two defects in `sweep_handle` were fixed on the way past, because a reachable
 broken template is a defect whichever way that decision goes.** It sketched its

@@ -52,6 +52,7 @@ you find out which action to write next.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 
@@ -236,23 +237,95 @@ def planner_view() -> str:
     return "\n".join(lines)
 
 
-def builder_view() -> str:
-    """What the BUILDER is shown: every slot it has to fill."""
+def _slot_lines(action: Action) -> list[str]:
+    """The fill-in-the-blanks detail for one action."""
+    lines = []
+    for slot in action.slots:
+        unit = {"mm": " mm", "coord": " mm", "deg": " degrees", "num": "",
+                "name": "", "enum": ""}.get(slot.kind, "")
+        detail = slot.describe + unit
+        if slot.kind == "enum":
+            detail += f" — one of: {', '.join(slot.choices)}"
+        if not slot.required:
+            detail += f" (optional, default {slot.default!r})"
+        lines.append(f"      {slot.name}: {detail}")
+    if action.expect:
+        lines.append(f"      AFTERWARDS: {action.expect}")
+    return lines
+
+
+def builder_view(focus: "Iterable[str] | None" = None) -> str:
+    """What the BUILDER is shown: an index, plus slots for what it will use.
+
+    *focus* is the set of action ids this build actually needs — read off the
+    plan's own `[action_id]` markers. Those get their full slot list; everything
+    else gets one index line saying it exists and what it does. `None` means
+    "nothing is known about what this build needs", and then EVERY action is
+    rendered in full, which is what a plan carrying no markers gets.
+
+    Two things motivate the split, and only one of them is context economy.
+
+    The measured one: the whole catalog is 7.7% of this agent's system prompt
+    against the cheatsheet's 92.3%, so at nine actions the saving here was
+    real but small. It scales with the catalog, though — the detail is ~350
+    characters per action, so a catalog wide enough to describe real CAD is
+    thousands of characters of slots for operations this build will never call,
+    resent on every one of 10-40 calls.
+
+    The other is attention rather than tokens, and it matters more for the
+    small local models this is aimed at: a builder about to shell a body is
+    better served by the four slots of `shell_body` than by thirteen actions'
+    worth of alternatives. The reranking literature's "lost in the middle" is
+    the same effect `TIMELINE_SHOWN` and `HISTORY_FULL_STEPS` already answer.
+
+    The index is never dropped, so an action outside the focus can still be
+    named — `unknown_action` is for an operation that does not EXIST, and a
+    builder that could not see an existing action would bounce a plan the
+    catalog can actually build.
+    """
+    known = {a.id for a in ACTIONS}
+    wanted = known if focus is None else {a for a in focus if a in known}
     lines = []
     for action in ACTIONS:
         lines.append(f"  [{action.id}] {action.purpose}")
-        for slot in action.slots:
-            unit = {"mm": " mm", "coord": " mm", "deg": " degrees", "num": "",
-                    "name": "", "enum": ""}.get(slot.kind, "")
-            detail = slot.describe + unit
-            if slot.kind == "enum":
-                detail += f" — one of: {', '.join(slot.choices)}"
-            if not slot.required:
-                detail += f" (optional, default {slot.default!r})"
-            lines.append(f"      {slot.name}: {detail}")
-        if action.expect:
-            lines.append(f"      AFTERWARDS: {action.expect}")
+        if action.id in wanted:
+            lines.extend(_slot_lines(action))
+    if wanted != known:
+        missing = sorted(known - wanted)
+        lines.append("")
+        lines.append(
+            "  The actions listed WITHOUT slots above are not in this plan. "
+            "They exist and you may still call one if the plan turns out to "
+            "need it — say so and its slots will be shown. Not listed at all "
+            "means it does not exist: that is what unknown_action is for. "
+            f"({', '.join(missing)})")
     return "\n".join(lines)
+
+
+#: Where `builder_view()` is spliced into `geometryAgent.INSTRUCTIONS`.
+#:
+#: The catalog cannot be baked into that string any more: which actions get
+#: their slots depends on the PLAN, and INSTRUCTIONS is built once at import.
+#: So the prompt carries this token and `run_builder` substitutes the focused
+#: view. An agent whose instructions do not contain it (materialsAgent) is
+#: unaffected — the substitution is a no-op on a string without the marker.
+CATALOG_MARK = "<<ACTION_CATALOG>>"
+
+
+def focus_from_plan(plan: dict | None) -> set[str]:
+    """Action ids the plan's steps actually name.
+
+    Empty when the plan carries no markers, which is every plan in the logged
+    record (0 of 32) — and the caller then asks for the full view, so a plan
+    written in plain prose is no worse off than before.
+    """
+    found: set[str] = set()
+    raw = (plan or {}).get("steps")
+    steps = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
+    for step in steps:
+        if isinstance(step, str):
+            found.update(actions_named(step))
+    return {a for a in found if a in _BY_ID}
 
 
 #: `[action_id]` as a plan step names it.
@@ -666,6 +739,212 @@ if after >= before:
     raise ValueError(
         "the pocket removed no material — its centre is outside the body, "
         "or the depth is below the top face")
+''',
+    ),
+    Action(
+        id="counterbore",
+        purpose="Cut a screw hole with a recess at the top for the head to "
+                "sit in.",
+        planner_note="A mounting hole in a bracket or an enclosure lid almost "
+                     "always wants one. M3 cap: Ø3.4 clear, Ø6 head, 3 deep. "
+                     "M4: Ø4.5, Ø8, 4. M5: Ø5.5, Ø10, 5.",
+        expect="through_holes goes up by one; the volume drops twice",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to drill through"),
+            Slot("center_x_mm", "coord", "hole centre X from the origin"),
+            Slot("center_y_mm", "coord", "hole centre Y from the origin"),
+            Slot("clearance_dia_mm", "mm", "the through hole for the shank"),
+            Slot("head_dia_mm", "mm", "the recess for the head"),
+            Slot("head_depth_mm", "mm", "how deep the recess goes"),
+        ),
+        template='''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+if {head_dia_mm} <= {clearance_dia_mm}:
+    raise ValueError(
+        "the head recess must be WIDER than the shank hole — "
+        "{head_dia_mm} is not wider than {clearance_dia_mm}")
+before = body.physicalProperties.volume * 1000
+bb = body.boundingBox
+lo_mm = bb.minPoint.z * 10.0
+top_mm = bb.maxPoint.z * 10.0
+span_mm = top_mm - lo_mm
+if {head_depth_mm} >= span_mm:
+    raise ValueError(
+        "the head recess is as deep as the whole part, which leaves no "
+        "material for the screw to pull against")
+ext = root.features.extrudeFeatures
+# 1. the shank, all the way through, from below the body upward.
+pin = root.constructionPlanes.createInput()
+pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm - 1.0))
+shank_sk = root.sketches.add(root.constructionPlanes.add(pin))
+shank_sk.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d({center_x_mm}, {center_y_mm}), mm({clearance_dia_mm} / 2.0))
+inp = ext.createInput(profile_of(shank_sk),
+                      adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp.setDistanceExtent(False, val_mm(span_mm + 2.0))
+ext.add(inp)
+# 2. the head recess, cut DOWN from the top — which is done by sketching at
+# (top - depth) and cutting upward, so the extrude direction is never in
+# question. The cheatsheet's own example cut this from xY, which puts the
+# recess in the BOTTOM of a part standing on z=0.
+pin2 = root.constructionPlanes.createInput()
+pin2.setByOffset(root.xYConstructionPlane, val_mm(top_mm - {head_depth_mm}))
+head_sk = root.sketches.add(root.constructionPlanes.add(pin2))
+head_sk.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d({center_x_mm}, {center_y_mm}), mm({head_dia_mm} / 2.0))
+inp2 = ext.createInput(profile_of(head_sk),
+                       adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp2.setDistanceExtent(False, val_mm({head_depth_mm} + 1.0))
+ext.add(inp2)
+after = body.physicalProperties.volume * 1000
+print(f"counterbore Ø{clearance_dia_mm} shank, Ø{head_dia_mm} head "
+      f"{head_depth_mm} deep; volume {{before:.1f}} -> {{after:.1f}} mm3")
+if after >= before:
+    raise ValueError(
+        "the counterbore removed no material — its centre is outside the body")
+''',
+    ),
+    Action(
+        id="combine",
+        purpose="Join, cut or intersect two bodies that already exist.",
+        planner_note="Only when there really are two separate bodies. An "
+                     "extrude/sweep/revolve built with a join has ALREADY "
+                     "fused — there is nothing left to combine.",
+        expect="the body count drops by one for a join or a cut",
+        tags=("boolean",),
+        slots=(
+            Slot("target_body", "name", "the body that survives"),
+            Slot("tool_body", "name", "the body consumed by the operation"),
+            Slot("operation", "enum", "what to do with the tool",
+                 choices=("join", "cut", "intersect")),
+        ),
+        template='''\
+op = {operation}
+target = root.bRepBodies.itemByName({target_body})
+tool = root.bRepBodies.itemByName({tool_body})
+# Named lookups, never an index. `root.bRepBodies.item(1)` is guesswork and
+# answers "Bad index parameter" — one logged run lost five steps to it.
+if target is None or tool is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"combine needs two EXISTING bodies; the design holds {{have}}. "
+        f"If there is only one, a previous step already joined them and "
+        f"there is nothing left to combine.")
+if target is tool:
+    raise ValueError(
+        "target and tool are the same body — combining a body with itself is "
+        "what a build does when it mistakes a completed join for a loose body")
+# The tools MUST be an ObjectCollection. A bare body is answered with a SWIG
+# overload dump that names two C++ prototypes and not the mistake.
+tools = adsk.core.ObjectCollection.create()
+tools.add(tool)
+comb = root.features.combineFeatures
+inp = comb.createInput(target, tools)
+inp.operation = {{
+    "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
+    "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
+    "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
+}}[op]
+inp.isKeepToolBodies = False
+comb.add(inp)
+print(f"{{op}} done: bodies now {{root.bRepBodies.count}}")
+''',
+    ),
+    Action(
+        id="pattern_rectangular",
+        purpose="Repeat a body in a grid — a row or a rectangular array.",
+        planner_note="For bolt holes, fins, a row of slots. State how many "
+                     "each way and the spacing between them. One direction is "
+                     "count_y = 1.",
+        expect="the body count goes up by (count_x * count_y - 1)",
+        tags=("pattern",),
+        slots=(
+            Slot("body_name", "name", "the body to repeat"),
+            Slot("count_x", "num", "how many along X, including the original"),
+            Slot("spacing_x_mm", "mm", "centre-to-centre spacing along X"),
+            Slot("count_y", "num", "how many along Y, including the original",
+                 required=False, default=1),
+            Slot("spacing_y_mm", "mm", "centre-to-centre spacing along Y",
+                 required=False, default=1.0),
+        ),
+        template='''\
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+nx, ny = int({count_x}), int({count_y})
+if nx < 1 or ny < 1:
+    raise ValueError("a pattern count is at least 1 (1 means no repeat)")
+if nx == 1 and ny == 1:
+    raise ValueError(
+        "count_x and count_y are both 1, so this pattern would build nothing")
+before = root.bRepBodies.count
+entities = adsk.core.ObjectCollection.create()
+entities.add(body)
+pats = root.features.rectangularPatternFeatures
+# createByReal is CORRECT here and only here: a quantity is a unitless COUNT,
+# not a length. The spacing beside it is a length and goes through val_mm.
+inp = pats.createInput(entities, root.xConstructionAxis,
+                       adsk.core.ValueInput.createByReal(nx),
+                       val_mm({spacing_x_mm}),
+                       adsk.fusion.PatternDistanceType.SpacingPatternDistanceType)
+if ny > 1:
+    inp.setDirectionTwo(root.yConstructionAxis,
+                        adsk.core.ValueInput.createByReal(ny),
+                        val_mm({spacing_y_mm}))
+pats.add(inp)
+after = root.bRepBodies.count
+print(f"patterned {body_name} {{nx}}x{{ny}}; bodies {{before}} -> {{after}}")
+if after <= before:
+    raise ValueError(
+        "the pattern added no bodies — it ran and nothing reached the design")
+''',
+    ),
+    Action(
+        id="loft",
+        purpose="Blend between two round sections at different heights — a "
+                "shape whose section changes, like a neck or a flared foot.",
+        planner_note="Use when a revolve cannot describe it and a straight "
+                     "taper is not enough. State both diameters and the "
+                     "height between them.",
+        expect="one new solid body of that height",
+        tags=("body",),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("bottom_dia_mm", "mm", "diameter at the base"),
+            Slot("top_dia_mm", "mm", "diameter at the top"),
+            Slot("height_mm", "mm", "distance between the two sections"),
+            Slot("base_z_mm", "coord", "height of the lower section",
+                 required=False, default=0.0),
+        ),
+        template='''\
+# Each section is a circle on its OWN plane. Both on one plane lofts to nothing.
+pin_lo = root.constructionPlanes.createInput()
+pin_lo.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+sk_lo = root.sketches.add(root.constructionPlanes.add(pin_lo))
+sk_lo.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d(0.0, 0.0), mm({bottom_dia_mm} / 2.0))
+pin_hi = root.constructionPlanes.createInput()
+pin_hi.setByOffset(root.xYConstructionPlane,
+                   val_mm({base_z_mm} + {height_mm}))
+sk_hi = root.sketches.add(root.constructionPlanes.add(pin_hi))
+sk_hi.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d(0.0, 0.0), mm({top_dia_mm} / 2.0))
+lofts = root.features.loftFeatures
+inp = lofts.createInput(adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.loftSections.add(profile_of(sk_lo))
+inp.loftSections.add(profile_of(sk_hi))
+inp.isSolid = True
+feat = lofts.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
 ''',
     ),
 )
