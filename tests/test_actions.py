@@ -20,6 +20,7 @@ plans is worse than no check.
 
 from _harness import check, report, section
 
+import ast
 import re
 
 import design_checks
@@ -40,7 +41,37 @@ SAMPLE = {
                      "top_z_mm": 81, "bottom_z_mm": 20, "reach_mm": 38,
                      "section_dia_mm": 11},
     "fillet_edges": {"body_name": "MugBody", "radius_mm": 2},
+    "chamfer_edges": {"body_name": "Plate", "distance_mm": 1},
+    # A negative X on purpose: a coordinate is the one length that may be
+    # signed, and the sample is what the render loop above actually exercises.
+    "hole": {"body_name": "Plate", "center_x_mm": -15, "center_y_mm": 0,
+             "dia_mm": 4.5},
+    # Deliberately OFF-CENTRE and asymmetric. With (0, 0) here, a template that
+    # ignored its coordinate slots and hardcoded the origin renders identically
+    # to one that reads them — the mutation "pocket ignores its centre slots"
+    # was MISSED for exactly that reason. A fixture that cannot distinguish the
+    # bug from the fix is the vacuity this suite keeps finding.
+    "cut_pocket": {"body_name": "Plate", "center_x_mm": -10, "center_y_mm": 7.5,
+                   "length_mm": 40, "width_mm": 30, "depth_mm": 5},
 }
+
+
+def _safe_render(action_id: str) -> str:
+    """The action's code, or "" plus a FAIL — never a raised exception.
+
+    A bare `render()` at module level ABORTS the module when it raises, which
+    silently stops every check below it AND reports zero failures: two mutations
+    written against the slot kinds did exactly that, and only the process exit
+    code gave them away. CLAUDE.md records the same trap in `test_contracts`'
+    two-candidate check. Catch and report, so a broken slot kind is one visible
+    FAIL with the rest of the module still running.
+    """
+    try:
+        return fusion_actions.render(fusion_actions.get(action_id),
+                                     SAMPLE[action_id])
+    except fusion_actions.ActionError as exc:
+        check(f"{action_id} renders with its own sample", False, str(exc)[:200])
+        return ""
 
 
 # ── every template must be runnable code ────────────────────────────────────
@@ -53,7 +84,9 @@ check("every action has a sample to render",
       f"stale: {sorted(set(SAMPLE) - set(fusion_actions.ids()))}")
 
 for action in fusion_actions.ACTIONS:
-    code = fusion_actions.render(action, SAMPLE[action.id])
+    code = _safe_render(action.id)
+    if not code:
+        continue
     verdict = llm.check_script(code)
     check(f"{action.id} renders to code the preflight accepts",
           verdict is None, (verdict or "").strip()[:300])
@@ -78,8 +111,7 @@ section("a template is executed verbatim, so its conventions must be right")
 # builds confirm, because the two disagreeing is how both of these got in.
 # sweep_handle had never been executed once when they were found: no geometry
 # build on record post-dates the catalog landing.
-sweep = fusion_actions.render(fusion_actions.get("sweep_handle"),
-                              SAMPLE["sweep_handle"])
+sweep = _safe_render("sweep_handle")
 
 # ON xZ, SKETCH-Y RUNS DOWNWARD. geometryAgent's REVOLVE recipe says so in
 # capitals and every logged vessel confirms it — poly() with negative y built a
@@ -109,6 +141,178 @@ check("  ...halves the section diameter for addByCenterRadius",
 check("  ...and places the middle point at the ends' mid-height",
       "/ 2.0)" in sweep and str(SAMPLE["sweep_handle"]["reach_mm"]) in sweep,
       "an asymmetric arc's furthest point is not the reach it states")
+
+# ── chamfer / hole / cut_pocket, the three CLAUDE.md named as the minimum ────
+# "Mandatory markers stay available, behind one condition: the catalog has to be
+# able to express a whole plan first. Chamfer is the minimum; hole and cut are
+# the next two by frequency." A chamfer is 32 steps in the logged record against
+# 29 for a fillet, EXAMPLE_PLAN's own step 4 chamfers the base, and PROCESS_RULES
+# REQUIRES a chamfer rather than a fillet on the underside of a printed part.
+# None of these can be executed from here either, so what is pinned is the same
+# thing sweep_handle's section pins: the template agrees with the convention the
+# cheatsheet and the knowledge document, since the two disagreeing is how both
+# of sweep_handle's defects got in.
+# Exact names out of the tree, never substrings of the source. Two reasons, and
+# both bit this section while it was being written: a comment naming the OLD
+# mistake satisfies a substring test (`"200" not in hole` failed on the comment
+# explaining why a fixed 200 was wrong), and a substring cannot tell
+# `setToEqualDistance` from `setToEqualDistance2` — renaming the call to the
+# latter left every assertion here passing.
+def _attrs(code: str) -> set[str]:
+    """Every attribute name appearing anywhere in *code*."""
+    return {n.attr for n in ast.walk(ast.parse(code))
+            if isinstance(n, ast.Attribute)} if code else set()
+
+
+def _funcs(code: str) -> set[str]:
+    """Every function/method name *called* in *code*, exactly."""
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(code)) if code else ():
+        if isinstance(node, ast.Call):
+            out.add(node.func.attr if isinstance(node.func, ast.Attribute)
+                    else getattr(node.func, "id", ""))
+    return out - {""}
+
+
+def _guards_no_op(code: str) -> bool:
+    """Does *code* raise when the volume did not move?
+
+    The silent no-op is this project's most expensive shape — a script that
+    "succeeded" having done nothing — so a cut that removes no material must
+    raise rather than print and pass.
+    """
+    for node in ast.walk(ast.parse(code)) if code else ():
+        if not isinstance(node, ast.If):
+            continue
+        names = {n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
+        if {"after", "before"} <= names and any(
+                isinstance(x, ast.Raise) for x in ast.walk(node)):
+            return True
+    return False
+
+
+chamfer = _safe_render("chamfer_edges")
+hole = _safe_render("hole")
+pocket = _safe_render("cut_pocket")
+
+check("chamfer_edges uses the chamfer feature, not the fillet one",
+      "chamferFeatures" in _attrs(chamfer)
+      and "filletFeatures" not in _attrs(chamfer))
+check("  ...sized with setToEqualDistance, the 45° case the rules ask for",
+      "setToEqualDistance" in _funcs(chamfer),
+      f"chamfer calls: {sorted(_funcs(chamfer))}")
+check("  ...and never addConstantRadiusEdgeSet — a chamfer has no radius",
+      "addConstantRadiusEdgeSet" not in _funcs(chamfer))
+# PROCESS_RULES: "CHAMFER the bottom edge instead of filleting it; a bottom
+# fillet prints badly, a 45 degree chamfer prints clean. Fillet the top and side
+# edges freely." A default of "all" would chamfer a mug's RIM, where the same
+# rules ask for a fillet, on every plan that left the slot out.
+_where = fusion_actions.get("chamfer_edges").slot("where")
+check("  ...and defaults to the BOTTOM edge, which is why it exists",
+      _where is not None and not _where.required and _where.default == "bottom",
+      f"{_where}")
+check("  ...while fillet_edges still defaults to all edges",
+      fusion_actions.get("fillet_edges").slot("where").default == "all")
+
+check("hole cuts rather than joins or makes a new body",
+      "CutFeatureOperation" in _attrs(hole)
+      and "NewBodyFeatureOperation" not in _attrs(hole)
+      and "JoinFeatureOperation" not in _attrs(hole))
+check("  ...halves the diameter for addByCenterRadius",
+      re.search(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)", hole)
+      is not None,
+      "the diameter passed straight in builds a hole twice as wide")
+# The cheatsheet's own HOLE recipe cuts a fixed 200 mm from xY. That is through
+# for a plate at z=0 and NOT through for a body that starts below it, and it is
+# 200 mm of cut on a 10 mm part either way. Reading the span off the body makes
+# it through for any size and any position.
+#
+# Asserted through the AST, not as a substring. `"200" not in hole` FAILED on
+# this template — satisfied by the comment explaining why the fixed 200 was
+# wrong, which is the same comment-vs-code trap CLAUDE.md records for the
+# hardcoded PNG prefix, arriving from the other direction: there a broken
+# implementation passed, here a correct one failed. Either way the source text
+# is not the thing under test, so read the literals and names out of the tree.
+def _names_in_call(code: str, func: str) -> set[str]:
+    """Identifiers inside the arguments of `func(...)` or `.func(...)`.
+
+    Both call shapes, because the unit helpers are BARE names (`val_mm(...)`)
+    while the API is attribute calls (`.setDistanceExtent(...)`) — matching only
+    attributes silently returns the empty set for a helper, which reads as "the
+    name is absent" and fails a correct template.
+    """
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(code)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = (node.func.attr if isinstance(node.func, ast.Attribute)
+                else getattr(node.func, "id", None))
+        if name == func:
+            for arg in node.args:
+                found |= {n.id for n in ast.walk(arg) if isinstance(n, ast.Name)}
+    return found
+
+
+def _assigned_from(code: str, target: str) -> str:
+    """The source of whatever `target` is assigned from, or "" if never set."""
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == target for t in node.targets):
+            return ast.unparse(node.value)
+    return ""
+
+
+check("  ...reads its cut depth off the body rather than a fixed 200 mm",
+      "span_mm" in _names_in_call(hole, "setDistanceExtent"),
+      f"names in the extrude distance: "
+      f"{sorted(_names_in_call(hole, 'setDistanceExtent'))}")
+check("  ...and that span is MEASURED off the body, not assumed",
+      "bb." in _assigned_from(hole, "span_mm")
+      and "boundingBox" in _assigned_from(hole, "bb"),
+      f"span_mm = {_assigned_from(hole, 'span_mm') or '(never assigned)'}; "
+      f"bb = {_assigned_from(hole, 'bb') or '(never assigned)'}")
+check("  ...and starts the cut BELOW the body, so it is through either way",
+      "setByOffset" in _funcs(hole)
+      and "lo_mm" in _names_in_call(hole, "setByOffset")
+      and "minPoint" in _assigned_from(hole, "lo_mm"),
+      f"offset args: {sorted(_names_in_call(hole, 'setByOffset'))}; "
+      f"lo_mm = {_assigned_from(hole, 'lo_mm') or '(never assigned)'}")
+check("  ...then proves material actually left, not just that it ran",
+      _guards_no_op(hole),
+      "a cut that removes nothing is the silent no-op class, not an error")
+
+# A pocket is measured DOWN from the top face and an extrude on a standard plane
+# runs UP. Extruding a negative distance is the other way to write this and is
+# exactly the direction ambiguity that put three logged sweeps on the wrong
+# plane, so the plane carries the depth and the extrude only ever goes up.
+check("cut_pocket sets its depth with the sketch PLANE, not a negative extrude",
+      "setByOffset" in _funcs(pocket) and "maxPoint" in _attrs(pocket)
+      and "val_mm(-" not in pocket)
+check("  ...offsetting to (top - depth), so the pocket opens at the top",
+      re.search(r"setByOffset\([^)]*val_mm\(top_mm - [\d.]+\)", pocket)
+      is not None,
+      "offsetting anywhere else puts the pocket inside or under the part")
+check("  ...cuts past the top so the surface certainly breaks",
+      re.search(r"setDistanceExtent\(False, val_mm\([\d.]+ \+ 1\.0\)\)", pocket)
+      is not None)
+check("  ...cuts rather than adding material",
+      "CutFeatureOperation" in _attrs(pocket)
+      and "NewBodyFeatureOperation" not in _attrs(pocket))
+check("  ...closes its rectangle through poly(), which cannot leave it open",
+      "poly" in _funcs(pocket))
+check("  ...reports the body count, since a pocket must not split the body",
+      "bRepBodies" in _attrs(pocket) and "count" in _attrs(pocket))
+check("  ...and proves material actually left", _guards_no_op(pocket))
+
+# Both positional actions place their feature from the slot values rather than
+# hardcoding a spot. Checked because a template that ignored the coordinates
+# would render, pass the preflight, and quietly drill every hole in one place.
+check("hole places the centre from its own slots",
+      "p3d(-15.0, 0.0)" in hole, hole[hole.find("addByCenterRadius"):][:80])
+check("cut_pocket centres the rectangle on its own slots",
+      f"cx, cy = {float(SAMPLE['cut_pocket']['center_x_mm'])}, "
+      f"{float(SAMPLE['cut_pocket']['center_y_mm'])}" in pocket,
+      pocket[pocket.find("cx, cy"):][:40])
 
 
 # ── slots must validate, and must never become code ─────────────────────────
@@ -169,6 +373,62 @@ code = fusion_actions.render(fusion_actions.get("fillet_edges"),
                              {"body_name": "MugBody", "radius_mm": 2})
 check("an optional slot falls back to its default",
       "'all'" in code, code[:120])
+
+# A `coord` is the one length that may be signed, and it is a separate kind for
+# exactly that: `mm` refuses `<= 0`, which is right for a wall thickness and
+# wrong for a position. Both halves are asserted, because a coord that silently
+# behaved like `mm` would reject a hole on the axis, and an `mm` that silently
+# behaved like a coord would let a 0 mm wall through — the floor `_cavity_
+# findings` exists to catch.
+for value in (-15, 0, 0.5, 42.25):
+    args = {**SAMPLE["hole"], "center_x_mm": value}
+    try:
+        rendered = fusion_actions.render(fusion_actions.get("hole"), args)
+    except fusion_actions.ActionError as exc:
+        # Reported, never raised: a raise here aborts the module and reports
+        # zero failures, which is how "coord rejects 0 and negatives" hid.
+        check(f"a coordinate may be {value}", False, str(exc)[:160])
+        continue
+    check(f"a coordinate may be {value}",
+          f"p3d({float(value)}," in rendered
+          and llm.check_script(rendered) is None,
+          rendered[rendered.find("p3d("):][:40])
+
+_refuses("a coordinate must still be a number", "hole",
+         {**SAMPLE["hole"], "center_x_mm": "left"}, "must be a number")
+_refuses("  ...and still finite", "hole",
+         {**SAMPLE["hole"], "center_x_mm": float("inf")}, "finite")
+_refuses("a DIAMETER beside it is still refused at zero", "hole",
+         {**SAMPLE["hole"], "dia_mm": 0}, "positive")
+check("the two kinds really are different",
+      fusion_actions.get("hole").slot("center_x_mm").kind == "coord"
+      and fusion_actions.get("hole").slot("dia_mm").kind == "mm")
+# The builder has to be told a coordinate is in millimetres, or it will guess.
+check("the builder view states mm for a coord slot too",
+      "hole centre X from the origin mm" in fusion_actions.builder_view())
+
+# A catalog-wide invariant rather than a check on one slot. Downgrading
+# cut_pocket's `center_y_mm` from `coord` to `num` was MISSED by the per-slot
+# assertions above: `num` renders identically, so nothing breaks at render
+# time — it only stops the builder being told the value is in millimetres, and
+# starts accepting a count where a position belongs. Every future positional
+# action is covered by this without anyone remembering to add a check.
+# `numlist` is legitimately plural lengths (user_parameters.values_mm), and
+# builder_view prints no unit for it — so the requirement is that the builder is
+# told the unit ONE way or the other: by the kind, or by the slot's own prose.
+# Stated that way rather than by widening the kind set, which would let a
+# `num`-typed length through on the strength of a sibling's exemption.
+_UNITED = {"mm", "coord"}
+for action in fusion_actions.ACTIONS:
+    for slot in action.slots:
+        if slot.name.endswith("_mm"):
+            check(f"{action.id}.{slot.name} tells the builder it is in mm",
+                  slot.kind in _UNITED or "mm" in slot.describe.lower(),
+                  f"kind={slot.kind!r}, describe={slot.describe!r} — neither "
+                  f"states a unit, so the builder has to guess")
+        if slot.kind == "num":
+            check(f"{action.id}.{slot.name} is a genuine unitless count",
+                  "_mm" not in slot.name, f"kind={slot.kind!r}")
 
 
 # ── naming an action in a plan step ─────────────────────────────────────────
@@ -270,4 +530,4 @@ check("the builder view states units for every mm slot",
       builder.count(" mm") >= sum(1 for a in fusion_actions.ACTIONS
                                   for s in a.slots if s.kind == "mm"))
 
-raise SystemExit(report(min_checks=72))
+raise SystemExit(report(min_checks=138))
