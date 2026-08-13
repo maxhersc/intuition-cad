@@ -268,10 +268,10 @@ BUILD ACTIONS — what this system can actually make
 ────────────────────────────────────────────────────────────
 """ + fusion_actions.planner_view() + """
 
-A step naming an action that is not on this list cannot be built, and the
-design gate rejects the plan before anything is made — so choosing from this
-list is not a formality, it is the difference between a plan that gets built
-and a replan. Keep writing the step in plain engineering language WITH the
+A step naming an action that is not on this list is rejected by the design gate
+before anything is made, so an INVENTED marker costs you a whole replan. Leaving
+the brackets off costs nothing — a step in plain prose is built by hand, which
+is how every step in this system's history has been built. Keep writing the step in plain engineering language WITH the
 numbers; the marker says which action performs it, and the prose is what tells
 the builder what to fill in.
 """

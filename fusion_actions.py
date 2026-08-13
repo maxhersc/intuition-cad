@@ -43,10 +43,13 @@ design checks measure.
 
 ## The constraint this imposes, stated plainly
 
-The catalog defines what the system can build. An operation with no action
-cannot be planned, so seeding it thinly makes the machine reliable and narrow.
-Growing it is the ordinary way this file changes, and the bounce path is how
-you find out which action to write next.
+The catalog defines what the system can build RELIABLY, which is not the same
+as what it can build: `run_script` is still the ordinary path and the builder
+writes Fusion code by hand for anything with no action. So seeding it thinly
+costs reliability rather than capability. Growing it is the ordinary way this
+file changes, and the bounce path is how you find out which action to write
+next — `unknown_action` is for an operation this system cannot perform at all,
+not merely one the catalog lacks.
 """
 
 from __future__ import annotations
@@ -225,11 +228,25 @@ def planner_view() -> str:
     a wall of Fusion API detail in that prompt is the bloat this project has
     already measured as a cause of runs failing to finish.
     """
-    lines = ["Every step you write MUST name one of these actions in square "
-             "brackets, e.g. `2. [shell_body] Shell the body, wall 3.5 mm`.",
-             "There is nothing else this system can build. If the part you "
-             "want needs an operation that is not here, say so in "
-             "design_intent rather than inventing an action name.", ""]
+    lines = ["Name the action in square brackets wherever one of these "
+             "performs the step, e.g. `2. [shell_body] Shell the body, wall "
+             "3.5 mm`.",
+             # NOT "MUST", and not "there is nothing else this system can
+             # build". Neither was true: `_action_findings` only checks steps
+             # that already carry a marker, and the builder writes raw Fusion
+             # code for anything the catalog lacks — `run_script` is the
+             # ordinary path. A planner told otherwise refuses to plan
+             # operations this system can in fact make.
+             "Marking a step is worth doing twice over: the design gate "
+             "checks the action exists before anything is built, and the "
+             "builder is sent the full slot detail for the actions you name "
+             "and a single line for the rest — so a marked plan spends its "
+             "attention on the operation in hand rather than on a dozen it "
+             "will not use.",
+             "An operation that is NOT on this list can still be built — the "
+             "builder writes the Fusion code itself. Do not invent an action "
+             "name for it; write the step in plain prose and leave the "
+             "brackets off.", ""]
     for action in ACTIONS:
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.planner_note:

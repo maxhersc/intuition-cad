@@ -609,8 +609,22 @@ for action in fusion_actions.ACTIONS:
     check(f"{action.id} is offered to the planner", f"[{action.id}]" in planner)
     check(f"{action.id} is offered to the builder", f"[{action.id}]" in builder)
 
-check("the planner is told markers are mandatory",
+# The label used to read "the planner is told markers are mandatory" — which
+# was never what the body asserted, and stopped being TRUE the moment anyone
+# checked: `_action_findings` only ever examines steps that already carry a
+# marker, and a plain-prose plan is explicitly not defective. A check whose
+# name claims more than its body tests is how a false claim survives review.
+check("the planner is told how to write a marker",
       "square brackets" in planner)
+check("  ...but never that markers are mandatory",
+      "MUST name" not in planner and "must name one of these" not in planner,
+      "the gate does not require one, and the builder takes prose")
+check("  ...and is told an unlisted operation is still buildable",
+      "can still be built" in planner,
+      "a planner that thinks the catalog is the limit refuses buildable work")
+check("  ...and is given the reason marking PAYS",
+      "slot detail" in planner or "full slot" in planner,
+      "a marker now shrinks the builder's prompt; that is the incentive")
 check("the planner view carries NO slots — it decides form, not API",
       "rim_dia_mm" not in planner,
       "slot detail in the planner prompt is the bloat this project measured "
