@@ -51,6 +51,17 @@ class _FakeFusion:
     probe written with `is` would report a genuinely working Fusion as
     broken. `_SwigLikeDoc` reproduces exactly that: never `is` any other
     wrapper of the same document, `.name` and `.close()` still correct.
+
+    *same_name* True models a THIRD, independently found failure, discovered
+    only once `swig_like` had already forced the comparison over to `.name`:
+    on a real Fusion build, two DIFFERENT documents created back to back both
+    read back as the literal string "Untitled" — Fusion does not auto-number
+    new documents the way file-manager naming does. A `.name` comparison
+    between two genuinely different documents then reads as "nothing
+    changed" even though activation worked correctly, which is a false
+    alarm indistinguishable from a real one without a live Fusion. Both
+    quirks are real on the SAME machine, so the regression coverage below
+    drives them together — a fix that only survives one is not the fix.
     """
 
     class Params:
@@ -72,6 +83,13 @@ class _FakeFusion:
             self.app, self.name, self.design = app, name, _FakeFusion.Design()
             self.products = types.SimpleNamespace(
                 itemByProductType=lambda _t: self.design)
+        # Computed by comparing the REAL underlying Doc objects, never the
+        # wrapper — this is the fake's OWN internal bookkeeping, standing in
+        # for whatever Fusion does inside its C++ layer, where such a
+        # comparison is legitimate. Only comparisons crossing back out to
+        # Python, between two separately-fetched wrappers, are unreliable.
+        @property
+        def isActive(self): return self.app.active is self
         def close(self, _save):
             self.app.docs.remove(self)
             self.app.active = self.app.docs[-1]
@@ -86,6 +104,8 @@ class _FakeFusion:
         def __init__(self, doc): self._doc = doc
         @property
         def name(self): return self._doc.name
+        @property
+        def isActive(self): return self._doc.isActive
         def close(self, save): self._doc.close(save)
         @property
         def products(self): return self._doc.products
@@ -96,9 +116,10 @@ class _FakeFusion:
         @property
         def count(self): return len(self.app.docs)
 
-    def __init__(self, activates=True, swig_like=False):
+    def __init__(self, activates=True, swig_like=False, same_name=False):
         self.activates = activates
         self.swig_like = swig_like
+        self.same_name = same_name
         self.docs = [_FakeFusion.Doc(self, "UsersOwnDesign")]
         self.active = self.docs[0]
         self.documents = _FakeFusion.Documents(self)
@@ -107,7 +128,8 @@ class _FakeFusion:
         return _FakeFusion._SwigLikeDoc(doc) if self.swig_like else doc
 
     def _add(self, _kind):
-        doc = _FakeFusion.Doc(self, f"Untitled{len(self.docs)}")
+        name = "Untitled" if self.same_name else f"Untitled{len(self.docs)}"
+        doc = _FakeFusion.Doc(self, name)
         self.docs.append(doc)
         if self.activates:
             self.active = doc
@@ -120,9 +142,11 @@ class _FakeFusion:
     def activeProduct(self): return self.active.design
 
 
-def run_fresh_document_probe(script, activates=True, swig_like=False):
+def run_fresh_document_probe(script, activates=True, swig_like=False,
+                             same_name=False):
     """Execute the self-test's fresh-document probe. Returns its stdout."""
-    fake = _FakeFusion(activates=activates, swig_like=swig_like)
+    fake = _FakeFusion(activates=activates, swig_like=swig_like,
+                       same_name=same_name)
     adsk = types.SimpleNamespace(
         core=types.SimpleNamespace(
             DocumentTypes=types.SimpleNamespace(FusionDesignDocumentType=0)),
@@ -499,39 +523,60 @@ check("  ...and the actions after it are still reported",
       broken_out.count(" built") >= len(_cat_ids) - len(_cat.CATALOG_GROUPS),
       "a group must not lose its remaining actions to one failure")
 
-section("document identity is compared by NAME, because `is` is unreliable")
-# Found live against a real Fusion build, not by reasoning: `doc.isActive`
-# read True and `doc.name` matched `app.activeDocument.name`, while
-# `app.activeDocument is doc` stayed False before AND after an explicit
-# `doc.activate()`. The ORIGINAL probe compared by `is` three times, which
-# means a genuinely healthy Fusion behaving exactly like this one would have
-# been reported as broken — the false-positive-failure direction, which is
-# worse than not checking, because it looks like a real defect and sends
-# whoever reads it chasing a bug that is not there.
-swig_probe = run_fresh_document_probe(
-    _st.FRESH_DOCUMENT_PROBE.format(script=_st._indent(llm.FRESH_DOCUMENT_SCRIPT, "    ")),
-    swig_like=True)
-check("the probe passes against a Fusion whose wrappers are never `is` equal",
-      "WRONG DOCUMENT" not in swig_probe and "PROBE RAISED" not in swig_probe,
-      swig_probe.replace("\n", " | ")[:200])
-check("  ...and still reports the move correctly",
-      "MOVED_IS_ACTIVE True" in swig_probe)
-check("  ...and the leftover parameter is still confirmed intact",
-      "LEFT_INTACT True" in swig_probe)
-check("  ...and both scratch documents are still closed on the way out",
-      "SCRATCH CLOSED active=UsersOwnDesign" in swig_probe,
-      swig_probe.replace("\n", " | ")[-150:])
+section("document identity is compared by isActive, because `is` and `.name` both failed live")
+# Found live against a real Fusion build, in two rounds, not by reasoning.
+#
+# Round 1: `is`. `doc.isActive` read True and `doc.name` matched
+# `app.activeDocument.name`, while `app.activeDocument is doc` stayed False
+# before AND after an explicit `doc.activate()`. Fusion's SWIG bindings hand
+# back a fresh Python wrapper on every property read, so two references to
+# the SAME document compare unequal under `is`.
+#
+# Round 2: `.name`, which looked like the fix for round 1 and was ALSO wrong.
+# Once a real run exercised BOTH branches of the probe (not just a bare
+# documents.add() in isolation), the SECOND branch reported no movement even
+# though the move demonstrably worked — `dirty.name` and the newly active
+# document's name were BOTH the literal string "Untitled". Fusion does not
+# auto-number new documents the way file-manager naming does, so a name
+# comparison between two GENUINELY DIFFERENT documents reads as "nothing
+# changed". Neither round's failure was reachable from a fake that always
+# hands out unique names and stable object identity — both had to be added
+# to `_FakeFusion` deliberately, after the fact, to reproduce them.
+_probe_text = _st.FRESH_DOCUMENT_PROBE.format(
+    script=_st._indent(llm.FRESH_DOCUMENT_SCRIPT, "    "))
 
-# The regression this guards: literally the comparison the fix replaced,
-# proven to fail against the exact fake above rather than asserted in prose.
-_is_probe = _st.FRESH_DOCUMENT_PROBE.replace(
-    "app.activeDocument.name != dirty_name",
-    "app.activeDocument is not dirty")
-old_style = run_fresh_document_probe(
-    _is_probe.format(script=_st._indent(llm.FRESH_DOCUMENT_SCRIPT, "    ")),
-    swig_like=True)
-check("an `is`-based probe DOES fail against the same Fusion, confirming the fix matters",
-      "PROBE RAISED" in old_style and "WRONG DOCUMENT" in old_style,
-      "if this does not fail, the fake above proves nothing about the fix")
+both_quirks = run_fresh_document_probe(_probe_text, swig_like=True, same_name=True)
+check("the probe passes against a Fusion with BOTH quirks at once",
+      "WRONG DOCUMENT" not in both_quirks and "PROBE RAISED" not in both_quirks,
+      both_quirks.replace("\n", " | ")[:200])
+check("  ...and still reports the move correctly",
+      "MOVED_IS_ACTIVE True" in both_quirks,
+      both_quirks.replace("\n", " | "))
+check("  ...and the leftover parameter is still confirmed intact",
+      "LEFT_INTACT True" in both_quirks)
+check("  ...and both scratch documents are still closed on the way out",
+      "SCRATCH CLOSED active=UsersOwnDesign" in both_quirks,
+      both_quirks.replace("\n", " | ")[-150:])
+
+# The regressions this guards: the TWO comparisons the fix replaced, each
+# proven to fail against the exact fake that reproduces the quirk it missed
+# — not asserted in prose, which is exactly how the second one shipped
+# looking correct the first time.
+# str.replace() is already global, so one call rewrites BOTH occurrences —
+# `if not dirty.isActive:` in branch 1 and `moved = not dirty.isActive` in
+# branch 2 both contain the substring "not dirty.isActive".
+_is_probe = _probe_text.replace("not dirty.isActive", "app.activeDocument is not dirty")
+is_style = run_fresh_document_probe(_is_probe, swig_like=True, same_name=True)
+check("an `is`-based probe DOES fail against a Fusion whose wrappers are never `is` equal",
+      "PROBE RAISED" in is_style and "WRONG DOCUMENT" in is_style,
+      "if this does not fail, swig_like proves nothing about the fix")
+
+_name_probe = _probe_text.replace("not dirty.isActive",
+                                  "app.activeDocument.name != dirty.name")
+name_style = run_fresh_document_probe(_name_probe, same_name=True)
+check("a `.name`-based probe DOES miss the move when two documents share a name",
+      "MOVED_IS_ACTIVE False" in name_style,
+      "if this still reads True, same_name proves nothing about the fix — "
+      + name_style.replace("\n", " | "))
 
 raise SystemExit(report(min_checks=76))

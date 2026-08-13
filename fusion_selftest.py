@@ -76,25 +76,32 @@ HELPER_PROBE = (
 FRESH_DOCUMENT_PROBE = """\
 kind = getattr(adsk.core.DocumentTypes, "FusionDesignDocumentType", 0)
 dirty = app.documents.add(kind)
-# Captured as a NAME, not held as a reference to compare by `is` later.
-# Fusion's SWIG bindings hand back a fresh Python wrapper object on every
-# property read, so two references to the SAME document compare unequal
-# under `is` — found live, against a real Fusion build: `doc.isActive` read
-# True and `doc.name` matched `app.activeDocument.name`, while
-# `app.activeDocument is doc` stayed False before AND after an explicit
-# `doc.activate()`. A probe written with `is` here does not fail loudly; it
-# reports a WORKING Fusion as broken, which is worse than not checking at
-# all — this whole self-test exists to be trusted over a guess.
-dirty_name = dirty.name
+# Neither `is` NOR `.name` compares two live Fusion documents reliably, both
+# found live against a real Fusion build, in that order:
+#   - `is` fails because Fusion's SWIG bindings hand back a fresh Python
+#     wrapper on every property read, so two references to the SAME document
+#     compare unequal — `doc.isActive` read True and `doc.name` matched
+#     `app.activeDocument.name` while `app.activeDocument is doc` stayed
+#     False before AND after an explicit `doc.activate()`.
+#   - `.name` looked like the fix and was ALSO wrong: two DIFFERENT new
+#     documents, created back to back, both read back as the literal string
+#     "Untitled" — Fusion does not auto-number them the way file-manager
+#     naming does. A same-name check between two GENUINELY different
+#     documents reads as "no change" even when activation worked correctly,
+#     which is a false alarm indistinguishable from a real one without
+#     driving it against a live Fusion — this exact probe is what caught it.
+#
+# `doc.isActive` needs no second reference at all — it is a property Fusion
+# computes ON the object in hand, so neither failure mode above can reach it.
+moved = False
 fresh = None
-fresh_name = None
 try:
     design = adsk.fusion.Design.cast(app.activeProduct)
     root = design.rootComponent
 
     # Branch 1: nothing here yet, so nothing should happen.
 {script}
-    if app.activeDocument.name != dirty_name:
+    if not dirty.isActive:
         # Two causes, indistinguishable from here and equally bad: an EMPTY
         # document was moved out of, or documents.add() did not bring the new
         # document forward. Either way the build lands in the wrong document
@@ -108,23 +115,23 @@ try:
     before = app.documents.count
 
 {script}
-    fresh = app.activeDocument
-    fresh_name = fresh.name
+    # `dirty` is no longer active only if the documents.add() INSIDE the
+    # script above genuinely switched Fusion's active document — this is
+    # what actually moved, not a comparison against a second reference.
+    moved = not dirty.isActive
+    if moved:
+        fresh = app.activeDocument
     left = adsk.fusion.Design.cast(
         dirty.products.itemByProductType('DesignProductType'))
     made = adsk.fusion.Design.cast(app.activeProduct)
-    print('MOVED_IS_ACTIVE ' + str(fresh_name != dirty_name
-                                   and app.documents.count == before + 1))
+    print('MOVED_IS_ACTIVE ' + str(moved and app.documents.count == before + 1))
     print('MOVED_IS_EMPTY ' + str(made.userParameters.count == 0
                                   and made.timeline.count == 0
                                   and made.rootComponent.bRepBodies.count == 0))
     print('LEFT_INTACT ' + str(left.userParameters.itemByName(
         'ai_cad_selftest_leftover') is not None))
 finally:
-    # `fresh is not None` is safe unchanged: None really is a singleton, so an
-    # identity check against it carries none of the wrapper-identity risk
-    # above — only comparisons between two LIVE Fusion objects do.
-    if fresh is not None and fresh_name != dirty_name:
+    if moved and fresh is not None:
         fresh.close(False)
     dirty.close(False)
     print('SCRATCH CLOSED active=' + app.activeDocument.name)
