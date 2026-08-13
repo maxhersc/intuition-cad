@@ -89,7 +89,25 @@ REVIEW_SHEET_PATH = Path(__file__).with_name("latest_review_sheet.png")
 # NVIDIA build.nvidia.com hosted endpoint is OpenAI-compatible.
 NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
                                           "https://integrate.api.nvidia.com/v1")
-MODEL                    = os.environ.get("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+# THIS IS THE SETTING THAT DECIDES WHETHER A RUN FINISHES, and the default is
+# now set from the ledger rather than from a bench. `meta/llama-3.3-70b-instruct`
+# was the default for the whole of this project's logged history and completed
+# NOTHING: 5 runs, all stopping at `geometry`, a 60 m median (35-89 m), and
+# `analysisAgent` reached once in 58 runs. The same table records 2 runs on this
+# model with NVIDIA_NO_THINK on reaching `materials`, one of them all the way to
+# `finished`, at an 11 m median (9-13 m).
+#
+# That is the comparison `ledger.py` exists to make, and it is the "judge it
+# from a real run" condition this project set for changing the default -- not
+# `model_bench.py`, which proves only the mechanical contract. Re-check it the
+# same way after any change: `python ledger.py`.
+#
+# It is a REASONING model, so it needs the `/no_think` system turn to put its
+# answer in `content` where every agent reads it -- hence NO_THINK defaulting on
+# below. The two are one configuration and changing one without the other lands
+# on a combination nothing has measured.
+MODEL                    = os.environ.get("NVIDIA_MODEL",
+                                          "nvidia/nemotron-3-super-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
 # (geometryAgent, materialsAgent). A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
@@ -134,8 +152,17 @@ REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 #: verdict is about a call the pipeline never makes.
 NO_THINK_TURN = "/no_think"
 
-#: Whether to send it. Off by default, so nothing changes for a model that
-#: does not need it.
+#: Whether to send it. ON by default, because the default MODEL above is a
+#: reasoning model and the two are one configuration: without this turn that
+#: model answers in `reasoning_content` and leaves `content` empty, which every
+#: agent here reads as an empty response and the run dies looking like an
+#: outage. The pair is what the ledger measured reaching `materials` twice and
+#: `finished` once, so shipping half of it would ship a combination nothing has
+#: run.
+#:
+#: `NVIDIA_NO_THINK=0` turns it off, which is what a NON-reasoning model wants
+#: -- it costs that model nothing but a stray system turn, and a model that
+#: passes `model_bench.py --candidates` without `--no-think` does not need it.
 #:
 #: This exists because the advice was unfollowable. `message_text` below tells
 #: the user to "send a /no_think system turn", `.env.example` says reasoning
@@ -146,7 +173,7 @@ NO_THINK_TURN = "/no_think"
 #: nvidia/llama-3.3-nemotron-super-49b-v1.5) to a fix ended at an error message
 #: naming a switch that did not exist: configure that model and every agent
 #: reads an empty `content` and the run dies.
-NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "").strip().lower() \
+NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "1").strip().lower() \
                            in {"1", "true", "yes", "on"}
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
