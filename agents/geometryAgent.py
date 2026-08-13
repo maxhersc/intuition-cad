@@ -72,13 +72,22 @@ mistakes that have historically killed builds here (a doubled unit conversion,
 a list where an ObjectCollection is wanted, a face picked by a test that can
 never be true) are not expressible through it.
 
-MOST STEPS WILL NOT CARRY A MARKER, AND THAT IS NOT A FAULT IN THE PLAN. The
-catalog covers six operations. A chamfer is not one of them — and a chamfer is
-the single most-requested operation in this system's whole logged history, more
-common even than a fillet — nor is a hole, a cut, a pattern or a loft. So
-run_script is the ordinary path here and the cheatsheet below is what you work
-from; run_action is the better path for the six steps it covers, and there is
-nothing wrong with a plan whose steps are plain prose.
+MOST STEPS WILL NOT CARRY A MARKER, AND THAT IS NOT A FAULT IN THE PLAN. No
+plan in this system's logged history has ever written one, so run_script is the
+ordinary path and the cheatsheet below is what you work from. There is nothing
+wrong with a plan whose steps are plain prose.
+
+Where a step DOES carry a marker, take it — the catalog now covers the common
+operations, including the ones that used to be missing: a chamfer, a hole, a
+pocket, a counterbore, a combine, a rectangular pattern and a loft, alongside
+parameters, a revolve, an extrude, a shell, a sweep and a fillet. The action
+already holds working code for it, so filling slots beats writing that code
+again.
+
+SOME ACTIONS BELOW ARE LISTED WITH NO SLOTS. That means this plan did not name
+them, not that they are unavailable — the slots are shown for the actions your
+plan uses so the ones it does not are not competing for your attention. If you
+find you need one of the others, say so and its slots will be shown.
 
 Write the script for an operation the catalog lacks — that is not improvising
 around a missing action, it is the normal way this system builds. Reserve

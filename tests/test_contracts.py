@@ -185,17 +185,32 @@ FALSE_CLAIMS = {
     "relay a question":
         "same — there is no relay step",
     # geometryAgent said "PREFER run_action OVER run_script, ALWAYS". It cannot
-    # be obeyed: the catalog holds six actions and a CHAMFER is not one of
-    # them, while a chamfer is the most-requested operation in the whole logged
-    # record — 32 steps against 29 for a fillet — and EXAMPLE_PLAN's own step 4
-    # chamfers the base. An instruction with a universal in it that the harness
-    # can only satisfy for six operations teaches the builder to look for a
-    # marker that is not there.
+    # be obeyed: no plan on record has ever emitted a marker (0 of 32) and no
+    # builder has ever called run_action (0 of 261 tool calls), so a universal
+    # the harness cannot satisfy teaches the builder to look for a marker that
+    # is not there. The catalog has since widened to thirteen actions, which
+    # changes the reason and not the verdict — adoption is what makes
+    # run_script ordinary, not coverage.
     "PREFER run_action OVER run_script":
-        "the catalog has no chamfer, hole, cut, pattern or loft — most steps "
-        "have no action, so run_script is the ordinary path",
+        "no plan has ever carried a marker, so run_script is the ordinary path",
     "Reach for run_script only when":
         "same — run_script is the ordinary path, not the exception",
+    # Both of these were LIVE in a shipped prompt after the catalog grew to
+    # thirteen. The builder was told five actions it now has do not exist, so
+    # it would hand-write a chamfer, a hole, a cut, a pattern and a loft rather
+    # than fill the slots of a tested template — the prompt actively steering
+    # away from the mechanism that exists to stop those failures.
+    "catalog covers six operations":
+        "it covers thirteen; a count in prose goes stale the moment one is added",
+    "A chamfer is not one of them":
+        "chamfer_edges has existed since the catalog widened",
+    # planner_view said this while `_action_findings` only ever checks steps
+    # that ALREADY carry a marker, and the builder writes raw Fusion for
+    # anything absent. A planner that believes it refuses to plan operations
+    # this system can in fact make.
+    "There is nothing else this system can build":
+        "run_script builds whatever the catalog lacks; the catalog is what is "
+        "built RELIABLY, not the limit of what is buildable",
 }
 for name, module in agents.AGENTS.items():
     for claim, why in FALSE_CLAIMS.items():
