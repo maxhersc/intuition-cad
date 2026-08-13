@@ -50,7 +50,9 @@ Provider is NVIDIA's free, OpenAI-compatible endpoint (`build.nvidia.com`), via
 the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 
 - `NVIDIA_API_KEY` — required, `nvapi-...`
-- `NVIDIA_MODEL` — reasoning agents (default `meta/llama-3.3-70b-instruct`)
+- `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3-super-120b-a12b`,
+  a **reasoning** model, so `NVIDIA_NO_THINK` defaults on — the two are one
+  configuration; see **The loop has to close** below for what settled it)
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
   materialsAgent), default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
@@ -480,13 +482,29 @@ pipeline runs that reached `geometryAgent`, **17 died inside it.** The design
 gate runs (it is before the build) and the build runs — and then almost
 everything below this line does not.
 
-**This is still true, and `model_bench.py` did not fix it — it only made the
-cause measurable.** The default is still `meta/llama-3.3-70b-instruct`, and the
-four runs logged *after* that commit landed measure **60–1000 s per agent
-call**: a 9-step build took 36 minutes, a 10-step build 61 minutes, and every
-one was abandoned by the user before the inspector. Changing the default is the
-open decision, and CLAUDE.md's own condition for it (below) is a real run, not
-the bench table. `check_geometry`, the envelope check
+**That was measured on `meta/llama-3.3-70b-instruct`, and the default has now
+changed — on the evidence this file said it would take, which is a real run and
+not the bench table.** `model_bench.py` only ever made the cause measurable; the
+four runs logged after it landed measure **60–1000 s per agent call**, a 9-step
+build taking 36 minutes and a 10-step build 61, every one abandoned by the user
+before the inspector. What settled it was `ledger.py`, which is the only thing
+here that can compare two configurations at all:
+
+| configuration | runs | reached | completed | working time |
+|---|---|---|---|---|
+| `nvidia/nemotron-3-super-120b-a12b` +no_think | 2 | materials (materials–finished) | **1** | 11m (9m–13m) |
+| `meta/llama-3.3-70b-instruct` no_think=off | 5 | geometry (plan–geometry) | 0 | 60m (35m–89m) |
+
+**Do not read this as the loop being closed.** It is two runs against five, on a
+free tier this file measures at a **24x** latency spread on identical work an
+hour apart, and `MIN_RUNS_PER_CONFIG` is 2 — the smallest number that can mean
+"again", not a number that makes a median trustworthy. One run reaching
+`finished` is the first in the project's history and is one run. What it does
+settle is the direction, which had been unmeasurable rather than merely
+undecided. Keep adding rows: `python ledger.py`.
+
+Everything below still stands, because it is about where the work sits rather
+than about which model runs it. `check_geometry`, the envelope check
 against built geometry, the contact sheet, the critique loop, `_build_outcome_block`,
 the D1/D4/D5/D6 measurements on what Fusion actually made: all of it sits
 downstream of the builder calling `done`, and in practice the run is abandoned
@@ -562,7 +580,7 @@ depends on:
 
 | model | median per call |
 |---|---|
-| `meta/llama-3.3-70b-instruct` (the default) | **52–212 s**, sometimes 503 `ResourceExhausted` |
+| `meta/llama-3.3-70b-instruct` (the previous default) | **52–212 s**, sometimes 503 `ResourceExhausted` |
 | `nvidia/nemotron-3-super-120b-a12b` | 2.7 s |
 | `nvidia/llama-3.3-nemotron-super-49b-v1.5` | 2.2 s |
 
@@ -623,16 +641,21 @@ message and nothing anywhere could add a system role. So the one documented
 path from the measured problem (52–212 s a call on the default, 2.2 s on
 `nvidia/llama-3.3-nemotron-super-49b-v1.5`) to a fix was: bench the fast model,
 watch it pass, configure it, and have every agent read an empty `content` while
-the error message repeats advice you cannot take. `NVIDIA_NO_THINK=1` sends it,
-off by default so nothing changes for a model that does not need it.
+the error message repeats advice you cannot take. `NVIDIA_NO_THINK=1` sends it. It was
+off by default when it landed, so nothing changed for a model that did not need
+one; it defaults **on** now, because the default model is a reasoning model and
+the two are one configuration — setting either alone lands on a combination
+nothing has run.
 `llm.chat_messages()` is the single place that builds a message list, because
 the vision path built its own — a reviewer thinking while the builders do not
 is a run whose two halves behave differently for no visible reason — and
 `model_bench` now imports `llm.NO_THINK_TURN` rather than spelling the string
 again, since a bench measuring a different string grades a call the pipeline
-never makes. **This does not change the default and settles nothing about which
-model is right**; it only makes the answer reachable, which the sections above
-say it has to be before a real run can judge.
+never makes. **When it landed this changed no default and settled nothing about
+which model is right**; it only made the answer reachable, which the sections
+above say it has to be before a real run can judge. That is what then happened:
+the ledger rows at the top of this section are of a configuration that needed
+this switch to exist, and the default now includes it.
 
 **First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
 configured default for both roles):**

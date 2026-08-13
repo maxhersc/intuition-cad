@@ -18,6 +18,8 @@ Two things are checked here:
 """
 
 import json
+import os
+import re
 
 from _harness import ROOT, check, report, section
 
@@ -105,15 +107,63 @@ check("the diagnosis names the env var, not just the concept",
 check("  ...and that var is one llm actually reads",
       "NVIDIA_NO_THINK" in (ROOT / "llm.py").read_text())
 
-check("the pipeline sends no system turn by default", llm.chat_messages("p")
-      == [{"role": "user", "content": "p"}])
+def messages_with(flag, prompt="p"):
+    """`chat_messages` under an explicit NO_THINK, whatever the default is.
 
-_was = llm.NO_THINK
-try:
-    llm.NO_THINK = True
-    turned_on = llm.chat_messages("p")
-finally:
-    llm.NO_THINK = _was
+    These used to read the ambient default, which made them assertions about
+    `.env` rather than about the mechanism — and when the default flipped to on
+    (the shipped model is a reasoning model) two of them failed while the code
+    they cover was working exactly as intended. A switch has to be tested in
+    both positions by SETTING it; the default is a separate fact, pinned below.
+    """
+    was = llm.NO_THINK
+    try:
+        llm.NO_THINK = flag
+        return llm.chat_messages(prompt)
+    finally:
+        llm.NO_THINK = was
+
+
+check("with it off, no system turn is sent",
+      messages_with(False) == [{"role": "user", "content": "p"}])
+
+# The shipped default, which is a fact about the CONFIGURATION rather than about
+# the mechanism above: NVIDIA_MODEL defaults to a REASONING model, and such a
+# model answers in `reasoning_content` with `content` empty unless this turn is
+# sent — so the two are one configuration and shipping half of it is a run that
+# dies looking like an outage.
+#
+# Read out of llm.py's SOURCE, not by re-stating the fallback here. Writing
+# `os.environ.get("NVIDIA_NO_THINK", "1")` in the test passes whatever llm.py is
+# changed to, because the test then implements the default it claims to check —
+# the same vacuity CLAUDE.md records for `probe_design`'s defaulted parameter.
+# llm.NO_THINK itself cannot be read either: any `.env` in the checkout moves it.
+LLM_SRC = (ROOT / "llm.py").read_text()
+_no_think_default = re.search(
+    r'os\.environ\.get\(\s*"NVIDIA_NO_THINK"\s*,\s*"([^"]*)"\s*\)', LLM_SRC)
+check("llm.py's NO_THINK default is readable at all", _no_think_default is not None)
+check("the shipped default sends the turn, because the shipped model needs it",
+      bool(_no_think_default)
+      and _no_think_default.group(1).strip().lower() in {"1", "true", "yes", "on"},
+      _no_think_default.group(1) if _no_think_default else "unparseable")
+
+# The model default and the three places it is documented, pinned together.
+# Changing it meant hand-editing llm.py, .env.example, README.md and CLAUDE.md,
+# and a doc still naming the retired default is precisely the false claim
+# `test_contracts` exists to catch — here it is mechanical, because the default
+# is a string both sides can be compared against.
+_model_default = re.search(
+    r'os\.environ\.get\(\s*"NVIDIA_MODEL"\s*,\s*\n?\s*"([^"]+)"\s*\)', LLM_SRC)
+check("llm.py's MODEL default is readable at all", _model_default is not None)
+if _model_default:
+    shipped = _model_default.group(1)
+    check("  ...and it is what llm actually resolved", llm.MODEL == shipped
+          or "NVIDIA_MODEL" in os.environ, shipped)
+    for doc in ("README.md", ".env.example", "CLAUDE.md"):
+        check(f"  ...and {doc} names that model, not a retired one",
+              shipped in (ROOT / doc).read_text(), shipped)
+
+turned_on = messages_with(True)
 check("with it on, a system turn leads the message list",
       turned_on[0] == {"role": "system", "content": llm.NO_THINK_TURN},
       str(turned_on[0]))
@@ -134,10 +184,15 @@ check("  ...so no call site hand-rolls a user-only message list",
       'messages=[{"role": "user"' not in PIPELINE_SRC
       and 'messages=[{"role": "user"' not in (ROOT / "llm.py").read_text())
 
-# Content parts, not a string — the vision path passes a list of parts.
+# Content parts, not a string — the vision path passes a list of parts. Asserted
+# on the USER message rather than on the whole list, so it stays a statement
+# about the parts surviving and not about whether a system turn precedes them.
 parts = [{"type": "text", "text": "p"}, {"type": "image_url", "image_url": {}}]
 check("a content-parts list is carried through untouched",
-      llm.chat_messages(parts) == [{"role": "user", "content": parts}])
+      messages_with(False, parts) == [{"role": "user", "content": parts}])
+check("  ...and the system turn does not disturb them either",
+      messages_with(True, parts)[-1] == {"role": "user", "content": parts}
+      and len(messages_with(True, parts)) == 2)
 
 check("the env var is documented where a user would set it",
       "NVIDIA_NO_THINK" in (ROOT / ".env.example").read_text())

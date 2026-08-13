@@ -564,11 +564,11 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | Env var | Default | Description |
 |---|---|---|
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`) |
-| `NVIDIA_MODEL` | `meta/llama-3.3-70b-instruct` | General model for the reasoning agents |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes** — see below. |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `meta/llama-3.2-90b-vision-instruct` | Vision model for the review agents |
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
-| `NVIDIA_NO_THINK` | `0` | Send a `/no_think` system turn with every call. Needed by reasoning models — see below. |
+| `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. Required by the default model, which is a reasoning model — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 | `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real — a link, a brand and model, or something the part must fit. See below. |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
@@ -609,15 +609,25 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 > (`design_checks`) is what actually blocks a bad plan today, which is not
 > changed by this either way.
 >
-> **Reasoning models need `NVIDIA_NO_THINK=1`.** Several of the fastest models
-> this endpoint offers are reasoning models, and they answer in
-> `reasoning_content` while leaving `content` empty — which every agent here
-> reads as an empty response, so the run dies looking like an outage. Setting
-> `NVIDIA_NO_THINK=1` sends the `/no_think` system turn that suppresses it.
-> Bench a candidate the way the pipeline will call it:
-> `python model_bench.py --candidates --no-think`. A model that passes only
-> with `--no-think` needs the env var set too; one that passes without it
-> doesn't, and leaving the var off costs nothing.
+> **The default model was chosen from the ledger, not from a bench.**
+> `meta/llama-3.3-70b-instruct` was the default for the whole of this project's
+> logged history and completed nothing: 5 runs, every one stopping at the
+> geometry build, a 60-minute median (35–89 m), and `analysisAgent` reached once
+> in 58 runs. `nvidia/nemotron-3-super-120b-a12b` with `NVIDIA_NO_THINK=1`
+> reached the materials stage twice and `finished` once, at an 11-minute median.
+> That is the comparison `python ledger.py` prints, and it is the "settle it
+> with a real run" condition this project set for changing the default —
+> `model_bench.py` proves only the mechanical contract. Re-check it the same way
+> after changing this.
+>
+> **`NVIDIA_MODEL` and `NVIDIA_NO_THINK` are one configuration.** The default is
+> a reasoning model, and reasoning models answer in `reasoning_content` while
+> leaving `content` empty — which every agent here reads as an empty response,
+> so the run dies looking like an outage. `/no_think` suppresses that, which is
+> why it now defaults on. Point `NVIDIA_MODEL` at a non-reasoning model and set
+> `NVIDIA_NO_THINK=0` alongside it; changing one without the other lands on a
+> combination nothing has measured. Bench a candidate the way the pipeline will
+> actually call it: `python model_bench.py --candidates --no-think`.
 >
 > **`python model_bench.py --design` grades the plans, not just the JSON.** It
 > runs the real `designPlannerAgent` prompt on three briefs and scores each
