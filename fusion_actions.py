@@ -67,6 +67,12 @@ class Slot:
 
       ``mm``    a length in millimetres, rendered through the unit helpers so a
                 double conversion (the 8.7 mm mug) cannot be expressed
+      ``coord`` a POSITION in millimetres — same rendering as ``mm``, but any
+                sign and zero are legal. A separate kind because ``mm`` refuses
+                anything ``<= 0``, which is right for a thickness and wrong for
+                a coordinate: a hole at ``x=0`` is on the axis and one at
+                ``x=-15`` is on the other side, and neither is a mistake. No
+                action could express a position at all until this existed.
       ``deg``   an angle in degrees, same reasoning
       ``num``   a unitless count — pattern quantity, edge counts
       ``name``  an identifier for a body/sketch/parameter, rendered as a repr'd
@@ -117,7 +123,7 @@ _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_ .\-]*$")
 
 def _render_value(slot: Slot, value: object) -> str:
     """One slot value as the Python literal the template will carry."""
-    if slot.kind in ("mm", "deg", "num"):
+    if slot.kind in ("mm", "coord", "deg", "num"):
         try:
             number = float(value)  # type: ignore[arg-type]
         except (TypeError, ValueError):
@@ -236,8 +242,8 @@ def builder_view() -> str:
     for action in ACTIONS:
         lines.append(f"  [{action.id}] {action.purpose}")
         for slot in action.slots:
-            unit = {"mm": " mm", "deg": " degrees", "num": "", "name": "",
-                    "enum": ""}.get(slot.kind, "")
+            unit = {"mm": " mm", "coord": " mm", "deg": " degrees", "num": "",
+                    "name": "", "enum": ""}.get(slot.kind, "")
             detail = slot.describe + unit
             if slot.kind == "enum":
                 detail += f" — one of: {', '.join(slot.choices)}"
@@ -505,6 +511,161 @@ inp = root.features.filletFeatures.createInput()
 inp.addConstantRadiusEdgeSet(edges, val_mm({radius_mm}), True)
 root.features.filletFeatures.add(inp)
 print(f"filleted {{len(picked)}} edges at {radius_mm} mm")
+''',
+    ),
+    Action(
+        id="chamfer_edges",
+        purpose="Cut a 45° chamfer on the edges of a body — the finishing pass "
+                "a printed part's underside needs instead of a fillet.",
+        planner_note="PROCESS_RULES: on an FDM part, CHAMFER the bottom edge "
+                     "and fillet the top and sides — a bottom fillet needs "
+                     "support, a 45° chamfer prints clean. State the distance.",
+        expect="a ChamferFeature in the timeline; the base footprint shrinks "
+               "slightly",
+        tags=("finish",),
+        slots=(
+            Slot("body_name", "name", "the body to finish"),
+            Slot("distance_mm", "mm", "chamfer distance (equal on both faces)"),
+            # Defaulted to "bottom" rather than "all", which is the one place
+            # this differs from fillet_edges and is not a preference: the reason
+            # to reach for a chamfer over a fillet is the underside, and a
+            # default of "all" would chamfer the rim of a mug — where
+            # PROCESS_RULES asks for a fillet — on any plan that omitted it.
+            Slot("where", "enum", "which edges to chamfer",
+                 choices=("all", "top", "bottom"), required=False,
+                 default="bottom"),
+        ),
+        template='''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+zs = [e.boundingBox.minPoint.z for e in body.edges]
+lo, hi = (min(zs), max(zs)) if zs else (0.0, 0.0)
+picked = []
+for e in body.edges:
+    z = e.boundingBox.minPoint.z
+    if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
+            or ({where} == "bottom" and z <= lo + 1e-6):
+        picked.append(e)
+edges = adsk.core.ObjectCollection.createWithArray(picked)
+# createInput takes the edges and a tangent-chain flag, then ONE call to say
+# how big it is. setToEqualDistance is the 45 degree case PROCESS_RULES asks
+# for; there is no radius on a chamfer and val_mm is still the unit sink.
+inp = root.features.chamferFeatures.createInput(edges, True)
+inp.setToEqualDistance(val_mm({distance_mm}))
+root.features.chamferFeatures.add(inp)
+print(f"chamfered {{len(picked)}} edges at {distance_mm} mm")
+''',
+    ),
+    Action(
+        id="hole",
+        purpose="Cut a round hole all the way through a body.",
+        planner_note="State the diameter and where the centre sits, as X and Y "
+                     "from the origin. For a screw, oversize the clearance by "
+                     "~0.3 on a printed part (holes print undersize).",
+        expect="through_holes goes up by one; the volume drops",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to drill through"),
+            Slot("center_x_mm", "coord", "hole centre X from the origin"),
+            Slot("center_y_mm", "coord", "hole centre Y from the origin"),
+            Slot("dia_mm", "mm", "hole diameter"),
+        ),
+        template='''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+before = body.physicalProperties.volume * 1000
+# Cut from a plane BELOW the body up past its top, rather than from xY by a
+# fixed 200 mm. The distance is read off the body, so this is through for any
+# size — and starting below the body means it is through even for a body that
+# does not begin at z=0, which a cut from xY silently is not.
+bb = body.boundingBox
+lo_mm = bb.minPoint.z * 10.0
+span_mm = (bb.maxPoint.z - bb.minPoint.z) * 10.0
+pin = root.constructionPlanes.createInput()
+pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm - 1.0))
+sk = root.sketches.add(root.constructionPlanes.add(pin))
+# HALF the diameter: addByCenterRadius takes a RADIUS, and 6 of 7 logged
+# hand-written sweeps passed the diameter straight in and built it twice as
+# thick. mm() converts once, here.
+sk.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d({center_x_mm}, {center_y_mm}), mm({dia_mm} / 2.0))
+ext = root.features.extrudeFeatures
+inp = ext.createInput(profile_of(sk),
+                      adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp.setDistanceExtent(False, val_mm(span_mm + 2.0))
+ext.add(inp)
+after = body.physicalProperties.volume * 1000
+print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+if after >= before:
+    raise ValueError(
+        "the hole removed no material — its centre is outside the body, "
+        "or the diameter is smaller than the tolerance")
+''',
+    ),
+    Action(
+        id="cut_pocket",
+        purpose="Cut a rectangular pocket into the top of a body, to a stated "
+                "depth.",
+        planner_note="For a recess, a battery bay, a lid rebate. State the "
+                     "pocket's length, width, depth and where its centre sits.",
+        expect="the volume drops; the body is still ONE body",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to cut into"),
+            Slot("center_x_mm", "coord", "pocket centre X from the origin"),
+            Slot("center_y_mm", "coord", "pocket centre Y from the origin"),
+            Slot("length_mm", "mm", "pocket size along X"),
+            Slot("width_mm", "mm", "pocket size along Y"),
+            Slot("depth_mm", "mm", "how deep, measured DOWN from the top face"),
+        ),
+        template='''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+before = body.physicalProperties.volume * 1000
+# A pocket is measured DOWN from the top, and an extrude on a standard plane
+# runs UP. Rather than extruding a negative distance, sketch on a plane offset
+# to (top - depth) and cut upward through the top: the direction is then never
+# in question, which is the mistake class this template exists to remove.
+bb = body.boundingBox
+top_mm = bb.maxPoint.z * 10.0
+pin = root.constructionPlanes.createInput()
+pin.setByOffset(root.xYConstructionPlane, val_mm(top_mm - {depth_mm}))
+sk = root.sketches.add(root.constructionPlanes.add(pin))
+hx, hy = {length_mm} / 2.0, {width_mm} / 2.0
+cx, cy = {center_x_mm}, {center_y_mm}
+poly(sk, [(cx - hx, cy - hy), (cx + hx, cy - hy),
+          (cx + hx, cy + hy), (cx - hx, cy + hy)])
+ext = root.features.extrudeFeatures
+inp = ext.createInput(profile_of(sk),
+                      adsk.fusion.FeatureOperations.CutFeatureOperation)
+# Past the top by 1 mm so the cut certainly breaks the surface; the pocket's
+# depth is set by where the sketch plane sits, not by this number.
+inp.setDistanceExtent(False, val_mm({depth_mm} + 1.0))
+ext.add(inp)
+after = body.physicalProperties.volume * 1000
+print(f"{length_mm}x{width_mm} pocket {depth_mm} deep; "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+print(f"bodies now {{root.bRepBodies.count}} (a pocket must not split the body)")
+if after >= before:
+    raise ValueError(
+        "the pocket removed no material — its centre is outside the body, "
+        "or the depth is below the top face")
 ''',
     ),
 )

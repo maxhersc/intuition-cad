@@ -1784,34 +1784,68 @@ be true and so "succeeded" having done nothing.
   the same way and cost no Fusion round-trip, which is the point of the engine.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
-  exists at all: it is how you find out which action to write next.
+  exists at all: it is how you find out which action to write next. It now
+  holds nine: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
+  `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
+  `cut_pocket`. A pattern and a loft are still absent.
 
 ### `run_script` is the ordinary path, and the prompt used to say otherwise
 
 `geometryAgent` said **"PREFER run_action OVER run_script, ALWAYS"**, and
 `unknown_action` was described as the answer to *any* operation the catalog
-lacks. Neither can be obeyed. **The catalog holds six actions and a CHAMFER is
-not one of them** — while a chamfer is the single most-requested operation in
-the whole logged record, **32 steps against 29 for a fillet** — and neither is
-a hole, a cut, a pattern or a loft. `EXAMPLE_PLAN`'s own step 4 chamfers the
-base, and `PROCESS_RULES` *requires* a chamfer rather than a fillet on the
-underside of a printed part, since a bottom fillet needs support and a 45°
-chamfer does not.
+lacks. Neither could be obeyed. **The catalog held six actions and a CHAMFER
+was not one of them** — while a chamfer is the single most-requested operation
+in the whole logged record, **32 steps against 29 for a fillet** — and neither
+was a hole or a cut. `EXAMPLE_PLAN`'s own step 4 chamfers the base, and
+`PROCESS_RULES` *requires* a chamfer rather than a fillet on the underside of a
+printed part, since a bottom fillet needs support and a 45° chamfer does not.
 
-So the two ways out of this were not equal. **Making markers mandatory at the
-gate would reject the system's own worked example**, and every mug plan, on the
-most-requested operation there is; and taking `unknown_action` at its word
-would bounce every chamfer back to the planner and end every build. The prompt
-is what changed instead: `run_action` is the better path for the six operations
-it covers, `run_script` is the ordinary one, and a plan whose steps are plain
-prose is not defective. `unknown_action` is now for an operation this system
-cannot perform **at all**, where a different operation is needed rather than
-different code.
+So the two ways out of that were not equal. **Making markers mandatory at the
+gate would have rejected the system's own worked example**, and every mug plan,
+on the most-requested operation there is; and taking `unknown_action` at its
+word would have bounced every chamfer back to the planner and ended every
+build. The prompt is what changed instead: `run_action` is the better path for
+the operations it covers, `run_script` is the ordinary one, and a plan whose
+steps are plain prose is not defective. `unknown_action` is now for an
+operation this system cannot perform **at all**, where a different operation is
+needed rather than different code.
 
-**Mandatory markers stay available, behind one condition: the catalog has to be
-able to express a whole plan first.** Chamfer is the minimum; hole and cut are
-the next two by frequency. Widen it, then `_action_findings` can stop being
-scoped to steps that already carry a marker.
+**The three named there are now in the catalog** — `chamfer_edges`, `hole` and
+`cut_pocket`, taking it from six actions to nine. `chamfer_edges` is the one
+that had to exist, and it defaults to `where="bottom"` rather than mirroring
+`fillet_edges`' `all`: the reason to reach for a chamfer over a fillet is the
+underside, so an `all` default would chamfer a mug's rim, which is the edge
+`PROCESS_RULES` asks to be filleted. The two cutting actions needed a new slot
+kind — **`coord`, a signed length** — because `mm` refuses anything `<= 0`,
+which is right for a wall thickness and wrong for a position: a hole at `x=0`
+is on the axis and one at `x=-15` is on the other side, and no action could
+express a position at all before it.
+
+**Both cutting templates set their depth with the sketch PLANE rather than a
+negative extrude**, and that is the whole reliability argument for having them
+in a template. A pocket is measured down from the top face while an extrude on
+a standard plane runs up, so the direction is the ambiguity — the same class
+that put `sweep_handle`'s path below the origin and its section on the wrong
+plane. Offsetting the sketch to `top − depth` and cutting upward through the
+top means the extrude only ever runs one way. `hole` reads its own through
+distance off the body's bounding box instead of the cheatsheet's fixed 200 mm,
+which is not through for a body that does not start at `z=0`; and both raise
+when the volume did not move, because a cut that removes nothing is this
+project's most expensive shape — a script that "succeeded" having done nothing.
+
+**Mandatory markers are still NOT switched on, and the catalog widening is not
+by itself the reason to.** The stated condition was that the catalog be able to
+express a whole plan, and chamfer/hole/cut were named as the minimum; that much
+is now true, and a mug and a bracket are both expressible. What has not changed
+is adoption: **no plan has emitted a marker (0 of 32) and no builder has ever
+called `run_action` (0 of 261 logged tool calls)**, and no geometry build on
+record post-dates the catalog at all. Blocking on a format the planner has
+never once produced would spend the whole `MAX_DESIGN_REVISIONS` budget at
+138–700 s a call and fall through to the builder anyway — `20260729_154924`'s 54
+minutes bought again, which is the same argument that keeps
+`_handle_geometry`'s D0 advisory. Tighten it once a run shows a marker actually
+being written. A pattern and a loft are still absent, so `unknown_action` still
+has work to do.
 
 **Two defects in `sweep_handle` were fixed on the way past, because a reachable
 broken template is a defect whichever way that decision goes.** It sketched its
