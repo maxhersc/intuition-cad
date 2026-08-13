@@ -73,6 +73,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 import contextlib
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -886,6 +887,76 @@ def _qa_block(qa: list[tuple[str, str]]) -> str:
 
 def _instructions(agent_name: str) -> str:
     return agents.AGENTS[agent_name].INSTRUCTIONS
+
+
+def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
+    """The builder's standing instructions with the action catalog spliced in.
+
+    The catalog is rendered per-BUILD rather than baked into `INSTRUCTIONS` at
+    import, so that the actions this plan actually names get their full slot
+    lists and the rest get one index line each. See `fusion_actions.builder_view`
+    for why — it is as much about what the model attends to as about tokens.
+
+    The focus is the whole PLAN's markers, not the current step's. There is no
+    pointer to "the step being worked on" — the builder decides what to do next,
+    and inferring it from the step count would be wrong the moment a step fails
+    and is retried. A plan naming five actions still drops the other eight to
+    index lines, which is the win; per-step focus would need the plan to say
+    which step each script belongs to, and nothing records that today.
+
+    An empty focus asks for the FULL view. That is not a fallback nobody hits:
+    no logged plan has ever carried a marker, so it is the ordinary case, and a
+    plan written in plain prose must be no worse off than before this existed.
+    """
+    text = _instructions(agent_name)
+    if fusion_actions.CATALOG_MARK not in text:
+        return text          # materialsAgent, and any agent with no catalog
+    focus = fusion_actions.focus_from_plan(ctx.plan)
+    text = text.replace(fusion_actions.CATALOG_MARK,
+                        fusion_actions.builder_view(focus or None))
+    return _trim_recipes(text, focus)
+
+
+#: A worked `run_script` recipe in the cheatsheet, and the catalog actions that
+#: make it redundant. The sentinels live in the prompt source; they are always
+#: stripped before the prompt is sent, whether or not the region is dropped.
+_RECIPE_REGION = re.compile(
+    r"^<<recipe:([a-z0-9_,]+)>>\n(.*?)^<</recipe>>\n", re.S | re.M)
+
+
+def _trim_recipes(text: str, focus: set[str]) -> str:
+    """Drop the worked recipes whose operation is now a catalog action.
+
+    THE CHEATSHEET IS 92% OF THIS AGENT'S SYSTEM PROMPT — 37,631 characters
+    against the whole catalog's 3,135 — and it is resent on every one of 10-40
+    calls. It is also the single biggest obstacle to running this on a small
+    local model. So it is the right thing to cut, and cutting it outright would
+    be the wrong way to do it: no logged plan has ever carried an action marker
+    (0 of 32) and no builder has ever called `run_action` (0 of 261 tool
+    calls), so TODAY these recipes are doing 100% of the work. Deleting them
+    would remove the only guidance the path every real build actually takes
+    has, on the strength of a mechanism no run has exercised.
+
+    So the cut is SELF-ACTIVATING rather than a one-time deletion: a region is
+    dropped only when every action it duplicates is one this plan named. A plan
+    written in plain prose keeps the whole sheet and is exactly as well served
+    as before; a plan that marks its steps stops carrying instructions for
+    writing code it is not going to write. The saving arrives with adoption,
+    which is the same condition CLAUDE.md sets for making markers mandatory.
+
+    What is NEVER inside a region, and so is never cut: units and the injected
+    helpers, SKETCHES, CLOSED PROFILES, PICKING A FACE BY WHICH WAY IT LOOKS,
+    REFERENCE / INSPECT, the threads advice, DESIGN STATE and STRATEGY. Those
+    are the fundamentals a raw script needs whatever it is building, and
+    `run_script` remains the ordinary path.
+    """
+    def _one(match: re.Match) -> str:
+        covers = {a for a in match.group(1).split(",") if a}
+        # Every action the region teaches must be in focus. A plan that marks a
+        # revolve but hand-writes its sweep keeps the SWEEP recipe.
+        return "" if covers and covers <= focus else match.group(2)
+
+    return _RECIPE_REGION.sub(_one, text)
 
 
 def _brief_block(ctx: PipelineContext) -> str:
@@ -2665,7 +2736,7 @@ def run_builder(
             history = (_hr(f"STEPS SO FAR ({len(steps)})") + "\n"
                        + llm.format_history(steps))
         prompt = (
-            _instructions(agent_name)
+            _builder_instructions(agent_name, ctx)
             # Directly after the standing instructions, because that is what
             # it is: durable knowledge about this system, not a fact about
             # this run. Everything below it — the plan, the critique, the

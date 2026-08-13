@@ -100,7 +100,7 @@ the error you get back will name what this Fusion really has.
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS  (run_action — every slot is required unless marked optional)
 ────────────────────────────────────────────────────────────
-""" + fusion_actions.builder_view() + """
+""" + fusion_actions.CATALOG_MARK + """
 
 Lengths are in MILLIMETRES and the action converts them — never wrap a slot
 value in mm() or val_mm(), and never pre-divide by ten. A slot value that is
@@ -190,6 +190,7 @@ Use print() freely; its output is captured and returned to you.
 ────────────────────────────────────────────────────────────
 FUSION API CHEATSHEET (geometry)
 ────────────────────────────────────────────────────────────
+<<recipe:user_parameters>>
 USER PARAMETERS
   Put these in the SAME script as the first feature that uses them. A script
   that adds parameters and nothing else changes no geometry and costs a whole
@@ -213,6 +214,7 @@ USER PARAMETERS
   an expression instead of a number — `createByString` takes document units and
   stays live: adsk.core.ValueInput.createByString('width - 2*wall').
 
+<</recipe>>
 SKETCHES
   s = root.sketches.add(root.xYConstructionPlane)   # or xZ / yZ construction plane
 
@@ -235,6 +237,7 @@ SKETCHES
   s.sketchCurves.sketchLines.addTwoPointRectangle(p3d(-25, -20), p3d(25, 20))
   s.sketchCurves.sketchLines.addByTwoPoints(p3d(0, 0), p3d(30, 0))
 
+<<recipe:extrude_rectangle,combine>>
 EXTRUDE
   prof = s.profiles.item(0)
   ext = root.features.extrudeFeatures
@@ -276,6 +279,7 @@ COMBINE / BOOLEAN (join, cut or intersect two EXISTING bodies)
   # here ends in `.bodies.item(0)` so you hold the body the feature created:
   #   handle = root.bRepBodies.item(1)   # guesswork; raises "Bad index parameter"
 
+<</recipe>>
 CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   A profile exists only when the curves form ONE closed loop: every curve must
   END exactly where the next one BEGINS, and the last must return to the first.
@@ -307,6 +311,7 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
       lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))       # axis
       lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))         # base, back to arc START
 
+<<recipe:revolve_profile>>
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   The half-profile is the SECTION THROUGH THE WALL, and its shape decides the
   object. For a vessel it is a tall closed loop: up the axis, across the base,
@@ -357,6 +362,8 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   the FOOT diameter, not the rim. If z runs negative, the profile was mirrored —
   negate the height coordinates and rebuild.
 
+<</recipe>>
+<<recipe:shell_body>>
 SHELL (hollow the body, open the top face)
   body = root.bRepBodies.item(0)
   top = max(body.faces, key=lambda f: (f.boundingBox.minPoint.z + f.boundingBox.maxPoint.z) / 2)
@@ -391,6 +398,7 @@ SHELL (hollow the body, open the top face)
   The same is true of the chamfer input and the combine input. (The one place
   a list IS correct is ObjectCollection.createWithArray([...]).)
 
+<</recipe>>
 PICKING A FACE BY WHICH WAY IT LOOKS
   Three separate steps of one logged run were lost here, so use these exactly.
 
@@ -414,6 +422,7 @@ PICKING A FACE BY WHICH WAY IT LOOKS
   to fall into. If you must filter, PRINT the count before using the result —
   a silent empty result is the failure mode here, not an exception.
 
+<<recipe:fillet_edges,chamfer_edges,hole,counterbore>>
 FILLET / CHAMFER
   body = root.bRepBodies.item(0)
   ec = adsk.core.ObjectCollection.create()
@@ -454,6 +463,7 @@ COUNTERBORED / COUNTERSUNK HOLE (a screw head needs somewhere to sit — a
   # idea with a cone: sketch the Ø you want at the surface and taper down to
   # the clearance Ø, or loft between the two circles.
 
+<</recipe>>
 THREADS ARE NOT WORTH MODELLING HERE. Real helical threads need a swept helix
   and are slow and fragile to build through this bridge. If the plan calls for a
   screw-together lid or a threaded boss, build the interfacing geometry as a
@@ -468,6 +478,7 @@ REFERENCE / INSPECT EXISTING GEOMETRY
   print(f"size mm: {(bb.maxPoint.x-bb.minPoint.x)*10:.1f} x {(bb.maxPoint.y-bb.minPoint.y)*10:.1f} x {(bb.maxPoint.z-bb.minPoint.z)*10:.1f}")
   # sketch.profiles: index 0 = outermost loop, higher = inner loops (holes)
 
+<<recipe:sweep_handle>>
 SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
        make a handle you can actually get fingers through)
   # 1. THE PATH GOES ON xZ, NOT yZ. yZ is the plane X=0 — the body's own axis —
@@ -520,11 +531,14 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   # way and every measured check passed them, so this print is the one thing
   # that catches it — read it, do not just emit it.
 
+<</recipe>>
+<<recipe:pattern_rectangular,loft>>
 PATTERNS / MIRROR / SPLINE / LOFT are available too
   feats = adsk.core.ObjectCollection.create(); feats.add(some_feature)
   # rectangularPatternFeatures / circularPatternFeatures / mirrorFeatures
   # sketchFittedSplines.add(points_collection) for smooth curves
   # loftFeatures (between profiles) for shapes that change section
+<</recipe>>
 
 ────────────────────────────────────────────────────────────
 DESIGN STATE (returned after every run_script / get_state)
