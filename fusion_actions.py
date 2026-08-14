@@ -332,9 +332,12 @@ CATALOG_MARK = "<<ACTION_CATALOG>>"
 def focus_from_plan(plan: dict | None) -> set[str]:
     """Action ids the plan's steps actually name.
 
-    Empty when the plan carries no markers, which is every plan in the logged
-    record (0 of 32) — and the caller then asks for the full view, so a plan
-    written in plain prose is no worse off than before.
+    Empty when the plan carries no markers — and the caller then asks for the
+    full view, so a plan written in plain prose is no worse off than before.
+    That was every plan in the record until `20260813_233134`, whose three
+    plans marked every step and whose builder called `run_action` 17 times;
+    the numbered prefix real plans carry (`1. [shell_body] Shell ...`) parses
+    here without special handling.
     """
     found: set[str] = set()
     raw = (plan or {}).get("steps")
@@ -488,20 +491,47 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-# min/max over the faces always return one, so there is no not-found branch to
-# silently fall through — the shape that made one logged script "succeed"
-# having done nothing at all.
-key = (lambda f: f.boundingBox.maxPoint.z) if {open_face} == "top" \\
-    else (lambda f: f.boundingBox.minPoint.z)
-face = (max if {open_face} == "top" else min)(body.faces, key=key)
+before = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+# THE FACE IS CHOSEN BY WHICH WAY IT LOOKS, NEVER BY HOW HIGH ITS BOX REACHES.
+# On a revolved body the lateral CYLINDER face and the top cap share a
+# maxPoint.z, so `max(body.faces, key=maxPoint.z)` returns whichever Fusion
+# happens to iterate first — the side. Measured on Fusion 2704.1.36 against a
+# Ø90 x 100 cylinder: it picked the Cylinder, and shelling that split the mug
+# into TWO 25446.9 mm3 discs while printing a cheerful success line.
+up = 1.0 if {open_face} == "top" else -1.0
+flat = [f for f in body.faces
+        if isinstance(f.geometry, adsk.core.Plane)
+        and f.geometry.normal.z * up > 0.0]
+# A filter can come back empty where min/max cannot, so this says so rather
+# than falling through to a face that points the wrong way.
+if not flat:
+    raise ValueError(
+        f"{body_name} has no flat {open_face} face to remove — it cannot be "
+        f"opened that way. Give it a flat cap first, or open the other end")
+face = (max(flat, key=lambda f: f.boundingBox.maxPoint.z) if {open_face} == "top"
+        else min(flat, key=lambda f: f.boundingBox.minPoint.z))
 faces = adsk.core.ObjectCollection.createWithArray([face])
 # createInput wants an ObjectCollection, NOT a list — a list is answered with a
 # SWIG overload dump naming two C++ prototypes and not the mistake.
 inp = root.features.shellFeatures.createInput(faces, False)
 inp.insideThickness = val_mm({wall_mm})
 root.features.shellFeatures.add(inp)
+after = body.physicalProperties.volume * 1000
 print(f"shelled {body_name} wall {wall_mm} mm, "
-      f"volume now {{body.physicalProperties.volume * 1000:.1f}} mm3")
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+# A shell that hollowed nothing, or that fell apart into loose pieces, must
+# RAISE. One logged run shelled the same body 13 times, was told "success" and
+# an identical volume every time, and spent its whole 40-step budget on it.
+if after >= before:
+    raise ValueError(
+        "the shell removed no material — nothing was hollowed, and a sealed "
+        "body holds nothing and cannot be printed")
+if root.bRepBodies.count > bodies_before:
+    raise ValueError(
+        f"the shell split {body_name} into "
+        f"{{root.bRepBodies.count - bodies_before + 1}} pieces — the face it "
+        f"removed was a side, not a cap")
 ''',
     ),
     Action(

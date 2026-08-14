@@ -63,6 +63,23 @@ ROOT = Path(__file__).resolve().parent
 #: silently become everyone else's ground truth.
 SURFACE_PATH = ROOT / "fusion_api_surface.json"
 
+#: How many classes a table must carry before `every_name` may be read as
+#: THE WHOLE VOCABULARY of this Fusion's API.
+#:
+#: Every other reader here asks a question scoped to one class, so a partial
+#: table just answers fewer questions: `members_of` returns None for a class
+#: it does not carry and the caller stays silent. `every_name` asks the
+#: opposite question — "does this spelling exist ANYWHERE" — and a partial
+#: table answers it wrongly for everything it is missing, which is the
+#: confident-rejection-of-correct-scripts failure `parse_probe_output` already
+#: refuses a truncated read to avoid.
+#:
+#: 200 because `adsk.core` alone is 366 classes on Fusion 2704.1.36 and
+#: `adsk.fusion` is 987, so any table read off a real Fusion clears this by an
+#: order of magnitude, while the hand-built fixtures that exercise the
+#: per-class checks hold a handful.
+MIN_CLASSES_FOR_VOCABULARY = 200
+
 #: Bumped when the on-disk shape changes. A table from a different schema is
 #: ignored rather than half-read — so an existing table from schema 1 degrades
 #: to "no table" and asks to be re-probed, rather than being read with the
@@ -233,11 +250,65 @@ class Surface:
         self._class_docs: dict[str, str] = dict(data.get("class_docs") or {})
         self._member_detail: dict[str, str] = dict(
             data.get("member_detail") or {})
+        self._every_name: frozenset[str] | None = None
+        self._every_member: frozenset[str] | None = None
 
     @property
     def property_only_members(self) -> frozenset[str]:
         """Names that are a property somewhere and a method nowhere."""
         return self._property_only
+
+    @property
+    def every_name(self) -> frozenset[str]:
+        """Every identifier this Fusion's API uses anywhere.
+
+        The union of member names, bare class names and namespace names — a
+        vocabulary rather than a structure, and that is the point. It supports
+        the one claim about an attribute whose receiver the source does NOT
+        name: not "this member is wrong on that class", which needs the
+        receiver's type, but "no class in this API has a member spelled that
+        way at all". `setWallThickness` and `setRemoveFaces` are absent from
+        all 5513 names here; `normal` is present, which is why `face.normal`
+        stays out of reach and has to be caught by other means.
+
+        EMPTY below `MIN_CLASSES_FOR_VOCABULARY`, because that claim is only
+        true of a table describing the whole API. A partial one reports every
+        class it is missing as nonexistent, and the caller must read empty as
+        "cannot speak" — the same contract `members_of` has when it returns
+        None.
+        """
+        if self.class_count < MIN_CLASSES_FOR_VOCABULARY:
+            return frozenset()
+        if self._every_name is None:
+            names: set[str] = set(self._classes)
+            for qualname, members in self._classes.items():
+                namespace, _, short = qualname.partition(".")
+                names.add(namespace)
+                names.add(short)
+                names |= members
+            self._every_name = frozenset(names)
+        return self._every_name
+
+    @property
+    def every_member(self) -> frozenset[str]:
+        """Member names only — no class or namespace names.
+
+        `every_name` is the right vocabulary for deciding whether a spelling
+        exists at all, and the wrong one for SUGGESTING a replacement: an
+        attribute is being reached for, so answering `setRemoveFaces` with the
+        class `RemoveFeatures` sends the agent somewhere it cannot go.
+
+        Gated on the same floor as `every_name`, since its only caller is the
+        hint on a rejection `every_name` decided.
+        """
+        if self.class_count < MIN_CLASSES_FOR_VOCABULARY:
+            return frozenset()
+        if self._every_member is None:
+            members: set[str] = set()
+            for names in self._classes.values():
+                members |= names
+            self._every_member = frozenset(members)
+        return self._every_member
 
     def members_of(self, qualname: str) -> frozenset[str] | None:
         """Members of `namespace.Class`, or None if the class is unknown.
@@ -545,6 +616,40 @@ def members_note(class_name: str, wanted: str = "",
                 continue
         parts.append(describe_class(qualname, path))
     return " ".join(p for p in parts if p)
+
+
+def signature_note(class_name: str, member: str,
+                   path: Path | str | None = None) -> str:
+    """The real signature of a member, for an error about how it was CALLED.
+
+    The sibling of `members_note`, for the other half of Fusion's unhelpful
+    wording. `TypeError: ShellFeatures.createInput() takes from 2 to 3
+    positional arguments but 5 were given` says how many the call had and
+    never what the member wants, so the agent has to guess a different arity
+    — and one logged run guessed four times in a row (`createInput()`,
+    `createInput(faces, ShellFeatureTypes.InsideShellType)`,
+    `createInput(faces, val_mm(4), val_mm(0), False)`) across the last eleven
+    steps of its budget, having already spent FOUR `lookup_api` calls that
+    could not answer it: that tool was asked for the class `ShellFeatureInput`
+    and returned a bare member list, which names `createInput` nowhere.
+
+    The answer was on disk the whole time. Empty whenever the table cannot
+    speak, so the caller degrades to the wording it had before.
+    """
+    surface = load(path)
+    if surface is None:
+        return ""
+    for qualname in surface.resolve(class_name)[:2]:
+        signature, doc = surface.member_detail(qualname, member)
+        if signature:
+            return (f"`adsk.{qualname}.{member}` takes "
+                    f"`{member}{signature}`"
+                    + (f" — {doc}." if doc else ".")
+                    + " Count the arguments against that, and pass an "
+                      "`adsk.core.ObjectCollection` where it asks for one — "
+                      "a Python list is a different mistake with a different "
+                      "message.")
+    return ""
 
 
 def lookup(query: str, path: Path | str | None = None) -> str:

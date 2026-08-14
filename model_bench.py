@@ -82,14 +82,29 @@ CANDIDATES = [
     "meta/llama-4-scout-17b-16e-instruct",
 ]
 
-#: Shortlist for --vision --candidates. Unverified against any real account —
-#: `available = _listed(client)` already reports "NOT LISTED" for a wrong
-#: guess rather than crashing, the same tolerance CANDIDATES above relies on,
-#: so a name that turns out not to exist here costs nothing but a line of
-#: output. Widen this once a real account has confirmed what else is hosted.
+#: Shortlist for --vision --candidates. Every name here was read back out of
+#: `client.models.list()` on a real free-tier account (2026-08-14) rather than
+#: guessed from the catalogue — which is the condition the first version of
+#: this list said it was waiting for, and the same discipline CLAUDE.md states
+#: after being burned twice by swapping in a plausible name (a retired model,
+#: then one this account could not invoke). Being LISTED is not being usable:
+#: it means the probe will reach the model rather than print "NOT LISTED", and
+#: the probe is still what decides. `microsoft/phi-3.5-vision-instruct` was
+#: here and is NOT listed for this account; `microsoft/phi-3-vision-128k-
+#: instruct` is, and replaced it.
+#:
+#: Deliberately excluded despite matching a "vision" search of that list: the
+#: embedding models (`nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1`,
+#: `nvidia/llama-nemotron-embed-vl-1b-v2`), which have no chat completion to
+#: hold to the JSON contract at all.
 VISION_CANDIDATES = [
     "meta/llama-3.2-11b-vision-instruct",
-    "microsoft/phi-3.5-vision-instruct",
+    "nvidia/nemotron-nano-12b-v2-vl",
+    "nvidia/llama-3.1-nemotron-nano-vl-8b-v1",
+    "microsoft/phi-3-vision-128k-instruct",
+    "google/gemma-3-12b-it",
+    "google/gemma-4-31b-it",
+    "nvidia/cosmos-reason2-8b",
 ]
 
 #: Shaped like a real agent turn: a system prompt, a strict one-JSON-object
