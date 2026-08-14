@@ -806,6 +806,29 @@ check("  ...and an empty state reports no leftovers",
 check("leftovers are named for the user, since a new tab needs explaining",
       llm.document_leftovers(STATE) == ["1 body", "6 timeline features"])
 
+# documents.add() is not always synchronous — found live, against a real
+# Fusion build: the identical call activated immediately on some runs and
+# not on others, seconds apart. FRESH_DOCUMENT_SCRIPT now retries with a
+# bound and reports the difference in its OWN stdout rather than trusting
+# the call unconditionally, and this is the one place that report is read —
+# a script that ran without raising ("status": "success") but never actually
+# activated must NOT be told to the user as a clean start, which is the
+# exact confusion this whole function exists to prevent.
+_saved_fresh_run = pipeline.run_script_in_fusion
+pipeline.run_script_in_fusion = lambda script: {
+    "status": "success",
+    "stdout": "COULD NOT ACTIVATE THE NEW DOCUMENT — left behind: 1 body",
+    "state": {}, "error": None}
+never_activated = pipeline.start_in_clean_document(
+    pipeline.PipelineContext(brief="x", state=STATE))
+pipeline.run_script_in_fusion = _saved_fresh_run
+check("a script that ran but never activated is reported HONESTLY",
+      "never made it active" in never_activated, never_activated)
+check("  ...and NOT reported as a successful clean-sheet start",
+      "Started a new Fusion document" not in never_activated, never_activated)
+check("  ...and still names what the run will collide with",
+      "1 body" in never_activated, never_activated)
+
 section("history carries a state DIGEST, not a second full state dump")
 # The full state is already in CURRENT FUSION STATE. Repeating it after every
 # step made 57% of run 20260728_224517's builder history a duplicate of a block

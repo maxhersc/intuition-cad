@@ -142,6 +142,62 @@ class _FakeFusion:
     def activeProduct(self): return self.active.design
 
 
+class _DeferredActivationDoc:
+    """The one document `FRESH_DOCUMENT_SCRIPT`'s OWN retry loop has to deal
+    with: not the two-branch PROBE (`_FakeFusion`, above), but the LEFTOVER
+    branch's `app.documents.add()` call in isolation.
+
+    *events_needed* is 0 (activates immediately), a positive int (activates
+    once that many `adsk.doEvents()` calls have happened), or None (never).
+    Found live: the IDENTICAL call, same machine, activated immediately on
+    some runs and needed a moment to catch up on others — a bounded retry
+    has to survive both, and giving up has to be REPORTED, not swallowed.
+    """
+    def __init__(self, events_needed):
+        self.events_needed = events_needed
+        self._seen = 0
+        self._active = events_needed == 0
+
+    @property
+    def isActive(self): return self._active
+
+    def do_events(self):
+        if self.events_needed is None or self._active:
+            return
+        self._seen += 1
+        if self._seen >= self.events_needed:
+            self._active = True
+
+
+def run_fresh_document_script(leftover_count, events_needed, has_do_events=True):
+    """Execute llm.FRESH_DOCUMENT_SCRIPT directly — not the whole probe —
+    against a document already holding *leftover_count* user parameters, with
+    its own `app.documents.add()` deferred per *events_needed*. Returns
+    stdout. *has_do_events* False models an older Fusion with no such member,
+    which the retry has to degrade past rather than crash on.
+    """
+    doc = _DeferredActivationDoc(events_needed)
+    core_ns = types.SimpleNamespace(
+        DocumentTypes=types.SimpleNamespace(FusionDesignDocumentType=0))
+    adsk_kwargs = {"core": core_ns}
+    if has_do_events:
+        adsk_kwargs["doEvents"] = doc.do_events
+    adsk = types.SimpleNamespace(**adsk_kwargs)
+    app = types.SimpleNamespace(
+        documents=types.SimpleNamespace(add=lambda _kind: doc))
+    design = types.SimpleNamespace(
+        timeline=types.SimpleNamespace(count=0),
+        userParameters=types.SimpleNamespace(count=leftover_count),
+        rootComponent=types.SimpleNamespace(
+            bRepBodies=types.SimpleNamespace(count=0)))
+    env = {"adsk": adsk, "app": app, "design": design,
+           "root": design.rootComponent}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(llm.FRESH_DOCUMENT_SCRIPT, env)   # noqa: S102 — the point is to run it
+    return buf.getvalue()
+
+
 def run_fresh_document_probe(script, activates=True, swig_like=False,
                              same_name=False):
     """Execute the self-test's fresh-document probe. Returns its stdout."""
@@ -579,4 +635,41 @@ check("a `.name`-based probe DOES miss the move when two documents share a name"
       "if this still reads True, same_name proves nothing about the fix — "
       + name_style.replace("\n", " | "))
 
-raise SystemExit(report(min_checks=76))
+section("FRESH_DOCUMENT_SCRIPT retries a slow activation, and reports honestly when it never lands")
+# `documents.add()` is not always synchronous — found live, against a real
+# Fusion build: the IDENTICAL call activated immediately on some runs and not
+# on others, seconds apart, same machine. Two bugs would both look identical
+# from the caller's side (silently building into the old document) if this
+# were not verified: reporting success too early, and looping forever if
+# activation truly never comes. Both are pinned here.
+check("no leftovers — takes neither branch, exactly as before",
+      "ALREADY EMPTY" in run_fresh_document_script(0, 0))
+check("activates immediately — the ordinary case is unaffected",
+      "MOVED TO A NEW DOCUMENT" in run_fresh_document_script(1, 0))
+
+mid_retry = run_fresh_document_script(1, 5)
+check("activates partway through the retry — the retry catches it",
+      "MOVED TO A NEW DOCUMENT" in mid_retry, mid_retry)
+check("  ...and does not ALSO claim it failed",
+      "COULD NOT ACTIVATE" not in mid_retry, mid_retry)
+
+check("activates on the boundary (the 20th call) — still inside the bound",
+      "MOVED TO A NEW DOCUMENT" in run_fresh_document_script(1, 20))
+
+past_bound = run_fresh_document_script(1, 21)
+check("needs a 21st call — one past the bound — reported, not swallowed",
+      "COULD NOT ACTIVATE THE NEW DOCUMENT" in past_bound, past_bound)
+check("  ...and does NOT ALSO claim the move succeeded",
+      "MOVED TO A NEW DOCUMENT" not in past_bound, past_bound)
+
+never = run_fresh_document_script(1, None)
+check("never activates at all — reported the same way as the bound case",
+      "COULD NOT ACTIVATE THE NEW DOCUMENT" in never, never)
+
+no_events_member = run_fresh_document_script(1, None, has_do_events=False)
+check("no adsk.doEvents on this Fusion — degrades to the same honest report, "
+      "not a crash",
+      "COULD NOT ACTIVATE THE NEW DOCUMENT" in no_events_member,
+      no_events_member)
+
+raise SystemExit(report(min_checks=85))

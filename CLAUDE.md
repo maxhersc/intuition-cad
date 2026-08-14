@@ -412,6 +412,57 @@ again, from a different cause. The probe now asks `doc.isActive` — a
 property Fusion computes ON the object in hand — which needs no second
 reference at all and so cannot be fooled by either quirk.
 
+**And `isActive` was the right comparison and still was not enough, because
+the third failure was never a comparison bug at all.** Once branch 1 passed
+reliably on `isActive`, branch 2 kept failing intermittently — the identical
+script, same machine, seconds apart, sometimes reported the move and
+sometimes did not. Instrumenting the *real* probe (not a hand-rolled
+approximation) with one extra print at the decision point caught it directly:
+`dirty.isActive` itself read correctly every time, both `True` and `False`,
+and a standalone two-`documents.add()`-calls test showed both activating
+instantly with no delay. So `isActive` was never lying — `documents.add()`
+itself is not reliably synchronous. The same call, on the same machine,
+sometimes brings the new document forward before the next line runs and
+sometimes has not yet, and nothing before this pinned that down because every
+earlier test happened to land on the fast path.
+
+`FRESH_DOCUMENT_SCRIPT` no longer trusts `app.documents.add()` unconditionally.
+It checks `isActive` immediately and, only if that reads `False`, retries up
+to 20 times, calling `adsk.doEvents()` between attempts where that member
+exists. **What is proven is narrower than the fix looks**: `isActive` reliably
+reports the true state either way, and reporting honestly beats trusting
+blindly regardless of the cause — that much is certain. Whether `doEvents()`
+is what actually resolves a slow activation is not: no run has been caught
+mid-failure with the retry watching it flip from `False` to `True`, so the
+retry is the reasonable response to demonstrated non-determinism rather than
+a confirmed mechanism. If it never helps in practice, the loop still spins
+harmlessly and falls through to the honest report every time — which is the
+same outcome as trusting the call outright would have produced, minus the
+silent wrong-document build.
+
+The failure is now REPORTED, never swallowed: `"COULD NOT ACTIVATE THE NEW
+DOCUMENT"` in the script's own stdout, distinct from `"MOVED TO A NEW
+DOCUMENT"`, both kept byte-for-byte for the callers already keyed on them.
+`start_in_clean_document` reads the new line and tells the user their run
+will build on the old document rather than reporting the clean start it does
+not have — until this, that function trusted `status == "success"` alone and
+had no way to hear the difference; a genuinely stuck activation would have
+silently reproduced the exact `20260728_224517` failure this whole mechanism
+exists to prevent, with the run reporting success the entire time. Pinned in
+`tests/test_pipeline_flow.py` with a canned response carrying that exact
+stdout: the returned note must name the user's leftovers and must NOT say
+"Started a new Fusion document", the phrase every genuine success uses.
+
+The retry itself is proven against `_DeferredActivationDoc`, a fake scoped to
+exactly the one call `FRESH_DOCUMENT_SCRIPT`'s own loop has to survive —
+distinct from `_FakeFusion` above, which drives the two-branch PROBE rather
+than the script's retry in isolation. Activation lands after 0 (immediate),
+N, or never `adsk.doEvents()` calls; boundary cases pin the bound itself —
+the 20th call still lands inside it, a 21st does not — and a Fusion missing
+`doEvents` entirely degrades to the same honest report rather than crashing.
+All three mutations (drop the retry and report entirely, shrink the bound,
+delete `start_in_clean_document`'s new check) fail the suite.
+
 `tests/test_selftest.py` proves both fixes rather than asserting them.
 `_FakeFusion` gained two independent flags: `swig_like` (a `_SwigLikeDoc`
 that is never `is` any other wrapper of the same document) and `same_name`
