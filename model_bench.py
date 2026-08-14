@@ -6,6 +6,8 @@
     python model_bench.py nvidia/foo meta/bar  # specific ones
     python model_bench.py --design             # grade the PLANS, not just the JSON
     python model_bench.py --design --final     # ...also on the held-out briefs
+    python model_bench.py --vision             # the configured VISION model, WITH an image
+    python model_bench.py --vision --candidates  # ...plus a vision-capable shortlist
 
 WHY THIS EXISTS
 Model choice here has been guesswork, and the guesses kept failing in ways that
@@ -27,6 +29,29 @@ model at 70 s a call cannot complete a run before the user gives up: across the
 Every measured design check that runs after the build has therefore almost
 never executed. A design system that cannot close its loop cannot iterate, and
 iteration is the whole of design.
+
+WHY --vision EXISTS, AND WHY IT WAS MISSING
+Every fix above was scoped to NVIDIA_MODEL / NVIDIA_CODE_MODEL. NVIDIA_VISION_
+MODEL was never touched, and this file never benchmarked it — a plain grep for
+"vision" here returned nothing until this flag existed. A real run on
+2026-08-13 is why that gap mattered: `analysisAgent` and `critiqueAgent` cost
+27 and 26 MINUTES for one call each, both logging "Vision model unavailable —
+reviewing from state only" — the exact shape of a call that times out on every
+attempt of llm.py's own retry budget (max_retries=4, timeout=300.0 — up to 5
+attempts x 5 minutes) before falling back to the fast text path. Nearly half
+that run's 117-minute wall clock was spent there, on calls that were always
+going to fail.
+
+`probe_vision` sends the same shape `call_vision_model` does — text plus an
+attached image, as a data: URL — because a vision model's latency is sensitive
+to image size in a way the text probe's stub prompt cannot exercise. It reaches
+for a REAL render already on disk when one exists (a leftover from an actual
+run) and only falls back to a synthesized image when none does; Pillow is
+optional here exactly as it is everywhere else in this project — no render and
+no Pillow means nothing to attach, reported rather than crashed. ONE sample
+only, never `--samples`: this call has been measured at 25+ minutes on a single
+failing attempt, and the text probe's multi-sample default would make one bad
+candidate cost the better part of an hour to characterise.
 
 Nothing here writes to the design or to .env. It reports; you choose.
 """
@@ -55,6 +80,16 @@ CANDIDATES = [
     "nvidia/nemotron-3-super-120b-a12b",
     "openai/gpt-oss-120b",
     "meta/llama-4-scout-17b-16e-instruct",
+]
+
+#: Shortlist for --vision --candidates. Unverified against any real account —
+#: `available = _listed(client)` already reports "NOT LISTED" for a wrong
+#: guess rather than crashing, the same tolerance CANDIDATES above relies on,
+#: so a name that turns out not to exist here costs nothing but a line of
+#: output. Widen this once a real account has confirmed what else is hosted.
+VISION_CANDIDATES = [
+    "meta/llama-3.2-11b-vision-instruct",
+    "microsoft/phi-3.5-vision-instruct",
 ]
 
 #: Shaped like a real agent turn: a system prompt, a strict one-JSON-object
@@ -150,6 +185,93 @@ def probe(client, model: str, samples: int, no_think: bool):
         if not ok:
             break
     return ok, statistics.median(times) if times else 0.0, note
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# --vision: can it review a RENDER, and how long does that actually take?
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: What the reviewers are really asked for: look at the part and answer in one
+#: JSON object. Same contract as the text probe (`_verdict` grades both), so a
+#: vision model that describes the image in prose fails here exactly as it
+#: would in a run — `analysisAgent` output goes through `parse_agent_output`.
+VISION_USER = (
+    "This image shows a CAD render of a part. Emit your review now, as one "
+    'JSON object with exactly these keys: "thought" (a short string), "tool" '
+    '(the string "done"), and "summary" (one short sentence describing what '
+    "you actually see in the image)."
+)
+
+
+def _vision_image() -> tuple[str | None, str]:
+    """A data: URL to attach, and a note saying where it came from.
+
+    Prefers a REAL artifact from a previous run — the review sheet first, then
+    the ISO render — because that is the actual payload size the reviewers
+    send, and a vision model's latency scales with it. `llm.image_data_url`
+    reads the media type off the bytes rather than assuming PNG, which is the
+    same function `call_vision_model` uses, so this measures the real encoding
+    path and not an approximation of it.
+    """
+    for path, label in ((llm.REVIEW_SHEET_PATH, "the four-view review sheet"),
+                        (llm.RENDER_PATH, "the ISO render")):
+        if path.exists():
+            url = llm.image_data_url(path)
+            if url:
+                kb = path.stat().st_size / 1024
+                return url, f"{label} from a previous run ({kb:.0f} KB)"
+
+    # Nothing on disk. Synthesize something rather than skipping the flag
+    # entirely — but say so, because a 1 KB gradient is NOT the payload a real
+    # review sends and a latency measured on it would flatter every candidate.
+    try:
+        import base64
+        import io
+
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None, ("no render on disk and Pillow is not installed — run "
+                      "the pipeline once, or `pip install pillow`")
+    image = Image.new("RGB", (768, 768), (235, 238, 242))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((190, 150, 580, 260), fill=(150, 156, 166))
+    draw.rectangle((190, 205, 580, 620), fill=(178, 184, 194))
+    draw.ellipse((190, 565, 580, 675), fill=(150, 156, 166))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    raw = base64.b64encode(buffer.getvalue()).decode()
+    return (f"data:image/png;base64,{raw}",
+            "a SYNTHESIZED cylinder — no real render was on disk, so this is "
+            "smaller than a real review payload and the timing flatters")
+
+
+def probe_vision(client, model: str, image_url: str, no_think: bool):
+    """Return (ok, seconds, note) for ONE vision call with an image attached.
+
+    One sample, never `--samples`. A failing vision call has been measured at
+    25+ minutes here (llm.py retries 4 times at a 300 s timeout before giving
+    up), so repeating it turns characterising one bad candidate into most of
+    an hour — which is the cost this flag exists to stop the user paying.
+    """
+    content = [{"type": "text", "text": VISION_USER},
+               {"type": "image_url", "image_url": {"url": image_url}}]
+    messages = [{"role": "system", "content": SYSTEM}]
+    if no_think:
+        messages.insert(0, {"role": "system", "content": NO_THINK})
+    messages.append({"role": "user", "content": content})
+
+    start = time.time()
+    try:
+        response = client.chat.completions.create(
+            model=model, messages=messages, temperature=0)
+    except Exception as exc:
+        # The whole point of the flag: a timeout here is the 27-minute stall
+        # from the 2026-08-13 run, and naming it as such beats a bare
+        # traceback the caller has to interpret.
+        return False, time.time() - start, f"{type(exc).__name__}: {str(exc)[:90]}"
+    seconds = time.time() - start
+    ok, note = _verdict(response.choices[0])
+    return ok, seconds, note
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -377,6 +499,58 @@ def run_design_bench(client, models, available, no_think: bool,
     return code
 
 
+def run_vision_bench(client, models, available, no_think: bool) -> int:
+    """Probe each model WITH an image attached, and report.
+
+    Separate from the text table because the failure that motivated it is not
+    a wrong answer, it is TIME: a vision call that times out still returns a
+    usable review (`call_vision_model` degrades to text-only), so the pipeline
+    never reports it as broken — it just silently costs 25 minutes first. The
+    threshold below is therefore about latency, not correctness.
+    """
+    image_url, provenance = _vision_image()
+    if image_url is None:
+        print(f"No image to attach — {provenance}")
+        return 2
+    print(f"Attaching {provenance}.")
+    print("One sample per model: a failing vision call takes llm.py's whole "
+          "retry budget (4 retries x 300 s) before it gives up.")
+    print()
+
+    print(f"{'model':46} {'ok':4} {'seconds':>9}  note")
+    print("─" * 108)
+    results = []
+    for model in models:
+        if model not in available:
+            print(f"{model:46} {'--':4} {'-':>9}  NOT LISTED for this account")
+            results.append((model, False, None))
+            continue
+        ok, seconds, note = probe_vision(client, model, image_url, no_think)
+        print(f"{model:46} {'yes' if ok else 'NO':4} {seconds:8.1f}s  {note}")
+        results.append((model, ok, seconds))
+
+    usable = [(m, s) for m, ok, s in results if ok and s is not None]
+    print()
+    if not usable:
+        print("Nothing answered with an image attached. Every review in a run "
+              "would fall back to state-only — which still WORKS, but only "
+              "after burning the retry budget on each one.")
+        return 1
+    usable.sort(key=lambda pair: pair[1])
+    best, best_s = usable[0]
+    print(f"Fastest that meets the contract: {best}  ({best_s:.1f}s)")
+    # Two reviewers per review round, and a run does several rounds — so the
+    # per-call number is multiplied by more than it looks.
+    print(f"  A review round calls the vision model twice (inspector + "
+          f"critic), so this is ~{best_s * 2:.0f}s per round.")
+    if best != llm.VISION_MODEL:
+        print("Set it in .env, e.g.  NVIDIA_VISION_MODEL=" + best)
+    else:
+        print("That is what NVIDIA_VISION_MODEL is already set to — no change "
+              "needed.")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("models", nargs="*", help="model ids to test")
@@ -392,19 +566,27 @@ def main() -> int:
     parser.add_argument("--final", action="store_true",
                         help="with --design, also grade the held-out briefs "
                              "(nothing here has been tuned against them)")
+    parser.add_argument("--vision", action="store_true",
+                        help="probe the VISION model with an image attached, "
+                             "the way the reviewers actually call it")
     args = parser.parse_args()
     if args.final and not args.design:
         parser.error("--final applies to --design")
+    if args.vision and args.design:
+        parser.error("--vision and --design probe different things; run them "
+                     "separately")
 
     configured = [
         ("NVIDIA_MODEL (reasoning agents)", llm.MODEL),
         ("NVIDIA_CODE_MODEL (builders)", llm.CODE_MODEL),
     ]
+    if args.vision:
+        configured = [("NVIDIA_VISION_MODEL (reviewers)", llm.VISION_MODEL)]
     wanted = list(args.models)
     if not wanted or args.candidates:
         wanted += [m for _, m in configured]
         if args.candidates:
-            wanted += CANDIDATES
+            wanted += VISION_CANDIDATES if args.vision else CANDIDATES
     seen, models = set(), []
     for m in wanted:                       # de-dupe, keep order
         if m not in seen:
@@ -427,6 +609,9 @@ def main() -> int:
     if args.design:
         return run_design_bench(client, models, available, args.no_think,
                                 args.final)
+
+    if args.vision:
+        return run_vision_bench(client, models, available, args.no_think)
 
     print(f"{'model':46} {'ok':4} {'median':>9}  note")
     print("─" * 108)

@@ -56,7 +56,9 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
   materialsAgent), default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
-  (default `meta/llama-3.2-90b-vision-instruct`)
+  (default `meta/llama-3.2-90b-vision-instruct`). **The one model default no
+  measurement has ever touched** — see **The vision model was never
+  benchmarked** below, and `python model_bench.py --vision`.
 - `NVIDIA_BASE_URL` — override the endpoint
 
 The free tier is **flaky and slow**: requests can queue for minutes and the
@@ -854,6 +856,66 @@ names that cause instead of saying "empty response", and
 `tests/test_model_contract.py` pins the bench to the *pipeline's own* parser —
 it was briefly stricter, and failed a usable 2.2 s model over a "Here is the
 JSON:" preamble that `_loads_lenient` strips without complaint.
+
+## The vision model was never benchmarked, and it cost half a run
+
+Every model fix in this file is about `NVIDIA_MODEL` and `NVIDIA_CODE_MODEL`.
+`NVIDIA_VISION_MODEL` was never touched, and `model_bench.py` never probed it —
+a grep for `vision` in that file returned **nothing**. So the one model default
+with no measurement behind it was also the one nobody could measure.
+
+**Run `20260813_233134` is what made that concrete.** It is the furthest any
+logged run has reached — past the build, through `analysisAgent` and
+`critiqueAgent`, both of which this file elsewhere records as reached once in
+58 runs — and its per-agent table says where the time went:
+
+| agent | calls | seconds | s/call |
+|---|---|---|---|
+| geometryAgent | 40 | 2032 | 50.8 |
+| **analysisAgent** | **1** | **1646.8** | **1646.8** |
+| **critiqueAgent** | **1** | **1553.3** | **1553.3** |
+| designReviewAgent | 3 | 526.6 | 175.5 |
+| designPlannerAgent | 3 | 443.7 | 147.9 |
+
+**27 and 26 minutes for ONE call each**, and both emitted `Vision model
+unavailable — reviewing from state only`. That is not a slow model, it is the
+signature of a call exhausting the client's whole retry budget before giving
+up: `llm.py` builds the client with `max_retries=4, timeout=300.0`, so five
+attempts × five minutes is **25 minutes of ceiling** on one failing vision
+call, after which `call_vision_model` degrades to the fast text path and the
+run continues as though nothing happened. Nearly half that run's 117-minute
+wall clock — against a 90-minute budget it then blew — was spent on two calls
+that were never going to succeed.
+
+The degradation is correct and stays: a dead vision model must not kill a run.
+What was missing is that **the cost of degrading is invisible** — the note says
+"unavailable", not "this cost you 27 minutes", and nothing in the bench could
+have told you beforehand.
+
+`python model_bench.py --vision` closes that. Four things about it:
+
+- **It attaches an image**, because a text-only probe measures the fast path
+  and would report a stalling model as healthy — the exact failure it exists
+  to catch. Same content-parts shape `call_vision_model` sends.
+- **It prefers a REAL render** already on disk (the four-view review sheet
+  first, then the ISO render) over a synthesized one, because a vision model's
+  latency scales with payload size and a 5 KB stand-in flatters every
+  candidate. When it must synthesize, it **says so in the same line as the
+  timing**, so the number is not over-trusted.
+- **One sample, never `--samples`.** A failing vision call is 25 minutes;
+  repeating it turns characterising one bad candidate into most of an hour.
+  That is the cost the flag exists to stop the user paying.
+- **The same JSON contract as the text probe.** A review's output goes through
+  `parse_agent_output` exactly like a builder's, so a vision model that
+  answers in prose fails a run and must fail here.
+
+`VISION_CANDIDATES` is deliberately unverified against any real account —
+`_listed()` already reports `NOT LISTED` for a wrong guess rather than
+crashing, the tolerance `CANDIDATES` has always relied on, so a bad name costs
+one line of output. **Nothing here picks a winner**; this project has been
+burned twice by swapping in a catalogue name without a way to verify it (a
+retired model, an account-not-enabled model), and the rule stands: run the
+bench on the account that will use it.
 
 ## The run stops itself — every other budget in this system counts steps
 

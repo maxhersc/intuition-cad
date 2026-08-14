@@ -508,4 +508,105 @@ check("  ...and no held-out brief is in its default set",
 # the verified count, not
 # estimated down from a tripped floor — if this trips, something stopped
 # running.
-raise SystemExit(report(min_checks=74))
+section("--vision probes the model the way the REVIEWERS actually call it")
+# NVIDIA_VISION_MODEL was never benchmarked here — a grep for "vision" in
+# model_bench.py returned nothing until this flag existed — while every model
+# fix was scoped to NVIDIA_MODEL / NVIDIA_CODE_MODEL. The 2026-08-13 run is
+# what made the gap concrete: analysisAgent and critiqueAgent cost 27 and 26
+# MINUTES for ONE call each, both logging "Vision model unavailable", which is
+# the signature of a call exhausting llm.py's retry budget (max_retries=4,
+# timeout=300.0) before degrading to the text path. Half that run's wall clock.
+
+# The contract is the SAME one the text probe grades, because a review's output
+# goes through `parse_agent_output` exactly like a builder's — a vision model
+# that answers in prose fails a run, so it must fail here.
+check("the vision probe requires the same JSON contract as the text probe",
+      model_bench.REQUIRED_KEYS <= {"thought", "tool", "summary"}
+      and "one JSON object" in model_bench.VISION_USER)
+check("  ...and asks the model to describe what it SEES, so a model ignoring "
+      "the image is visible in the answer",
+      "in the image" in model_bench.VISION_USER)
+
+# An image must actually be ATTACHED. A vision probe that sent text only would
+# measure the fast path and report a model as healthy that stalls on every
+# real review — the exact failure it exists to catch.
+class _CapturingClient:
+    """Records the messages it was handed, then refuses. No key, no endpoint."""
+
+    def __init__(self):
+        self.sent = []
+        completions = type("C", (), {"create": self._create})()
+        self.chat = type("Chat", (), {"completions": completions})()
+
+    def _create(self, **kwargs):
+        self.sent.append(kwargs)
+        raise RuntimeError("no endpoint in a test")
+
+
+_cap = _CapturingClient()
+# Caught, never left to propagate: `probe_vision` re-raising instead of
+# reporting ABORTS this module — zero FAIL lines, every check below silently
+# skipped, caught only by the exit code. That is the same trap CLAUDE.md
+# records for test_contracts' two-candidate check and for _safe_render in
+# test_actions, and a mutation of exactly this line reproduced it here.
+try:
+    _ok, _seconds, _note = model_bench.probe_vision(
+        _cap, "some/vision-model", "data:image/png;base64,AAAA", no_think=False)
+except Exception as _exc:                                       # noqa: BLE001
+    _ok, _seconds, _note = None, None, f"{type(_exc).__name__}: {_exc}"
+check("a refused vision call is reported, not raised",
+      _ok is False and "RuntimeError" in (_note or ""),
+      _note if _ok is not None else f"it RAISED instead: {_note}")
+check("  ...and it still times the attempt, since TIME is the failure here",
+      isinstance(_seconds, float), f"got {type(_seconds).__name__}")
+_content = _cap.sent[0]["messages"][-1]["content"] if _cap.sent else None
+check("the probe sends a content-PARTS list, like call_vision_model does",
+      isinstance(_content, list), str(_content)[:80])
+check("  ...with the image actually attached",
+      any(part.get("type") == "image_url" for part in (_content or [])),
+      "a text-only probe would measure the fast path and prove nothing")
+check("  ...and the text part alongside it",
+      any(part.get("type") == "text" for part in (_content or [])))
+
+# ONE sample, never --samples. A failing vision call is 25 minutes; repeating
+# it turns characterising one bad candidate into most of an hour.
+check("the vision probe takes no samples parameter",
+      "samples" not in model_bench.probe_vision.__code__.co_varnames,
+      "repeating a 25-minute failure is the cost this flag exists to avoid")
+
+# Degradation, both directions. Pillow is optional everywhere else in this
+# project and must be optional here; and a real render must be PREFERRED over
+# a synthesized one, because latency scales with payload size and a 5 KB
+# stand-in would flatter every candidate.
+_url, _note = model_bench._vision_image()
+check("with no render on disk it synthesizes one rather than skipping",
+      _url is not None and _url.startswith("data:image/"), _note)
+check("  ...and SAYS the timing flatters, so the number is not over-trusted",
+      "flatters" in _note, _note)
+
+_saved_sheet, _saved_render = llm.REVIEW_SHEET_PATH, llm.RENDER_PATH
+try:
+    import tempfile
+    from pathlib import Path as _Path
+    _tmp = _Path(tempfile.mkdtemp(prefix="bench_vision_"))
+    try:
+        from PIL import Image as _Image
+        _Image.new("RGB", (64, 64), (10, 20, 30)).save(_tmp / "iso.png", "PNG")
+        _Image.new("RGB", (96, 96), (40, 50, 60)).save(_tmp / "sheet.png", "PNG")
+        llm.RENDER_PATH = _tmp / "iso.png"
+        llm.REVIEW_SHEET_PATH = _tmp / "missing.png"
+        _u, _n = model_bench._vision_image()
+        check("a real ISO render on disk is preferred over a synthesized one",
+              "previous run" in _n and "SYNTHESIZED" not in _n, _n)
+        llm.REVIEW_SHEET_PATH = _tmp / "sheet.png"
+        _u, _n = model_bench._vision_image()
+        check("  ...and the four-view review sheet outranks the ISO render",
+              "review sheet" in _n,
+              "the sheet is what the reviewers actually send — " + _n)
+    except ImportError:
+        check("Pillow absent — the real-render preference cannot be checked "
+              "here, which is itself the documented degradation", True)
+finally:
+    llm.REVIEW_SHEET_PATH, llm.RENDER_PATH = _saved_sheet, _saved_render
+
+raise SystemExit(report(min_checks=92))
