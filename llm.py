@@ -477,8 +477,30 @@ if leftovers:
     # add-in's own log carries 99 failures of documented members, so resolve
     # it the way save_render() does. 0 is FusionDesignDocumentType's value.
     kind = getattr(adsk.core.DocumentTypes, "FusionDesignDocumentType", 0)
-    app.documents.add(kind)
-    print("MOVED TO A NEW DOCUMENT — left behind: " + ", ".join(leftovers))
+    _new_doc = app.documents.add(kind)
+    # documents.add() does NOT always bring the new document forward
+    # synchronously. Found live: the IDENTICAL call, same machine, same
+    # script, activated immediately on some runs and not on others seconds
+    # apart. Verified with a bounded retry rather than trusted outright,
+    # because the failure this guards is silent -- a build that inherits the
+    # old document while believing it holds a clean one.
+    _activated = _new_doc.isActive
+    if not _activated:
+        for _ in range(20):
+            if hasattr(adsk, "doEvents"):
+                adsk.doEvents()
+            if _new_doc.isActive:
+                _activated = True
+                break
+    if _activated:
+        print("MOVED TO A NEW DOCUMENT — left behind: " + ", ".join(leftovers))
+    else:
+        # Reported, not swallowed: a silent failure here looks EXACTLY like a
+        # clean sheet, which is the confusion this whole function exists to
+        # remove. start_in_clean_document reads this line and says so to the
+        # user instead of claiming a clean start it does not have.
+        print("COULD NOT ACTIVATE THE NEW DOCUMENT — left behind: "
+             + ", ".join(leftovers))
 else:
     print("ALREADY EMPTY")
 '''

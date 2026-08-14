@@ -2039,6 +2039,18 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
                 f"of {', '.join(leftovers)} already in the design, and names "
                 "and parameters may collide with them.")
 
+    if "COULD NOT ACTIVATE" in (response.get("stdout") or ""):
+        # The script ran without raising, but Fusion never brought the new
+        # document forward even after FRESH_DOCUMENT_SCRIPT's own bounded
+        # retry -- found live, and intermittent: the identical call activates
+        # immediately on some runs and not on others. Reported honestly
+        # rather than as the clean sheet this function's whole job is to
+        # guarantee.
+        return ("Fusion created a new document but never made it active — "
+                f"this run will build on top of {', '.join(leftovers)} "
+                "already in the design, and names and parameters may "
+                "collide with them.")
+
     # The add-in exports state from the design handle it captured BEFORE the
     # script ran, so this response still describes the old document. Re-read.
     ctx.refresh_state()
