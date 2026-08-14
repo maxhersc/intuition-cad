@@ -118,8 +118,23 @@ MODEL                    = os.environ.get("NVIDIA_MODEL",
 # with NVIDIA_CODE_MODEL to point at a coder model your account can actually
 # reach (check https://build.nvidia.com for what's enabled for you).
 CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
+# The model the REVIEWERS see the render with. This default was the one entry
+# in this file no measurement had ever touched, and it cost half a run:
+# `meta/llama-3.2-90b-vision-instruct` does not fail fast, it spends the whole
+# client retry budget (4 x 300 s) and only then degrades to a text-only review,
+# so 20260813_233134 paid 1646.8 s and 1553.3 s for two calls that returned
+# nothing — 51% of its model time, in a run that blew a 90-minute budget at 117.
+#
+# `python model_bench.py --vision --candidates` on 2026-08-14, with a real
+# 473 KB four-view review sheet attached, measured that model at 1513.3 s
+# (timeout) and this one at 3.8 s meeting the same JSON contract. Two other
+# candidates also pass (llama-3.1-nemotron-nano-vl-8b-v1 at 4.6 s,
+# llama-3.2-11b-vision-instruct at 5.4 s), so there is somewhere to go if this
+# one is not enabled for a given account — which is the caveat that matters,
+# since three of the eight probed returned 404 for exactly that reason. Run the
+# bench on the account that will use it before trusting any of these numbers.
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
-                                          "meta/llama-3.2-90b-vision-instruct")
+                                          "nvidia/nemotron-nano-12b-v2-vl")
 # The model that JUDGES, for the reviewers (designReviewAgent, analysisAgent,
 # critiqueAgent). Defaults to MODEL, so nothing changes unless it is set.
 #
@@ -1156,6 +1171,138 @@ def _unknown_adsk_members(tree: ast.AST) -> list[str]:
     return list(problems)
 
 
+#: A Java/C#-style accessor the agent invented — `setWallThickness`,
+#: `getBody`. Only used to decide whether the "these are properties" sentence
+#: belongs on a rejection, never to decide the rejection itself: the API has
+#: 195 real members beginning `set`, so the shape of the name proves nothing.
+_ACCESSOR_NAME = re.compile(r"(?:set|get)[A-Z]")
+
+
+def _script_vocabulary(tree: ast.AST) -> tuple[set[str], set[str], bool]:
+    """`(names the script defines, names it imports, does it declare a class)`.
+
+    Everything `_unknown_member_names` has to stay out of the way of. A script
+    may `import math` and reach `math.floor`, or define its own helper, and
+    neither is in Fusion's API — so both are collected and skipped rather than
+    reported.
+    """
+    defined: set[str] = set()
+    imported: set[str] = set()
+    declares_class = False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            defined.add(node.name)
+            declares_class = True
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.add((alias.asname or alias.name).split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                imported.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+            # `obj.thing = 1` invents a member; reading it back is legitimate.
+            defined.add(node.attr)
+    return defined, imported, declares_class
+
+
+def _attribute_root(node: ast.AST) -> str | None:
+    """The leftmost plain name of an attribute chain, or None."""
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _unknown_member_names(tree: ast.AST) -> list[str]:
+    """A member spelled a way NO class in this Fusion's API spells it.
+
+    The sibling of `_unknown_adsk_members`, and deliberately a weaker claim.
+    That one resolves the receiver — `adsk.core.VisualStyles.X` names its own
+    class — and can therefore say the member is wrong *on that class*. This
+    one never types the receiver at all. It says only that the name appears
+    nowhere in the API's whole 5513-name vocabulary, is not an attribute of any
+    builtin type, and is not something the script itself made. `face.normal`
+    is untouched by it, correctly: `normal` is a real Fusion name in the wrong
+    place, and separating those needs the receiver's type.
+
+    The failure it exists for is the invented Java-style setter.
+    `20260813_233134` spent its last eleven steps on `shellInput.
+    setWallThickness(...)` and `shell_input.setRemoveFaces(...)`; the API has
+    195 members beginning `set`, so nothing shorter than an exact check
+    separates those two from `setDistanceExtent`, which is real.
+
+    Measured against 130 known-good scripts before shipping — every script
+    Fusion ran successfully in the whole logged record, every catalog
+    template, every code block in both cheatsheets, and the shipped probe
+    scripts — with ZERO rejections. Silent without a generated surface, which
+    is the ordinary case on a fresh checkout.
+    """
+    surface = fusion_api_surface.load()
+    if surface is None:
+        return []
+    vocabulary = surface.every_name
+    if not vocabulary:
+        # A table too small to be the whole API. Empty means "cannot speak",
+        # exactly as `members_of` returning None does — and here it matters
+        # more, because this check's claim is about EVERYTHING the table does
+        # not carry.
+        return []
+
+    defined, imported, declares_class = _script_vocabulary(tree)
+    if declares_class:
+        # A script that declares a class can give it any member it likes, and
+        # nothing here can tell that apart from a call on a Fusion object.
+        return []
+
+    # Names the script has actually bound. An attribute reached through a name
+    # that is ITSELF undefined is already reported by the undefined-name scan,
+    # and the receiver is the actionable half — adding "and its member does
+    # not exist either" buries the objection that can be fixed.
+    bound = _BoundNames()
+    bound.visit(tree)
+    in_scope = bound.names | FUSION_SCRIPT_GLOBALS | set(dir(builtins))
+
+    known = vocabulary | fusion_api_surface.BUILTIN_MEMBERS
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        member = node.attr
+        if member.startswith("_") or member in known or member in defined:
+            continue
+        root = _attribute_root(node)
+        if root is None or root not in in_scope or root in imported:
+            continue
+        # `adsk.x` and `adsk.fusion.x` are MODULE attributes, not members of
+        # any class — a namespace legitimately holds SWIG's flattened
+        # `Class_member` functions and `adsk` itself holds `doEvents`, which
+        # `FRESH_DOCUMENT_SCRIPT` calls. `_adsk_class_path` owns that shape.
+        base = node.value
+        if isinstance(base, ast.Name) and base.id == "adsk":
+            continue
+        if (isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name)
+                and base.value.id == "adsk"):
+            continue
+        close = difflib.get_close_matches(member, sorted(surface.every_member),
+                                          n=1, cutoff=0.7)
+        hint = f" The closest real member is `{close[0]}`." if close else ""
+        # Only say "it is a property" when the name actually looks like an
+        # invented accessor. On an enum member read — `ShellFeatureTypes.
+        # InsideShellType`, the third of this run's four guesses — that advice
+        # is simply about a different mistake, and a precise message is the
+        # whole reason this rejection is worth more than Fusion's own.
+        if _ACCESSOR_NAME.match(member):
+            hint += (" Fusion's Python bindings expose values as PROPERTIES "
+                     "you assign (`inp.insideThickness = val_mm(4)`), never "
+                     "as setX()/getX() methods.")
+        problems[
+            f"`.{member}` is not a member of ANYTHING in this Fusion's API — "
+            f"no class has a member of that name.{hint}"
+        ] = None
+    return list(problems)
+
+
 def _double_conversion_text(outer: str, inner: str) -> str:
     unit = "degrees" if outer == "val_deg" else "MILLIMETRES"
     # Only ever a tenth when exactly one extra conversion happened; mm(mm(x))
@@ -1288,6 +1435,7 @@ def check_script(script: str) -> str | None:
     problems += _list_for_object_collection(tree)
     problems += _properties_called(tree)
     problems += _unknown_adsk_members(tree)
+    problems += _unknown_member_names(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
@@ -1543,6 +1691,22 @@ def explain_fusion_error(error: str, script: str = "",
         if note:
             notes.append(note)
 
+    # A call with the WRONG NUMBER of arguments. Python names the member and
+    # the two counts and never the signature, so the only way forward from the
+    # message alone is to guess another arity — which is what the last eleven
+    # steps of `20260813_233134` were: `createInput()`, then a two-argument
+    # form with an invented enum, then a four-argument one. `check_script`
+    # cannot reject these (a `createInput` somewhere in this API takes 0 args,
+    # another takes 4, and six take `*args`, so no arity is impossible without
+    # knowing the receiver's type, which the source does not name), so the
+    # answer has to arrive with the error. It costs no agent call.
+    arity = _WRONG_ARITY.search(text)
+    if arity:
+        note = fusion_api_surface.signature_note(arity.group(1),
+                                                 arity.group(2))
+        if note:
+            notes.append(note)
+
     return "\n".join(notes)
 
 
@@ -1567,6 +1731,15 @@ def timeline_len(state: dict | None) -> int | None:
 #: `type object 'X' has no attribute`.
 _MISSING_ATTRIBUTE = re.compile(
     r"(?:type object )?'?(\w+)'?(?: object)? has no attribute '(\w+)'")
+
+#: `Class.member() takes ...` / `Class.member() missing N required ...` — the
+#: two ways CPython reports a wrong argument count. Both name the receiver's
+#: CLASS, which is the piece the source itself does not carry: the call is
+#: written on a local (`shell_feats.createInput(...)`), so this error message
+#: is the only place the type is stated and the only moment the signature can
+#: be looked up.
+_WRONG_ARITY = re.compile(
+    r"(\w+)\.(\w+)\(\) (?:takes|missing) ")
 
 
 def api_lookup(query: str) -> str:

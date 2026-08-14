@@ -324,11 +324,25 @@ root.features.shellFeatures.add(shellInput)
 # SUCCEEDS having done nothing, and the step is lost to a no-op that reported
 # success:
 #   WRONG:  if f.boundingBox.minPoint.z < body.boundingBox.minPoint.z:
-bottom_face = min(body.faces, key=lambda f: f.boundingBox.minPoint.z)
-top_face    = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
-# min/max always return one, so there is no "not found" branch to fall into. If
-# you filter instead, PRINT the count before using the result — a silent empty
-# result is the failure mode here, not an exception.
+
+# A BOUNDING BOX ALONE CANNOT PICK A CAP, AND ON A VESSEL IT PICKS THE SIDE.
+# A revolved body's lateral face runs the whole height, so its maxPoint.z TIES
+# with the top cap's and max(body.faces, key=maxPoint.z) returns whichever
+# Fusion iterates first. Measured on a Ø90 x 100 cylinder: it returns the
+# CYLINDER, and shelling that splits the mug into two thin discs and prints a
+# success line. Filter to faces that LOOK the right way, then take the extreme:
+#   WRONG:  top_face = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
+caps = [f for f in body.faces
+        if isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z > 0]
+print('cap faces', len(caps))          # 0 means there is no flat top at all
+top_face = max(caps, key=lambda f: f.boundingBox.maxPoint.z)
+floors = [f for f in body.faces
+          if isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z < 0]
+bottom_face = min(floors, key=lambda f: f.boundingBox.minPoint.z)
+# A filter CAN come back empty where min/max cannot, so print the count and stop
+# if it is 0 — a silent empty result is the failure mode here. Never answer an
+# empty list with the unfiltered min/max: that is the side face again, and it is
+# the one pick that quietly destroys the part.
 
 ─── FILLET ───────────────────────────────────────────────────────────────────
 

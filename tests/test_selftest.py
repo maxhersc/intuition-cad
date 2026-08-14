@@ -366,6 +366,21 @@ def run_selftest(flavour):
     def _no_network(_key):
         raise AssertionError("the suite must never call list_models()")
     selftest.list_models = _no_network
+    # And never read the DEVELOPER'S OWN generated API surface. Everything
+    # else machine-dependent here is faked — the bridge, the provider, the
+    # renders, the key — and this one was not, so the outcome depended on
+    # whether the person running the suite had ever run `fusion_api_probe.py`.
+    # With a table present, `fusion_selftest` asks the bridge for
+    # `app.version` to check the table still fits; the fake bridge does not
+    # answer that, the section records FAIL, and `main()` returns 1 — so the
+    # whole module failed on exactly the machines that had probed their
+    # Fusion, and passed on a fresh checkout. Point it at a path that does not
+    # exist so the documented no-table branch runs, which is the state a fresh
+    # checkout is in and the one every other check here assumes.
+    import fusion_api_surface as _surface
+    surface_before = _surface.SURFACE_PATH
+    _surface.SURFACE_PATH = surface_before.with_name("no_such_surface.json")
+    _surface.clear_cache()
     made = []
     try:
         for path, existed in original_views.items():
@@ -377,6 +392,8 @@ def run_selftest(flavour):
             code = selftest.main()
         return code, buf.getvalue()
     finally:
+        _surface.SURFACE_PATH = surface_before
+        _surface.clear_cache()
         llm.run_script_in_fusion, llm.ensure_fusion_ready = original_run, original_ready
         for path in made:
             path.unlink(missing_ok=True)

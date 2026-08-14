@@ -478,4 +478,226 @@ for src in CORRECT:
     check(f"still passes: {src.splitlines()[0][:58]}", problem is None,
           (problem or "").replace("\n", " ")[:110])
 
-raise SystemExit(report(min_checks=95))
+
+# ═══════════════════════════════════════════════════════════════════════════
+# A member spelled a way NOTHING in this Fusion's API spells it
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Run 20260813_233134 spent its last eleven steps inventing a shell API. Two
+# of the four attempts reached for Java-style accessors that exist on no class
+# anywhere (`setWallThickness`, `setRemoveFaces`) and a third for an enum class
+# that does not exist (`ShellFeatureTypes`). All three reached Fusion, at a
+# measured 50.8 s per builder call, and the run then died on its budget.
+#
+# The table is BUILT HERE rather than read off the machine. Two tests in this
+# suite have already been found depending on gitignored runtime state — this
+# one would pass or fail depending on whether the developer had ever run
+# `fusion_api_probe.py`.
+import json as _json                                              # noqa: E402
+import tempfile as _tempfile                                      # noqa: E402
+from pathlib import Path as _Path                                 # noqa: E402
+
+import fusion_api_surface                                         # noqa: E402
+
+_REAL_SURFACE = fusion_api_surface.SURFACE_PATH
+
+
+def _install(classes, count_floor=True):
+    """Point the surface at a synthetic table; return the temp dir to keep."""
+    padded = dict(classes)
+    if count_floor:
+        # Past MIN_CLASSES_FOR_VOCABULARY, so `every_name` is willing to speak
+        # at all. A real table is 1920 classes; the filler is what stands in
+        # for the ones these cases do not name.
+        for i in range(fusion_api_surface.MIN_CLASSES_FOR_VOCABULARY + 10):
+            padded[f"fusion.Filler{i}"] = ([f"filler{i}"], [], [])
+    table = fusion_api_surface.build_table(padded, "9.9.9")
+    holder = _tempfile.TemporaryDirectory()
+    path = _Path(holder.name) / "surface.json"
+    path.write_text(_json.dumps(table), encoding="utf-8")
+    fusion_api_surface.SURFACE_PATH = path
+    fusion_api_surface.clear_cache()
+    return holder
+
+
+# Only what the cases below actually touch, plus the padding above. The
+# members of `DEFS` are in here deliberately: without them this fixture says
+# `root.bRepBodies` does not exist, which is the partial-table failure
+# MIN_CLASSES_FOR_VOCABULARY exists to prevent, arriving through the content
+# of the table rather than its size.
+_SHELL_API = {
+    "fusion.Component": (["bRepBodies", "sketches", "features",
+                          "xZConstructionPlane", "zConstructionAxis"], [], []),
+    "fusion.Features": (["shellFeatures", "extrudeFeatures",
+                         "revolveFeatures"], [], []),
+    "fusion.BRepBodies": (["count"], ["item", "itemByName"], []),
+    "fusion.BRepBody": (["edges", "faces", "volume", "boundingBox", "name"],
+                        [], []),
+    "fusion.BRepEdges": (["count"], ["item"], []),
+    "fusion.BRepEdge": (["pointOnEdge", "boundingBox"], [], []),
+    "fusion.Sketches": (["count"], ["item", "add"], []),
+    "fusion.ShellFeatures": ([], ["createInput", "add", "item"], []),
+    "fusion.ShellFeatureInput": (
+        ["insideThickness", "outsideThickness", "shellType", "inputEntities"],
+        ["cast"], []),
+    "fusion.ShellTypes": ([], [], ["SharpOffsetShellType",
+                                   "RoundedOffsetShellType"]),
+    "fusion.BRepFace": (["geometry", "boundingBox", "area", "loops"], [], []),
+    "core.Plane": (["normal", "origin"], ["cast"], []),
+    "core.Point3D": (["x", "y", "z"], [], []),
+    "core.ObjectCollection": (["count"], ["create", "createWithArray", "add"], []),
+    "fusion.ExtrudeFeatures": ([], ["createInput", "add"], []),
+    "fusion.ExtrudeFeatureInput": ([], ["setDistanceExtent"], []),
+    "fusion.RemoveFeatures": ([], ["add"], []),
+}
+
+# `inp` and `face` are what the shell cases operate on; `DEFS` supplies the
+# rest. Assigned from a real call so the receiver is in scope — an attribute
+# reached through an UNDEFINED name is the undefined-name scan's to report.
+_SHELL_DEFS = DEFS + (
+    "fc = adsk.core.ObjectCollection.create()\n"
+    "face = body.faces.item(0)\n"
+    "inp = root.features.shellFeatures.createInput(fc, False)\n")
+
+_holder = _install(_SHELL_API)
+try:
+    section("a member no class in this Fusion has — the invented shell API")
+    rejects("setWallThickness (step 39 of 20260813_233134)",
+            _SHELL_DEFS + "inp.setWallThickness(val_mm(4))",
+            "`.setWallThickness` is not a member of ANYTHING",
+            "PROPERTIES you assign")
+    rejects("setRemoveFaces (step 40)",
+            _SHELL_DEFS + "inp.setRemoveFaces(fc)",
+            "`.setRemoveFaces` is not a member of ANYTHING")
+    rejects("an enum class that does not exist (step 41)",
+            _SHELL_DEFS
+            + "x = adsk.fusion.ShellFeatureTypes.InsideShellType",
+            "`.InsideShellType` is not a member of ANYTHING")
+
+    # The suggestion comes from MEMBER names only. Drawn from every name, the
+    # closest match to `setRemoveFaces` is the class `RemoveFeatures`, which
+    # sends the agent somewhere it cannot go from the object in hand.
+    _msg = check_script(_SHELL_DEFS + "inp.setRemoveFaces(fc)") or ""
+    check("  ...and the near miss is a MEMBER, never a class name",
+          "RemoveFeatures" not in _msg, _msg.replace("\n", " ")[:120])
+
+    # An enum read is not an invented setter, and saying so would be advice
+    # about a different mistake.
+    check("  ...and the property sentence is scoped to setX/getX names",
+          "PROPERTIES you assign" not in (check_script(
+              _SHELL_DEFS
+              + "x = adsk.fusion.ShellFeatureTypes.Inside") or ""))
+
+    section("...and the correct shell still passes")
+    for src in (
+        "inp.insideThickness = val_mm(4)\n"
+        "root.features.shellFeatures.add(inp)",
+        "inp.shellType = adsk.fusion.ShellTypes.SharpOffsetShellType",
+    ):
+        accepts(src.splitlines()[-1][:58], _SHELL_DEFS + src)
+
+    section("...and every way a valid script reaches a non-Fusion member")
+    # `normal` is a REAL Fusion name in the wrong place. Catching that needs
+    # the receiver's type, which this check never infers — the limit is
+    # deliberate and this is what pins it.
+    accepts("face.normal — a real name in the wrong place is NOT this check's",
+            _SHELL_DEFS + "print(face.normal.z)")
+    accepts("adsk.doEvents() — a module attribute, not a class member",
+            _SHELL_DEFS + "adsk.doEvents()")
+    accepts("a two-deep namespace attribute (SWIG's flattened helpers)",
+            _SHELL_DEFS + "print(adsk.fusion.BRepBody_cast)")
+    accepts("an imported module's members",
+            "import math\nprint(math.floor(1.5), math.tau)")
+    accepts("a from-import",
+            "from math import floor\nprint(floor(1.5))")
+    # A CLASS ATTRIBUTE, not a method. The method version of this case was
+    # vacuous — a `def` is collected as a defined name anyway, so it passed
+    # with the declares-a-class guard deleted outright. A class-level
+    # assignment binds an `ast.Name`, which nothing else here collects, so
+    # this is the shape that actually needs the guard.
+    accepts("a script that declares its own class",
+            "class Helper:\n"
+            "    wallThicknessScale = 2\n"
+            "    def wobble(self):\n        return 1\n"
+            "print(Helper.wallThicknessScale, Helper().wobble())")
+    accepts("a function the script defines",
+            "def wobble(x):\n    return x\nprint(wobble(1))")
+    accepts("an attribute the script assigns to itself",
+            _SHELL_DEFS + "inp.customThing = 3\nprint(inp.customThing)")
+    accepts("a builtin type's members", "print('abc'.upper().strip())")
+
+    section("a table too small to speak for the whole API says nothing")
+    _small = _install(_SHELL_API, count_floor=False)
+    try:
+        check("under MIN_CLASSES_FOR_VOCABULARY the check is silent",
+              "not a member of ANYTHING" not in (check_script(
+                  _SHELL_DEFS + "inp.setWallThickness(val_mm(4))") or ""),
+              "a partial table would otherwise report every class it lacks "
+              "as nonexistent")
+        check("  ...and every_name is empty rather than partial",
+              fusion_api_surface.load().every_name == frozenset())
+    finally:
+        _small.cleanup()
+    _holder.cleanup()
+    _holder = _install(_SHELL_API)
+
+    section("the wrong ARGUMENT COUNT is answered with the real signature")
+    # check_script cannot reject these: a `createInput` somewhere in this API
+    # takes 0 positional args, another takes 4, and six take *args, so no
+    # count is impossible without knowing the receiver's type. The answer has
+    # to travel with the error instead — and it costs no agent call.
+    _detail = {"fusion.ShellFeatures.createInput":
+               "(inputEntities: ObjectCollection, isTangentChain: bool = True)"
+               "|Creates a ShellFeatureInput object"}
+    _table = fusion_api_surface.build_table(_SHELL_API, "9.9.9",
+                                            member_detail=_detail)
+    _sig_holder = _tempfile.TemporaryDirectory()
+    _sig_path = _Path(_sig_holder.name) / "surface.json"
+    _sig_path.write_text(_json.dumps(_table), encoding="utf-8")
+    fusion_api_surface.SURFACE_PATH = _sig_path
+    fusion_api_surface.clear_cache()
+    try:
+        for label, err in (
+            ("takes from 2 to 3 (step 47 sent five)",
+             "TypeError: ShellFeatures.createInput() takes from 2 to 3 "
+             "positional arguments but 5 were given"),
+            ("missing 1 required (step 37 sent none)",
+             "TypeError: ShellFeatures.createInput() missing 1 required "
+             "positional argument: 'inputEntities'"),
+        ):
+            note = llm.explain_fusion_error(err)
+            check(f"names the signature: {label}",
+                  "inputEntities: ObjectCollection" in note
+                  and "isTangentChain" in note, note[:120])
+        check("  ...and a member with no recorded signature stays silent",
+              llm.explain_fusion_error(
+                  "TypeError: ShellFeatures.add() takes 2 positional "
+                  "arguments but 3 were given") == "")
+        check("  ...and a class the table never heard of stays silent",
+              llm.explain_fusion_error(
+                  "TypeError: Nonesuch.createInput() takes 2 positional "
+                  "arguments but 3 were given") == "")
+    finally:
+        _sig_holder.cleanup()
+finally:
+    _holder.cleanup()
+    fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+    fusion_api_surface.clear_cache()
+
+section("with no table at all, none of this speaks")
+_absent = _tempfile.TemporaryDirectory()
+try:
+    fusion_api_surface.SURFACE_PATH = _Path(_absent.name) / "nothing.json"
+    fusion_api_surface.clear_cache()
+    accepts("the invented setter is not rejected without a table",
+            _SHELL_DEFS + "inp.setWallThickness(val_mm(4))")
+    check("  ...and the arity note is empty too",
+          llm.explain_fusion_error(
+              "TypeError: ShellFeatures.createInput() takes from 2 to 3 "
+              "positional arguments but 5 were given") == "")
+finally:
+    _absent.cleanup()
+    fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+    fusion_api_surface.clear_cache()
+
+raise SystemExit(report(min_checks=118))

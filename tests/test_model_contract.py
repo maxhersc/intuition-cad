@@ -578,17 +578,27 @@ check("the vision probe takes no samples parameter",
 # project and must be optional here; and a real render must be PREFERRED over
 # a synthesized one, because latency scales with payload size and a 5 KB
 # stand-in would flatter every candidate.
-_url, _note = model_bench._vision_image()
-check("with no render on disk it synthesizes one rather than skipping",
-      _url is not None and _url.startswith("data:image/"), _note)
-check("  ...and SAYS the timing flatters, so the number is not over-trusted",
-      "flatters" in _note, _note)
-
 _saved_sheet, _saved_render = llm.REVIEW_SHEET_PATH, llm.RENDER_PATH
 try:
     import tempfile
     from pathlib import Path as _Path
     _tmp = _Path(tempfile.mkdtemp(prefix="bench_vision_"))
+
+    # POINT THE PATHS AT AN EMPTY DIRECTORY FIRST. This pair used to call
+    # `_vision_image()` against the real ones, so "with no render on disk"
+    # was never the state under test: on any machine that has run the
+    # pipeline once there IS a render on disk, the function correctly
+    # returned it, and the flatters assertion failed on a working checkout
+    # while its sibling passed for the wrong reason. Establish the condition
+    # rather than assuming a machine that has never built anything.
+    llm.RENDER_PATH = _tmp / "no_iso.png"
+    llm.REVIEW_SHEET_PATH = _tmp / "no_sheet.png"
+    _url, _note = model_bench._vision_image()
+    check("with no render on disk it synthesizes one rather than skipping",
+          _url is not None and _url.startswith("data:image/"), _note)
+    check("  ...and SAYS the timing flatters, so the number is not over-trusted",
+          "flatters" in _note, _note)
+
     try:
         from PIL import Image as _Image
         _Image.new("RGB", (64, 64), (10, 20, 30)).save(_tmp / "iso.png", "PNG")

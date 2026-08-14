@@ -931,11 +931,16 @@ def _trim_recipes(text: str, focus: set[str]) -> str:
     against the whole catalog's 3,135 — and it is resent on every one of 10-40
     calls. It is also the single biggest obstacle to running this on a small
     local model. So it is the right thing to cut, and cutting it outright would
-    be the wrong way to do it: no logged plan has ever carried an action marker
-    (0 of 32) and no builder has ever called `run_action` (0 of 261 tool
-    calls), so TODAY these recipes are doing 100% of the work. Deleting them
-    would remove the only guidance the path every real build actually takes
-    has, on the strength of a mechanism no run has exercised.
+    be the wrong way to do it: a plan written in plain prose still hand-writes
+    every operation, and these recipes are the only guidance that path has.
+    When this landed no logged plan had ever carried a marker (0 of 32) and no
+    builder had ever called `run_action` (0 of 261 tool calls) — figures that
+    measured a gap in the record rather than a behaviour, since no build on
+    record post-dated the catalog. `20260813_233134` was the first that did,
+    and it marked every step of all three plans and called `run_action` 17
+    times in 40 steps; the trim fired and sent 31,963 characters instead of
+    42,866. The mechanism works. The recipes stay because a prose plan is
+    still a plan this system must build.
 
     So the cut is SELF-ACTIVATING rather than a one-time deletion: a region is
     dropped only when every action it duplicates is one this plan named. A plan

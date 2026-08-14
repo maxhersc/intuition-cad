@@ -161,6 +161,74 @@ check("  ...and places the middle point at the ends' mid-height",
       "/ 2.0)" in sweep and str(SAMPLE["sweep_handle"]["reach_mm"]) in sweep,
       "an asymmetric arc's furthest point is not the reach it states")
 
+# ── shell_body picked the SIDE of every vessel it was ever asked to hollow ───
+# Run 20260813_233134 called this action THIRTEEN times and was told
+# "shelled 'MugBody' wall 4.0 mm, volume now 25446.9 mm3" every time — the same
+# number, because the shell was doing the same wrong thing each time and
+# nothing compared it with anything.
+#
+# The cause is a tie. `max(body.faces, key=maxPoint.z)` reads the lateral face
+# of a revolved body and the top cap as equal — the side runs the full height —
+# so it returns whichever Fusion iterates first. Executed against Fusion
+# 2704.1.36 on a Ø90 x 100 cylinder: it returns the Cylinder, the shell splits
+# the body into TWO 25446.9 mm3 discs, and the script reports success.
+# The fixed template on the same body: 636172.5 -> 129194.9 mm3, one body, and
+# a top face with 2 loops (an open rim, not a lid).
+shell = _safe_render("shell_body")
+# READ THE CODE, NOT THE SOURCE TEXT. The template now carries a comment
+# explaining the wrong pick, so `"max(body.faces" not in shell` is satisfied by
+# the explanation and passes with the bug put straight back — the same trap
+# CLAUDE.md records for the PNG-prefix check, caught here the same way.
+shell_tree = ast.parse(shell)
+
+
+def _shell_calls(name):
+    return [n for n in ast.walk(shell_tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+            and n.func.id == name]
+
+
+_extremes = _shell_calls("max") + _shell_calls("min")
+check("shell_body still picks an extreme face — the not-found branch stays gone",
+      bool(_extremes),
+      "min/max over a filtered list keeps the property that made this safe")
+check("  ...but never over EVERY face, which is the pick that split the mug",
+      not any(a.args and isinstance(a.args[0], ast.Attribute)
+              and a.args[0].attr == "faces" for a in _extremes),
+      "a bounding-box tie returns the cylindrical side on every vessel")
+check("  ...it filters on PLANARITY first",
+      any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+          and n.func.id == "isinstance"
+          and "Plane" in ast.dump(n) for n in ast.walk(shell_tree)),
+      "a revolved body's side is a Cylinder and ties on maxPoint.z")
+check("  ...and on which way the face LOOKS",
+      any(isinstance(n, ast.Attribute) and n.attr == "z"
+          and isinstance(n.value, ast.Attribute) and n.value.attr == "normal"
+          for n in ast.walk(shell_tree)),
+      "planarity alone still admits a vertical flat on a prism")
+
+# A filter CAN be empty where min/max cannot, and answering that by falling
+# back to the unfiltered pick would restore the bug behind a guard.
+_raises = [n for n in ast.walk(shell_tree) if isinstance(n, ast.Raise)]
+check("  ...and RAISES rather than falling back when nothing faces that way",
+      len(_raises) >= 3 and "has no flat" in shell,
+      f"{len(_raises)} raise(s) — the empty filter, and the two guards below")
+
+# The volume guard `hole` and `cut_pocket` already carry, and the one this
+# action most needed: 13 identical successes is what a missing one looks like.
+_compares = [ast.dump(n) for n in ast.walk(shell_tree)
+             if isinstance(n, ast.Compare)]
+check("shell_body RAISES when the shell removed no material",
+      any("'after'" in c and "'before'" in c and "GtE" in c for c in _compares)
+      and "removed no material" in shell,
+      "a shell that hollowed nothing must not report success")
+check("  ...and when the body came apart into pieces",
+      any("bodies_before" in c and "Gt" in c for c in _compares),
+      "two thin discs was the observed outcome, reported as success")
+check("  ...and reports the volume it started from, not only the one it ended at",
+      "before:.1f" in shell and "after:.1f" in shell,
+      "'volume now N' cannot be read as progress by anyone, agent or human")
+
 # ── chamfer / hole / cut_pocket, the three CLAUDE.md named as the minimum ────
 # "Mandatory markers stay available, behind one condition: the catalog has to be
 # able to express a whole plan first. Chamfer is the minimum; hole and cut are
@@ -863,4 +931,4 @@ check("  ...and the marked plan's recipes were really trimmed there",
 check("  ...while the fundamentals still reached it",
       SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
 
-raise SystemExit(report(min_checks=234))
+raise SystemExit(report(min_checks=244))

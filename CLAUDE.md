@@ -909,13 +909,54 @@ have told you beforehand.
   `parse_agent_output` exactly like a builder's, so a vision model that
   answers in prose fails a run and must fail here.
 
-`VISION_CANDIDATES` is deliberately unverified against any real account —
-`_listed()` already reports `NOT LISTED` for a wrong guess rather than
-crashing, the tolerance `CANDIDATES` has always relied on, so a bad name costs
-one line of output. **Nothing here picks a winner**; this project has been
-burned twice by swapping in a catalogue name without a way to verify it (a
-retired model, an account-not-enabled model), and the rule stands: run the
-bench on the account that will use it.
+### It has now been run, and the default changed
+
+**2026-08-14, `python model_bench.py --vision --candidates`, a real 473 KB
+four-view review sheet attached, one sample each:**
+
+| model | ok | seconds |
+|---|---|---|
+| `nvidia/nemotron-nano-12b-v2-vl` | yes | **3.8** |
+| `nvidia/llama-3.1-nemotron-nano-vl-8b-v1` | yes | 4.6 |
+| `meta/llama-3.2-11b-vision-instruct` | yes | 5.4 |
+| `google/gemma-4-31b-it` | NO | 1512.3 (timeout) |
+| **`meta/llama-3.2-90b-vision-instruct`** (the old default) | **NO** | **1513.3 (timeout)** |
+| `microsoft/phi-3-vision-128k-instruct` | NO | 0.5 (404) |
+| `google/gemma-3-12b-it` | NO | 0.5 (404) |
+| `nvidia/cosmos-reason2-8b` | NO | 2.0 (404) |
+
+**1513.3 s is the same failure `20260813_233134` paid 1646.8 and 1553.3 s for,
+reproduced on demand.** That settles the diagnosis above: it is not the free
+tier's 24x queue spread, it is that model exhausting `max_retries=4,
+timeout=300.0` and never answering. `gemma-4-31b-it` doing the identical thing
+is the confirmation — a queue event does not pick the same two models twice.
+
+The default is now `nvidia/nemotron-nano-12b-v2-vl`, in `llm.py`, `.env.example`
+and the README. **A 400x change in the cost of a review**, and the first time
+this project has changed a model default on a measurement of the role that
+model actually performs.
+
+Three things to keep in mind before reading too much into it. This measures the
+**mechanical** contract — a non-empty `content` parsing as one JSON object with
+the required keys — and says nothing about whether a 12B model *reviews a
+render well*; that is the same caveat this file already attaches to the text
+bench, and it matters more here, because the whole point of the vision path is
+judgement about form. There are two working alternates a few hundred
+milliseconds behind it, which is the useful part of the table: somewhere to go
+without re-running anything. And **three of the eight returned 404** — listed
+in the catalogue, not enabled for this account — which is the failure mode this
+file already records twice, arriving again, and the reason the rule below still
+stands unchanged.
+
+`VISION_CANDIDATES` is no longer a list of guesses: every name in it was read
+back out of `client.models.list()` on a real account, which is the condition
+the first version of the list said it was waiting for. Being LISTED is still
+not being usable — the three 404s were all listed — so `_listed()` reporting
+`NOT LISTED` remains the tolerance and the probe remains what decides.
+**Nothing here picks a winner for anyone else**; this project has been burned
+twice by swapping in a catalogue name without a way to verify it (a retired
+model, an account-not-enabled model), and the rule stands: run the bench on the
+account that will use it.
 
 ## The run stops itself — every other budget in this system counts steps
 
@@ -2030,15 +2071,45 @@ for the planner to adopt them without anything being made mandatory.
 by itself the reason to.** The stated condition was that the catalog be able to
 express a whole plan; that is now met — chamfer, hole and cut were the named
 minimum, and `counterbore`, `combine`, `pattern_rectangular` and `loft` close
-the rest, so a mug, a bracket and an enclosure are all expressible. What has not
-changed is adoption: **no plan has emitted a marker (0 of 32) and no builder has
-ever called `run_action` (0 of 261 logged tool calls)**, and no geometry build on
-record post-dates the catalog at all. Blocking on a format the planner has
-never once produced would spend the whole `MAX_DESIGN_REVISIONS` budget at
-138–700 s a call and fall through to the builder anyway — `20260729_154924`'s 54
-minutes bought again, which is the same argument that keeps
-`_handle_geometry`'s D0 advisory. Tighten it once a run shows a marker actually
-being written; the incentive above is the cheaper way to get there.
+the rest, so a mug, a bracket and an enclosure are all expressible.
+
+**The adoption figures this section used to rest on are now OUT OF DATE, and
+the mechanism worked the first time it was exercised.** For a long time this
+file said *"no plan has emitted a marker (0 of 32) and no builder has ever
+called `run_action` (0 of 261 logged tool calls)"*, correctly noting that the
+catalog landed 2026-08-06 and the last logged geometry build was 2026-08-04, so
+no build on record had ever run with it present. `20260813_233134` is the first
+that did, and it is 3 for 3:
+
+| | this run |
+|---|---|
+| plans carrying markers | **3 of 3**, on **every step** (8/8, 9/9, 9/9) |
+| distinct action ids named | 8 of 13 |
+| builder `run_action` calls | **17 of 40** steps |
+| `_trim_recipes` fired | yes — 31,963 chars against 42,866 for a prose plan |
+
+So `focus_from_plan` read the markers off `1. [shell_body] Shell 'MugBody'...`
+without trouble, the self-activating trim did the **25%** cut it was written
+for (~109,000 tokens saved across the run's 40 builder calls), and the builder
+used the actions. None of that had ever been observed before. The planner was
+never the obstacle it looked like — it simply had not been asked since the
+catalog existed.
+
+**What the run also shows is that adoption is not the same as reliability**,
+and this is the more important half. `shell_body` was called **thirteen times**
+and reported `shelled 'MugBody' wall 4.0 mm, volume now 25446.9 mm3` — the same
+number — every time, because the template was removing the wrong face and
+nothing compared the result with anything. See **The shell action removed the
+side of every vessel** below. A marker adopted onto a broken template is worse
+than no marker, because `run_action` is the path the builder is told to trust.
+
+Mandatory markers still wait, but the argument has changed: it is no longer
+"the planner has never produced one" (it has), it is that ONE run is one run —
+`MIN_RUNS_PER_CONFIG` is 2 for the reason this file gives everywhere else — and
+the catalog's own templates have just been shown to need execution against real
+Fusion before they can be trusted. Get a second marked run, and get
+`fusion_selftest.py` executing every action's *outcome* rather than only its
+syntax, before blocking a plan for lacking one.
 
 ## The cheatsheet is 92% of the builder's prompt, and the cut is self-activating
 
@@ -2100,15 +2171,166 @@ needs `fusion_selftest.py` and a live Fusion — so what `test_actions` pins is
 that the template agrees with the convention the cheatsheet documents, since
 the two disagreeing is how both got in.
 
-**Worth knowing before citing the adoption figures.** No plan has emitted a
-marker (0 of 32) and no builder has ever called `run_action` (0 of 261 logged
-tool calls). That is NOT evidence that either agent rejects the catalog: the
-catalog landed 2026-08-06 13:48 and the last logged *geometry* build is
-`20260804_120111`, two days earlier — **no build on record has ever run with it
-present**. An earlier commit here read those zeros as the planner ignoring an
-instruction, and that was an overclaim. The decision above does not rest on
-them; it rests on the chamfer, which is a fact about the catalog rather than
-about adoption.
+**The old adoption figures — 0 markers of 32 plans, 0 `run_action` calls of 261
+— are SUPERSEDED, and the way they were superseded is the point.** They were
+never evidence that either agent rejected the catalog: it landed 2026-08-06
+13:48 and the last logged *geometry* build was `20260804_120111`, two days
+earlier, so no build on record had ever run with it present. An earlier commit
+read those zeros as the planner ignoring an instruction, and that was an
+overclaim. The first run that did have it — `20260813_233134` — marked **every
+step of all three plans** and called `run_action` **17 times in 40 steps**. Do
+not cite the zeros; they measured a gap in the record, not a behaviour.
+
+## The shell action removed the SIDE of every vessel, and said "success"
+
+`20260813_233134` was reported as "the shell bug that made the mug a bare
+cylinder", and the visible symptom was the builder inventing Fusion API: five
+of its thirteen failures were hand-written shell scripts, each guessing a
+different `ShellFeatures.createInput` signature, the last one a
+`TypeError: takes from 2 to 3 positional arguments but 5 were given`. The
+cheatsheet teaches the correct form, so the obvious reading is that the agent
+ignored it.
+
+**It did not. It was routing around a broken catalog action, and the action was
+telling it everything was fine.** `shell_body` ran **thirteen times** in that
+run and printed, every single time:
+
+```
+shelled 'MugBody' wall 4.0 mm, volume now 25446.9 mm3
+```
+
+The same number, thirteen times. The builder's own `thought` at step 37 says
+what it was actually seeing — *"consistently getting two thin bodies instead of
+one shelled body"* — and it spent the last eleven steps of its 40-step budget
+trying to do the shell by hand instead.
+
+**The cause is a tie, and it was verified by executing the shipped template
+against Fusion 2704.1.36 rather than by reading it.** The template picked the
+face to remove with `max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)`.
+On a Ø90 × 100 revolve:
+
+```
+face 0  Plane      maxZ=  0.0000  normal.z=-1.00
+face 1  Cylinder   maxZ= 10.0000  normal.z=n/a      <- max() returns THIS
+face 2  Plane      maxZ= 10.0000  normal.z= 1.00
+```
+
+The lateral face runs the whole height, so its `maxPoint.z` **ties** with the
+top cap's, and `max` keeps the first it meets. Shelling with the side removed
+produced `Probe` and `Probe (1)`, **25446.9 mm³ each** — the run's own number,
+reproduced exactly, and π/4 × 90² × 4 is precisely a Ø90 × 4 mm disc. Every
+logged vessel is a revolve, so this fired on all of them.
+
+Three things follow, and the third is the general lesson:
+
+- **The face is chosen by which way it LOOKS.** Planar faces whose normal
+  points the right way, then the extreme among those. `> 0.0` rather than a
+  tighter cone so a slanted rim is not rejected; a *vertical* planar face
+  (a prism's side) is excluded because its normal.z is 0. An empty filter
+  **raises** — a filter can be empty where min/max cannot, and answering that
+  by falling back to the unfiltered pick would restore the bug behind a guard.
+  Verified against real Fusion after the fix: 636172.5 → **129194.9 mm³**, ONE
+  body, top face with **2 loops** (an open rim, not a lid).
+- **It raises when nothing was hollowed, and when the body came apart.** The
+  volume guard `hole` and `cut_pocket` already carry, on the action that needed
+  it most: thirteen identical successes is exactly what a missing one looks
+  like. It now prints `volume 636172.5 -> 129194.9 mm3` rather than
+  `volume now N`, because a single number cannot be read as progress by anyone.
+- **Both cheatsheets taught the same broken pick**, and that is where it came
+  from. The `PICKING A FACE BY WHICH WAY IT LOOKS` section says in its own
+  first paragraph that a revolved body's side is a cylinder — and then gives
+  `top = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)` as the
+  **RIGHT** line. That line is now the WRONG one in both sheets, with the
+  filtered form beside it and the "print the count, never fall back" rule
+  attached. (The sheets' own SHELL recipe used *average* Z, which happens to
+  break the tie correctly — which is why the recipe worked and the general
+  advice did not, and why nobody noticed.)
+
+**The test for this reads the AST, not the source text.** The first version
+grepped for `max(body.faces` — and the fixed template contains a comment
+explaining that exact wrong pick, so the check was satisfied by the explanation
+and passed with the bug put straight back. Same trap CLAUDE.md already records
+for the PNG-prefix check. `test_actions` parses the rendered template and asks
+whether any `max`/`min` call takes `.faces` as its argument.
+
+### What a preflight could and could not have caught
+
+The task was to find whether `check_script` could have rejected these before
+the Fusion round-trip. Driven against all five failing scripts, today's
+preflight caught **none**. Three of the five are now caught, two are not, and
+the split is the interesting part:
+
+| step | what it wrote | caught? |
+|---|---|---|
+| 39 | `shellInput.setWallThickness(...)` | **yes** — preflight |
+| 40 | `shell_input.setRemoveFaces(...)` | **yes** — preflight |
+| 41 | `adsk.fusion.ShellFeatureTypes.InsideShellType` | **yes** — preflight |
+| 37 | `createInput()` — no arguments | no — see below |
+| 47 | `createInput(faces, val_mm(4), val_mm(0), False)` | no — see below |
+
+**`_unknown_member_names` is the new check, and it is a deliberately WEAKER
+claim than `_unknown_adsk_members`.** That one resolves the receiver —
+`adsk.core.VisualStyles.X` names its own class — and can say the member is
+wrong *on that class*. This one never types the receiver at all. It says only
+that the name appears nowhere in this Fusion's whole 5513-name vocabulary, is
+not an attribute of any builtin type, and is not something the script itself
+made. `face.normal` is untouched by it, correctly: `normal` is a real Fusion
+name in the wrong place, and separating those needs the receiver's type, which
+CLAUDE.md has always said is out of reach.
+
+Five things are load-bearing, and all 15 mutations of this work fail the suite:
+
+- **Measured before shipping, not reasoned about.** 174 known-good scripts —
+  every script Fusion ran successfully in the whole logged record, every
+  catalog template, every code block in both cheatsheets, and the shipped probe
+  scripts — **0 rejected**. That is the standard this file sets for any new
+  check and it is the only reason a vocabulary-wide claim is safe to make.
+- **It refuses to speak on a partial table** (`MIN_CLASSES_FOR_VOCABULARY`,
+  200). Every other reader of the surface asks a question scoped to one class,
+  so a partial table just answers fewer questions; `every_name` asks the
+  opposite question and a partial table answers it **wrongly for everything it
+  is missing**. That is the confident-rejection-of-correct-scripts failure
+  `parse_probe_output` already refuses a truncated read to avoid, and the
+  existing `test_api_surface` fixtures — which carry a handful of classes —
+  caught it immediately.
+- **A module attribute is not a class member.** `adsk.doEvents()` is in
+  `FRESH_DOCUMENT_SCRIPT`, and `adsk.fusion` legitimately holds SWIG's
+  flattened `Class_member` functions. Both shapes are skipped; that whole area
+  belongs to `_adsk_class_path`.
+- **An attribute reached through an UNDEFINED name is not reported.** The
+  undefined-name scan already names the receiver, which is the actionable half.
+  Without this the objection list doubles on every broken script.
+- **The near miss comes from member names only.** Drawn from every name, the
+  closest match to `setRemoveFaces` is the class `RemoveFeatures` — somewhere
+  the agent cannot go from the object in hand.
+
+**Steps 37 and 47 are NOT preflight-catchable, and the reason is worth
+recording so nobody tries.** The obvious check is arity, and the data kills it:
+across this Fusion's API, `createInput` has 59 distinct signatures — seven take
+**0** positional arguments, one takes 4, one takes 5, and **six take
+`*args`**. So no argument count is impossible without knowing the receiver's
+type, and the receiver here is a local (`shell_feats.createInput(...)`) that
+the source never types. A union-over-all-classes check would have been silent
+on both.
+
+So the answer travels with the ERROR instead, which costs no agent call:
+`explain_fusion_error` now answers `Class.member() takes ...` /
+`missing N required ...` with the real signature out of the table. Python's
+message names the receiver's class — the one place the type IS stated — and
+never the signature, so the only way forward from the message alone is to guess
+another arity, which is precisely what steps 37, 41 and 47 were.
+
+**And the pull path could not have answered it either, which is the sharpest
+finding in this run.** Steps 43–46 are four consecutive `lookup_api` calls with
+the **identical** query, `ShellFeatureInput`, returning **byte-identical** text
+each time — a bare member list, four agent calls, ~88,000 tokens, and no
+mention of `createInput` anywhere, because `createInput` lives on
+`ShellFeatures` and the agent asked about the input object. `lookup()` *would*
+have printed the full signature for `ShellFeatures.createInput`; nothing made
+that reachable from the question the agent actually asked. Two things worth
+doing here and not yet done: answer a repeated identical `lookup_api` with a
+notice the way `get_state` already answers with `State after: UNCHANGED`, and
+have a class lookup show signatures for the members it lists.
 
 ## Builder reliability
 
@@ -2918,12 +3140,16 @@ what this file already says when a measurement could not be taken
 plan did not state the number, so the width check is running on the plan's own
 claim with nothing to check it against. Saying "this is wrong" would be a
 claim; "this could not be checked" is what is true. **Advisory, and it has to
-be** — every plan in the record states its arc this way, and the planner is
-being asked for a format it has never yet produced (it has emitted an action
-marker in **0 of 32** plans), so blocking would spend the whole
-`MAX_DESIGN_REVISIONS` budget at 138–700 s a call and fall through to the
-builder anyway. That is `20260729_154924`'s 54 minutes bought again. Tighten it
-once a run shows the fuller form actually being written.
+be** — every plan in the record states its arc this way, so blocking would
+spend the whole `MAX_DESIGN_REVISIONS` budget at 138–700 s a call and fall
+through to the builder anyway. That is `20260729_154924`'s 54 minutes bought
+again. Tighten it once a run shows the fuller form actually being written.
+(The parallel argument that used to sit here — *"the planner has never emitted
+an action marker either"* — no longer holds: `20260813_233134` marked every
+step of all three plans the first time it was asked with a catalog present. So
+"the planner will not produce a new format" is not the reason this stays
+advisory; "no run has yet produced THIS one" is. `20260813_233134`'s arcs are
+still stated the old way.)
 
 A second unreachable guard was written and removed here, the same way the
 `0 <= span_top` floor was: `_arc_reach` checked whether the middle point lay on
