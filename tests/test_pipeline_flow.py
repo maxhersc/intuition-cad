@@ -792,8 +792,20 @@ section("a run starts from a clean sheet")
 # timeline, so this run must move before it builds anything.
 check("the run moves to a new document before building",
       any("app.documents.add" in sc for sc in SCRIPTS))
+# "Before any AGENT script" is what this has always meant and what the danger
+# actually is — an agent building into the previous run's leftovers. It was
+# expressed as `SCRIPTS[0]`, which also happened to be true while the harness
+# sent nothing of its own; the add-in check now sends one probe ahead of it.
+# So the assertion says the thing it is for: among the scripts that are not the
+# harness's own, the document move is first.
+_agent_scripts = [sc for sc in SCRIPTS if "MISSING:" not in sc]
 check("  ...and does so FIRST, before any agent script",
-      SCRIPTS and "app.documents.add" in SCRIPTS[0])
+      _agent_scripts and "app.documents.add" in _agent_scripts[0],
+      _agent_scripts[0][:80] if _agent_scripts else "(no scripts at all)")
+# And the probe comes before even that: a bridge that cannot build is not worth
+# creating a document for.
+check("  ...with the add-in check ahead of both",
+      SCRIPTS and "MISSING:" in SCRIPTS[0], SCRIPTS[0][:80] if SCRIPTS else "")
 check("  ...without deleting anything from the document it left",
       not any("deleteMe" in sc for sc in SCRIPTS))
 
@@ -1345,5 +1357,117 @@ for label, bounces_forever, expect_error in [
         check("  ...having replanned exactly once", rounds["n"] == 2,
               f"{rounds['n']} builds")
 
+section("a run checks the RUNNING add-in before it builds anything")
+# `ensure_fusion_ready` only checks the add-in ran at some POINT. Fusion holds
+# a loaded module until the add-in is stopped and re-run, so a correct file on
+# disk changes nothing — and the record carries 18 `NameError: poly /
+# profile_of` failures across 6 runs, each found one wasted build step at a
+# time. The expensive half is silent: a stale bridge also omits `bbox_fill` and
+# `base_footprint_mm2`, which makes D4 and D6 inert while the run goes on
+# reporting a coverage it no longer has.
+#
+# Driven through the REAL `run_pipeline`, because every check written against
+# `check_addin_current` alone passes with the call site deleted — the miss this
+# suite records for `_settle`, `format_history` and `_drop_settled`.
+
+_saved = (pipeline.run_script_in_fusion, pipeline.get_agent_decision,
+          pipeline.CHECK_ADDIN)
+PROBES: list[str] = []
+AGENT_CALLS: list[str] = []
+
+
+def _bridge(stdout, status="success", raises=False):
+    def _run(script):
+        if "MISSING:" in script:
+            PROBES.append(script)
+            if raises:
+                raise pipeline.PipelineError("bridge is down")
+            return {"status": status, "stdout": stdout, "state": STATE,
+                    "error": None, "render_updated": False}
+        return fake_script(script)
+    return _run
+
+
+def _watched_decision(agent, prompt, image_path=None, status=None):
+    AGENT_CALLS.append(agent)
+    return fake_decision(agent, prompt, image_path, status)
+
+
+def _run_with(bridge):
+    PROBES.clear(); AGENT_CALLS.clear()
+    pipeline.run_script_in_fusion = bridge
+    pipeline.get_agent_decision = _watched_decision
+    llm.create_run_log_dir = lambda brief: Path(tempfile.mkdtemp(prefix="ai_cad_addin_"))
+    try:
+        pipeline.run_pipeline("make me a mug")
+        return None
+    except Exception as exc:            # noqa: BLE001 — the outcome IS the test
+        return exc
+
+
+try:
+    raised = _run_with(_bridge("MISSING:poly,profile_of"))
+    check("a stale bridge stops the run",
+          isinstance(raised, pipeline.PipelineError), f"{type(raised).__name__}")
+    check("  ...leading with the reload, which is what usually fixes it",
+          "Stop, then Run" in str(raised), str(raised)[:200])
+    check("  ...and it stops BEFORE any agent call is bought",
+          AGENT_CALLS == [], str(AGENT_CALLS))
+    check("  ...having actually asked the bridge", len(PROBES) == 1,
+          f"{len(PROBES)} probes")
+    check("  ...for the names this checkout claims are injected",
+          all(n in PROBES[0] for n in ("poly", "profile_of", "val_mm")),
+          PROBES[0][:120])
+
+    # The whole point of the None/[] split. An older add-in that prints nothing
+    # recognisable must not be read as a clean bill — but nor may it stop a run
+    # on a guess, so both of these proceed.
+    raised = _run_with(_bridge("MISSING:"))
+    check("a current bridge does not stop the run", raised is None,
+          f"{type(raised).__name__}: {raised}" if raised else "")
+    check("  ...and the run went on to call agents", AGENT_CALLS != [])
+
+    raised = _run_with(_bridge("some older add-in's output"))
+    check("a bridge that reports nothing is NOT read as stale", raised is None,
+          f"{type(raised).__name__}: {raised}" if raised else "")
+    check("  ...which is why [] and None cannot be conflated",
+          llm.missing_bridge_helpers("no marker here") is None
+          and llm.missing_bridge_helpers("MISSING:") == [])
+
+    # A bridge fault must be SWALLOWED here — `refresh_state` a moment later
+    # says something more useful about it than this function could. Asserting
+    # only that the message differs is too weak: an escaping PipelineError
+    # also fails that way, and the mutation went undetected.
+    raised = _run_with(_bridge("", raises=True))
+    check("a bridge fault here does not stop the run", raised is None,
+          f"{type(raised).__name__}: {raised}" if raised else "")
+
+    # ...but a STOP request is not a bridge fault. Same distinction
+    # `stage_research` draws, and the reason the except clause names
+    # PipelineCancelled first.
+    def _cancelling(script):
+        if "MISSING:" in script:
+            raise pipeline.PipelineCancelled("user pressed stop")
+        return fake_script(script)
+
+    raised = _run_with(_cancelling)
+    check("  ...while a cancel during the probe still propagates",
+          isinstance(raised, pipeline.PipelineCancelled),
+          f"{type(raised).__name__}: {raised}" if raised else "(nothing raised)")
+
+    raised = _run_with(_bridge("MISSING:poly", status="failure"))
+    check("a failed probe does not stop the run either", raised is None,
+          f"{type(raised).__name__}: {raised}" if raised else "")
+
+    # The escape hatch, and the proof it reaches the bridge at all rather than
+    # being skipped for some unrelated reason.
+    pipeline.CHECK_ADDIN = False
+    raised = _run_with(_bridge("MISSING:poly,profile_of"))
+    check("AI_CAD_CHECK_ADDIN=0 sends no probe at all",
+          PROBES == [] and raised is None, f"{len(PROBES)} probes")
+finally:
+    (pipeline.run_script_in_fusion, pipeline.get_agent_decision,
+     pipeline.CHECK_ADDIN) = _saved
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=215))
+raise SystemExit(report(min_checks=227))

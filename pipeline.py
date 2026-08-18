@@ -2018,6 +2018,61 @@ FRESH_DOCUMENT = os.environ.get(
     "AI_CAD_FRESH_DOCUMENT", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
+#: Whether a run checks the RUNNING add-in before it builds anything.
+#: `AI_CAD_CHECK_ADDIN=0` for someone deliberately on an older bridge.
+CHECK_ADDIN = os.environ.get("AI_CAD_CHECK_ADDIN", "1").strip().lower() \
+              in {"1", "true", "yes", "on"}
+
+
+def check_addin_current() -> None:
+    """Fail fast when the RUNNING add-in is behind this checkout.
+
+    `ensure_fusion_ready` only checks that `fusion_response.json` EXISTS — that
+    the add-in ran at some point, not that the copy Fusion is holding is the
+    one this checkout expects. The difference is a whole error class:
+    `missing_injected_helper` is purely reactive, firing only after a script
+    has already failed, and `HELPER_PROBE` has always been able to answer this
+    outright but lived in `fusion_selftest.py`, which no run calls.
+
+    The record carries **18 `NameError: poly / profile_of` failures across 6
+    runs**, each discovered one wasted build step at a time at a measured
+    60-1000 s per step. That is the cheap half of the cost. The expensive half
+    is silent: a stale bridge also omits `bbox_fill` and `base_footprint_mm2`
+    from the state it exports, which makes **D4 and D6 inert** — the run goes
+    on reporting a design-check coverage it no longer has, and 7/9 MEASURED
+    quietly becomes 5/9. CLAUDE.md already calls this one root cause that looks
+    like three bugs; nothing made a run look.
+
+    RAISES rather than warning, which is not this file's usual bargain. A
+    missing file picker costs a dialog and a missing `caffeinate` costs a sleep
+    timer, so both degrade; a stale bridge costs the whole run and the fix is
+    ten seconds of Stop/Run. Warning instead would put the notice on screen and
+    then spend the next 36-61 minutes anyway, since the user cannot repair the
+    add-in without stopping the run they just started.
+
+    SILENT whenever the probe cannot actually tell, and the two cases are
+    deliberately different: `[]` means asked-and-fine, `None` means no answer
+    came back. Only a positive report of missing names stops a run — a bridge
+    error here is left to `refresh_state` a moment later, which says something
+    more useful about it than this function could.
+    """
+    if not CHECK_ADDIN:
+        return
+    names = sorted(llm.FUSION_SCRIPT_GLOBALS)
+    try:
+        response = run_script_in_fusion(llm.HELPER_PROBE_SCRIPT % (names,))
+    except PipelineCancelled:
+        raise
+    except Exception:               # noqa: BLE001 — a bridge fault is not this
+        return                      # function's to diagnose; see the docstring
+    if response.get("status") != "success":
+        return
+    missing = llm.missing_bridge_helpers(response.get("stdout", ""))
+    if not missing:                 # [] is fine, None is "could not tell"
+        return
+    raise PipelineError(llm.stale_addin_note(missing[0]))
+
+
 def start_in_clean_document(ctx: PipelineContext) -> str:
     """Move the run into an empty Fusion document if the open one is not empty.
 
@@ -3736,6 +3791,11 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     try:
         if reference_image is not None and Path(reference_image).exists():
             emit("note", text="Using the attached reference photo.")
+        # BEFORE any document is created or any agent is called: a run against
+        # a stale bridge is not the run that was asked for, and every minute
+        # spent finding that out one failed script at a time is a minute the
+        # user does not get back. See check_addin_current.
+        check_addin_current()
         ctx.refresh_state()
         # Before the first `state` event, deliberately: the GUI records its
         # revert baseline from that event, so it has to describe the document
