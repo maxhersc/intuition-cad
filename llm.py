@@ -1372,9 +1372,13 @@ def _unknown_adsk_members(tree: ast.AST) -> list[str]:
         else:
             # No near miss means the agent is not one letter out, it is in the
             # wrong place entirely — so the real members are the useful reply.
-            # Fewer than a lookup would show: several of these can land in one
-            # message, and this is a rejection the agent has to read in full.
-            listed = fusion_api_surface.describe_class(qualname, shown=16)
+            # Fewer than a lookup would show, and NAMES ONLY: several of these
+            # can land in one message and this is a rejection the agent has to
+            # read in full, so the full signature block belongs on the pull
+            # path, which was asked for and cost a step. With signatures on
+            # this one objection measured 1,431 characters.
+            listed = fusion_api_surface.describe_class(qualname, shown=16,
+                                                       signatures=False)
             hint = f" {listed}" if listed else ""
         problems[
             f"`adsk.{qualname}.{member}` does not exist — this Fusion's "

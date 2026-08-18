@@ -883,6 +883,17 @@ check("a numeric slot that is not a length says nothing",
 check("a bool is not read as a number",
       _mismatch_lit("ext.setDistanceExtent(False, val_mm(3))") == [])
 
+# The width budget on the PUSH path. This objection's own comment has always
+# said several can land in one message and the agent has to read it in full —
+# and with signatures on, one of them measured 1,431 characters. Signatures
+# belong on the pull path, which was asked for and cost a step.
+_dump = check_script("import adsk\nx = adsk.fusion.Design.wibble") or ""
+if fusion_api_surface.load() is not None:
+    check("an unknown-member objection lists names, not signature blocks",
+          "call  activateRootComponent," in _dump, _dump[:200])
+    check("  ...so it stays under the width a rejection can afford",
+          len(_dump) < 1000, f"{len(_dump)} chars")
+
 # A PARTIAL table is worse than none, and the floor is what stops it speaking.
 # `param_type` asks a question scoped to a member name rather than to a class,
 # so a table missing half the API does not answer fewer questions — it answers
@@ -924,4 +935,4 @@ with _tempfile.TemporaryDirectory() as _tmp:
 fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
 fusion_api_surface.clear_cache()
 
-raise SystemExit(report(min_checks=143))
+raise SystemExit(report(min_checks=145))
