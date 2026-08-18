@@ -258,6 +258,7 @@ class Surface:
         self._makers: dict[str, tuple[str, ...]] | None = None
         self._holders: dict[str, tuple[str, ...]] | None = None
         self._param_types: dict[tuple[str, int], str] | None = None
+        self._param_names: dict[tuple[str, int], str] | None = None
 
     @property
     def property_only_members(self) -> frozenset[str]:
@@ -491,6 +492,33 @@ class Surface:
                 and next(iter(seen)) != "?"
             }
         return self._param_types.get((member, index))
+
+    def param_name(self, member: str, index: int) -> str | None:
+        """The name EVERY class gives this positional slot, or None.
+
+        Same unanimity rule as `param_type`, and it buys the one thing the type
+        cannot: `float` covers a radius, a ratio and a tolerance alike, so a
+        bare number is a unit error in the first and perfectly ordinary in the
+        others. The NAME separates them — 25 of the 133 decidable numeric slots
+        are unanimously called `radius`, `distance`, `thickness` and the like.
+        """
+        if self._param_names is None:
+            positions: dict[tuple[str, int], set[str]] = {}
+            varargs: set[str] = set()
+            for key, raw in self._member_detail.items():
+                name = key.rpartition(".")[2]
+                fields = _positional_names(raw.partition("|")[0])
+                if fields is None:
+                    varargs.add(name)
+                    continue
+                for i, field in enumerate(fields):
+                    positions.setdefault((name, i), set()).add(field)
+            self._param_names = {
+                key: next(iter(seen))
+                for key, seen in positions.items()
+                if len(seen) == 1 and key[0] not in varargs and next(iter(seen))
+            }
+        return self._param_names.get((member, index))
 
     def search(self, query: str, limit: int = 6) -> list[tuple[str, str]]:
         """`(qualname, why)` for classes matching *query*, best first.
@@ -731,11 +759,12 @@ HOLDERS_NAMED = 8
 HOLDERS_SHOWN = 2
 
 
-def _positional_types(signature: str) -> list[str] | None:
-    """The annotation of each positional parameter, or None if it cannot say.
+def _split_parameters(signature: str) -> list[str] | None:
+    """One string per positional parameter, or None if it cannot say.
 
     None for anything with a `*` in it: a `*args` signature has no fixed
-    positions, so no claim about slot N survives it.
+    positions, so no claim about slot N survives it. Shared by the name and
+    type readers below so the two cannot disagree about where a slot is.
     """
     if not signature.startswith("("):
         return None
@@ -755,11 +784,27 @@ def _positional_types(signature: str) -> list[str] | None:
             current += char
     if current.strip():
         parts.append(current)
+    return parts
+
+
+def _positional_types(signature: str) -> list[str] | None:
+    """The annotation of each positional parameter, or None if it cannot say."""
+    parts = _split_parameters(signature)
+    if parts is None:
+        return None
     out = []
     for part in parts:
         head = part.split("=")[0]
         out.append(head.split(":")[1].strip() if ":" in head else "?")
     return out
+
+
+def _positional_names(signature: str) -> list[str] | None:
+    """The NAME of each positional parameter, or None if it cannot say."""
+    parts = _split_parameters(signature)
+    if parts is None:
+        return None
+    return [part.split("=")[0].split(":")[0].strip() for part in parts]
 
 
 def _maker_rank(qualname: str) -> tuple:

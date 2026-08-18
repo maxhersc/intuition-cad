@@ -1097,9 +1097,6 @@ def _helper_type_mismatch(tree: ast.AST) -> list[str]:
     blocks a valid build, which is the failure this file guards hardest
     against.
     """
-    surface = fusion_api_surface.load()
-    if surface is None or surface.class_count < fusion_api_surface.MIN_CLASSES_FOR_VOCABULARY:
-        return []
     # A script that defines its own `mm` is talking about something else.
     shadowed = {node.name for node in ast.walk(tree)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -1108,38 +1105,105 @@ def _helper_type_mismatch(tree: ast.AST) -> list[str]:
                  if isinstance(t, ast.Name)}
 
     problems: list[str] = []
+    for member, index, argument, wanted, _name in _typed_slots(tree):
+        if not (isinstance(argument, ast.Call)
+                and isinstance(argument.func, ast.Name)):
+            continue
+        helper = argument.func.id
+        returns = _HELPER_RETURNS.get(helper)
+        if returns is None or helper in shadowed:
+            continue
+        if wanted in _NUMERIC_TYPES and returns != "float":
+            problems.append(
+                f"`{member}(...)` argument {index + 1} is a {wanted} — a "
+                f"plain number in internal centimetres — and `{helper}()` "
+                f"returns a {returns}. Use `mm(N)` here. "
+                f"(`{helper}` is for a FEATURE input: an extent, a "
+                f"thickness, a parameter value.)"
+            )
+        elif wanted == "ValueInput" and returns != "ValueInput":
+            unit = "val_deg" if "ngle" in member else "val_mm"
+            problems.append(
+                f"`{member}(...)` argument {index + 1} is a ValueInput and "
+                f"`{helper}()` returns a {returns}. Use `{unit}(N)` here. "
+                f"(`mm()` is for SKETCH geometry, which takes plain "
+                f"numbers.)"
+            )
+    return problems
+
+
+#: A parameter whose NAME means a length in millimetres. Scoped by name and not
+#: by type because `float` covers a radius, a ratio and a tolerance alike: a
+#: bare number is a silent unit error in the first and perfectly ordinary in the
+#: others. 25 of this Fusion's 133 decidable numeric slots are named this way.
+_LENGTH_PARAM = re.compile(
+    r"(?i)(radius|diameter|distance|length|thickness|height|width|depth"
+    r"|offset|spacing)$")
+
+
+def _typed_slots(tree: ast.AST):
+    """Yield `(call, index, argument, wanted_type, wanted_name)` per argument.
+
+    Only where the table can decide the slot. Shared by the two checks below
+    so they agree about what a position is; see `Surface.param_type` for why
+    unanimity is what makes any of this sound without the receiver's type.
+    """
+    surface = fusion_api_surface.load()
+    if (surface is None
+            or surface.class_count < fusion_api_surface.MIN_CLASSES_FOR_VOCABULARY):
+        return
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)):
             continue
         member = node.func.attr
         for index, argument in enumerate(node.args):
-            if not (isinstance(argument, ast.Call)
-                    and isinstance(argument.func, ast.Name)):
-                continue
-            helper = argument.func.id
-            returns = _HELPER_RETURNS.get(helper)
-            if returns is None or helper in shadowed:
-                continue
             wanted = surface.param_type(member, index)
-            if wanted is None:
-                continue
-            if wanted in _NUMERIC_TYPES and returns != "float":
-                problems.append(
-                    f"`{member}(...)` argument {index + 1} is a {wanted} — a "
-                    f"plain number in internal centimetres — and `{helper}()` "
-                    f"returns a {returns}. Use `mm(N)` here. "
-                    f"(`{helper}` is for a FEATURE input: an extent, a "
-                    f"thickness, a parameter value.)"
-                )
-            elif wanted == "ValueInput" and returns != "ValueInput":
-                unit = "val_deg" if "ngle" in member else "val_mm"
-                problems.append(
-                    f"`{member}(...)` argument {index + 1} is a ValueInput and "
-                    f"`{helper}()` returns a {returns}. Use `{unit}(N)` here. "
-                    f"(`mm()` is for SKETCH geometry, which takes plain "
-                    f"numbers.)"
-                )
+            if wanted is not None:
+                yield (member, index, argument, wanted,
+                       surface.param_name(member, index) or "")
+
+
+def _literal_in_typed_slot(tree: ast.AST) -> list[str]:
+    """A bare number where the table says a number cannot go.
+
+    Two shapes, and the second is the dangerous one.
+
+    A literal in a `ValueInput` slot is a hard TypeError and needs no
+    judgement — `20` is not a ValueInput under any reading.
+
+    A literal in a slot the API itself calls a RADIUS or a DISTANCE is the
+    silent 10x error this file calls the most expensive bug in the system,
+    arriving by a route `_raw_dimension_values` does not cover: that one is
+    scoped to `createByReal` and the named unit sinks, so
+    `addByCenterRadius(p3d(0,0), 30)` sails through and builds a **600 mm**
+    circle, because the sketch API is in internal centimetres. Fusion reports
+    success. The cheatsheet's rule is already absolute — pass millimetres
+    through `mm()` and never pre-divide — so a literal here contradicts the
+    documented form whatever its value.
+
+    Literals ONLY. A computed value or a variable might legitimately already
+    be in centimetres, and rejecting those would block valid scripts.
+    """
+    problems: list[str] = []
+    for member, index, argument, wanted, name in _typed_slots(tree):
+        if not (isinstance(argument, ast.Constant)
+                and isinstance(argument.value, (int, float))
+                and not isinstance(argument.value, bool)):
+            continue
+        if wanted == "ValueInput":
+            unit = "val_deg" if "ngle" in (name or member) else "val_mm"
+            problems.append(
+                f"`{member}(...)` argument {index + 1} (`{name or 'it'}`) is a "
+                f"ValueInput, and `{argument.value}` is a plain number. Use "
+                f"`{unit}({argument.value})`.")
+        elif wanted in _NUMERIC_TYPES and _LENGTH_PARAM.search(name or ""):
+            problems.append(
+                f"`{member}(...)` argument {index + 1} is `{name}`, a length in "
+                f"Fusion's INTERNAL CENTIMETRES — `{argument.value}` there is "
+                f"{argument.value * 10:g} mm, not {argument.value:g} mm. Write "
+                f"`mm({argument.value})`. Fusion builds the wrong size and "
+                f"reports success, so nothing downstream will catch this.")
     return problems
 
 
@@ -1585,6 +1649,7 @@ def check_script(script: str) -> str | None:
     problems += _unknown_adsk_members(tree)
     problems += _unknown_member_names(tree)
     problems += _helper_type_mismatch(tree)
+    problems += _literal_in_typed_slot(tree)
 
     bound = _BoundNames()
     bound.visit(tree)

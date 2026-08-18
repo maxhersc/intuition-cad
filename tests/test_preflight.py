@@ -740,7 +740,10 @@ _TYPED_DETAIL = {
     # the ambiguity that makes a union-over-all-classes claim unsound, present
     # on purpose so the silence below is a real result and not an empty table.
     "fusion.UserParameters.add": "(name: str, value: ValueInput) -> adsk.fusion.UserParameter|Adds one",
-    "fusion.SomeOther.add": "(name: str, value: float) -> bool|Adds one",
+    # A DIFFERENT parameter name at slot 0, so `param_name`'s unanimity is
+    # testable at all: with both classes calling it `name` the requirement can
+    # be deleted and every check still passes.
+    "fusion.SomeOther.add": "(label: str, value: float) -> bool|Adds one",
 }
 
 
@@ -794,6 +797,12 @@ check("an AMBIGUOUS member says nothing — two classes annotate `add` different
       (check_script(_TYPE_DEFS + "root.someOther.add('w', mm(3))") or "")[:110])
 check("  ...which is the quantifier the whole check rests on",
       fusion_api_surface.load().param_type("add", 1) is None)
+check("  ...and a slot two classes NAME differently is undecidable too",
+      fusion_api_surface.load().param_name("add", 0) is None,
+      str(fusion_api_surface.load().param_name("add", 0)))
+check("  ...while one they agree on is reported",
+      fusion_api_surface.load().param_name("addByCenterRadius", 1) == "radius",
+      str(fusion_api_surface.load().param_name("addByCenterRadius", 1)))
 # Driven at the function rather than through `check_script`, because these
 # snippets deliberately name things no synthetic table can carry and the
 # vocabulary check would supply the silence instead — a silence that comes
@@ -803,6 +812,10 @@ import ast as _ast                                                # noqa: E402
 
 def _mismatch(src):
     return llm._helper_type_mismatch(_ast.parse(src))
+
+
+def _mismatch_lit(src):
+    return llm._literal_in_typed_slot(_ast.parse(src))
 
 
 check("a member the table has never heard of says nothing",
@@ -829,6 +842,47 @@ _typed.cleanup()
 fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
 fusion_api_surface.clear_cache()
 
+# ── a bare NUMBER where the table says a number cannot go ───────────────────
+# The ValueInput half is a hard TypeError. The length half is the silent 10x
+# error this project calls its most expensive bug, arriving by a third route:
+# `_double_conversions` covers a nested helper and `_raw_dimension_values`
+# covers `createByReal` and the named sinks, and neither sees
+# `addByCenterRadius(p3d(0,0), 30)` — which builds a 600 mm circle, because the
+# sketch API is in internal centimetres, and Fusion reports success.
+#
+# NO LOGGED RUN HAS HIT EITHER. Kept anyway because a silent wrong size cannot
+# appear in a failure log by construction, the claim is certain rather than
+# heuristic, and the false-positive rate is what this file actually guards —
+# measured at 0 across 414 known-good scripts.
+check("a bare number in a ValueInput slot is rejected",
+      "Use `val_mm(20)`" in (check_script(
+          _TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or ""),
+      (check_script(_TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or "")[:130])
+_silent = check_script(_TYPE_DEFS + "s.sketchCurves.sketchCircles."
+                       "addByCenterRadius(p3d(0, 0), 30)")
+check("a bare number in a slot the API calls a `radius` is rejected",
+      "mm(30)" in (_silent or ""), (_silent or "")[:150])
+check("  ...saying what it would actually have built",
+      "300 mm" in (_silent or ""), (_silent or "")[:150])
+check("  ...and that nothing downstream would have caught it",
+      "reports success" in (_silent or ""), (_silent or "")[:150])
+
+# LITERALS only. A variable or a computed value might legitimately already be
+# in centimetres, and rejecting those blocks valid scripts.
+check("a variable in the same slot says nothing",
+      _mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)") == [],
+      str(_mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)")))
+check("  ...and so does a computed one",
+      _mismatch_lit("x.addByCenterRadius(p3d(0, 0), body.volume / 2)") == [])
+# A slot whose name is not a length takes bare numbers perfectly ordinarily —
+# a count, a ratio, a tolerance — which is why the scope is the NAME and not
+# the type.
+check("a numeric slot that is not a length says nothing",
+      _mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)") == [],
+      str(_mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)")))
+check("a bool is not read as a number",
+      _mismatch_lit("ext.setDistanceExtent(False, val_mm(3))") == [])
+
 # A PARTIAL table is worse than none, and the floor is what stops it speaking.
 # `param_type` asks a question scoped to a member name rather than to a class,
 # so a table missing half the API does not answer fewer questions — it answers
@@ -848,6 +902,9 @@ fusion_api_surface.clear_cache()
 check("a table below the class floor makes no helper claim",
       _mismatch("x.addByCenterRadius(p3d(0, 0), val_mm(30))") == [],
       str(_mismatch("x.addByCenterRadius(p3d(0, 0), val_mm(30))")))
+check("  ...nor a literal one",
+      _mismatch_lit("x.addByCenterRadius(p3d(0, 0), 30)") == [],
+      str(_mismatch_lit("x.addByCenterRadius(p3d(0, 0), 30)")))
 check("  ...though the same table WOULD decide the slot if asked directly",
       fusion_api_surface.load().param_type("addByCenterRadius", 1) == "float",
       "so the silence above is the floor, not an empty table")
@@ -867,4 +924,4 @@ with _tempfile.TemporaryDirectory() as _tmp:
 fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
 fusion_api_surface.clear_cache()
 
-raise SystemExit(report(min_checks=133))
+raise SystemExit(report(min_checks=143))

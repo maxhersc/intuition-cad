@@ -2613,6 +2613,41 @@ of which no paragraph covers and none of which a model has to remember. That is
 the same trade `_double_conversions` makes, which also landed after a prose fix
 for the same reason: prose is not enforcement.
 
+### And a bare number, by a third route into the same silent 10x error
+
+`_double_conversions` covers a nested helper and `_raw_dimension_values` covers
+`createByReal` and the named unit sinks. Neither sees this:
+
+```python
+s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), 30)
+```
+
+The sketch API is in internal centimetres, so that builds a **Ø600 mm** circle
+and Fusion reports success — the family this file calls the most expensive bug
+in the system, arriving by a route nothing covered. `_literal_in_typed_slot`
+rejects it, and rejects a bare number in a `ValueInput` slot too, which is the
+same mistake read backwards and merely a hard TypeError.
+
+Scoped by the parameter's NAME, not its type, and that is the whole reason it
+can exist: `float` covers a radius, a ratio and a tolerance alike, so a bare
+number is a unit error in the first and perfectly ordinary in the others. 25 of
+this Fusion's 133 decidable numeric slots are unanimously named `radius`,
+`distance`, `thickness` and the like, and `Surface.param_name` applies the same
+unanimity rule as `param_type`. **Literals only** — a variable or a computed
+value might legitimately already be in centimetres, and rejecting those blocks
+valid scripts.
+
+**NO LOGGED RUN HAS HIT EITHER HALF, and it fires on nothing in the record —
+neither the 133 failures nor the 414 known-good scripts.** That is not the
+usual reason to keep a check here, so state the argument rather than assuming
+it. A silent wrong size cannot appear in a failure log by construction: the
+scripts this would catch are recorded as SUCCESSES with wrong geometry, and the
+only two routes into this family that anyone has noticed were each found by a
+person reading a render. The claim is certain rather than heuristic, and the
+false-positive rate — which is what this file actually guards — is measured at
+0. If it never fires, it costs nothing; the cheap failure direction is the
+right one to be on for a defect nothing downstream can detect.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
