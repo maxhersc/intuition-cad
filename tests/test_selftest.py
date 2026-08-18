@@ -310,11 +310,34 @@ class Bridge:
                                  f"RuntimeError: 3 : Bad index parameter")
                 else:
                     lines.append(f"ACTION OK {action_id}")
+            # THE SHELL BUG, reproduced as the add-in would have reported it:
+            # every action succeeds and the body count is wrong. That is the
+            # whole point — the defect cleared every bar this file set for
+            # thirteen consecutive calls, because "nothing raised" was the bar.
+            #
+            # Emitted ONLY when the script actually asks for it, which is what
+            # makes "the count is never printed" a detectable mutation: a fake
+            # that manufactured the line would report a healthy count for a
+            # selftest that had stopped measuring anything.
+            # The exact line, not `bRepBodies.count` — several TEMPLATES print
+            # that themselves, so a loose marker is true even for a script that
+            # has stopped asking, and the mutation goes undetected.
+            if "print('BODIES '" in script and self.flavour != "nocount":
+                wanted = next(n for _l, n, st in _groups()
+                              if [a for a, _ in st] == ids)
+                lines.append(
+                    f"BODIES {wanted + 1 if self.flavour == 'split' else wanted}")
             lines.append("SCRATCH CLOSED active=UsersOwnDesign")
             return {"status": "success", "stdout": "\n".join(lines),
                     "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
+
+
+def _groups():
+    """The catalog groups, imported lazily so the fake can read their counts."""
+    import fusion_selftest
+    return fusion_selftest.CATALOG_GROUPS
 
 
 def _write_stub_render(path):
@@ -555,7 +578,7 @@ section("the action catalog is actually executed, and reported per action")
 import fusion_actions as _fa  # noqa: E402
 import fusion_selftest as _cat  # noqa: E402
 
-_cat_ids = {a for _label, steps in _cat.CATALOG_GROUPS for a, _ in steps}
+_cat_ids = {a for _label, _n, steps in _cat.CATALOG_GROUPS for a, _ in steps}
 check("every catalog action has a fixture in the self-test",
       _cat_ids == set(_fa.ids()),
       f"never executed: {sorted(set(_fa.ids()) - _cat_ids)}")
@@ -563,7 +586,7 @@ check("every catalog action has a fixture in the self-test",
 # The generated scripts must be valid Python and survive the SAME preflight a
 # real build's script does — otherwise the bridge rejects them before Fusion
 # ever sees them, and the whole section reports failures that are the fixture's.
-for _label, _steps in _cat.CATALOG_GROUPS:
+for _label, _expect, _steps in _cat.CATALOG_GROUPS:
     _script = _cat.catalog_script(_steps)
     check(f"the {_label[:26]!r} group survives check_script",
           llm.check_script(_script) is None,
@@ -595,6 +618,42 @@ check("  ...with Fusion's own message, so it is actionable",
 check("  ...and the actions after it are still reported",
       broken_out.count(" built") >= len(_cat_ids) - len(_cat.CATALOG_GROUPS),
       "a group must not lose its remaining actions to one failure")
+
+# ── the OUTCOME, not just "nothing raised" ──────────────────────────────────
+# The bar this file set until now is exactly the bar the shell bug cleared:
+# valid Python, no exception, a printed result line. `shell_body` met it
+# thirteen times in 20260813_233134 while splitting the mug into two discs.
+# A body count is certain rather than estimated — a join leaves one, a 2x1
+# pattern leaves two — so it can be asserted without trusting a measurement.
+check("each group declares the body count it must leave",
+      all(isinstance(n, int) and n >= 1 for _l, n, _s in _cat.CATALOG_GROUPS),
+      str([(l[:18], n) for l, n, _ in _cat.CATALOG_GROUPS]))
+check("  ...and the vessel's is ONE, which is what the shell bug broke",
+      next(n for l, n, _ in _cat.CATALOG_GROUPS if "vessel" in l) == 1)
+check("healthy: the count is reported as correct",
+      "left 1 body" in healthy_out and "left 2 bodies" in healthy_out,
+      healthy_out[-400:])
+
+# The case the whole addition exists for: every action reports success and the
+# geometry is still wrong.
+split_out = run_selftest("split")[1]
+check("split: a group that leaves an extra body FAILS",
+      "expected 1" in split_out, split_out[-500:])
+check("  ...even though every action reported success",
+      "raised in Fusion" not in split_out,
+      "if an action had raised, the old check would already have caught it")
+check("  ...and the report says the actions lied rather than blaming one",
+      "WRONG THING quietly" in split_out, split_out[-400:])
+
+# A count that never arrives must be reported, not read as agreement. Silence
+# reading as a pass is how a measurement stops measuring without anyone
+# noticing — the failure `design_checks`' D0 rule exists for.
+nocount_out = run_selftest("nocount")[1]
+check("a group that reports no body count at all FAILS",
+      "left no body count" in nocount_out, nocount_out[-400:])
+check("  ...rather than passing on the silence",
+      "left 1 body" not in nocount_out, nocount_out[-400:])
+
 
 section("document identity is compared by isActive, because `is` and `.name` both failed live")
 # Found live against a real Fusion build, in two rounds, not by reasoning.

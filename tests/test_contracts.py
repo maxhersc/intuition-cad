@@ -351,6 +351,41 @@ check("  ...it reads them off llm at call time instead",
       all(f"llm.{n}" in PIPELINE_SRC_REF
           for n in ("MODEL", "CODE_MODEL", "REVIEW_MODEL", "VISION_MODEL")))
 
+section("what the builder is TOLD lookup_api returns vs what it returns")
+# A prompt is the only place a claim about this system can be wrong with
+# nothing failing, which is the whole reason this module exists. The builder is
+# now told the answer has four labelled parts and that `made by` is how a class
+# is constructed — so a rename in `describe_class` that left the prompt alone
+# would teach the agent to look for a section that is not there, on the one
+# tool it reaches for when it is already lost.
+#
+# Skipped without a generated table, since the tool cannot answer at all then.
+import fusion_api_surface as _surface  # noqa: E402
+
+_geo = agents.geometryAgent.INSTRUCTIONS
+if _surface.load() is None:
+    print("SKIP  no API surface table — run `python fusion_api_probe.py`")
+else:
+    _answer = llm.api_lookup("ShellFeatureInput")
+    for _label in ("call", "read", "made by"):
+        check(f"the prompt names `{_label}` and the answer has it",
+              _label in _geo and _label in _answer,
+              f"prompt={_label in _geo} answer={_label in _answer}")
+    _styles = llm.api_lookup("FeatureOperations")
+    check("the prompt names `const` and an enum class answers with it",
+          "const" in _geo and "const" in _styles, _styles[:120])
+    # The prompt tells the agent to ask about the thing it wants to MAKE, and
+    # promises the Input class will point at its collection. That is the exact
+    # question 20260813_233134 asked four times and never got answered.
+    check("  ...and the promised maker line really names the collection",
+          "ShellFeatures.createInput" in _answer,
+          _answer[_answer.find("made by"):][:120] or "(no made by line)")
+check("the prompt warns that a repeat is answered with no content",
+      "ALREADY ANSWERED" in _geo)
+check("  ...which is the string the builder loop actually emits",
+      "ALREADY ANSWERED" in PIPELINE_SRC_REF)
+
+
 section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
 order = ["ISO", *llm.RENDER_VIEW_PATHS]

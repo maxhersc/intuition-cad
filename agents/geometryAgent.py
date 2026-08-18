@@ -50,8 +50,8 @@ No markdown fences, no prose before or after. "thought" is always required.
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
 
-  Ask what this Fusion's API actually contains — a class, or whether a
-  member exists. Answered from the running Fusion's own API, not from memory.
+  Ask what this Fusion's API actually contains. Answered from the running
+  Fusion's own API, not from memory.
     {"thought": "...", "tool": "lookup_api", "query": "ShellFeatureInput"}
     {"thought": "...", "tool": "lookup_api", "query": "adsk.fusion.BRepFace.normal"}
 
@@ -103,8 +103,26 @@ small. Use it when you are about to reach for a class or member that is NOT in
 the cheatsheet below and you are genuinely unsure it exists — that is cheaper
 than a failed script. Do NOT use it to confirm something the cheatsheet already
 shows working, and do NOT call it twice in a row: two lookups with no script
-between them spend two steps and build nothing. If a member turns out wrong,
-the error you get back will name what this Fusion really has.
+between them spend two steps and build nothing. Asking the SAME thing twice is
+answered with "ALREADY ANSWERED" and no content — the table is a fixed read of
+this Fusion and cannot change between your steps.
+
+READ THE WHOLE ANSWER, because it has four parts and the one you need is
+usually not the member list:
+  call     methods, with their real signature. Count your arguments against it.
+  read     properties. Take the value; adding () is a TypeError that names the
+           VALUE and never the property, so it is hard to debug afterwards.
+  const    enum constants, e.g. adsk.fusion.FeatureOperations.CutFeatureOperation.
+  made by  what RETURNS this class. THIS is how you construct one.
+
+That last line is the one worth asking for. An `XFeatureInput` cannot tell you
+how it is built — `createInput` lives on `XFeatures`, the collection — so a
+query for the Input class answers with `made by adsk.fusion.XFeatures.
+createInput(...)` and its full signature. Ask about the thing you want to MAKE.
+
+If a member turns out wrong, the error you get back names what this Fusion
+really has, and — when you called it on the wrong object, which is the usual
+mistake — which class does have it.
 
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS  (run_action — every slot is required unless marked optional)

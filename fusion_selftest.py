@@ -164,8 +164,17 @@ def _indent(text, prefix):
 # hole, a pocket and a counterbore is a hard ask of Fusion, and a failure there
 # would be my fixture's fault rather than the template's. A false alarm on
 # correct work is the failure this project guards hardest against.
+#
+# EACH GROUP DECLARES HOW MANY BODIES IT SHOULD LEAVE, and that is not tidiness
+# — it is the one assertion that would have caught the shell bug. `shell_body`
+# ran thirteen times in 20260813_233134 printing a cheerful success line while
+# splitting the mug into two discs, and every bar this file set was cleared: it
+# was valid Python, it raised nothing, and it printed its result. "The action
+# did not raise" is exactly the standard the defect met. A body count is
+# CERTAIN rather than estimated — a join leaves one, a 2x1 pattern leaves two —
+# so it can be asserted without a measurement anybody has to trust.
 CATALOG_GROUPS = [
-    ("a plate: parameters, finishing, then the three cuts", [
+    ("a plate: parameters, finishing, then the three cuts", 2, [
         ("user_parameters", {"names": "plate_len, plate_wid, wall",
                              "values_mm": "100, 80, 3.5"}),
         ("extrude_rectangle", {"body_name": "Plate", "length_mm": 100,
@@ -186,7 +195,10 @@ CATALOG_GROUPS = [
                                  "spacing_x_mm": 140, "count_y": 1,
                                  "spacing_y_mm": 1}),
     ]),
-    ("a vessel: revolve, shell, swept handle", [
+    # ONE. A revolve makes a body, a correct shell hollows that same body, and
+    # the handle sweeps with JoinFeatureOperation. Two means the shell removed
+    # a side instead of a cap and the body came apart — the exact signature.
+    ("a vessel: revolve, shell, swept handle", 1, [
         ("revolve_profile", {"body_name": "MugBody", "rim_dia_mm": 85,
                              "foot_dia_mm": 72, "height_mm": 95}),
         ("shell_body", {"body_name": "MugBody", "wall_mm": 3.5,
@@ -195,7 +207,9 @@ CATALOG_GROUPS = [
                           "top_z_mm": 75, "bottom_z_mm": 25, "reach_mm": 35,
                           "section_dia_mm": 11}),
     ]),
-    ("a loft, and a boolean over two real bodies", [
+    # Two bodies in, one out: that is what `join` means, and a count of 2 says
+    # the combine silently did nothing.
+    ("a loft, and a boolean over two real bodies", 1, [
         ("loft", {"body_name": "Neck", "bottom_dia_mm": 60, "top_dia_mm": 30,
                   "height_mm": 40}),
         ("extrude_rectangle", {"body_name": "Base", "length_mm": 70,
@@ -228,6 +242,9 @@ def catalog_script(steps) -> str:
             + f"        print('ACTION OK {action_id}')\n"
             "    except Exception as exc:\n"
             f"        print('ACTION FAIL {action_id} ' + str(exc)[:160])\n")
+    # Printed INSIDE the try, after every action, so a group that raised part
+    # way through reports no count at all rather than a misleading one.
+    blocks.append("    print('BODIES ' + str(root.bRepBodies.count))\n")
     return (
         "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
         "try:\n"
@@ -250,7 +267,7 @@ def check_catalog() -> None:
     """
     llm.console.print("\n[bold]Action catalog[/]")
     attempted = set()
-    for label, steps in CATALOG_GROUPS:
+    for label, expect_bodies, steps in CATALOG_GROUPS:
         script = catalog_script(steps)
         ok, response = run(script, label)
         out = response.get("stdout", "")
@@ -274,6 +291,26 @@ def check_catalog() -> None:
                        f"  {action_id} built",
                        "" if f"ACTION OK {action_id}" in out
                        else "no result line — the script stopped earlier")
+
+        # The OUTCOME, as against "nothing raised". Reported once per group
+        # rather than per action because the count is a property of what the
+        # group built together, and a template that quietly split a body shows
+        # up here and nowhere else.
+        if ok:
+            counted = next((ln.split()[1] for ln in out.splitlines()
+                            if ln.startswith("BODIES ")), None)
+            if counted is None:
+                record(FAIL, f"  {label[:24]}… left no body count",
+                       "the group raised before it could be read")
+            elif counted != str(expect_bodies):
+                record(FAIL, f"  {label[:24]}… left {counted} bodies, "
+                             f"expected {expect_bodies}",
+                       "every action reported success, so something built the "
+                       "WRONG THING quietly — a shell that removed a side "
+                       "rather than a cap, or a join that did nothing")
+            else:
+                record(PASS, f"  {label[:24]}… left {expect_bodies} "
+                             f"bod{'y' if expect_bodies == 1 else 'ies'}")
 
     # The same discipline `test_actions` applies to SAMPLE: an action nobody
     # wrote a fixture for is silently unverified, which is how seven templates
