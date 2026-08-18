@@ -2468,6 +2468,151 @@ doing here and not yet done: answer a repeated identical `lookup_api` with a
 notice the way `get_state` already answers with `State after: UNCHANGED`, and
 have a class lookup show signatures for the members it lists.
 
+## The pull path could not answer the question that killed a run
+
+CLAUDE.md already recorded this as found and not fixed, at the end of the
+shell-bug section: `20260813_233134` made **four consecutive `lookup_api` calls
+with the identical query** `ShellFeatureInput`, got **byte-identical text** back
+each time — four agent calls at a measured 50.8 s and ~88,000 tokens — and the
+answer never contained `createInput`, because that member lives on
+`ShellFeatures`, the collection class. It then spent its last eleven steps
+guessing at an arity. **Every part of the answer was already on disk.**
+
+Reproduced exactly before anything was changed. The old answer was one
+alphabetical `has:` list of twelve names, no signatures, no mention of the
+maker. Four things now come out of the same table, and all 22 mutations of them
+fail `tests/test_api_surface.py`, `tests/test_preflight.py` and
+`tests/test_retry_escalation.py`:
+
+- **A member is shown as something you CALL, READ or a CONSTANT.** The flat
+  list could not make the distinction that `check_script._properties_called`
+  REJECTS scripts over — the tool whose whole purpose is "how do I use this"
+  printed `insideThickness` and `createInput` identically. `member_kind` reads
+  it off two recorded facts plus one convention **measured rather than
+  assumed**: a signature means a method (1,106 names carry one, and none of
+  them is in `property_only_members` — the two are disjoint), and a leading
+  capital means an enum constant (1,691 of the 1,747 names that are neither,
+  and no method or property-only name anywhere starts with one, 0 of 1,106 and
+  0 of 2,680). The fallback is `read`, and it is safe in the only direction
+  that matters: the 56 lowercase names it catches are properties the probe had
+  to exclude for colliding with a builtin (`count`, `index`, `size`) or one of
+  Fusion's few lowercase enum values — both are used as a VALUE, and only the
+  signature branch ever invites a call.
+- **`made by:` names what returns this type.** The universal Fusion pattern is
+  `XFeatures.createInput(...) -> XFeatureInput`, and the arrow is recorded, so
+  the link is derivable: 5 ms to index all 23,268 entries. Asked
+  `ShellFeatureInput`, the answer's last line is now
+  `made by adsk.fusion.ShellFeatures.createInput(inputEntities:
+  ObjectCollection, isTangentChain: bool = True)` — the class, the member, the
+  arity, and the `ObjectCollection` rather than a list, in one line, which is
+  everything those four lookups and eleven steps were trying to find.
+- **A repeated question is answered with a NOTICE, not the text again.**
+  A-RAG's context tracker, which `get_state` already applied to the state and
+  this did not. Keyed on the ANSWER rather than the query, which is strictly
+  stronger — `ShellFeatureInput` and `adsk.fusion.ShellFeatureInput` are one
+  question to the resolver and would defeat any normalisation of what the agent
+  typed. It names the step that answered it, says the table cannot change, and
+  points at the `made by` line, because the real mistake was the QUESTION.
+- **The width is bounded and the error path is bounded harder.** Signatures are
+  what a `lookup` is for and it cost a step to ask; an ERROR note is unasked
+  for and arrives on every failing step, where the full form measured
+  1,620–1,819 characters against 757–801 before. `describe_class(...,
+  signatures=False)` is what the error path uses — this file spends a whole
+  section on prompt growth being one of two measured causes of runs not
+  finishing, and shipping the long form there would have spent that win back.
+
+### The near-miss was searching inside the wrong class
+
+Fusion's `AttributeError` says `'Component' object has no attribute
+'userParameters'. Did you mean: 'modelParameters'?` — and **the harness was
+repeating that suggestion back**. It is wrong: `userParameters` is on `Design`,
+while `modelParameters` is a different collection that cannot add a parameter
+at all. Both Fusion's own near-miss and this file's difflib one search WITHIN
+the class that failed, so neither can say the thing that is usually true — the
+RECEIVER is the mistake, not the spelling.
+
+`holders_note` answers it from the table, and the answer is two different
+sentences chosen by how many classes carry the name. A handful means a
+misplaced member and the classes get named: `userParameters` → `adsk.fusion.
+Design`, `features` → `adsk.fusion.Component`, and even `face.normal`, which
+this file elsewhere calls out of preflight's reach, now points at
+`adsk.core.Plane`. Past `HOLDERS_NAMED` (8) the name is a PROTOCOL — 164
+classes have `itemByName` and 39 have `remove`, every one a collection — and
+the useful fact is that the receiver is not one of them, not a list of classes.
+The threshold sits in a measured gap: the two logged receiver mistakes are at 4
+holders and the two protocol members at 39 and 164.
+
+Paired with a terse list of what the object DOES let you call, because the
+holder line alone can be true and useless — `moveTo` exists only on
+`Storyboard`, which is no help to a builder holding a `BRepBody`.
+
+**Only one of the three has a live case behind it**, and the dating matters
+because this file has been wrong this way before. `'Design' object has no
+attribute 'features'` is from `20260813_233134`, the most recent run in the
+record, and nothing in either cheatsheet addresses it. The `userParameters`
+and `itemByName` cases are from 2026-07-24 and 2026-07-25 16:47, and the
+cheatsheet paragraph telling the agent that user parameters live on `design`
+landed at 17:56 that same day. Do not cite those two as evidence the prose
+failed; they measure the record before it existed.
+
+## The largest error class still reaching Fusion was a helper in the wrong slot
+
+Every failed script in the logged record was replayed through `check_script` to
+find out what it still lets past. **133 failed scripts, 36 caught, 97 through**
+— and the single biggest group was one line, sent unchanged three times running:
+
+```python
+s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), val_mm(30))
+```
+
+`val_mm` returns a `ValueInput`, which is what a FEATURE input wants; a sketch
+radius is a plain float in internal centimetres, which is `mm`. Fusion answers
+`TypeError: in method 'SketchCircles_addByCenterRadius', argument 3 of type
+'double'` — an argument index the script does not have, because SWIG counts
+`self`, and no mention of either helper.
+
+**`_helper_type_mismatch` is now the most productive check in the preflight**:
+sole catcher on **32 of the 133**, more than every other check combined (25),
+taking the catch rate from **27% to 51%**.
+
+**It is sound without knowing the receiver's type, and that is the whole
+design.** This file records the union-over-all-classes approach FAILING for
+arity — `createInput` has 59 signatures here, seven taking 0 arguments and six
+taking `*args`, so no argument count is impossible. The difference is the
+quantifier. `Surface.param_type` claims a slot only when EVERY class defining
+that member annotates it identically, and excludes any name that is `*args`
+anywhere; "every class that defines this member annotates slot 1 `float`" holds
+however the receiver resolves. 228 positions come back numeric and 160
+`ValueInput` out of 1,651, and `add`, `create` and `createInput` are all
+correctly undecidable.
+
+Two more things are load-bearing. **`?` is not a type** — a slot every class
+leaves unannotated is unanimously *unknown*, and reporting it would hand
+callers a string that looks like an answer; the test caught that. And it
+**refuses to speak below `MIN_CLASSES_FOR_VOCABULARY`**, for the reason
+`every_name` already does: this question is scoped to a member name rather than
+a class, so a partial table does not answer fewer questions, it answers them
+wrongly — reporting a slot unanimous because the class that disagrees was never
+probed. A missing-file test cannot see that; the check installs a real table
+that is simply too small.
+
+**Measured before shipping: 414 known-good scripts, 0 rejected** — every script
+Fusion ran successfully in the whole record, all 13 catalog templates, every
+code block in both cheatsheets, and `FRESH_DOCUMENT_SCRIPT`. That is the
+standard this file sets for any new check and the only reason a claim scoped to
+a member name rather than a class is safe to make.
+
+**Do NOT cite the 18 logged occurrences as a live bleed.** All 31 of them
+predate `1e1aa19` (2026-07-25 17:56), which added the cheatsheet paragraph
+naming this exact line, this exact TypeError and this exact fix — and no run
+since has hit it. The prose appears to have worked. The argument for the check
+is different and needs stating honestly: it is **general where the prose is
+specific**. It polices **219 members, of which 15 are named anywhere in either
+cheatsheet** — every sketch method and every ValueInput slot in the API, most
+of which no paragraph covers and none of which a model has to remember. That is
+the same trade `_double_conversions` makes, which also landed after a prose fix
+for the same reason: prose is not enforcement.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.

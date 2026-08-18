@@ -1056,6 +1056,93 @@ def _called_name(node: ast.AST) -> str | None:
     return None
 
 
+#: What each injected helper actually RETURNS. Read off the add-in's own
+#: definitions (`_mm` returns `float(v)/10.0`, `_val_mm` returns
+#: `ValueInput.createByString`), not guessed — and `test_contracts` already
+#: pins that this list and the add-in's injected globals cannot drift apart.
+_HELPER_RETURNS = {
+    "mm": "float", "p3d": "Point3D",
+    "val_mm": "ValueInput", "val_deg": "ValueInput",
+}
+
+#: Annotations that mean "a plain number in internal centimetres".
+_NUMERIC_TYPES = {"float", "int", "double", "short"}
+
+
+def _helper_type_mismatch(tree: ast.AST) -> list[str]:
+    """A helper whose RETURN TYPE cannot fit the slot it was passed into.
+
+    THE LARGEST ERROR CLASS STILL REACHING FUSION. Replaying every failed
+    script in the logged record through the rest of `check_script` leaves 97
+    that still get through, and 18 of them — the single biggest group — are one
+    line, sent unchanged three times in a row by one run:
+
+        s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), val_mm(30))
+
+    `val_mm` returns a `ValueInput`, which is what a FEATURE input wants; the
+    sketch API wants a plain float in internal centimetres, which is `mm`. The
+    two helpers are one character apart in the cheatsheet and Fusion answers
+    with `TypeError: in method 'SketchCircles_addByCenterRadius', argument 3 of
+    type 'double'` — a SWIG message that names an argument index the script
+    does not have (it counts `self`) and never names the helper.
+
+    Sound WITHOUT knowing the receiver's type, which is what makes it usable at
+    all: see `Surface.param_type` for why unanimity per position survives the
+    union-over-all-classes objection that killed the arity idea. The claim here
+    is only ever "every class in this Fusion that defines this member annotates
+    this slot `float`, and you passed something that is provably not one".
+
+    Silent whenever anything is unknown — no table, an undecidable position, a
+    keyword argument, a helper that has been shadowed. A false positive here
+    blocks a valid build, which is the failure this file guards hardest
+    against.
+    """
+    surface = fusion_api_surface.load()
+    if surface is None or surface.class_count < fusion_api_surface.MIN_CLASSES_FOR_VOCABULARY:
+        return []
+    # A script that defines its own `mm` is talking about something else.
+    shadowed = {node.name for node in ast.walk(tree)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    shadowed |= {t.id for node in ast.walk(tree)
+                 if isinstance(node, ast.Assign) for t in node.targets
+                 if isinstance(t, ast.Name)}
+
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)):
+            continue
+        member = node.func.attr
+        for index, argument in enumerate(node.args):
+            if not (isinstance(argument, ast.Call)
+                    and isinstance(argument.func, ast.Name)):
+                continue
+            helper = argument.func.id
+            returns = _HELPER_RETURNS.get(helper)
+            if returns is None or helper in shadowed:
+                continue
+            wanted = surface.param_type(member, index)
+            if wanted is None:
+                continue
+            if wanted in _NUMERIC_TYPES and returns != "float":
+                problems.append(
+                    f"`{member}(...)` argument {index + 1} is a {wanted} — a "
+                    f"plain number in internal centimetres — and `{helper}()` "
+                    f"returns a {returns}. Use `mm(N)` here. "
+                    f"(`{helper}` is for a FEATURE input: an extent, a "
+                    f"thickness, a parameter value.)"
+                )
+            elif wanted == "ValueInput" and returns != "ValueInput":
+                unit = "val_deg" if "ngle" in member else "val_mm"
+                problems.append(
+                    f"`{member}(...)` argument {index + 1} is a ValueInput and "
+                    f"`{helper}()` returns a {returns}. Use `{unit}(N)` here. "
+                    f"(`mm()` is for SKETCH geometry, which takes plain "
+                    f"numbers.)"
+                )
+    return problems
+
+
 def _double_conversions(tree: ast.AST) -> list[str]:
     """Find a unit helper nested inside another — always a 10x error.
 
@@ -1497,6 +1584,7 @@ def check_script(script: str) -> str | None:
     problems += _properties_called(tree)
     problems += _unknown_adsk_members(tree)
     problems += _unknown_member_names(tree)
+    problems += _helper_type_mismatch(tree)
 
     bound = _BoundNames()
     bound.visit(tree)

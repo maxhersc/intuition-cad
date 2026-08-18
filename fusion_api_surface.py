@@ -252,6 +252,12 @@ class Surface:
             data.get("member_detail") or {})
         self._every_name: frozenset[str] | None = None
         self._every_member: frozenset[str] | None = None
+        #: Return-type and member->holders indexes, built on first use. 5 ms
+        #: each over 23,268 entries on the measured table, so not worth doing
+        #: at load time for the checks that never ask.
+        self._makers: dict[str, tuple[str, ...]] | None = None
+        self._holders: dict[str, tuple[str, ...]] | None = None
+        self._param_types: dict[tuple[str, int], str] | None = None
 
     @property
     def property_only_members(self) -> frozenset[str]:
@@ -351,6 +357,140 @@ class Surface:
             return "", ""
         signature, _, doc = raw.partition("|")
         return signature, doc
+
+    def member_kind(self, qualname: str, member: str) -> str:
+        """`"call"`, `"read"` or `"const"` — how this member is USED.
+
+        The distinction the flat member list could not make, and it matters
+        because `check_script._properties_called` REJECTS a script for getting
+        it wrong: `e.pointOnEdge(0.5)` answers `TypeError: 'Point3D' object is
+        not callable`, which names the value the property already returned and
+        never the member that returned it, so there is nothing in the message
+        to act on. A tool whose whole purpose is "how do I use this" was
+        printing properties and methods in one alphabetical list.
+
+        Read off two facts the probe already recorded, plus one convention
+        measured across this whole table rather than assumed:
+
+        * a SIGNATURE means a method — 1,106 names carry one and not one of
+          them is in `property_only_members`, so the two are disjoint;
+        * a LEADING CAPITAL means an enum constant. 1,691 of the 1,747 names
+          that are neither start with one (`CutFeatureOperation`,
+          `ShadedWithVisibleEdgesOnlyVisualStyle`), and the convention holds
+          in both directions on this build: no method and no property-only
+          name starts with a capital, 0 of 1,106 and 0 of 2,680.
+
+        Everything else reads as a property, and that fallback is safe in the
+        one direction that matters. The 56 lowercase names it catches are
+        either genuine properties the probe had to leave out of
+        `property_only_members` because they collide with a builtin method
+        (`count`, `index`, `size`) or one of Fusion's few lowercase enum
+        values (`noChainedCurves`) — and both are USED the same way, as a
+        value. The display must never invite a call on something uncallable,
+        and only the signature branch does that.
+        """
+        signature, _ = self.member_detail(qualname, member)
+        if signature:
+            return "call"
+        if member[:1].isupper():
+            return "const"
+        return "read"
+
+    def makers(self, class_name: str) -> tuple[str, ...]:
+        """Qualnames of members whose RETURN TYPE is *class_name*.
+
+        "How do I get one of these" — the question a logged run asked four
+        times and was never answered. Fusion's construction pattern is
+        `XFeatures.createInput(...) -> XFeatureInput`, then
+        `XFeatures.add(input)`, so an agent holding a `ShellFeatureInput`
+        needs `ShellFeatures`, which the input class's own member list names
+        nowhere. The link is in the table: `createInput`'s recorded signature
+        ends `-> adsk.fusion.ShellFeatureInput`.
+
+        `create*` members sort first, because those are the answer to this
+        question — 66 members return an `ObjectCollection` and only `create`
+        and `createWithArray` make a fresh one.
+        """
+        if self._makers is None:
+            index: dict[str, list[str]] = {}
+            for key, raw in self._member_detail.items():
+                signature = raw.partition("|")[0]
+                if "->" not in signature:
+                    continue
+                returned = signature.rsplit("->", 1)[1].strip().rsplit(".", 1)[-1]
+                index.setdefault(returned, []).append(key)
+            self._makers = {k: tuple(sorted(v, key=_maker_rank))
+                            for k, v in index.items()}
+        return self._makers.get(class_name.rsplit(".", 1)[-1], ())
+
+    def holders(self, member: str) -> tuple[str, ...]:
+        """Every class that really does have a member spelled *member*.
+
+        The half of an AttributeError nobody was answering. Both Fusion's own
+        "Did you mean" and a difflib near-miss search WITHIN the class that
+        failed — and the agent's mistake is usually the RECEIVER, not the
+        spelling. `'Component' object has no attribute 'userParameters'`
+        happened four times in one logged run, and Fusion's own suggestion,
+        `modelParameters`, is a different thing that cannot add a parameter;
+        `userParameters` is on `Design`, which this answers directly.
+
+        Sorted `fusion` before `core` before the rest and shortest first,
+        because a builder's receiver is nearly always a modelling object.
+        """
+        if self._holders is None:
+            index: dict[str, list[str]] = {}
+            for qualname, members in self._classes.items():
+                for name in members:
+                    index.setdefault(name, []).append(qualname)
+            self._holders = {k: tuple(sorted(v, key=_holder_rank))
+                             for k, v in index.items()}
+        return self._holders.get(member, ())
+
+    def param_type(self, member: str, index: int) -> str | None:
+        """The type EVERY class annotates at this positional slot, or None.
+
+        Unanimity per POSITION, and both halves of that are load-bearing.
+
+        Per position rather than per signature, because whole signatures
+        rarely agree: `setDistanceExtent` is on 4 classes with differing
+        arities, yet all four annotate slot 1 `ValueInput`, and that is the
+        only fact a caller needs.
+
+        Unanimous, because the receiver's type is not knowable from the source
+        — `s.sketchCurves.sketchCircles.addByCenterRadius(...)` names a member
+        and never a class. CLAUDE.md records the union-over-all-classes
+        approach FAILING for arity, and the difference is the quantifier: 59
+        `createInput` signatures make no arity impossible, while "every class
+        defining this member annotates this slot `float`" is a claim that
+        holds however the receiver resolves. Names that take `*args` anywhere
+        are excluded outright for the same reason.
+
+        228 positions come back numeric and 160 `ValueInput` on the measured
+        table, out of 1,651; `add`, `create` and `createInput` are all
+        correctly undecidable and stay silent.
+        """
+        if self._param_types is None:
+            positions: dict[tuple[str, int], set[str]] = {}
+            varargs: set[str] = set()
+            for key, raw in self._member_detail.items():
+                name = key.rpartition(".")[2]
+                types = _positional_types(raw.partition("|")[0])
+                if types is None:
+                    varargs.add(name)
+                    continue
+                for i, annotation in enumerate(types):
+                    positions.setdefault((name, i), set()).add(annotation)
+            # `?` is what an UNANNOTATED parameter parses to, and it is not a
+            # type: a slot every class leaves unannotated is unanimously
+            # unknown, which is the opposite of decidable. Reporting it would
+            # hand callers a string that looks like an answer.
+            self._param_types = {
+                key: next(iter(seen))
+                for key, seen in positions.items()
+                if len(seen) == 1 and key[0] not in varargs
+                and next(iter(seen)) != "?"
+            }
+        return self._param_types.get((member, index))
 
     def search(self, query: str, limit: int = 6) -> list[tuple[str, str]]:
         """`(qualname, why)` for classes matching *query*, best first.
@@ -562,6 +702,87 @@ def property_only_members(path: Path | str | None = None) -> frozenset[str]:
 #: dump of a large class would trade one problem for the other.
 MEMBERS_SHOWN = 40
 
+#: How many call signatures a class description prints in full. Methods are
+#: the actionable part and there are few of them — the classes a builder
+#: reaches for measure 2 to 12, and the whole signature block for
+#: `ExtrudeFeatures` is 402 characters. Bounded anyway because `lookup` is
+#: spent from the same budget as a build step, so an answer that runs to a
+#: page costs the prompt what the call cost the clock.
+SIGNATURES_SHOWN = 14
+
+#: How many makers a class description names. One is the usual answer
+#: (`ShellFeatureInput` has exactly one), and a class 66 members return is not
+#: one anybody is trying to construct.
+MAKERS_SHOWN = 3
+
+#: Above this many classes carrying the same member name, "it lives on X" stops
+#: being an answer and the name is a PROTOCOL rather than a misplaced member.
+#: Measured on this table: the two logged receiver mistakes are `userParameters`
+#: (4 holders) and `features` (4), while `itemByName` is on 164 classes and
+#: `remove` on 39 — every collection has them. 8 sits in that gap with room on
+#: both sides, and past it the honest answer is a different sentence: the
+#: member belongs to a protocol this receiver does not implement.
+HOLDERS_NAMED = 8
+
+#: How many of those classes are actually named. The ranking puts the one a
+#: builder meant first (`fusion.Design` for `userParameters`,
+#: `fusion.Component` for `features`), and the tail is noise: nobody reached
+#: for `userParameters` meaning `FlatPatternProduct`.
+HOLDERS_SHOWN = 2
+
+
+def _positional_types(signature: str) -> list[str] | None:
+    """The annotation of each positional parameter, or None if it cannot say.
+
+    None for anything with a `*` in it: a `*args` signature has no fixed
+    positions, so no claim about slot N survives it.
+    """
+    if not signature.startswith("("):
+        return None
+    inner = signature[1:signature.rfind(")")]
+    if "*" in inner:
+        return None
+    parts, depth, current = [], 0, ""
+    for char in inner:
+        if char in "[(<":
+            depth += 1
+        elif char in "])>":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    if current.strip():
+        parts.append(current)
+    out = []
+    for part in parts:
+        head = part.split("=")[0]
+        out.append(head.split(":")[1].strip() if ":" in head else "?")
+    return out
+
+
+def _maker_rank(qualname: str) -> tuple:
+    """Sort key putting the members that CONSTRUCT a thing first.
+
+    `create*` before everything else, then the shortest name: `create` and
+    `createWithArray` are how an ObjectCollection is made, while `item`, `add`
+    and the 60-odd `createFromTemplate`s merely hand one back.
+    """
+    member = qualname.rsplit(".", 1)[-1]
+    return (not member.startswith("create"), len(member), qualname)
+
+
+def _holder_rank(qualname: str) -> tuple:
+    """Sort key putting the class a BUILDER is most likely to have meant first.
+
+    `fusion` before `core` before `cam` and the rest, because everything this
+    system builds is a modelling operation, and `cam.*` is a whole namespace of
+    manufacturing classes that would otherwise crowd out the answer.
+    """
+    namespace = qualname.split(".", 1)[0]
+    return ({"fusion": 0, "core": 1}.get(namespace, 2), len(qualname), qualname)
+
 
 def _member_list(members, shown: int = MEMBERS_SHOWN) -> str:
     ordered = sorted(members)
@@ -571,8 +792,27 @@ def _member_list(members, shown: int = MEMBERS_SHOWN) -> str:
 
 
 def describe_class(qualname: str, path: Path | str | None = None,
-                   shown: int = MEMBERS_SHOWN) -> str:
-    """`adsk.ns.Class has: a, b, c` — or "" when the table cannot say."""
+                   shown: int = MEMBERS_SHOWN, signatures: bool = True) -> str:
+    """What a class lets you DO — or "" when the table cannot say.
+
+    This used to be one alphabetical `has:` list, and a logged run shows what
+    that costs. Asked for `ShellFeatureInput` it answered with twelve names in
+    which a property and a method look identical, said nothing about how any of
+    them is called, and named `createInput` nowhere — because that member lives
+    on `ShellFeatures`, the collection class. The builder asked the same
+    question FOUR consecutive times, spent ~88,000 tokens on byte-identical
+    answers, then guessed at the signature across the last eleven steps of its
+    budget and never got the shell working. Every part of the answer was
+    already on disk.
+
+    *signatures* is the width budget, and it is off on the ERROR path for the
+    reason CLAUDE.md gives prompt growth a whole section: this text is unasked
+    for and arrives on every failing step, where the full form measured 1,620
+    to 1,819 characters against 757 to 801 before. A LOOKUP is asked for and
+    cost a step, so there it pays for itself. The three-way split stays in both
+    — it is names, not bulk, and it is the distinction `check_script` rejects
+    scripts over.
+    """
     surface = load(path)
     if surface is None:
         return ""
@@ -580,8 +820,33 @@ def describe_class(qualname: str, path: Path | str | None = None,
     if not members:
         return ""
     doc = surface.doc_of(qualname)
-    lead = f"`adsk.{qualname}`" + (f" — {doc}" if doc else "")
-    return f"{lead}\n  has: {_member_list(members, shown)}"
+    lines = [f"`adsk.{qualname}`" + (f" — {doc}" if doc else "")]
+
+    kinds: dict[str, list[str]] = {"call": [], "read": [], "const": []}
+    for member in sorted(members):
+        kinds[surface.member_kind(qualname, member)].append(member)
+
+    if signatures:
+        for member in kinds["call"][:SIGNATURES_SHOWN]:
+            signature, _ = surface.member_detail(qualname, member)
+            lines.append(f"  call  {member}{signature}")
+        if len(kinds["call"]) > SIGNATURES_SHOWN:
+            lines.append(f"  call  +{len(kinds['call']) - SIGNATURES_SHOWN} more")
+    elif kinds["call"]:
+        lines.append(f"  call  {_member_list(kinds['call'], shown)}")
+    # Named as values, never as calls: `e.pointOnEdge(0.5)` cost a logged run a
+    # step and answered with a TypeError naming the Point3D the property had
+    # already returned rather than the property that returned it.
+    if kinds["read"]:
+        lines.append(f"  read  {_member_list(kinds['read'], shown)}")
+    if kinds["const"]:
+        lines.append(f"  const {_member_list(kinds['const'], shown)}")
+
+    if signatures:
+        for maker in surface.makers(qualname)[:MAKERS_SHOWN]:
+            signature, _ = surface.member_detail(*maker.rsplit(".", 1))
+            lines.append(f"  made by  adsk.{maker}{signature}")
+    return "\n".join(lines)
 
 
 def members_note(class_name: str, wanted: str = "",
@@ -603,6 +868,27 @@ def members_note(class_name: str, wanted: str = "",
     if not matches:
         return ""
 
+    # THE RECEIVER FIRST, because that is usually the actual mistake and
+    # nothing was answering it. Both Fusion's own "Did you mean" and the
+    # difflib near-miss below search WITHIN the class that failed, so they can
+    # only ever offer a differently-spelled member of the wrong object. Run
+    # 20260728_213222 met `'Component' object has no attribute
+    # 'userParameters'` four times, and Fusion's suggestion — `modelParameters`
+    # — is a different collection that cannot add a user parameter at all. The
+    # member is on `Design`, and this says so.
+    receiver_note = ""
+    if wanted:
+        receiver_note = holders_note(wanted, matches[0] if matches else "", path)
+    if receiver_note:
+        # Paired with what the object DOES let you call, because the holder
+        # line alone can be true and useless: `moveTo` exists only on
+        # `Storyboard`, which is no help to a builder holding a BRepBody. The
+        # method names are the actionable half and they are cheap — five names
+        # for a BRepBody — while the properties and constants are not what an
+        # AttributeError on a called member is about.
+        return " ".join(x for x in (receiver_note,
+                                    _calls_line(matches[0], path)) if x)
+
     parts: list[str] = []
     for qualname in matches[:2]:
         members = surface.members_of(qualname) or frozenset()
@@ -614,8 +900,61 @@ def members_note(class_name: str, wanted: str = "",
                     f"`adsk.{qualname}` has no `{wanted}` — the closest real "
                     f"member is `{close[0]}`.")
                 continue
-        parts.append(describe_class(qualname, path))
+        # Names only, no signatures: see describe_class on the width budget.
+        parts.append(describe_class(qualname, path, signatures=False))
     return " ".join(p for p in parts if p)
+
+
+def _calls_line(qualname: str, path: Path | str | None = None) -> str:
+    """`adsk.ns.Class can call: a, b, c` — the methods only, or ""."""
+    surface = load(path)
+    if surface is None:
+        return ""
+    members = surface.members_of(qualname)
+    if not members:
+        return ""
+    calls = sorted(m for m in members
+                   if surface.member_kind(qualname, m) == "call")
+    if not calls:
+        return ""
+    return f"`adsk.{qualname}` can call: {_member_list(calls, MEMBERS_SHOWN)}."
+
+
+def holders_note(member: str, tried: str = "",
+                 path: Path | str | None = None) -> str:
+    """"You called it on the wrong object, it lives on X" — or "".
+
+    Two different sentences, and which one is right is decided by how many
+    classes carry the name. A handful means a misplaced member and the answer
+    is the class list. Past `HOLDERS_NAMED` the name is a PROTOCOL — 164
+    classes have `itemByName` and 39 have `remove`, every one of them a
+    collection — and naming classes would be noise where the useful fact is
+    that the receiver is not one of them.
+
+    Silent when the class that failed is itself a holder, since then the
+    receiver was right and the mistake is something else entirely.
+    """
+    surface = load(path)
+    if surface is None or not member:
+        return ""
+    holders = surface.holders(member)
+    if not holders:
+        return ""
+    if tried and tried in holders:
+        return ""
+    if len(holders) > HOLDERS_NAMED:
+        return (f"`{member}` is not a member of that object. It is a "
+                f"COLLECTION member — {len(holders)} classes in this API have "
+                f"it, all of them collections — so the receiver is wrong, not "
+                f"the name. Reach the collection first "
+                f"(`component.sketches.itemByName(...)`, not "
+                f"`sketch.itemByName(...)`).")
+    named = ", ".join(f"`adsk.{q}`" for q in holders[:HOLDERS_SHOWN])
+    return (f"`{member}` is not on that object — it is on {named}"
+            + (f" and {len(holders) - HOLDERS_SHOWN} other"
+               + ("s" if len(holders) - HOLDERS_SHOWN > 1 else "")
+               if len(holders) > HOLDERS_SHOWN else "")
+            + ". You have the wrong receiver, not the wrong name.")
 
 
 def signature_note(class_name: str, member: str,

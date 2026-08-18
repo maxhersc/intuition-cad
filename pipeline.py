@@ -2743,6 +2743,10 @@ def run_builder(
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
     # seen before, so it may legitimately need to look something up again.
     lookups = 0
+    #: Every API answer already shown this build, and the step that showed it.
+    #: Scoped the same way and for the same reason — a rebuild has a critique
+    #: the last one did not, so re-reading the table for it is not a repeat.
+    answered: dict[str, int] = {}
     steps: list[dict] = []
 
     # What the timeline held before this attempt sent anything, so the FIRST
@@ -2848,6 +2852,34 @@ def run_builder(
                 )
             else:
                 answer = llm.api_lookup(query)
+                # A-RAG's context tracker, which `get_state` above already
+                # applies to the state: a re-read is answered with a NOTICE
+                # rather than the content, and that paper's own finding is that
+                # the notice — not the token saving — is what stops the agent
+                # going back. Run 20260813_233134 asked `ShellFeatureInput`
+                # FOUR consecutive times and was served byte-identical text
+                # each time: four agent calls at 60-1000 s and ~88,000 tokens,
+                # with nothing anywhere saying it had already been told.
+                #
+                # Keyed on the ANSWER, not the query, and that is strictly
+                # stronger: `ShellFeatureInput` and `adsk.fusion.ShellFeature
+                # Input` are one question to the resolver and would defeat any
+                # normalisation of the text the agent typed.
+                if answer in answered:
+                    answer = (
+                        f"ALREADY ANSWERED — `{query}` returns exactly what "
+                        f"you were shown at step {answered[answer]}, and it "
+                        f"cannot change: this table is a fixed read of the "
+                        f"running Fusion, not a view of your design. Scroll "
+                        f"back to that step rather than asking again. If the "
+                        f"answer did not contain what you needed, the question "
+                        f"was wrong — a member you CALL lives on the "
+                        f"collection class, not on the object it returns, so "
+                        f"look up the `made by` line in that answer instead of "
+                        f"re-reading this one."
+                    )
+                else:
+                    answered[answer] = step_num
             steps.append({"tool": "lookup_api", "thought": thought,
                           "status": "success",
                           "stdout": f"lookup_api({query!r}) -> {answer}"})

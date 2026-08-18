@@ -499,4 +499,43 @@ check("the explanation survives a get_state after the failure",
           PARAM_STATE),
       "explain_fusion_error read steps[-1] and would go silent here")
 
+section("the RECEIVER answer reaches the builder on the first failure")
+# Every mechanism in this file that answers an error is only worth what it
+# renders into the prompt, and `_retry_block` is the one place that happens.
+# Driven here rather than at `explain_fusion_error`, which is the trap this
+# suite keeps recording: a check written one level down passes with the call
+# site deleted.
+#
+# The answer itself is new. Both Fusion's own "Did you mean" and the difflib
+# near-miss search WITHIN the class that failed, so they can only offer a
+# differently-spelled member of the WRONG OBJECT — and on
+# `'Component' object has no attribute 'userParameters'` Fusion's suggestion,
+# `modelParameters`, is a different collection that cannot add a parameter at
+# all. The harness was repeating that suggestion back.
+import fusion_api_surface  # noqa: E402
+
+if fusion_api_surface.load() is None:
+    print("SKIP  no generated API surface on this machine — run "
+          "`python fusion_api_probe.py` with Fusion open")
+else:
+    receiver = pipeline._retry_block([fail(tb(
+        "AttributeError: 'Design' object has no attribute 'features'"))])
+    check("the first failure already carries the explanation",
+          "Fix this specific cause" in receiver and "in a row" not in receiver)
+    check("  ...and it names the class that HAS the member",
+          "adsk.fusion.Component" in receiver, receiver[-260:])
+    check("  ...saying the receiver is what is wrong, not the spelling",
+          "wrong receiver" in receiver, receiver[-260:])
+
+    # The case where the harness was actively unhelpful: it echoed Fusion's own
+    # wrong near-miss instead of correcting it.
+    params = pipeline._retry_block([fail(tb(
+        "AttributeError: 'Component' object has no attribute 'userParameters'."
+        " Did you mean: 'modelParameters'?"))])
+    check("a wrong suggestion from Fusion is corrected, not amplified",
+          "adsk.fusion.Design" in params, params[-260:])
+    check("  ...and the harness does not repeat `modelParameters` as the fix",
+          "closest real member is `modelParameters`" not in params,
+          params[-260:])
+
 raise SystemExit(report(min_checks=95))

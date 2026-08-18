@@ -700,4 +700,171 @@ finally:
     fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
     fusion_api_surface.clear_cache()
 
-raise SystemExit(report(min_checks=118))
+# ═══════════════════════════════════════════════════════════════════════════
+# A HELPER whose return type cannot fit the slot it was passed into
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# THE LARGEST ERROR CLASS STILL REACHING FUSION, measured by replaying every
+# failed script in the logged record through this module: 18 of the 97 that
+# still got through were one line, sent unchanged three times running —
+#
+#     s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), val_mm(30))
+#
+# `val_mm` returns a ValueInput, which is what a FEATURE input wants; a sketch
+# radius is a plain float in internal centimetres, which is `mm`. Fusion
+# answers `TypeError: in method 'SketchCircles_addByCenterRadius', argument 3
+# of type 'double'` — an argument index the script does not have, because SWIG
+# counts `self`, and no mention of the helper anywhere.
+#
+# The table is built here, like the section above, so the case does not depend
+# on whether the developer has ever run `fusion_api_probe.py`.
+
+_TYPED_API = dict(_SHELL_API)
+# The receiver chain has to exist in the table too, or the vocabulary check
+# fires first and every "says nothing" case below would be silent for the
+# wrong reason — which is a silence that proves nothing.
+_TYPED_API["fusion.Sketch"] = (["sketchCurves", "profiles", "name"], [], [])
+_TYPED_API["fusion.SketchCurves"] = (["sketchCircles", "sketchLines"], [], [])
+_TYPED_API["fusion.Component"] = (_SHELL_API["fusion.Component"][0]
+                                  + ["someOther"], [], [])
+_TYPED_API["fusion.SketchCircles"] = ([], ["addByCenterRadius"], [])
+_TYPED_API["fusion.SketchLines"] = ([], ["addByTwoPoints"], [])
+_TYPED_API["fusion.ExtrudeFeatureInput"] = ([], ["setDistanceExtent"], [])
+_TYPED_API["fusion.UserParameters"] = ([], ["add"], [])
+_TYPED_API["fusion.SomeOther"] = ([], ["add"], [])
+_TYPED_DETAIL = {
+    "fusion.SketchCircles.addByCenterRadius": "(centerPoint: Base, radius: float) -> adsk.fusion.SketchCircle|Adds a circle",
+    "fusion.SketchLines.addByTwoPoints": "(startPoint: Base, endPoint: Base) -> adsk.fusion.SketchLine|Adds a line",
+    "fusion.ExtrudeFeatureInput.setDistanceExtent": "(isSymmetric: bool, distance: ValueInput) -> bool|Sets the extent",
+    # `add` disagrees across two classes, so every slot of it is undecidable —
+    # the ambiguity that makes a union-over-all-classes claim unsound, present
+    # on purpose so the silence below is a real result and not an empty table.
+    "fusion.UserParameters.add": "(name: str, value: ValueInput) -> adsk.fusion.UserParameter|Adds one",
+    "fusion.SomeOther.add": "(name: str, value: float) -> bool|Adds one",
+}
+
+
+def _install_typed():
+    padded = dict(_TYPED_API)
+    for i in range(fusion_api_surface.MIN_CLASSES_FOR_VOCABULARY + 10):
+        padded[f"fusion.Filler{i}"] = ([f"filler{i}"], [], [])
+    table = fusion_api_surface.build_table(padded, "9.9.9",
+                                           member_detail=_TYPED_DETAIL)
+    holder = _tempfile.TemporaryDirectory()
+    path = _Path(holder.name) / "surface.json"
+    path.write_text(_json.dumps(table), encoding="utf-8")
+    fusion_api_surface.SURFACE_PATH = path
+    fusion_api_surface.clear_cache()
+    return holder
+
+
+_typed = _install_typed()
+
+_TYPE_DEFS = ("s = root.sketches.add(root.xZConstructionPlane)\n"
+              "ext = root.features.extrudeFeatures.createInput(None, 0)\n")
+
+check("a ValueInput helper in a float slot is rejected",
+      "returns a ValueInput" in (check_script(
+          _TYPE_DEFS + "s.sketchCurves.sketchCircles."
+          "addByCenterRadius(p3d(0, 0), val_mm(30))") or ""),
+      "the logged line, sent unchanged three times in one run")
+check("  ...naming the helper that belongs there",
+      "Use `mm(N)`" in (check_script(
+          _TYPE_DEFS + "s.sketchCurves.sketchCircles."
+          "addByCenterRadius(p3d(0, 0), val_mm(30))") or ""))
+check("the SAME line with mm() is accepted",
+      check_script(_TYPE_DEFS + "s.sketchCurves.sketchCircles."
+                   "addByCenterRadius(p3d(0, 0), mm(30))") is None,
+      (check_script(_TYPE_DEFS + "s.sketchCurves.sketchCircles."
+                    "addByCenterRadius(p3d(0, 0), mm(30))") or "")[:120])
+
+# The other direction, which is the same mistake read backwards and would be
+# just as silent: a plain number where Fusion wants a ValueInput.
+check("a float helper in a ValueInput slot is rejected",
+      "Use `val_mm(N)`" in (check_script(
+          _TYPE_DEFS + "ext.setDistanceExtent(False, mm(20))") or ""),
+      (check_script(_TYPE_DEFS + "ext.setDistanceExtent(False, mm(20))") or "")[:120])
+check("  ...and the correct form is accepted",
+      check_script(_TYPE_DEFS + "ext.setDistanceExtent(False, val_mm(20))") is None)
+
+# SILENCE is the whole safety argument. Each of these is a slot the table
+# cannot decide, and a check that spoke here would reject valid scripts.
+check("an AMBIGUOUS member says nothing — two classes annotate `add` differently",
+      check_script(_TYPE_DEFS + "root.someOther.add('w', mm(3))") is None,
+      (check_script(_TYPE_DEFS + "root.someOther.add('w', mm(3))") or "")[:110])
+check("  ...which is the quantifier the whole check rests on",
+      fusion_api_surface.load().param_type("add", 1) is None)
+# Driven at the function rather than through `check_script`, because these
+# snippets deliberately name things no synthetic table can carry and the
+# vocabulary check would supply the silence instead — a silence that comes
+# from a different check is not evidence about this one.
+import ast as _ast                                                # noqa: E402
+
+
+def _mismatch(src):
+    return llm._helper_type_mismatch(_ast.parse(src))
+
+
+check("a member the table has never heard of says nothing",
+      _mismatch("thing.wibbleWobble(mm(3))") == [],
+      str(_mismatch("thing.wibbleWobble(mm(3))")))
+check("a Base slot says nothing — p3d fits it and so might much else",
+      _mismatch("x.addByTwoPoints(p3d(0, 0), p3d(10, 0))") == [],
+      str(_mismatch("x.addByTwoPoints(p3d(0, 0), p3d(10, 0))")))
+check("a keyword argument says nothing — only positions are decided",
+      _mismatch("x.addByCenterRadius(p3d(0, 0), radius=val_mm(30))") == [],
+      str(_mismatch("x.addByCenterRadius(p3d(0, 0), radius=val_mm(30))")))
+check("  ...but the same call positionally IS caught",
+      _mismatch("x.addByCenterRadius(p3d(0, 0), val_mm(30))") != [])
+# A script that defines its own `mm` is talking about something else entirely,
+# and the helper table's claim about the return type stops being true.
+check("a SHADOWED helper says nothing",
+      check_script("def mm(v):\n    return v\n"
+                   "ext = 1\n"
+                   "ext.setDistanceExtent(False, mm(20))") is None,
+      (check_script("def mm(v):\n    return v\next = 1\n"
+                    "ext.setDistanceExtent(False, mm(20))") or "")[:110])
+
+_typed.cleanup()
+fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+fusion_api_surface.clear_cache()
+
+# A PARTIAL table is worse than none, and the floor is what stops it speaking.
+# `param_type` asks a question scoped to a member name rather than to a class,
+# so a table missing half the API does not answer fewer questions — it answers
+# them WRONGLY, reporting a slot as unanimous because the class that disagrees
+# was never probed. That is the confident-rejection-of-correct-scripts failure
+# `MIN_CLASSES_FOR_VOCABULARY` already exists for, and a missing-file test
+# cannot see it: this one installs a real table that is simply too small.
+_padless = fusion_api_surface.build_table(
+    {"fusion.SketchCircles": ([], ["addByCenterRadius"], [])}, "9.9.9",
+    member_detail={"fusion.SketchCircles.addByCenterRadius":
+                   "(centerPoint: Base, radius: float) -> None|Adds a circle"})
+_tiny = _tempfile.TemporaryDirectory()
+_tiny_path = _Path(_tiny.name) / "surface.json"
+_tiny_path.write_text(_json.dumps(_padless), encoding="utf-8")
+fusion_api_surface.SURFACE_PATH = _tiny_path
+fusion_api_surface.clear_cache()
+check("a table below the class floor makes no helper claim",
+      _mismatch("x.addByCenterRadius(p3d(0, 0), val_mm(30))") == [],
+      str(_mismatch("x.addByCenterRadius(p3d(0, 0), val_mm(30))")))
+check("  ...though the same table WOULD decide the slot if asked directly",
+      fusion_api_surface.load().param_type("addByCenterRadius", 1) == "float",
+      "so the silence above is the floor, not an empty table")
+_tiny.cleanup()
+fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+fusion_api_surface.clear_cache()
+
+# Without a table there is no claim to make at all — the degradation every
+# reader of the surface owes: a machine that has never run the probe behaves
+# exactly as this file did before the table existed.
+with _tempfile.TemporaryDirectory() as _tmp:
+    fusion_api_surface.SURFACE_PATH = _Path(_tmp) / "absent.json"
+    fusion_api_surface.clear_cache()
+    check("with no table the helper check is silent",
+          check_script("s = 1\ns.sketchCurves.sketchCircles."
+                       "addByCenterRadius(p3d(0, 0), val_mm(30))") is None)
+fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+fusion_api_surface.clear_cache()
+
+raise SystemExit(report(min_checks=133))

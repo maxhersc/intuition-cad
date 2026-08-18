@@ -57,14 +57,73 @@ def _fake_adsk() -> types.ModuleType:
         ShadedWithVisibleEdgesOnlyVisualStyle = 3
         WireframeVisualStyle = 1
 
+    class ShellFeatureInput(Base):
+        """Defines the faces to remove and how thick to leave the wall."""
+
+        @property
+        def insideThickness(self):
+            return 0.0
+
+        @property
+        def inputEntities(self):
+            return None
+
     class ShellFeatures(Base):
         """Collection that creates shell features, which hollow out a body.
 
         A second sentence that must NOT be captured.
         """
 
-        def createInput(self, inputEntities, isTangentChain):
+        # ANNOTATED, because the return type is what links an Input class back
+        # to the collection that makes one — the question run 20260813_233134
+        # asked four times and was never answered. Real Fusion members carry
+        # these; `_signature` strips the quotes off a forward reference.
+        def createInput(self, inputEntities, isTangentChain) -> "ShellFeatureInput":
             """Creates a ShellFeatureInput defining the faces to remove."""
+            return None
+
+    class ValueInput(Base):
+        """What a FEATURE input wants, as against a sketch's plain float."""
+
+        def createByReal(self, value):
+            return None
+
+    class SketchCircles(Base):
+        """Sketch circles, whose radius is a plain number in centimetres."""
+
+        # The two annotations the largest logged error class turns on: a
+        # sketch radius is a float and a feature extent is a ValueInput, one
+        # helper apart in the cheatsheet.
+        def addByCenterRadius(self, centerPoint: "Base", radius: float):
+            return None
+
+    class ExtrudeFeatureInput(Base):
+        def setDistanceExtent(self, isSymmetric: bool, distance: "ValueInput"):
+            return True
+
+    class RevolveFeatureInput(Base):
+        """A SECOND class annotating the same member differently.
+
+        Without one, unanimity is untestable: every member in a one-class
+        fixture agrees with itself, and `param_type` returns the same answer
+        with the requirement deleted.
+        """
+
+        def setDistanceExtent(self, isSymmetric: bool, distance: float):
+            return True
+
+    class VarargsHolder(Base):
+        """A `*args` signature, which destroys every positional claim.
+
+        `addByCenterRadius` is unanimous ONLY while nothing takes it varargs;
+        this is what makes that exclusion checkable.
+        """
+
+        def widelyOverloaded(self, *args):
+            return None
+
+    class TypedTwin(Base):
+        def widelyOverloaded(self, radius: float):
             return None
 
     class Curve(Base):
@@ -90,6 +149,13 @@ def _fake_adsk() -> types.ModuleType:
     core.VisualStyles = VisualStyles
     core.Curve = Curve
     core.ShellFeatures = ShellFeatures
+    core.ShellFeatureInput = ShellFeatureInput
+    core.ValueInput = ValueInput
+    core.SketchCircles = SketchCircles
+    core.ExtrudeFeatureInput = ExtrudeFeatureInput
+    core.RevolveFeatureInput = RevolveFeatureInput
+    core.VarargsHolder = VarargsHolder
+    core.TypedTwin = TypedTwin
     core.Evaluator = Evaluator
     core.SOME_CONSTANT = 7          # not a class — must be skipped
 
@@ -148,15 +214,20 @@ check("probe emits a header", stdout.startswith(f"APISURFACE {fusion_api_surface
 check("probe emits a terminator", "APISURFACE-END" in stdout)
 
 table = fusion_api_surface.parse_probe_output(stdout)
-#: core.{Base,Point3D,VisualStyles,Curve,Evaluator,ShellFeatures} + fusion.Design
-FAKE_CLASS_COUNT = 7
+#: core.{Base,Point3D,VisualStyles,Curve,Evaluator,ShellFeatures,
+#: ShellFeatureInput,SketchCircles,ExtrudeFeatureInput,ValueInput,
+#: RevolveFeatureInput,VarargsHolder,TypedTwin} + fusion.Design
+FAKE_CLASS_COUNT = 14
 table_classes = fusion_api_surface.parse_probe_output(stdout)["class_members"]
 check("probe found both namespaces' classes",
       table["class_count"] == FAKE_CLASS_COUNT, f"got {table['class_count']}")
 check("it found them by name",
       set(table_classes) == {"core.Base", "core.Point3D", "core.VisualStyles",
                              "core.Curve", "core.Evaluator", "fusion.Design",
-                             "core.ShellFeatures"},
+                             "core.ShellFeatures", "core.ShellFeatureInput",
+                             "core.SketchCircles", "core.ExtrudeFeatureInput",
+                             "core.ValueInput", "core.RevolveFeatureInput",
+                             "core.VarargsHolder", "core.TypedTwin"},
       ", ".join(sorted(table_classes)))
 check("a non-module in adsk is skipped",
       not any(k.startswith("doEvents") for k in table["class_members"]))
@@ -496,6 +567,103 @@ with TemporaryDirectory() as tmp:
     check("resolve returns nothing for an unknown class",
           fusion_api_surface.load().resolve("Nonesuch") == [])
 
+    # ── the class answer says how each member is USED ───────────────────────
+    # Run 20260813_233134 asked `ShellFeatureInput` four consecutive times and
+    # got twelve names in one alphabetical list, no signatures, and no mention
+    # of `createInput` — which lives on the collection class. Four agent calls,
+    # ~88,000 tokens, then eleven steps guessing at an arity. All of it was
+    # already in this table.
+    surf = fusion_api_surface.load()
+    answer = llm.api_lookup("ShellFeatureInput")
+    check("a method is shown as something you CALL, with its signature",
+          "call  cast(" in answer or "call  classType(" in answer, answer)
+    check("  ...and a property as something you READ",
+          "read " in answer and "insideThickness" in answer, answer)
+    # The distinction check_script REJECTS scripts over: `e.pointOnEdge(0.5)`
+    # answers with a TypeError naming the Point3D the property already
+    # returned, never the property. The tool for "how do I use this" could not
+    # tell the agent which of the two a name was.
+    check("  ...so a property is never offered as callable",
+          "call  insideThickness" not in answer, answer)
+    styles = llm.api_lookup("VisualStyles")
+    check("an enum constant is separated from both", "const " in styles, styles)
+    check("  ...and is not offered as a property to read",
+          "read  ShadedWithVisibleEdgesOnly" not in styles, styles)
+
+    # THE line the run needed. `ShellFeatureInput` cannot say how it is built;
+    # its maker's recorded return type can, and carries the arity in the same
+    # breath.
+    check("the answer names what MAKES this class",
+          "made by" in answer and "ShellFeatures.createInput" in answer, answer)
+    check("  ...with the signature, which is the arity that beat that run",
+          "inputEntities" in answer.split("made by")[1], answer)
+    check("makers() is derived from the recorded return type",
+          surf.makers("ShellFeatureInput") == ("core.ShellFeatures.createInput",),
+          str(surf.makers("ShellFeatureInput")))
+    check("  ...and is silent for a class nothing returns",
+          surf.makers("VisualStyles") == (), str(surf.makers("VisualStyles")))
+
+    check("member_kind: a signature means a method",
+          surf.member_kind("core.ShellFeatures", "createInput") == "call")
+    check("member_kind: a leading capital means a constant",
+          surf.member_kind("core.VisualStyles",
+                           "ShadedWithVisibleEdgesOnlyVisualStyle") == "const")
+    check("member_kind: everything else reads as a property",
+          surf.member_kind("core.Curve", "pointOnEdge") == "read")
+    # `count` is a Fusion property AND a builtin method, so the probe leaves it
+    # out of property_only_members — the capital rule is what still files it
+    # correctly, and getting this wrong tells the agent to CALL it.
+    check("  ...including one the probe had to leave out of property_only",
+          "count" not in surf.property_only_members
+          and surf.member_kind("core.Curve", "count") == "read")
+
+    # ── the receiver, which is the mistake nothing was answering ────────────
+    # Both Fusion's own "Did you mean" and a difflib near-miss search WITHIN
+    # the class that failed. `'Component' object has no attribute
+    # 'userParameters'` happened four times in one logged run and Fusion's own
+    # suggestion, `modelParameters`, is a different collection that cannot add
+    # a parameter at all.
+    note = fusion_api_surface.holders_note("createInput", "core.Curve")
+    check("a misplaced member names the class that HAS it",
+          "ShellFeatures" in note and "wrong receiver" in note, note)
+    check("  ...and stays silent when the receiver was already right",
+          fusion_api_surface.holders_note("createInput",
+                                          "core.ShellFeatures") == "")
+    check("  ...and when nothing in the API has the name at all",
+          fusion_api_surface.holders_note("noSuchMemberAnywhere") == "")
+    check("holders() finds every class carrying a name",
+          set(surf.holders("cast")) >= {"core.Point3D", "fusion.Design"},
+          str(surf.holders("cast")))
+
+    # ── positional types, the claim the receiver need not be known for ──────
+    check("a unanimous positional type is reported",
+          surf.param_type("addByCenterRadius", 1) == "float",
+          str(surf.param_type("addByCenterRadius", 1)))
+    # Two classes annotate `setDistanceExtent` slot 1 differently, so nothing
+    # can be claimed about it without knowing the receiver — which is the whole
+    # objection this quantifier answers, and the mutation that deletes it
+    # passes any fixture where every member lives on one class.
+    check("  ...and a DISAGREEING slot says nothing at all",
+          surf.param_type("setDistanceExtent", 1) is None,
+          str(surf.param_type("setDistanceExtent", 1)))
+    # One `*args` signature anywhere destroys every positional claim about the
+    # name, even where another class annotates it perfectly.
+    check("  ...nor does a name that is varargs on ANY class",
+          surf.param_type("widelyOverloaded", 0) is None,
+          str(surf.param_type("widelyOverloaded", 0)))
+    check("  ...and an unannotated slot says nothing",
+          surf.param_type("createInput", 0) is None,
+          str(surf.param_type("createInput", 0)))
+    check("  ...nor does a slot nobody has",
+          surf.param_type("addByCenterRadius", 9) is None)
+    # A `*args` signature has no fixed positions, so no claim about slot N
+    # survives one — this is the quantifier that makes the whole check sound.
+    check("a varargs signature is refused outright",
+          fusion_api_surface._positional_types("(*args) -> None") is None)
+    check("  ...while a plain one parses",
+          fusion_api_surface._positional_types("(a: float, b: int = 2)")
+          == ["float", "int"])
+
 _uninstall_table()
 
 with TemporaryDirectory() as tmp:
@@ -561,4 +729,4 @@ with TemporaryDirectory() as tmp:
     check("the probe passes check_script", verdict is None, (verdict or "").strip())
 _uninstall_table()
 
-raise SystemExit(report(min_checks=90))
+raise SystemExit(report(min_checks=110))

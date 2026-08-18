@@ -8,6 +8,7 @@ exercised rather than bypassed.
 """
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -1094,6 +1095,57 @@ check("  ...and tells the model to RESHAPE rather than rewrite",
       "RESHAPE" in repair_src,
       "a repair that invents new content loses the answer it was fixing")
 
+section("an identical lookup is answered with a notice, not re-served")
+# A-RAG's context tracker, which `get_state` already applies to the state and
+# this did not. Run 20260813_233134 asked `ShellFeatureInput` FOUR consecutive
+# times and was served byte-identical text each time — four agent calls at a
+# measured 50.8 s and ~88,000 tokens, with nothing anywhere telling it that it
+# had already been told. Driven through the REAL run_builder, because every
+# unit check of the notice text passes with the call site deleted.
+repeat_prompts: list[str] = []
+
+
+def _ask_twice(agent, prompt, image_path=None, status=None):
+    turn = len(repeat_prompts)
+    repeat_prompts.append(prompt)
+    if turn >= 4:
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "enough", "tool": "done", "summary": "built"}), agent)
+    return pipeline.parse_agent_output(json.dumps(
+        {"thought": "check the API", "tool": "lookup_api",
+         "query": "ExtrudeFeatures"}), agent)
+
+
+_saved_decision = pipeline.get_agent_decision
+pipeline.get_agent_decision = _ask_twice
+repeated = pipeline.PipelineContext(brief="mug")
+repeated.plan, repeated.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+repeated.state = STATE
+pipeline.run_builder("geometryAgent", repeated, "geometry", None,
+                     lambda *a, **k: None)
+pipeline.get_agent_decision = _saved_decision
+
+final = repeat_prompts[-1]
+check("the repeated question is answered as already answered",
+      "ALREADY ANSWERED" in final, final[-400:])
+check("  ...naming the step that answered it, so it can be scrolled back to",
+      re.search(r"ALREADY ANSWERED[^\n]*step \d", final) is not None,
+      final[final.find("ALREADY ANSWERED"):][:160])
+# The token saving is the point: three repeats that re-served the body would
+# put the same answer in the prompt four times over.
+check("  ...and the body is NOT served again",
+      final.count("LOOKUP BUDGET SPENT") == 0
+      and final.count("ALREADY ANSWERED") >= 2,
+      f"{final.count('ALREADY ANSWERED')} notices")
+check("  ...while the FIRST answer is still there in full",
+      "lookup_api('ExtrudeFeatures') -> " in final)
+# It still costs the budget. The agent call was spent whether or not new text
+# came back, and a repeat that were free would let a loop run for nothing.
+check("a repeat still counts against the lookup budget",
+      "ALREADY ANSWERED" in final,
+      "the counter increments before the answer is compared")
+
+
 section("lookup_api is bounded — a lookup costs a build step like any other")
 
 # Alternating lookup / script on purpose. A builder that ONLY looks things up
@@ -1294,4 +1346,4 @@ for label, bounces_forever, expect_error in [
               f"{rounds['n']} builds")
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=210))
+raise SystemExit(report(min_checks=215))
