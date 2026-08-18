@@ -2683,6 +2683,65 @@ written, and this file's rule is that a claim about live Fusion is worth
 nothing until executed. Run `python fusion_selftest.py` with Fusion open before
 citing it.
 
+## A run never checked the add-in it was about to build through
+
+`ensure_fusion_ready()` checks that `fusion_response.json` EXISTS — that the
+add-in ran at some point. It says nothing about whether the copy Fusion is
+holding is the one this checkout expects, and Fusion keeps a loaded module in
+memory until the add-in is stopped and re-run, so a correct file on disk
+changes nothing by itself.
+
+Everything needed to answer this already existed and nothing called it.
+`HELPER_PROBE` has lived in `fusion_selftest.py` since that file was written,
+but no RUN invokes it; `missing_injected_helper` is purely reactive, firing
+only after a script has already failed. So a stale bridge was discovered one
+wasted build step at a time, at a measured 60-1000 s each.
+
+**The record carries 18 `NameError: poly / profile_of` failures across 6
+runs**, and that is the cheap half of the cost. The expensive half is silent: a
+stale bridge also omits `bbox_fill` and `base_footprint_mm2` from the state it
+exports, which makes **D4 and D6 inert** — 7/9 MEASURED quietly becomes 5/9
+while the run goes on reporting the coverage it no longer has. This file
+already called it one root cause that looks like three bugs; what was missing
+is that nothing looked.
+
+`check_addin_current()` runs the probe once, before anything is built. Four
+things are load-bearing, and all 7 mutations fail `tests/test_pipeline_flow.py`:
+
+- **It RAISES rather than warning**, which is not this file's usual bargain. A
+  missing file picker costs a dialog and a missing `caffeinate` costs a sleep
+  timer, so both degrade; a stale bridge costs the whole run. Warning would put
+  the notice on screen and then spend the next 36-61 minutes anyway, because
+  the user cannot repair the add-in without stopping the run they just started
+  — and the repair is ten seconds of Stop/Run.
+- **`[]` and `None` are different answers and must not be conflated.** `[]` is
+  asked-and-fine; `None` is "no recognisable answer came back", which is what
+  an older add-in printing nothing looks like. Reading `None` as `[]` lets
+  exactly the configuration this exists to catch report a clean bill, and
+  reading it as "stale" would stop a run on a guess. Only a POSITIVE report of
+  missing names stops anything.
+- **It is before `start_in_clean_document`**, because a bridge that cannot
+  build is not worth creating a document for — and inside `run_pipeline`'s
+  `try`, so a run that dies here still writes its `summary.txt`.
+- **A bridge fault is swallowed and a CANCEL is not.** A dead bridge is left to
+  `refresh_state` a moment later, which says something more useful about it
+  than this function could; a stop request is not a bridge fault, the same
+  distinction `stage_research` draws.
+
+One pre-existing assertion had to change and the change is worth knowing.
+`test_pipeline_flow` pinned the fresh-document move as `SCRIPTS[0]` under the
+label *"before any AGENT script"* — true only while the harness sent nothing of
+its own. It now asserts what it always meant: among the scripts that are not
+the harness's own probe, the document move is first. Weakening it to "somewhere
+before" would have lost the guarantee; the probe ordering is pinned separately.
+
+The trap worth recording: the bridge-fault case was first asserted as *"the
+message is not the stale one"*, which an ESCAPING `PipelineError` also
+satisfies — so the mutation that lets it escape went undetected. It asserts the
+run completes.
+
+`AI_CAD_CHECK_ADDIN=0` turns it off.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.

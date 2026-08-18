@@ -627,6 +627,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch the product photo off the page and show it to the researcher. Needs Pillow; switches itself off without it. |
+| `AI_CAD_CHECK_ADDIN` | `1` | Check the **running** Fusion add-in before a run builds anything. Fusion holds a loaded module until the add-in is stopped and re-run, and a stale bridge fails as `NameError: poly` *and* silently drops two of the nine design checks. Costs one bridge round-trip; stops the run with the fix rather than warning. |
 | `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted — the old document stays open in its own tab. Set to `0` only to build into a document you've set up yourself. |
 | `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one design run (90 min). A run that spends it stops itself and writes its summary, instead of being killed by you and writing nothing. Time spent waiting on your answer isn't charged. `0` removes the ceiling. |
 | `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. Off by default — no logged run has ever ended for want of tokens. |

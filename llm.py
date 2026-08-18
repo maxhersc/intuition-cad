@@ -1746,6 +1746,35 @@ def missing_injected_helper(error: str) -> str | None:
     return None
 
 
+#: The probe that asks the RUNNING bridge which injected names it really has.
+#: One statement per line and `present` captured OUTSIDE the comprehension:
+#: `dir()` inside one returns the comprehension's own scope in Python 3, which
+#: reported every name missing — including `adsk` and `root` — and told the user
+#: a perfectly fresh add-in was out of date. That bug shipped once because the
+#: only test drove a mocked bridge that matched the script by substring and
+#: never ran it.
+HELPER_PROBE_SCRIPT = (
+    "present = set(globals()) | set(dir())\n"
+    "missing = [n for n in %r if n not in present]\n"
+    "print('MISSING:' + ','.join(missing))"
+)
+
+
+def missing_bridge_helpers(stdout: str) -> list[str] | None:
+    """The helpers the running add-in did not inject, or None if it cannot say.
+
+    None and an empty list are DIFFERENT answers and the caller must not
+    conflate them: `[]` is "asked and everything is there", `None` is "the
+    probe did not report", which happens whenever the bridge errored or an
+    older add-in printed nothing recognisable. Reading None as `[]` would let
+    exactly the configuration this exists to catch report a clean bill.
+    """
+    for line in (stdout or "").splitlines():
+        if line.startswith("MISSING:"):
+            return [n for n in line[len("MISSING:"):].split(",") if n]
+    return None
+
+
 def stale_addin_note(helper: str) -> str:
     """What to tell the user when the bridge is behind this checkout.
 
