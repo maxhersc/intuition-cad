@@ -66,6 +66,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import llm  # noqa: E402  (after load_dotenv, same as the rest of the project)
+import providers  # noqa: E402  (ditto — OLLAMA_* are read from .env too)
 # The pipeline's OWN parser, not a stricter stand-in. It tolerates a fence and
 # prose around a single object, so a model that says "Here is the JSON:" before
 # emitting it is fine in production — and a bench that rejected that would
@@ -584,6 +585,9 @@ def main() -> int:
     parser.add_argument("--vision", action="store_true",
                         help="probe the VISION model with an image attached, "
                              "the way the reviewers actually call it")
+    parser.add_argument("--local", action="store_true",
+                        help="bench the Ollama provider (`/local`) instead of "
+                             "the configured NVIDIA one")
     args = parser.parse_args()
     if args.final and not args.design:
         parser.error("--final applies to --design")
@@ -591,12 +595,29 @@ def main() -> int:
         parser.error("--vision and --design probe different things; run them "
                      "separately")
 
+    # BEFORE anything reads llm.MODEL. The whole bench runs through
+    # `llm._get_client()`, so switching the provider here points every probe
+    # below at Ollama with no other change — which is the point of the switch
+    # being one object rather than a set of environment variables.
+    if args.local:
+        llm.use_provider(providers.local())
+    print(f"provider: {llm.ACTIVE.summary()}")
+
     configured = [
-        ("NVIDIA_MODEL (reasoning agents)", llm.MODEL),
-        ("NVIDIA_CODE_MODEL (builders)", llm.CODE_MODEL),
+        ("reasoning agents", llm.MODEL),
+        ("builders", llm.CODE_MODEL),
     ]
     if args.vision:
-        configured = [("NVIDIA_VISION_MODEL (reviewers)", llm.VISION_MODEL)]
+        if not llm.VISION_MODEL:
+            # Not an empty run: a provider with no vision model is exactly what
+            # `pipeline.call_vision_model` now refuses to call, so a bench that
+            # quietly probed nothing would report a clean sheet for a review
+            # path that does not exist.
+            print(f"{llm.ACTIVE.host} has no vision model — there is nothing "
+                  f"for --vision to probe. The reviewers read the measured "
+                  f"state only on this provider.")
+            return 1
+        configured = [("reviewers", llm.VISION_MODEL)]
     wanted = list(args.models)
     if not wanted or args.candidates:
         wanted += [m for _, m in configured]
@@ -664,6 +685,14 @@ def main() -> int:
     # measured under answers in `reasoning_content`, every agent reads an empty
     # `content`, and the run dies looking like an outage — which is exactly the
     # trap `llm.message_text` exists to name.
+    # Named for the provider that was actually measured. `NVIDIA_MODEL=` is
+    # the wrong instruction after `--local` — that variable does not reach the
+    # local provider at all, and following it would point the CLOUD roles at a
+    # model only this machine can serve.
+    if args.local:
+        print(f"Reach it with /local in the UI. To make it the local default: "
+              f"OLLAMA_MODEL={best} in .env, or /local {best} for one session.")
+        return 0
     print("Set it in .env, e.g.  NVIDIA_MODEL=" + best)
     if args.no_think:
         print("...and NVIDIA_NO_THINK=1, which is how it was measured here. "

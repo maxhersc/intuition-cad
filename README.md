@@ -200,6 +200,8 @@ Neither absence stops a run.
 | | |
 |---|---|
 | `/image` | attach a reference photo — opens the desktop's file picker |
+| `/cloud` | run the models on NVIDIA — the default |
+| `/local` | run them on `qwen2.5-coder:7b` through Ollama |
 | `/awake` | keep the machine awake until the run ends (macOS) |
 | `/stop` | stop the current run (or press ctrl-c) |
 | `/clear` | clear the screen |
@@ -224,6 +226,55 @@ design gate see it while they decide and vet the form, and it becomes the
 request needs, which nothing could compare against before. The picker needs a
 desktop session and the downscaling needs `pillow`; without either the command
 still takes a path and the run is otherwise unchanged.
+
+**`/cloud` and `/local` switch where the models run**, and they are two words
+for two configurations rather than a `/model <name>` — because a model name is
+not what changes. Moving to Ollama moves the base URL, the API key (there is
+none), the retry budget, the `/no_think` system turn and whether there is a
+vision model at all, and this project's own notes are emphatic that those move
+together or land on a combination nothing has measured.
+
+It is the same `openai` client against Ollama's OpenAI-compatible `/v1`, so no
+call path in the pipeline changes and there is no second provider integration
+to keep working. Before the first `/local`:
+
+```bash
+ollama pull qwen2.5-coder:7b
+```
+
+`/local <model>` uses a different one for the session; `OLLAMA_MODEL` in `.env`
+changes the default. The host is **probed before anything switches** and the
+switch is refused if it is not there, with the one line that fixes it — a model
+host that is absent does not cost you a dialog, it costs the run, forty calls
+in, wearing the same error text as a gateway outage. Neither command will
+switch while a run is working: the models are read per call, so a mid-run
+switch would move a stage between hosts and the run's ledger row would name a
+model half of it never used.
+
+**There is no vision model locally**, and the switch says so. `qwen2.5-coder:7b`
+cannot see, so the review agents judge the part from its measured state alone
+and never look at the render — D3, D7 and D8 in the defect rubric are the
+vision-only ones. That is a real reduction in what review catches. It is not an
+outage, and it costs nothing: a provider known to have no vision model is never
+called for one, which is the difference between this and the 1513-second
+failure that the vision benchmark below is about.
+
+What it is measured to do, on an M-series Mac (6.4 GB resident, 100% GPU):
+
+| | |
+|---|---|
+| the contract every agent depends on (`model_bench.py --local`) | passes, **2.2–4.3 s** median |
+| the real planner prompt (`--design`, 3 briefs) | **1 of 3 clean**; two came back as D2 — the prompt's own worked example, transcribed |
+| prefill | ~100 tokens/s — a cold 10,484-token builder prompt took **81 s**, the same prefix with a new suffix **0.5 s** |
+| context | Ollama 0.32.9 loads it at its full **32,768**; the builder's prompt measures ~9.9k tokens at step 1 and ~19.6k by step 40 |
+
+Read that middle row before expecting too much of it. A 7B model passing the
+mechanical contract quickly says nothing about whether it plans a part well,
+and on two of three briefs it returned the example it was shown instead of a
+design — a failure `design_checks` blocks, which is the reason that check
+exists. An older Ollama is worth checking too: before 0.32 the default context
+was 4,096, which silently truncates a builder prompt and reads as a model that
+has stopped following its instructions. `ollama ps` reports what it chose.
 
 **`/awake` runs `caffeinate` for the length of the run.** A build here is
 measured in tens of minutes — 36 and 61 minutes for the two longest logged —
@@ -570,6 +621,8 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
 | `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. Required by the default model, which is a reasoning model — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
+| `OLLAMA_MODEL` | `qwen2.5-coder:7b` | The model `/local` switches to. Nothing needs setting to use `/local`; this only moves where it points. |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama's OpenAI-compatible endpoint |
 | `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real — a link, a brand and model, or something the part must fit. See below. |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |

@@ -312,8 +312,15 @@ check("  no agent is both a builder and a reviewer",
 # with the review branch deleted outright. That is the same invisibility that
 # hid the builder-routing bug for as long as it existed: on the default config
 # the wrong answer and the right one are the same string.
-_saved_models = (pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL)
-pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL = (
+#
+# Patched on `llm`, not on `pipeline`, because that is where they now live:
+# `pipeline` used to COPY the four names at import time, which is a routing bug
+# the moment a provider can change under a running process — `/local` rebinds
+# `llm.MODEL` and an import-time copy keeps sending every agent to a cloud
+# model there is no longer a client for. The copies are gone and the check
+# below is what would notice them coming back.
+_saved_models = (llm.MODEL, llm.CODE_MODEL, llm.REVIEW_MODEL)
+llm.MODEL, llm.CODE_MODEL, llm.REVIEW_MODEL = (
     "SENTINEL-default", "SENTINEL-code", "SENTINEL-review")
 try:
     for name in sorted(pipeline.REVIEW_AGENTS):
@@ -329,8 +336,20 @@ try:
               pipeline.model_for(name) == "SENTINEL-default",
               pipeline.model_for(name))
 finally:
-    pipeline.MODEL, pipeline.CODE_MODEL, pipeline.REVIEW_MODEL = _saved_models
-check("the sentinels are put back", pipeline.MODEL == llm.MODEL)
+    llm.MODEL, llm.CODE_MODEL, llm.REVIEW_MODEL = _saved_models
+check("the sentinels are put back", llm.MODEL == llm.CLOUD.model)
+
+# The mutation that would silently undo all of the above: `MODEL = llm.MODEL`
+# back at the top of pipeline.py. Every sentinel check here passes with it in
+# place — they patch `llm`, and the copy would shadow it — so the copy itself
+# has to be what is asserted against. Module level only: a copy inside a
+# function is read per call and is not this bug.
+_copies = re.findall(r"^([A-Z_]*MODEL)\s*=\s*llm\.", PIPELINE_SRC_REF, re.M)
+check("pipeline copies no model name at import time",
+      not _copies, f"copied: {_copies}")
+check("  ...it reads them off llm at call time instead",
+      all(f"llm.{n}" in PIPELINE_SRC_REF
+          for n in ("MODEL", "CODE_MODEL", "REVIEW_MODEL", "VISION_MODEL")))
 
 section("contact sheet layout vs what the inspector is told")
 # llm builds ISO first, then RENDER_VIEW_PATHS order, into a 2x2 grid.
@@ -374,7 +393,12 @@ check("  ...and it is the only path the builders are driven through",
       all(f'get_agent_decision("{b}"' not in PIPELINE_SRC_REF
           for b in sorted(pipeline.BUILDER_AGENTS)))
 check("call_vision_model does drop text_model when an image is present",
-      "model=VISION_MODEL" in PIPELINE_SRC_REF)
+      "model=llm.VISION_MODEL" in PIPELINE_SRC_REF)
+# A provider with no vision model must not be CALLED, which is a different
+# thing from one that fails: run 20260813_233134 spent 1646.8 s and 1553.3 s
+# discovering the second, and `/local` knows the first up front.
+check("  ...and skips the call entirely when the provider has none",
+      "if has_image and not llm.VISION_MODEL:" in PIPELINE_SRC_REF)
 
 check("the cell size is a 16:9 match for the Fusion render",
       abs(llm._SHEET_CELL[0] / llm._SHEET_CELL[1] - 1280 / 720) < 1e-6,

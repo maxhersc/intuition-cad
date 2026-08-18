@@ -529,4 +529,54 @@ check("  it was the shell's own", awake.get("keeper") is shell4.awake)
 check("  and leaving released it, with no run whose end could have",
       shell4.awake.active() is False)
 
-raise SystemExit(report(min_checks=55))   # see the note in test_tui_layout.py
+section("/local reaches the SHELL's dispatcher, not just the terminal one")
+# The trap CLAUDE.md records for `_settle` and `format_history`: a command
+# wired into `run_command` and not into `Shell._command` works when stdin is a
+# pipe and is silently "unknown command" in the full-screen app — which is the
+# front end an actual user has. `test_providers.py` drives the other one; this
+# drives the real running shell, and both must be present.
+#
+# A stub `openai` module makes the probe answer without Ollama, so the case is
+# the same on any machine. The switch is put back in the `finally`, because a
+# module-global provider left pointing at localhost would follow every later
+# module in this process.
+import types                                  # noqa: E402
+import providers                              # noqa: E402
+
+_fake = types.ModuleType("openai")
+
+
+class _FakeOpenAI:
+    def __init__(self, **kwargs):
+        self.models = types.SimpleNamespace(
+            list=lambda: types.SimpleNamespace(
+                data=[types.SimpleNamespace(id=providers.OLLAMA_MODEL)]))
+
+
+_fake.OpenAI = _FakeOpenAI
+_saved_openai = sys.modules.get("openai")
+_saved_provider = tui.llm.ACTIVE
+try:
+    sys.modules["openai"] = _fake
+    shell5, _ = drive([
+        (_app_running, "/local\r"),
+        (lambda sh: tui.llm.ACTIVE.name == "local", "/exit\r"),
+    ])
+    said = "\n".join(plain([str(getattr(ln, "plain", ln)) for ln in shell5.lines]))
+    check("the live shell switched on /local", tui.llm.ACTIVE.name == "local",
+          tui.llm.ACTIVE.name)
+    check("  ...and did not answer 'unknown command'",
+          "unknown command" not in said, said[-300:])
+    check("  ...saying which host, in the transcript",
+          "Ollama" in said, said[-300:])
+finally:
+    if _saved_openai is None:
+        sys.modules.pop("openai", None)
+    else:
+        sys.modules["openai"] = _saved_openai
+    tui.llm.use_provider(_saved_provider)
+
+check("the provider is put back for whatever runs next",
+      tui.llm.ACTIVE.name == "cloud", tui.llm.ACTIVE.name)
+
+raise SystemExit(report(min_checks=59))   # see the note in test_tui_layout.py
