@@ -2648,6 +2648,41 @@ false-positive rate — which is what this file actually guards — is measured 
 0. If it never fires, it costs nothing; the cheap failure direction is the
 right one to be on for a defect nothing downstream can detect.
 
+### The self-test measured that nothing raised, which is the bar the bug cleared
+
+`fusion_selftest.py` executes all thirteen templates and reported each one
+PASS if it did not throw. **That is precisely the standard `shell_body` met
+while splitting the mug into two discs** — thirteen consecutive times, valid
+Python, no exception, a cheerful printed result. CLAUDE.md already names the
+fix as a precondition for mandatory markers: assert each action's OUTCOME, not
+only its syntax.
+
+Each group now declares **how many bodies it must leave**, and the script
+prints the count before closing its scratch document. Chosen because a body
+count is CERTAIN rather than estimated — a `JoinFeatureOperation` leaves one, a
+2x1 pattern leaves two — so it needs no measurement anybody has to trust, which
+is the trap this file records for every unverified claim about live Fusion. The
+vessel group's count is **1**, and 2 is exactly the shell bug's signature.
+
+Deliberately not exact volumes or bounding boxes: those would be numbers
+guessed from here and then reported as defects on a real machine, which is the
+false-alarm direction this file has already been burned by three times over
+document identity. A count is structural.
+
+`tests/test_selftest.py` proves it against the fake in both directions — a
+`split` flavour where every action reports success and the count is wrong, and
+a `nocount` flavour where the measurement never arrives and must be REPORTED
+rather than read as agreement. Two traps on the way in, both found by mutation:
+the fake was manufacturing the count itself, so deleting the print from the
+real script changed nothing; and the marker for "did the script ask" was
+`bRepBodies.count`, which several TEMPLATES print on their own, so it stayed
+true for a self-test that had stopped measuring.
+
+**Still not run against real Fusion** — it was not running while this was
+written, and this file's rule is that a claim about live Fusion is worth
+nothing until executed. Run `python fusion_selftest.py` with Fusion open before
+citing it.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
