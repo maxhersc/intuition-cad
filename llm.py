@@ -35,6 +35,7 @@ from datetime import datetime
 from pathlib import Path
 
 import fusion_api_surface
+import providers
 from dotenv import load_dotenv
 from openai import OpenAI
 from rich.console import Console
@@ -190,6 +191,66 @@ NO_THINK_TURN = "/no_think"
 #: reads an empty `content` and the run dies.
 NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "1").strip().lower() \
                            in {"1", "true", "yes", "on"}
+
+# ─── Which provider is serving the models ─────────────────────────────────────
+# The four names above and NO_THINK are one configuration, not five settings,
+# and `providers.py` is where that is enforced. CLOUD snapshots what this
+# process started with — the defaults above as resolved through `.env`, so
+# `/cloud` restores the user's own configuration and not the shipped one.
+#
+# These stay plain module globals, rebound by `use_provider`, because every
+# reader in the codebase already reaches them as `llm.MODEL` (ledger.config_now,
+# model_bench, fusion_selftest, the tests). A property or an accessor would
+# have meant touching all of them; what must NOT happen is a module COPYING one
+# at import time, which is the drift `pipeline.model_for` already exists to
+# prevent and which `test_contracts` now pins.
+CLOUD = providers.Provider(
+    name="cloud",
+    host="NVIDIA",
+    base_url=NVIDIA_BASE_URL,
+    model=MODEL,
+    code_model=CODE_MODEL,
+    review_model=REVIEW_MODEL,
+    vision_model=VISION_MODEL,
+    no_think=NO_THINK,
+    # The free tier queues for minutes and the gateway 504s; retry transient
+    # failures with the SDK's backoff (its own default is only 2) and allow a
+    # long per-request wait for big models.
+    max_retries=4,
+    timeout=300.0,
+    key_env=("NVIDIA_API_KEY", "NVIDIA_API_TOKEN"),
+    key_hint=("NVIDIA API key not set.\n"
+              "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
+              "  Export NVIDIA_API_KEY or create a .env file — see .env.example"),
+)
+
+#: The provider in force. Read it, never assign it — `use_provider` also has to
+#: drop the cached client, and a bare assignment would leave the next call going
+#: to the old base URL with the new model's name on it.
+ACTIVE = CLOUD
+
+
+def use_provider(provider: providers.Provider) -> providers.Provider:
+    """Switch every model role, the system turn and the client. Returns it.
+
+    One function and one object, because a half-applied switch is the failure
+    `providers.py` is built to prevent: a local model left with NO_THINK on gets
+    a stray `/no_think` system turn on every call of the run, and a rebound
+    MODEL with a stale `_client` sends the new model's name to the old host.
+    Dropping `_client` is what makes the base URL, the key and the retry budget
+    move with the names.
+    """
+    global ACTIVE, MODEL, CODE_MODEL, REVIEW_MODEL, VISION_MODEL, NO_THINK, _client
+    ACTIVE = provider
+    MODEL = provider.model
+    CODE_MODEL = provider.code_model
+    REVIEW_MODEL = provider.review_model
+    # None is carried through as None rather than coerced to a string: it is the
+    # value `pipeline.call_vision_model` reads to skip a call that cannot work.
+    VISION_MODEL = provider.vision_model
+    NO_THINK = provider.no_think
+    _client = None
+    return provider
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
@@ -334,7 +395,7 @@ def _print_banner():
         f"[{STYLE_DIM}]/design <request>[/]  generate geometry  ·  "
         f"[{STYLE_DIM}]/exit[/]  quit"
     )
-    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{MODEL}[/] via NVIDIA")
+    console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{ACTIVE.summary()}[/]")
     console.print()
 
 
@@ -2016,21 +2077,27 @@ def build_design_prompt(
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _get_client() -> OpenAI:
-    """Return a lazily initialized OpenAI-compatible client for NVIDIA NIM."""
+    """A lazily built OpenAI-compatible client for whichever provider is ACTIVE.
+
+    Every field it needs — base URL, key, retry budget, timeout — comes off the
+    provider rather than from module constants, which is what lets `/local`
+    change the host without a second code path: the SDK is the same, and Ollama
+    serves an OpenAI-compatible `/v1`. See `providers.py` for why the retry
+    budget in particular has to travel with the host and not be shared.
+
+    The key rule is the provider's too. Demanding NVIDIA_API_KEY unconditionally
+    would make a switch to a keyless local host fail on a credential the local
+    host has no use for.
+    """
     global _client
     if _client is None:
-        api_key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NVIDIA_API_TOKEN")
-        if not api_key:
-            raise PipelineError(
-                "NVIDIA API key not set.\n"
-                "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
-                "  Export NVIDIA_API_KEY or create a .env file — see .env.example"
-            )
-        # NVIDIA's free tier is flaky; retry transient 5xx/429/timeouts with
-        # the SDK's exponential backoff (default is only 2) and allow a long
-        # per-request wait for big models.
-        _client = OpenAI(base_url=NVIDIA_BASE_URL, api_key=api_key,
-                         max_retries=4, timeout=300.0)
+        api_key = ACTIVE.api_key()
+        if api_key is None:
+            raise PipelineError(ACTIVE.key_hint or
+                                f"no API key for {ACTIVE.host} — set "
+                                f"{' or '.join(ACTIVE.key_env)}")
+        _client = OpenAI(base_url=ACTIVE.base_url, api_key=api_key,
+                         max_retries=ACTIVE.max_retries, timeout=ACTIVE.timeout)
     return _client
 
 

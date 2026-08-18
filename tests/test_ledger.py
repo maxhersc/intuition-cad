@@ -129,9 +129,85 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the two do not merge into one configuration",
           len(ledger.compare(rows)) == 2)
 
-check("config_now reads the four roles and the switch",
-      set(ledger.config_now()) == {"model", "code_model", "review_model",
-                                   "vision_model", "no_think"})
+check("config_now reads the four roles, the switch and the provider",
+      set(ledger.config_now()) == {"provider", "model", "code_model",
+                                   "review_model", "vision_model", "no_think"})
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the provider is part of a configuration's identity")
+# ═══════════════════════════════════════════════════════════════════════════
+# Two hosts can serve the same model NAME. Grouping on the names alone is
+# correct only for as long as no local model happens to be called what a hosted
+# one is, which is a property of somebody else's catalogue rather than of this
+# code — so the host is keyed, not inferred from the names.
+
+import llm            # noqa: E402 — local to this section
+import providers      # noqa: E402
+
+_saved = llm.ACTIVE
+try:
+    cloud_config = ledger.config_now()
+    llm.use_provider(providers.local())
+    local_config = ledger.config_now()
+finally:
+    llm.use_provider(_saved)
+
+check("config_now names the provider in force",
+      cloud_config["provider"] == "cloud" and local_config["provider"] == "local",
+      f"{cloud_config['provider']} / {local_config['provider']}")
+check("  ...and it is stamped at RECORD time, not read back from today's",
+      ledger.row("r", config=cloud_config).config["provider"] == "cloud")
+check("a provider with no vision model records that, not the word None",
+      local_config["vision_model"] == ledger.NO_VISION,
+      local_config["vision_model"])
+
+_same_name = dict(cloud_config, provider="local")
+check("the same model on two hosts is two configurations",
+      ledger.config_key(cloud_config) != ledger.config_key(_same_name))
+check("  ...and describe() says which host",
+      "@local" in ledger.describe(_same_name)
+      and "@" not in ledger.describe(cloud_config),
+      f"{ledger.describe(_same_name)} | {ledger.describe(cloud_config)}")
+
+# The recovery, and the reason it is not the read-time inference this module
+# forbids. Rows recorded before /local existed have no provider field, and
+# there was exactly one host they could have used — so filling it from a frozen
+# constant recovers a certainty. What is forbidden is filling a field from
+# `llm.MODEL`, which tracks TODAY'S setting and would relabel history with it.
+_historic = {k: v for k, v in cloud_config.items() if k != "provider"}
+check("a row from before /local groups with today's cloud runs",
+      ledger.config_key(_historic) == ledger.config_key(cloud_config))
+check("  ...which is what keeps the model comparison from being halved",
+      len(ledger.compare([ledger.row("a", config=_historic),
+                          ledger.row("b", config=cloud_config)])) == 1)
+check("  ...but a row that RECORDED a provider is never relabelled",
+      ledger.config_key(dict(_historic, provider="local"))
+      != ledger.config_key(cloud_config))
+check("  ...and an empty config is still empty, not a cloud run",
+      ledger.normalised({}) == {})
+# The mutation that makes the recovery wrong: sourcing it from the live
+# provider instead of the constant. Under it a historic row would take
+# whatever is switched on now, so the two would stop matching mid-session.
+llm.use_provider(providers.local())
+try:
+    check("  ...and the recovered value does not follow the live switch",
+          ledger.normalised(_historic)["provider"] == "cloud",
+          ledger.normalised(_historic)["provider"])
+finally:
+    llm.use_provider(_saved)
+
+# A group's LABEL has to name the host when it is what differs, and stay quiet
+# when it is not — `labels()` renders any field it was not taught about under
+# its own key, which is the property that makes a new field self-describing.
+_groups = ledger.compare([ledger.row("a", config=cloud_config),
+                          ledger.row("b", config=local_config)])
+_labels = " | ".join(ledger.labels(_groups))
+check("the table labels the two hosts apart", "provider=local" in _labels
+      and "provider=cloud" in _labels, _labels)
+_one_host = ledger.labels(ledger.compare([ledger.row("a", config=cloud_config)]))
+check("  ...and says nothing about the host when only one was used",
+      "provider=" not in " ".join(_one_host), str(_one_host))
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("describe() says only what differs — and never merges two configs")

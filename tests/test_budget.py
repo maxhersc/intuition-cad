@@ -305,7 +305,23 @@ def run_once(seconds):
 
 
 # A ceiling already spent by the time the first stage asks for a decision.
-raised, summary = run_once(0.0001)
+#
+# NEGATIVE, and it has to be. This was `0.0001` — a 100-microsecond ceiling,
+# which made the assertion a race against the machine rather than a statement
+# about the budget: `run_pipeline` calls `start_budget()` itself, so the clock
+# restarts inside the run and the only thing between it and the first
+# `_check_budget` is a handful of faked calls. Measured here at 0.3-1.7 us, so
+# the ceiling was NOT spent and the run went on to fail on its own canned
+# answer instead — the positive control's ending, reported by the test that
+# exists to tell the two apart. It passed for as long as the fakes happened to
+# be slower than 100 us and started failing when they were not, with nothing
+# about the budget having changed.
+#
+# 0 cannot be used: `Budget.unbounded()` is `not any(...)`, so a zero ceiling
+# is how `AI_CAD_MAX_RUN_SECONDS=0` removes the budget entirely. A negative one
+# is bounded and `elapsed >= budget.seconds` is true at any elapsed at all,
+# which is what "already spent" means with no clock to lose to.
+raised, summary = run_once(-1.0)
 check("a run past its wall clock ends on BudgetExhausted",
       isinstance(raised, budget.BudgetExhausted), f"{type(raised).__name__}: {raised}")
 check("the run still writes its summary.txt", bool(summary))

@@ -114,10 +114,14 @@ STYLE_FAILURE = llm.STYLE_FAILURE
 STYLE_WARNING = llm.STYLE_WARNING
 
 RENDER_PATH  = llm.RENDER_PATH
-MODEL        = llm.MODEL
-CODE_MODEL   = llm.CODE_MODEL
-VISION_MODEL = llm.VISION_MODEL
-REVIEW_MODEL = llm.REVIEW_MODEL
+
+# The model names are deliberately NOT copied here. They used to be — four
+# module constants read once at import — and that is a drift bug the moment a
+# provider can change under a running process: `/local` rebinds `llm.MODEL` and
+# a copy taken at import keeps routing every agent to the cloud model it no
+# longer has a client for. It is the same failure `model_for` below already
+# exists to prevent, one level up, so the routing reads through `llm` at CALL
+# time and `test_contracts` pins that no copy comes back.
 
 # Agents that write Fusion API Python — routed through the code model.
 BUILDER_AGENTS = {"geometryAgent", "materialsAgent"}
@@ -138,10 +142,10 @@ def model_for(agent_name: str) -> str:
     call_text_model in this file names a model; this is what they should name.
     """
     if agent_name in BUILDER_AGENTS:
-        return CODE_MODEL
+        return llm.CODE_MODEL
     if agent_name in REVIEW_AGENTS:
-        return REVIEW_MODEL
-    return MODEL
+        return llm.REVIEW_MODEL
+    return llm.MODEL
 
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
@@ -414,6 +418,19 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
     agents run on the code model).
     """
     has_image = image_path is not None and Path(image_path).exists()
+    # A provider that HAS no vision model is not a vision model that failed, and
+    # the two must not cost the same. `llm.VISION_MODEL` is None on the local
+    # provider because `qwen2.5-coder:7b` has no vision at all, and attempting
+    # the call anyway is precisely the bill run 20260813_233134 paid twice: a
+    # vision call that cannot succeed spends the whole client retry budget
+    # before degrading — 1646.8 s and 1553.3 s, 51% of that run's model time,
+    # for two reviews that came back text-only in the end regardless. Skip
+    # straight to the text path and say which of the two happened, because
+    # "unavailable" reads as an outage the user might wait out.
+    if has_image and not llm.VISION_MODEL:
+        emit("note", text=f"{llm.ACTIVE.host} has no vision model configured — "
+                          f"reviewing from state only")
+        has_image = False
     # The media type is read off the bytes, never assumed: this was
     # `data:image/png;base64,` for every image, which was right only because
     # every image reaching it came from the add-in or from Pillow. A photo the
@@ -429,14 +446,14 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             ]
             def _do_call():
                 return llm._get_client().chat.completions.create(
-                    model=VISION_MODEL,
+                    model=llm.VISION_MODEL,
                     messages=llm.chat_messages(content),
                 )
             response = llm.call_interruptibly(_do_call)
             # Same diagnosis as the text path: an empty reply here is usually a
             # reasoning model, not an outage, and the fallback below would
             # otherwise hide that behind "vision model unavailable" forever.
-            return llm.message_text(response, VISION_MODEL)
+            return llm.message_text(response, llm.VISION_MODEL)
         except PipelineCancelled:
             raise  # a stop request is not a vision failure — don't degrade, propagate
         except Exception:  # noqa: BLE001 — degrade to text-only, don't abort

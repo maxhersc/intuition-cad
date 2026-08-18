@@ -40,6 +40,11 @@ these from `llm.py`; don't duplicate them.
 | `python pipeline.py [--demo] [-v]` | **The app.** Multi-agent pipeline in the terminal. Primary UX. |
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
+`/cloud` and `/local` inside the app switch where the models run — NVIDIA, or
+`qwen2.5-coder:7b` on Ollama. See **The models can run on this machine** below;
+it is the same `openai` client against an OpenAI-compatible `/v1`, not a second
+provider integration.
+
 `--demo` runs a **scripted pipeline with no NVIDIA key or Fusion needed** — use it
 to exercise/verify the GUI. The desktop app and web server are thin layers over
 `pipeline.py`; `tui.py` renders it from the same event stream (see below).
@@ -147,6 +152,11 @@ Two gotchas that bite constantly:
   no Fusion, like `lessons.py` — and its sibling in the same sense, since that
   one counts recurring *errors* while this one records *outcomes*. See
   **Nothing could be compared across runs** below.
+- `providers.py` — where the models come from, and how to say so: the two
+  configurations `/cloud` and `/local` switch between, and the probe that
+  decides whether the local one is actually there. No model and no Fusion, like
+  `design_checks.py`; the probe is the one thing that touches the network. See
+  **The models can run on this machine** below.
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.
@@ -1400,6 +1410,132 @@ the command was sent before the app was reading, never ran, and the check for
 thread then sat in its wait until the timeout and sent its text into the *next*
 drive's pipe, which is what made a later case attach a photo it never asked
 for. One drive now, every step waiting on something that is false at t=0.
+
+## The models can run on this machine, and a provider is not a model name
+
+`/local` switches every text role to `qwen2.5-coder:7b` served by Ollama;
+`/cloud` switches back. **There is no Ollama code anywhere**, and that is the
+point rather than a technicality: this file's standing rule is to keep
+everything provider-agnostic through the `openai` client in `llm.py`, Ollama
+serves an OpenAI-compatible `/v1`, and so a provider is four model names, a
+base URL, a key and a retry budget. Every path below `llm._get_client()` is
+untouched — the same `chat.completions.create`, the same `chat_messages`, the
+same `message_text`, the same `parse_agent_output`. What would break the rule
+is a second SDK or a branch in the call path, and there is neither.
+
+**Why it is `/cloud` and `/local` and not `/model <name>`.** The thing that
+moves is not a name. It is the base URL, the key rule, the retry budget, the
+`/no_think` system turn and whether a vision model exists at all — and this
+file's own worked example of that is `NVIDIA_MODEL` and `NVIDIA_NO_THINK`,
+which "are one configuration and changing one without the other lands on a
+combination nothing has run". `qwen2.5-coder:7b` is not a reasoning model and
+never saw Qwen3's `/no_think` convention, so leaving that switch on would send
+a stray slash command as a system turn on every call of the run. The provider
+is a frozen dataclass and `use_provider` is the only way to apply one, so half
+a switch is not expressible.
+
+Six things are load-bearing, and all 18 mutations of them fail
+`tests/test_providers.py`:
+
+- **`pipeline` no longer COPIES the model names, and that copy was the bug.**
+  `MODEL = llm.MODEL` and its three siblings were read once at import, so
+  `/local` would rebind `llm.MODEL` while `model_for` kept routing every agent
+  to a cloud model there was no longer a client for. It is exactly the drift
+  `model_for`'s own docstring already records — the routing rule written out
+  twice and the copies disagreeing — one level up. The routing reads through
+  `llm` at call time and `test_contracts` pins that no module-level copy comes
+  back, because every sentinel check in that file passes with the copy in place:
+  the copy shadows the thing the sentinels patch.
+- **A provider that HAS no vision model is not a vision model that failed, and
+  the two must not cost the same.** `VISION_MODEL` is `None` locally and
+  `call_vision_model` takes the text path immediately. Attempting it instead is
+  the bill `20260813_233134` paid twice — 1646.8 s and 1553.3 s, 51% of that
+  run's model time, for two reviews that came back text-only anyway, because a
+  dead vision model exhausts the whole client retry budget before degrading.
+  The note says which of the two happened, since "unavailable" reads as an
+  outage a user might wait out.
+- **The retry budget belongs to the provider.** `max_retries=4, timeout=300.0`
+  is tuned for a shared gateway this file measures at a 24x latency spread. On
+  localhost a failure is a real failure — the daemon is down, the model is not
+  pulled, the machine is out of memory — and four retries at five minutes each
+  is twenty minutes of nothing, the same shape as the vision bill above.
+- **The timeout is measured, not copied.** On an M-series Mac (6.4 GB resident,
+  100% GPU) the model prefills at roughly **100 tokens/s**: a cold
+  10,484-token builder prompt took **81.1 s**, 6,800 new tokens on an
+  already-warm prefix took **70.7 s**, and the same prefix with a short new
+  suffix took **0.5 s**. Ollama reuses the KV-cache prefix, so what is paid for
+  is NEW tokens — which makes the context-economy work above (`_trim_recipes`,
+  `format_history`'s elided scripts) worth MORE here than on the cloud, not
+  less. 600 s is a ceiling over the worst cold case, not an expectation.
+- **The context ceiling fits, with less room than the cloud has.** Ollama
+  0.32.9 loads this model at its full **32,768** (`ollama ps` reports the
+  figure it chose), so nothing is silently truncated — worth re-checking on any
+  other machine, because an older Ollama defaults to **4,096** and a truncated
+  prompt reads as a model that has stopped following its instructions rather
+  than as a configuration error. Measured at 3.74 chars/token on this
+  tokenizer, the builder's prompt is ~9.9k tokens at step 1 and ~19.6k at step
+  40: about 1.7x headroom in the worst measured case.
+- **Local is probed and cloud is not.** The two ordinary local failures — the
+  daemon is not running, the model is not pulled — are cheap to detect over a
+  loopback socket and each has an exact one-line fix, so the switch is REFUSED
+  and the line printed. That is deliberately not the bargain `/image` and
+  `/awake` make: a missing file picker costs a dialog, a missing model host
+  costs the run forty calls in, wearing the same error text as the gateway
+  outage the top of this file says not to treat as a bug. Cloud is not probed
+  because it is a RESTORE of the configuration the process has been running
+  under, and because this file already records that being listed is not being
+  usable — three of the eight models probed on 2026-08-14 were listed and
+  returned 404. The hint is keyed on a `cli` field the provider DECLARES, not
+  on its base URL matching a constant: the port is overridable, and a
+  URL-keyed hint goes quiet for an Ollama host on any other port, which is how
+  the test caught it.
+
+**A switch is refused while a run is working**, and that is not politeness. The
+models are read per call, so switching under a live run moves it between hosts
+mid-stage — and `ledger.row` stamps ONE configuration at the end, so whichever
+was in force last would be recorded as the configuration that produced the
+whole run. A row naming a model half the run never used is worse than no row.
+
+**The ledger records the provider, and old rows are recovered rather than
+inferred.** Two hosts can serve the same model NAME, so grouping on the names
+alone is correct only for as long as nobody's catalogue collides — a property
+of somebody else's naming rather than of this code. `config_now` therefore
+stamps `provider`, and `normalised()` fills a MISSING one from the frozen
+constant `PRE_PROVIDER`. That is the narrow exception to this file's "never
+fill a blank at read time" rule and the distinction is the danger the rule
+names: what must not happen is a reader filling a field from `llm.MODEL`,
+because that tracks TODAY'S setting and would relabel history with it. A frozen
+constant cannot, and before this landed there was exactly one host a run could
+have used. Without the recovery the two runs that settled the current model
+default would sit in a different group from every future cloud run, halving the
+evidence on both sides of a table whose floor for ranking anything is 2.
+
+### What it is measured to do, and what that does not say
+
+`python model_bench.py --local` runs the same probes against Ollama, because
+the switch is one object: pointing `llm` at the local provider before anything
+reads `llm.MODEL` is the whole implementation of the flag.
+
+| | |
+|---|---|
+| the mechanical contract | passes, **2.2–4.3 s** median |
+| `--design`, the real planner prompt on 3 briefs | **1 of 3 clean** — two returned **D2** |
+
+**Both of those D2s are the prompt's own worked example, transcribed.** That is
+the failure this file already devotes a section to: 6 of 12 logged plans
+returned `EXAMPLE_PLAN` verbatim, `_intent_findings` exists because of it, and
+this file says the string-equality check is load-bearing and must not be
+removed on the grounds that the example got better. A 7B model reproduces it on
+two briefs of three, which is the strongest confirmation yet that the check is
+carrying real weight — and the reason not to read "passes the contract in 2.2 s"
+as "can plan a part". The contract is mechanical. Nothing here has measured
+whether this model designs well, and no local run has reached the ledger.
+
+**Do not read the speed as a reason to move the default.** The rule this file
+sets everywhere else applies unchanged: the default is settled by real runs in
+`ledger.py`, not by a bench, and `MIN_RUNS_PER_CONFIG` is 2. `/local` is a
+switch, not a recommendation. What it removes is the requirement to have a
+working NVIDIA key and a network to run this at all.
 
 ## Design quality (the thing this system is actually for)
 

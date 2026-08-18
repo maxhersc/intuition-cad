@@ -48,6 +48,7 @@ from rich.text import Text
 import filepicker
 import keepawake
 import llm
+import providers
 
 console: Console = llm.console
 
@@ -806,6 +807,14 @@ def banner() -> None:
     subtitle = SUBTITLE if width >= len(SUBTITLE) + _INDENT * 2 else SUBTITLE_TINY
     if width >= len(subtitle) + _INDENT * 2:
         console.print(Text(" " * _INDENT + subtitle, style=FAINT))
+    # Which host is serving, gated on fitting exactly as above. This function
+    # and `_banner_renderable` are two drawings of one banner, so a line added
+    # to one and not the other is a difference between the two front ends —
+    # `test_providers` asserts both carry it.
+    host = llm.ACTIVE.short()
+    if width >= len(host) + _INDENT * 2:
+        console.print(Text(" " * _INDENT + host, style=FAINT))
+    if width >= len(subtitle) + _INDENT * 2:
         console.print()
 
 
@@ -1278,11 +1287,18 @@ def run_demo(text: str, sink, pipeline) -> None:
 
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
+    "/cloud": "run the models on NVIDIA (the default)",
+    "/local": f"run them on {providers.OLLAMA_MODEL} through Ollama",
     "/awake": "keep the machine awake until the run ends",
     "/stop":  "stop the current run",
     "/clear": "clear the screen",
     "/exit":  "quit",
 }
+
+#: The two commands `run_provider` answers. Named once because both front ends
+#: dispatch on it, and a command in one and not the other is a command that
+#: works in the terminal and silently does not in the full-screen shell.
+PROVIDER_COMMANDS = ("/cloud", "/local")
 
 #: `/image` arguments that DETACH rather than attach. A photo stays attached
 #: across runs — a follow-up ("make it taller") is about the same object, and
@@ -1425,6 +1441,95 @@ def release_awake(keeper: keepawake.Keeper) -> Text | None:
     return _line(result.message) if result.changed else None
 
 
+# `/cloud` and `/local` are ONE command with two arguments wearing two names,
+# and the reason they are not `/model <name>` is that a model is not what
+# changes. Moving to Ollama moves the base URL, the API key, the retry budget,
+# whether a `/no_think` system turn is sent and whether there is a vision model
+# at all — five things that are one configuration, which is the whole argument
+# of `providers.py`. Two words for two configurations cannot be half-typed.
+#
+# The local provider is PROBED before anything is switched and the switch is
+# REFUSED when the probe fails, which is not the bargain `/image` and `/awake`
+# make. Those degrade because a missing file picker costs a dialog and a
+# missing `caffeinate` costs a sleep timer. A model host that is not there
+# costs the run: every agent call fails, forty calls deep, wearing the same
+# error text as the gateway outage this project's notes already say not to
+# treat as a bug by default. Both local failures are one line to fix, so the
+# useful thing to do with them is print the line.
+
+def run_provider(command: str, arg: str, running: bool) -> Text:
+    """Apply `/cloud` or `/local`, and return the line that reports it.
+
+    Both front ends call this rather than each spelling out the branches, the
+    reason `attach_image` and `run_awake` exist: `/image` was written twice and
+    the copies were one edit away from disagreeing.
+
+    *running* refuses the switch mid-run, and that is not politeness. The
+    models are read per call, so switching under a live run would move it onto
+    a different host between two calls of the same stage — and `ledger.row`
+    stamps ONE configuration at the end, so whichever was in force last would
+    be recorded as the configuration that produced the whole run. A row that
+    names a model half the run never used is worse than no row: the ledger is
+    the only thing here that can compare two configurations at all.
+    """
+    if running:
+        return _line("still working — /stop before switching models.")
+
+    arg = arg.strip()
+    if command == "/cloud":
+        if arg:
+            return _line("/cloud takes no argument — it restores the "
+                         "configuration this session started with.")
+        # Not probed, deliberately: this is a RESTORE of the configuration the
+        # process has been running under, and CLAUDE.md records that a NVIDIA
+        # listing proves little anyway — three of eight models probed on
+        # 2026-08-14 were listed and returned 404 for this very account.
+        return _switched(llm.use_provider(llm.CLOUD))
+
+    wanted = providers.local()
+    if arg:
+        wanted = providers.with_model(wanted, arg.split()[0])
+    if llm.ACTIVE.name == wanted.name and llm.ACTIVE.model == wanted.model:
+        return _line(f"already on {wanted.summary()}.")
+
+    found = providers.probe(wanted)
+    if not found.ok:
+        return (Text(" " * (_INDENT + 2))
+                .append("not switched — " + found.detail + "\n", style=FAINT)
+                .append(" " * (_INDENT + 2)
+                        + f"still on {llm.ACTIVE.short()}", style=FAINT))
+    return _switched(llm.use_provider(wanted))
+
+
+def _switched(provider) -> Text:
+    """Report a switch, and say what it costs where it costs something.
+
+    The vision line is the one thing a user has to be told rather than left to
+    discover: with no vision model the reviewers judge the part from its
+    measured state alone, so the contact sheet — proportion, stance, edge
+    treatment, the reference photo — reaches nobody. That is a real reduction
+    in what review can catch, and it is silent at every other moment.
+    """
+    # Two lines rather than one, because `summary()` runs to ~95 characters on
+    # the cloud configuration and an 80-column terminal wraps it mid-model-name
+    # — and a wrapped line here does not just look untidy, it breaks the column
+    # every other note in this UI lands in.
+    line = Text(" " * (_INDENT + 2))
+    line.append(f"switched to {provider.short()}", style=NORM)
+    # The bare "no vision" note is dropped when the sentence below is going to
+    # say the same thing at length. Saying it twice reads as two facts.
+    notes = [n for n in provider.notes() if n != providers.NO_VISION_NOTE]
+    if notes:
+        line.append("\n" + " " * (_INDENT + 2) + " · ".join(notes), style=FAINT)
+    if not provider.vision_model:
+        line.append("\n" + " " * (_INDENT + 2)
+                    # Kept under 74 cells so it does not wrap at 80 with the
+                    # indent, which is the width every other note here fits.
+                    + "no vision model — reviews read the measured state, "
+                      "never the render", style=FAINT)
+    return line
+
+
 def _slash_completer():
     """Completions for `/`-prefixed input, and nothing otherwise.
 
@@ -1479,6 +1584,9 @@ def run_command(name: str, renderer: Renderer,
             # and the dialog is modal to the user anyway.
             console.print(_line("opening the file picker..."))
             console.print(pick_and_attach(attachment))
+    elif name in PROVIDER_COMMANDS:
+        console.print(run_provider(name, text[len(text.split()[0]):],
+                                   renderer.running))
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
@@ -1782,6 +1890,9 @@ class Shell:
             self.app.exit()
         elif name == "/image":
             self._image(text)
+        elif name in PROVIDER_COMMANDS:
+            self.say(run_provider(name, text[len(text.split()[0]):],
+                                  self.renderer.running))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/clear":
@@ -1928,6 +2039,18 @@ def _banner_renderable(width: int):
     subtitle = SUBTITLE if width >= len(SUBTITLE) + _INDENT * 2 else SUBTITLE_TINY
     if width >= len(subtitle) + _INDENT * 2:
         body.append("\n" + " " * _INDENT + subtitle + "\n", style=FAINT)
+    # Which host is serving the models. Nothing in this UI said, and with
+    # `/cloud` and `/local` in it the question "what am I running on" now has
+    # two answers — one of them with no vision review in it. Read fresh rather
+    # than captured, so `/clear` redraws the current one; the switch itself
+    # prints a line, so the transcript reads correctly in order.
+    #
+    # Dropped by FITTING, like the subtitle and like every other element here:
+    # `_banner_renderable` is asserted to fit its width at 11 widths, and a
+    # model id is long enough to overflow a narrow one on its own.
+    host = llm.ACTIVE.short()
+    if width >= len(host) + _INDENT * 2:
+        body.append(" " * _INDENT + host + "\n", style=FAINT)
     return body
 
 

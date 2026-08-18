@@ -211,12 +211,46 @@ def config_now() -> dict[str, str]:
     configuration and make it indistinguishable from a partly-configured one.
     """
     return {
+        "provider": str(getattr(getattr(llm, "ACTIVE", None), "name", "")
+                        or PRE_PROVIDER),
         "model": str(llm.MODEL),
         "code_model": str(llm.CODE_MODEL),
         "review_model": str(llm.REVIEW_MODEL),
-        "vision_model": str(llm.VISION_MODEL),
+        # NO_VISION rather than "None": a provider that HAS no vision model is
+        # a real difference from one that has a working one, and `str(None)`
+        # would put the word "None" in a column of model names.
+        "vision_model": str(llm.VISION_MODEL or NO_VISION),
         "no_think": "1" if getattr(llm, "NO_THINK", False) else "0",
     }
+
+
+#: What a row with no `provider` field was. Recorded rows only gained one when
+#: `/local` did, and until then this process could reach exactly one host, so
+#: this RECOVERS a value that was certain rather than guessing one.
+#:
+#: That is the narrow exception to "never fill a blank at read time", and the
+#: distinction is the danger the rule names: what must not happen is a reader
+#: filling a field from `llm.MODEL`, because that tracks TODAY'S setting and
+#: would relabel history with it, making the table read as though the change
+#: it exists to measure had made no difference. A frozen constant cannot do
+#: that. Without it the two runs that settled the current model default would
+#: sit in a different group from every future cloud run, halving the evidence
+#: on both sides of a table whose floor for ranking anything is 2 runs.
+#:
+#: Only an ABSENT key is recovered. A row that recorded an empty provider
+#: recorded something odd and stays distinguishable.
+PRE_PROVIDER = "cloud"
+
+#: The `vision_model` value for a provider that has none. See `config_now`.
+NO_VISION = "(none)"
+
+
+def normalised(config: dict | None) -> dict:
+    """*config* with the pre-`/local` provider recovered. See `PRE_PROVIDER`."""
+    out = dict(config or {})
+    if out and "provider" not in out:
+        out["provider"] = PRE_PROVIDER
+    return out
 
 
 def config_key(config: dict | None) -> tuple:
@@ -225,8 +259,14 @@ def config_key(config: dict | None) -> tuple:
     Keyed on the whole dict rather than on `describe()`'s output: the display
     collapses the three roles that match `model`, and two genuinely different
     configurations must never merge because their descriptions happened to.
+
+    The provider is part of that identity and has to be, because two hosts can
+    serve the same model NAME — grouping on the names alone would be correct
+    only for as long as no local model happened to be called what a hosted one
+    is, which is a property of a catalogue rather than of this code.
     """
-    return tuple(sorted((str(k), str(v)) for k, v in (config or {}).items()))
+    return tuple(sorted((str(k), str(v))
+                        for k, v in normalised(config).items()))
 
 
 def describe(config: dict | None) -> str:
@@ -237,9 +277,14 @@ def describe(config: dict | None) -> str:
     information and printing them four times over would push the numbers —
     which is what the table is for — off the right-hand edge.
     """
-    config = config or {}
+    config = normalised(config)
     base = config.get("model") or "(unrecorded)"
     parts = [str(base)]
+    # Named only when it is not the one every measurement in this project was
+    # taken on, the same "say only what differs" rule the roles below follow.
+    provider = str(config.get("provider") or "")
+    if provider and provider != PRE_PROVIDER:
+        parts.append(f"@{provider}")
     for field_name, label in (("code_model", "code"),
                               ("review_model", "review"),
                               ("vision_model", "vision")):
@@ -409,7 +454,10 @@ def compare(rows: list[Row]) -> list[Group]:
     groups: dict[tuple, Group] = {}
     for r in rows:
         key = config_key(r.config)
-        groups.setdefault(key, Group(config=dict(r.config or {}))).rows.append(r)
+        # `normalised`, not the raw dict, so the config a group DISPLAYS is
+        # the one it was keyed by: an old row and a new cloud row land in the
+        # same group, and the label must not depend on which arrived first.
+        groups.setdefault(key, Group(config=normalised(r.config))).rows.append(r)
     return sorted(groups.values(),
                   key=lambda g: (-g.reached[0], g.seconds[0]))
 

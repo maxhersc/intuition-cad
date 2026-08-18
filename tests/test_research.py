@@ -31,6 +31,7 @@ import urllib.error
 
 from _harness import ROOT, check, report, section
 
+import llm
 import pipeline
 import research
 
@@ -638,7 +639,7 @@ check("  ...and its findings tool requires a typed facts list",
 check("it runs before requirements — the spec is what it feeds",
       pipeline.STAGES.index("research") < pipeline.STAGES.index("requirements"))
 check("the researcher is not routed to the code or vision model",
-      pipeline.model_for("researchAgent") == pipeline.MODEL)
+      pipeline.model_for("researchAgent") == llm.MODEL)
 
 ctx = pipeline.PipelineContext(brief="a standard coffee mug")
 check("a generic brief skips the stage without calling an agent",
