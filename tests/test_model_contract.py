@@ -334,6 +334,9 @@ GOOD = {
         "archetype": "Desk mug with a rolled rim and a two-finger handle.",
         "stance": "Stands on XY, H95 x Ø85, 4 deg taper to a Ø72 foot.",
         "key_move": "The rim rolls outward and the handle answers its curve.",
+        # Named by step 3, so the signature checks stay silent: this fixture's
+        # whole job is to be a plan with NO blocking finding in it.
+        "signature": "The handle's top is flattened over 20 mm as a thumb rest.",
         "finishing": "R2 rim, R1.5 handle junction, 0.5 chamfer at the base.",
         "envelope_mm": {"width": 120, "depth": 85, "height": 95}},
     "parameters": [{"name": "wall", "value_mm": 3.5}],

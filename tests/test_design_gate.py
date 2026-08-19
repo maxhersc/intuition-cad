@@ -42,6 +42,11 @@ PLAN = {"thought": "p", "tool": "plan",
         "design_intent": {"archetype": "Mug",
                           "stance": "stands on XY, H95 x Ø85 (H/Ø 1.12)",
                           "key_move": "one continuous revolved taper",
+                          # Named by step 5, so `_signature_findings` is silent
+                          # on this fixture. Without one every case in this file
+                          # carries a spurious blocking D2 and stops testing the
+                          # behaviour it is about.
+                          "signature": "The rim is rolled to R2 so it drinks clean.",
                           "finishing": "R2 rim, 0.5x45 chamfer on the base",
                           "envelope_mm": {"width": 115, "depth": 85, "height": 95}},
         "parameters": [{"name": "handle_opening", "value_mm": 35,
@@ -211,9 +216,15 @@ section("the gate rejects the planner's own example, handed back to it")
 # gate approved every one — because the only measured field in design_intent
 # was envelope_mm, and a copied envelope is arithmetically fine. Everything
 # after the gate then built and reviewed a transcription.
+# The whole example, not just its intent: the observed runs returned all of it,
+# and a fixture that takes the example's intent while keeping this file's own
+# steps is a plan whose signature nothing builds — a SECOND blocking D2, from a
+# different check, which the "exactly one measured finding" assertions below
+# would then be counting.
 COPIED = json.loads(json.dumps(PLAN))
-COPIED["design_intent"] = dict(
-    agents.designPlannerAgent.EXAMPLE_PLAN["design_intent"])
+for field in ("design_intent", "parameters", "steps"):
+    COPIED[field] = json.loads(json.dumps(
+        agents.designPlannerAgent.EXAMPLE_PLAN[field]))
 SCRIPT["designPlannerAgent"] = [PLAN]          # the replan writes a real intent
 SCRIPT["designReviewAgent"] = [{"thought": "looks well-structured",
                                 "tool": "verdict", "pass": True, "issues": []}]
@@ -401,6 +412,25 @@ ENVELOPE["design_intent"]["envelope_mm"] = {"width": 120, "depth": 85,
 check("a changed envelope does not — the built part is measured against it",
       pipeline._plan_substance(BAD) != pipeline._plan_substance(ENVELOPE))
 check("a missing plan does not raise", pipeline._plan_substance(None))
+
+# ...with ONE prose field excepted, and for envelope_mm's reason rather than as
+# an exception to the rule: `signature` is measured by the harness, against the
+# plan's own steps. Everything else here reads parameters, steps or envelope, so
+# "a further round runs the same arithmetic on the same numbers" held for all of
+# them. It does not hold for a plan answering a missing-signature block by
+# naming a detail its steps ALREADY build — nothing else moves, and excluding
+# the field would stop the gate on the round the planner got it right.
+SIGNED = json.loads(json.dumps(BAD))
+SIGNED["design_intent"]["signature"] = "A 1 mm chamfer on one edge only, so it "\
+                                       "always sits the same way up."
+check("a changed signature does NOT compare equal",
+      pipeline._plan_substance(BAD) != pipeline._plan_substance(SIGNED),
+      "a planner that fixes only the signature has still changed the plan")
+KEY_MOVE = json.loads(json.dumps(BAD))
+KEY_MOVE["design_intent"]["key_move"] = "an entirely different organising idea"
+check("  ...while the other prose fields still do",
+      pipeline._plan_substance(BAD) == pipeline._plan_substance(KEY_MOVE),
+      "rewriting those is the behaviour this key exists to see through")
 
 # design_checks.check_plan was hardened to treat a non-dict design_intent as a
 # blocking finding rather than silently passing (see design_checks.py), but

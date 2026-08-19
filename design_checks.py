@@ -228,7 +228,60 @@ _ABDICATION = re.compile(
     r"applicable\b|it'?s\b|it\s+is\b|this\s+is\b)",
     re.I)
 
-#: How many of the four prose fields must match the prompt's own example before
+#: Words that cannot, on their own, name a feature. Used for two things: to
+#: decide whether a signature named anything at all, and to decide whether the
+#: thing it named appears among the plan's own steps.
+#:
+#: THE MEMBERSHIP RULE IS WHAT KEEPS THIS HONEST, because the list is long and
+#: a long stoplist is the dangerous direction here: the steps check fires when
+#: the signature and the steps share NO word, so every word struck off is a
+#: chance to report a plan that builds exactly what it promised. So a word is
+#: here only if it CANNOT NAME A PART OF AN OBJECT — a measurement (`deep`,
+#: `width`, `radius`), a direction (`inner`, `mid`, `vertical`), a modelling
+#: verb (`sketch`, `extrude`, `leaving`) or ordinary glue. Every noun that
+#: could be a feature stays out of it, however common: `rim`, `foot`, `wall`,
+#: `edge`, `face`, `base` and `handle` are all frequent enough to look like
+#: noise and are all exactly what a signature names.
+#:
+#: The measurement words are why it exists at all. Without them a signature
+#: reading "8 flutes 1.5 deep" matched the example's own "the inside runs 91.5
+#: deep" and the check went quiet on a plan that builds no flutes at all — a
+#: word two texts share because both state a size is not two texts describing
+#: the same feature. `wall` is in for the same reason and is the one judgement
+#: call in the list: it names a real part of a vessel, but every vessel step
+#: ever written here states one, and a signature that is genuinely ABOUT the
+#: wall says so in other words too ("thickens toward the base").
+_SIGNATURE_STOP = frozenset("""
+a an the and or but of to in on at by for with from into onto over under off
+is are was were be been being it its this that these those there here not no
+so then than as if when where which who whose what how why while both either
+one two three four five six seven eight nine ten half twice
+mm cm deg degree degrees about approx approximately around roughly some each
+every any all other another same more most less least very just only still
+part parts object piece thing things design designed
+deep deeper depth wide wider width high higher height tall taller thick
+thickness thin thinner long longer length size sized big small large clear
+clearance radius radii diameter dia across along apart
+top bottom upper lower inner outer inside outside interior exterior front
+back rear side sides mid middle centre center above below beneath left right
+vertical vertically horizontal horizontally axis axes
+sketch sketched step steps create creates created make makes made build
+builds built add adds added set sets use uses used using run runs leave
+leaves leaving name named names give gives given take takes plane point
+points profile shape form feature features geometry wall walls
+""".split())
+
+#: The shortest word that can name a feature. Three, not four: `rim`, `lip`,
+#: `web`, `cut` and `pad` are the vocabulary this check exists to follow, and a
+#: floor of four drops all of them.
+_MIN_CONTENT_WORD = 3
+
+#: A signature has to carry a size. Any digit will do — the check is that a
+#: number was committed to, not which one, since a signature's number is a
+#: dimension of a feature the family table has no entry for.
+_HAS_NUMBER = re.compile(r"\d")
+
+#: How many of the prose fields must match the prompt's own example before
 #: a plan is called a transcription. Two, not one: `finishing` in particular is
 #: a short line that a genuinely-reasoned mug plan could independently land on
 #: ("R2 on the rim, chamfer the base"), and rejecting a correct plan is the
@@ -449,11 +502,19 @@ def _intent_findings(intent: dict) -> list[Finding]:
     for field in INTENT_PROSE_FIELDS:
         value = str(intent.get(field, "") or "").strip()
         if not value:
+            # `signature` is excluded: `_signature_findings` reports an absent
+            # one as a BLOCKING finding that says what a signature is and how
+            # to write one, and an advisory note beside it saying the same
+            # thing more weakly is two findings for one cause — the pile
+            # `check_plan` already refuses to make of a malformed intent.
+            if field == "signature":
+                continue
             findings.append(Finding(
                 "D2",
-                f"design_intent.{field} is empty. It is one of the four fields "
-                f"the built part is judged against, so an empty one means that "
-                f"much of the design is decided by nobody.",
+                f"design_intent.{field} is empty. It is one of the "
+                f"{len(INTENT_PROSE_FIELDS)} fields the built part is judged "
+                f"against, so an empty one means that much of the design is "
+                f"decided by nobody.",
                 blocking=False))
         elif _ABDICATION.match(value) and field in ("archetype", "key_move"):
             findings.append(Finding(
@@ -466,6 +527,180 @@ def _intent_findings(intent: dict) -> list[Finding]:
                 blocking=True))
 
     return findings
+
+
+def _content_words(text) -> set[str]:
+    """The words of *text* that could name a feature."""
+    return {word.strip("-") for word in
+            re.findall(r"[a-z][a-z-]*", str(text or "").lower())
+            if len(word.strip("-")) >= _MIN_CONTENT_WORD
+            and word.strip("-") not in _SIGNATURE_STOP}
+
+
+#: How much of an opening two words must share before they are the same word.
+#: Four, because three is where a shared opening stops meaning anything: `cap`
+#: is a lid and `capacity` is in every vessel step ever written here.
+_SHARED_PREFIX = 4
+
+
+def _common_prefix(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _shares_a_word(promised: set[str], built: set[str]) -> bool:
+    """Do these two vocabularies name the same thing?
+
+    A SHARED PREFIX — not stemming, and not one-is-a-prefix-of-the-other. The
+    pairs that have to connect are `flute`/`fluted`/`flutes`/`fluting` and
+    `recess`/`recessed`, and every stemmer that gets those right gets something
+    else wrong. The first version asked whether either word starts with the
+    other, which reads as though it covers exactly those cases and does not:
+    `fluted` and `flutes` are the same word and NEITHER is a prefix of the
+    other. Found by writing the pair down as a test, not by reading the code.
+
+    It matters which way this errs. A match means SILENCE, so over-merging
+    costs a finding nobody sees; failing to merge two words a person would call
+    the same word reports a plan that builds exactly what it promised. So a
+    spurious merge (`recess` against `receive`, which share four) is the
+    acceptable mistake and a missed one is not.
+
+    Words shorter than `_SHARED_PREFIX` match only exactly, which costs
+    nothing: `rim`, the case the three-character floor exists for, needs no
+    prefix rule to match `rim`.
+    """
+    return any(x == y or (len(x) >= _SHARED_PREFIX and len(y) >= _SHARED_PREFIX
+                          and _common_prefix(x, y) >= _SHARED_PREFIX)
+               for x in promised for y in built)
+
+
+def _numbers(text) -> set[float]:
+    """Every number *text* states, as floats so `Ø56` and `56 mm` are one."""
+    out = set()
+    for raw in re.findall(r"\d+(?:\.\d+)?", str(text or "")):
+        try:
+            out.add(float(raw))
+        except ValueError:                                   # pragma: no cover
+            pass
+    return out
+
+
+def _signature_findings(intent: dict, plan: dict) -> list[Finding]:
+    """The one field that asks for a design rather than a description.
+
+    Every other prose field can be satisfied by describing the GENERIC member
+    of the family and be entirely correct doing it: a mug that tapers, that
+    stands up, whose organising idea is one continuous revolve, whose edges are
+    filleted. Nothing in that is wrong and nothing in it is a design decision,
+    and 58 logged runs of exactly that is what this whole file was built on top
+    of without ever asking for more.
+
+    So `signature` asks for one considered detail and three things are checked
+    about it, in order of how fundamental they are. ONE finding, never a pile:
+    a missing signature has no number and names nothing, and reporting all
+    three would bury the fix under its own symptoms — the rule `check_plan`
+    already follows for a malformed intent.
+
+    THE LAST CHECK IS THE ONE WORTH HAVING. A signature that is present,
+    dimensioned and absent from every step is the failure this system actually
+    makes: the sentence goes in the intent, the number goes in nobody's step,
+    the builder builds the generic object, and every measured check downstream
+    passes it — because they all measure whether the part is CORRECT, and it
+    is.
+
+    TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT. The words, matched
+    generously (`_shares_a_word`), and the NUMBERS — which are the exact half:
+    a signature promising "8 flutes 1.5 deep" beside a plan whose steps and
+    parameters state neither 8 nor 1.5 did not carry its dimension into the
+    build, and that is arithmetic rather than reading. Requiring both to fail
+    is what makes this safe to block on: either alone fires on ordinary
+    coincidence in the other direction (every vessel plan says "rim"
+    somewhere; 12 and 2 turn up in every parameter list), and a signature
+    sharing neither a word nor a number with the plan that is supposed to
+    build it is not a subtle mismatch.
+
+    MEASURED BEFORE SHIPPING, which is what settled it as blocking. No logged
+    plan carries a `signature` — the field is new, and all 37 produce the
+    missing-signature finding above, which is the whole point and not a
+    measurement of anything. So the unbuilt condition was driven over the four
+    prose fields that DO exist instead: `key_move`, `archetype`, `stance` and
+    `finishing`, each of them a planner's own description of the part its own
+    steps build, so a finding on one is this check misfiring on real prose.
+    **148 field/plan pairs across the whole record, 0 fired.** That is the
+    standard this file sets for a new check and the only reason a blocking
+    tier is defensible on a field with no runs behind it yet.
+    """
+    text = str(intent.get("signature") or "").strip()
+
+    if not text:
+        return [Finding(
+            "D2",
+            "design_intent.signature is missing. It is the field that names the "
+            "ONE considered detail making this object better than the generic "
+            "member of its family — the recessed foot ring, the thumb rest, the "
+            "grip flutes, the cut-down front. Every other field can be answered "
+            "correctly by describing any object of this kind, so a plan without "
+            "this one is a plan for the generic object. Name a feature, give its "
+            "size, say what it is for, and build it in a step.",
+            blocking=True)]
+
+    if _ABDICATION.match(text):
+        return [Finding(
+            "D2",
+            f"design_intent.signature is {text!r} — a refusal rather than a "
+            f"decision. There is no object so plain that nothing about it could "
+            f"be made better: a 20 mm cube can have a chamfer on one edge only, "
+            f"so it always sits the same way up. Name a feature, its size, and "
+            f"what it is for.",
+            blocking=True)]
+
+    if not _HAS_NUMBER.search(text):
+        return [Finding(
+            "D2",
+            f"design_intent.signature carries no number: {text!r}. A signature "
+            f"is a feature with a size on it, and the size is what proves it was "
+            f"decided for THIS part rather than admired in the abstract — "
+            f"'a comfortable grip' is a wish, 'a 12 mm wide grip band recessed "
+            f"1.5, at mid-height' is a thing that can be built and measured. "
+            f"State the dimension.",
+            blocking=True)]
+
+    # The build is the steps plus the parameters they draw on: a signature's
+    # dimension is as legitimately carried by `flute_depth = 1.5` as by the
+    # step that cuts it.
+    # json.dumps rather than `_parameters`, which yields (name, value) pairs
+    # and drops the descriptions — where a planner most often states what a
+    # dimension is FOR, and so where a signature's own words most often are.
+    # Serialised whatever the shape, because a malformed `parameters` is
+    # somebody else's finding and must not make this one speak wrongly.
+    build_text = "\n".join([_steps_text(plan),
+                            json.dumps((plan or {}).get("parameters"),
+                                       default=str)])
+
+    promised = _content_words(text)
+    built = _content_words(build_text)
+    if promised and built and _shares_a_word(promised, built):
+        return []
+    if _numbers(text) & _numbers(build_text):
+        return []
+    if not promised and not _numbers(text):                  # nothing to look for
+        return []
+
+    return [Finding(
+        "D2",
+        f"design_intent.signature promises {text!r}, and this plan builds no "
+        f"part of it: not one word of that sentence and not one of its numbers "
+        f"appears in any step or parameter. The steps are what gets built, so as "
+        f"written the signature is a sentence and the part is the generic one — "
+        f"which will then pass every measured check downstream, because those "
+        f"measure whether the part is CORRECT and it will be. Add the step that "
+        f"makes this feature, stating its dimensions the way the step will state "
+        f"them, or write a signature you are actually going to build.",
+        blocking=True)]
 
 
 def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
@@ -510,6 +745,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     if well_formed:
         findings += _intent_findings(intent)
+        findings += _signature_findings(intent, plan or {})
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -1431,6 +1667,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _stance_findings(bodies, fam, intent)
     findings += _neck_orientation_findings(bodies, plan, intent, fam)
     findings += _form_findings(bodies, plan, intent)
+    findings += _articulation_findings(bodies, intent, state or {})
     findings += _loop_findings(bodies, plan, intent)
     findings += _overhang_findings(bodies, plan, requirements)
     findings += _fillet_findings(plan, intent, state)
@@ -1596,17 +1833,27 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
         blocking=False)]
 
 
-def _finishing_findings(state: dict) -> list[Finding]:
+def _finishing_ran(state: dict) -> bool | None:
+    """Has the finishing pass happened? None when the bridge cannot say.
+
+    Three answers, not two, because two of them look identical to every caller
+    that only asks "is there a fillet". An add-in too old to export a timeline
+    reports nothing, and reading that as "no fillet" fails every part built
+    through an older bridge — the degradation rule the whole file follows.
+    """
     timeline = state.get("timeline")
-    # Absent (not empty) means an add-in too old to report one. Degrade to
-    # silence rather than failing every part built through an older bridge.
     if not isinstance(timeline, list):
+        return None
+    return any(
+        _FINISHING.search(f"{e.get('entity_type', '')} {e.get('name', '')}")
+        for e in timeline if isinstance(e, dict))
+
+
+def _finishing_findings(state: dict) -> list[Finding]:
+    ran = _finishing_ran(state)
+    if ran is not False:
         return []
-    for entry in timeline:
-        if not isinstance(entry, dict):
-            continue
-        if _FINISHING.search(f"{entry.get('entity_type', '')} {entry.get('name', '')}"):
-            return []
+    timeline = state.get("timeline")
     return [Finding(
         "D1",
         f"No fillet or chamfer feature anywhere in the {len(timeline)}-entry "
@@ -1829,6 +2076,77 @@ def _form_findings(bodies, plan, intent) -> list[Finding]:
             f"before shelling or joining anything onto it.",
             blocking=True)]
     return []
+
+
+def _articulation_findings(bodies, intent: dict, state: dict) -> list[Finding]:
+    """The plan promised a considered detail. Did the part get one?
+
+    `_signature_findings` checks that the STEPS claim to build the signature.
+    This is the other end: the steps can say anything, and the record is full
+    of builds where they said one thing and the geometry came out another —
+    three vessel plans whose step 2 read "Ø87.5 tapering to Ø73" and whose
+    builder sketched the cheatsheet's straight rectangle, thirteen
+    `shell_body` calls that reported success and removed the wrong face.
+
+    WHAT IS MEASURED, AND WHY IT IS ONLY THIS. Face count, against the count a
+    bare primitive has. A signature is by definition a FEATURE — a recess, a
+    ring, a notch, flutes, a rest, a lip — and every feature of that kind adds
+    faces. So a finished part sitting at or under `PRIMITIVE_FACES` did not
+    get one, and that much is certain rather than estimated: you cannot put a
+    foot ring on a three-face cylinder.
+
+    Nothing here tries to identify WHICH feature, or to measure whether the
+    part is well designed. Both were considered and neither is reachable from
+    the numbers the bridge exports; guessing at them is how a check starts
+    reporting faults in correct work.
+
+    ADVISORY, and that is the standard this file sets rather than a hedge.
+    `_spec_conflict_findings` is advisory for the same reason: no logged run
+    has ever produced this defect, because until now no plan carried a
+    signature at all, and the blocking tier is for defects with a run behind
+    them. There is also one shape it would be wrong about — a signature that
+    is purely a SILHOUETTE move ("the waist narrows to Ø68 at mid-height")
+    adds no face, and a shelled vessel that has one lands here legitimately.
+    `_form_findings` is what measures that shape, blockingly, from the fill
+    ratio. Tighten this once runs exist to set it against.
+
+    WHAT THE RECORD DOES SAY — not a false-positive rate, and worth knowing
+    anyway: of the 80 logged states whose timeline already carries a fillet or
+    a chamfer, **41 sit at or under `PRIMITIVE_FACES`**. Those are finished
+    parts that never got past the primitive they were revolved or extruded
+    from, one run holding at 4 faces for eleven consecutive steps. Every one of
+    them passed every other check in this file, which is the whole argument for
+    the field this measures.
+
+    Gated on the finishing pass having RUN, because a builder reads these
+    mid-build and a base solid is supposed to be three faces at step 2.
+    """
+    text = str((intent or {}).get("signature") or "").strip()
+    if not text or _ABDICATION.match(text):
+        return []
+    if _finishing_ran(state or {}) is not True:
+        return []
+
+    body = _largest(bodies)
+    faces = body.get("face_count")
+    # Absent means an add-in too old to report it — silence, not a defect.
+    if not isinstance(faces, int) or isinstance(faces, bool):
+        return []
+    if faces > PRIMITIVE_FACES:
+        return []
+
+    return [Finding(
+        "D2",
+        f"'{body.get('name', '?')}' carries {faces} faces with the finishing "
+        f"pass already run, and the plan's signature is {text!r}. A bare "
+        f"cylinder is 3 faces and a bare block is 6, so at {faces} this part "
+        f"has no feature on it beyond the primitive it started as — whatever "
+        f"the steps said, the considered detail is not in the geometry. Check "
+        f"the step that was supposed to make it: the most likely readings are "
+        f"that it ran and cut nothing, or that it was skipped after failing. "
+        f"(If the signature is purely a silhouette move — a waist, a taper — "
+        f"it adds no face and this finding cannot see it; ignore it then.)",
+        blocking=False)]
 
 
 #: A plan describing something you put fingers or a cord THROUGH. Each of

@@ -1990,6 +1990,122 @@ back blocking *and* a correct one comes back silent, and there is no way to
 establish the false-positive rate on real verdicts without a live run. It stays
 PROMPTED until there is.
 
+## Every check in this file asks whether the part is CORRECT. None of them ever asked whether it was worth making
+
+Everything above this line is a floor, and the floor is high: proportion bands
+per family, hand clearances, a wall that prints, a cavity you can actually
+drink out of, an edge that is not sharp, a taper that was really built. A part
+clearing all of it is **correct**. Correct is also exactly where every logged
+run stopped — 58 runs of objects that are recognisably the thing that was asked
+for and that nobody would look at twice. The user's own words for the one that
+prompted this: *"the output is technically fine, but it's not the best"*.
+
+**Nothing in the knowledge ever asked for more, so nothing in the plans ever
+offered more.** `design_intent.key_move` comes closest and asks for the
+ORGANISING idea — the taper, the single continuous curve — which is about the
+form holding together rather than about anything having been thought about. A
+plain shelled cylinder with an unbroken taper is a perfectly good key_move and
+a completely generic mug. The other three prose fields are worse: `archetype`,
+`stance` and `finishing` can each be answered correctly by describing the
+generic member of the family, and every one of the 37 logged plans did.
+
+**So the smallest possible addition: one more field.**
+`design_intent.signature` names the ONE considered detail that makes this
+object better than the generic one — a recessed foot ring, a thumb rest, a
+grip band, a cut-down front — and `agents/design_knowledge.py`'s
+`SIGNATURE_MOVES` is the knowledge that answers the question, per family, as
+the KIND of move rather than a menu. That library exists because the previous
+state of affairs was an LLM being asked for taste with nothing to reason from,
+which is the same failure `PROPORTION_LIBRARY` was written to fix for
+dimensions.
+
+Four things are checked and all 18 mutations of them fail
+`tests/test_design_checks.py`:
+
+- **Missing, a mood, or a refusal — each blocks.** These are instruction
+  following rather than judgement, which is why they can block a field with no
+  runs behind it: the prompt states all three, and "ergonomic and refined"
+  names no feature, commits to no size, and can be pasted onto any object ever
+  made. The number is what carries the weight — *a signature is a feature with
+  a size on it*, and the size is what proves it was decided for this part
+  rather than admired in the abstract.
+- **A signature no step builds blocks too, and that is the one worth having.**
+  The sentence goes in the intent, the number goes into nobody's step, the
+  builder builds the generic object, and **every measured check downstream
+  passes it** — because all of them measure whether the part is correct, and it
+  is. This is not hypothetical in its built form: `_form_findings` exists
+  because three logged vessel plans promised a taper "unbroken from rim to
+  foot" and all three built a straight cylinder.
+- **Two independent signals, and BOTH have to be absent before it speaks.**
+  The words, matched on a shared four-character prefix, and the numbers,
+  matched exactly. Either alone fires on ordinary coincidence in the other
+  direction — every vessel plan says "rim" somewhere, and 2 and 12 turn up in
+  every parameter list. `_SIGNATURE_STOP` is what makes the word half mean
+  anything: without the measurement vocabulary in it, "8 flutes 1.5 **deep**"
+  matched the shell step's "the inside runs 91.5 **deep**" and the check went
+  quiet on a plan that cuts no flutes at all. A word two texts share because
+  both state a size is not two texts describing the same feature. The stoplist
+  is otherwise kept SHORT and every noun that could name a part of an object
+  stays out of it, however common — `rim`, `foot`, `edge`, `face`, `base`,
+  `handle` — because a word struck off is a chance to report a plan that
+  builds exactly what it promised.
+- **The built side is `_articulation_findings`, and it is ADVISORY.** A
+  signature is by definition a feature, and every feature of that kind adds
+  faces, so a finished part sitting at or under `PRIMITIVE_FACES` did not get
+  one: you cannot put a foot ring on a three-face cylinder. That much is
+  certain. What is not is the one shape it would be wrong about — a signature
+  that is purely a silhouette move ("the waist narrows to Ø68") adds no face —
+  and no logged run has produced this defect at all, since no plan ever carried
+  a signature. The blocking tier is for defects with a run behind them, the
+  rule `_spec_conflict_findings` already follows. Gated on the finishing pass
+  having RUN, because a builder reads these mid-build and a base solid is
+  supposed to be three faces at step 2.
+
+**Measured before shipping, and that is what settled the blocking tier.** No
+logged plan carries a signature, so the unbuilt condition was driven over the
+four prose fields that do exist — each of them a planner's own description of
+the part its own steps build, so a finding on one is the check misfiring on
+real prose. **148 field/plan pairs across the whole record, 0 fired.**
+
+**And the built side has a number of its own, which is the clearest single
+statement of the problem in this file.** Of the 80 logged states whose timeline
+already carries a fillet or a chamfer — parts that had reached their finishing
+pass — **41 sit at or under `PRIMITIVE_FACES`**, one run holding at 4 faces for
+eleven consecutive steps. Half the finished geometry in the entire record never
+got past the cylinder or the block it was revolved or extruded from, and every
+one of those parts passed every check in `design_checks.py`.
+
+Three traps, and two were found by mutation rather than by reasoning.
+`_shares_a_word` was first written as "does either word start with the other",
+which reads as though it covers `flute`/`fluted`/`flutes` and does not —
+**`fluted` and `flutes` are the same word and neither is a prefix of the
+other**, so the rule was replaced by a shared-prefix length. The four-character
+floor is load-bearing at the other end too: at three, `cap` merges with
+`capacity`, and nothing in the tests distinguished 3 from 4 until a case was
+written for it. And the abdication branch could be **deleted outright** with
+every test still passing, because a bare `"None"` has no digit in it either and
+the number check below caught every case while reporting the wrong reason —
+the fix is a case that abdicates *and* carries a number.
+
+One interaction worth knowing about, because it is the first time a prose field
+has ever been checked. `_plan_substance` deliberately excludes the prose from
+its key, since rewriting prose is what a planner does INSTEAD of redesigning.
+`signature` is now in it anyway, for `envelope_mm`'s reason rather than as an
+exception: it is a field the harness MEASURES. The argument in that function's
+own docstring — *a further round cannot do what the previous one failed to do,
+because the same arithmetic runs on the same numbers* — held for every check
+that existed when it was written, and stops holding for a plan that answers a
+missing-signature block by naming a detail its steps already build. Excluding
+it would stop the gate on the round the planner got it right.
+
+**What this does not do**, and the honest limit is the same one this file
+records for the inspector: it raises the floor by forcing every design to
+commit to one differentiator and to actually build it. It cannot tell whether
+the differentiator was worth choosing. That judgement needs a working vision
+review, and `analysisAgent` and `critiqueAgent` have between them run on two
+builds in the whole record — so the aesthetic half is still bottlenecked on the
+loop closing, not on anything in `design_checks.py`.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing

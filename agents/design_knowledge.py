@@ -361,6 +361,91 @@ EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# The signature — the difference between a correct object and a good one
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Everything above this line is a floor: proportion bands, hand clearances, a
+# wall that prints, a cavity you can drink out of, an edge that is not sharp.
+# A part that clears all of it is CORRECT, and correct is where every logged
+# run has stopped — the record is 58 runs of objects that are recognisably the
+# thing asked for and that nobody would look at twice.
+#
+# Nothing in the knowledge asked for more, so nothing in the plans offered
+# more. `design_intent.key_move` comes closest and asks for the ORGANISING idea
+# — the taper, the single continuous curve — which is about the form holding
+# together, not about the one detail that was thought about. A plain shelled
+# cylinder with an unbroken taper is a perfectly good key_move and still a
+# generic mug.
+#
+# This is the missing half, and it is deliberately the SMALLEST possible
+# addition: one more field, one feature, dimensioned, and built.
+
+SIGNATURE_MOVES = """
+THE SIGNATURE — the one considered detail that makes the object worth a look
+
+Everything above is a floor. A part that clears all of it is CORRECT; it is not
+yet GOOD. What separates the two is one deliberate feature somebody decided on
+— the thing a person notices and thinks "oh, that is clever". Every plan names
+one in design_intent.signature, and every plan's steps build it.
+
+A SIGNATURE IS A FEATURE WITH NUMBERS ON IT, not an adjective. "Ergonomic",
+"sleek", "minimalist" and "modern" are moods; they describe nothing, commit to
+nothing, and are rejected outright. Write what it IS, how big, and what it is
+FOR:
+    "A 2 mm deep recessed foot ring at Ø56, so the mug sits on a rim rather
+     than a full face and never rocks on a wet counter."
+That names the feature, gives its size, and says why. All three are required —
+the size is what proves it was decided for THIS part, and the reason is what
+stops the next one being bolted on beside it.
+
+IT HAS TO BE IN THE STEPS. A signature named in the intent and missing from the
+build is a promise nothing keeps, and it is the failure this system already
+makes: three logged vessel plans said "the taper runs unbroken from rim to
+foot" and every one of them built a straight cylinder, because the sentence was
+in the intent and the number was in nobody's step. The harness now checks that
+the words of the signature appear in the steps that build the part.
+
+EXAMPLES BY FAMILY — the KIND of move, never a menu to copy. Pick one that
+suits this brief or invent a better one, then dimension it for THIS part.
+  Coffee mug     a recessed foot ring so it sits on a rim, not a full face; a
+                 flattened thumb rest on the top of the handle; a rim that
+                 thickens over the last 8-10 so the lip is comfortable; a foot
+                 recess matching the rim Ø so they stack
+  Tumbler / cup  a fluted or knurled grip band round the middle (8-12 flutes,
+                 ~1.5 deep); a waist that narrows to hand width and flares
+                 again; a soft-square section so it does not roll off a desk
+  Bowl           a foot ring at Ø0.5 x body standing 3 clear of the surface; a
+                 rim rolled outward R3 for grip; a pouring lip cut into one side
+  Vase           a defined shoulder where the widest point steps in to the
+                 neck; vertical flutes running the full height; one asymmetric
+                 swell so it reads differently from each side
+  Bottle         a waisted grip zone at mid-height, Ø reduced ~8% over 60; one
+                 continuous shoulder radius from body to neck; a faceted base
+                 band that stops it rolling
+  Pen cup        an internal divider splitting long pens from short; a front
+                 wall cut down 20 so the short ones are reachable; a top face
+                 angled 10 deg
+  Coaster        a finger notch cut into the side so it lifts off a wet table;
+                 a 1 deep recessed well with a ledge for a cork insert; radial
+                 drainage flutes across the top face
+  Knob           6-12 flutes for grip; a dished top face for the thumb; a
+                 collar step at the base
+  Enclosure      a lip-and-groove joint so the lid self-locates; a patterned
+                 vent field on one face; a chamfered lead-in on the lid
+  Phone stand    a cable pass-through at the base of the cradle; a recessed pad
+                 in the cradle floor; an undercut ledge so the phone leans back
+
+For an object not listed, the move comes from what the object is FOR: what does
+the hand do with it, what does it stand on, what goes into it, and which single
+moment of using it could be made better?
+
+ONE SIGNATURE, NOT FIVE. A part with five clever features has none — it reads
+as a parts bin, which is D2 arriving from the opposite direction. Choose the
+one that serves the brief and let everything else be plain. EARN EVERY FEATURE
+above is the same rule stated from the other side.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
 # The design method — Rams, made operational for a CAD build plan
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -376,6 +461,10 @@ HOW TO DESIGN THE PART (not just satisfy the spec)
    cavity, the slot, the opening — never the outside. See FUNCTION FIRST.
 3. GIVE IT ONE IDEA. A good part has a single organising move — a taper, a
    sweep, a continuous curve, a deliberate stance. Decide it and commit.
+   Then give it ONE SIGNATURE: the considered detail that makes this object
+   better to use than the generic one. The idea is how the form holds together;
+   the signature is the thing somebody notices. See THE SIGNATURE below — a
+   plan without one is a plan for a part nobody looks at twice.
 4. EARN EVERY FEATURE. If a feature serves neither the stated purpose nor the
    form, delete it. When two plans satisfy the spec, ship the simpler one.
 5. FINISH IT. Edge treatment, wall consistency, a flat base to stand on. This
@@ -397,6 +486,12 @@ meets the spec but exhibits any of them is NOT done:
   D1 UNFINISHED    Every edge sharp; no fillet or chamfer anywhere.
   D2 NOT AN OBJECT The form is a bounding box with holes punched in it — no
                    stance, no dominant axis, nothing that reads as designed.
+                   Also the quieter version: the part is correct on every
+                   number and carries no considered detail at all. The plan
+                   states a signature — one dimensioned feature that makes this
+                   object better than the generic one — so check the part
+                   actually HAS it. A signature promised and not built is this
+                   defect, however well the rest measures.
   D3 UNUSABLE      A grip, handle or opening a hand cannot actually use
                    (check it against the human-factors numbers).
   D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that
@@ -437,6 +532,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     FUNCTIONAL_FIT,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
+    SIGNATURE_MOVES,
     PROCESS_RULES,
     EDGE_TREATMENT,
 ])
@@ -469,6 +565,7 @@ __all__ = [
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",
+    "SIGNATURE_MOVES",
     "HUMAN_FACTORS",
     "PROCESS_RULES",
     "EDGE_TREATMENT",

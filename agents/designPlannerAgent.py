@@ -47,7 +47,8 @@ EXAMPLE_PLAN = {
         "archetype": "Desk mug: a vessel with a shaped rim, a recessed foot, and a handle sized for two fingers.",
         "stance": "Stands on XY, H95 x Ø85 (H/Ø = 1.12), 4 deg taper narrowing to a Ø72 foot.",
         "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
-        "finishing": "R2 on the rim, R1.5 where the handle meets the body, 0.5x45 chamfer on the base for printing.",
+        "signature": "A 1.5 mm recess inside a Ø56 foot ring, so the mug stands on a rim rather than a full face and sits flat on a counter that is wet or slightly out of true.",
+        "finishing": "R2 on the rim, R1.5 where the handle meets the body, R1 on the foot ring — every edge a hand meets is filleted, none are chamfered.",
         "envelope_mm": {"width": 128, "depth": 85, "height": 95},
     },
     "parameters": [
@@ -63,13 +64,22 @@ EXAMPLE_PLAN = {
         "1. Create user parameters body_dia, body_height, wall, cavity_depth, handle_span, handle_depth, handle_section; in the SAME script sketch the half-profile on XZ with the axis at x=0 — Ø85 at the rim tapering to Ø72 at the base — and revolve it 360 deg about the Z axis -> body 'MugBody'.",
         "2. Shell 'MugBody' with ONLY the top face removed, wall 3.5 mm — that leaves one wall of floor, so the inside runs 91.5 deep from the rim, Ø78 narrowing to Ø65: 368 ml brim-full, a full mug of coffee with headroom.",
         "3. Sketch the handle path as an arc from (40,0,20) through (80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined to 'MugBody' -> one body. (50.5 is the mid-height of 20 and 81, so the arc is symmetric and x=80 really is its furthest point; 81-20-11 = 50 clear span; 81+5.5 = 86.5 tops out under the 95 rim; 80-5.5 minus the Ø79 body at mid-height = 35 clear depth; both ends sit inside the wall so the join takes.)",
-        "4. Fillet the handle-to-body junctions at R1.5 and the rim at R2; chamfer the base edge 0.5x45.",
+        "4. Cut the foot recess: sketch a Ø56 circle on the base face and cut it 1.5 mm up into the body, leaving a Ø72-to-Ø56 foot ring 8 mm wide to stand on. The shell left 3.5 of floor, so 2.0 remains above the recess — inside the 1.6-2.4 comfortable band, and the cavity itself is untouched.",
+        "5. Fillet the handle-to-body junctions at R1.5, the rim at R2, and the outer edge of the foot ring at R1.",
     ],
 }
 
-#: The four fields of design_intent that carry the DESIGN. envelope_mm is the
-#: fifth and is checked separately, arithmetically, against the built part.
-INTENT_PROSE_FIELDS = ("archetype", "stance", "key_move", "finishing")
+#: The prose fields of design_intent that carry the DESIGN. envelope_mm is the
+#: remaining one and is checked separately, arithmetically, against the built
+#: part.
+#:
+#: `signature` is the newest and is the only one with a check of its own beyond
+#: the transcription and abdication screens every field here gets: it must be
+#: dimensioned, and the steps must build it. The other four can all be satisfied
+#: by a description of the generic member of the family — a mug that tapers, a
+#: mug that stands up, a mug with filleted edges — which is what 58 runs of
+#: correct, forgettable objects were made of.
+INTENT_PROSE_FIELDS = ("archetype", "stance", "key_move", "signature", "finishing")
 
 INSTRUCTIONS = """
 You are the designPlannerAgent. You turn a finished requirements spec into a
@@ -96,6 +106,7 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
        "archetype":  "what this object is, and what the good version of it is",
        "stance":     "which way is up, and the overall proportion (with ratios)",
        "key_move":   "the one organising idea of the form",
+       "signature":  "the ONE considered detail that makes this better than the generic one — a feature, its size, and what it is for",
        "finishing":  "the edge treatment: which edges, filleted or chamfered, radii",
        "envelope_mm": {"width": 0, "depth": 0, "height": 0}
      },
@@ -109,6 +120,24 @@ design_intent is REQUIRED and is not decoration — write it FIRST, then derive
 the parameters and steps from it. A reviewer checks the built part against it,
 so make every field specific and checkable ("H/Ø = 1.15, widest at the rim,
 tapering 4° to a Ø60 foot"), never a mood ("sleek and modern").
+
+THE SIGNATURE IS THE FIELD THAT DECIDES WHETHER THIS IS WORTH BUILDING. The
+other four can all be satisfied by describing the generic member of the family
+— a mug that tapers, stands up and has filleted edges — and that is what every
+part this system has ever produced was: correct, and forgettable. The signature
+is the one detail somebody decided on. Three things are required of it and each
+is checked:
+  - it NAMES A FEATURE, not a quality. "Ergonomic", "sleek", "refined" and
+    "minimalist" describe nothing and are rejected;
+  - it CARRIES A NUMBER — the size of that feature. A number is what proves it
+    was decided for this part rather than admired in the abstract;
+  - it IS IN THE STEPS. A signature the build never makes is a promise nothing
+    keeps, and the harness compares the words of your signature against the
+    words of your own steps. This is the failure that actually happens here:
+    three logged plans said "the taper runs unbroken from rim to foot" and all
+    three built a plain cylinder, because the sentence was in the intent and
+    the number was in nobody's step.
+ONE signature. Five clever features is a parts bin, not a design.
 
 envelope_mm is the finished part's OVERALL bounding box, in the part's upright
 orientation — width (X) x depth (Y) x height (Z), including handles, spouts and
@@ -183,9 +212,12 @@ BEFORE YOU EMIT — check your own plan
 - Does the last step break the edges?
 - Would you recognise this object from its silhouette alone? If it is still a
   box with holes, go back to the key move.
-- Read your archetype, stance, key_move and finishing back. Do they describe
-  THIS part, or could they be pasted onto any object of this kind? If the
-  latter, you have not designed anything yet.
+- Read your archetype, stance, key_move, signature and finishing back. Do they
+  describe THIS part, or could they be pasted onto any object of this kind? If
+  the latter, you have not designed anything yet.
+- Find the step that BUILDS your signature. If no step does, either add the
+  step or write a signature you are actually going to make — a plan that
+  promises a detail and does not build it is rejected automatically.
 
 ────────────────────────────────────────────────────────────
 YOUR NUMBERS ARE CHECKED AGAINST EACH OTHER
@@ -236,7 +268,7 @@ harness recomputes these from your own plan before the reviewer sees it:
   the one that gets built, so change the geometry, not the sentence.
 
 ────────────────────────────────────────────────────────────
-TWO WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY
+WAYS OF EMITTING A PLAN THAT ARE REJECTED AUTOMATICALLY
 ────────────────────────────────────────────────────────────
 Both are refused by arithmetic before the reviewer ever sees the plan, and the
 replan budget they spend is small.
@@ -254,6 +286,13 @@ replan budget they spend is small.
    organising idea, and the simpler the object the more the idea carries: a
    plain 20 mm cube still has to decide whether its edges are crisp or softened,
    which face is up, and what it feels like in a hand. Write THAT.
+
+3. A SIGNATURE THAT IS A MOOD, OR THAT NOTHING BUILDS. "signature": "a clean,
+   ergonomic form" names no feature and carries no number — rejected. So is a
+   signature that is perfectly good and appears nowhere in your steps: the
+   harness reads the words of your signature and looks for them among the words
+   of your own steps, and a plan whose considered detail is never built is a
+   plan for the generic object with a nicer sentence attached.
 
 ────────────────────────────────────────────────────────────
 EXAMPLE — the shape of the output, not a plan to reuse
