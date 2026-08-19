@@ -967,12 +967,36 @@ if ny > 1:
     inp.setDirectionTwo(root.yConstructionAxis,
                         adsk.core.ValueInput.createByReal(ny),
                         val_mm({spacing_y_mm}))
-pats.add(inp)
+feat = pats.add(inp)
 after = root.bRepBodies.count
-print(f"patterned {body_name} {{nx}}x{{ny}}; bodies {{before}} -> {{after}}")
+expected = before + (nx * ny - 1)
+print(f"patterned {body_name} {{nx}}x{{ny}}; bodies {{before}} -> {{after}} "
+      f"(expected {{expected}}, {{feat.patternElements.count}} pattern elements)")
 if after <= before:
     raise ValueError(
         "the pattern added no bodies — it ran and nothing reached the design")
+if after != expected:
+    # Confirmed live against Fusion 2704.1.36: a clean, raw-API pattern of a
+    # single box (no project code involved — no poly(), no val_mm(), no
+    # itemByName) with quantityOne=2 produced 6 pattern elements, not 2 —
+    # reproduced at quantityOne=3 (9) and 4 (12), a consistent 3x, regardless
+    # of entity type (BRepBody vs the feature itself), direction reference
+    # (a construction axis vs a real body edge), or patternComputeOption
+    # (Adjust/Identical/Optimized all gave 6). Every property read back off
+    # the RectangularPatternFeatureInput before .add() was exactly what was
+    # asked for. This is Fusion's own pattern computation on this
+    # installation, not anything a script controls — so the fix is to CATCH
+    # the mismatch, never to "compensate" by requesting a different quantity:
+    # a fudge factor tuned to one machine's behaviour would silently build
+    # the WRONG count on any Fusion where this quirk does not hold, which is
+    # the failure this whole codebase exists to prevent.
+    raise ValueError(
+        f"expected {{expected}} bodies ({{nx}}x{{ny}} = {{nx * ny}} instances) "
+        f"but got {{after}} — Fusion's pattern computed a different count "
+        f"than requested. Do not retry with a different quantity to "
+        f"compensate; delete the RectangularPatternFeature and the extra "
+        f"bodies, then copy {body_name} by hand with "
+        f"body.copyToComponent() and a moveFeatures translation instead.")
 ''',
     ),
     Action(

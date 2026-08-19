@@ -517,6 +517,14 @@ check("  ...refuses a pattern of one, which would build nothing",
       "build nothing" in pat)
 check("  ...and proves bodies were actually added",
       "after <= before" in pat)
+# Confirmed live against Fusion 2704.1.36: quantityOne=2 on a clean single
+# body produced 6 pattern elements, not 2 — reproduced at 3 (9) and 4 (12), a
+# consistent 3x regardless of entity type, direction reference, or
+# patternComputeOption. "after <= before" alone reads that as SUCCESS, since
+# 6 is not <= 1. Only a check against the EXACT expected count catches it.
+check("  ...and proves the EXACT count, not just that SOME bodies appeared",
+      "after != expected" in pat and "expected = before" in pat,
+      "a 3x-too-many pattern reads as success under 'after <= before' alone")
 
 check("loft puts each section on its OWN plane",
       len(re.findall(r"root\.sketches\.add", loft)) == 2
