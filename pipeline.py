@@ -149,17 +149,27 @@ def model_for(agent_name: str) -> str:
 
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
-MAX_BUILDER_STEPS      = 40   # run_script/get_state calls per build attempt
+MAX_BUILDER_STEPS      = 60   # run_script/get_state calls per build attempt
 # ...and per PHASE, across the first build and every rebuild the review loop
 # asks for. Without this the cap above bounded nothing that matters: each
-# rebuild started a fresh builder with a fresh 40, so a geometry phase could
-# spend 1 + 4 + 1 = 6 builders x 40 = 240 agent calls, which at the measured
-# 60-1000 s each is days. The one logged run that ever reached the inspector
-# (20260726_192528) did exactly this in miniature — 39 steps into the cap, then
-# a second builder for 8 more — and was abandoned by the user. 60 leaves a full
-# first build plus a 20-step remedial pass, or several shorter attempts; the
-# longest build in the record that produced anything used 33 scripts.
-MAX_PHASE_BUILDER_STEPS = 60
+# rebuild started a fresh builder with a fresh cap, so a geometry phase could
+# spend 1 + 4 + 1 = 6 builders x the per-attempt cap = a runaway multiple,
+# which at the measured 60-1000 s a call is days. The one logged run that ever
+# reached the inspector (20260726_192528) did exactly this in miniature — 39
+# steps into the OLD 40-step cap, then a second builder for 8 more — and was
+# abandoned by the user.
+#
+# Both numbers were raised together 2026-08-19, on the same kind of evidence
+# this file always requires: `20260819_021511` ("a usable water bottle") hit
+# the old 40-step cap at exactly step 40, and the steps leading up to it were
+# not a stall — 24 successes and 12 recoverable Fusion failures, preflight
+# catching 4 more before they ever reached Fusion, no run of more than 2
+# consecutive failures anywhere (the stall threshold is 5). That is a build
+# spending its steps on real progress and getting cut off mid-build, which the
+# old comment's own "33 scripts was the longest build that produced anything"
+# no longer describes. 90 keeps the SAME ratio the 40/60 pair had — a full
+# first build plus a half-length remedial pass — scaled to the new floor.
+MAX_PHASE_BUILDER_STEPS = 90
 MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
 MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
