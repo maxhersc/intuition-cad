@@ -472,4 +472,47 @@ check("no step of the example creates parameters and nothing else",
               for s in EXAMPLE_PLAN["steps"]),
       str([s[:40] for s in EXAMPLE_PLAN["steps"]]))
 
-raise SystemExit(report(min_checks=118))
+section("the signature — the knowledge, and the example that demonstrates it")
+# SIGNATURE_MOVES is the one part of the knowledge that asks for a DESIGN rather
+# than a floor, and design_checks blocks a plan without one. A blocking check on
+# a field the planner is never shown how to answer is a check that spends the
+# replan budget teaching nothing.
+from agents.design_knowledge import (  # noqa: E402
+    DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC, PROCESS_RULES, SIGNATURE_MOVES)
+
+check("the makers' payload carries it", SIGNATURE_MOVES in DESIGN_KNOWLEDGE)
+check("  ...and every family in the checkable table has a move listed for it",
+      [name for name in DATA if name.split(" /")[0] not in SIGNATURE_MOVES] == [],
+      str([n for n in DATA if n.split(" /")[0] not in SIGNATURE_MOVES]))
+check("it says a signature must carry a number, which is what the harness blocks on",
+      "FEATURE WITH NUMBERS ON IT" in SIGNATURE_MOVES)
+check("  ...and that the steps must build it, which is the other thing blocked",
+      "HAS TO BE IN THE STEPS" in SIGNATURE_MOVES)
+check("the reviewers are told to look for it too",
+      "signature" in DESIGN_REVIEW_RUBRIC,
+      "D2 is where a promised-and-unbuilt detail lands")
+
+# The example's own signature is a foot recess cut into the base, so it eats the
+# floor the shell left. Both numbers are in the plan and they have to agree —
+# this is the arithmetic the prompt demands of every plan, demonstrated.
+recess = num(r"cut it ([\d.]+) mm up into the body")
+left = num(r"so ([\d.]+) remains above the recess")
+check("the example states its recess depth and what it leaves", None not in (recess, left))
+if None not in (recess, left, cavity):
+    floor = PARAMS["body_height"] - cavity
+    check(f"  ...and {floor:g} of floor minus a {recess:g} recess really is {left:g}",
+          abs((floor - recess) - left) < 0.01,
+          f"the shell leaves {floor:g}, so {floor - recess:g} remains")
+    process_min = num(r"comfortable ([\d.]+)–", PROCESS_RULES)
+    check("  ...and what remains clears the comfortable wall the process asks for",
+          process_min is not None and left >= process_min,
+          f"{left} vs {process_min}")
+
+# PROCESS_RULES was changed so a handheld part gets a FILLET on the base rather
+# than a chamfer — the edge a person sets down by is an edge a person touches.
+# The example is a mug, and it used to chamfer its base.
+check("the example does not chamfer the base of a part a hand picks up",
+      not re.search(r"chamfer[^.]*\bbase\b", STEPS + EX["finishing"], re.I),
+      EX["finishing"])
+
+raise SystemExit(report(min_checks=126))

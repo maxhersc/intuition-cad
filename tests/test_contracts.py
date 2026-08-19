@@ -579,6 +579,22 @@ check("the planner is warned that copying it is rejected",
 check("  ...and that declaring there is no design is rejected too",
       "not an answer, it is a refusal" in planner)
 
+# A field the harness BLOCKS on that the prompt never asks for is a replan
+# budget spent teaching nothing: the model cannot supply what it was not told to
+# write. `signature` is the newest of these and the only one carrying checks of
+# its own beyond the transcription and abdication screens.
+missing = [f for f in agents.designPlannerAgent.INTENT_PROSE_FIELDS
+           if f'"{f}":' not in planner]
+check("every intent field the harness screens is named in the output protocol",
+      missing == [], str(missing))
+for rule, phrase in (("a signature must carry a number", "CARRIES A NUMBER"),
+                     ("it must appear in the steps", "IS IN THE STEPS"),
+                     ("a mood is not a signature", "NAMES A FEATURE")):
+    check(f"the planner is told {rule}", phrase in planner)
+check("the knowledge that answers the question reaches the planner",
+      agents.design_knowledge.SIGNATURE_MOVES in planner,
+      "a blocking check on a field with no guidance behind it")
+
 
 section("the measured checks are described where they are delivered")
 # A prompt that does not mention a block the harness inserts leaves the model

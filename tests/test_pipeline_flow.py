@@ -43,6 +43,11 @@ PLAN_V1 = {
     "thought": "first pass", "tool": "plan",
     "design_intent": {"archetype": "Mug", "stance": "upright H95 x D85",
                       "key_move": "single revolved taper", "finishing": "R2 rim",
+                      # Named by the fillet step both versions carry, so the
+                      # signature checks are silent on both and the ONE defect
+                      # this pair is about — V1's missing shell — is what
+                      # separates them.
+                      "signature": "A rim rolled to R2 so the lip drinks clean.",
                       # The built body below is 84x84x95, so this is within
                       # tolerance on depth/height and off on width — the
                       # envelope report has to reach the reviewer either way.

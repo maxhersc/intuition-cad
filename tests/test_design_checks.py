@@ -28,8 +28,14 @@ from agents.design_knowledge import FAMILIES
 def plan(archetype="Coffee mug", envelope=(85, 85, 95), steps=None, params=(),
          **intent):
     width, depth, height = envelope
+    # The default signature is one DEFAULT_STEPS actually builds — it names the
+    # rim and the R2 that step 4 puts on it. That is the point of this helper:
+    # everything it returns has to be a CORRECT plan, so a check firing on it is
+    # the check being wrong. A default naming a feature no step makes would put
+    # a spurious blocking D2 into every other case in this file.
     body = {"archetype": archetype, "stance": "stands upright on XY",
             "key_move": "one revolved taper", "finishing": "R2 rim",
+            "signature": "The rim is rolled to R2 so the lip meets the mouth flat.",
             "envelope_mm": {"width": width, "depth": depth, "height": height}}
     body.update(intent)
     return {"design_intent": body,
@@ -248,6 +254,12 @@ one_field = dict(EXAMPLE_INTENT)
 one_field["archetype"] = "Travel mug: a tall vessel that fits a car cup holder."
 one_field["stance"] = "Stands on XY, H150 x Ø70 (H/Ø = 2.14), straight sided."
 one_field["key_move"] = "A stepped foot that drops into a Ø65 holder."
+# Its own signature too, for the same reason as the three fields above it: with
+# the example's still in place this fixture matches TWO of the example's fields
+# and is a transcription by the check's own definition, which would make the
+# case pass for the wrong reason. Written against DEFAULT_STEPS so the unbuilt
+# half stays silent as well.
+one_field["signature"] = "A rim rolled to R2 so it drinks cleanly through a lid."
 check("one field matching the example is NOT called a transcription",
       "D2" not in blocking(check_plan({"design_intent": one_field,
                                        "steps": DEFAULT_STEPS})),
@@ -256,18 +268,26 @@ check("one field matching the example is NOT called a transcription",
 # The three genuine water-bottle intents from the logs. They are the proof the
 # check reads DESIGN rather than mug-shaped text: same object class, same
 # vocabulary, written rather than copied.
+#
+# `signature` is added to each, and it is NOT in the logged original: the field
+# postdates every run in the record. Without it these fixtures trip the
+# missing-signature block and stop testing the transcription check they exist
+# for. Each is written against DEFAULT_STEPS so only the field under test can
+# speak.
 for label, intent in [
     ("20260727_184927", {
         "archetype": "Water bottle: a vessel with a neck and an opening.",
         "stance": "Stands upright, H230 x Ø70 (H/Ø = 3.29), with a slightly tapered body.",
         "key_move": "A smooth, continuous curve from the neck to the body, with a subtle shoulder at the transition.",
         "finishing": "R1 on the neck and body, 0.5x45 chamfer on the base for printing.",
+        "signature": "A 2 mm fillet all round the base edge so it never scuffs a table.",
         "envelope_mm": {"width": 70, "depth": 70, "height": 230}}),
     ("20260727_191656", {
         "archetype": "Water bottle: a vessel with a neck, a body, and a flat base.",
         "stance": "Stands on XY, H230 x Ø75 (H/Ø = 3.07), with a neck of Ø30 and height of 20 mm.",
         "key_move": "One continuous curved profile — the body tapers slightly from the neck to the base.",
         "finishing": "R1 on the neck and body edges, 0.5x45 chamfer on the base for demolding.",
+        "signature": "A 2 mm fillet all round the base edge so it never scuffs a table.",
         "envelope_mm": {"width": 80, "depth": 75, "height": 230}}),
 ]:
     found = [f.code for f in check_plan({"design_intent": intent,
@@ -306,6 +326,242 @@ empty = check_plan(plan(key_move=""))
 check("an empty prose field is noted", "D2" in advisory(empty))
 check("  ...but not blocked — absence is weaker evidence than a refusal",
       "D2" not in blocking(empty))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("D2 plan — the signature, the field that asks for a design")
+# Every other prose field can be answered correctly by describing the GENERIC
+# member of the family: a mug that tapers, that stands up, whose organising idea
+# is one continuous revolve, whose edges are filleted. All of that is true of
+# every mug ever made and none of it is a decision. 58 logged runs of exactly
+# that is what this file was built on top of without ever asking for more.
+SIG_STEPS = ["1. parameters; sketch the half-profile on XZ and revolve it",
+             "2. shell it, top face removed, wall 3.5",
+             "3. cut 8 flutes 1.5 into the side around the middle",
+             "4. fillet the rim R2"]
+
+
+def sig_plan(signature, steps=None, **kw):
+    p = plan(steps=steps if steps is not None else SIG_STEPS, **kw)
+    if signature is None:
+        p["design_intent"].pop("signature", None)
+    else:
+        p["design_intent"]["signature"] = signature
+    return p
+
+
+check("a plan with no signature at all is blocked",
+      "D2" in blocking(check_plan(sig_plan(None))))
+check("  ...and the finding names what a signature IS, not just that it is absent",
+      any("considered detail" in f.text
+          for f in check_plan(sig_plan(None)) if f.blocking))
+
+# A mood is the shape every one of these takes when a model is asked for one
+# and has nothing: it reads as an answer and commits to nothing measurable.
+for mood in ("A clean, ergonomic and refined form.",
+             "Sleek and modern, with a premium feel.",
+             "A minimalist aesthetic throughout."):
+    check(f"a signature with no number is blocked: {mood[:28]!r}",
+          "D2" in blocking(check_plan(sig_plan(mood))))
+check("  ...and says the size is what proves it was decided for THIS part",
+      any("decided for THIS part" in f.text
+          for f in check_plan(sig_plan("A clean, ergonomic form.")) if f.blocking))
+
+# Asserted on the finding's own words, and one case carries a NUMBER. Both are
+# load-bearing: a bare "None" has no digit either, so a test that only asked for
+# a blocking D2 passed with the abdication branch deleted outright — the number
+# check below it caught every case and reported the wrong reason.
+for refusal in ("None", "None, it is a simple mug.", "N/A",
+                "None, as the 20 mm cube needs nothing."):
+    check(f"a signature of {refusal!r} is a refusal, not a decision",
+          any("a refusal rather than a decision" in f.text
+              for f in check_plan(sig_plan(refusal)) if f.blocking))
+
+# THE ONE WORTH HAVING. The sentence goes in the intent, the number goes in
+# nobody's step, the builder builds the generic object — and every measured
+# check downstream passes it, because they all measure whether the part is
+# CORRECT and it is.
+BARE_STEPS = ["1. parameters; sketch the half-profile on XZ and revolve it",
+              "2. shell it, top face removed, wall 3.5",
+              "3. fillet the rim R2"]
+for promise in (
+        "A knurled grip band of 8 flutes, each 1.5 into the side, at mid-height.",
+        "A 20 flattened thumb rest moulded onto the top of the grip.",
+        "A 12 wide finger notch cut in so it lifts off a wet table."):
+    check(f"a signature nothing builds is blocked: {promise[:32]!r}",
+          "D2" in blocking(check_plan(sig_plan(promise, steps=BARE_STEPS))))
+check("  ...and says the part will pass every downstream check anyway",
+      any("measure whether the part is CORRECT" in f.text for f in check_plan(
+          sig_plan("A 20 flattened thumb rest on the top of the grip.",
+                   steps=BARE_STEPS)) if f.blocking))
+
+# The false-positive half, which is the larger one. Both halves of the match
+# have to be able to keep quiet on a plan that really does build the thing.
+check("the same signature is silent once a step builds it",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A knurled grip band of 8 flutes, each 1.5 into the side, at mid-height."))),
+      "step 3 of SIG_STEPS cuts exactly those flutes")
+check("a signature carried by the WORDS alone is silent",
+      "D2" not in blocking(check_plan(sig_plan(
+          "Flutes around the middle, 9 of them.", steps=SIG_STEPS))),
+      "'flutes' is in step 3; the count differs and that is not this check's business")
+# The prefix rule, exercised by a pair that EXACT matching misses: `fluted`
+# against step 3's `flutes`. Every other case here shares a word verbatim, so
+# all of them passed with `_shares_a_word` reduced to equality — and
+# under-merging is the direction that reports a plan building what it promised.
+check("a word the steps state in another form still counts",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A fluted zone worked round the middle, 9 of them.", steps=SIG_STEPS))),
+      "'fluted' vs step 3's 'flutes' — one word, and exact matching misses it")
+# And the stoplist, which only bites when the ONLY thing the two share is a
+# measurement word. Without it "1.5 deep" matched the shell step's "deep" and
+# the check went quiet on a plan that cuts no flutes at all.
+# ...and the other end of the same constant. At a three-character prefix `cap`
+# merges with `capacity`, which is in every vessel step ever written here, and
+# `proud` with `profile`. Nothing else in this section distinguishes 3 from 4,
+# so the constant passed every check when lowered.
+check("a three-character opening is not a shared word",
+      "D2" in blocking(check_plan(sig_plan(
+          "A cap seating 6 proud of the mouth.",
+          steps=["1. revolve the half-profile",
+                 "2. shell it, top face removed, so the capacity is 350 ml",
+                 "3. fillet R2"]))),
+      "'cap' vs 'capacity' and 'proud' vs 'profile' are not features in common")
+
+check("sharing only a measurement word is not sharing a feature",
+      "D2" in blocking(check_plan(sig_plan(
+          "A knurled zone of 8 ribs, each 1.5 deep.",
+          steps=["1. revolve the half-profile",
+                 "2. shell it 3.5, so the inside runs 91.5 deep",
+                 "3. fillet the rim R2"]))),
+      "'deep' is in both and names nothing; no other word or number is")
+check("a signature carried by the NUMBER alone is silent",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A knurled zone worked into the surface, 1.5 proud.", steps=SIG_STEPS))),
+      "1.5 is step 3's own depth; no word survives the stoplist")
+check("a signature whose dimension is a PARAMETER, not a step, is silent",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A grip band recessed 2.5 at mid-height.", steps=BARE_STEPS,
+          params=(("grip_recess", 2.5),)))),
+      "a parameter is as legitimate a home for the number as the step is")
+
+# The measurement that settled the blocking tier. No logged plan has a
+# signature — the field is new — so the unbuilt condition was driven over the
+# four prose fields that DO exist, each of them a planner's own description of
+# the part its own steps build. 148 field/plan pairs, 0 fired. These two are
+# the pairs from that sweep with the least vocabulary in common.
+check("a real logged key_move against its own real steps stays silent",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A smooth, continuous curve from the neck to the body, with a subtle "
+          "R40 shoulder at the transition.",
+          steps=["1. revolve the bottle profile with a shoulder at z=170",
+                 "2. shell it, top face removed", "3. fillet R1, chamfer the base"],
+          archetype="Water bottle"))),
+      "20260727_184927's own prose, plus the number the field requires")
+# ...and that added number is the point: the logged prose has NO digit in it,
+# which is the difference between a key_move and a signature stated in one
+# line. The sweep that measured this check over the record drove the unbuilt
+# condition alone for exactly that reason.
+check("  ...while the same prose WITHOUT a number is caught by the number check",
+      any("carries no number" in f.text for f in check_plan(sig_plan(
+          "A smooth, continuous curve from the neck to the body, with a subtle "
+          "shoulder at the transition.")) if f.blocking))
+check("a plan whose steps are one block of PROSE still gets a fair reading",
+      "D2" not in blocking(check_plan(sig_plan(
+          "A rim rolled to R2 so the lip meets the mouth flat.",
+          steps="1. revolve it. 2. shell it. 3. fillet the rim R2."))),
+      "_steps_text uses a bare string as-is; the signature must still match it")
+
+# One finding, never a pile — a missing signature has no number and names
+# nothing, and reporting all three would bury the fix under its own symptoms.
+# Counted over EVERY finding, advisory included: `_intent_findings` notes an
+# empty prose field too, so an absent signature drew a blocking D2 saying what
+# to write and an advisory D2 beside it saying the same thing more weakly.
+for degenerate in (None, "", "Sleek and modern.", "None"):
+    sigs = [f for f in check_plan(sig_plan(degenerate)) if "signature" in f.text]
+    check(f"exactly one signature finding for {str(degenerate)[:18]!r}",
+          len(sigs) == 1, f"{len(sigs)}: {[f.text[:44] for f in sigs]}")
+
+check("a signature is one of the fields the transcription check screens",
+      "signature" in agents.designPlannerAgent.INTENT_PROSE_FIELDS)
+check("  ...and the worked example carries one its own steps build",
+      "D2" not in [f.code for f in design_checks._signature_findings(
+          agents.designPlannerAgent.EXAMPLE_PLAN["design_intent"],
+          agents.designPlannerAgent.EXAMPLE_PLAN)])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("D2 built — the signature promised, and the geometry that arrived")
+# _signature_findings checks the STEPS claim to build it. This is the other end:
+# the steps can say anything, and the record is full of builds where they said
+# one thing and the geometry came out another — three vessel plans whose step 2
+# read "Ø87.5 tapering to Ø73" while the builder sketched a straight rectangle,
+# thirteen shell_body calls reporting success having removed the wrong face.
+FOOT_RING = "A 1.5 recess inside a Ø56 foot ring so it stands on a rim."
+
+
+def built(faces, finished=True, signature=FOOT_RING):
+    state = {"bodies": [{"name": "MugBody", "volume_cm3": 120.0,
+                         **({"face_count": faces} if faces is not None else {})}],
+             "timeline": [{"entity_type": "RevolveFeature", "name": "Revolve1"}]}
+    if finished:
+        state["timeline"].append({"entity_type": "FilletFeature", "name": "Fillet1"})
+    intent = dict(plan()["design_intent"])
+    if signature is None:
+        intent.pop("signature", None)
+    else:
+        intent["signature"] = signature
+    return design_checks._articulation_findings(state["bodies"], intent, state)
+
+
+check("a finished part still at a bare cylinder's 3 faces is reported",
+      [f.code for f in built(3)] == ["D2"])
+check("  ...and at a bare block's 6, the other primitive", bool(built(6)))
+check("  ...advisory, never blocking — no logged run has this defect yet",
+      not any(f.blocking for f in built(3)),
+      "the blocking tier is for defects with a run behind them")
+check("  ...and it names the two likely readings, so it is actionable",
+      any("cut nothing" in f.text and "skipped after failing" in f.text
+          for f in built(3)))
+check("  ...and admits the one shape it cannot see",
+      any("silhouette move" in f.text for f in built(3)),
+      "a waist adds no face; _form_findings is what measures that")
+
+check("an articulated part is silent", built(11) == [])
+check("a MID-BUILD part is silent however few faces it has", built(3, finished=False) == [],
+      "a base solid is supposed to be three faces at step 2")
+check("an add-in that exports no face_count is silent", built(None) == [],
+      "absent is an old bridge, not a defect")
+check("a plan with no signature is not judged here", built(3, signature=None) == [])
+check("  ...nor one that refused to state a signature", built(3, signature="None") == [],
+      "_signature_findings owns that one; two findings for one cause buries it")
+
+# The gate is the finishing pass, and it has to tell 'no fillet' from 'cannot
+# say'. An add-in too old to export a timeline reports neither.
+# THE CALL SITE, not the function. Every check above drives
+# `_articulation_findings` directly and every one of them passes with the call
+# deleted from `check_geometry` — the miss CLAUDE.md records for the settled-row
+# chip at `_settle` and `format_history` at `run_builder`.
+wired = check_geometry(
+    plan(signature=FOOT_RING),
+    {"bodies": [{"name": "MugBody", "volume_cm3": 120.0, "face_count": 3}],
+     "timeline": [{"entity_type": "RevolveFeature", "name": "Revolve1"},
+                  {"entity_type": "FilletFeature", "name": "Fillet1"}]})
+check("check_geometry itself reports it, not just the function under test",
+      any("no feature on it beyond the primitive" in f.text for f in wired))
+
+check("_finishing_ran distinguishes ran / did not / cannot say",
+      (design_checks._finishing_ran({"timeline": [{"entity_type": "FilletFeature"}]}),
+       design_checks._finishing_ran({"timeline": [{"entity_type": "ExtrudeFeature"}]}),
+       design_checks._finishing_ran({})) == (True, False, None))
+check("  ...and check_geometry still reports the missing finishing pass itself",
+      "D1" in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"}]})),
+      "the refactor onto _finishing_ran must not have dropped D1")
+check("  ...and stays silent when the bridge reports no timeline at all",
+      "D1" not in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}]})))
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1330,4 +1586,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=300))
+raise SystemExit(report(min_checks=345))

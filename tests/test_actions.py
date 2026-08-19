@@ -257,8 +257,11 @@ check("  ...and reports the volume it started from, not only the one it ended at
 # "Mandatory markers stay available, behind one condition: the catalog has to be
 # able to express a whole plan first. Chamfer is the minimum; hole and cut are
 # the next two by frequency." A chamfer is 32 steps in the logged record against
-# 29 for a fillet, EXAMPLE_PLAN's own step 4 chamfers the base, and PROCESS_RULES
-# REQUIRES a chamfer rather than a fillet on the underside of a printed part.
+# 29 for a fillet, and PROCESS_RULES asks for a chamfer rather than a fillet on
+# the underside of a printed part NOBODY handles by that edge — a bracket foot,
+# an enclosure's mounting edge. (It no longer asks for one on a handheld part,
+# and EXAMPLE_PLAN's finishing step no longer chamfers its mug's base; that is
+# pinned in test_knowledge_consistency, not here.)
 # None of these can be executed from here either, so what is pinned is the same
 # thing sweep_handle's section pins: the template agrees with the convention the
 # cheatsheet and the knowledge document, since the two disagreeing is how both

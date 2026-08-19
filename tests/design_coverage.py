@@ -63,13 +63,21 @@ COVERAGE = {
         "plan: design_intent that was FILLED IN rather than written — the "
         "prompt's own worked example returned verbatim, or a key_move of "
         "'None' — is blocked, and an envelope within 10% of a cube is noted "
-        "where no family range endorses it. built: a solid base body whose "
-        "bbox_fill lands ON a primitive constant (π/4 cylinder, 1.0 block) "
-        "while the plan declared a taper — the silhouette was not built",
-        "the built half is exact for the primitive case and silent otherwise: "
-        "once the body is shelled or joined, fill stops describing the "
-        "outline, so a HALF-built taper still needs an eye. Closing that needs "
-        "silhouette or curvature-continuity data the add-in does not export",
+        "where no family range endorses it. Plus the SIGNATURE, the field that "
+        "asks for a considered detail rather than a description: missing, a "
+        "mood with no dimension in it, a refusal, or one whose words and "
+        "numbers appear in none of the plan's own steps, are each blocked. "
+        "built: a solid base body whose bbox_fill lands ON a primitive "
+        "constant (π/4 cylinder, 1.0 block) while the plan declared a taper — "
+        "the silhouette was not built — and a FINISHED part still carrying no "
+        "more faces than a primitive while its plan declared a signature",
+        "the quiet half of this defect is a part that is correct on every "
+        "number and dull, and nothing measures dull. What is measured is that "
+        "the plan COMMITTED to one differentiating feature and that the "
+        "geometry gained something. Whether the feature was worth choosing is "
+        "the judgement the vision review exists for; whether a HALF-built "
+        "taper landed still needs an eye, since fill stops describing the "
+        "outline once the body is shelled",
     ),
     "D3 UNUSABLE": (
         MEASURED,
@@ -152,7 +160,13 @@ INSPECTOR = __import__("agents").analysisAgent.INSTRUCTIONS
 
 def _plan(steps, envelope=(85, 85, 95), archetype="Coffee mug"):
     width, depth, height = envelope
+    # The signature names the rim and the R2 every one of these step lists puts
+    # on it, so `_signature_findings` stays silent: this helper's job is to
+    # produce plans that are CORRECT except for the one defect under test, and
+    # a plan with no signature carries a blocking D2 of its own that would let
+    # every "the defect is caught" half below pass without the defect.
     return {"design_intent": {"archetype": archetype, "stance": "stands upright",
+                              "signature": "A rim rolled to R2 so it drinks clean.",
                               "envelope_mm": {"width": width, "depth": depth,
                                               "height": height}},
             "parameters": [], "steps": steps}

@@ -1859,13 +1859,27 @@ def _plan_substance(plan: dict | None) -> str:
     this function's very first call, on exactly the shape
     `design_checks.check_plan` was hardened to turn into a blocking finding
     rather than a dead run — the fix on that side never reached this one.
+
+    `signature` is here for `envelope_mm`'s reason and not as an exception to
+    the prose rule: it is a field the HARNESS MEASURES, against the plan's own
+    steps. The argument above — "a further round cannot do what the previous
+    one failed to do, because the same arithmetic runs on the same numbers" —
+    held for every check that existed when it was written, since all of them
+    read `parameters`, `steps` or `envelope_mm`. `_signature_findings` reads
+    the signature itself, so a plan that answers a missing-signature block by
+    naming a detail its steps ALREADY build changes no parameter and no step,
+    and excluding it would stop the gate on the round the planner got it
+    right — reporting a fault in a correct fix, which this codebase treats as
+    the failure that matters most. The churn it re-opens is bounded by
+    MAX_DESIGN_REVISIONS, which is where it was before this key existed.
     """
     plan = plan or {}
     intent = plan.get("design_intent")
     intent = intent if isinstance(intent, dict) else {}
     return json.dumps({"parameters": plan.get("parameters"),
                        "steps": plan.get("steps"),
-                       "envelope_mm": intent.get("envelope_mm")},
+                       "envelope_mm": intent.get("envelope_mm"),
+                       "signature": intent.get("signature")},
                       sort_keys=True, default=str)
 
 
