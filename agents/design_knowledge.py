@@ -302,9 +302,14 @@ PROCESS_RULES = """
 PROCESS RULES (the spec's "process" field decides which set applies)
   3d_print (FDM)
     Min wall 0.8, comfortable 1.6–2.4, structural ≥ 3.
-    Overhangs beyond 45° from vertical need support — CHAMFER the bottom edge
-    instead of filleting it; a bottom fillet prints badly, a 45° chamfer
-    prints clean. Fillet the top and side edges freely.
+    Overhangs beyond 45° from vertical need support. On an edge nobody
+    touches (a bracket foot, an enclosure's mounting edge), CHAMFER it
+    instead of filleting — a bottom fillet needs support there and a 45°
+    chamfer does not. On a handheld consumer part — a mug, bottle, cup,
+    anything picked up or set down by that edge — FILLET it anyway: the
+    person touches it, so "fillet what a hand touches" wins and the support
+    cost is the trade worth making. Fillet the top and side edges freely
+    either way.
     Holes print 0.1–0.4 undersize: oversize a clearance hole by ~0.3.
     Bridging is reliable to ~10 span. Avoid features under 0.8.
     Give the part a flat face to sit on.
@@ -342,8 +347,11 @@ EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
   rounded form, not a way to break an edge.
 - FILLET stress risers — where a rib, boss, or leg meets a wall: R ≥ 0.5 × wall
   thickness. A sharp inside corner is where the part will crack.
-- CHAMFER functional edges: hole entries and assembly lead-ins at 0.5 × 45°,
-  and the bottom face of a printed part.
+- CHAMFER functional, non-contact edges: hole entries and assembly lead-ins
+  at 0.5 × 45°, and the bottom face of a printed part NOBODY touches by that
+  edge (a bracket, an enclosure's mounting foot). A handheld consumer part —
+  a mug, bottle, cup, anything picked up or set down by that edge — gets a
+  FILLET on the base too, same as every other edge a hand touches.
 - BREAK every remaining edge at 0.5 minimum. "Sharp everywhere" is the single
   loudest signal that a model was machine-generated.
 - Finishing goes LAST in the build order, after all additive and subtractive

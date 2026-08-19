@@ -1429,6 +1429,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _cavity_volume_findings(bodies, plan, fam, intent, state)
     findings += _stance_findings(bodies, fam, intent)
+    findings += _neck_orientation_findings(bodies, plan, intent, fam)
     findings += _form_findings(bodies, plan, intent)
     findings += _loop_findings(bodies, plan, intent)
     findings += _overhang_findings(bodies, plan, requirements)
@@ -1932,6 +1933,88 @@ def _stance_findings(bodies, fam, intent) -> list[Finding]:
         "a point or an edge and cannot stand on a surface. A revolved profile "
         "taken to x=0 at the base does this — it makes a cone, not a taper.",
         blocking=True)]
+
+
+def _body_and_neck_dia(plan: dict) -> tuple[float | None, float | None]:
+    """The declared body and neck diameter, or (None, None).
+
+    Deliberately scoped to parameters NAMED body/neck rather than "any two
+    declared diameters" — a mug commonly declares a rim/foot pair AND a
+    handle section diameter, and the handle is legitimately far narrower
+    than the body while the part is built correctly (a mug tapers rim-to-
+    foot, so its OWN footprint is normally the smaller of the two areas).
+    Widening this to every `*dia` parameter fires on that healthy mug: the
+    default fixture in test_design_checks.py (footprint 2827.4, opening
+    4778.4 — a real, CORRECT taper) trips it the moment a params list adds
+    an 11 mm handle section diameter alongside an 85 mm rim. Naming the two
+    ends `body_dia` / `neck_dia` is exactly the vocabulary this bug's own
+    run used and the REVOLVE cheatsheet now teaches, so it catches the
+    documented case without guessing at unrelated diameters.
+    """
+    params = dict(_parameters(plan))
+    body = next((v for n, v in params.items()
+                 if "body" in n.lower() and "dia" in n.lower()), None)
+    neck = next((v for n, v in params.items()
+                 if "neck" in n.lower() and "dia" in n.lower()), None)
+    if body is None or neck is None:
+        return None, None
+    return (body, neck) if body >= neck else (neck, body)
+
+
+def _neck_orientation_findings(bodies, plan, intent, fam) -> list[Finding]:
+    """The base and the opening, read against each other instead of alone.
+
+    `_stance_findings` catches a footprint near zero; `_hollow_findings`
+    catches a body that was never opened at all. Neither catches a body that
+    stands on a real, non-trivial face AND opens through a real, non-trivial
+    hole — just the WRONG ones. `20260818_183101` built a water bottle with
+    exactly that: a wide 60 mm body and a narrow 28 mm neck, stacked with the
+    neck's sketch-y sign backwards (see `fusion_actions.revolve_profile` and
+    the REVOLVE cheatsheet recipe). The shell opened the body's own cap — a
+    2463 mm^2 hole, close to the 60 mm body's own bore — while the neck ended
+    up a closed nub at the base, footprint 530.9 mm^2, close to the 28 mm
+    neck's bore and nowhere near the body's. Every other measured check
+    passed it: the envelope matched (both ends are still inside the same
+    declared box), and the footprint was well above `_stance_findings`'
+    near-zero floor. Nothing here explains WHY — this only compares the two
+    numbers a correctly-oriented build and an inverted one land on opposite
+    sides of.
+
+    Scoped to a `meant to stand` part that declares two meaningfully
+    different diameters (a real body/neck split, not two incidental holes),
+    and blocking only when the measured opening reads close to the WIDE
+    diameter and the measured footprint reads close to the NARROW one — the
+    same wide-margin, name-driven test `_stance_findings` uses, so a part
+    that is merely imprecise is not reported as inverted.
+    """
+    if not _meant_to_stand(fam, intent):
+        return []
+    wide, narrow = _body_and_neck_dia(plan)
+    if wide is None or narrow is None or wide < narrow * 1.3:
+        return []
+    expect_wide = math.pi / 4.0 * wide * wide
+    expect_narrow = math.pi / 4.0 * narrow * narrow
+    midpoint = (expect_wide + expect_narrow) / 2.0
+    findings: list[Finding] = []
+    for body in bodies:
+        opening = _number(body.get("top_opening_mm2"))
+        footprint = _number(body.get("base_footprint_mm2"))
+        if opening is None or footprint is None:
+            continue
+        if opening <= midpoint or footprint >= midpoint or opening <= footprint * 1.5:
+            continue
+        findings.append(Finding(
+            "D6",
+            f"'{body.get('name', '?')}' opens at {opening:.0f} mm² — close to "
+            f"the {wide:g} mm body, not the {narrow:g} mm neck — and stands on "
+            f"only {footprint:.0f} mm² — close to the neck, not the body. The "
+            f"wide and narrow ends read swapped: this looks like the neck got "
+            f"stacked BELOW the body instead of above it. Check the sketch-y "
+            f"sign on each revolve (base at y=0, a piece stacked ABOVE an "
+            f"earlier one needs MORE negative y, not less) rather than "
+            f"re-running the finishing steps.",
+            blocking=True))
+    return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
