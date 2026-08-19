@@ -1,8 +1,8 @@
 """
 budget.py — the run stops itself, instead of the user stopping it.
 
-Every budget in this system counts STEPS. `MAX_PHASE_BUILDER_STEPS` is 60, the
-builder loop caps at 40, `MAX_DESIGN_REVISIONS` and `MAX_REVIEW_ITERATIONS` and
+Every budget in this system counts STEPS. `MAX_PHASE_BUILDER_STEPS` is 90, the
+builder loop caps at 60, `MAX_DESIGN_REVISIONS` and `MAX_REVIEW_ITERATIONS` and
 `MAX_ACTION_BOUNCES` and `MAX_RESEARCH_STEPS` all count rounds. Not one of them
 counts a second, and seconds are what actually ends these runs.
 
