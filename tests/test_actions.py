@@ -124,6 +124,30 @@ for action in fusion_actions.ACTIONS:
 # ── the templates must obey the geometry conventions the cheatsheet documents ─
 
 section("a template is executed verbatim, so its conventions must be right")
+# revolve_profile put the RIM at POSITIVE sketch-y, which — on the very same
+# xZ-runs-downward convention the SWEEP check below pins — hangs every body
+# it builds BELOW the origin (z runs -height..0, not 0..height). Invisible on
+# a plain cylinder (both caps read the same), and confirmed live: TWO logged
+# runs report bounding_box_mm z: [-100, 0] and [-219.3, 0] straight off this
+# template. The second one stacked a second revolve on top by hand, following
+# the same (wrong) sign, and built a water bottle with its neck attached BELOW
+# the body: a wide opening where the spout should be, standing on a closed,
+# unstable nub. design_checks._neck_orientation_findings catches the built
+# SYMPTOM of this; this pins the template CAUSE.
+revolve = _safe_render("revolve_profile")
+revolve_tree = ast.parse(revolve)
+_poly_call = next(n for n in ast.walk(revolve_tree)
+                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                   and n.func.id == "poly")
+_poly_ys = [elt.elts[1] for elt in _poly_call.args[1].elts]
+check("revolve_profile sketches the rim at NEGATIVE sketch-y, as the "
+      "cheatsheet says",
+      all(isinstance(y, ast.UnaryOp) and isinstance(y.op, ast.USub)
+          or (isinstance(y, ast.Constant) and y.value == 0)
+          for y in _poly_ys),
+      f"poly() y-values: {[ast.dump(y) for y in _poly_ys]} — positive "
+      f"height hangs the body below the origin")
+
 # Neither of these can be run from here — that needs a live Fusion, which is
 # what fusion_selftest.py is for. What CAN be checked is that the shipped
 # template agrees with the convention the cheatsheet documents and the logged

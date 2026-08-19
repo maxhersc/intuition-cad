@@ -261,6 +261,26 @@ revInput.setAngleExtent(False, val_deg(360))
 revolve = revolves.add(revInput)
 body = revolve.bodies.item(0)
 
+# STACKING A SECOND PIECE ON TOP (a bottle: wide body + a narrower neck for
+# pouring). The first revolve stands z=0..body_height (rim at body_height,
+# the widest point). A second, narrower revolve sitting ABOVE it needs MORE
+# negative sketch-y, not less — continue the same direction rather than
+# restarting at a small negative offset:
+#   sketch2 = root.sketches.add(root.xZConstructionPlane)
+#   poly(sketch2, [(0.0, -body_height),
+#                  (neck_dia / 2.0, -body_height),
+#                  (neck_dia / 2.0, -(body_height + neck_height)),
+#                  (0.0, -(body_height + neck_height))])
+# A real run instead sketched the neck as (0, body_height) to (neck_dia/2,
+# body_height + neck_height) — POSITIVE y, "counting up" the way the plan's
+# numbers read — and built the neck BELOW the body instead of above it: the
+# wide body ended up on top with a wide opening where the pour spout should
+# be, and the neck became a closed, unstable nub at the base. Nothing
+# compared the TOP OPENING against the FOOT, only each against the box — so
+# after stacking, check that the WIDE end's diameter is the one at min z
+# (base_footprint_mm2) and the NARROW end's is the one the shell opened
+# (top_opening_mm2), not reversed.
+
 ─── COMBINE / BOOLEAN ────────────────────────────────────────────────────────
 
 # Join, cut or intersect two EXISTING bodies.

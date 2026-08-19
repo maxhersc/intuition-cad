@@ -389,6 +389,34 @@ REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
   the FOOT diameter, not the rim. If z runs negative, the profile was mirrored —
   negate the height coordinates and rebuild.
 
+  STACKING A SECOND PIECE ON TOP (a bottle: wide body + a narrower neck for
+  pouring). The run_action revolve_profile always sketches its OWN
+  half-profile starting at local y=0, so building the neck the SAME way lands
+  it at z=0..neck_height again — inside the body, not above it. Write the
+  second revolve by hand and CONTINUE the y-runs-downward convention from
+  where the first body's rim ended, rather than restarting at a small
+  negative offset:
+      # Body already stands z=0..body_height (rim at z=body_height, the
+      # widest point). The neck sits ABOVE that, so it needs MORE negative
+      # sketch-y, not less — its range is -body_height to
+      # -(body_height + neck_height), continuing the same direction.
+      s2 = root.sketches.add(root.xZConstructionPlane)
+      poly(s2, [(0.0, -body_height),
+                (neck_dia / 2.0, -body_height),
+                (neck_dia / 2.0, -(body_height + neck_height)),
+                (0.0, -(body_height + neck_height))])
+  A real run instead sketched the neck as (0, body_height) to (neck_dia/2,
+  body_height + neck_height) — POSITIVE y, "counting up" the way the plan's
+  own numbers read — and built a water bottle with the neck attached BELOW
+  the body instead of above it: the wide body ended up on top with a wide
+  56 mm opening where the pour spout should be, and the neck became a
+  closed, unstable ~26 mm nub at the base. Every other measured check passed
+  it — the envelope matched, the footprint was well above the near-zero
+  "balances on a point" floor — because nothing compared the TOP OPENING
+  against the FOOT, only each against the box. After stacking, check that
+  the WIDE end's diameter is the one at min z (base_footprint_mm2) and the
+  NARROW end's is the one the shell opened (top_opening_mm2) — not reversed.
+
 <</recipe>>
 <<recipe:shell_body>>
 SHELL (hollow the body, open the top face)
@@ -657,8 +685,13 @@ STRATEGY
    it. An all-sharp model is an unfinished model, and it is the most visible
    difference between a designed part and a machine-generated one.
    - Fillet what a hand touches and the outside vertical corners; chamfer hole
-     entries, assembly lead-ins, and the bottom face of a printed part (a
-     bottom fillet needs support, a 45 deg chamfer does not).
+     entries and assembly lead-ins. The bottom face of a printed part is a
+     chamfer ONLY when nobody touches it there (a bracket, an enclosure's
+     mounting foot) — a bottom fillet needs support and a 45 deg chamfer does
+     not. A handheld consumer part (a mug, bottle, cup — anything picked up
+     or set down by that edge) gets a FILLET on the base too: the person
+     touches it, so the first rule wins and the support cost is the trade
+     worth making.
    - Filleting every edge at once often fails on one bad edge and takes the
      whole feature with it. Prefer selecting the edges you mean; if a
      select-all fillet fails, halve the radius or drop to the specific edges —

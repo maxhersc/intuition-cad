@@ -2468,6 +2468,80 @@ doing here and not yet done: answer a repeated identical `lookup_api` with a
 notice the way `get_state` already answers with `State after: UNCHANGED`, and
 have a class lookup show signatures for the members it lists.
 
+## `revolve_profile` hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
+
+`20260818_183101` ("Design a usable water bottle") is the furthest a NEW run
+has reached since `20260813_233134` — through the whole geometry phase to
+`analysisAgent`, which passed it with **zero issues** — and it built a bottle
+with no functional neck: a uniform 60 mm cylinder with a 2463 mm² opening
+(⌀56, close to the BODY) at one end and a closed, unstable ~26 mm nub
+(530.9 mm², close to the NECK) at the other. The plan was correct — `body_dia
+60, neck_dia 28, body_height 199.3, neck_height 20` — and 25 of the run's
+40 build steps (63%) were spent hunting for a fillet edge that was never where
+the agent expected it, before the run finally died on a Fusion IPC timeout
+mid-materials-stage.
+
+**The cause is `fusion_actions.revolve_profile` itself, not the agent.** The
+geometryAgent cheatsheet's own REVOLVE recipe says, in capitals, verified
+against Fusion: on xZ, sketch-Y runs downward, so the RIM must sit at
+**negative** sketch-y (base at y=0, rim at y=-height) or the body hangs below
+the world origin. The catalog action's template did the opposite — rim at
+`+height_mm` — and had done since the catalog landed 2026-08-06. Invisible on
+a plain, untapered cylinder (both caps read the same radius, so nothing looks
+wrong), it is there in the data of **both** logged runs that used it:
+`20260813_233134`'s mug reports `bounding_box_mm z: [-100, 0]`, this run's
+body reports `z: [-199.3, 0]` — both hanging below z=0, exactly the shape the
+cheatsheet's own warning describes: *"an upside-down mug whose open end faces
+the table, and whose base_footprint_mm2 reads the RIM area."* Nobody noticed
+because a single untapered revolve doesn't SHOW it; it becomes destructive the
+moment a second body stacks on top, which this run was the first to do.
+
+The stacking made it visible in a way a solid render still passed inspection
+on. The neck's own hand-written revolve (step 09/10, `run_script`, since the
+catalog has no z-offset slot for a second piece) continued the SAME wrong
+sign the catalog action modeled — `(0, body_height)` to
+`(neck_dia/2, body_height+neck_height)`, POSITIVE, "counting up" the way the
+plan's numbers read — so the neck landed on the wrong side of the body's rim
+edge instead of continuing past it. The wide body ended up occupying 91% of
+the height with the shell opening its own cap (the widest face, by the SHELL
+recipe's own "which way it looks" rule), and the neck became a sealed nub at
+the opposite end. `base_footprint_mm2 = 530.93` (≈⌀26, the neck's own bore) and
+`top_opening_mm2 = 2463.01` (≈⌀56, the body's own bore) are the two numbers
+this reads directly off — reversed from what a correctly stacked bottle
+reports.
+
+**Every existing measured check passed it**, and each miss is informative:
+`_envelope_check` compares the overall box, which is identical whichever end
+is up; `_stance_findings` only blocks a footprint near zero, and 530.93 mm² is
+a real, non-trivial face; `bbox_fill` is scoped to a single revolve's own
+taper, not to which of two stacked pieces ended up where. Nothing before this
+compared the TOP OPENING against the FOOT, only each against the box — which
+is exactly the gap `_neck_orientation_findings` closes: it reads the plan's
+own `body_dia`/`neck_dia` parameters, computes the expected area for each, and
+blocks (D6) when the measured opening reads close to the wide one and the
+measured footprint reads close to the narrow one. Deliberately name-scoped
+rather than "any two declared diameters" — a mug's handle section diameter is
+routinely far narrower than its body, and the mug is CORRECTLY built with its
+opening (rim) wider than its footprint (foot), since it tapers rim-to-foot.
+Widening the match to every `*dia` parameter trips on exactly that healthy
+mug — confirmed by mutation, and why the check only fires on parameters
+literally named `body`/`neck`, the vocabulary this run's own plan used and the
+one the fixed cheatsheet recipe now teaches. Replayed against all 225 (run,
+step) states across the full logged history that carry both a body and a
+preceding plan: it fires on every step of this one run from the shell onward,
+and nothing else — 0 false positives, the standard this file sets before any
+new check ships.
+
+Both cheatsheets (`agents/geometryAgent.py`, `instructions.py`) now carry a
+worked STACKING example alongside the single-piece REVOLVE recipe: continue
+the SAME negative-y direction from where the first body's rim ended
+(`-body_height` to `-(body_height + neck_height)`), rather than restarting at
+a small offset the way "counting up" the plan's own numbers suggests. The
+catalog template's sign is fixed, and now prints the built z-range so a
+builder can self-check without a second agent call — the same "verify it
+landed the right way up" advice the cheatsheet already gave for the
+single-piece case, made free.
+
 ## The pull path could not answer the question that killed a run
 
 CLAUDE.md already recorded this as found and not fixed, at the end of the

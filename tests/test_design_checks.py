@@ -960,6 +960,48 @@ check("a part nothing says stands is exempt",
       not blocking(check_geometry(pen, state({"base_footprint_mm2": 0.0,
                                               "bbox_fill": 0.6}))))
 
+section("D6 built — the base and the opening, swapped")
+# 20260818_183101, replayed against ALL 225 (run, step) states in
+# self_correction_logs that carry both a body and a preceding plan: this
+# fires on every step of that one run from the shell onward and on nothing
+# else in the whole logged history. A water bottle declared body_dia=60,
+# neck_dia=28; the neck was stacked BELOW the body (see
+# fusion_actions.revolve_profile and the REVOLVE cheatsheet recipe for the
+# sketch-y sign), so the shell opened the body's own cap (2463 mm^2, close to
+# the 60 mm body) while the neck became a closed nub at the base (530.9 mm^2,
+# close to the 28 mm neck) — exactly reversed from a correctly stacked build.
+BOTTLE = plan("Water bottle", (60, 60, 219.3),
+              ["1. parameters", "2. revolve the body", "3. revolve the neck",
+               "4. combine", "5. shell it, top face removed", "6. chamfer",
+               "7. fillet the junction", "8. fillet the rim"],
+              params=(("body_dia", 60), ("neck_dia", 28)))
+swapped = check_geometry(BOTTLE, state({"base_footprint_mm2": 530.93,
+                                        "top_opening_mm2": 2463.01}))
+check("the observed swap is blocked", "D6" in blocking(swapped))
+check("  ...and names both ends, not just one",
+      "60 mm body" in swapped[-1].text and "28 mm neck" in swapped[-1].text)
+CORRECT = check_geometry(BOTTLE, state({"base_footprint_mm2": 2650.0,
+                                        "top_opening_mm2": 450.0}))
+check("a correctly stacked body+neck (wide footprint, narrow opening) is silent",
+      "D6" not in {f.code for f in CORRECT}, [f.text for f in CORRECT])
+# A mug commonly declares a handle section diameter far narrower than its
+# body — and is CORRECTLY built with the rim opening WIDER than the base
+# footprint, since it tapers rim-to-foot. Naming that pair "handle_dia" and
+# "rim_dia" rather than "body_dia"/"neck_dia" must not trip this check on an
+# otherwise healthy mug, which is exactly the default `state()` fixture used
+# everywhere else in this module.
+MUG_WITH_HANDLE = plan(params=(("rim_dia", 85), ("handle_section_dia", 11)))
+check("an unrelated narrow diameter (a handle, not a neck) does not trip this",
+      "D6" not in {f.code for f in check_geometry(MUG_WITH_HANDLE, state())})
+check("nothing fires with only one of the two names declared",
+      "D6" not in {f.code for f in check_geometry(
+          plan(params=(("body_dia", 60),)),
+          state({"base_footprint_mm2": 530.93, "top_opening_mm2": 2463.01}))})
+check("a body/neck pair too close in size is exempt (not a real neck)",
+      "D6" not in {f.code for f in check_geometry(
+          plan(params=(("body_dia", 60), ("neck_dia", 50))),
+          state({"base_footprint_mm2": 530.93, "top_opening_mm2": 2463.01}))})
+
 section("D2 built — the declared taper that never reached the geometry")
 # 20260728_213222 and the two runs before it. The plan committed to "Ø87.5 at
 # the rim tapering to Ø73 at the base" with a key_move of "the taper runs

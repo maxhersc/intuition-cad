@@ -415,7 +415,8 @@ for name, value in zip(wanted, values):
         planner_note="State the rim diameter, the foot diameter and the "
                      "height. A straight side is rim == foot, and saying so "
                      "is how the taper survives into the build.",
-        expect="one new solid body; bbox_fill below 0.785 whenever foot < rim",
+        expect="one new solid body, standing from z=0 to z=height_mm; "
+               "bbox_fill below 0.785 whenever foot < rim",
         tags=("body", "vessel"),
         slots=(
             Slot("body_name", "name", "name to give the new body"),
@@ -427,10 +428,16 @@ for name, value in zip(wanted, values):
 sk = root.sketches.add(root.xZConstructionPlane)
 # Half-profile, rim at the top. poly() chains and CLOSES the loop — an open
 # loop leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
+# On xZ, sketch-Y runs DOWNWARD in the model, so the rim sits at NEGATIVE
+# sketch-Y: this is what makes the body stand from z=0 (foot) up to
+# z=+height_mm (rim) instead of hanging below the origin. Getting this
+# backwards is invisible on a plain cylinder (both caps read the same) and
+# destructive the moment a second body stacks on top of this one — see the
+# REVOLVE recipe in the cheatsheet for the two-piece case.
 poly(sk, [(0.0, 0.0),
           ({foot_dia_mm} / 2.0, 0.0),
-          ({rim_dia_mm} / 2.0, {height_mm}),
-          (0.0, {height_mm})])
+          ({rim_dia_mm} / 2.0, -{height_mm}),
+          (0.0, -{height_mm})])
 prof = profile_of(sk)
 inp = root.features.revolveFeatures.createInput(
     prof, root.zConstructionAxis,
@@ -439,7 +446,9 @@ inp.setAngleExtent(False, val_deg(360))
 feat = root.features.revolveFeatures.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
+bb = body.boundingBox
+print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
+      f"z {{bb.minPoint.z*10:.1f}}..{{bb.maxPoint.z*10:.1f}} mm")
 ''',
     ),
     Action(
@@ -636,10 +645,14 @@ print(f"filleted {{len(picked)}} edges at {radius_mm} mm")
     Action(
         id="chamfer_edges",
         purpose="Cut a 45° chamfer on the edges of a body — the finishing pass "
-                "a printed part's underside needs instead of a fillet.",
-        planner_note="PROCESS_RULES: on an FDM part, CHAMFER the bottom edge "
-                     "and fillet the top and sides — a bottom fillet needs "
-                     "support, a 45° chamfer prints clean. State the distance.",
+                "for an underside NOBODY handles by that edge, instead of a "
+                "fillet.",
+        planner_note="PROCESS_RULES: on an FDM part, chamfer the bottom edge "
+                     "only when it is not a contact surface (a bracket, an "
+                     "enclosure foot) — a bottom fillet needs support there, "
+                     "a 45° chamfer does not. A handheld consumer part (a "
+                     "mug, bottle, cup) gets fillet_edges on the base too. "
+                     "State the distance.",
         expect="a ChamferFeature in the timeline; the base footprint shrinks "
                "slightly",
         tags=("finish",),
