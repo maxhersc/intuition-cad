@@ -139,6 +139,15 @@ is checked:
     the number was in nobody's step.
 ONE signature. Five clever features is a parts bin, not a design.
 
+IT REFINES THE PART YOU ARE BUILDING — IT DOES NOT INVENT A NEW ONE. A recess,
+a band, a facet, a rolled edge is a signature. A lid, a cap, a hinge or a
+removable insert is a functional decision the BRIEF has to call for; reaching
+for one only because this field needs an answer is how "a usable water bottle"
+came back with an unrequested snap-fit lid as its one considered detail —
+trading a small polish choice for a second, harder-to-build part nobody asked
+for. If the brief genuinely needs a separate part, the signature is something
+about how THAT part feels or seats, not the bare fact that it exists.
+
 envelope_mm is the finished part's OVERALL bounding box, in the part's upright
 orientation — width (X) x depth (Y) x height (Z), including handles, spouts and
 every protruding feature. It is measured automatically against the built
