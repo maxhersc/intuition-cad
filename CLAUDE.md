@@ -2816,6 +2816,50 @@ run completes.
 
 `AI_CAD_CHECK_ADDIN=0` turns it off.
 
+## `pattern_rectangular` asked Fusion for 2 bodies and got 6, and nothing noticed
+
+`fusion_selftest.py`'s first-ever live run (see the neck-orientation section
+above) surfaced a second defect, in a different part of the catalog: the
+group chaining `extrude_rectangle → chamfer → fillet → hole → cut_pocket →
+counterbore → pattern_rectangular` left **6 bodies where the test expected
+2**. Every action had individually printed `ACTION OK`, so this was the
+"every action reported success, so something built the wrong thing quietly"
+shape CLAUDE.md already names for the shell bug — found in a different
+action this time.
+
+Bisected live against real Fusion (2704.1.36) rather than by reading the
+template: every step up to and including `counterbore` held the body count
+at exactly 1, and `pattern_rectangular` alone took it from 1 to 6 on a
+`count_x=2, count_y=1` request. Reproduced at `count_x=3` (9) and `count_x=4`
+(12) — a consistent **3x**, and confirmed with **zero project code
+involved**: a rectangle built from raw `sketchLines.addByTwoPoints` calls (no
+`poly()`), patterned with a bare `RectangularPatternFeatures.createInput()`
+call (no `val_mm()`, no `itemByName()`), still produced 6 elements for
+`quantityOne=2`. Every property read back off the
+`RectangularPatternFeatureInput` before `.add()` — `inputEntities.count`,
+`quantityOne`, `quantityTwo`, `patternDistanceType`, `isSymmetricInDirection*`
+— was exactly what was asked for. Varying the entity type (`BRepBody` vs the
+`ExtrudeFeature` itself), the direction reference (a construction axis vs a
+real body edge), and `patternComputeOption` (`Adjust`/`Identical`/`Optimized`,
+all three tried) changed nothing: 6 every time. This is Fusion's own pattern
+computation on this installation, not anything a script controls.
+
+**The fix is not a fudge factor.** Given a clean, exact 3x, the tempting
+"fix" is requesting `ceil(desired / 3)` and letting Fusion's own tripling
+land on the right number. That would be the same mistake this file has
+already recorded costing a run twice over — a compensation tuned to what ONE
+machine's Fusion happens to do, which would silently build the WRONG count
+on any installation where this quirk does not hold, converting an observable
+failure into a plausible-looking wrong success. The template instead checks
+the EXACT expected count (`before + count_x * count_y - 1`), not merely
+`after > before` — that weaker check reads 6 as success, since 6 is not
+`<= 1` — and raises naming the mismatch, with the actual fallback: copy the
+body by hand with `copyToComponent()` and a `moveFeatures` translation
+instead of `rectangularPatternFeatures`. `tests/test_actions.py` pins the
+tighter check by source, and it was confirmed to pass on the weaker
+`after <= before` guard alone before this landed — proving the older guard
+would have read this exact live failure as a clean success.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
