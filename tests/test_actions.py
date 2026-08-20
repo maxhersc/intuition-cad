@@ -43,8 +43,12 @@ SAMPLE = {
     "extrude_rectangle": {"body_name": "Plate", "length_mm": 100,
                           "width_mm": 100, "height_mm": 10},
     "shell_body": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"},
+    # A TRUE SEMICIRCLE: reach == span/2 (36 == (84-12)/2), which is the most
+    # the action now allows, and a clear opening of 36 - 11 = 25 mm, which is
+    # the HUMAN_FACTORS floor. The old fixture asked for reach 38 over a span
+    # of 61 — a 217 deg arc whose ends curl away from the body.
     "sweep_handle": {"body_name": "MugBody", "attach_dia_mm": 85,
-                     "top_z_mm": 81, "bottom_z_mm": 20, "reach_mm": 38,
+                     "top_z_mm": 84, "bottom_z_mm": 12, "reach_mm": 36,
                      "section_dia_mm": 11},
     "fillet_edges": {"body_name": "MugBody", "radius_mm": 2},
     "chamfer_edges": {"body_name": "Plate", "distance_mm": 1},
@@ -1151,4 +1155,143 @@ check("  ...and the sign of the difference must match the sign of the bulge",
 check("arc and spline render different code — profile_kind is read",
       _render_curved(profile_kind="arc") != _render_curved(profile_kind="spline"))
 
-raise SystemExit(report(min_checks=270))
+
+section("the three actions that reported success while building the wrong part")
+
+# Every case here is from run 20260820_183022, a mug whose handle hung off the
+# side, whose rim carried four notches, and whose corners were square. All three
+# steps reported SUCCESS. The run's own step 14 printed "Handle edges: 0".
+
+
+class _FakeProps:
+    volume = 100.0
+
+
+class _FakeBody:
+    name = "MugBody"
+    physicalProperties = _FakeProps()
+
+
+class _FakeRoot:
+    """Enough Fusion to reach a template's arithmetic and no more.
+
+    The sweep template opens by looking the body up, so exec-ing with an empty
+    namespace dies on `root` before any guard runs and cannot tell a firing
+    guard from a missing one. This gets past the lookup and then raises on the
+    first real Fusion use, so ValueError means a guard fired and NameError means
+    the arguments were accepted.
+    """
+    bRepBodies = [_FakeBody()]
+
+    def __getattr__(self, name):
+        raise NameError(f"reached Fusion at root.{name}")
+
+
+def _drive_handle(**over):
+    args = {**SAMPLE["sweep_handle"], **over}
+    code = fusion_actions.render(fusion_actions.get("sweep_handle"), args)
+    try:
+        exec(compile(code, "<handle>", "exec"), {"root": _FakeRoot()})
+    except ValueError as exc:
+        return ("guard", str(exc))
+    except NameError:
+        return ("accepted", "")
+    except Exception as exc:                     # noqa: BLE001
+        return (type(exc).__name__, str(exc))
+    return ("no-raise", "")
+
+
+# The observed arguments: span 50, reach 35. The sagitta of a three-point arc is
+# the reach and the half-chord is half the span, so reach > span/2 sweeps past
+# 180 deg — 217.8 deg here — and past 180 the tangent at each end points back
+# OUTWARD, away from the body.
+_kind, _msg = _drive_handle(top_z_mm=53, bottom_z_mm=3, reach_mm=35)
+check("the handle that hung off the mug is refused before Fusion",
+      _kind == "guard" and "semicircle" in _msg, f"{_kind}: {_msg[:90]}")
+check("  ...and the message gives both ways out",
+      _kind == "guard" and "reduce reach_mm" in _msg and "span" in _msg,
+      _msg[:120])
+# Asserting merely that A guard fired is too weak here and was MISSED by the
+# mutation: with the span check disabled, an inverted span makes span negative,
+# so `reach > span/2` is trivially true and the SEMICIRCLE guard raises instead.
+# The message has to name the actual fault.
+_kind, _msg = _drive_handle(top_z_mm=12, bottom_z_mm=84)
+check("a span stated upside down is refused as such",
+      _kind == "guard" and "must be above" in _msg, f"{_kind}: {_msg[:90]}")
+check("a true semicircle is accepted — the guard is not blanket",
+      _drive_handle()[0] == "accepted")
+check("  ...and so is a shallower handle",
+      _drive_handle(reach_mm=20)[0] == "accepted")
+
+_handle_src = _safe_render("sweep_handle")
+_htree = ast.parse(_handle_src)
+
+# Even a PERFECT semicircle only touches the wall if both ends sit on it: the
+# end cap is perpendicular to the tangent, which at a semicircle is horizontal,
+# so the tube occupies the far side of the plane x = x0 and shares no volume
+# with the body. Both ends have to be sunk INTO the wall.
+_arc = next((n for n in ast.walk(_htree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "addByThreePoints"), None)
+check("the swept path is an arc through three points", _arc is not None)
+_ends = [_arc.args[0], _arc.args[2]] if _arc else []
+check("  ...whose two ENDS are embedded, not parked on the surface",
+      len(_ends) == 2 and all(
+          isinstance(e, ast.Call) and isinstance(e.args[0], ast.BinOp)
+          and isinstance(e.args[0].op, ast.Sub) for e in _ends),
+      "both end x-coordinates must subtract an embed depth from x0")
+check("  ...while the middle still bulges outward by the reach",
+      _arc is not None and isinstance(_arc.args[1].args[0], ast.BinOp)
+      and isinstance(_arc.args[1].args[0].op, ast.Add))
+
+# A graze leaves one body and adds volume, so neither obvious check sees it.
+# What separates a joined handle from a touching one is how much volume the
+# union gained against the tube's own.
+check("the join is proved by shared volume, not by the body count alone",
+      "0.99 * _tube" in _handle_src and "_tube" in _handle_src,
+      "a tube that only touches gains its whole volume")
+
+# fillet_edges printed a count and asserted nothing whatever, which is why a
+# reported mug came back square. Volume cannot be the test (a fillet removes
+# material on a convex edge and adds it on a concave one); faces can.
+_fillet = _safe_render("fillet_edges")
+_ftree = ast.parse(_fillet)
+check("fillet_edges refuses an empty edge selection",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "picked" in {d.id for d in ast.walk(n.test)
+                           if isinstance(d, ast.Name)}
+          for n in ast.walk(_ftree)),
+      "picking nothing and filleting it is a never-true guard")
+check("  ...and asserts the fillet actually rounded something",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"faces_after", "faces_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ftree)),
+      "a fillet that took always widens the face count")
+
+# cut_pocket checked only that it removed SOMETHING. A 60x60 rectangle on a
+# 85 mm rim reaches 42.4 mm at its corners and 30 mm at its edges, so it missed
+# the rim everywhere except four corners and bit four notches out of it.
+_pocket = _safe_render("cut_pocket")
+_ptree = ast.parse(_pocket)
+check("cut_pocket measures what it removed against the pocket it describes",
+      any(isinstance(n, ast.Assign)
+          and any(isinstance(t, ast.Name) and t.id == "expected"
+                  for t in n.targets) for n in ast.walk(_ptree)),
+      "removing *something* is not removing the pocket")
+check("  ...and raises when most of it cut air",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"removed", "expected"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ptree)))
+
+# The arithmetic behind the notches, pinned so the explanation cannot drift.
+check("a 60x60 pocket really does reach past a 85 mm rim's inner wall",
+      abs(((60 ** 2 + 60 ** 2) ** 0.5) / 2.0 - 42.426) < 0.01
+      and 42.426 > (85 / 2.0 - 3.0),
+      "corners at 42.43 mm, rim annulus 39.5-42.5 mm: four notches")
+
+raise SystemExit(report(min_checks=284))
