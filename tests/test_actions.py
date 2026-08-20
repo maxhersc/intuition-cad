@@ -53,6 +53,11 @@ SAMPLE = {
     # bug from the fix is the vacuity this suite keeps finding.
     "cut_pocket": {"body_name": "Plate", "center_x_mm": -10, "center_y_mm": 7.5,
                    "length_mm": 40, "width_mm": 30, "depth_mm": 5},
+    # A ring at a NON-ZERO height, for cut_pocket's reason one axis over: with
+    # center_z_mm = 0 a template that ignored the slot and turned the ring at
+    # the origin would render identically to one that reads it.
+    "groove": {"body_name": "MugBody", "center_z_mm": 60, "width_mm": 6,
+               "depth_mm": 2, "operation": "cut"},
     "counterbore": {"body_name": "Plate", "center_x_mm": -15, "center_y_mm": 8,
                     "clearance_dia_mm": 4.5, "head_dia_mm": 8,
                     "head_depth_mm": 4},
@@ -966,4 +971,74 @@ check("  ...and the marked plan's recipes were really trimmed there",
 check("  ...while the fundamentals still reached it",
       SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
 
-raise SystemExit(report(min_checks=244))
+section("groove turns a RING, and must never divide the body")
+
+_groove_cut = _safe_render("groove")
+_groove_raise = fusion_actions.render(
+    fusion_actions.get("groove"),
+    {**SAMPLE["groove"], "operation": "raise"})
+_gtree = ast.parse(_groove_cut)
+
+# center_z_mm is `coord`, not `mm`. A collar ring sits at the foot, so z=0 is an
+# ordinary height — and kind `mm` refuses anything <= 0, which would make the
+# commonest ring in the catalog unexpressible. Behavioural, not a source grep:
+# this fails the moment the slot kind is changed back.
+try:
+    fusion_actions.render(fusion_actions.get("groove"),
+                          {**SAMPLE["groove"], "center_z_mm": 0})
+    _zero_ok = True
+except Exception as exc:          # noqa: BLE001 - the failure IS the result
+    _zero_ok = f"refused z=0: {exc}"
+check("a ring at z=0 renders — center_z_mm is a signed coordinate",
+      _zero_ok is True, "" if _zero_ok is True else str(_zero_ok))
+
+# Same assertion the REVOLVE recipe carries, one action over: on xZ sketch-Y
+# runs DOWNWARD, so every y is negative-or-zero. A positive y hangs the ring
+# below the origin, which is invisible on a plain cylinder and destructive the
+# moment anything stacks on it.
+_gpoly = next(n for n in ast.walk(_gtree)
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+              and n.func.id == "poly")
+_gys = [e.elts[1] for e in _gpoly.args[1].elts]
+check("every poly() y is negative or zero — sketch-Y runs downward",
+      all(isinstance(y, ast.UnaryOp) and isinstance(y.op, ast.USub)
+          or (isinstance(y, ast.Constant) and y.value == 0) for y in _gys),
+      f"y-values: {[ast.dump(y) for y in _gys]}")
+
+# The load-bearing guard. A groove deeper than the wall SEVERS a shelled vessel
+# into two loose rings, and the volume drop that comes with it looks entirely
+# healthy — `after < before` passes it. That is the shell bug's own signature
+# arriving through a different action, so the count is what must be checked.
+_count_ifs = [n for n in ast.walk(_gtree)
+              if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+              and {"bodies_after", "bodies_before"} <=
+              {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}]
+check("the body COUNT is compared, not just the volume",
+      len(_count_ifs) == 1, f"{len(_count_ifs)} body-count guard(s)")
+check("  ...and it raises rather than printing a warning",
+      bool(_count_ifs) and any(isinstance(n, ast.Raise)
+                               for n in ast.walk(_count_ifs[0])))
+
+# Ordering is not cosmetic: once the body is severed, `body` names one of the
+# fragments, so physicalProperties no longer describes the thing that was
+# measured before the cut. Read it after the count guard has already raised.
+_after_reads = [n.lineno for n in ast.walk(_gtree)
+                if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "after"
+                        for t in n.targets)]
+check("  ...and it is checked BEFORE the post-cut volume is read",
+      bool(_count_ifs) and bool(_after_reads)
+      and _count_ifs[0].lineno < min(_after_reads),
+      f"count guard line {_count_ifs[0].lineno if _count_ifs else '?'}, "
+      f"volume read line {min(_after_reads) if _after_reads else '?'}")
+
+# The operation slot has to actually reach the code. Rendering both and finding
+# them identical is what catches a template that hardcoded one branch.
+check("cut and raise render different code — the operation slot is read",
+      _groove_cut != _groove_raise)
+check("a raised band asserts the volume went UP, not merely that it moved",
+      "op == \"raise\" and after <= before" in _groove_raise
+      or "op == 'raise' and after <= before" in _groove_raise,
+      "a raise that added nothing must not report success")
+
+raise SystemExit(report(min_checks=252))

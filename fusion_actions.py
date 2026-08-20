@@ -802,6 +802,125 @@ if after >= before:
 ''',
     ),
     Action(
+        id="groove",
+        purpose="Turn a ring around a body at a stated height — a groove cut "
+                "in, or a band raised out.",
+        planner_note="The lip-and-groove joint that makes a lid self-locate, "
+                     "a grip band, a collar step at the foot, a defined "
+                     "shoulder where the widest point steps in. State the "
+                     "height of the ring's CENTRE, how tall it is, how deep "
+                     "it goes, and whether it is cut or raised. Two calls at "
+                     "the same centre — one `cut` on the box, one `raise` on "
+                     "the lid, the raise a couple of tenths narrower and "
+                     "shallower for clearance — are the whole joint.",
+        expect="the body COUNT is unchanged; the volume drops for a cut and "
+               "rises for a raise",
+        tags=("detail",),
+        slots=(
+            Slot("body_name", "name", "the body to turn the ring into"),
+            # `coord`, never `mm`: a collar ring sits at the foot, so
+            # center_z_mm = 0 is an ordinary value, and `mm` refuses anything
+            # <= 0. A slot kind chosen for the unit rather than for the
+            # meaning is how a position becomes unexpressible.
+            Slot("center_z_mm", "coord", "height of the ring's CENTRE"),
+            Slot("width_mm", "mm", "how tall the ring is, along Z"),
+            Slot("depth_mm", "mm", "how far it sinks in (cut) or stands out "
+                                   "(raise), measured from the surface"),
+            Slot("operation", "enum", "cut the ring in, or raise it out",
+                 choices=("cut", "raise"), required=False, default="cut"),
+        ),
+        template='''\
+op = {operation}
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+before = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+bb = body.boundingBox
+# R_SURFACE IS READ OFF THE BODY, NEVER ASSUMED. It is the largest half-span of
+# the body's own bounding box across X and Y, in mm — and for a solid of
+# revolution standing on the Z axis, which is every body this action is for,
+# that half-span IS the outer radius. Taking it from the plan's stated diameter
+# instead would put the ring where the plan THINKS the surface is, and a shell,
+# a taper or a fillet has already moved it.
+r_surface = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+                abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+# Two things follow from it being a BOUNDING box, and both are stated rather
+# than guarded because the guards at the bottom are what catch them:
+#   * on a TAPERED body the surface at this height sits inside the widest
+#     section, so the ring bites shallower than depth_mm asks. That is the safe
+#     direction — the outward overshoot below is still outside the surface — and
+#     a ring that misses the material entirely is caught by the volume guard.
+#   * a body that already carries a raised band reads THAT band's radius. Cut
+#     the grooves before raising the lips, not after.
+lo_mm = {center_z_mm} - {width_mm} / 2.0
+hi_mm = {center_z_mm} + {width_mm} / 2.0
+if hi_mm <= bb.minPoint.z * 10.0 or lo_mm >= bb.maxPoint.z * 10.0:
+    raise ValueError(
+        f"a ring spanning z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm lies outside "
+        f"{body_name}, which runs z {{bb.minPoint.z * 10:.1f}}.."
+        f"{{bb.maxPoint.z * 10:.1f}} mm — it would turn air and report success")
+# Overshoot 1 mm INTO the existing material either way, so the ring certainly
+# meets the surface instead of leaving a sliver of it behind: the trick
+# cut_pocket uses vertically, applied radially. depth_mm is always measured
+# FROM the surface in the direction the operation acts, so a 2 mm cut sinks
+# 2 mm and a 2 mm raise stands 2 mm proud — a fixed 1 mm on both sides would
+# build a 1 mm lip whatever the plan asked for, which is a silent wrong size.
+inner = (r_surface - {depth_mm}) if op == "cut" else (r_surface - 1.0)
+outer = (r_surface + 1.0) if op == "cut" else (r_surface + {depth_mm})
+if inner <= 0.0:
+    raise ValueError(
+        f"depth {depth_mm} mm is not less than the radius of {body_name} "
+        f"({{r_surface:.1f}} mm), so the profile would cross the axis it is "
+        f"revolved about and there would be nothing left to turn")
+sk = root.sketches.add(root.xZConstructionPlane)
+# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
+# MINUS z. Getting this backwards is what hung every revolve_profile body below
+# the origin for two months. poly() chains and CLOSES the loop — an open one
+# leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
+poly(sk, [(inner, -lo_mm), (outer, -lo_mm), (outer, -hi_mm), (inner, -hi_mm)])
+revs = root.features.revolveFeatures
+inp = revs.createInput(
+    profile_of(sk), root.zConstructionAxis,
+    adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+    else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+inp.setAngleExtent(False, val_deg(360))
+revs.add(inp)
+bodies_after = root.bRepBodies.count
+print(f"{{op}} ring on {body_name}: z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm, "
+      f"depth {depth_mm} mm off r {{r_surface:.1f}} mm; "
+      f"bodies {{bodies_before}} -> {{bodies_after}}")
+# THE BODY COUNT IS THE LOAD-BEARING ASSERTION HERE, not the volume, and it is
+# checked FIRST because a severed body's physicalProperties no longer describes
+# the thing that was measured. A groove cut deeper than the wall SEVERS a
+# shelled vessel into two loose rings, and the volume drop that comes with it
+# looks entirely healthy: `after < before` passes it. That is the shell bug's
+# own signature — every bar cleared, the wrong thing built quietly — arriving
+# through a different action.
+if bodies_after != bodies_before:
+    raise ValueError(
+        f"the ring changed the body count from {{bodies_before}} to "
+        f"{{bodies_after}}. Cut deeper than the wall it severs the body into "
+        f"loose rings; raised clear of the surface it leaves a floating band. "
+        f"Neither shows up in the volume. Reduce depth_mm below the wall "
+        f"thickness, or move center_z_mm onto material that is there")
+after = body.physicalProperties.volume * 1000
+print(f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+if op == "cut" and after >= before:
+    raise ValueError(
+        "the groove removed no material — at that height the ring sits "
+        "outside the surface, so it turned air and reported success")
+if op == "raise" and after <= before:
+    raise ValueError(
+        "the raised band added no material — at that height it sits inside "
+        "the surface, so nothing is standing proud of anything")
+''',
+    ),
+    Action(
         id="counterbore",
         purpose="Cut a screw hole with a recess at the top for the head to "
                 "sit in.",
