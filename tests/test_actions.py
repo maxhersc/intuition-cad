@@ -1294,4 +1294,95 @@ check("a 60x60 pocket really does reach past a 85 mm rim's inner wall",
       and 42.426 > (85 / 2.0 - 3.0),
       "corners at 42.43 mm, rim annulus 39.5-42.5 mm: four notches")
 
-raise SystemExit(report(min_checks=284))
+
+section("curves are DRAWN into sketches, not filleted on afterwards")
+
+_rect0 = fusion_actions.render(fusion_actions.get("extrude_rectangle"),
+                               {**SAMPLE["extrude_rectangle"],
+                                "corner_r_mm": 0})
+_rect8 = fusion_actions.render(fusion_actions.get("extrude_rectangle"),
+                               {**SAMPLE["extrude_rectangle"],
+                                "corner_r_mm": 8})
+check("a square footprint and a rounded one render differently",
+      _rect0 != _rect8, "the corner_r_mm slot must reach the template")
+check("  ...and both survive the real preflight",
+      llm.check_script(_rect0) is None and llm.check_script(_rect8) is None,
+      str(llm.check_script(_rect8))[:120])
+
+# `coord`, not `mm`: 0 is the legal "leave them square" value and kind `mm`
+# refuses anything <= 0, which would make a plain box unbuildable.
+check("corner_r_mm accepts 0 — a square box is still expressible",
+      fusion_actions.get("extrude_rectangle").slots[-1].kind == "coord")
+
+_rtree = ast.parse(_rect8)
+# addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like createByReal.
+# Passing the millimetre figure builds a corner ten times too big and Fusion
+# reports success — the silent-10x family this codebase calls its worst bug.
+_ff = [n for n in ast.walk(_rtree)
+       if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+       and n.func.attr == "addFillet"]
+check("the sketch fillet is called once, on the arcs collection", len(_ff) == 1)
+check("  ...and its radius goes through mm(), never a bare millimetre figure",
+      bool(_ff) and isinstance(_ff[0].args[-1], ast.Call)
+      and getattr(_ff[0].args[-1].func, "id", "") == "mm",
+      "a raw number here is R60 for an intended R6")
+check("  ...and the corner count is asserted, not assumed",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "arcs" in {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_rtree)),
+      "four corners asked for must be four arcs drawn")
+
+# addFillet TRIMS the two lines it joins, so a list captured before the first
+# corner goes stale. The loop has to re-read the collection each time.
+check("the line collection is re-read between corners",
+      _rect8.count("sk.sketchCurves.sketchLines") >= 1
+      and "for _ in range(4)" in _rect8,
+      "a stale line list silently rounds only the first corner")
+
+
+def _drive_rect(**over):
+    args = {**SAMPLE["extrude_rectangle"], **over}
+    code = fusion_actions.render(fusion_actions.get("extrude_rectangle"), args)
+    try:
+        exec(compile(code, "<rect>", "exec"), {})
+    except ValueError as exc:
+        return ("guard", str(exc))
+    except NameError:
+        return ("accepted", "")
+    except Exception as exc:                     # noqa: BLE001
+        return (type(exc).__name__, str(exc))
+    return ("no-raise", "")
+
+
+check("a negative corner radius is refused before Fusion",
+      _drive_rect(corner_r_mm=-3)[0] == "guard")
+_kind, _msg = _drive_rect(corner_r_mm=60, length_mm=100, width_mm=80)
+check("a radius that cannot fit the rectangle is refused",
+      _kind == "guard" and "half the shorter side" in _msg, f"{_kind}: {_msg[:90]}")
+check("  ...and the message names the range EDGE_TREATMENT asks for",
+      _kind == "guard" and "0.05" not in _msg and "mm here" in _msg,
+      "it should give the computed millimetre range, not the fraction")
+
+section("an inside corner is matched to its outside one")
+
+from agents.design_knowledge import EDGE_TREATMENT  # noqa: E402
+
+check("the knowledge states the concentric-corner rule",
+      "inside radius is the outside radius MINUS the wall" in EDGE_TREATMENT)
+check("  ...and forbids the two being equal",
+      "must never be equal" in EDGE_TREATMENT)
+check("  ...and says what to do when the outside radius is under the wall",
+      "square, and that is correct" in EDGE_TREATMENT,
+      "no inner radius to give is not the same as forgetting one")
+check("the knowledge tells the planner to draw curvature in, not add it after",
+      "DRAW THE CURVE, DO NOT ADD IT LATER" in EDGE_TREATMENT)
+
+# The rule has to reach the agents that act on it, not just live in the module.
+from agents.design_knowledge import (  # noqa: E402
+    DESIGN_KNOWLEDGE as _DK, DESIGN_REVIEW_RUBRIC as _RR)
+check("the planner is told the rule", "MINUS the wall" in _DK)
+check("  ...and so are the reviewers that judge the result",
+      "MINUS the wall" in _RR)
+
+raise SystemExit(report(min_checks=300))

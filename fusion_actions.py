@@ -575,19 +575,76 @@ if (delta > 0) != (bulge > 0):
         id="extrude_rectangle",
         purpose="Extrude a rectangular footprint into a solid block.",
         planner_note="For plates, enclosures and brackets. State length, "
-                     "width and thickness.",
-        expect="one new solid body of exactly those outside dimensions",
+                     "width and thickness. STATE corner_r_mm too: EDGE_TREATMENT "
+                     "asks for every outside vertical corner to be rounded, and "
+                     "rounding the footprint here draws the curve INTO the "
+                     "profile instead of leaving four tall sharp edges for a "
+                     "finishing pass to find. R = 0.05-0.12 x the shorter side.",
+        expect="one new solid body of exactly those outside dimensions, with "
+               "rounded vertical corners when corner_r_mm is given",
         tags=("body",),
         slots=(
             Slot("body_name", "name", "name to give the new body"),
             Slot("length_mm", "mm", "size along X"),
             Slot("width_mm", "mm", "size along Y"),
             Slot("height_mm", "mm", "size along Z"),
+            # `coord`, not `mm`: 0 is the legal "leave the corners square"
+            # value and kind `mm` refuses anything <= 0. The template rejects
+            # a negative separately, so 0 stays meaningful.
+            Slot("corner_r_mm", "coord", "radius of the four vertical corners, "
+                                         "drawn into the sketch; 0 leaves them "
+                                         "square", required=False, default=0.0),
         ),
         template='''\
-sk = root.sketches.add(root.xYConstructionPlane)
 hx, hy = {length_mm} / 2.0, {width_mm} / 2.0
+r = {corner_r_mm}
+# VALIDATE BEFORE TOUCHING FUSION. A radius that cannot fit should not leave a
+# stray sketch behind for the next step to trip over, and checking first means
+# the objection arrives without a bridge round-trip.
+if r < 0:
+    raise ValueError(f"corner_r_mm {corner_r_mm} cannot be negative")
+if r >= min(hx, hy) and r > 0:
+    raise ValueError(
+        f"corner_r_mm {corner_r_mm} does not fit a "
+        f"{length_mm}x{width_mm} rectangle: the radius must be under half "
+        f"the shorter side ({{min(hx, hy):.1f}} mm), and EDGE_TREATMENT "
+        f"asks for {{0.05 * min({length_mm}, {width_mm}):.1f}}-"
+        f"{{0.12 * min({length_mm}, {width_mm}):.1f}} mm here")
+sk = root.sketches.add(root.xYConstructionPlane)
 poly(sk, [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)])
+if r > 0:
+    # A ROUNDED CORNER IS DRAWN, NOT ADDED AFTERWARDS. Filleting four tall
+    # vertical edges in 3D means finding them again once the part has holes,
+    # pockets and a shell in it; rounding the footprint here is one call per
+    # corner against geometry nothing has touched yet, and the extrude carries
+    # the curve up the whole height for free.
+    # addFillet takes the radius as a RAW FLOAT IN INTERNAL CENTIMETRES, like
+    # createByReal and unlike val_mm — mm() is the conversion, and passing the
+    # millimetre figure straight in builds a corner ten times too big.
+    arcs = sk.sketchCurves.sketchArcs
+    # Re-read the line collection each time: addFillet TRIMS the two lines it
+    # joins, so a list captured up front goes stale after the first corner.
+    for _ in range(4):
+        lines = [ln for ln in sk.sketchCurves.sketchLines]
+        joined = False
+        for i in range(len(lines)):
+            a, b = lines[i], lines[(i + 1) % len(lines)]
+            pa, pb = a.endSketchPoint, b.startSketchPoint
+            if pa.geometry.distanceTo(pb.geometry) > 1e-6:
+                continue
+            try:
+                arcs.addFillet(a, pa.geometry, b, pb.geometry, mm(r))
+                joined = True
+                break
+            except Exception:
+                continue
+        if not joined:
+            break
+    if arcs.count != 4:
+        raise ValueError(
+            f"rounding the footprint produced {{arcs.count}} arcs, not 4 — "
+            f"the corners are not all rounded. Reduce corner_r_mm (currently "
+            f"{corner_r_mm}) or leave it at 0 and finish the edges in 3D")
 prof = profile_of(sk)
 inp = root.features.extrudeFeatures.createInput(
     prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
@@ -595,7 +652,11 @@ inp.setDistanceExtent(False, val_mm({height_mm}))
 feat = root.features.extrudeFeatures.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
+bb = body.boundingBox
+print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
+      f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
+      f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm footprint, "
+      f"corner R{corner_r_mm}")
 ''',
     ),
     Action(
