@@ -2267,9 +2267,14 @@ STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
 #: UNLIKE STALL_CONSECUTIVE_FAILURES AND STALL_REPEATED_ERROR, THIS NUMBER IS
 #: NOT MEASURED. Both of those were set one above the worst case a real build
 #: ever recovered from, read off `self_correction_logs/`; those logs are
-#: gitignored and were not available when this landed, so this is reasoned
-#: rather than derived and should be re-derived against the record when it is
-#: at hand. It is deliberately set no tighter than the failure threshold: a
+#: gitignored and were not available when this landed. They have since been
+#: read (2026-08-20, 27 runs with a builder phase): 9 no-progress streaks, the
+#: longest 3, every one recovered, and NONE that ended a build. The sibling
+#: rule puts the floor at 4 and this clears it — but the zero is the load
+#: bearing number, because it says the record does not contain the failure
+#: this guard exists to catch, which is a reason to stay loose rather than
+#: tighten to the floor. It is deliberately set no tighter than the failure
+#: threshold: a
 #: script that runs clean is weaker evidence of trouble than one that raises,
 #: and this codebase's own instruction to prefer a read-only introspection
 #: probe over a guess ("`hasattr` and `print`, creating nothing") sanctions

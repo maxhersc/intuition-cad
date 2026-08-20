@@ -3082,17 +3082,40 @@ inspector at all. Two guards, both with tests:
     (every step ran a script) can — and names the never-true guard as the
     cause, since "your script did nothing" is not actionable and "your `if`
     never fired" is.
-    **`STALL_NO_PROGRESS_SCRIPTS` is the one threshold here that is NOT
-    measured**, and that is worth knowing before trusting it.
-    `STALL_CONSECUTIVE_FAILURES` and `STALL_REPEATED_ERROR` were each set one
-    above the worst case a real build ever *recovered* from, read off
-    `self_correction_logs/`; those logs are gitignored and were not available
-    when this landed, so this number is reasoned rather than derived and
-    should be re-derived against the record. It is deliberately set no tighter
-    than the failure threshold: a script that runs clean is weaker evidence of
-    trouble than one that raises, and this file's own advice to prefer a
-    read-only introspection probe over a guess sanctions short runs of scripts
-    that build nothing on purpose.
+    **`STALL_NO_PROGRESS_SCRIPTS` HAS now been re-derived against the
+    record, and the derivation supports leaving it exactly where it is.**
+    It used to say it was the one threshold here that was not measured,
+    because the logs are gitignored and were unavailable when it landed.
+    They were read on 2026-08-20: 93 run directories, of which 44 hold
+    step subdirectories at all (the other 49 are `revise.py` fast-edit
+    artifacts, which run no builder) and **27 reached a builder phase**.
+    Walking every `run_script` step in those and counting consecutive
+    successes over a timeline length that did not grow:
+
+    | | |
+    |---|---|
+    | no-progress streaks found | **9** |
+    | longest streak | **3** |
+    | longest a build RECOVERED from | **3** |
+    | streaks that ended the build | **0** |
+
+    Two things follow, and the second matters more. By the sibling rule —
+    one above the worst case a build ever recovered from, which is how
+    `STALL_CONSECUTIVE_FAILURES` (5, worst recovered 4) and
+    `STALL_REPEATED_ERROR` (4, most repeats recovered from 2) were set —
+    the floor is **4**, and the standing value of 5 clears it. And
+    **zero dead-ends means the record does not contain the failure this
+    guard exists to catch**: no logged build has ever died in a
+    no-progress streak. That is a reason to leave the threshold loose,
+    not to tighten it to the derived floor, and it is the same tiering
+    rule this file applies to a blocking check — a threshold with no
+    observed failure behind it spends the budget on a hypothesis.
+    So it stays defined as `STALL_CONSECUTIVE_FAILURES` and remains
+    deliberately no tighter than the failure threshold: a script that
+    runs clean is weaker evidence of trouble than one that raises, and
+    this file's own advice to prefer a read-only introspection probe over
+    a guess sanctions short runs of scripts that build nothing on
+    purpose. Re-derive it if a run ever does die this way.
     One thing to know if you touch `tests/test_pipeline_flow.py`: its fake
     Fusion returned a **fixed** timeline for every successful script, which
     under this guard is a stalled build by definition — so three cases
