@@ -2256,13 +2256,27 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds fourteen: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
-  `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`, `groove`, `counterbore`, `combine`, `pattern_rectangular`,
-  `loft`. **This list is checked against `fusion_actions.ids()` by
+  holds fifteen: `user_parameters`, `revolve_profile`,
+  `revolve_curved_profile`, `extrude_rectangle`, `shell_body`,
+  `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`,
+  `groove`, `counterbore`, `combine`, `pattern_rectangular`, `loft`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
+- **`revolve_curved_profile` is the only action that can build a CURVE.**
+  Until it landed the whole buildable vocabulary was straight-sided —
+  `revolve_profile` renders a four-point frustum and `loft` blends two circles
+  into a straight cone — while `SIGNATURE_MOVES` asked every plan for a waist,
+  a shoulder or a swell. It revolves an arc silhouette, or a fitted spline
+  through nine stations. `bulge_mm` is `coord` rather than `mm` because a waist
+  IS a negative bulge and `mm` refuses anything `<= 0`. A bulge under 0.1 mm is
+  REFUSED rather than built: three collinear points are a degenerate arc, and
+  the straight body it would produce is the one shape this action must never
+  make. Its outcome is checked against the ANALYTIC FRUSTUM the same three
+  numbers would have produced, and the SIGN of the difference must match the
+  sign of the bulge — because a curve that came out straight builds cleanly,
+  has the right bounding box and lands `bbox_fill` on the frustum value, so
+  every measured check downstream passes it.
 - **`groove` turns a RING, and the body count is what proves it worked.** A
   revolved ring at a stated height, cut in or raised out; two calls at one
   centre are a lip-and-groove joint, which is the move `SIGNATURE_MOVES` names
