@@ -452,6 +452,126 @@ print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, 
 ''',
     ),
     Action(
+        id="revolve_curved_profile",
+        purpose="Revolve a CURVED silhouette into a solid of revolution — a "
+                "body whose side swells or waists instead of running straight.",
+        planner_note="Reach for this whenever the side is not a straight line: "
+                     "a waist that narrows to hand width and flares again, a "
+                     "shoulder that swells before the neck, a belly. State the "
+                     "rim and foot diameters, the height, and the BULGE — how "
+                     "far the middle stands out from the straight line joining "
+                     "rim to foot. Bulge is signed: positive swells outward, "
+                     "NEGATIVE waists inward. A straight side is "
+                     "`revolve_profile`, not a bulge of zero.",
+        expect="one new solid body standing z=0..height_mm, whose volume "
+               "differs from the equivalent straight frustum in the same "
+               "direction as the bulge",
+        tags=("body", "vessel"),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("rim_dia_mm", "mm", "outer diameter at the top"),
+            Slot("foot_dia_mm", "mm", "outer diameter at the base"),
+            Slot("height_mm", "mm", "overall height"),
+            # `coord`, never `mm`: a waist is a NEGATIVE bulge, and kind `mm`
+            # refuses anything <= 0. Half the shapes this action exists for
+            # would be unexpressible under `mm`.
+            Slot("bulge_mm", "coord",
+                 "how far the middle stands out from the straight rim-to-foot "
+                 "line; negative waists inward"),
+            Slot("profile_kind", "enum",
+                 "arc: one circular arc, the verified path. spline: a fitted "
+                 "curve through several stations, for a softer swell",
+                 choices=("arc", "spline"), required=False, default="arc"),
+        ),
+        template='''\
+import math
+kind = {profile_kind}
+rim_r = {rim_dia_mm} / 2.0
+foot_r = {foot_dia_mm} / 2.0
+h = {height_mm}
+bulge = {bulge_mm}
+# A BULGE OF ~ZERO IS THREE COLLINEAR POINTS, which is a degenerate arc: Fusion
+# either refuses it or silently builds the straight frustum `revolve_profile`
+# already builds. Refusing here means the plan says which shape it wanted.
+if abs(bulge) < 0.1:
+    raise ValueError(
+        f"bulge {{bulge}} mm is too small to curve anything — three collinear "
+        f"points are not an arc. For a straight side use revolve_profile; to "
+        f"curve this one, state a bulge of at least 0.1 mm either way")
+mid_r = (rim_r + foot_r) / 2.0
+if mid_r + bulge <= 0.0:
+    raise ValueError(
+        f"a bulge of {{bulge}} mm waists the middle to radius "
+        f"{{mid_r + bulge:.2f}} mm, which crosses the axis it is revolved "
+        f"about — there would be nothing left to turn")
+sk = root.sketches.add(root.xZConstructionPlane)
+# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL. The rim therefore sits at
+# NEGATIVE sketch-Y, which is what makes the body stand from z=0 (foot) up to
+# z=+height_mm (rim) instead of hanging below the origin. Getting this backwards
+# is invisible on a plain cylinder and destructive the moment a second body
+# stacks on top — the same sign that hung every revolve_profile body for months.
+lines = sk.sketchCurves.sketchLines
+if kind == "arc":
+    # poly() CANNOT build this: it chains straight lines only. The arc carries
+    # the curve and the three closing lines return through the axis.
+    sk.sketchCurves.sketchArcs.addByThreePoints(
+        p3d(foot_r, 0.0), p3d(mid_r + bulge, -h / 2.0), p3d(rim_r, -h))
+else:
+    # A fitted spline through several stations: the deviation follows a half
+    # sine, so it is 0 at both ends and `bulge` at mid-height. NOT verified
+    # against real Fusion the way the arc branch is.
+    pts = adsk.core.ObjectCollection.create()
+    for i in range(9):
+        t = i / 8.0
+        r = foot_r + (rim_r - foot_r) * t + bulge * math.sin(math.pi * t)
+        # A FITTED SPLINE OVERSHOOTS ITS FIT POINTS. A station at or past the
+        # axis revolves into a self-intersecting solid, which Fusion may build
+        # and report as a success, so refuse before drawing anything.
+        if r <= 0.0:
+            raise ValueError(
+                f"spline station {{i}} lands at radius {{r:.2f}} mm, on or "
+                f"past the axis — reduce the bulge or widen the diameters")
+        pts.add(p3d(r, -h * t))
+    sk.sketchCurves.sketchFittedSplines.add(pts)
+lines.addByTwoPoints(p3d(rim_r, -h), p3d(0.0, -h))
+lines.addByTwoPoints(p3d(0.0, -h), p3d(0.0, 0.0))
+lines.addByTwoPoints(p3d(0.0, 0.0), p3d(foot_r, 0.0))
+prof = profile_of(sk)
+inp = root.features.revolveFeatures.createInput(
+    prof, root.zConstructionAxis,
+    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setAngleExtent(False, val_deg(360))
+feat = root.features.revolveFeatures.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+bb = body.boundingBox
+built = body.physicalProperties.volume * 1000
+# The straight frustum with the SAME rim, foot and height — the shape
+# revolve_profile would have built. The difference between them is exactly the
+# curve, and its SIGN is the whole assertion.
+frustum = math.pi * h / 3.0 * (rim_r ** 2 + rim_r * foot_r + foot_r ** 2)
+delta = built - frustum
+print(f"{{body.name}} volume {{built:.1f}} mm3 vs straight frustum "
+      f"{{frustum:.1f}} mm3 ({{delta:+.1f}}), "
+      f"z {{bb.minPoint.z*10:.1f}}..{{bb.maxPoint.z*10:.1f}} mm")
+# A CURVE THAT CAME OUT STRAIGHT IS THIS ACTION'S WHOLE FAILURE, and it is
+# silent: the body builds, the bounding box is right, bbox_fill lands on the
+# frustum value and every downstream check passes it. Compare against the
+# frustum rather than against zero, and demand the sign MATCH the bulge — an
+# outward bulge that removed volume means the profile was mirrored.
+if abs(delta) < 0.005 * frustum:
+    raise ValueError(
+        f"the silhouette came out straight: volume {{built:.1f}} mm3 is the "
+        f"frustum {{frustum:.1f}} mm3 to within 0.5%. The arc collapsed to its "
+        f"chord — check bulge_mm actually reached the sketch")
+if (delta > 0) != (bulge > 0):
+    raise ValueError(
+        f"a bulge of {{bulge}} mm should have moved the volume "
+        f"{{'up' if bulge > 0 else 'down'}} from the frustum, and it went the "
+        f"other way ({{delta:+.1f}} mm3) — the profile is mirrored")
+''',
+    ),
+    Action(
         id="extrude_rectangle",
         purpose="Extrude a rectangular footprint into a solid block.",
         planner_note="For plates, enclosures and brackets. State length, "

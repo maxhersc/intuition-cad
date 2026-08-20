@@ -34,6 +34,12 @@ SAMPLE = {
     "user_parameters": {"names": "body_dia, wall", "values_mm": "85, 3.5"},
     "revolve_profile": {"body_name": "MugBody", "rim_dia_mm": 85,
                         "foot_dia_mm": 72, "height_mm": 95},
+    # A real swell, and rim != foot: with bulge 0 the action refuses outright,
+    # and with rim == foot a template that dropped one diameter would render
+    # identically to one that reads both.
+    "revolve_curved_profile": {"body_name": "Vase", "rim_dia_mm": 70,
+                               "foot_dia_mm": 62, "height_mm": 200,
+                               "bulge_mm": 14, "profile_kind": "arc"},
     "extrude_rectangle": {"body_name": "Plate", "length_mm": 100,
                           "width_mm": 100, "height_mm": 10},
     "shell_body": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"},
@@ -1041,4 +1047,108 @@ check("a raised band asserts the volume went UP, not merely that it moved",
       or "op == 'raise' and after <= before" in _groove_raise,
       "a raise that added nothing must not report success")
 
-raise SystemExit(report(min_checks=252))
+section("revolve_curved_profile builds a CURVE, and proves it is not straight")
+
+_curved = _safe_render("revolve_curved_profile")
+_ctree = ast.parse(_curved)
+
+
+def _render_curved(**kw):
+    args = {**SAMPLE["revolve_curved_profile"], **kw}
+    return fusion_actions.render(
+        fusion_actions.get("revolve_curved_profile"), args)
+
+
+def _run_headless(**kw):
+    """Exec the rendered code with NO root/adsk/p3d in scope.
+
+    A guard that fires must raise before it can touch Fusion; a guard that does
+    not fire falls through to the first live reference and dies on NameError.
+    That difference is what tells a working guard from a decorative one, and it
+    needs no Fusion at all — the same technique CLAUDE.md records for the
+    `combine` same-name check, which read correctly and could never fire.
+    """
+    try:
+        exec(compile(_render_curved(**kw), "<curved>", "exec"), {})
+    except ValueError as exc:
+        return ("guard", str(exc))
+    except NameError:
+        return ("reached-fusion", "")
+    except Exception as exc:                     # noqa: BLE001
+        return (type(exc).__name__, str(exc))
+    return ("no-raise", "")
+
+# bulge_mm is `coord`, not `mm`. A waist IS a negative bulge, so under kind
+# `mm` — which refuses anything <= 0 — half the shapes this action exists for
+# could not be asked for at all. Behavioural: this fails if the kind reverts.
+try:
+    _render_curved(bulge_mm=-9)
+    _neg_ok = True
+except Exception as exc:                         # noqa: BLE001
+    _neg_ok = f"refused a negative bulge: {exc}"
+check("a NEGATIVE bulge renders — a waist is expressible",
+      _neg_ok is True, "" if _neg_ok is True else str(_neg_ok))
+
+# poly() chains straight LINES. If it could draw this there would be no reason
+# for the action to exist, so the arc call is the thing to assert on.
+_calls = {n.func.attr for n in ast.walk(_ctree)
+          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+check("the silhouette is an ARC, not a poly() chain",
+      "addByThreePoints" in _calls and not any(
+          isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+          and n.func.id == "poly" for n in ast.walk(_ctree)),
+      f"calls: {sorted(_calls)[:6]}")
+
+# Same rule the REVOLVE recipe states in capitals: on xZ sketch-Y runs DOWNWARD,
+# so every sketch y is negative or zero. A positive y hangs the body below the
+# origin — invisible on a plain cylinder, destructive once anything stacks on it.
+_ys = [n.args[1] for n in ast.walk(_ctree)
+       if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+       and n.func.id == "p3d" and len(n.args) == 2]
+check("every p3d() y is negative or zero — the body stands up from z=0",
+      len(_ys) >= 4 and all(
+          isinstance(y, ast.UnaryOp) and isinstance(y.op, ast.USub)
+          or (isinstance(y, ast.Constant) and y.value == 0)
+          or (isinstance(y, ast.BinOp) and isinstance(y.left, ast.UnaryOp))
+          for y in _ys),
+      f"{len(_ys)} p3d y-values: {[ast.dump(y)[:40] for y in _ys]}")
+
+# A degenerate bulge is three collinear points. Fusion either refuses it or
+# quietly builds the straight frustum revolve_profile already builds — and a
+# straight body from the CURVED action is the failure nothing downstream sees.
+_kind, _msg = _run_headless(bulge_mm=0.05)
+check("a bulge too small to curve anything is refused before Fusion",
+      _kind == "guard" and "collinear" in _msg, f"{_kind}: {_msg[:70]}")
+_kind, _msg = _run_headless(bulge_mm=-40, rim_dia_mm=66, foot_dia_mm=62)
+check("a waist that crosses the axis is refused before Fusion",
+      _kind == "guard" and "axis" in _msg, f"{_kind}: {_msg[:70]}")
+check("  ...while a real bulge is NOT refused — the guards are not blanket",
+      _run_headless(bulge_mm=14)[0] == "reached-fusion")
+
+# The outcome assertion. A curve that came out straight builds cleanly, has the
+# right bounding box, and lands bbox_fill on the frustum value — every measured
+# check downstream passes it. Comparing against the analytic frustum is the only
+# thing that can see it, and the SIGN is what catches a mirrored profile.
+# Structural, NOT a name lookup. Asserting merely that `delta` and `frustum`
+# appear somewhere passed with this guard disabled outright — the names survive
+# in the assignments and the print. What has to exist is a branch that TESTS
+# them and RAISES.
+_straight_guard = [
+    n for n in ast.walk(_ctree)
+    if isinstance(n, ast.If)
+    and {"delta", "frustum"} <= {d.id for d in ast.walk(n.test)
+                                 if isinstance(d, ast.Name)}
+    and any(isinstance(r, ast.Raise) for r in ast.walk(n))]
+check("a silhouette that came out STRAIGHT is caught against the frustum",
+      len(_straight_guard) == 1,
+      f"{len(_straight_guard)} guard(s) testing delta against frustum")
+check("  ...and the sign of the difference must match the sign of the bulge",
+      any(isinstance(n, ast.Compare)
+          and "delta" in {d.id for d in ast.walk(n) if isinstance(d, ast.Name)}
+          and "bulge" in {d.id for d in ast.walk(n) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ctree)),
+      "an outward bulge that removed volume means a mirrored profile")
+check("arc and spline render different code — profile_kind is read",
+      _render_curved(profile_kind="arc") != _render_curved(profile_kind="spline"))
+
+raise SystemExit(report(min_checks=270))
