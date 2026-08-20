@@ -900,4 +900,68 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
-raise SystemExit(report(min_checks=305))
+
+section("the docs describe the catalog the code actually has")
+
+# This is the contract that was MISSING while the claim went stale twice: once
+# at "six actions" in agents/CLAUDE.md and once at "thirteen" in the root file,
+# each time with a new action shipped and the prose left behind. The prose is
+# the only place the system's buildable vocabulary is written down, and both
+# files are read by whoever decides what to build next — so a wrong list is not
+# a typo, it is a false statement about what the machine can do. Derived from
+# `fusion_actions.ids()`, never hand-maintained.
+import fusion_actions as _catalog  # noqa: E402
+
+_ROOT_DOC = (ROOT / "CLAUDE.md").read_text()
+_AGENTS_DOC = (ROOT / "agents" / "CLAUDE.md").read_text()
+_CATALOG_IDS = list(_catalog.ids())
+
+_NUMBER_WORDS = {
+    6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+    12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
+    16: "sixteen", 17: "seventeen", 18: "eighteen", 19: "nineteen",
+    20: "twenty",
+}
+_spelled = _NUMBER_WORDS.get(len(_CATALOG_IDS))
+check("the root CLAUDE.md states the catalog's real size",
+      _spelled is not None and f"holds {_spelled}:" in _ROOT_DOC,
+      f"{len(_CATALOG_IDS)} actions, so the prose must read "
+      f"'holds {_spelled}:' — extend _NUMBER_WORDS past twenty if needed")
+
+# Every id by name, scoped to the LIST itself rather than to the whole file.
+# Searching the whole document was tried and is too weak: an action that also
+# has a prose subsection elsewhere stays "documented" when its id is deleted
+# from the authoritative list, which is exactly the staleness being guarded.
+# The mutation that removes `groove` from the list is MISSED by the loose form
+# and caught by this one.
+_list_start = _ROOT_DOC.find(f"holds {_spelled}:") if _spelled else -1
+_list_end = _ROOT_DOC.find("\n- **", _list_start) if _list_start >= 0 else -1
+_CATALOG_LIST = (_ROOT_DOC[_list_start:_list_end]
+                 if 0 <= _list_start < _list_end else "")
+check("  ...and the list itself names every action it holds",
+      bool(_CATALOG_LIST)
+      and not [i for i in _CATALOG_IDS if f"`{i}`" not in _CATALOG_LIST],
+      f"missing from the list: "
+      f"{[i for i in _CATALOG_IDS if f'`{i}`' not in _CATALOG_LIST]}"
+      if _CATALOG_LIST else "could not locate the catalog list in CLAUDE.md")
+
+# The reverse direction: an id in the prose that no longer exists is the same
+# defect read backwards, and is how a REMOVED action would keep being offered.
+_ghosts = sorted({m for m in re.findall(r"`([a-z][a-z_]{4,})`", _ROOT_DOC)
+                  if m.endswith(("_profile", "_edges", "_body", "_handle",
+                                 "_rectangle", "_pocket", "_parameters"))
+                  and m not in _CATALOG_IDS})
+check("  ...and names no action the catalog does not have",
+      not _ghosts, f"named but absent: {_ghosts}")
+
+# agents/CLAUDE.md argued from a count of its own, and that count was false for
+# longer than any other claim in these files. It must not carry a live one.
+_stale_counts = [w for n, w in _NUMBER_WORDS.items()
+                 if n != len(_CATALOG_IDS)
+                 and f"catalog holds {w}" in _AGENTS_DOC]
+check("agents/CLAUDE.md carries no live catalog count of its own",
+      not _stale_counts,
+      f"states 'catalog holds {_stale_counts}' while the catalog holds "
+      f"{len(_CATALOG_IDS)} — argue from the root file, which is pinned")
+
+raise SystemExit(report(min_checks=309))

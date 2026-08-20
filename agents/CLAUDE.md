@@ -69,15 +69,25 @@ dicts.
   plan needs an operation this system cannot perform at all; ends the build and
   sends the plan back to the planner).
   **`run_script` is the ordinary path, and the prompt used to say the
-  opposite** — *"PREFER run_action OVER run_script, ALWAYS"* — which cannot be
-  obeyed, because the catalog holds six actions and a **chamfer is not one of
-  them**, while a chamfer is the single most-requested operation in the whole
-  logged record (32 steps, against 29 for a fillet). `unknown_action` is
-  likewise for an operation nothing here can make, not for one the catalog
-  merely lacks: bouncing to the planner over a chamfer would end every mug
-  build. See **The action catalog** in the root `CLAUDE.md` for why the
-  alternative — mandatory markers — is not available until the catalog can
-  express a whole plan.
+  opposite** — *"PREFER run_action OVER run_script, ALWAYS"* — which could not
+  be obeyed when it was written, because the catalog then held six actions and
+  a **chamfer was not one of them**, while a chamfer is the single
+  most-requested operation in the whole logged record (32 steps, against 29 for
+  a fillet). **That particular gap is closed** — `chamfer_edges`, `hole` and
+  `cut_pocket` were the named minimum and all three exist — so do not cite it;
+  the count is in the root `CLAUDE.md` and is pinned to `fusion_actions.ids()`
+  by `test_contracts`.
+  The CONCLUSION still holds, on grounds that are still true. The catalog is
+  seeded deliberately thin, so at any moment there are operations it cannot
+  express and the builder must write; a prompt that forbade `run_script` would
+  forbid the path most real steps take. `unknown_action` is likewise for an
+  operation nothing here can make **at all**, where a different operation is
+  needed rather than different code — not for one the catalog merely lacks,
+  since bouncing to the planner over something the builder could simply write
+  ends the build for nothing. See **The action catalog** in the root
+  `CLAUDE.md` for why the alternative — mandatory markers — is still not
+  switched on: the blocker is no longer expressiveness but adoption evidence,
+  one marked run being one run.
 - `analysisAgent` and `designReviewAgent`: `verdict` (pass/fail).
   `critiqueAgent`: `proposals`.
 - `researchAgent`: `fetch` / `search` / `findings` / `skip`.
