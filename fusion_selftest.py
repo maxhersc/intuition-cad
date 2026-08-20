@@ -204,7 +204,7 @@ CATALOG_GROUPS = [
         ("shell_body", {"body_name": "MugBody", "wall_mm": 3.5,
                         "open_face": "top"}),
         ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 80,
-                          "top_z_mm": 75, "bottom_z_mm": 25, "reach_mm": 35,
+                          "top_z_mm": 84, "bottom_z_mm": 12, "reach_mm": 36,
                           "section_dia_mm": 11}),
     ]),
     # Two bodies in, one out: that is what `join` means, and a count of 2 says

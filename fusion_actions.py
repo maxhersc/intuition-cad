@@ -690,14 +690,37 @@ for b in root.bRepBodies:
 if body is None:
     raise ValueError(f"no body named {body_name}")
 x0 = {attach_dia_mm} / 2.0
+span = {top_z_mm} - {bottom_z_mm}
+if span <= 0:
+    raise ValueError(
+        f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
+# THE ENDS MUST BE BURIED IN THE WALL, NOT PARKED ON IT. With both endpoints at
+# x0 the swept tube ends on a cap plane through the surface and meets the body
+# along a single tangent line: Fusion joins nothing, the step reports success,
+# and the handle hangs off the mug. An observed run did exactly this and its own
+# edge-count script printed "Handle edges: 0". Sinking both ends half a section
+# into the wall makes the intersection a solid volume instead of a touch.
+embed = {section_dia_mm} / 2.0
+# AND THE ARC MUST NOT EXCEED A SEMICIRCLE. The sagitta of a three-point arc is
+# the reach and the half-chord is half the span, so reach > span/2 sweeps past
+# 180 deg — the same observed run asked for reach 35 over a span of 50 and got
+# 217.8 deg. Past 180 the tangent at each end points back OUTWARD, away from the
+# body, so the end faces are not square to the wall even once they are embedded.
+if {reach_mm} > span / 2.0:
+    raise ValueError(
+        f"reach {reach_mm} mm over a span of {{span:.1f}} mm sweeps the arc "
+        f"past a semicircle, so the handle curls back and its ends cannot meet "
+        f"the body squarely. Either reduce reach_mm to at most "
+        f"{{span / 2.0:.1f}}, or raise top_z_mm / lower bottom_z_mm so the span "
+        f"is at least {{2 * {reach_mm}:.1f}} mm")
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
 # z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the
 # origin, under the body it is meant to join.
 path_sk = root.sketches.add(root.xZConstructionPlane)
 arc = path_sk.sketchCurves.sketchArcs.addByThreePoints(
-    p3d(x0, -{bottom_z_mm}),
+    p3d(x0 - embed, -{bottom_z_mm}),
     p3d(x0 + {reach_mm}, -({top_z_mm} + {bottom_z_mm}) / 2.0),
-    p3d(x0, -{top_z_mm}))
+    p3d(x0 - embed, -{top_z_mm}))
 path = root.features.createPath(arc, False)
 # THE SECTION MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on a
 # standard plane is not on the path, and Fusion sweeps it anyway — that is the
@@ -711,11 +734,42 @@ sec_sk.sketchCurves.sketchCircles.addByCenterRadius(
 inp = root.features.sweepFeatures.createInput(
     sec_sk.profiles.item(0), path,
     adsk.fusion.FeatureOperations.JoinFeatureOperation)
+before_vol = body.physicalProperties.volume * 1000
+before_bodies = root.bRepBodies.count
 root.features.sweepFeatures.add(inp)
 # A Join leaves NOTHING to combine. A count of 1 means it worked and the next
 # step is the next step — five steps were once lost combining a body with
 # itself after reading this the other way round.
-print(f"bodies now {{root.bRepBodies.count}} (1 means the join worked)")
+after_bodies = root.bRepBodies.count
+print(f"bodies now {{after_bodies}} (1 means the join worked)")
+if after_bodies != before_bodies:
+    raise ValueError(
+        f"the sweep left {{after_bodies}} bodies where there were "
+        f"{{before_bodies}}: the handle did not fuse with {body_name}")
+# THE COUNT ALONE CANNOT SEE A GRAZE, which is the failure this action actually
+# had. A tube that merely touches the wall still leaves one body and still adds
+# volume, so both of the obvious checks pass. What separates them is HOW MUCH it
+# added: a handle embedded in the wall shares volume with the body, so the union
+# gains strictly LESS than the tube's own volume, while one that only touches
+# gains all of it. Compare against the swept tube computed from the path.
+import math
+_r = math.hypot((x0 + {reach_mm}) - (x0 - embed), 0.0)   # sagitta of the arc
+_sag = {reach_mm} + embed
+_half = span / 2.0
+_R = (_sag * _sag + _half * _half) / (2.0 * _sag)
+_theta = 2.0 * math.asin(min(1.0, _half / _R))
+if _sag > _R:
+    _theta = 2.0 * math.pi - _theta
+_tube = math.pi * ({section_dia_mm} / 2.0) ** 2 * _R * _theta
+after_vol = body.physicalProperties.volume * 1000
+gained = after_vol - before_vol
+print(f"handle added {{gained:.1f}} mm3 against a free-standing tube of "
+      f"{{_tube:.1f}} mm3 (less means it is embedded in the wall)")
+if gained >= 0.99 * _tube:
+    raise ValueError(
+        f"the handle added {{gained:.1f}} mm3, essentially the whole "
+        f"{{_tube:.1f}} mm3 of the tube, so it shares no volume with "
+        f"{body_name} — it is touching the wall, not joined to it")
 # The path is a CENTRELINE and the section is swept ROUND it, so the solid tops
 # out half a section above the arc's upper end. Three logged mugs came out
 # taller than their own body this way.
@@ -755,11 +809,33 @@ for e in body.edges:
     if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
             or ({where} == "bottom" and z <= lo + 1e-6):
         picked.append(e)
+# AN EMPTY SELECTION IS NOT A FINISHING PASS. Picking nothing and filleting it
+# is the never-true guard this codebase has already paid for twice: the feature
+# is skipped, the part keeps its sharp edges, and the step reports success.
+if not picked:
+    raise ValueError(
+        f"no edges matched where={where} on {body_name} — nothing was "
+        f"filleted. The body has {{len(list(body.edges))}} edges in total")
+faces_before = body.faces.count
 edges = adsk.core.ObjectCollection.createWithArray(picked)
 inp = root.features.filletFeatures.createInput()
 inp.addConstantRadiusEdgeSet(edges, val_mm({radius_mm}), True)
 root.features.filletFeatures.add(inp)
-print(f"filleted {{len(picked)}} edges at {radius_mm} mm")
+# EVERY OTHER ACTION HERE RAISES WHEN NOTHING MOVED AND THIS ONE DID NOT, which
+# is why a reported mug came back with square corners. Volume cannot be the
+# test — a fillet REMOVES material on a convex edge and ADDS it on a concave one,
+# so on a part with both the sign is meaningless. Faces can: every edge that
+# actually rounds becomes a new face, so a fillet that took always widens the
+# count, and one that silently did nothing never does.
+faces_after = body.faces.count
+print(f"filleted {{len(picked)}} edges at {radius_mm} mm; "
+      f"faces {{faces_before}} -> {{faces_after}}")
+if faces_after <= faces_before:
+    raise ValueError(
+        f"the fillet added no faces, so nothing was rounded: {{len(picked)}} "
+        f"edges were selected at {radius_mm} mm and the count stayed at "
+        f"{{faces_before}}. The radius is probably larger than an adjacent "
+        f"face — reduce it, or narrow `where`")
 ''',
     ),
     Action(
@@ -919,6 +995,26 @@ if after >= before:
     raise ValueError(
         "the pocket removed no material — its centre is outside the body, "
         "or the depth is below the top face")
+# REMOVING *SOMETHING* IS NOT REMOVING THE POCKET. A rectangle laid on a ROUND
+# top face keeps its corners at radius hypot(L, W)/2 while its edges sit much
+# closer in, so on a vessel the square can miss the rim entirely and still bite
+# four notches out of it — which is exactly what an observed mug run did: a
+# 60x60 pocket on a 85 mm rim with a 3 mm wall cut four notches at the corners
+# and reported success. Compare what came out against what a pocket landing
+# wholly on solid material would have removed.
+expected = {length_mm} * {width_mm} * {depth_mm}
+removed = before - after
+print(f"removed {{removed:.1f}} mm3 of an expected {{expected:.1f}} mm3 "
+      f"({{100.0 * removed / expected:.0f}}% of the pocket)")
+if removed < 0.6 * expected:
+    raise ValueError(
+        f"the pocket removed only {{removed:.1f}} mm3 of the "
+        f"{{expected:.1f}} mm3 it describes, so most of it is cutting air: a "
+        f"rectangle this size does not fit on the face it landed on. On a "
+        f"round top a {length_mm}x{width_mm} rectangle reaches "
+        f"{{(({length_mm} ** 2 + {width_mm} ** 2) ** 0.5) / 2.0:.1f}} mm from "
+        f"the centre at its CORNERS. Shrink it, move it onto solid material, "
+        f"or use `hole` if what you want is round")
 ''',
     ),
     Action(
