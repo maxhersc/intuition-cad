@@ -2256,9 +2256,24 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirteen: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
+  holds fourteen: `user_parameters`, `revolve_profile`, `extrude_rectangle`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`, `counterbore`, `combine`, `pattern_rectangular`, `loft`.
+  `cut_pocket`, `groove`, `counterbore`, `combine`, `pattern_rectangular`,
+  `loft`. **This list is checked against `fusion_actions.ids()` by
+  `test_contracts`**, because it went stale twice — once at six actions and
+  once at thirteen — and both times the prose was the only record of what the
+  system could build, so nothing noticed.
+- **`groove` turns a RING, and the body count is what proves it worked.** A
+  revolved ring at a stated height, cut in or raised out; two calls at one
+  centre are a lip-and-groove joint, which is the move `SIGNATURE_MOVES` names
+  for the Enclosure family and nothing could build. `center_z_mm` is `coord`
+  rather than `mm` because a collar ring sits at the foot and `mm` refuses
+  anything `<= 0`. Its outcome check is `root.bRepBodies.count`, checked
+  BEFORE the post-cut volume: a groove deeper than the wall severs a shelled
+  vessel into two loose rings, the volume drop that comes with it looks
+  entirely healthy, and by then `body` no longer names the thing that was
+  measured. That is `shell_body`'s own signature arriving through a different
+  action.
 - **The builder is shown an INDEX plus slots only for what its plan names.**
   `builder_view(focus)` renders every action's one-line purpose and the full
   slot list only for the ids the plan's own `[marker]`s name; `focus_from_plan`
@@ -2579,10 +2594,13 @@ each time — a bare member list, four agent calls, ~88,000 tokens, and no
 mention of `createInput` anywhere, because `createInput` lives on
 `ShellFeatures` and the agent asked about the input object. `lookup()` *would*
 have printed the full signature for `ShellFeatures.createInput`; nothing made
-that reachable from the question the agent actually asked. Two things worth
-doing here and not yet done: answer a repeated identical `lookup_api` with a
-notice the way `get_state` already answers with `State after: UNCHANGED`, and
-have a class lookup show signatures for the members it lists.
+that reachable from the question the agent actually asked. Two things followed from
+this and BOTH have since shipped: a repeated identical `lookup_api` is answered
+with a notice rather than the text again (`pipeline.py`'s `ALREADY ANSWERED —`,
+keyed on the ANSWER rather than the query, so `ShellFeatureInput` and
+`adsk.fusion.ShellFeatureInput` cannot defeat it), and a class lookup now shows
+signatures plus the `made by` line that names what returns the type. See **The
+pull path could not answer the question that killed a run** below for both.
 
 ## `revolve_profile` hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
 
@@ -3805,9 +3823,12 @@ Every extractor there degrades to silence: a plan phrasing its steps
 differently is not defective. `TAPER_SLACK_DEG` is set at exactly the largest
 error whole-degree rounding can produce, after a first pass at 1.0° let the
 observed case through by 0.09 — a threshold that misses the case it was written
-for. **D3 stays VISION on the strength of this**, deliberately: the arithmetic
-only runs when the steps state the path in numbers, and MEASURED means
-cannot-be-missed.
+for. **None of this is what makes D3 MEASURED**, and it must not be
+read as if it were: the arithmetic here only runs when the steps state the path
+in numbers, and MEASURED means cannot-be-missed. D3 reaches MEASURED by a
+different route entirely — `_loop_findings` over the genus the add-in exports
+as `through_holes`, which answers "is there a hole at all" exactly and blocks.
+What stays out of reach is the SIZE of that opening, since a genus is a count.
 
 **The cause was the worked example, not the model.** `test_cheatsheet` already
 records that the builders reproduce these snippets almost verbatim, and the
