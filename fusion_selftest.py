@@ -217,6 +217,21 @@ CATALOG_GROUPS = [
         ("combine", {"target_body": "Base", "tool_body": "Neck",
                      "operation": "join"}),
     ]),
+    # ONE, and the count is the whole point of this group. A turned ring is
+    # local: it recesses or raises the surface and must never divide the solid.
+    # TWO means the cut went deeper than the material and severed the body into
+    # loose rings — which the volume drop alone reads as a healthy cut, the
+    # shell bug's signature arriving through a different action. The raise runs
+    # AFTER the cut deliberately: r_surface comes off the bounding box, so a
+    # band raised first would move the radius the cut then measures against.
+    ("a turned ring: revolve, a groove cut in, a band raised out", 1, [
+        ("revolve_profile", {"body_name": "Tumbler", "rim_dia_mm": 70,
+                             "foot_dia_mm": 62, "height_mm": 120}),
+        ("groove", {"body_name": "Tumbler", "center_z_mm": 60,
+                    "width_mm": 6, "depth_mm": 2, "operation": "cut"}),
+        ("groove", {"body_name": "Tumbler", "center_z_mm": 12,
+                    "width_mm": 4, "depth_mm": 1.5, "operation": "raise"}),
+    ]),
 ]
 
 
