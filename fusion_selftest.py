@@ -232,6 +232,20 @@ CATALOG_GROUPS = [
         ("groove", {"body_name": "Tumbler", "center_z_mm": 12,
                     "width_mm": 4, "depth_mm": 1.5, "operation": "raise"}),
     ]),
+    # TWO, because these are two independent revolves and neither joins the
+    # other. Both branches run here on purpose: the arc is the verified path,
+    # the spline is the one nothing has executed, and a self-test that skipped
+    # it would leave the untested branch untested for exactly as long as it
+    # took someone to reach for it in a real build. A NEGATIVE bulge is used
+    # for the waist so the sign actually travels through the slot system.
+    ("a curved silhouette: an arc swell, and a spline waist", 2, [
+        ("revolve_curved_profile", {"body_name": "Belly", "rim_dia_mm": 70,
+                                    "foot_dia_mm": 62, "height_mm": 120,
+                                    "bulge_mm": 12, "profile_kind": "arc"}),
+        ("revolve_curved_profile", {"body_name": "Waist", "rim_dia_mm": 64,
+                                    "foot_dia_mm": 64, "height_mm": 120,
+                                    "bulge_mm": -8, "profile_kind": "spline"}),
+    ]),
 ]
 
 
