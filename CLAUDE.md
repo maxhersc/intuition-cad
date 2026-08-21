@@ -2462,6 +2462,90 @@ overclaim. The first run that did have it — `20260813_233134` — marked **eve
 step of all three plans** and called `run_action` **17 times in 40 steps**. Do
 not cite the zeros; they measured a gap in the record, not a behaviour.
 
+## The handle went INTO the mug, because the action knew the bar and not the wall
+
+`sweep_handle` buried the two ends of the handle's arc by
+`embed = section_dia_mm / 2`. That is a fact about the BAR and none whatever
+about the wall it has to fit inside — and on a mug it is always the larger:
+half a Ø12 bar is 6 mm and a mug wall is 3–4. **So every handle this action
+ever built ended up inside the drinking cavity.**
+
+Measured on run `20260821_010418` step 12 (Ø85 body, shelled to wall 4, Ø12
+bar): the end plane landed at r=36.5 against an inner wall at 38.5, and the
+tilted cap disc reached 5 mm past it. Two lumps inside the mug. The step
+printed three cheerful lines and nothing downstream disagreed. The
+`fusion_selftest.py` fixture had the same shape — embed 5.5 into a 3.5 mm wall
+— so the one thing that executes these templates against real Fusion was
+building the defect too and passing it on its body count.
+
+**The action could not have got this right, because nothing told it the wall.**
+It has a `wall_mm` slot now, `embed = min(section/2, wall/2)`, and the deepest
+reach is checked before anything is built.
+
+**No measurement downstream can see this, and that is why the arithmetic has to
+be in the template.** The intrusion is a sliver of a Ø12 bar a few mm long — a
+few hundred mm³ against a 120,000 mm³ mug. The action's own volume check read
+86.5% of the free tube and passed it; that check is bounded only from below
+(`gained >= 0.99 * _tube` is the graze) and deeper intrusion shares MORE
+volume, so it moves the wrong way for this defect and no bound on it separates
+the two. Above it, `bbox_fill`, `top_opening_mm2`, `base_footprint_mm2`, the
+genus and the envelope are all unmoved by a lump below the rim. Nothing was
+added to the volume check to pretend otherwise — the comment there says so.
+
+### The guard that was there was pointed the wrong way
+
+It refused `reach > span/2`, on the stated grounds that past 180° "the tangent
+at each end points back OUTWARD, away from the body". **That is false.** For a
+three-point arc of sagitta `s` and half-chord `h` the circle is
+`R = (s² + h²)/(2s)`, and the identity `h² + (R−s)² = R²` makes the unit
+tangent at the end `(h, −(R−s))/R`. Its outward component is `h/R`, positive
+for **every** arc. What actually matters is the *tilt* of the end cap, `|R−s|/R`
+— which is **zero at a semicircle** (`s == h`) and grows as the arc departs
+from one in **either** direction. The rule therefore forbade the good side and
+left the bad side wide open:
+
+| handle | arc | cap tilt | verdict then |
+|---|---|---|---|
+| two-finger mug, 30 mm opening | 210° | 0.26 | **refused** |
+| shallow stub, 6 mm opening | 67° | 0.84 | accepted |
+
+And it could not be satisfied at all by a correct mug. `HUMAN_FACTORS` wants a
+≥ 25 mm opening over a ≥ 45 mm span, which is always past a semicircle once
+half a section is added — so the only way out it offered was a handle no finger
+fits. The check now is `embed + (section/2)·|R−s|/R < wall`, and the error
+names the span that makes the arc a semicircle, which fixes it while **keeping**
+the opening the plan asked for.
+
+### The slot meant one thing to the template and another to the builder
+
+`reach_mm` was "how far the handle bulges outward" — outward from what, to
+what. The path is a CENTRELINE, so the opening is the bulge minus half the
+section, and the builder had to do that sum. `20260821_010418` did it as
+*"(arc radius − mug radius) + handle radius = 12"* and built a 12 mm bulge on a
+12 mm bar — a **6 mm** opening, for a plan asking 35. The test fixture's own
+comment had the same sum wrong in the other direction (it called `36 − 11` a
+25 mm opening; it is `36 − 5.5` = 30.5). When two readers and the author all
+disagree, the slot is the bug: it is `clear_depth_mm` now — the gap
+`HUMAN_FACTORS` actually pins — and the conversion lives in the template.
+
+Three things worth knowing if you touch this. **The penetration is measured at
+y=0**, which is both the strictest slice and the right one: the disc's deepest
+point lies on the tilt axis, which is in the sketch plane, and off to either
+side the cylinder curves away from the disc and from the cavity by nearly the
+same amount. **The cheatsheets taught it too** — `run_script` is the ordinary
+path, and the SWEEP recipe said only "bury the arc ends 1-2 mm inside the wall",
+in a comment *below* the sweep call, beside an example (`p3d(28, -30),
+p3d(52, -47), p3d(28, -64)`) that states no body radius and so demonstrates no
+embedding at all. Run through the arithmetic above, that example reaches
+**3.57 mm into a 3.5 mm wall** — the recipe taught the defect it warned about.
+Both sheets now carry the rule, a worked line (`wall 3.5, Ø11 bar -> embed =
+min(5.5, 1.75) = 1.75`) and an arc built from a stated body radius, and
+`test_cheatsheet` *computes* the penetration of the recipe's own numbers rather
+than grepping for the words — the old example fails it. **And the mutation that
+matters most reads backwards**: putting `embed = section/2` back does not only
+fail the embed assertion, it makes the correct two-finger handle **refused**,
+which is the proof that the old action could never build one.
+
 ## The shell action removed the SIDE of every vessel, and said "success"
 
 `20260813_233134` was reported as "the shell bug that made the mug a bare

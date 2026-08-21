@@ -43,13 +43,15 @@ SAMPLE = {
     "extrude_rectangle": {"body_name": "Plate", "length_mm": 100,
                           "width_mm": 100, "height_mm": 10},
     "shell_body": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"},
-    # A TRUE SEMICIRCLE: reach == span/2 (36 == (84-12)/2), which is the most
-    # the action now allows, and a clear opening of 36 - 11 = 25 mm, which is
-    # the HUMAN_FACTORS floor. The old fixture asked for reach 38 over a span
-    # of 61 — a 217 deg arc whose ends curl away from the body.
+    # A CORRECT TWO-FINGER MUG HANDLE, which the action refused until now: the
+    # opening is 30 deep x 61 tall, over both HUMAN_FACTORS floors (>= 25 and
+    # >= 45). `wall_mm` is what the mug is actually shelled to, and the slot is
+    # the OPENING rather than the bulge — the previous fixture stated a bulge
+    # and its own comment then got the conversion wrong (it called 36 - 11 a
+    # 25 mm opening; the path is a centreline, so it is 36 - 5.5 = 30.5).
     "sweep_handle": {"body_name": "MugBody", "attach_dia_mm": 85,
-                     "top_z_mm": 84, "bottom_z_mm": 12, "reach_mm": 36,
-                     "section_dia_mm": 11},
+                     "wall_mm": 3.5, "top_z_mm": 84, "bottom_z_mm": 12,
+                     "clear_depth_mm": 30, "section_dia_mm": 11},
     "fillet_edges": {"body_name": "MugBody", "radius_mm": 2},
     "chamfer_edges": {"body_name": "Plate", "distance_mm": 1},
     # A negative X on purpose: a coordinate is the one length that may be
@@ -196,9 +198,18 @@ check("  ...halves the section diameter for addByCenterRadius",
       re.search(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)", sweep)
       is not None,
       "6 of 7 logged hand-written sweeps passed the diameter in as the radius")
+# Read off the AST rather than the text: the middle point's sketch-Y must be
+# the MEAN of the two ends' rather than any other expression over them, and a
+# substring test cannot tell "(top + bottom) / 2.0" from "(top - bottom) / 2.0".
+_mid = next((n for n in ast.walk(ast.parse(sweep))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "addByThreePoints"), None)
+_mid_y = ast.unparse(_mid.args[1].args[1]) if _mid else ""
+_want_mid = -(SAMPLE["sweep_handle"]["top_z_mm"]
+              + SAMPLE["sweep_handle"]["bottom_z_mm"]) / 2.0
 check("  ...and places the middle point at the ends' mid-height",
-      "/ 2.0)" in sweep and str(SAMPLE["sweep_handle"]["reach_mm"]) in sweep,
-      "an asymmetric arc's furthest point is not the reach it states")
+      _mid is not None and abs(eval(_mid_y) - _want_mid) < 1e-9,   # noqa: S307
+      f"an asymmetric arc's furthest point is not the reach it states: {_mid_y}")
 
 # ── shell_body picked the SIDE of every vessel it was ever asked to hollow ───
 # Run 20260813_233134 called this action THIRTEEN times and was told
@@ -1201,27 +1212,70 @@ def _drive_handle(**over):
     return ("no-raise", "")
 
 
-# The observed arguments: span 50, reach 35. The sagitta of a three-point arc is
-# the reach and the half-chord is half the span, so reach > span/2 sweeps past
-# 180 deg — 217.8 deg here — and past 180 the tangent at each end points back
-# OUTWARD, away from the body.
-_kind, _msg = _drive_handle(top_z_mm=53, bottom_z_mm=3, reach_mm=35)
-check("the handle that hung off the mug is refused before Fusion",
-      _kind == "guard" and "semicircle" in _msg, f"{_kind}: {_msg[:90]}")
-check("  ...and the message gives both ways out",
-      _kind == "guard" and "reduce reach_mm" in _msg and "span" in _msg,
-      _msg[:120])
+# ── and the handle that went INTO the mug ────────────────────────────────────
+# Run 20260821_010418 step 12: a Ø85 body shelled to wall 4, a Ø12 bar, and
+# `embed = section_dia_mm / 2` = 6 mm. The end plane landed at r=36.5 against an
+# inner wall at 38.5 and the tilted cap disc reached 5 mm into the drinking
+# cavity — two lumps inside the mug. The step printed three cheerful lines and
+# every downstream check passed it, because half a section is ALWAYS more than a
+# mug wall and nothing in the action knew what the wall was.
+_kind, _msg = _drive_handle(wall_mm=4, top_z_mm=82, bottom_z_mm=20,
+                            clear_depth_mm=48, section_dia_mm=12)
+check("a handle whose ends would break into the cavity is refused",
+      _kind == "guard" and "break through into the cavity" in _msg,
+      f"{_kind}: {_msg[:110]}")
+check("  ...naming how deep it reaches and how thick the wall is",
+      _kind == "guard" and "mm into a 4.0 mm wall" in _msg, _msg[:140])
+check("  ...and the way out that KEEPS the opening the plan asked for",
+      _kind == "guard" and "widen the span" in _msg and "semicircle" in _msg,
+      _msg[:220])
+
+# The embed has to be bounded BY THE WALL, not merely be some smaller number:
+# with a wall of 3.5 and a Ø11 bar the old `section_dia_mm / 2` sank the ends
+# 5.5 mm into 3.5 mm of wall. Both the value and the bound are asserted, since
+# a mutation that swaps the bound for a constant passes any "less than half a
+# section" test.
+_embed_src = next(
+    (ast.unparse(n.value) for n in ast.walk(ast.parse(_safe_render(
+        "sweep_handle")))
+     if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") ==
+     "embed"), "")
+check("the ends are buried by the WALL's measure, never the bar's alone",
+      "min(" in _embed_src and str(SAMPLE["sweep_handle"]["wall_mm"])
+      in _embed_src,
+      f"embed = {_embed_src} — half a Ø12 bar is 6 mm and a mug wall is 3-4")
+
+# THE OLD GUARD WAS POINTED THE WRONG WAY, and this is the case that proves it.
+# It refused `reach > span/2` because "past 180 deg the tangent at each end
+# points back OUTWARD, away from the body". The tangent is (h, -(R-s))/R, whose
+# outward component h/R is positive for EVERY arc; the tilt is |R-s|/R, which is
+# ZERO at a semicircle and grows as the arc departs from one in EITHER
+# direction. So the rule rejected the good side and left the bad side open — and
+# no correct mug could satisfy it, since HUMAN_FACTORS wants >= 25 mm of opening
+# over a >= 45 mm span, which is always past a semicircle once half a section is
+# added. This is that handle, and it must BUILD.
+check("a correct two-finger handle is accepted — it never was before",
+      _drive_handle()[0] == "accepted",
+      "30 mm deep x 61 mm tall, a 208 deg arc the old guard refused outright")
+check("  ...and so is the deeper whole-hand opening",
+      _drive_handle(clear_depth_mm=35, top_z_mm=90, bottom_z_mm=6)[0]
+      == "accepted")
+
 # Asserting merely that A guard fired is too weak here and was MISSED by the
 # mutation: with the span check disabled, an inverted span makes span negative,
-# so `reach > span/2` is trivially true and the SEMICIRCLE guard raises instead.
-# The message has to name the actual fault.
+# and the arc arithmetic then raises on its own. The message has to name the
+# actual fault.
 _kind, _msg = _drive_handle(top_z_mm=12, bottom_z_mm=84)
 check("a span stated upside down is refused as such",
       _kind == "guard" and "must be above" in _msg, f"{_kind}: {_msg[:90]}")
-check("a true semicircle is accepted — the guard is not blanket",
-      _drive_handle()[0] == "accepted")
-check("  ...and so is a shallower handle",
-      _drive_handle(reach_mm=20)[0] == "accepted")
+
+# The slot IS the opening now. An observed builder read "how far the handle
+# bulges outward" as something to derive and turned a plan's 35 mm opening into
+# a 12 mm bulge on a 12 mm bar — a 6 mm gap, which no finger fits. The sum that
+# went wrong is in the template, so what the plan states is what gets built.
+check("the opening the plan states reaches the arc as the opening",
+      "reach = 30.0 + _r" in _safe_render("sweep_handle"),
+      "the centreline bulge is derived here, not by the builder")
 
 _handle_src = _safe_render("sweep_handle")
 _htree = ast.parse(_handle_src)

@@ -482,6 +482,25 @@ sketch.sketchCurves.sketchFittedSplines.add(points)
 ─── SWEEP ────────────────────────────────────────────────────────────────────
 
 # Sweep a profile along a path (e.g., a pipe, a wire, or a handle)
+# THE ENDS OF A HANDLE'S PATH GO INTO THE WALL, AND THE WALL SETS HOW FAR.
+# Parked on the surface the tube meets the body along one tangent line, Fusion
+# joins nothing and the handle hangs off. Sunk in by HALF A SECTION it goes
+# straight through: half a Ø12 bar is 6 mm and a mug wall is 3-4, so the ends
+# come out inside the cavity as two lumps -- run 20260821_010418 built exactly
+# that, end plane at r=36.5 against an inner wall at 38.5, and reported success.
+#     embed = min(section/2, wall/2)        1-2 mm on any real mug
+#     worked below: wall 3.5, Ø11 bar -> embed = min(5.5, 1.75) = 1.75
+# KEEP THE ARC NEAR A SEMICIRCLE too. The end cap is perpendicular to the
+# tangent, so it is a tilted DISC and the tilt digs deeper than embed. For
+# sagitta s (reach + embed) and half-chord h (half the span), R = (s*s + h*h)
+# / (2*s) and the tilt is |R - s| / R -- zero when s == h, growing as the arc
+# departs from a semicircle EITHER way. The deepest reach into the wall is
+# embed + (section/2) * |R - s| / R and it must stay under the wall; spanning
+# the attachments about 2*(reach+embed) apart makes the caps meet it square.
+# THE PATH IS A CENTRELINE, so the opening a plan states is the bulge MINUS
+# half the section -- a Ø85 mug wanting a 30 mm opening bulges to 42.5+30+5.5.
+path_sketch.sketchCurves.sketchArcs.addByThreePoints(
+    p3d(42.5 - 1.75, -12), p3d(42.5 + 35.5, -48), p3d(42.5 - 1.75, -84))
 # THE SECTION GOES IN AS A RADIUS. addByCenterRadius takes the radius, so a
 # plan asking for a Ø11 rod gives mm(5.5) -- halve it here and nowhere else.
 # 6 of the 7 logged handle sweeps passed the DIAMETER straight through and

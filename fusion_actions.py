@@ -731,18 +731,27 @@ if root.bRepBodies.count > bodies_before:
         planner_note="State the clear span and the depth of the opening "
                      "SEPARATELY — conflating them is why a correct handle "
                      "gets reported as too small.",
-        expect="still ONE body (the join worked), and genus 1 — a loop you "
-               "can get fingers through",
+        expect="still ONE body (the join worked), genus 1 — a loop you can get "
+               "fingers through — and NOTHING added inside the cavity",
         tags=("handle",),
         slots=(
             Slot("body_name", "name", "the body to join the handle to"),
-            Slot("attach_dia_mm", "mm", "diameter of the body at the handle"),
+            Slot("attach_dia_mm", "mm",
+                 "OUTER diameter of the body where the handle lands"),
+            Slot("wall_mm", "mm",
+                 "wall thickness there — the handle's ends are buried in this "
+                 "and must not break through into the cavity. For a SOLID "
+                 "body pass its radius"),
             Slot("top_z_mm", "mm", "height of the upper attachment"),
             Slot("bottom_z_mm", "mm", "height of the lower attachment"),
-            Slot("reach_mm", "mm", "how far the handle bulges outward"),
+            Slot("clear_depth_mm", "mm",
+                 "the finger GAP between the body and the inside of the "
+                 "handle (HUMAN_FACTORS: >= 25 for fingers, >= 35 for a whole "
+                 "hand). NOT the bulge to the bar's centreline"),
             Slot("section_dia_mm", "mm", "thickness of the handle bar"),
         ),
         template='''\
+import math
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -755,32 +764,75 @@ span = {top_z_mm} - {bottom_z_mm}
 if span <= 0:
     raise ValueError(
         f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
-# THE ENDS MUST BE BURIED IN THE WALL, NOT PARKED ON IT. With both endpoints at
-# x0 the swept tube ends on a cap plane through the surface and meets the body
+_r = {section_dia_mm} / 2.0
+# THE SLOT IS THE OPENING, NOT THE BULGE. The path is a CENTRELINE, so the gap a
+# finger goes through is the bulge MINUS half the section. Asking for the bulge
+# made the builder do that sum, and an observed run got it wrong in the
+# expensive direction: for a plan asking a 35 mm opening it derived
+# "(arc radius - mug radius) + handle radius = 12" and built a 12 mm bulge on a
+# 12 mm bar — a 6 mm opening, which no finger fits. The sum lives here now.
+reach = {clear_depth_mm} + _r
+# THE ENDS MUST BE BURIED IN THE WALL, AND MUST STAY INSIDE IT. Parked on the
+# surface, the tube ends on a cap plane through the surface and meets the body
 # along a single tangent line: Fusion joins nothing, the step reports success,
-# and the handle hangs off the mug. An observed run did exactly this and its own
-# edge-count script printed "Handle edges: 0". Sinking both ends half a section
-# into the wall makes the intersection a solid volume instead of a touch.
-embed = {section_dia_mm} / 2.0
-# AND THE ARC MUST NOT EXCEED A SEMICIRCLE. The sagitta of a three-point arc is
-# the reach and the half-chord is half the span, so reach > span/2 sweeps past
-# 180 deg — the same observed run asked for reach 35 over a span of 50 and got
-# 217.8 deg. Past 180 the tangent at each end points back OUTWARD, away from the
-# body, so the end faces are not square to the wall even once they are embedded.
-if {reach_mm} > span / 2.0:
+# and the handle hangs off the mug — an observed run's own edge-count script
+# printed "Handle edges: 0". So the ends are sunk in. But the depth was
+# `section_dia_mm / 2`, which is a fact about the BAR and none about the wall it
+# has to fit inside, and on a mug it is always the larger: half a Ø12 bar is
+# 6 mm and a mug wall is 3-4. Every handle this action ever built therefore
+# ended up INSIDE the cavity. Measured on run 20260821_010418 (Ø85 body, wall 4,
+# Ø12 bar): the end plane landed at r=36.5 against an inner wall at 38.5, and
+# the cap disc reached 5 mm into the mug. Two lumps in the drinking cavity, and
+# the step printed three cheerful lines. The depth is set by the WALL now.
+embed = min(_r, {wall_mm} / 2.0)
+# AND THE CAP IS A DISC, NOT A POINT. It sits perpendicular to the path's
+# tangent, so unless that tangent is square to the wall the disc is tilted and
+# its lower edge digs deeper than `embed`. For a three-point arc of sagitta s
+# and half-chord h the circle is R = (s*s + h*h) / (2*s), and the identity
+# h*h + (R-s)*(R-s) == R*R makes the tangent (h, -(R-s))/R — so the tilt is
+# |R-s|/R and the deepest the handle reaches into the wall is:
+_sag = reach + embed
+_half = span / 2.0
+_R = (_sag * _sag + _half * _half) / (2.0 * _sag)
+_tilt = abs(_R - _sag) / _R          # sin of the angle cap-to-wall
+# Measured at y=0, which is both the strictest slice and the right one: the
+# disc's deepest point lies on the tilt axis, which is in the sketch plane. Off
+# to either side the cylinder curves away from the disc AND from the cavity by
+# nearly the same amount, so the wall band there is no thinner.
+_pen = embed + _r * _tilt
+_theta = 2.0 * math.asin(min(1.0, _half / _R))
+if _sag > _R:                        # sagitta past the radius is a MAJOR arc
+    _theta = 2.0 * math.pi - _theta
+# THE TILT IS ZERO AT A SEMICIRCLE, WHICH IS THE OPPOSITE OF WHAT THIS ACTION
+# USED TO SAY. It refused `reach > span/2` on the grounds that past 180 deg "the
+# tangent at each end points back OUTWARD, away from the body". That is false:
+# the tangent's outward component is h/R, which is positive for EVERY arc. s == h
+# is where R == s and the tilt vanishes — the cap meets the wall dead square —
+# and the tilt grows as the arc departs from a semicircle in EITHER direction.
+# The old guard therefore forbade the good side and left the bad side wide open:
+# it rejected a 210 deg two-finger handle (tilt 0.26) while accepting a 67 deg
+# stub (tilt 0.84). Worse, it could not be satisfied at all by a correct mug —
+# HUMAN_FACTORS wants a >= 25 mm opening over a >= 45 mm span, which is always
+# past a semicircle once half a section is added, so the only way out it offered
+# was a handle no finger fits. What is checked now is the thing that matters.
+if _pen >= {wall_mm}:
     raise ValueError(
-        f"reach {reach_mm} mm over a span of {{span:.1f}} mm sweeps the arc "
-        f"past a semicircle, so the handle curls back and its ends cannot meet "
-        f"the body squarely. Either reduce reach_mm to at most "
-        f"{{span / 2.0:.1f}}, or raise top_z_mm / lower bottom_z_mm so the span "
-        f"is at least {{2 * {reach_mm}:.1f}} mm")
+        f"the handle's ends would reach {{_pen:.2f}} mm into a {wall_mm} mm "
+        f"wall, so they break through into the cavity and the mug gets two "
+        f"lumps inside it. The arc is {{math.degrees(_theta):.0f}} deg and its "
+        f"end caps are tilted {{_tilt:.2f}} off the wall. Squarest fix, and it "
+        f"keeps the opening: "
+        f"widen the span to about {{2.0 * _sag:.1f}} mm (set top_z_mm - "
+        f"bottom_z_mm to that), which makes the arc a semicircle and the tilt "
+        f"nearly zero. Otherwise thin section_dia_mm, or attach where the wall "
+        f"is thicker")
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
 # z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the
 # origin, under the body it is meant to join.
 path_sk = root.sketches.add(root.xZConstructionPlane)
 arc = path_sk.sketchCurves.sketchArcs.addByThreePoints(
     p3d(x0 - embed, -{bottom_z_mm}),
-    p3d(x0 + {reach_mm}, -({top_z_mm} + {bottom_z_mm}) / 2.0),
+    p3d(x0 + reach, -({top_z_mm} + {bottom_z_mm}) / 2.0),
     p3d(x0 - embed, -{top_z_mm}))
 path = root.features.createPath(arc, False)
 # THE SECTION MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on a
@@ -813,15 +865,7 @@ if after_bodies != before_bodies:
 # added: a handle embedded in the wall shares volume with the body, so the union
 # gains strictly LESS than the tube's own volume, while one that only touches
 # gains all of it. Compare against the swept tube computed from the path.
-import math
-_r = math.hypot((x0 + {reach_mm}) - (x0 - embed), 0.0)   # sagitta of the arc
-_sag = {reach_mm} + embed
-_half = span / 2.0
-_R = (_sag * _sag + _half * _half) / (2.0 * _sag)
-_theta = 2.0 * math.asin(min(1.0, _half / _R))
-if _sag > _R:
-    _theta = 2.0 * math.pi - _theta
-_tube = math.pi * ({section_dia_mm} / 2.0) ** 2 * _R * _theta
+_tube = math.pi * _r * _r * _R * _theta
 after_vol = body.physicalProperties.volume * 1000
 gained = after_vol - before_vol
 print(f"handle added {{gained:.1f}} mm3 against a free-standing tube of "
@@ -831,10 +875,21 @@ if gained >= 0.99 * _tube:
         f"the handle added {{gained:.1f}} mm3, essentially the whole "
         f"{{_tube:.1f}} mm3 of the tube, so it shares no volume with "
         f"{body_name} — it is touching the wall, not joined to it")
+# THIS NUMBER CANNOT SEE THE OTHER FAILURE, and saying so is the point. The
+# volume a breached end adds inside the cavity is a sliver of a Ø12 bar a few mm
+# long — a few hundred mm3 against a 120,000 mm3 mug — so run 20260821_010418
+# read 86.5% of its tube with the ends 5 mm inside the drinking cavity and this
+# check passed it. Deeper intrusion shares MORE volume, so the bound above moves
+# the wrong way for it and no bound here separates the two. That is why the
+# cavity is defended by the arithmetic ABOVE, before anything is built, and why
+# nothing was added here to pretend otherwise.
+print(f"opening {{{clear_depth_mm}:.1f}} deep x {{span - {section_dia_mm}:.1f}} "
+      f"tall; ends buried {{embed:.2f}} mm, reaching {{_pen:.2f}} mm into a "
+      f"{wall_mm} mm wall")
 # The path is a CENTRELINE and the section is swept ROUND it, so the solid tops
 # out half a section above the arc's upper end. Three logged mugs came out
 # taller than their own body this way.
-top_expected = {top_z_mm} + {section_dia_mm} / 2.0
+top_expected = {top_z_mm} + _r
 bb = root.bRepBodies.itemByName({body_name}).boundingBox
 print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
       f"(the arc's upper end plus half the section is {{top_expected:.1f}})")
