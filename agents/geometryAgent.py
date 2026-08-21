@@ -600,12 +600,75 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   # that catches it — read it, do not just emit it.
 
 <</recipe>>
+<<recipe:revolve_curved_profile,extrude_rectangle>>
+CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
+  A radius that belongs to the FORM goes into the profile that makes the
+  feature. Drawn in, it is one arc against geometry nothing has touched yet and
+  it survives every later operation. Added afterwards it means finding tall
+  edges again on a body that by then has holes, a pocket and a shell in it —
+  the step that most often fails and gets quietly dropped.
+
+  poly() draws straight LINES ONLY. Every curve below is a separate call.
+
+  ── an ARC through three points (the workhorse) ──
+  # start, a point ON the curve, end. The middle point is what bends it; three
+  # collinear points are a degenerate arc and Fusion may just draw the chord.
+  arc = s.sketchCurves.sketchArcs.addByThreePoints(
+      p3d(20, 0), p3d(34, -30), p3d(20, -60))   # bulges out to x=34 at mid-height
+
+  ── ROUNDING A DRAWN CORNER (this is how a footprint gets soft corners) ──
+  # addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like
+  # createByReal and UNLIKE val_mm. Use mm(). Passing 6 builds R60.
+  # WRONG:  arcs.addFillet(l1, p1, l2, p2, 6)        # R60, reports success
+  # RIGHT:  arcs.addFillet(l1, p1, l2, p2, mm(6))    # R6
+  # It TRIMS the two lines it joins, so re-read sketchLines between corners —
+  # a list captured before the first call goes stale.
+  arcs = s.sketchCurves.sketchArcs
+  lines = [ln for ln in s.sketchCurves.sketchLines]
+  a, b = lines[0], lines[1]
+  arcs.addFillet(a, a.endSketchPoint.geometry,
+                 b, b.startSketchPoint.geometry, mm(6))
+  print(f"corner arcs now {arcs.count}")   # must reach the number you rounded
+
+  ── a SPLINE through several stations (a soft swell an arc cannot give) ──
+  # A fitted spline OVERSHOOTS its fit points. On a profile that gets revolved,
+  # a station at or past the axis makes a self-intersecting solid that Fusion
+  # may build and report as success, so check before drawing.
+  pts = adsk.core.ObjectCollection.create()
+  for i in range(9):
+      t = i / 8.0
+      x = 20 + 14 * math.sin(math.pi * t)      # 0 at both ends, 14 at the middle
+      if x <= 0:
+          raise ValueError(f"spline station {i} is on or past the axis")
+      pts.add(p3d(x, -60 * t))
+  s.sketchCurves.sketchFittedSplines.add(pts)
+
+  ── CLOSING a loop that mixes lines and arcs ──
+  # profile_of() still needs ONE closed loop. An arc's ends must land exactly
+  # where the next curve begins, so build the straight parts from the arc's own
+  # endpoints rather than retyping the coordinates.
+  e0 = arc.startSketchPoint.geometry
+  e1 = arc.endSketchPoint.geometry
+  L = s.sketchCurves.sketchLines
+  L.addByTwoPoints(e1, p3d(0, -60)); L.addByTwoPoints(p3d(0, -60), p3d(0, 0))
+  L.addByTwoPoints(p3d(0, 0), e0)
+  prof = profile_of(s)          # raises with what to fix if it is still open
+
+  ── MATCHING an inside corner to its outside ──
+  # On a walled part the two radii are NOT independent: inner = outer - wall.
+  # R6 outside on a 3 wall is R3 inside. Equal radii change the wall thickness
+  # through the corner, which is the defect this rule exists to stop.
+  # If outer <= wall there is no inner radius to draw; a square inner corner
+  # is correct there, not an omission.
+<</recipe>>
 <<recipe:pattern_rectangular,loft>>
-PATTERNS / MIRROR / SPLINE / LOFT are available too
+PATTERNS / MIRROR / LOFT are available too
   feats = adsk.core.ObjectCollection.create(); feats.add(some_feature)
   # rectangularPatternFeatures / circularPatternFeatures / mirrorFeatures
-  # sketchFittedSplines.add(points_collection) for smooth curves
   # loftFeatures (between profiles) for shapes that change section
+  # NOTE the pattern engine on this build has returned 3x the requested count.
+  # Assert the EXACT number you asked for and raise on a mismatch; never scale
+  # the request down to absorb it.
 <</recipe>>
 
 ────────────────────────────────────────────────────────────

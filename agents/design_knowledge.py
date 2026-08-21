@@ -352,6 +352,26 @@ EDGE TREATMENT (never optional — an unbroken model is an unfinished model)
   edge (a bracket, an enclosure's mounting foot). A handheld consumer part —
   a mug, bottle, cup, anything picked up or set down by that edge — gets a
   FILLET on the base too, same as every other edge a hand touches.
+- MATCH THE INSIDE CORNER TO THE OUTSIDE ONE. On any part with a wall, the
+  two radii at a corner are not independent and must never be equal: the
+  inside radius is the outside radius MINUS the wall. R6 outside on a 3 wall
+  means R3 inside. Give both the same number and the wall thins to 0.59 x its
+  nominal at the corner if the inner is too big, or swells if it is too small
+  — either way the corner stops being the thickness the rest of the part is,
+  which is where a moulded part sinks, a printed one delaminates and a
+  machined one chatters. Concentric radii keep the wall constant all the way
+  round, and they are also what makes the corner read as one move rather than
+  two unrelated ones. State BOTH numbers in the step that makes them.
+  If the outside radius is smaller than the wall there is no inside radius to
+  give: the inner corner is square, and that is correct, not an omission.
+- DRAW THE CURVE, DO NOT ADD IT LATER. A radius that belongs to the SHAPE —
+  a rounded footprint, a waisted body, a swept shoulder — goes into the
+  profile that makes the feature, not into a finishing pass afterwards. Drawn
+  in, it is one arc in a sketch nothing has touched yet and it survives every
+  later operation; added afterwards it means finding four tall edges again on
+  a body that now has holes, a pocket and a shell in it, and it is the step
+  that most often fails and gets dropped. Finishing is for BREAKING edges,
+  not for supplying the form's curvature.
 - BREAK every remaining edge at 0.5 minimum. "Sharp everywhere" is the single
   loudest signal that a model was machine-generated.
 - Finishing goes LAST in the build order, after all additive and subtractive
