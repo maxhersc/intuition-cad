@@ -722,6 +722,23 @@ def clear_budget() -> None:
     _spend = None
 
 
+def _credit_pause(seconds: float) -> None:
+    """Credit time spent held by `/pause` back to the run's wall-clock budget.
+
+    The same trade `run_budget.Spend.paused()` already makes for `ask_user`:
+    a run on hold at the user's own request is engaged, not abandoned, and
+    charging that time against the budget meant to catch a run nobody is
+    watching any more would make `/pause` itself the reason a resumed run
+    gets stopped. Registered once, at import, the same way `llm.raise_if_cancelled`
+    is the one funnel every checkpoint in this file already calls through.
+    """
+    if _spend is not None:
+        _spend.credited += seconds
+
+
+llm.set_pause_credit_hook(_credit_pause)
+
+
 def _check_budget(agent_name: str) -> None:
     """Stop the run if it has spent a ceiling — BEFORE buying another call.
 
@@ -848,11 +865,13 @@ def ask_user(question: str) -> str:
     `tui.py` exists to close, and it would also draw over the live region,
     which the renderer stops on `pause` for exactly that reason.
 
-    This is also the ONLY place a run blocks on a human, which is what makes
-    the run budget's pause credit a one-line wrap here rather than a concept
-    threaded through the pipeline. A user taking four minutes over a question
-    is engaged, not absent, and a budget that charged them for thinking would
-    stop a live run mid-answer — the false-positive direction this codebase
+    This was the ONLY place a run blocked on a human until `/pause` — a
+    hold the user asks for themselves rather than a question an agent asks
+    them — added a second, at `llm.raise_if_cancelled`'s own checkpoints. Both
+    credit the wait back to the run budget for the same reason: a user taking
+    four minutes over a question, or holding the run on purpose, is engaged,
+    not absent, and a budget that charged them for either would stop a live
+    run out from under them — the false-positive direction this codebase
     treats as the failure that matters most.
     """
     emit("pause", question=question)

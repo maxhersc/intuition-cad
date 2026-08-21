@@ -203,6 +203,7 @@ Neither absence stops a run.
 | `/cloud` | run the models on NVIDIA — the default |
 | `/local` | run them on `qwen2.5-coder:7b` through Ollama |
 | `/awake` | keep the machine awake until the run ends (macOS) |
+| `/pause` | hold the current run — `/pause` again to resume |
 | `/stop` | stop the current run (or press ctrl-c) |
 | `/clear` | clear the screen |
 | `/exit` | quit |
@@ -298,6 +299,16 @@ half-built body in Fusion.
 The pipeline runs on a worker thread, so the input stays live while it works —
 **`/stop` is typeable mid-run**, and ctrl-c does the same thing. Outside a run
 ctrl-c clears the input, and again on an empty line quits.
+
+**`/pause` holds a run rather than ending it**, at the same checkpoint `/stop`
+already uses — bare `/pause` toggles, and `/pause off` resumes without needing
+to know which state it is already in. A hold does not stop the in-flight model
+call (nothing here can safely kill a thread), it stops the pipeline from moving
+past its next checkpoint until resumed. `/stop` still wins: requesting it while
+paused ends the run rather than waiting for a resume that may never come. Time
+spent held is credited back to the run's wall-clock budget, the same way time
+spent on a clarifying question already is, so a run paused for a while does not
+come back to a budget it has already spent just sitting there.
 
 ---
 

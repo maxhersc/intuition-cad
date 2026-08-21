@@ -1044,8 +1044,10 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 def run_demo(text: str, sink, pipeline) -> None:
     def step(delay, event):
         time.sleep(delay)
-        if llm.cancel_requested():
-            raise pipeline.PipelineCancelled("Stopped by user.")
+        # The real checkpoint, not a hand-rolled copy of its cancel check —
+        # which is what makes `/pause` reachable from --demo too: nothing
+        # else in this scripted sequence goes through the pipeline at all.
+        llm.raise_if_cancelled()
         sink(event)
 
     state1 = {"design_name": "Nurbs Demo", "bodies": [], "sketches": [],
@@ -1106,8 +1108,7 @@ def run_demo(text: str, sink, pipeline) -> None:
     # the "pause" emit, the blocking handler, and the "pause_answered" emit.
     answer = pipeline.ask_user("What bolt pattern do the mounting holes need "
                                "to match? (any answer continues the demo)")
-    if llm.cancel_requested():
-        raise pipeline.PipelineCancelled("Stopped by user.")
+    llm.raise_if_cancelled()
     step(0.3, {"kind": "thought", "text": f"Noted: {answer}"})
 
     step(0.4, {"kind": "requirements", "spec": {
@@ -1285,11 +1286,23 @@ def run_demo(text: str, sink, pipeline) -> None:
 # See keepawake.py, which is `filepicker.py`'s bargain again — an enhancement
 # that says so plainly on a machine with no `caffeinate` to run.
 
+# `/pause` holds a run rather than ending it, the way `/stop` does. It sets
+# `llm._pause_flag`, which `llm.raise_if_cancelled` — already the checkpoint
+# every loop and stage boundary in `pipeline.py` calls — blocks on before it
+# ever gets to the cancel check, so a hold takes effect at every checkpoint a
+# stop already reaches without a second set of call sites. `/stop` still wins:
+# requesting it while paused ends the run rather than waiting on a resume that
+# may never come. The wait credits its own seconds back to the run's
+# wall-clock budget (`pipeline._credit_pause`), the same trade `ask_user`
+# already makes, so a run held for a while does not come back to a budget it
+# has already spent just sitting there.
+
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/cloud": "run the models on NVIDIA (the default)",
     "/local": f"run them on {providers.OLLAMA_MODEL} through Ollama",
     "/awake": "keep the machine awake until the run ends",
+    "/pause": "hold the current run — /pause again to resume",
     "/stop":  "stop the current run",
     "/clear": "clear the screen",
     "/exit":  "quit",
@@ -1310,6 +1323,12 @@ CLEAR_WORDS = {"clear", "none", "off", "remove", "-"}
 #: `/image`, plus the word this project has already taught the user for ending
 #: something: `/awake stop` is what a hand types after `/stop`.
 AWAKE_OFF_WORDS = CLEAR_WORDS | {"stop"}
+
+#: `/pause` arguments that RESUME rather than hold. Bare `/pause` toggles, but
+#: an explicit word is what lets someone resume without first checking which
+#: state they are in — the same reason `/awake off` exists beside bare
+#: `/awake` rather than making that one a toggle too.
+PAUSE_OFF_WORDS = CLEAR_WORDS | {"resume", "go"}
 
 
 class Attachment:
@@ -1426,6 +1445,39 @@ def run_awake(arg: str, keeper: keepawake.Keeper) -> Text:
                     + "released when the run ends (/awake off to do it now)",
                     style=FAINT)
     return line
+
+
+def run_pause(arg: str, running: bool) -> Text:
+    """Apply a `/pause` argument, and return the line that reports it.
+
+    Both front ends call this rather than each spelling out the branches, the
+    reason `attach_image` and `run_awake` exist: a command written twice is
+    one edit away from the two copies disagreeing.
+
+    Refused while nothing is running, the same as `/stop` — there is no run
+    to hold, and `llm.request_pause()` would just set a flag the next run's
+    own `reset_cancel()` clears unread. Bare `/pause` TOGGLES rather than only
+    ever holding, so the same command both starts and ends a hold; an explicit
+    word from `PAUSE_OFF_WORDS` resumes without the caller needing to know
+    which state they are already in, the same escape hatch `/awake off` gives
+    beside bare `/awake`.
+    """
+    if not running:
+        return _line("nothing is running.")
+    arg = arg.strip().lower()
+    if arg and arg not in PAUSE_OFF_WORDS:
+        return _line(f"unknown argument {arg!r} — /pause, or /pause off")
+    if arg in PAUSE_OFF_WORDS:
+        if not llm.pause_requested():
+            return _line("not paused.")
+        llm.resume()
+        return _line("resumed.")
+    if llm.pause_requested():
+        llm.resume()
+        return _line("resumed.")
+    llm.request_pause()
+    return _line("holding — will pause at the next checkpoint "
+                "(/pause again, or /pause off, to resume)")
 
 
 def release_awake(keeper: keepawake.Keeper) -> Text | None:
@@ -1590,6 +1642,8 @@ def run_command(name: str, renderer: Renderer,
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
+    elif name == "/pause":
+        console.print(run_pause(text[len(text.split()[0]):], renderer.running))
     elif name == "/clear":
         clear_screen()
         banner()
@@ -1895,6 +1949,8 @@ class Shell:
                                   self.renderer.running))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
+        elif name == "/pause":
+            self.say(run_pause(text[len(text.split()[0]):], self.renderer.running))
         elif name == "/clear":
             self.lines.clear()
             self.scroll = 0

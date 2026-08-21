@@ -314,16 +314,75 @@ def request_cancel() -> None:
 
 
 def reset_cancel() -> None:
-    """Clear any previous stop request. Call this before starting a new run."""
+    """Clear any previous stop or pause request. Call this before starting a new run.
+
+    Clears `_pause_flag` too: a hold left set from the run before this one
+    would block the very first checkpoint of a fresh run, with nothing on
+    screen to say why it was not moving.
+    """
     _cancel_flag.clear()
+    _pause_flag.clear()
 
 
 def cancel_requested() -> bool:
     return _cancel_flag.is_set()
 
 
+# ─── Pause ──────────────────────────────────────────────────────────────────
+# A second cooperative flag, checked at the exact same checkpoints as
+# cancellation rather than a second set of call sites — `raise_if_cancelled`
+# is already "call at loop/stage boundaries" throughout pipeline.py, and a
+# hold needs precisely those boundaries too. `/stop` still wins over `/pause`:
+# a stop requested while paused ends the run rather than waiting for someone
+# to resume it first, the same way `call_interruptibly` keeps polling for a
+# stop instead of trusting the call it is waiting on to finish.
+_pause_flag = threading.Event()
+#: callable(seconds: float) -> None, registered by pipeline.py so the run's
+#: wall-clock budget can credit back time spent held — the same trade
+#: `budget.Spend.paused()` already makes for `ask_user`: a run on hold at the
+#: user's own request is engaged, not the runaway run the budget exists to
+#: catch, and `/pause` must not become the reason a resumed run gets stopped
+#: for spending it.
+_pause_credit_hook = None
+
+
+def request_pause() -> None:
+    """Ask the current run to hold at its next checkpoint (`/pause`)."""
+    _pause_flag.set()
+
+
+def resume() -> None:
+    """Release a hold requested by `request_pause` (`/pause` again)."""
+    _pause_flag.clear()
+
+
+def pause_requested() -> bool:
+    return _pause_flag.is_set()
+
+
+def set_pause_credit_hook(fn) -> None:
+    """Register the callback `raise_if_cancelled` reports paused seconds to."""
+    global _pause_credit_hook
+    _pause_credit_hook = fn
+
+
 def raise_if_cancelled() -> None:
-    """Call at loop/stage boundaries; raises PipelineCancelled if stopped."""
+    """Call at loop/stage boundaries; raises PipelineCancelled if stopped.
+
+    Blocks here first while `/pause` is in effect, so a hold takes effect at
+    exactly the checkpoints a stop already does rather than needing its own.
+    The wait polls the cancel flag too, so `/stop` still ends a paused run
+    immediately instead of waiting on a `/pause` that may never be lifted.
+    """
+    if _pause_flag.is_set() and not _cancel_flag.is_set():
+        started = time.monotonic()
+        while _pause_flag.is_set() and not _cancel_flag.is_set():
+            time.sleep(0.1)
+        if _pause_credit_hook is not None:
+            try:
+                _pause_credit_hook(time.monotonic() - started)
+            except Exception:  # noqa: BLE001 — harness plumbing must never break the run
+                pass
     if _cancel_flag.is_set():
         raise PipelineCancelled("Stopped by user.")
 
