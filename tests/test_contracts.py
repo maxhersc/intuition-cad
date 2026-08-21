@@ -589,11 +589,24 @@ check("every intent field the harness screens is named in the output protocol",
       missing == [], str(missing))
 for rule, phrase in (("a signature must carry a number", "CARRIES A NUMBER"),
                      ("it must appear in the steps", "IS IN THE STEPS"),
-                     ("a mood is not a signature", "NAMES A FEATURE")):
+                     ("a mood is not a signature", "NAMES A FEATURE"),
+                     ("it refines the part rather than inventing a new one",
+                      "DOES NOT INVENT A NEW ONE")):
     check(f"the planner is told {rule}", phrase in planner)
 check("the knowledge that answers the question reaches the planner",
       agents.design_knowledge.SIGNATURE_MOVES in planner,
       "a blocking check on a field with no guidance behind it")
+
+# 20260819_021511 ("a usable water bottle") reached for a snap-fit lid as its
+# signature — a whole second part the brief never asked for, invented only
+# because the field needed an answer. Nothing in the guidance up to that point
+# said a signature could not be a new mechanism; both copies of the field's
+# guidance now say so explicitly, and this pins that neither drifts back to
+# silence on it.
+check("the makers' knowledge warns against inventing a new mechanism",
+      "IT DOES NOT INVENT A NEW ONE" in agents.design_knowledge.SIGNATURE_MOVES)
+check("  ...naming the observed failure so the rule reads as more than taste",
+      "snap-fit lid" in agents.design_knowledge.SIGNATURE_MOVES)
 
 
 section("the measured checks are described where they are delivered")

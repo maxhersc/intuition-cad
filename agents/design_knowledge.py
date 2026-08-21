@@ -425,7 +425,25 @@ foot" and every one of them built a straight cylinder, because the sentence was
 in the intent and the number was in nobody's step. The harness now checks that
 the words of the signature appear in the steps that build the part.
 
-EXAMPLES BY FAMILY — the KIND of move, never a menu to copy. Pick one that
+IT REFINES THE OBJECT YOU ARE ALREADY BUILDING. IT DOES NOT INVENT A NEW ONE.
+A recess, a band, a facet, a rolled edge, a texture, a cut — every example
+below lives on the body the rest of the plan is already making, and costs one
+more step on a part that is already open. A NEW MECHANISM — a lid, a cap, a
+hinge, a latch, a removable insert — is a functional decision about what KIND
+of object this is, and that decision belongs to the brief and the archetype,
+never to this field needing something to say. A plain "a usable water bottle"
+brief, asked for nothing but a vessel, got a snap-fit lid with a 0.2 mm
+press-fit interference as its signature — a second, harder-to-build part the
+brief never requested, reached for only because the nearby press/snap-fit
+guidance (see WHAT THIS SYSTEM CANNOT BUILD) was the readiest template for "a
+feature with a number on it". That guidance is for when a brief DOES call for
+a closure; it is not licence to add one. When a brief genuinely needs a
+separate part, the signature is something about how THAT part feels or seats —
+a knurled grip on a cap, a chamfered lead-in that finds its seat by touch —
+never the bare fact that the part exists.
+
+EXAMPLES BY FAMILY — the KIND of move, never a menu to copy. Every one below
+refines the base form; none of them adds a second part. Pick one that
 suits this brief or invent a better one, then dimension it for THIS part.
   Coffee mug     a recessed foot ring so it sits on a rim, not a full face; a
                  flattened thumb rest on the top of the handle; a rim that
