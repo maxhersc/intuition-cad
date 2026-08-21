@@ -10,7 +10,7 @@ Every case here is a real regression. The first build capped the width at
     window — "it doesn't adapt to the size of the window fully";
   * and the cap lied to `wordmark()`, which asks whether the single-line
     banner fits. At 96 the answer was always no, so a terminal wide enough to
-    hold `PROJECT NURBS` on one line still got the stacked version.
+    hold `PROJECT ATHENA` on one line still got the stacked version.
 
 The overflow check is the load-bearing one, and it is asserted on the RENDERED
 line rather than on the arithmetic that produced it: the bug was never in the
@@ -228,7 +228,8 @@ section("a tiny terminal degrades instead of drawing broken box art")
 tiny = render(30, tui.banner)
 check("the block wordmark is dropped below TINY",
       not any("█" in ln for ln in tiny), "\n".join(tiny))
-check("  but the product is still named", any("N U R B S" in ln for ln in tiny))
+check("  but the product is still named",
+      any(" ".join(tui.WORDMARK) in ln for ln in tiny))
 
 section("a missing prompt_toolkit costs the pinned box, not the app")
 # Observed: a checkout whose requirements had not been reinstalled died on

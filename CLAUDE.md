@@ -284,8 +284,8 @@ Two gotchas that bite constantly:
   The toolbar carries two lines (closing border + hint/counters), which is what
   puts the hint under the box. It falls back to plain `input()` when stdin is
   not a tty, since that is how `--demo` gets verified.
-  The wordmark is `PROJECT NURBS` as Unicode banner text — full blocks for the
-  face, box-drawing for the bevel. It is ~105 cells on one line, so it stacks
+  The wordmark is `PROJECT ATHENA` as Unicode banner text — full blocks for the
+  face, box-drawing for the bevel. It is 112 cells on one line, so it stacks
   onto two whenever that would not fit, measured against the real glyph widths
   rather than a guess; `_check_glyphs()` asserts every row of a letter is the
   same width, since a ragged glyph is hard to see in source and obvious on

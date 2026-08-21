@@ -119,6 +119,18 @@ _GLYPHS = {
           "   ██║   ",
           "   ██║   ",
           "   ╚═╝   "),
+    "A": (" █████╗ ",
+          "██╔══██╗",
+          "███████║",
+          "██╔══██║",
+          "██║  ██║",
+          "╚═╝  ╚═╝"),
+    "H": ("██╗  ██╗",
+          "██║  ██║",
+          "███████║",
+          "██╔══██║",
+          "██║  ██║",
+          "╚═╝  ╚═╝"),
     "N": ("███╗   ██╗",
           "████╗  ██║",
           "██╔██╗ ██║",
@@ -146,7 +158,7 @@ _GLYPHS = {
     " ": ("   ",) * _BANNER_ROWS,
 }
 
-WORDMARK = "PROJECT NURBS"
+WORDMARK = "PROJECT ATHENA"
 
 
 def _render_word(word: str) -> list[str]:
@@ -163,7 +175,7 @@ def wordmark(text: str = WORDMARK, width: int | None = None) -> list[str]:
     ONE FACE, on purpose. A compact four-row face was added to force the title
     onto a single line at 80 columns, and was rejected: the six-row face IS the
     wordmark, and setting the same words in a lighter face to save two rows
-    changes the brand to fit the window. `PROJECT NURBS` needs 104 cells; a
+    changes the brand to fit the window. `PROJECT ATHENA` needs 112 cells; a
     terminal at least that wide gets it on one line, and anything narrower
     stacks rather than restyling.
 
@@ -799,7 +811,7 @@ def banner() -> None:
     if width < TINY:
         # Even the stacked banner needs 45 cells. Below that the wordmark
         # becomes plain text rather than a wall of broken box-drawing.
-        console.print(Text(" " * _INDENT + "P R O J E C T   N U R B S", style=BRIGHT))
+        console.print(Text(" " * _INDENT + " ".join(WORDMARK), style=BRIGHT))
     else:
         for row in wordmark(width=width):
             console.print(Text(" " * _INDENT + row, style=BRIGHT))
@@ -2032,7 +2044,7 @@ def _banner_renderable(width: int):
     """The banner as one rich object, for the transcript."""
     body = Text()
     if width < TINY:
-        body.append(" " * _INDENT + "P R O J E C T   N U R B S\n", style=BRIGHT)
+        body.append(" " * _INDENT + " ".join(WORDMARK) + "\n", style=BRIGHT)
     else:
         for row in wordmark(width=width):
             body.append(" " * _INDENT + row + "\n", style=BRIGHT)
