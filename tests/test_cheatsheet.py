@@ -484,6 +484,77 @@ for sheet in MIN_BLOCKS:
           re.search(r"maxPoint\.z\s*\*", recipe) is not None)
 
 
+section("the handle's ends must end up in the wall, not through it")
+# Run 20260821_010418 built a mug with the handle INSIDE it. The cause was one
+# number: the ends were buried by `section_dia_mm / 2`, which is a fact about
+# the bar and none about the wall it has to fit in — and on a mug it is always
+# the larger, half a Ø12 bar being 6 mm against a wall of 3-4. The end plane
+# landed at r=36.5 against an inner wall at 38.5 and the tilted cap disc reached
+# 5 mm into the drinking cavity. `fusion_actions` enforces the bound now; these
+# sheets are the path the builder actually takes most of the time, and the
+# recipe here said only "bury the arc ends 1-2 mm inside the wall" — in a
+# comment BELOW the sweep call, with an example whose numbers demonstrated no
+# embedding at all. The example is the instruction, so the example is checked.
+_WORKED = re.compile(
+    r"wall ([\d.]+), \u00d8([\d.]+) bar -> embed = min\(([\d.]+), ([\d.]+)\)"
+    r" = ([\d.]+)")
+for sheet in MIN_BLOCKS:
+    if not TEACHES_DIMENSIONS.search(prompt_for(sheet)):
+        continue
+    recipe = sweep_recipe(sheet)
+    if recipe is None:
+        continue
+    check(f"  {sheet}: bounds the embed by the WALL, not the section alone",
+          "min(section/2, wall/2)" in recipe,
+          "half a section is always more than a mug wall")
+    hit = _WORKED.search(recipe)
+    check(f"  {sheet}: and works the bound through on real numbers", bool(hit),
+          "a rule with no worked number beside it is the state that shipped")
+    if not hit:
+        continue
+    wall, dia, half_sec, half_wall, embed = (float(g) for g in hit.groups())
+    check(f"  {sheet}: the worked embed really is the smaller of the two",
+          abs(half_sec - dia / 2) < 1e-9 and abs(half_wall - wall / 2) < 1e-9
+          and abs(embed - min(half_sec, half_wall)) < 1e-9,
+          f"min({half_sec}, {half_wall}) = {min(half_sec, half_wall)}, "
+          f"not {embed}")
+
+    # And the ARC the recipe draws has to satisfy the rule it just stated. The
+    # ends subtract that embed from the same x the middle adds the reach to —
+    # a bare pair of coordinates (the old `p3d(28, -30), p3d(52, -47),
+    # p3d(28, -64)`) states no body radius, so a builder copying it verbatim,
+    # which the record says they do, has no embedding to copy.
+    pts = re.search(
+        r"addByThreePoints\(\s*p3d\(([^)]*)\),\s*p3d\(([^)]*)\),"
+        r"\s*p3d\(([^)]*)\)\)", recipe)
+    check(f"  {sheet}: the recipe's own arc is drawn from a body radius",
+          pts is not None and "-" in pts.group(1).split(",")[0]
+          and "+" in pts.group(2).split(",")[0],
+          "the ends must subtract the embed from the x the middle adds to")
+    if pts is None:
+        continue
+    xs, ys = [], []
+    for grp in pts.groups():
+        a, b = grp.split(",")
+        xs.append(eval(a))                                       # noqa: S307
+        ys.append(eval(b))                                       # noqa: S307
+    check(f"  {sheet}: its two ends sit at the same depth in the wall",
+          abs(xs[0] - xs[2]) < 1e-9 and abs(ys[1] - (ys[0] + ys[2]) / 2) < 1e-9,
+          f"ends {xs[0]}/{xs[2]} at {ys[0]}/{ys[2]}, middle at {ys[1]}")
+    # The end cap is a DISC perpendicular to the tangent, so the tilt digs
+    # deeper than the embed: for sagitta s and half-chord h the circle is
+    # R = (s*s + h*h) / (2*s) and the tilt is |R - s| / R. This is the sum the
+    # recipe now states, run on the recipe's own numbers.
+    sag = (xs[1] - xs[0]) + 0.0
+    half = abs(ys[2] - ys[0]) / 2.0
+    R = (sag * sag + half * half) / (2.0 * sag)
+    pen = embed + (dia / 2.0) * abs(R - sag) / R
+    check(f"  {sheet}: and the worked arc stays inside its own stated wall",
+          pen < wall,
+          f"reaches {pen:.2f} mm into {wall} mm of wall — the recipe teaches "
+          f"the defect it warns about")
+
+
 section("both sheets teach the tapered profile, not the tin can")
 # The example IS the instruction. Every logged vessel build sketched the same
 # straight rectangle the REVOLVE recipe used to show — `poly(s, [(0,0),

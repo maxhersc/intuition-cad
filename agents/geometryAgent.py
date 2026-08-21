@@ -554,9 +554,32 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   #    comes out sideways in mid-air. Two real builds did this. Use xZ, which
   #    contains the axis (Z) and the +X side the handle sticks out on.
   #    On xZ, sketch-Y runs DOWNWARD: a handle spanning z=25..70 is y=-25..-70.
+  # 1a. THE ENDS GO INTO THE WALL, AND THE WALL IS WHAT SETS HOW FAR. Parked on
+  #    the surface, the tube meets the body along one tangent line: Fusion joins
+  #    nothing and the handle hangs off the mug (a logged run's own edge count
+  #    printed "Handle edges: 0"). So sink them in — but SINK THEM BY THE WALL'S
+  #    MEASURE, never by the bar's. Half a Ø12 bar is 6 mm and a mug wall is
+  #    3-4, so "half a section" puts the ends THROUGH the wall and leaves two
+  #    lumps inside the cavity. Run 20260821_010418 did exactly that: Ø85 body,
+  #    wall 4, end plane at r=36.5 against an inner wall at 38.5.
+  #      embed = min(section/2, wall/2)          1-2 mm on any real mug
+  #      worked below: wall 3.5, Ø11 bar -> embed = min(5.5, 1.75) = 1.75
+  #    The example is a Ø85 mug (x0 = 42.5) with a 30 deep x 61 tall opening,
+  #    so the ends sit at 42.5 - 1.75 and the middle bulges to 42.5 + 30 + 5.5.
+  #    THE PATH IS A CENTRELINE: the opening the plan states is the bulge MINUS
+  #    half the section, so add half the section back here.
+  # 1b. AND KEEP THE ARC NEAR A SEMICIRCLE. The end cap is perpendicular to the
+  #    tangent, so it is a tilted DISC, and the tilt is what digs deeper than
+  #    `embed`. For sagitta s (reach + embed) and half-chord h (half the span),
+  #    R = (s*s + h*h) / (2*s) and the tilt is |R - s| / R — ZERO when s == h,
+  #    growing as the arc departs from a semicircle EITHER way. The deepest the
+  #    handle reaches into the wall is embed + (section/2) * |R - s| / R, and
+  #    that must stay under the wall. Span the attachment about 2*(reach+embed)
+  #    apart and the caps meet the wall square.
   ps = root.sketches.add(root.xZConstructionPlane)
   arc = ps.sketchCurves.sketchArcs.addByThreePoints(
-            p3d(28, -30), p3d(52, -47), p3d(28, -64))   # start, mid, end
+            p3d(42.5 - 1.75, -12), p3d(42.5 + 35.5, -48),
+            p3d(42.5 - 1.75, -84))                       # start, mid, end
   path = root.features.createPath(arc)
   # 2. THE PROFILE MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on
   #    some other plane is not on the path, and Fusion sweeps it anyway — that
@@ -579,8 +602,7 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
            cs.profiles.item(0), path,
            adsk.fusion.FeatureOperations.JoinFeatureOperation)
   root.features.sweepFeatures.add(si)
-  # Join fuses it to the body it touches. Bury the arc ends 1-2 mm inside the
-  # wall so the sweep genuinely intersects the body rather than grazing it.
+  # Join fuses it to the body the buried ends genuinely intersect.
   # 3. VERIFY IT IN THE SAME STEP. A handle that missed shows up instantly as a
   #    second body or as a bounding box that grew on the wrong axis:
   print('bodies', root.bRepBodies.count)          # must still be 1 after a join
