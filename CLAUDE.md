@@ -1255,11 +1255,24 @@ the corrected source is written back with a note.
 Six things are load-bearing:
 
 - **The trigger is deterministic and costs nothing.** `should_research` reads
-  the brief for a link or a proper noun with no LLM call, because asking a
-  model "is there anything to research here?" spends 60-1000 s to answer "no"
-  on most runs. Researching a *generic* brief is not merely wasteful, it is
-  harmful: it imports one particular product's numbers into a design that
-  should not have them.
+  the brief for a link, a proper noun, or **an object the knowledge has no
+  entry for**, with no LLM call, because asking a model "is there anything to
+  research here?" spends 60-1000 s to answer "no" on most runs.
+  **The third of those was missing for a long time, and it is the one that
+  matters most**: the first two fire only when the user names something
+  specific, so *"design a tape dispenser"* — no link, no product name, and no
+  row anywhere in `design_knowledge` — reached the planner with nothing to
+  reason from and got a mechanism that could not work. See **A grip is not a
+  loop** below for that run. `KNOWN_OBJECTS` is the vocabulary the knowledge
+  covers and its ABSENCE is the signal, so a new object costs one research
+  stage rather than a plan built on invented numbers.
+  Researching a brief the tables DO describe is not merely wasteful, it is
+  harmful — it imports one particular product's numbers into a design that
+  should not have them — which is why the third trigger is scoped to what the
+  knowledge cannot describe rather than to "generic" briefs at large, and why
+  `researchAgent` is told which of the two jobs it has (**THE TWO JOBS**): a
+  named product wants that product's specification, an object class wants what
+  such a thing normally measures.
 - **The false-positive direction is the one that matters**, so every brief in
   the logged record is driven through `targets()` demanding silence — the same
   discipline `test_design_checks` applies to the design rules. Two of the rules
@@ -3121,18 +3134,66 @@ had no rails and invented a plausible-sounding, geometrically incoherent
 mechanism, exactly as `PROPORTION_LIBRARY` exists to stop it doing for
 dimensions.
 
-`FUNCTIONAL_FIT` now carries **AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY
-THE ARTICLE**: name the article's own dimensions as parameters first, and for
-anything that rotates, state the axis, take the **bore from the core and the
-space from the outside**, and leave the swept cylinder empty. It carries the
-figures for the common articles too (office tape core Ø25.4 / roll Ø55–85 /
-width 12·19·25, packing tape core Ø76.2, a phone, a pen, a sheet, an AA cell),
-because "reason by analogy" is what produced the 25 mm slot. `Tape dispenser`
-is in the prose table, in `FAMILIES` and in `SIGNATURE_MOVES`. **Its `FAMILIES`
-entry carries `stands=True` and no numbers at all** — every dimension of one is
-derived from the roll, and this file's own rule is that a family whose
-dimensions are relational belongs in the prose alone rather than getting a
-band invented for it. That is the `Phone stand` precedent, not a new one.
+**The first fix was a `Tape dispenser` row in the family table, and it was the
+wrong fix.** It works, for tape dispensers, and the next unlisted object fails
+in exactly the same way — the purpose of this system is not to make tape
+dispensers, it is to make what the user asked for. A table of families is a
+CACHE of objects somebody has already thought about, and treating a cache miss
+as "no rules apply" is the actual defect. That row was removed again; what
+follows replaced it.
+
+**A cache miss now triggers research, which is the mechanism that was already
+here and was never reachable from a brief like this one.** `research.py`
+exists precisely because "no rule in `design_knowledge` can say how tall *that*
+vase is" — and its trigger fired only on a link or a proper noun, so *"design a
+tape dispenser"* had neither and went straight to the planner. `KNOWN_OBJECTS`
+in `design_knowledge.py` is the vocabulary the knowledge can describe, and
+`research._unfamiliar` reads a brief for an object it does not cover. Being
+absent from that tuple is now the SIGNAL rather than a silent hole, so the
+answer to a new object is one research stage instead of a plan built on
+invented numbers. Adding a word there is a decision to STOP researching it and
+is worth making only once this file really does describe the thing.
+
+Measured over every brief in the logged record: **3 of 34 fire** — the tape
+dispenser, a basketball (the run that built one at 749 mm) and a four-door
+sedan — and the other **31 stay silent**, including every mug, bottle, cup,
+cube and parametric edit. Four ways it stays quiet, and three of them were
+wrong on the first attempt and fixed by running the real corpus: a brief naming
+no object, a head noun that is a geometric primitive or a pronoun
+(`_NOT_AN_OBJECT` — there is no standard cube to look up, and *"make it 20 mm
+taller"* is an edit), and `describes()` being asked of the WHOLE brief rather
+than the extracted phrase (a comma in *"a nice, usable water bottle"* ends the
+phrase at the adjective, and the trigger went looking for "nice"). `describes()`
+matches whole words, except that a keyword of six characters or more also
+matches inside a compound — the record carries *"make a waterbottle"* twice —
+while the short ones stay word-boundary-only, because `cup` inside `cupboard`
+would silence a genuinely unknown object.
+
+`FUNCTIONAL_FIT` keeps the half that is general design reasoning rather than a
+lookup: **AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY THE ARTICLE**, name the
+article's dimensions as parameters first, and for anything that rotates state
+the axis, take the **bore from the core and the space from the outside**, and
+leave the swept cylinder empty. What it deliberately does NOT carry is a table
+of article sizes — that is the same cache with the same miss, one level down.
+It says instead that the article's size is a real fact about the world, that
+the harness researches an object it has no entry for, and that a researched
+figure outranks the table, which outranks a derivation, which outranks a guess.
+`researchAgent`'s prompt gained the matching half: **THE TWO JOBS**, because a
+named product and an object CLASS want opposite searches — one wants that
+product's own specification and the other wants what such a thing normally
+measures, and answering the second the way you answer the first imports one
+manufacturer's part number into a generic design. For a class brief it is told
+the single most valuable thing to return is the size of the ARTICLE the object
+is built around, since that is what the whole part gets sized from and it is
+usually a published standard.
+
+**What is still not fixed**, and worth stating plainly: nothing checks
+arithmetically that the article fits. The knowledge asks for the article's
+dimensions as parameters and the researcher is pointed at them, but until a run
+actually emits them there is nothing structured to check — this run's roll
+diameter existed only inside a parameter's `description` string and its bore
+axis only in the prose of a step. Write that check once a run emits the
+numbers; the same condition `_undetermined_arc_findings` waits on.
 
 ### The second fault is the one worth remembering
 
@@ -3181,19 +3242,17 @@ reads as anything but a copy-paste to whoever is holding a tape dispenser.
 And **the false-positive cases in `test_design_checks` are the three real runs
 in their own words**, not invented text.
 
-All five mutations fail the suite: re-admitting bare `grip`, dropping the
-loop-qualified forms, restoring the mug wording, and deleting either the
-`SIGNATURE_MOVES` or the prose-table entry for the new family.
+All three mutations of it fail the suite: re-admitting bare `grip`, dropping
+the loop-qualified forms, and restoring the mug wording.
 
-**What is still NOT checked, and deliberately.** Nothing verifies that the
-article fits — that the bore axis is right, or that the part leaves the swept
-cylinder empty. The arithmetic is certain, but the inputs are not: this run's
-roll diameter existed only inside a parameter's `description` string, and its
-bore axis only in the prose of a step, so any check would rest on exactly the
-kind of fragile extraction this file records going vacuous twice already. The
-knowledge now asks for those numbers as **parameters**, which is what would
-make the check possible. Write it once a run actually emits them — the same
-condition `_undetermined_arc_findings` waits on, and for the same reason.
+**Eleven mutations of the research trigger fail it too**, and the eleventh is
+the one worth recording, because every check written against
+`targets().unfamiliar` **passed with the field left out of `Targets.__bool__`**
+— at which point `should_research` returns `None`, the stage never runs, and
+nothing anywhere says so. It is the same miss this file records for the
+settled-row chip at `_settle` and `format_history` at `run_builder`, and the
+only assertion that catches it drives `should_research` itself. Assert the
+entry point, not the dataclass.
 
 ## Builder reliability
 

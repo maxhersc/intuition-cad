@@ -24,6 +24,7 @@ enforces; see the comment above FAMILIES for why both forms exist.
 All dimensions are millimetres.
 """
 
+import re
 from dataclasses import dataclass
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -186,15 +187,13 @@ bore. It builds, it renders, it measures correctly, and it does not work.
 If the article hangs on a stub OUTSIDE the body instead, say so in the stance
 — that is a different part, and the same arithmetic still decides it.
 
-COMMON ARTICLES, so nothing is invented cold (mm):
-    tape roll, office     core Ø25.4 (1 in), roll Ø55–85, width 12 / 19 / 25
-    tape roll, packing    core Ø76.2 (3 in), roll Ø100–140, width 48
-    phone                 145–165 long, 70–80 wide, 8–12 thick; +2–3 for a case
-    pen / pencil          Ø8–10, length 140–170
-    A4 sheet 210 x 297    letter sheet 216 x 279
-    AA cell               Ø14.5 x 50.5
-An article not on this list still needs its three numbers stated, and the plan
-should say where they came from. A made-up article size is a made-up part.
+YOU DO NOT GET TO INVENT THE ARTICLE'S SIZE. It is a real thing in the world
+with real dimensions, and guessing them is guessing the whole part. If the
+numbers are not in the brief and not in the table below, SAY SO AND ASK FOR
+THEM RATHER THAN ROUNDING — the harness researches an object it has no entry
+for, and what comes back is marked VERIFIED with the sentence it was read
+from. A researched figure outranks the table; the table outranks a derivation;
+a derivation outranks a guess; and there is no tier below that a plan may use.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -216,15 +215,6 @@ user gave always wins; use these only where the brief is silent)
   Pen cup         Ø70–90, H90–110, wall 2–3
   Phone stand     back leans 15–20° from vertical, slot 12–16 wide (phone +
                   case), front lip 8–12 tall, base depth ≥ 0.7 × height
-  Tape dispenser  sized from the roll, not from round numbers — see FUNCTION
-                  FIRST for the roll's own figures and the axis rule. Spindle
-                  runs across the roll's WIDTH; the body clears the roll Ø + 2
-                  on both axes square to it; cutting edge sits at the front,
-                  one roll-radius or so above the desk so the tape leaves
-                  tangentially. Base width ≥ 0.8 × height: the pull is
-                  horizontal, so this is stiffer than the general ≥ 0.4
-                  stability floor, and a one-handed dispenser needs a weighted
-                  or wide foot on top of it
   Wall hook       opening 25–40 (depth, for fingers or a strap), projection
                   40–60, plate 40 × 60, Ø4.5 screws
   Knob            Ø25–40, H15–25, flutes or knurl for grip
@@ -311,6 +301,63 @@ class Family:
         return None
 
 
+#: Every object this file can describe, as the words a brief would use.
+#:
+#: WIDER THAN `FAMILIES` ON PURPOSE. That dict is the subset carrying numbers
+#: the harness does ARITHMETIC on, so an entry whose dimensions are relational
+#: (L-bracket, washer, gear) is deliberately absent from it — but the prose
+#: table still describes those objects perfectly well, and a planner reading it
+#: is not short of anything. Two different questions: `FAMILIES` answers "can I
+#: check this part's proportions", this answers "does this file know what the
+#: object IS".
+#:
+#: THE ABSENCE IS THE SIGNAL, which is what this exists for. `research.py` asks
+#: it the question the system never used to ask — the brief names an object,
+#: and nothing here has an entry for it — and researches the object instead of
+#: letting the planner invent its dimensions. So the cost of a missing entry is
+#: no longer a plan built on invented numbers; it is one research stage. Adding
+#: an object here is therefore a decision to STOP researching it, and is worth
+#: making only once this file really does describe it.
+#:
+#: `tests/test_knowledge_consistency.py` asserts every heading in the prose
+#: table is matched by something here, so the two cannot drift apart.
+KNOWN_OBJECTS: tuple[str, ...] = (
+    "mug", "tumbler", "cup", "bowl", "vase", "bottle", "pen cup", "pen pot",
+    "pen holder", "pencil holder", "phone stand", "phone holder", "wall hook",
+    "hook", "knob", "drawer pull", "pull", "bracket", "enclosure", "housing",
+    "box", "case", "coaster", "washer", "spacer", "gear", "hinge", "lid",
+)
+
+
+#: Shortest keyword allowed to match inside a compound word. See `describes`.
+_COMPOUND_MIN = 6
+
+
+def describes(text: str) -> bool:
+    """Does the knowledge above have an entry for the object in *text*?
+
+    Whole words, except that a LONG word also matches inside a compound. Both
+    halves are load-bearing and they pull in opposite directions.
+
+    Whole words, because substring matching reads "cup" out of "cupboard" and
+    "pull" out of "pulley", and answering "yes, the table covers that" for an
+    object it has never heard of is the direction that does damage — it is what
+    sends a plan off to invent dimensions with nothing to reason from, which is
+    the failure `research.py` exists to end.
+
+    ...except inside a compound, because the logged record contains "make a
+    waterbottle" twice and a word boundary does not find `bottle` in it. The
+    length floor is what keeps that safe: at six characters a keyword is long
+    enough that the words containing it are compounds of it, while the short
+    ones — cup, box, lid, gear, hook, pull, case — are exactly the ones that
+    turn up inside unrelated words.
+    """
+    low = (text or "").lower()
+    return any(re.search(rf"\b{re.escape(word)}\b", low)
+               or (len(word) >= _COMPOUND_MIN and word in low)
+               for word in KNOWN_OBJECTS)
+
+
 #: Keyword lists are deliberately literal. A family that fails to resolve costs
 #: nothing (its checks are skipped); one that resolves WRONGLY reports a fault
 #: in a correct part, so no keyword here is a guess at what a user might say.
@@ -336,11 +383,6 @@ FAMILIES: dict[str, Family] = {
     "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
                               vessel=True, stands=True),
     "Phone stand":     Family(("phone stand", "phone holder"), stands=True),
-    # Every dimension of one is relational — derived from the roll it carries,
-    # which is why FUNCTION FIRST holds the numbers and this entry holds none.
-    # `stands` is the one thing that is absolutely true of it and checkable:
-    # it is pulled against one-handed, so a part with no flat base is D6.
-    "Tape dispenser":  Family(("tape dispenser", "tape holder"), stands=True),
 }
 
 
@@ -522,11 +564,6 @@ suits this brief or invent a better one, then dimension it for THIS part.
                  vent field on one face; a chamfered lead-in on the lid
   Phone stand    a cable pass-through at the base of the cradle; a recessed pad
                  in the cradle floor; an undercut ledge so the phone leans back
-  Tape dispenser a cutaway on one side that shows how much is left and lets a
-                 thumb reach the roll; a cast-in weight pocket in the base so
-                 it holds against a one-handed pull; a cutting lip that runs
-                 down into the body as one continuous curve rather than
-                 sitting on it as a bracket
 
 For an object not listed, the move comes from what the object is FOR: what does
 the hand do with it, what does it stand on, what goes into it, and which single

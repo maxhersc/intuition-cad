@@ -34,6 +34,7 @@ from _harness import ROOT, check, report, section
 import llm
 import pipeline
 import research
+from agents import design_knowledge
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("the trigger stays silent on briefs with nothing to look up")
@@ -115,6 +116,122 @@ check("a bare www. host is found too",
 check("the URL text is not then re-read as a product name",
       not research.targets("copy https://Example.COM/Vase-Tall").subjects,
       str(research.targets("copy https://Example.COM/Vase-Tall").subjects))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("...and fires when the knowledge has no table for the object at all")
+# ═══════════════════════════════════════════════════════════════════════════
+# The third trigger, and the reason it exists is a run: "Design a tape
+# dispenser with a modern, sleek, and sculptural aesthetic" has no link and no
+# proper noun, so research never ran — and design_knowledge has no entry for a
+# tape dispenser either, so the planner invented the roll the part was built
+# around and sized the spindle bore across the roll's diameter instead of along
+# its width. The part could not work. Every measured check passed it, because
+# every measured check looks at the part and never at what it is FOR.
+#
+# The answer is not a table row per object anyone might ask for — that is
+# whack-a-mole, and the next unlisted object fails identically. It is noticing
+# that there is no row and going to look.
+UNFAMILIAR = {
+    "Design a tape dispenser with a modern, sleek, and sculptural aesthetic.":
+        "tape dispenser",
+    "Design a basketball": "basketball",
+    "Design a modern four-door sedan with sleek red seats": "modern four-door sedan",
+    "make a stapler": "stapler",
+    "Design a bird feeder that hangs from a branch": "bird feeder",
+}
+for brief, want in UNFAMILIAR.items():
+    found = research.targets(brief)
+    check(f"fires on {brief[:46]!r}", bool(found.unfamiliar), found.why())
+    check(f"  ...naming the object as {want!r}", want in found.unfamiliar,
+          str(found.unfamiliar))
+    check("  ...and does not file it as a named PRODUCT",
+          not found.subjects,
+          "a class is not one product — the two want opposite searches: "
+          f"{found.subjects}")
+    # Through should_research, which is what the pipeline actually calls.
+    # Asserting on targets().unfamiliar alone passes with the field left out
+    # of Targets.__bool__ — and then should_research returns None, the stage
+    # never runs, and nothing anywhere says so. Confirmed by mutation: this is
+    # the ONLY assertion here that catches it.
+    check("  ...and should_research says to run the stage",
+          research.should_research(brief) is not None,
+          "targets() found it and the stage still would not run")
+    check("  ...and why() explains the reason to a reader",
+          "no dimension table" in found.why().lower(), found.why())
+
+# The false-positive direction, which is the one that matters: an object the
+# tables DO describe must stay silent, or every ordinary run starts paying for
+# a stage it cannot use. These are real briefs from the logged record.
+KNOWN_BRIEFS = [
+    "Design a standard coffee mug", "make a mug", "Design a mug",
+    "Create a CAD model of a functional mug, including a cylindrical body",
+    "Design a nice, usable water bottle.", "make a waterbottle",
+    "Design a usable water bottle capable of holding liquids.",
+    "make a cup", "Design an L-bracket", "A water bottle",
+    "Design a cube with dimensions 20mm x 20mm x 20mm", "make a cube",
+    "make it 20 mm taller", "make the mug 20 mm taller",
+    "modify the existing 20mm x 20mm x 20mm cube to remove the filleted corners",
+]
+for brief in KNOWN_BRIEFS:
+    found = research.targets(brief)
+    check(f"silent on {brief[:52]!r}", not found.unfamiliar, str(found.unfamiliar))
+
+# Each of the four ways this stays quiet, pinned separately — every one of them
+# was reached by running the real logged corpus through it and reading what
+# came out, and three of the four were wrong on the first attempt.
+check("a brief that names no object at all is silent",
+      not research.targets("something nice for my desk").unfamiliar)
+check("a PRIMITIVE is silent — there is no standard cube to look up",
+      not research.targets("Design a cube").unfamiliar
+      and not research.targets("make a rounded block").unfamiliar)
+check("  ...judged on the HEAD noun, so an adjective cannot rescue it",
+      not research.targets("Design a sculptural hexagon").unfamiliar)
+check("  ...and a real object with an adjective still fires",
+      research.targets("Design a sculptural tape dispenser").unfamiliar
+      == ["sculptural tape dispenser"])
+check("a PRONOUN is silent — an edit is not a request for an object",
+      not research.targets("make it 20 mm taller").unfamiliar)
+# Asked of the whole brief, not of the extracted phrase. A comma ends the
+# phrase at the adjective, so "Design a nice, usable water bottle" would
+# otherwise go looking for "nice".
+check("a known object mentioned ANYWHERE in the brief keeps it quiet",
+      not research.targets("Design a nice, usable water bottle.").unfamiliar,
+      str(research.targets("Design a nice, usable water bottle.").unfamiliar))
+# describes() matches a long keyword inside a compound, because the record
+# carries this typo twice and a word boundary does not find `bottle` in it.
+check("a compound spelling of a known object keeps it quiet",
+      not research.targets("make a waterbottle").unfamiliar)
+check("  ...but a short keyword may NOT match inside a word",
+      design_knowledge.describes("a cupboard door") is False,
+      "'cup' inside 'cupboard' would silence a real unknown object")
+
+# `unfamiliar` has to reach the researcher, and the prompt has to say what it
+# means. Asserted at the CALL SITE: every check written against the Targets
+# dataclass alone passes with the field never rendered, which is the miss
+# CLAUDE.md records for the settled-row chip and for format_history.
+_task = pipeline._research_task_block(
+    research.targets("Design a tape dispenser"), [], [], [], 3)
+check("the researcher's prompt carries the unfamiliar object",
+      "tape dispenser" in _task, _task[:200])
+check("  ...and says the harness looked and found no entry",
+      "No dimension table for" in _task)
+check("  ...and points at the job that wants a different search",
+      "job B" in _task or "job b" in _task.lower())
+_known = pipeline._research_task_block(
+    research.targets("Design a standard coffee mug"), [], [], [], 3)
+check("  ...and says nothing of the sort on an object the tables cover",
+      "(none)" in _known and "why you were called" not in _known)
+
+# The agent is told what to do with it. Its prompt used to describe exactly one
+# job — a link or a product name — and told it to skip a generic brief, which
+# is the job it is now handed.
+_ra = pipeline.agents.INSTRUCTIONS["researchAgent"]
+check("researchAgent's prompt distinguishes the two jobs",
+      "THE TWO JOBS" in _ra)
+check("  ...and says a generic brief wants the CLASS, not one product",
+      "not the object the user asked for" in _ra or "one example of the class" in _ra)
+check("  ...and tells it the article's size is the prize",
+      "ARTICLE" in _ra and "built around" in _ra)
 
 _saved_mode = research.RESEARCH_MODE
 research.RESEARCH_MODE = "off"
