@@ -3092,6 +3092,109 @@ tighter check by source, and it was confirmed to pass on the weaker
 `after <= before` guard alone before this landed — proving the older guard
 would have read this exact live failure as a clean success.
 
+## A grip is not a loop, and half of every D3 this system ever measured was a false alarm
+
+Reported as *"I asked for a tape holder and it wasn't even functional."* The
+run is `20260821_121808`, "Design a tape dispenser with a modern, sleek, and
+sculptural aesthetic" — 25 calls, 512,904 tokens, 1483 s, dead on a dropped
+connection at step 17 with the geometry stalled. Two separate faults, and the
+second is much bigger than the run that exposed it.
+
+**The plan built a mechanism that cannot work.** Its own parameters say
+`body_length 25 = "roll width + 6 mm margin"` and `body_width 66 = "roll outer
+diameter + 10 mm margin"` — so a Ø56 roll, 19 wide — and then step 3 cuts the
+Ø25.6 spindle bore **through the full height** of a 40 mm block. The bore is
+sized from the roll's CORE and is drilled across the roll's DIAMETER, so the
+Ø56 disc that hangs off it has to lie in a 25 × 66 slot. It does not fit and
+there is no cavity for it anyway: the part is a solid block with a hole in it.
+Every measured check passed the pieces that were built.
+
+**Nothing upstream could have caught it, because the object was outside the
+knowledge entirely.** `FAMILIES` held ten entries, all vessels and stands, so
+`resolve_family("tape dispenser")` returned `None` — and that dict's own
+comment states the consequence: *"A family that fails to resolve costs nothing
+(its checks are skipped)."* `FUNCTIONAL_FIT` derives a vessel's cavity in four
+lines and gives one sentence to everything else (*"a phone slot takes the phone
+plus its case, a hook takes what hangs on it, a boss takes its screw"*), with
+no derivation and **nothing anywhere about an article that TURNS**. The planner
+had no rails and invented a plausible-sounding, geometrically incoherent
+mechanism, exactly as `PROPORTION_LIBRARY` exists to stop it doing for
+dimensions.
+
+`FUNCTIONAL_FIT` now carries **AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY
+THE ARTICLE**: name the article's own dimensions as parameters first, and for
+anything that rotates, state the axis, take the **bore from the core and the
+space from the outside**, and leave the swept cylinder empty. It carries the
+figures for the common articles too (office tape core Ø25.4 / roll Ø55–85 /
+width 12·19·25, packing tape core Ø76.2, a phone, a pen, a sheet, an AA cell),
+because "reason by analogy" is what produced the 25 mm slot. `Tape dispenser`
+is in the prose table, in `FAMILIES` and in `SIGNATURE_MOVES`. **Its `FAMILIES`
+entry carries `stands=True` and no numbers at all** — every dimension of one is
+derived from the roll, and this file's own rule is that a family whose
+dimensions are relational belongs in the prose alone rather than getting a
+band invented for it. That is the `Phone stand` precedent, not a new one.
+
+### The second fault is the one worth remembering
+
+`_loop_findings` fired on this run and reported, **blocking**, that
+`DispenserBlock` had no hole through it *"and this plan describes a handle …
+which is the difference between a mug and a mug-shaped object"*. The plan
+describes no handle. It describes a **3 mm concave thumb recess**, and
+`_LOOP_FEATURE` matched the word `grip` in *"providing a comfortable grip"*.
+
+The vocabulary was copied from `geometryAgent`'s own sentence — *"A handle/grip
+is a loop you can get fingers through, not a flat plate"* — which means a grip
+OF THE LOOP KIND. The bare word means a place the hand goes: a recess, a knurl,
+a waist, a band. None of those has a hole in it and all of them are correct.
+
+**Replayed over the whole logged record, the word was wrong every single time
+it spoke:**
+
+| trigger | plans matched | described a loop | blocking D3 findings on built geometry |
+|---|---|---|---|
+| `handle` | 26 | **26** | 21 |
+| `grip` | 11 | **0** | **22** |
+
+Eleven plans — a basketball's moulded grip texture, four water-bottle grip
+zones, this thumb recess — and **22 of the 43 blocking D3 findings in the
+entire record, more than half**, each telling a builder and a reviewer that a
+part had no hole through it when none was ever meant to be there. On the two
+bottles it is worse than noise: it sends the builder hunting for a handle the
+brief never asked for. This is the failure this file says matters most,
+arriving at the blocking tier and hiding inside the one D3 check that is
+supposed to have *no judgement in it*.
+
+The fix is that a grip word only counts with a loop noun attached
+(`grip hole`, `grip loop`, `grip opening`, `finger loop`). Re-measured after
+the change: **43 blocking findings become 21, every false positive gone and
+every true positive kept** — the standard this file sets for any check, proved
+by replay rather than by reasoning.
+
+Three things are load-bearing. **The trade is deliberately toward the false
+negative**: a jug whose only word for its loop is "grip" is now missed, and for
+a BLOCKING finding that is the right way round — the same bargain
+`_properties_called` makes by leaving `count` and `index` out rather than
+rejecting a valid script. **The finding no longer assumes a mug**: it names the
+feature the plan actually used and says "both ends of the loop", because
+"check that the handle arc's two ends" also assumes a SWEPT handle, and neither
+reads as anything but a copy-paste to whoever is holding a tape dispenser.
+And **the false-positive cases in `test_design_checks` are the three real runs
+in their own words**, not invented text.
+
+All five mutations fail the suite: re-admitting bare `grip`, dropping the
+loop-qualified forms, restoring the mug wording, and deleting either the
+`SIGNATURE_MOVES` or the prose-table entry for the new family.
+
+**What is still NOT checked, and deliberately.** Nothing verifies that the
+article fits — that the bore axis is right, or that the part leaves the swept
+cylinder empty. The arithmetic is certain, but the inputs are not: this run's
+roll diameter existed only inside a parameter's `description` string, and its
+bore axis only in the prose of a step, so any check would rest on exactly the
+kind of fragile extraction this file records going vacuous twice already. The
+knowledge now asks for those numbers as **parameters**, which is what would
+make the check possible. Write it once a run actually emits them — the same
+condition `_undetermined_arc_findings` waits on, and for the same reason.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
@@ -3718,6 +3821,10 @@ rather than quietly steering the planner outside the table.
   carrying its seam edge and vertices), so a non-integer or negative result
   returns `None`, and `fusion_selftest.py` pins it against a block (0) and the
   same block bored through (1).
+  **What counts as "describes a handle" is now much narrower, because the
+  sentence quoted above is what set the vocabulary and the word `grip` in it
+  does not mean what the check read it as** — see **A grip is not a loop**
+  below. The trigger is `_LOOP_FEATURE`; do not widen it back.
 - **`max_overhang_deg`** — the steepest down-facing planar surface measured from
   vertical, ignoring the face on the build plate, against the 45° `PROCESS_RULES`
   allows. **Advisory, and it has to be**: the rule says an overhang past 45°

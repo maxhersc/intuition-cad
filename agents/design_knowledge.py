@@ -159,6 +159,42 @@ stance. The plan is the only place it is visible, so the plan has to say it.
 ANY working dimension gets the same treatment: a phone slot takes the phone
 plus its case, a hook takes what hangs on it, a boss takes its screw. Name it
 as a parameter and derive the enclosing form from it.
+
+AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY THE ARTICLE. A dispenser, a
+holder, a stand, a caddy, a dock: the thing it holds is the working dimension.
+Name that thing's OWN dimensions as parameters first — roll_dia, roll_width,
+core_dia — and derive every dimension of the part from them. A parameter list
+that describes only the part itself has left the article nowhere to go, and
+nothing downstream can see it: every measured check in this system looks at
+the part, never at what the part is for.
+
+ANYTHING THAT TURNS HAS AN AXIS, AND THE AXIS IS HALF THE FIT. Say which way
+it runs before choosing a sketch plane — "the roll turns about X" — because a
+rotating article sweeps a cylinder, its outer diameter across and its own
+width along, and that swept cylinder is a VOID the part has to leave empty:
+    bore Ø     = core_dia + 0.4 at least. A turning fit is looser than a
+                 clearance fit, and a printed hole needs the process oversize
+                 (see PROCESS RULES) on top of that.
+    bore AXIS  = along the article's WIDTH, never across its diameter
+    clearance  = article_dia + 2, on BOTH axes perpendicular to the bore
+    span       ≥ article_width + 1 between whatever two faces carry it
+THE BORE COMES FROM THE CORE AND THE SPACE COMES FROM THE OUTSIDE, and mixing
+those two is the whole failure. A Ø25 bore sunk down through a 40 tall block
+is a perfectly good hole for the core of a Ø75 roll that then has nowhere to
+be: the part is 25 wide and the roll needs 77 clear on both axes across that
+bore. It builds, it renders, it measures correctly, and it does not work.
+If the article hangs on a stub OUTSIDE the body instead, say so in the stance
+— that is a different part, and the same arithmetic still decides it.
+
+COMMON ARTICLES, so nothing is invented cold (mm):
+    tape roll, office     core Ø25.4 (1 in), roll Ø55–85, width 12 / 19 / 25
+    tape roll, packing    core Ø76.2 (3 in), roll Ø100–140, width 48
+    phone                 145–165 long, 70–80 wide, 8–12 thick; +2–3 for a case
+    pen / pencil          Ø8–10, length 140–170
+    A4 sheet 210 x 297    letter sheet 216 x 279
+    AA cell               Ø14.5 x 50.5
+An article not on this list still needs its three numbers stated, and the plan
+should say where they came from. A made-up article size is a made-up part.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -180,6 +216,15 @@ user gave always wins; use these only where the brief is silent)
   Pen cup         Ø70–90, H90–110, wall 2–3
   Phone stand     back leans 15–20° from vertical, slot 12–16 wide (phone +
                   case), front lip 8–12 tall, base depth ≥ 0.7 × height
+  Tape dispenser  sized from the roll, not from round numbers — see FUNCTION
+                  FIRST for the roll's own figures and the axis rule. Spindle
+                  runs across the roll's WIDTH; the body clears the roll Ø + 2
+                  on both axes square to it; cutting edge sits at the front,
+                  one roll-radius or so above the desk so the tape leaves
+                  tangentially. Base width ≥ 0.8 × height: the pull is
+                  horizontal, so this is stiffer than the general ≥ 0.4
+                  stability floor, and a one-handed dispenser needs a weighted
+                  or wide foot on top of it
   Wall hook       opening 25–40 (depth, for fingers or a strap), projection
                   40–60, plate 40 × 60, Ø4.5 screws
   Knob            Ø25–40, H15–25, flutes or knurl for grip
@@ -291,6 +336,11 @@ FAMILIES: dict[str, Family] = {
     "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
                               vessel=True, stands=True),
     "Phone stand":     Family(("phone stand", "phone holder"), stands=True),
+    # Every dimension of one is relational — derived from the roll it carries,
+    # which is why FUNCTION FIRST holds the numbers and this entry holds none.
+    # `stands` is the one thing that is absolutely true of it and checkable:
+    # it is pulled against one-handed, so a part with no flat base is D6.
+    "Tape dispenser":  Family(("tape dispenser", "tape holder"), stands=True),
 }
 
 
@@ -472,6 +522,11 @@ suits this brief or invent a better one, then dimension it for THIS part.
                  vent field on one face; a chamfered lead-in on the lid
   Phone stand    a cable pass-through at the base of the cradle; a recessed pad
                  in the cradle floor; an undercut ledge so the phone leans back
+  Tape dispenser a cutaway on one side that shows how much is left and lets a
+                 thumb reach the roll; a cast-in weight pocket in the base so
+                 it holds against a one-handed pull; a cutting lip that runs
+                 down into the body as one continuous curve rather than
+                 sitting on it as a bracket
 
 For an object not listed, the move comes from what the object is FOR: what does
 the hand do with it, what does it stand on, what goes into it, and which single
