@@ -1255,11 +1255,24 @@ the corrected source is written back with a note.
 Six things are load-bearing:
 
 - **The trigger is deterministic and costs nothing.** `should_research` reads
-  the brief for a link or a proper noun with no LLM call, because asking a
-  model "is there anything to research here?" spends 60-1000 s to answer "no"
-  on most runs. Researching a *generic* brief is not merely wasteful, it is
-  harmful: it imports one particular product's numbers into a design that
-  should not have them.
+  the brief for a link, a proper noun, or **an object the knowledge has no
+  entry for**, with no LLM call, because asking a model "is there anything to
+  research here?" spends 60-1000 s to answer "no" on most runs.
+  **The third of those was missing for a long time, and it is the one that
+  matters most**: the first two fire only when the user names something
+  specific, so *"design a tape dispenser"* — no link, no product name, and no
+  row anywhere in `design_knowledge` — reached the planner with nothing to
+  reason from and got a mechanism that could not work. See **A grip is not a
+  loop** below for that run. `KNOWN_OBJECTS` is the vocabulary the knowledge
+  covers and its ABSENCE is the signal, so a new object costs one research
+  stage rather than a plan built on invented numbers.
+  Researching a brief the tables DO describe is not merely wasteful, it is
+  harmful — it imports one particular product's numbers into a design that
+  should not have them — which is why the third trigger is scoped to what the
+  knowledge cannot describe rather than to "generic" briefs at large, and why
+  `researchAgent` is told which of the two jobs it has (**THE TWO JOBS**): a
+  named product wants that product's specification, an object class wants what
+  such a thing normally measures.
 - **The false-positive direction is the one that matters**, so every brief in
   the logged record is driven through `targets()` demanding silence — the same
   discipline `test_design_checks` applies to the design rules. Two of the rules
@@ -3092,6 +3105,155 @@ tighter check by source, and it was confirmed to pass on the weaker
 `after <= before` guard alone before this landed — proving the older guard
 would have read this exact live failure as a clean success.
 
+## A grip is not a loop, and half of every D3 this system ever measured was a false alarm
+
+Reported as *"I asked for a tape holder and it wasn't even functional."* The
+run is `20260821_121808`, "Design a tape dispenser with a modern, sleek, and
+sculptural aesthetic" — 25 calls, 512,904 tokens, 1483 s, dead on a dropped
+connection at step 17 with the geometry stalled. Two separate faults, and the
+second is much bigger than the run that exposed it.
+
+**The plan built a mechanism that cannot work.** Its own parameters say
+`body_length 25 = "roll width + 6 mm margin"` and `body_width 66 = "roll outer
+diameter + 10 mm margin"` — so a Ø56 roll, 19 wide — and then step 3 cuts the
+Ø25.6 spindle bore **through the full height** of a 40 mm block. The bore is
+sized from the roll's CORE and is drilled across the roll's DIAMETER, so the
+Ø56 disc that hangs off it has to lie in a 25 × 66 slot. It does not fit and
+there is no cavity for it anyway: the part is a solid block with a hole in it.
+Every measured check passed the pieces that were built.
+
+**Nothing upstream could have caught it, because the object was outside the
+knowledge entirely.** `FAMILIES` held ten entries, all vessels and stands, so
+`resolve_family("tape dispenser")` returned `None` — and that dict's own
+comment states the consequence: *"A family that fails to resolve costs nothing
+(its checks are skipped)."* `FUNCTIONAL_FIT` derives a vessel's cavity in four
+lines and gives one sentence to everything else (*"a phone slot takes the phone
+plus its case, a hook takes what hangs on it, a boss takes its screw"*), with
+no derivation and **nothing anywhere about an article that TURNS**. The planner
+had no rails and invented a plausible-sounding, geometrically incoherent
+mechanism, exactly as `PROPORTION_LIBRARY` exists to stop it doing for
+dimensions.
+
+**The first fix was a `Tape dispenser` row in the family table, and it was the
+wrong fix.** It works, for tape dispensers, and the next unlisted object fails
+in exactly the same way — the purpose of this system is not to make tape
+dispensers, it is to make what the user asked for. A table of families is a
+CACHE of objects somebody has already thought about, and treating a cache miss
+as "no rules apply" is the actual defect. That row was removed again; what
+follows replaced it.
+
+**A cache miss now triggers research, which is the mechanism that was already
+here and was never reachable from a brief like this one.** `research.py`
+exists precisely because "no rule in `design_knowledge` can say how tall *that*
+vase is" — and its trigger fired only on a link or a proper noun, so *"design a
+tape dispenser"* had neither and went straight to the planner. `KNOWN_OBJECTS`
+in `design_knowledge.py` is the vocabulary the knowledge can describe, and
+`research._unfamiliar` reads a brief for an object it does not cover. Being
+absent from that tuple is now the SIGNAL rather than a silent hole, so the
+answer to a new object is one research stage instead of a plan built on
+invented numbers. Adding a word there is a decision to STOP researching it and
+is worth making only once this file really does describe the thing.
+
+Measured over every brief in the logged record: **3 of 34 fire** — the tape
+dispenser, a basketball (the run that built one at 749 mm) and a four-door
+sedan — and the other **31 stay silent**, including every mug, bottle, cup,
+cube and parametric edit. Four ways it stays quiet, and three of them were
+wrong on the first attempt and fixed by running the real corpus: a brief naming
+no object, a head noun that is a geometric primitive or a pronoun
+(`_NOT_AN_OBJECT` — there is no standard cube to look up, and *"make it 20 mm
+taller"* is an edit), and `describes()` being asked of the WHOLE brief rather
+than the extracted phrase (a comma in *"a nice, usable water bottle"* ends the
+phrase at the adjective, and the trigger went looking for "nice"). `describes()`
+matches whole words, except that a keyword of six characters or more also
+matches inside a compound — the record carries *"make a waterbottle"* twice —
+while the short ones stay word-boundary-only, because `cup` inside `cupboard`
+would silence a genuinely unknown object.
+
+`FUNCTIONAL_FIT` keeps the half that is general design reasoning rather than a
+lookup: **AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY THE ARTICLE**, name the
+article's dimensions as parameters first, and for anything that rotates state
+the axis, take the **bore from the core and the space from the outside**, and
+leave the swept cylinder empty. What it deliberately does NOT carry is a table
+of article sizes — that is the same cache with the same miss, one level down.
+It says instead that the article's size is a real fact about the world, that
+the harness researches an object it has no entry for, and that a researched
+figure outranks the table, which outranks a derivation, which outranks a guess.
+`researchAgent`'s prompt gained the matching half: **THE TWO JOBS**, because a
+named product and an object CLASS want opposite searches — one wants that
+product's own specification and the other wants what such a thing normally
+measures, and answering the second the way you answer the first imports one
+manufacturer's part number into a generic design. For a class brief it is told
+the single most valuable thing to return is the size of the ARTICLE the object
+is built around, since that is what the whole part gets sized from and it is
+usually a published standard.
+
+**What is still not fixed**, and worth stating plainly: nothing checks
+arithmetically that the article fits. The knowledge asks for the article's
+dimensions as parameters and the researcher is pointed at them, but until a run
+actually emits them there is nothing structured to check — this run's roll
+diameter existed only inside a parameter's `description` string and its bore
+axis only in the prose of a step. Write that check once a run emits the
+numbers; the same condition `_undetermined_arc_findings` waits on.
+
+### The second fault is the one worth remembering
+
+`_loop_findings` fired on this run and reported, **blocking**, that
+`DispenserBlock` had no hole through it *"and this plan describes a handle …
+which is the difference between a mug and a mug-shaped object"*. The plan
+describes no handle. It describes a **3 mm concave thumb recess**, and
+`_LOOP_FEATURE` matched the word `grip` in *"providing a comfortable grip"*.
+
+The vocabulary was copied from `geometryAgent`'s own sentence — *"A handle/grip
+is a loop you can get fingers through, not a flat plate"* — which means a grip
+OF THE LOOP KIND. The bare word means a place the hand goes: a recess, a knurl,
+a waist, a band. None of those has a hole in it and all of them are correct.
+
+**Replayed over the whole logged record, the word was wrong every single time
+it spoke:**
+
+| trigger | plans matched | described a loop | blocking D3 findings on built geometry |
+|---|---|---|---|
+| `handle` | 26 | **26** | 21 |
+| `grip` | 11 | **0** | **22** |
+
+Eleven plans — a basketball's moulded grip texture, four water-bottle grip
+zones, this thumb recess — and **22 of the 43 blocking D3 findings in the
+entire record, more than half**, each telling a builder and a reviewer that a
+part had no hole through it when none was ever meant to be there. On the two
+bottles it is worse than noise: it sends the builder hunting for a handle the
+brief never asked for. This is the failure this file says matters most,
+arriving at the blocking tier and hiding inside the one D3 check that is
+supposed to have *no judgement in it*.
+
+The fix is that a grip word only counts with a loop noun attached
+(`grip hole`, `grip loop`, `grip opening`, `finger loop`). Re-measured after
+the change: **43 blocking findings become 21, every false positive gone and
+every true positive kept** — the standard this file sets for any check, proved
+by replay rather than by reasoning.
+
+Three things are load-bearing. **The trade is deliberately toward the false
+negative**: a jug whose only word for its loop is "grip" is now missed, and for
+a BLOCKING finding that is the right way round — the same bargain
+`_properties_called` makes by leaving `count` and `index` out rather than
+rejecting a valid script. **The finding no longer assumes a mug**: it names the
+feature the plan actually used and says "both ends of the loop", because
+"check that the handle arc's two ends" also assumes a SWEPT handle, and neither
+reads as anything but a copy-paste to whoever is holding a tape dispenser.
+And **the false-positive cases in `test_design_checks` are the three real runs
+in their own words**, not invented text.
+
+All three mutations of it fail the suite: re-admitting bare `grip`, dropping
+the loop-qualified forms, and restoring the mug wording.
+
+**Eleven mutations of the research trigger fail it too**, and the eleventh is
+the one worth recording, because every check written against
+`targets().unfamiliar` **passed with the field left out of `Targets.__bool__`**
+— at which point `should_research` returns `None`, the stage never runs, and
+nothing anywhere says so. It is the same miss this file records for the
+settled-row chip at `_settle` and `format_history` at `run_builder`, and the
+only assertion that catches it drives `should_research` itself. Assert the
+entry point, not the dataclass.
+
 ## Builder reliability
 
 The build loop, not the design reasoning, is what makes runs fail to finish.
@@ -3718,6 +3880,10 @@ rather than quietly steering the planner outside the table.
   carrying its seam edge and vertices), so a non-integer or negative result
   returns `None`, and `fusion_selftest.py` pins it against a block (0) and the
   same block bored through (1).
+  **What counts as "describes a handle" is now much narrower, because the
+  sentence quoted above is what set the vocabulary and the word `grip` in it
+  does not mean what the check read it as** — see **A grip is not a loop**
+  below. The trigger is `_LOOP_FEATURE`; do not widen it back.
 - **`max_overhang_deg`** — the steepest down-facing planar surface measured from
   vertical, ignoring the face on the build plate, against the 45° `PROCESS_RULES`
   allows. **Advisory, and it has to be**: the rule says an overhang past 45°

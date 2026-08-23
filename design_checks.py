@@ -2151,9 +2151,31 @@ def _articulation_findings(bodies, intent: dict, state: dict) -> list[Finding]:
 
 #: A plan describing something you put fingers or a cord THROUGH. Each of
 #: these is only a loop if it has a hole in it, which is the whole point.
+#:
+#: BARE "grip" IS NOT ONE, and it used to be — copied from geometryAgent's own
+#: sentence, "a handle/grip is a loop you can get fingers through, not a flat
+#: plate". That sentence means a grip OF THE LOOP KIND; the word alone means a
+#: place the hand goes, which is usually a recess, a knurl, a waist or a band —
+#: none of which has a hole in it, all of which are correct. Replayed over the
+#: whole logged record the word was wrong every single time it spoke: 11 plans
+#: matched on it (a basketball's moulded grip texture, four water-bottle grip
+#: zones, a tape dispenser's concave thumb recess) and not one described a
+#: loop, while `handle` matched 26 plans and was right on all 26. On built
+#: geometry that was **22 of the 43 blocking D3 findings in the record** —
+#: more than half — every one of them telling a builder and a reviewer that a
+#: part had no hole through it when no hole was ever meant to be there. On the
+#: two bottles it is worse than noise: it sends the builder hunting for a
+#: handle the plan never asked for.
+#:
+#: So a grip word only counts when a loop noun is attached to it. That trades
+#: a false positive for a possible false negative — a jug whose only word for
+#: its loop is "grip" is now missed — and that is the right way round for a
+#: BLOCKING finding, the same bargain `_properties_called` makes by leaving
+#: `count` and `index` out rather than rejecting a valid script.
 _LOOP_FEATURE = re.compile(
-    r"\bhandle\b|\bgrip\b|\bhandhold\b|\blanyard\b|\bkeyring\b|\bhanging hole\b"
-    r"|\bthrough[- ]hole\b|\bfinger hole\b", re.I)
+    r"\bhandle\b|\bhandhold\b|\blanyard\b|\bkeyring\b|\bhanging hole\b"
+    r"|\bthrough[- ]hole\b|\bfinger hole\b|\bfinger loop\b"
+    r"|\bgrip (?:hole|loop|opening)\b", re.I)
 
 #: PROCESS_RULES: "Overhangs beyond 45 deg from vertical need support."
 MAX_OVERHANG_DEG = 45.0
@@ -2177,10 +2199,13 @@ def _loop_findings(bodies, plan, intent: dict) -> list[Finding]:
     This blocks, because it is the one D3 failure with no size judgement in
     it: not "is the opening big enough" but "is there an opening at all", on a
     part whose own plan says there should be. A part nothing describes as
-    having a loop is never judged here.
+    having a loop is never judged here — and what counts as describing one is
+    deliberately narrow; see `_LOOP_FEATURE` for the eleven plans that said
+    "grip" and meant a recess.
     """
-    if not _LOOP_FEATURE.search(" ".join(
-            [_steps_text(plan), json.dumps(intent or {}, default=str)])):
+    said = _LOOP_FEATURE.search(" ".join(
+        [_steps_text(plan), json.dumps(intent or {}, default=str)]))
+    if not said:
         return []
     # Sum across bodies: before the join the handle is its own body and the
     # count is legitimately 0 on both, which D5 already reports. Only a single
@@ -2195,11 +2220,11 @@ def _loop_findings(bodies, plan, intent: dict) -> list[Finding]:
     return [Finding(
         "D3",
         f"'{bodies[0].get('name', '?')}' has no hole through it, and this plan "
-        f"describes a handle. A swept loop makes the solid genus 1; this is "
-        f"genus 0, so what got built is a slab against the side, not something "
-        f"fingers pass through — which is the difference between a mug and a "
-        f"mug-shaped object. Check that the handle arc's two ends both reach "
-        f"the body and that the sweep closed against it.",
+        f"describes a {said.group(0).lower()}. A closed loop makes the solid "
+        f"genus 1; this is genus 0, so what got built is a slab against the "
+        f"side, not something fingers pass through — which is the difference "
+        f"between a handle and a lump shaped like one. Check that both ends of "
+        f"the loop reach the body and that the join closed against it.",
         blocking=True)]
 
 

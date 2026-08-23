@@ -1503,6 +1503,21 @@ def _research_task_block(targets: research.Targets,
     parts = [_hr("WHAT THE BRIEF GIVES YOU TO WORK ON")]
     parts.append(f"Links in the brief: {', '.join(targets.urls) or '(none)'}")
     parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
+    parts.append("No dimension table for: "
+                 + (", ".join(targets.unfamiliar) or "(none)"))
+    if targets.unfamiliar:
+        # Job B. The line above is the whole trigger, so it has to say what it
+        # means: the harness looked this object up in its own tables and found
+        # nothing, which is a fact about the harness rather than a guess about
+        # the object, and it is the reason a run that would otherwise never
+        # research anything is paying for this stage.
+        parts.append(
+            f"\nThat last line is why you were called. The pipeline holds "
+            f"measured dimension ranges for its known object families and has "
+            f"NO entry for {', '.join(targets.unfamiliar)} — so whatever you "
+            f"do not establish here, the planner will invent. Find what such "
+            f"an object normally measures, and above all find the size of "
+            f"whatever it is built around. See THE TWO JOBS, job B.")
 
     if sources:
         parts.append(_hr("PAGES THE HARNESS HAS FETCHED FOR YOU"))

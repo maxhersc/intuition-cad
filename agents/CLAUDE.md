@@ -22,6 +22,17 @@ a family means adding it to *both* the prose table and `FAMILIES`;
 `tests/test_knowledge_consistency.py` parses the prose and asserts they agree,
 and the prose is the one that wins.
 
+**`KNOWN_OBJECTS` and `describes()` answer a different question**, and it is
+about this file's own limits: not "can I check this part's proportions"
+(`FAMILIES`) but "does this file know what the object IS". It is therefore
+WIDER — an L-bracket has no `FAMILIES` entry because its dimensions are
+relational, and the prose describes it perfectly well. `research.py` reads it,
+and **the absence is the point**: a brief naming an object nothing here covers
+now triggers the research stage instead of letting the planner invent the
+dimensions. So adding a word to `KNOWN_OBJECTS` is a decision to STOP
+researching that object, and is worth making only once this file really does
+describe it. Do not add one to silence a trigger.
+
 ## The pipeline (exact order)
 
 ```
@@ -130,8 +141,18 @@ the harness supplies it.
   on that one instruction, and `test_contracts` drives the harness to prove the
   prompt's claims about it are true — a prompt promising a check that no longer
   runs would remove the agent's only reason to quote rather than recall.
-  It is told to `skip` a generic brief on purpose: importing one product's
-  numbers into "a coffee mug" makes that design worse, not better.
+  It is told to `skip` a brief with nothing to look up on purpose: importing
+  one product's numbers into "a coffee mug" makes that design worse, not
+  better. **That is not the same as skipping every generic brief, and the
+  prompt used to say it was.** It now describes **THE TWO JOBS**, because the
+  harness calls it for two different reasons that want opposite searches: a
+  link or a product name means THAT object and wants its own specification,
+  while `Targets.unfamiliar` — an object `design_knowledge.KNOWN_OBJECTS` does
+  not cover — wants what such a thing NORMALLY measures, and above all the size
+  of the article it is built around. A tape dispenser brief hit the second and
+  the prompt told it to skip; the planner then invented the roll. One brand's
+  page is acceptable evidence for a typical figure there, but the summary has
+  to say it is one example of the class.
   **It is also the only agent shown a picture it did not render.** When the
   page names its own product photo the harness fetches it and attaches it, so
   this one call runs on `NVIDIA_VISION_MODEL` — harmless here, unlike for a

@@ -1361,6 +1361,59 @@ check("mid-build, before the join, D3 stays quiet and D5 speaks",
 check("unreadable topology is not read as a missing hole",
       "D3" not in blocking(check_geometry(HANDLED, state({"through_holes": None}))))
 
+section("D3 built — a GRIP is not a loop, and saying so cost 22 findings")
+# The trigger vocabulary was copied from geometryAgent's own sentence, "a
+# handle/grip is a loop you can get fingers through, not a flat plate". That
+# means a grip OF THE LOOP KIND; the bare word means a place the hand goes,
+# which is usually a recess, a knurl, a waist or a band — none of which has a
+# hole in it, all of which are correct.
+#
+# Replayed over the whole logged record the word was wrong EVERY time it spoke.
+# 11 plans matched on it and none described a loop; on built geometry that was
+# 22 of the 43 blocking D3 findings in the record — more than half — each one
+# telling a builder its part had no hole through it when none was ever meant to
+# be there. The three cases below are those runs, in their own words.
+SOLID = {"through_holes": 0}
+
+for why, text in (
+        # 20260821_121808, "Design a tape dispenser" — the grip is a RECESS.
+        ("a concave thumb recess",
+         "A 3 mm deep, 12 mm wide concave thumb recess centered on the front "
+         "face, providing a comfortable grip for one-hand operation."),
+        # 20260819_185559 / 20260820_170655, water bottles — a waist.
+        ("a waisted grip zone",
+         "A waisted grip zone at mid-height, Ø reduced 8% over 60 mm."),
+        # 20260804_120111, a basketball — a moulded surface texture.
+        ("a moulded grip texture",
+         "Inflated ball with leather panels and a moulded grip texture."),
+):
+    found = check_geometry(plan(archetype=text), state(SOLID))
+    check(f"{why} is not read as a loop", "D3" not in {f.code for f in found},
+          str([f.text[:60] for f in found if f.code == "D3"]))
+
+# The other direction: narrowing the vocabulary must not go silent on a grip
+# that really IS a loop, which is the false negative the narrowing risks.
+for why, text in (("a grip hole", "a grip hole cut through the side wall"),
+                  ("a finger loop", "a finger loop swept from the body"),
+                  ("a grip opening", "a grip opening for two fingers")):
+    found = check_geometry(plan(archetype=text), state(SOLID))
+    check(f"  ...but {why} still blocks", "D3" in blocking(found))
+
+# And the finding no longer talks about mugs at a part that is not one: it
+# names the feature the plan actually used, since this fires on anything with
+# a loop in it. "the difference between a mug and a mug-shaped object" and
+# "check that the handle arc's two ends" both read as a copy-paste to whoever
+# is holding a tape dispenser, and both assume a SWEPT handle besides.
+tape = check_geometry(plan(archetype="a grip hole for one finger"),
+                      state(dict(SOLID, name="DispenserBlock")))
+d3 = [f.text for f in tape if f.code == "D3"]
+check("the finding names the feature the plan named",
+      any("grip hole" in t for t in d3), str(d3))
+check("  ...and quotes the body it measured", any("DispenserBlock" in t for t in d3))
+for stock in ("mug", "handle arc"):
+    check(f"  ...and does not assume {stock!r}",
+          not any(stock in t.lower() for t in d3), str(d3))
+
 section("D8 built — an overhang steeper than the process holds")
 PRINTED = plan(steps=DEFAULT_STEPS + ["5. FDM print it in PLA"])
 steep = check_geometry(PRINTED, state({"max_overhang_deg": 90.0}))
@@ -1586,4 +1639,4 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=345))
+raise SystemExit(report(min_checks=355))

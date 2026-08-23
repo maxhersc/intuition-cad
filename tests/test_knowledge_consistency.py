@@ -283,6 +283,43 @@ for name, fam in DATA.items():
         check(f"{name} states its numbers in the prose too",
               table_entry(name) is not None)
 
+section("the knowledge knows which objects it can describe")
+# KNOWN_OBJECTS is what `research.py` asks "do we have an entry for this?", and
+# its ABSENCE is the trigger: a brief naming an object no heading covers now
+# costs a research stage instead of letting the planner invent the dimensions.
+# So a heading present in the prose but missing from KNOWN_OBJECTS makes the
+# system research an object it can already describe, and every run of it pays.
+from agents.design_knowledge import KNOWN_OBJECTS, describes  # noqa: E402
+
+headings = re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M)
+check("the prose table's headings were found", len(headings) >= 14,
+      f"{len(headings)} found")
+for heading in headings:
+    # Either half of a "Tumbler / cup" or "Washer/spacer" heading is a word a
+    # brief would really use, so each has to be covered on its own.
+    for half in re.split(r"\s*/\s*", heading):
+        check(f"  the knowledge admits it describes a {half.lower()!r}",
+              describes(half), "in the prose table but not in KNOWN_OBJECTS — "
+                               "every run naming it would research it")
+
+check("every family keyword is covered too",
+      all(describes(kw) for fam in DATA.values() for kw in fam.keywords),
+      str([kw for fam in DATA.values() for kw in fam.keywords
+           if not describes(kw)]))
+
+# The other direction. A word in KNOWN_OBJECTS that nothing describes silences
+# the trigger for an object this file cannot actually help with, which is the
+# failure the whole mechanism exists to end — and it is invisible, because the
+# run just goes back to inventing numbers.
+prose = (PROPORTION_LIBRARY + FIT).lower()
+synonyms = {kw.lower() for fam in DATA.values() for kw in fam.keywords}
+for word in KNOWN_OBJECTS:
+    check(f"  {word!r} is a word the knowledge really covers",
+          word in prose or word in synonyms
+          or any(word in h.lower() for h in headings),
+          "claims to describe an object that appears neither in the prose "
+          "table nor as a family keyword")
+
 section("no family is left ungoverned")
 listed = set(re.findall(r"^  ([A-Z][A-Za-z /]+?)\s{2,}", PROPORTION_LIBRARY, re.M))
 check("the table still lists the families this file checks",

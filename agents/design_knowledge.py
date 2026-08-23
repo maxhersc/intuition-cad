@@ -24,6 +24,7 @@ enforces; see the comment above FAMILIES for why both forms exist.
 All dimensions are millimetres.
 """
 
+import re
 from dataclasses import dataclass
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -159,6 +160,40 @@ stance. The plan is the only place it is visible, so the plan has to say it.
 ANY working dimension gets the same treatment: a phone slot takes the phone
 plus its case, a hook takes what hangs on it, a boss takes its screw. Name it
 as a parameter and derive the enclosing form from it.
+
+AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY THE ARTICLE. A dispenser, a
+holder, a stand, a caddy, a dock: the thing it holds is the working dimension.
+Name that thing's OWN dimensions as parameters first — roll_dia, roll_width,
+core_dia — and derive every dimension of the part from them. A parameter list
+that describes only the part itself has left the article nowhere to go, and
+nothing downstream can see it: every measured check in this system looks at
+the part, never at what the part is for.
+
+ANYTHING THAT TURNS HAS AN AXIS, AND THE AXIS IS HALF THE FIT. Say which way
+it runs before choosing a sketch plane — "the roll turns about X" — because a
+rotating article sweeps a cylinder, its outer diameter across and its own
+width along, and that swept cylinder is a VOID the part has to leave empty:
+    bore Ø     = core_dia + 0.4 at least. A turning fit is looser than a
+                 clearance fit, and a printed hole needs the process oversize
+                 (see PROCESS RULES) on top of that.
+    bore AXIS  = along the article's WIDTH, never across its diameter
+    clearance  = article_dia + 2, on BOTH axes perpendicular to the bore
+    span       ≥ article_width + 1 between whatever two faces carry it
+THE BORE COMES FROM THE CORE AND THE SPACE COMES FROM THE OUTSIDE, and mixing
+those two is the whole failure. A Ø25 bore sunk down through a 40 tall block
+is a perfectly good hole for the core of a Ø75 roll that then has nowhere to
+be: the part is 25 wide and the roll needs 77 clear on both axes across that
+bore. It builds, it renders, it measures correctly, and it does not work.
+If the article hangs on a stub OUTSIDE the body instead, say so in the stance
+— that is a different part, and the same arithmetic still decides it.
+
+YOU DO NOT GET TO INVENT THE ARTICLE'S SIZE. It is a real thing in the world
+with real dimensions, and guessing them is guessing the whole part. If the
+numbers are not in the brief and not in the table below, SAY SO AND ASK FOR
+THEM RATHER THAN ROUNDING — the harness researches an object it has no entry
+for, and what comes back is marked VERIFIED with the sentence it was read
+from. A researched figure outranks the table; the table outranks a derivation;
+a derivation outranks a guess; and there is no tier below that a plan may use.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -264,6 +299,63 @@ class Family:
         if self.dia and self.height:
             return (self.height[0] / self.dia[1], self.height[1] / self.dia[0])
         return None
+
+
+#: Every object this file can describe, as the words a brief would use.
+#:
+#: WIDER THAN `FAMILIES` ON PURPOSE. That dict is the subset carrying numbers
+#: the harness does ARITHMETIC on, so an entry whose dimensions are relational
+#: (L-bracket, washer, gear) is deliberately absent from it — but the prose
+#: table still describes those objects perfectly well, and a planner reading it
+#: is not short of anything. Two different questions: `FAMILIES` answers "can I
+#: check this part's proportions", this answers "does this file know what the
+#: object IS".
+#:
+#: THE ABSENCE IS THE SIGNAL, which is what this exists for. `research.py` asks
+#: it the question the system never used to ask — the brief names an object,
+#: and nothing here has an entry for it — and researches the object instead of
+#: letting the planner invent its dimensions. So the cost of a missing entry is
+#: no longer a plan built on invented numbers; it is one research stage. Adding
+#: an object here is therefore a decision to STOP researching it, and is worth
+#: making only once this file really does describe it.
+#:
+#: `tests/test_knowledge_consistency.py` asserts every heading in the prose
+#: table is matched by something here, so the two cannot drift apart.
+KNOWN_OBJECTS: tuple[str, ...] = (
+    "mug", "tumbler", "cup", "bowl", "vase", "bottle", "pen cup", "pen pot",
+    "pen holder", "pencil holder", "phone stand", "phone holder", "wall hook",
+    "hook", "knob", "drawer pull", "pull", "bracket", "enclosure", "housing",
+    "box", "case", "coaster", "washer", "spacer", "gear", "hinge", "lid",
+)
+
+
+#: Shortest keyword allowed to match inside a compound word. See `describes`.
+_COMPOUND_MIN = 6
+
+
+def describes(text: str) -> bool:
+    """Does the knowledge above have an entry for the object in *text*?
+
+    Whole words, except that a LONG word also matches inside a compound. Both
+    halves are load-bearing and they pull in opposite directions.
+
+    Whole words, because substring matching reads "cup" out of "cupboard" and
+    "pull" out of "pulley", and answering "yes, the table covers that" for an
+    object it has never heard of is the direction that does damage — it is what
+    sends a plan off to invent dimensions with nothing to reason from, which is
+    the failure `research.py` exists to end.
+
+    ...except inside a compound, because the logged record contains "make a
+    waterbottle" twice and a word boundary does not find `bottle` in it. The
+    length floor is what keeps that safe: at six characters a keyword is long
+    enough that the words containing it are compounds of it, while the short
+    ones — cup, box, lid, gear, hook, pull, case — are exactly the ones that
+    turn up inside unrelated words.
+    """
+    low = (text or "").lower()
+    return any(re.search(rf"\b{re.escape(word)}\b", low)
+               or (len(word) >= _COMPOUND_MIN and word in low)
+               for word in KNOWN_OBJECTS)
 
 
 #: Keyword lists are deliberately literal. A family that fails to resolve costs

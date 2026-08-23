@@ -73,6 +73,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
+from agents import design_knowledge
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Configuration
 # ═══════════════════════════════════════════════════════════════════════════
@@ -199,9 +201,18 @@ class Targets:
 
     urls: list[str] = field(default_factory=list)
     subjects: list[str] = field(default_factory=list)
+    #: An object kind `design_knowledge` has no entry for. A DIFFERENT question
+    #: from `subjects`, and the prompts have to keep them apart: a subject is
+    #: one particular product and the right answer is that product's own
+    #: specification, while this is a whole class of object and the right
+    #: answer is what such a thing normally measures. Searching the second the
+    #: way you search the first imports one manufacturer's part number into a
+    #: generic design, which is the harm this module's trigger has always been
+    #: careful to avoid.
+    unfamiliar: list[str] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.urls or self.subjects)
+        return bool(self.urls or self.subjects or self.unfamiliar)
 
     def why(self) -> str:
         bits = []
@@ -209,6 +220,8 @@ class Targets:
             bits.append(f"{len(self.urls)} link(s)")
         if self.subjects:
             bits.append("named: " + ", ".join(self.subjects))
+        if self.unfamiliar:
+            bits.append("no dimension table for: " + ", ".join(self.unfamiliar))
         return "; ".join(bits)
 
 
@@ -317,6 +330,100 @@ def _accept_phrase(run: list[str]) -> list[str]:
     return [" ".join(run)]
 
 
+#: How a brief names the thing it wants. Everything this system has ever been
+#: asked for arrives in one of these shapes, and the alternative — asking a
+#: model what the object is — is the agent call the whole trigger exists not to
+#: spend. "CAD model of" is skipped because three logged briefs open with it.
+_ASK_RE = re.compile(
+    r"\b(?:design|make|create|build|model|draw|generate|need|want)s?\b\s+"
+    r"(?:me\s+)?(?:a|an|the|some)?\s*"
+    r"(?:cad\s+)?(?:model|drawing)?\s*(?:of\s+)?(?:a|an|the)?\s*"
+    r"([a-z][\w'’\-]*(?:\s+[a-z][\w'’\-]*){0,3})", re.I)
+
+#: A noun phrase ends at one of these: past it the brief is describing the
+#: object rather than naming it. "a tape dispenser WITH a modern aesthetic".
+_PHRASE_END = frozenset({
+    "with", "that", "which", "for", "in", "on", "to", "and", "or", "at", "by",
+    "of", "from", "having", "using", "made", "suitable", "capable", "able",
+    "including", "plus", "so", "but", "featuring", "as", "like", "it", "its",
+})
+
+#: A phrase whose HEAD NOUN is one of these names nothing the world holds a
+#: measurement for, so researching it buys nothing and costs an agent call at
+#: the 60-1000 s this file's own trigger exists to protect. Two kinds:
+#:   PRIMITIVES — a cube is fully specified by the word and one number. A
+#:     search returns pages about dice and ice cubes; there is no "standard
+#:     cube" to find. The logged record has three of these briefs.
+#:   PRONOUNS AND PLACEHOLDERS — "make it 20 mm taller" is an edit to the part
+#:     already on screen, not a request for an object.
+#: Head-final, because English noun phrases are: "modern four-door SEDAN" is
+#: researched, "rounded CUBE" is not.
+_NOT_AN_OBJECT = frozenset({
+    "cube", "sphere", "ball", "cylinder", "cone", "block", "plate", "disc",
+    "disk", "ring", "tube", "rod", "bar", "prism", "pyramid", "torus", "slab",
+    "square", "circle", "rectangle", "triangle", "hexagon", "shape", "solid",
+    "form", "part", "model", "object", "thing", "design", "assembly", "piece",
+    "it", "this", "that", "them", "one", "something", "anything", "everything",
+})
+
+
+def _object_phrase(brief: str) -> str:
+    """The object a brief asks for, as the words it used, or "".
+
+    Deliberately shallow: a verb, an optional determiner, and the noun phrase
+    up to the point the sentence starts describing rather than naming. It does
+    not need to be right about grammar, only about which WORDS to look up.
+    """
+    match = _ASK_RE.search(brief or "")
+    if not match:
+        return ""
+    words: list[str] = []
+    for raw in match.group(1).split():
+        word = raw.strip(".,;:!?'\"()[]").lower()
+        if not word or word in _PHRASE_END:
+            break
+        words.append(word)
+    return " ".join(words)
+
+
+def _unfamiliar(brief: str) -> list[str]:
+    """The object kind this brief names that the knowledge cannot describe.
+
+    THE POINT OF THE WHOLE THING. Until this existed the trigger fired on a
+    link or a proper noun and nothing else, so "design a tape dispenser" — no
+    link, no product name, and no entry anywhere in `design_knowledge` — went
+    to the planner with nothing to reason from, which is precisely the state
+    of affairs the module docstring says builds "a *standard* coffee mug and
+    cannot build *that* vase". The planner then invented the roll it was meant
+    to hold, and the part could not work. The answer is not another row in the
+    family table for every object anyone might ask for; it is noticing that
+    there is no row and going to look.
+
+    Three ways to stay silent, and every one of them is the false-positive
+    direction this module guards:
+      * the brief does not name an object in a shape we can read — say nothing
+        rather than search for a fragment;
+      * the head noun is a primitive or a pronoun (`_NOT_AN_OBJECT`);
+      * the knowledge already describes it, which is the ordinary case and the
+        reason a mug brief still costs nothing.
+    """
+    phrase = _object_phrase(brief)
+    if not phrase:
+        return []
+    if phrase.split()[-1] in _NOT_AN_OBJECT:
+        return []
+    # Asked of the WHOLE brief, not of the phrase. "Design a nice, usable water
+    # bottle" ends the phrase at the comma, so the head noun is the adjective
+    # "nice" and the phrase alone looks like an object nothing describes — a
+    # search for "nice". Reading the whole brief also means a mention anywhere
+    # of something the table covers keeps this quiet, which is the conservative
+    # way round: the cost of staying quiet is the tables, which is where every
+    # run stood before this existed.
+    if design_knowledge.describes(brief):
+        return []
+    return [phrase]
+
+
 def targets(brief: str) -> Targets:
     """Links and named products in *brief*, found deterministically.
 
@@ -335,7 +442,8 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    return Targets(urls=unique[:4], subjects=_subjects(without_urls))
+    return Targets(urls=unique[:4], subjects=_subjects(without_urls),
+                   unfamiliar=_unfamiliar(without_urls))
 
 
 def should_research(brief: str) -> Targets | None:
