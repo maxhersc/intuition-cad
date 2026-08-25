@@ -631,13 +631,22 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     # output, one carrying `steps` as prose and one carrying it as an array,
     # presence alone cannot tell them apart and this would take whichever came
     # first — then hand the bad one to a planner stage that reads it as design.
+    #
+    # `tool` itself is untyped JSON until this line, and `in spec` hashes it
+    # against AGENT_TOOL_SPECS's keys — so a response carrying `"tool": {...}`
+    # (observed: a designReviewAgent verdict) raised `TypeError: unhashable
+    # type: 'dict'` straight out of this generator, uncaught by the
+    # PipelineError handling below and by `get_agent_decision`'s repair path,
+    # which killed the run instead of triggering a repair. `isinstance(...,
+    # str)` first is the same shape-before-membership rule every other field
+    # here follows.
     obj = next((c for c in candidates
-                if c.get("tool") in spec
+                if isinstance(c.get("tool"), str) and c.get("tool") in spec
                 and not _shape_violations(c, agent_name, c["tool"])),
                candidates[0])
 
     tool = obj.get("tool")
-    if tool not in spec:
+    if not isinstance(tool, str) or tool not in spec:
         raise PipelineError(
             f"{agent_name} used invalid tool {tool!r}. "
             f"Allowed: {', '.join(sorted(spec))}."
