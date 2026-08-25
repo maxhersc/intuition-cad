@@ -277,6 +277,56 @@ never happened), and the void still the size the plan gave it.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Substance — every rule above sizes a VOID. The solid needs a floor too.
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# HUMAN_FACTORS sizes the opening, FUNCTIONAL_FIT the cavity, PROCESS_RULES
+# the wall, PROPORTION the envelope. All four measure space. Nothing measured
+# the MATERIAL between them, so a plan could specify a Ø3 rod to carry a full
+# mug and clear every check in `design_checks.py` — which is exactly what
+# 20260825_180936 did, and it was reported as "the handle is really skinny".
+#
+# The lever paragraph is the load-bearing half. That run's design gate did not
+# have ATTACHMENT in its rubric, reasoned about the join from scratch, and
+# rejected a correct Ø9 handle for a defect the harness had already made
+# impossible — `fusion_actions.sweep_handle` solves the embed against the cap
+# tilt and bounds it at wall/2, so a thick member cannot reach the cavity. Its
+# prescription, "reduce handle diameter to ≤ wall thickness (e.g. Ø3 mm)", was
+# copied into the next plan parenthetical and all. A reviewer that pulls the
+# wrong lever writes the defect itself, so say which lever it is.
+
+MEMBER_STRENGTH = """
+A SOLID MEMBER HAS A MINIMUM SECTION, THE WAY A WALL HAS A MINIMUM THICKNESS
+A handle, a leg, an arm, a hook, a stem, a spoke, a prong, a bracket arm: each
+is a piece of solid that carries a load, and its cross-section is a dimension
+the plan owns. Every other rule here sizes a space — the opening, the cavity,
+the wall, the envelope. A part can satisfy all of them and still be built out
+of wire.
+    SECTION (a member that carries load, or that a hand bears on)
+        >= 3 x the wall it grows out of        (one radius family — the
+                                                same derivation that gives
+                                                every other feature its size)
+        and never below the process structural minimum: 3 mm on FDM, where
+        0.8 is what will merely PRINT and 3 is what will take a load.
+    AND WHERE FINGERS WRAP IT, Ø8-14. Thinner cuts into the hand under load
+    however strong the material is: a Ø3 rod holding 400 ml is a cheese wire.
+
+THE ONE EXCEPTION IS A STIFFENER, and it goes the other way. A rib, a fin, a
+gusset or a web is deliberately THINNER than the wall it braces — 40-60% of it
+on a moulded part — because a rib as thick as its wall sinks the surface. A
+stiffener holds a shape; a member holds a load. Size them by different rules.
+
+SECTION AND EMBED ARE INDEPENDENT NUMBERS — PULL THE RIGHT ONE
+A member that would reach through into a cavity is a fault in HOW FAR IT IS
+SUNK, never in how thick it is. The overlap is 0.4-0.6 of the wall whatever
+the arriving piece measures, so the fix is to sink it LESS. Thinning the
+member to fit the wall is the standing mistake here: it reads as caution, it
+resolves the intrusion, and it silently replaces a working part with one that
+snaps. A Ø12 bar on a 4 mm wall is correct and sinks 2 mm; a Ø12 bar sunk 6 mm
+is the same bar with the wrong embed.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Object families — typical real-world dimensions, so nothing is invented cold
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -741,6 +791,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
     ATTACHMENT,
+    MEMBER_STRENGTH,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     SIGNATURE_MOVES,
@@ -761,6 +812,7 @@ DESIGN_REVIEW_RUBRIC = "\n".join([
     DESIGN_DEFECTS,
     PROPORTION,
     HUMAN_FACTORS,
+    MEMBER_STRENGTH,
     PROPORTION_LIBRARY,
     EDGE_TREATMENT,
 ])
@@ -774,6 +826,7 @@ __all__ = [
     "DESIGN_DERIVATION",
     "FUNCTIONAL_FIT",
     "ATTACHMENT",
+    "MEMBER_STRENGTH",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",

@@ -97,6 +97,27 @@ MIN_OPENING = 25.0
 #: mm. PROCESS_RULES' absolute FDM minimum wall — below this nothing prints.
 MIN_WALL = 0.8
 
+#: mm. Absolute floor on a load-bearing member's cross-section. PROCESS_RULES
+#: states the whole ladder for FDM — "Min wall 0.8, comfortable 1.6–2.4,
+#: structural >= 3" — so 0.8 is what will merely PRINT and 3 is what will take
+#: a load. A member IS the structural case by definition, so it gets the
+#: structural number rather than `MIN_WALL`.
+MEMBER_MIN_MM = 3.0
+
+#: Multiple of the wall a member grows out of, below which its section is
+#: reported. DESIGN_DERIVATION says to derive one at wall x 3, and the record
+#: agrees with the rule far more tightly than a threshold needs: all 26 swept
+#: members in the logged history sit between 2.75 and 3.14 x their own wall,
+#: and the one observed defect — 20260825_180936, a Ø3 rod on a 3 mm wall,
+#: reported as "the handle is really skinny" — sits at exactly 1.0.
+#:
+#: 1.5 is therefore in a wide empty gap rather than near either side: 1.8x
+#: below the tightest good plan on record and 1.5x above the defect. It is
+#: deliberately HALF the rule the knowledge teaches, because this reports a
+#: broken part and not an undesigned one — a member at 2 x wall is thinner
+#: than it should be and would still work, so nothing is said about it.
+MEMBER_WALL_MULTIPLE = 1.5
+
 #: How much solid a vessel may carry UNDER its cavity before the cavity is a
 #: dish sunk into a lump rather than the inside of the vessel. Stated two ways
 #: and the larger wins, because both are legitimate: a base is a few walls
@@ -799,6 +820,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameters_shape_findings(plan)
     findings += _parameter_findings(plan, fam_name, fam)
+    findings += _member_findings(plan)
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
     findings += _self_consistency_findings(plan, intent, envelope)
@@ -1881,6 +1903,146 @@ def _parameter_findings(plan, fam_name, fam) -> list[Finding]:
                     f"Parameter '{name}' is {value:g} mm; the {fam_name} entry "
                     f"says {fam.wall[0]:g}–{fam.wall[1]:g} mm.",
                     blocking=False))
+    return findings
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Is there enough SOLID? — every check above this line measures a space
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# `_parameter_findings` measures the wall and the opening, `_cavity_findings`
+# the interior, `_envelope_findings` the outside. All of them size a void or
+# the skin around one. The material that carries the load had no floor at all,
+# so a plan could specify a Ø3 rod to hold a full mug and come back clean —
+# which is what 20260825_180936 did, and it was reported as "the handle is
+# really skinny". Nothing downstream could have caught it either: a wire
+# handle has the right envelope, the right genus, the right footprint and the
+# right capacity, and it joins to the body exactly as a good one does.
+#
+# WHY THE PARAMETER TABLE AND NOT THE STEPS. `_handle_geometry` already parses
+# a swept member out of the prose, and on the very plan that motivated this it
+# returns None — that plan states its arc as `(handle_x_low,0,handle_z_low)`,
+# and `_POINT` needs numerals, so every handle check went silent on it. The
+# parameter table is structured data the plan always emits, and a section
+# named there is checkable whatever the steps happen to read like.
+
+
+#: Nouns that name a piece of solid carrying a load. Tokens, never substrings:
+#: `post` is inside `position` and `rod` inside `product`, and this reads
+#: parameter names written by a model rather than a fixed vocabulary.
+#:
+#: `grip` is deliberately ABSENT, for the reason CLAUDE.md records at length —
+#: it was 22 of the 43 blocking D3 findings in the record and wrong every
+#: time, because the bare word names a place the hand goes (a knurl, a band, a
+#: waist) at least as often as a loop of solid. A grip band's `grip_thickness`
+#: is a surface feature and reporting it as a starved member would be the same
+#: mistake in a new place. Every other noun here names a member or nothing.
+_MEMBER_NOUNS = frozenset("""
+handle hook pull lug arm leg stem spoke prong strut post rod bar spout
+""".split())
+
+#: Tokens that mean "this parameter is a cross-section" rather than a length,
+#: a position or a gap. `span`, `depth` and `width` are excluded on purpose:
+#: on the motivating plan `handle_span` and `handle_depth` are the two
+#: dimensions of the OPENING, which HUMAN_FACTORS sizes by a completely
+#: different rule and which `_parameter_findings` already checks.
+_SECTION_WORDS = frozenset("section dia diameter thickness thick radius".split())
+
+#: A stiffener is sized by the opposite rule — 40–60% of the wall it braces,
+#: because a rib as thick as its wall sinks the surface. Reporting one as a
+#: starved member would report a fault in correct work.
+_STIFFENER_NOUNS = frozenset("rib fin gusset web".split())
+
+_TOKEN = re.compile(r"[a-z]+")
+
+
+def _member_section(name: str) -> str | None:
+    """The member a parameter names the cross-section of, or None.
+
+    Returns the noun so the finding can say what it is talking about. A
+    parameter is a member section when it carries a cross-section word AND
+    either names a member or says `section` outright — that second arm is
+    what reads `section_dia` / `section_radius`, which the record contains
+    with no member noun anywhere in the name.
+    """
+    tokens = set(_TOKEN.findall((name or "").lower()))
+    if not tokens & _SECTION_WORDS or tokens & _STIFFENER_NOUNS:
+        return None
+    noun = tokens & _MEMBER_NOUNS
+    if noun:
+        return sorted(noun)[0]
+    return "member" if "section" in tokens else None
+
+
+def _as_diameter(name: str, value: float) -> float:
+    """A section stated as a RADIUS is half the number that has to clear the
+    floor. The record carries `section_radius = 6.0` on a 4 mm wall: read as a
+    diameter that is 1.5 x wall and reportable, read correctly it is a Ø12 rod
+    at 3 x wall and perfectly sound. Nothing here may turn that into a defect.
+    """
+    tokens = set(_TOKEN.findall((name or "").lower()))
+    if "radius" in tokens and not tokens & {"dia", "diameter"}:
+        return value * 2
+    return value
+
+
+def _member_findings(plan) -> list[Finding]:
+    """A member too thin to carry what hangs off it.
+
+    Two independent floors and the LARGER wins, the shape `FLOOR_WALL_MULTIPLE`
+    and `FLOOR_HEIGHT_FRACTION` already use: an absolute one because a member
+    under the process's structural minimum cannot take a load at any size, and
+    a relative one because a member is derived from the wall it grows out of
+    and a part with a thick wall is carrying proportionally more.
+
+    The finding names the EMBED as the lever, and that sentence is the reason
+    this check exists rather than being a nicety. The run that produced the
+    defect produced it because its design gate reasoned that a Ø9 handle would
+    intrude into the cavity and prescribed "reduce handle diameter to <= wall
+    thickness (e.g. Ø3 mm)" — which the next plan copied down to the
+    parenthetical. The premise was already false: `fusion_actions.sweep_handle`
+    solves the embed against the end cap's tilt and bounds it at wall/2, so a
+    thick member cannot reach the cavity however thick it is. A finding that
+    said only "this is too thin" would send the planner straight back into the
+    same trade.
+    """
+    findings: list[Finding] = []
+    params = list(_parameters(plan))
+    wall = next((v for n, v in params if _WALL_PARAM.search(n) and v > 0), None)
+
+    floor = MEMBER_MIN_MM
+    why = (f"{MEMBER_MIN_MM:g} mm is the structural minimum — PROCESS_RULES "
+           f"puts 0.8 as what will merely print and 3 as what will take a load")
+    if wall is not None:
+        relative = wall * MEMBER_WALL_MULTIPLE
+        if relative > floor:
+            floor = relative
+            why = (f"the wall beside it is {wall:g} mm, and a member is derived "
+                   f"from the wall it grows out of at 3 x — this floor is half "
+                   f"that, so it reports a part that breaks rather than one "
+                   f"that is merely thin")
+
+    for name, value in params:
+        if value <= 0:
+            continue
+        noun = _member_section(name)
+        if noun is None:
+            continue
+        dia = _as_diameter(name, value)
+        if dia >= floor:
+            continue
+        findings.append(Finding(
+            "D8",
+            f"Parameter '{name}' makes the {noun} Ø{dia:g} mm, under the "
+            f"{floor:g} mm this part's own numbers call for — {why}. At that "
+            f"section it is wire: it snaps under the load it is there to "
+            f"carry, and anywhere fingers wrap it they are cut into rather "
+            f"than supported. If the worry was the member reaching through "
+            f"into a cavity, that is the EMBED and not the section — the "
+            f"overlap is 0.4–0.6 of the wall whatever the piece measures, and "
+            f"the sweep action already bounds it at half the wall, so thinning "
+            f"the member buys nothing and costs the part.",
+            blocking=True))
     return findings
 
 

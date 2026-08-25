@@ -143,7 +143,11 @@ COVERAGE = {
     ),
     "D8 UNMAKEABLE": (
         VISION,
-        "a declared wall parameter is held to the process minimum, and "
+        "a declared wall parameter is held to the process minimum, a "
+        "load-bearing member's section is held to the larger of the "
+        "structural minimum and half the wall x 3 it should be derived at "
+        "— the check for the solid, where every other one here measures a "
+        "space — and "
         "`max_overhang_deg` — the steepest down-facing planar surface, "
         "excluding the one on the build plate — is reported against the 45° "
         "PROCESS_RULES allows, on plans that say the part is printed",
@@ -153,7 +157,10 @@ COVERAGE = {
         "unmeasured — minimum wall is a medial-axis or ray-cast distance "
         "between opposing faces, which Fusion exposes no measurement for, so "
         "it needs a sampled approximation whose error would have to be "
-        "characterised before anything could rely on it",
+        "characterised before anything could rely on it. The member floor "
+        "reads the parameter TABLE, so a member the plan never names a "
+        "section for is invisible to it — and the built side cannot help, "
+        "since a wire handle has the right envelope, genus and footprint",
     ),
     "D9 OFF-PROPORTION": (
         MEASURED,
