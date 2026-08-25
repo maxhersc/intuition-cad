@@ -454,6 +454,65 @@ SHELL (hollow the body, open the top face)
   a list IS correct is ObjectCollection.createWithArray([...]).)
 
 <</recipe>>
+JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
+  This applies to every attachment there is, not just handles: a lug, a boss,
+  a rib, a spout, a foot, a bracket arm. Two solids that merely TOUCH share a
+  surface, a line or a point, and Fusion fuses nothing across it. The feature
+  reports success, the body count reads 1, and the part comes out in pieces.
+  So the arriving form must run INTO the body, and how far is a number:
+      overlap = 0.4 to 0.6 of the wall it lands in, never the whole wall,
+                and never measured off the arriving piece — half a Ø12 bar is
+                6 mm and a mug wall is 3.5.
+
+  AND THE SURFACE IT LANDS ON HAS AN ANGLE. A body that tapers, waists, flares
+  or curves has no single diameter; it has one per height. On a straight-line
+  taper:
+      r(z) = r_foot + (r_rim - r_foot) * z / height
+  An attachment that spans two heights therefore meets two DIFFERENT radii,
+  and one number cannot serve both. Compute r(z) separately for every point
+  where something lands.
+
+  TWO WAYS TO BUILD IT, AND BOTH ARE CORRECT — say which you are doing:
+
+  A. LAND ON THE SURFACE. Compute r(z) at each attachment, sink the end
+     0.4-0.6 of a wall inside it, and aim it along the wall rather than
+     straight in (a leaning wall means dx = embed / cos(alpha), where
+     tan(alpha) is the taper's own slope). Exact, one operation, and it needs
+     a surface you can write down.
+
+  B. OVERLAP AND TRIM. Run the piece deliberately TOO FAR IN — past whatever
+     the wall really is — join it, and then RE-CUT the space that had to stay
+     clear. For a vessel that is one revolve-cut of the cavity profile:
+
+       # after joining the handle: take back anything that reached into the cup
+       # A SHELL OFFSETS ALONG THE SURFACE NORMAL, so on a tapered wall the
+       # interior is r(z) - wall/cos(alpha), NOT r(z) - wall. On this Ø85->Ø72
+       # mug that is 3.5082 rather than 3.5, and cutting at the naive figure
+       # shaved 168.77 mm3 off the wall and called it an intrusion — measured.
+       sk = root.sketches.add(root.xZConstructionPlane)
+       poly(sk, [(0, -3.5), (32.73, -3.5), (39.06, -96), (0, -96)])  # CAVITY
+       ri = root.features.revolveFeatures.createInput(
+                profile_of(sk), root.zConstructionAxis,
+                adsk.fusion.FeatureOperations.CutFeatureOperation)
+       ri.setAngleExtent(False, val_deg(360))
+       root.features.revolveFeatures.add(ri)
+
+     The cut removes exactly the intrusion and nothing else, and on a piece
+     that landed correctly it removes NOTHING — so it is safe to run either
+     way. `run_action clear_void` is this, with the guards attached. Use it
+     whenever the surface is curved, splined, already filleted, or simply not
+     worth deriving: it turns a two-sided precision problem ("must not miss,
+     must not break through") into a one-sided robust one. The void of a
+     tapered vessel tapers with it — a single-diameter cut is wider than the
+     wall low down and severs the part.
+
+  CHECK IT, DO NOT ASSUME IT. A join that failed and a join that worked look
+  identical from the outside, so print both numbers after any join:
+      print('bodies', root.bRepBodies.count)                   # 1 = joined
+      print('lumps', root.bRepBodies.item(0).lumps.count)      # 1 = attached
+  The second is the load-bearing one. A body count of 1 is what a join between
+  two solids that never overlap ALSO produces.
+
 PICKING A FACE BY WHICH WAY IT LOOKS
   Three separate steps of one logged run were lost here, so use these exactly.
 
@@ -564,22 +623,35 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   #    wall 4, end plane at r=36.5 against an inner wall at 38.5.
   #      embed = min(section/2, wall/2)          1-2 mm on any real mug
   #      worked below: wall 3.5, Ø11 bar -> embed = min(5.5, 1.75) = 1.75
-  #    The example is a Ø85 mug (x0 = 42.5) with a 30 deep x 61 tall opening,
-  #    so the ends sit at 42.5 - 1.75 and the middle bulges to 42.5 + 30 + 5.5.
+  # 1b. AND THE BODY IS AT A DIFFERENT RADIUS AT EACH END'S OWN HEIGHT. This is
+  #    the one that has cost the most, because it fails in BOTH directions at
+  #    once and looks like two separate bugs. Every vessel here tapers (a
+  #    straight-sided revolve is blocked), so the wall is a function of height:
+  #      r(z) = r_foot + (r_rim - r_foot) * z / height
+  #    Ø85 at the rim over 95 mm to a Ø72 foot -> r(12) = 36.82, r(84) = 41.75.
+  #    Those differ by 4.9 mm against a 3.5 mm wall, so ONE radius for both ends
+  #    cannot work: put both at 41.75 and the lower end floats 4.9 mm out in
+  #    mid-air and fuses nothing; put both at 36.82 and the upper end comes
+  #    through the wall and into the cup. 25 of the 25 logged plans that state a
+  #    handle path did exactly this. Compute r(z) AT EACH END and subtract the
+  #    embed from that end's own radius — the two path ends are then at
+  #    DIFFERENT distances from the axis, which is correct, not a mistake.
   #    THE PATH IS A CENTRELINE: the opening the plan states is the bulge MINUS
-  #    half the section, so add half the section back here.
-  # 1b. AND KEEP THE ARC NEAR A SEMICIRCLE. The end cap is perpendicular to the
+  #    half the section, so add half the section back — and measure the bulge
+  #    off the wall at MID-height, r(48) = 39.28, where the gap is tightest.
+  # 1c. AND KEEP THE ARC NEAR A SEMICIRCLE. The end cap is perpendicular to the
   #    tangent, so it is a tilted DISC, and the tilt is what digs deeper than
   #    `embed`. For sagitta s (reach + embed) and half-chord h (half the span),
   #    R = (s*s + h*h) / (2*s) and the tilt is |R - s| / R — ZERO when s == h,
   #    growing as the arc departs from a semicircle EITHER way. The deepest the
   #    handle reaches into the wall is embed + (section/2) * |R - s| / R, and
   #    that must stay under the wall. Span the attachment about 2*(reach+embed)
-  #    apart and the caps meet the wall square.
+  #    apart and the caps meet the wall square. `run_action sweep_handle` does
+  #    all of 1a-1c for you, including solving the embed against the tilt.
   ps = root.sketches.add(root.xZConstructionPlane)
   arc = ps.sketchCurves.sketchArcs.addByThreePoints(
-            p3d(42.5 - 1.75, -12), p3d(42.5 + 35.5, -48),
-            p3d(42.5 - 1.75, -84))                       # start, mid, end
+            p3d(36.82 - 1.75, -12), p3d(39.28 + 30 + 5.5, -48),
+            p3d(41.75 - 1.75, -84))                      # start, mid, end
   path = root.features.createPath(arc)
   # 2. THE PROFILE MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on
   #    some other plane is not on the path, and Fusion sweeps it anyway — that
@@ -606,6 +678,12 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   # 3. VERIFY IT IN THE SAME STEP. A handle that missed shows up instantly as a
   #    second body or as a bounding box that grew on the wrong axis:
   print('bodies', root.bRepBodies.count)          # must still be 1 after a join
+  # THE COUNT IS THE ONE THAT MATTERS, and it is checked against Fusion:
+  # a swept join whose ends stop short of the wall leaves a SECOND BODY and
+  # the body's own volume does not move at all. So 2 here means the handle
+  # never reached the material — not that a combine is missing. A boolean
+  # cannot fuse what does not overlap; move the ends in instead.
+  print('lumps', root.bRepBodies.item(0).lumps.count)   # 1 = one piece
   bb = root.bRepBodies.item(0).boundingBox
   print('span mm', [round((bb.maxPoint.x-bb.minPoint.x)*10, 1),
                     round((bb.maxPoint.y-bb.minPoint.y)*10, 1),
@@ -699,14 +777,14 @@ DESIGN STATE (returned after every run_script / get_state)
 {"design_name": "...",
  "bodies": [{"name": "...", "volume_cm3": 0, "is_solid": true,
              "bbox_fill": 0.52, "base_footprint_mm2": 2827,
-             "top_opening_mm2": 4778,
+             "top_opening_mm2": 4778, "disjoint_lumps": 1,
              "bounding_box_mm": {"min": [0,0,0], "max": [100,100,50]}}],
  "sketches": [{"name": "...", "plane": "...", "profile_count": 1}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
 Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
 
-Three fields tell you the SHAPE, which the bounding box cannot — a mug and a
+Four fields tell you the SHAPE, which the bounding box cannot — a mug and a
 cone can share an envelope:
   bbox_fill            fraction of its own bounding box the body occupies.
                        ~1.0 block, ~0.79 cylinder, ~0.26 cone, and a properly
@@ -723,6 +801,14 @@ cone can share an envelope:
                        weighs what a correct one weighs. TOP SEALED after a
                        shell means fix the shell now, before anything is built
                        on top of it.
+  disjoint_lumps       how many DISCONNECTED pieces one body is in. 1 is a
+                       part; 2 means a join reported success and fused
+                       nothing, which the body count cannot see — Fusion hands
+                       back one body holding two lumps that never touch, so
+                       the count, the box and the volume all read healthy
+                       while the part falls apart when it is made. Printed as
+                       "IN N DISCONNECTED PIECES". After any join, sweep or
+                       combine, this is the number that says it worked.
 
 profile_count on a sketch is your closure check: 0 means the loop is open.
 

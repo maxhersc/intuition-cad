@@ -107,7 +107,18 @@ COVERAGE = {
     ),
     "D5 DISJOINT": (
         MEASURED,
-        "built: body count, unless the plan or spec describes a multi-part object",
+        "built: body count, unless the plan or spec describes a multi-part "
+        "object — AND `disjoint_lumps`, which is the half the count cannot "
+        "see. plan: each attachment's stated radius against the wall's own "
+        "radius at that height",
+        # The body count was the whole of this and it misses the defect that
+        # actually gets reported. Fusion does not FAIL a join between two
+        # solids that never overlap: it returns ONE body holding two lumps
+        # that never touch, so the count reads 1, the bounding box is the size
+        # the handle makes it, and the volume went up by the whole swept tube.
+        # The part is in two pieces and every check written before this one
+        # passed it. `disjoint_lumps` is that fact directly, as a count rather
+        # than a measurement, so there is no threshold to argue about.
         None,
     ),
     "D6 WRONG STANCE": (

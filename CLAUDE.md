@@ -2269,10 +2269,11 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds fifteen: `user_parameters`, `revolve_profile`,
+  holds sixteen: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `shell_body`,
   `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`,
-  `groove`, `counterbore`, `combine`, `pattern_rectangular`, `loft`. **This list is checked against `fusion_actions.ids()` by
+  `groove`, `clear_void`, `counterbore`, `combine`, `pattern_rectangular`,
+  `loft`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -2474,6 +2475,208 @@ read those zeros as the planner ignoring an instruction, and that was an
 overclaim. The first run that did have it — `20260813_233134` — marked **every
 step of all three plans** and called `run_action` **17 times in 40 steps**. Do
 not cite the zeros; they measured a gap in the record, not a behaviour.
+
+## Contact is not connection, and the surface has an angle
+
+Reported as *"the handle either doesn't meet the body of the mug, or the handle
+goes through"*, and correctly as *"it's not just an issue with mug handles,
+it's more global"*. Those are not two bugs and they are not about mugs. They
+are one mistake — **aiming an attachment at a SURFACE, which has no thickness,
+instead of at an OVERLAP** — and the two halves are the same plan seen from its
+two ends.
+
+**Everything below this line was executed against Fusion 2704.1.53**, and the
+run corrected three claims that had been reasoned out and were wrong. Read the
+corrections as the point of the section, not as footnotes: two of them were the
+load-bearing justification for mechanisms that had already shipped.
+
+### What the geometry actually is
+
+A swept handle does not end at its centreline. The solid ends on a **DISC
+perpendicular to the path's tangent**, so its deepest edge sits
+`section/2 · tilt` further into the wall than the centreline does, where
+`tilt = sqrt(1 - (n·t)²)` for the wall's outward normal `n` and the path's unit
+tangent `t`. On an ordinary mug handle that term is worth about **1.1 mm**,
+which is enough to invert the verdict on any end within a millimetre of the
+surface. `design_checks._cap_bite` computes it; `fusion_actions.sweep_handle`
+computes the same quantity from the other side.
+
+Measured, one scratch document per sample — a Ø11 bar swept onto a Ø85
+cylinder, ends at z=20 and z=80, bulging to x=80:
+
+| centreline at r | 43.0 | 43.4 | 43.5 | 43.6 | 43.8 | 44.0 |
+|---|---|---|---|---|---|---|
+| `_cap_bite` | +1.14 | +0.08 | +0.07 | −0.05 | −0.28 | −0.51 |
+| Fusion bodies | 1 | 1 | 1 | **2** | **2** | **2** |
+
+**The sign of the arithmetic and Fusion's own fuse/no-fuse boundary agree to
+0.05 mm.** That is the only reason any of this is arithmetic rather than a
+guess, and it is what the whole section rests on.
+
+### The three corrections
+
+**1. A join that fuses nothing leaves TWO BODIES, not one body in two lumps.**
+This was the stated justification for exporting `disjoint_lumps`, and it is
+false. A sweep-with-join whose ends stop short leaves a second body with the
+target's volume unmoved; `combine` on two disjoint solids leaves two bodies as
+well. So `_body_count_findings` is what catches that case — and its advice was
+actively wrong for it, telling the builder to *"combine them afterwards"* when
+a boolean cannot fuse what does not overlap and would leave two bodies again.
+It now names the cause. `disjoint_lumps` is kept for the reason
+`_literal_in_typed_slot` is kept: the claim is certain, the false-positive rate
+is zero by construction, and a check that never fires costs nothing — but it is
+no longer described as what guards this.
+
+**2. A centreline parked exactly ON the surface FUSES.** The first version of
+`_attachment_findings` blocked it on the grounds that "a surface has no
+thickness to hit". At r=42.5 on a Ø85 cylinder Fusion fuses and the body gains
+10,427.7 mm³, because the tube's end cap reaches 1.1 mm further in. That was a
+**false positive on correct work**, which is the failure this file guards
+hardest against, and it shipped in the first cut of this change. The check
+compares the cap's bite now, not the centreline, and `ATTACH_MIN_BITE_MM` (0.5)
+is the sliver band ABOVE the measured zero rather than a margin around it.
+
+**3. The body count does not catch the reported defect either — one end can
+fuse while the other hangs in mid-air.** This is the sharpest result of the
+run. Building `EXAMPLE_PLAN`'s mug both ways and intersecting the handle with
+the body to see *where* they actually share material:
+
+| | shared lumps | where |
+|---|---|---|
+| ends at r=35.9 / r=40.0 (corrected) | **2** | z 13.8–24.4 (135.4 mm³) and z 76.2–87.0 (143.5 mm³) |
+| ends both at r=40.0 (as it was) | **1** | z 76.5–87.1 (144.7 mm³) only |
+
+Both report **one body** and **one lump**. The old form's lower end shares
+*nothing* — it is the handle that does not meet the mug, and neither the body
+count nor the lump count can see it, because the top end fuses and carries the
+whole handle. **`_attachment_findings` is the only thing in the system that
+catches it**, which is the argument for having it at the gate rather than
+downstream.
+
+### The scale of it in the record
+
+Every logged mug tapers — `_form_findings` blocks a straight-sided revolve on a
+plan that declared a taper — so the wall is at a different radius at every
+height, and every logged plan states both handle ends at ONE radius anyway.
+Across the 25 logged plans that state a handle path, 50 attachment ends:
+
+| | ends |
+|---|---|
+| never reach the wall at all (D5, blocking) | **29** |
+| reach PAST the inner surface (D4, blocking) | **10** |
+| bite under half a millimetre (advisory) | 1 |
+| sound | 10 |
+
+Every one of the 25 plans has at least one bad end and seven have one of each —
+literally "the handle misses, or the handle goes through", in the same plan.
+That is the defect rate of the plans, not the error rate of the check.
+
+**The worked example carried it, which is why every plan has it.**
+`designPlannerAgent.EXAMPLE_PLAN` — the artifact six logged plans transcribed
+verbatim — put its arc at `(40,0,20)` to `(40,0,81)` on a Ø85→Ø72 body and
+asserted in its own step 3 that *"both ends sit inside the wall so the join
+takes"*. The wall is at r=37.4 at z=20. It now reads `(35.9,0,20)` through
+`(80,0,50.5)` to `(40,0,81)` — **two different radii, each 1.5 mm inside the
+wall at its own height** — and the table above is the proof that the change is
+real geometry rather than a tidier number.
+
+### The concept, which is what actually shipped
+
+`design_knowledge.ATTACHMENT` states it once for every agent that decides a
+design, in the vocabulary of any attachment rather than of handles: a lug, a
+boss, a rib, a spout, a foot, a bracket arm. Two solids that do not share a
+volume are two solids. So the piece runs INTO the body by 0.4–0.6 of the wall,
+never measured off the arriving piece (half a Ø12 bar is 6 mm; a mug wall is
+3.5), and the radius it is measured from is `r(z) = r_foot + (r_rim - r_foot)
+z / height`, evaluated **per attachment**. Then two strategies, and the plan
+says which:
+
+- **A. LAND ON THE SURFACE** — compute `r(z)` at each end, sink it in, and aim
+  along the wall's normal rather than straight in (`dx = embed / cos α`).
+- **B. OVERLAP AND TRIM** — run the piece deliberately too far in, join it, and
+  **re-cut the space that had to stay clear**. This is the general answer and
+  needs no taper arithmetic at all. `clear_void` is that operation, and what
+  makes it something a plan can commit to **in advance** is that on geometry
+  which landed correctly it removes **nothing**: measured, Fusion raises on a
+  cut that meets no material, the template catches it and reports *"the void
+  was already clear"*, and that is a PASS.
+
+Both cheatsheets carry it as a fundamentals section (`JOINING ONE FORM TO
+ANOTHER`), outside any `<<recipe:>>` region, because `run_script` is the
+ordinary path.
+
+### Two more things the live run taught
+
+**A shell offsets along the surface NORMAL, so a tapered vessel's interior is
+`r(z) - wall / cos α`, not `r(z) - wall`.** On the example mug that is 3.5082
+against 3.5, and the 0.008 mm is not academic: cutting the cavity at the naive
+figure shaved **168.77 mm³** off the wall and `clear_void` reported it as an
+intrusion, while the normal-offset figure found nothing to cut. Any code that
+derives an interior radius from a tapered exterior needs the `sec α`.
+
+**`groove` had the identical defect and the self-test found it.** It read
+`r_surface` off the BOUNDING BOX — the widest section — and its own comment
+claimed the error was in the safe direction. That is true of a cut and false of
+a raise: on a Ø70-rim / Ø62-foot tumbler the box reads r=35 while the surface
+at z=12 is at r=31.4, so the raised band landed 2.6 mm clear of the material
+and left a floating ring (**bodies 1 → 2**, caught by its own guard). It now
+takes `surface_dia_mm` — the diameter at the ring's own height — exactly as
+`sweep_handle` and `clear_void` do. That is the same concept found in a third
+place by running it, and it is the reason to believe the concept generalises
+rather than the handle being a special case.
+
+### Status against real Fusion
+
+`python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`
+and `clear_void` build, the vessel group leaves **1 body**, and the ring group
+leaves **1 body**. The one remaining failure is `pattern_rectangular`, which is
+the pre-existing quirk this file already documents (6 elements for a 2×1
+request) and deliberately refuses to fudge.
+
+**What was NOT exercised, and why.** The installed add-in points at the main
+checkout, and re-running the installer from a worktree repoints Fusion at that
+worktree — the hazard this file warns about, and it needs a Stop/Run in
+Fusion's own Add-Ins panel afterwards. So the run above drove the LIVE bridge
+with the client's paths aimed at the directory the installed add-in watches,
+which executes every template and every probe unchanged but leaves the add-in's
+own state export on the old code. `disjoint_lumps` therefore does not yet
+appear in a real `get_state`. The shipped `_lump_count` was lifted out of the
+add-in source by AST and executed against a live Fusion body on its own — 1 for
+a solid, `None` for an object without the collection — so the function is
+proved and only its wiring into the exported state is not. Reinstall and
+re-run the add-in before citing that field from a real run.
+
+All 13 mutations of this work fail the suite, including four that were MISSED on
+the first pass: the perpendicular embed (invisible on a mug's 4° taper, so it is
+driven on a steep cone where `sec α` is 1.118), the solved embed, the void's own
+taper (asserted from the PROFILE it draws, since `r_bot` survives in the
+rendering when the slot is ignored), and both `check_plan` / `check_geometry`
+call sites, which every function-level assertion passed without.
+
+### Two traps, and both were live
+
+**A test that demanded the defect.** `test_cheatsheet` asserted the SWEEP
+recipe's two arc ends sat at the SAME x — "the same depth in the wall" — which
+is right only for a cylinder. Every vessel here tapers, so the assertion
+required the recipe to teach one radius for two different walls. It now parses
+the wall radius the recipe states per height (`r(12) = 36.82`) and checks the
+DEPTH is equal while the x differs. The neighbouring profile check had the same
+shape: `max(ys) == 0` on every `poly` is right for a body revolve and wrong for
+a **cavity cut**, which legitimately starts at the top of the floor — it is
+`<= 0` now.
+
+**A parser that could not read the fix.** `_handle_geometry` found the ends as
+"the unique pair of points differing on exactly one axis" — which is only true
+when both ends are at the same radius, i.e. only for the defect. A correctly
+stated handle differs on two axes and parsed as **nothing**, so the instruction
+to state each end properly would have switched off the opening floor, the width
+check and the vertical reach. `_ends_by_bulge` identifies the middle by what a
+handle IS — strictly past both ends on the standoff axis, strictly between them
+along the span — with the tiebreak that both ENDS land on the same wall, so the
+pairing whose standoff values are closest is the arc. `_arc_reach` was
+generalised to the circumcentre through three points for the same reason.
+`HandlePath` carries `attach_lo` and `attach_hi`: **two** numbers, because the
+wall has two radii.
 
 ## The handle went INTO the mug, because the action knew the bar and not the wall
 

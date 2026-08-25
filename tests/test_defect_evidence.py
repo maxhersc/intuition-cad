@@ -117,6 +117,19 @@ section("D5 DISJOINT — separate bodies that should be one")
 two = state_text([body("MugBody"), body("Handle", volume_cm3=8.0)])
 check("body count is visible", "Bodies (2)" in two)
 check("each body is named", "MugBody" in two and "Handle" in two)
+# AND THE HALF THE BODY COUNT CANNOT SEE. Fusion does not fail a join between
+# two solids that never overlap — it hands back ONE body holding two lumps
+# that do not touch. The count reads 1, the box is the size the handle makes
+# it, the volume went up by the whole tube, and the part is in two pieces. A
+# reviewer told to check the part is one piece needs that number in the state
+# it is shown, or the check reaches nobody.
+apart = state_text([body("MugBody", disjoint_lumps=2)])
+check("a body in disconnected pieces says so in the state",
+      "DISCONNECTED" in apart, apart)
+check("  ...and one connected piece adds no noise",
+      "DISCONNECTED" not in state_text([body("MugBody", disjoint_lumps=1)]))
+check("  ...and an unreported count is silent, not a false all-clear",
+      "DISCONNECTED" not in state_text([body("MugBody", disjoint_lumps=None)]))
 
 section("D6 WRONG STANCE — can it stand, and which way is up?")
 check("no flat base is called out explicitly",

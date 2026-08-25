@@ -197,6 +197,86 @@ a derivation outranks a guess; and there is no tier below that a plan may use.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Attachment — where two pieces meet, which nothing was measuring either
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# FUNCTIONAL_FIT above is about the space a part leaves. This is about the
+# place two pieces of it touch, and it is the same kind of hole in the
+# knowledge: every rule in this file sizes ONE form, and a handle, a boss, a
+# lug, a spout, a bracket arm and a foot are all a SECOND form landing on the
+# first. Nothing said how they land, so every plan on record guessed — and the
+# guess is visible in the numbers. Of the 23 logged plans that state a handle
+# path, three put an end where there is no wall for it to land in: two stated
+# both ends at the RIM radius of a body they had just tapered (9.3 mm of thin
+# air at the lower end on one of them), and one stated both ends exactly ON the
+# surface, which touches along a line and fuses nothing.
+#
+# The failure has two faces and they are the same mistake: the piece stops
+# short of the body, or it carries on through it into a space that had to stay
+# clear. Both come of aiming at a SURFACE — which is a thing with no thickness,
+# so you cannot hit it — instead of aiming at an OVERLAP.
+
+ATTACHMENT = """
+WHERE TWO PIECES MEET, THEY MUST OVERLAP — CONTACT IS NOT CONNECTION
+A handle, a lug, a boss, a spout, a rib, a bracket arm, a foot: each is a
+second form landing on the first, and how it lands is a dimension of the
+design like any other. State it. Two pieces that merely touch share a line or
+a point, not a volume, and a modelling kernel fuses NOTHING across it — the
+operation reports success and the part comes out in pieces that fall apart the
+moment it is made. So the piece has to run INTO the body, and how far is a
+number the plan owns:
+    OVERLAP (each end)  0.4 – 0.6 x the wall it lands in, and never the whole
+                        wall. On a 4 mm wall that is 1.5 – 2.5 mm.
+    and NEVER measured off the arriving piece. Half a Ø12 bar is 6 mm; a mug
+    wall is 4. Sink the bar by its own half-thickness and it comes out inside
+    the cup.
+
+THE SURFACE IT LANDS ON HAS AN ANGLE, AND THE ANGLE IS THE HALF THAT GETS
+MISSED. A body that tapers, waists, swells or curves does not have "a
+diameter" — it has a different one at every height, and an attachment states
+one number for a place where the answer is a function:
+    on a straight-line taper   r(z) = r_foot + (r_rim - r_foot) x z / height
+    the wall's outward normal is tilted from horizontal by
+        alpha = atan((r_rim - r_foot) / height)
+Both ends of a handle sit at DIFFERENT heights, so they sit at DIFFERENT
+radii, and one radius cannot serve both. Ø88 rim to Ø65 foot over 98 puts the
+wall 3.5 mm further in at z=18 than at z=80: state one radius for both ends
+and the near end buries 3.5 mm too deep while the far end floats 3.5 mm clear
+of anything — on a 4 mm wall, one end through into the cavity and the other
+attached to air. Give every attachment its OWN radius, computed at ITS OWN
+height, and aim it along the wall's normal there rather than straight in.
+
+WHICH LEAVES TWO WAYS TO BUILD IT, AND BOTH ARE LEGITIMATE. Choose one and
+say which in the step:
+
+  A. LAND ON THE SURFACE. Compute r(z) at each attachment, put the end
+     0.4–0.6 wall inside it, and angle the end to meet the wall square. Exact,
+     one operation, and it needs the surface to be one you can write down —
+     a cylinder, a straight taper, an arc whose radius you chose.
+
+  B. OVERLAP AND TRIM — build it deliberately TOO FAR IN, then remove what
+     you over-built. Run the piece well past the surface so it certainly
+     intersects whatever the wall really is, join it, and then RE-CUT the
+     space that had to stay clear: revolve the cavity profile again as a cut,
+     or extrude a sketch of the clear zone and cut with it. The re-cut removes
+     exactly the intrusion and nothing else, and on a piece that landed
+     correctly it removes nothing at all — so it is safe to run either way.
+     Use this whenever the surface is curved, splined, already filleted, or
+     simply not worth deriving: it converts a two-sided precision problem
+     ("must not miss, must not break through") into a one-sided robust one.
+
+  Strategy B is the general answer and A is the tidy one. A part with an
+  interior that must stay clear — any vessel, any bore, any slot, any
+  clearance the article needs — should say in its steps that the void is
+  re-cut after the last feature that could reach into it.
+
+CHECK IT, DO NOT ASSUME IT. A join that failed and a join that worked look
+identical from outside, so name in the step what the build should read back:
+one body, ONE CONNECTED PIECE (a body in two disconnected lumps is a join that
+never happened), and the void still the size the plan gave it.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Object families — typical real-world dimensions, so nothing is invented cold
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -660,6 +740,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     PROPORTION,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
+    ATTACHMENT,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     SIGNATURE_MOVES,
@@ -692,6 +773,7 @@ __all__ = [
     "DESIGN_METHOD",
     "DESIGN_DERIVATION",
     "FUNCTIONAL_FIT",
+    "ATTACHMENT",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",

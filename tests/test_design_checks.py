@@ -1076,9 +1076,12 @@ def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
            # base, and OPEN at the top — the last one matters because a sealed
            # cavity weighs the same as an open one and is the defect
            # `top_opening_mm2` exists to catch.
+           # `disjoint_lumps` 1 for the same reason as `fillet_radii_mm`
+           # below: a CURRENT bridge reports it, and leaving it out would put
+           # the out-of-date-add-in D0 on every fixture in this module.
            "bodies": [dict({"name": "MugBody", "volume_cm3": 90.0,
                             "bbox_fill": 0.31, "base_footprint_mm2": 2827.4,
-                            "top_opening_mm2": 4778.4},
+                            "top_opening_mm2": 4778.4, "disjoint_lumps": 1},
                            **(bodies or {}))],
            # A CURRENT bridge reports its fillet radii. Without this every
            # fixture below carries a Fillet1 in the timeline and no radius for
@@ -1089,6 +1092,167 @@ def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
         out["timeline"] = list(timeline)
     out.update(rest)
     return out
+
+
+section("D5 — where the handle MEETS the body, which nothing ever measured")
+
+# The reported failure, in the user's own words: "the handle either doesn't
+# meet the body of the mug, or the handle goes through." Those are not two
+# bugs. They are one plan, seen from its two ends: on a body that tapers, the
+# wall is at a different radius at every height, so a handle stated at ONE
+# radius buries its lower end through the wall and into the cup while its
+# upper end floats clear of the body and fuses nothing — or the other way
+# round, depending which radius was picked.
+#
+# 25 of the 25 logged plans that state a handle path do exactly this, and so
+# did `designPlannerAgent.EXAMPLE_PLAN`, which six of them transcribed.
+def taper_plan(step4, **over):
+    fields = {"archetype": "Coffee mug",
+              "stance": "Stands on XY, H95 x Ø85, 4 deg taper narrowing to a "
+                        "Ø72 foot"}
+    fields.update(over)
+    return plan(envelope=(128, 85, 95),
+                steps=["1. Create user parameters.",
+                       "2. Sketch the half-profile on XZ: Ø85 at the rim "
+                       "tapering to a Ø72 foot; revolve 360 deg -> 'MugBody'.",
+                       "3. Shell 'MugBody' with the top face removed, wall "
+                       "3.5 mm.",
+                       step4,
+                       "5. Fillet the rim R2 and chamfer the base."],
+                params=(("body_dia", 85), ("foot_dia", 72),
+                        ("body_height", 95), ("wall", 3.5),
+                        ("handle_section", 11)),
+                **fields)
+
+
+ONE_RADIUS = ("4. Sketch the handle path as an arc from (40,0,20) through "
+              "(80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined "
+              "to 'MugBody'.")
+# Ø85 at the rim over 95 mm to a Ø72 foot puts the wall at r=37.4 at z=20 and
+# r=41.5 at z=81. Each end sunk 1.5 mm into the wall AT ITS OWN HEIGHT: 35.9
+# and 40.0. This is the corrected EXAMPLE_PLAN, and it must be silent.
+PER_END = ("4. Sketch the handle path as an arc from (35.9,0,20) through "
+           "(80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined "
+           "to 'MugBody'.")
+
+# END TO END through check_plan, not through _attachment_findings — every
+# assertion written against the function alone passes with the call site
+# deleted, which is the miss this suite keeps recording for `_settle` and for
+# `format_history`. The call-site mutation is caught only here.
+_one = check_plan(taper_plan(ONE_RADIUS))
+check("one radius for two different walls is BLOCKED at the gate",
+      "D5" in blocking(_one), [f.code for f in _one])
+check("  ...naming the radius stated and the radius the wall is really at",
+      any("r=37.4" in f.text and "r=40" in f.text for f in _one),
+      [f.text[:90] for f in _one])
+check("  ...and reporting how far short of the material the cap stops",
+      any("SHORT of the material" in f.text for f in _one))
+check("  ...and saying the ends must differ, which is what a taper needs",
+      any("DIFFERENT distances from the axis" in f.text for f in _one))
+check("  ...and offering the trim strategy as the way out that needs no taper "
+      "arithmetic",
+      any("re-cut the interior" in f.text for f in _one))
+
+# The other direction, and the one that matters most: a plan that states each
+# end at its own height's radius must be COMPLETELY silent. A check that
+# blocked both would detect nothing while scoring full marks.
+_per = check_plan(taper_plan(PER_END))
+check("a handle stated per-end, each just inside its own wall, is silent",
+      not [f for f in _per if f.code in ("D4", "D5")],
+      [f.text[:100] for f in _per if f.code in ("D4", "D5")])
+# ...which the parser has to be able to READ at all. Ends at different radii
+# differ on TWO axes, and the rule that found the ends — "the unique pair
+# differing on exactly one axis" — could not see them. The instruction to
+# state each end correctly would have switched off every handle check.
+_ok_path = design_checks._handle_geometry(PER_END)
+check("  ...because an arc with ends at DIFFERENT radii parses at all",
+      _ok_path is not None and _ok_path.attach_lo is not None,
+      str(_ok_path))
+check("  ...with the ends still identified, not the first two points listed",
+      _ok_path is not None and _ok_path.span_top == 81
+      and _ok_path.clear_span == 50, str(_ok_path))
+check("  ...and each end's own attachment radius read off separately",
+      _ok_path is not None and abs(_ok_path.attach_lo - 35.9) < 1e-9
+      and abs(_ok_path.attach_hi - 40.0) < 1e-9, str(_ok_path))
+check("  ...and the arc's reach still measured through all three points",
+      _ok_path is not None and abs(_ok_path.reach - 80.0) < 0.05,
+      str(_ok_path.reach if _ok_path else None))
+
+# The through-the-wall half. Both ends at r=33 is inside the inner surface at
+# both heights (37.4 - 3.5 = 33.9 and 41.5 - 3.5 = 38.0), so the bar is in
+# the cup.
+_through = check_plan(taper_plan(
+    "4. Sketch the handle path as an arc from (34,0,20) through (80,0,50.5) "
+    "to (34,0,81); sweep a Ø11 circle along it, joined to 'MugBody'."))
+check("an end past the INNER surface is blocked as well",
+      "D4" in blocking(_through), [f.code for f in _through])
+check("  ...saying the lump it leaves is invisible from outside",
+      any("inside the part" in f.text for f in _through))
+
+# A straight-sided body is the case where one radius IS right, so the check
+# must be judging the wall rather than the taper.
+#
+# AND THE BOUNDARY IS THE END CAP, NOT THE CENTRELINE, which is the correction
+# real Fusion forced. A centreline parked exactly ON the surface still fuses,
+# because the swept solid ends on a DISC perpendicular to the tangent and its
+# deepest edge sits `section/2 x tilt` further in — about 1.1 mm here. This
+# check first blocked that case on the grounds that "a surface has no
+# thickness to hit", and Fusion 2704.1.53 disagreed: at r=42.5 on a Ø85
+# cylinder the join takes and the body gains 10,427.7 mm3.
+#
+# The measurement, one scratch document per sample, Ø11 bar, ends z=20/80,
+# bulging to x=80 (`_cap_bite` for the same geometry in brackets):
+#     r=43.0 [+1.14] 1 body   r=43.4 [+0.08] 1 body   r=43.5 [+0.07] 1 body
+#     r=43.6 [-0.05] 2 BODIES r=43.8 [-0.28] 2 BODIES r=44.0 [-0.51] 2 BODIES
+# The sign of `_cap_bite` and Fusion's own fuse/no-fuse boundary agree to
+# 0.05 mm, which is the only reason this is arithmetic rather than a guess.
+STRAIGHT = dict(stance="Stands on XY, H95 x Ø85, vertical sides, no taper")
+
+
+def straight_at(attach):
+    return check_plan(taper_plan(
+        f"4. Sketch the handle path as an arc from ({attach},0,20) through "
+        f"(80,0,50.5) to ({attach},0,81); sweep a Ø11 circle along it, "
+        f"joined.", **STRAIGHT))
+
+
+_tangent = straight_at(42.5)
+check("a centreline parked ON the surface is NOT blocked — Fusion fuses it",
+      not blocking(_tangent),
+      [f.text[:110] for f in _tangent])
+check("  ...nor is one a whole millimetre outside it",
+      not blocking(straight_at(43.4)),
+      [f.text[:110] for f in straight_at(43.4)])
+# ...and just past the measured boundary, where Fusion leaves two bodies.
+check("  ...while one the cap cannot reach from IS blocked",
+      "D5" in blocking(straight_at(43.6)),
+      [f.code for f in straight_at(43.6)])
+check("  ...as is the 6 mm miss the record actually contains",
+      "D5" in blocking(straight_at(48.5)))
+check("  ...saying the sweep leaves the handle as a SECOND body",
+      any("SECOND BODY" in f.text for f in straight_at(48.5)))
+_inside = straight_at(41.0)
+check("  ...and ends properly sunk into it are silent",
+      not [f for f in _inside if f.code in ("D4", "D5")],
+      [f.text[:100] for f in _inside if f.code in ("D4", "D5")])
+# A recessed foot RING is a detail cut into the underside, not the body's
+# silhouette. Reading one as a taper would invent 6.5 mm of lean on a
+# straight-sided mug and report a fault in a correct plan — 20260821_010418
+# carries exactly that pair of parameters.
+_ring = check_plan(plan(
+    envelope=(128, 85, 95),
+    stance="Stands on XY, H95 x Ø85, vertical sides, no taper",
+    steps=["1. parameters", "2. revolve a straight Ø85 profile -> 'MugBody'",
+           "3. shell it, top face removed, wall 3.5",
+           "4. Sketch the handle path as an arc from (41,0,20) through "
+           "(80,0,50.5) to (41,0,81); sweep a Ø11 circle along it, joined.",
+           "5. cut a Ø70 foot recess 1.5 deep in the base",
+           "6. fillet the rim R2"],
+    params=(("body_dia", 85), ("foot_outer_dia", 78), ("foot_inner_dia", 70),
+            ("body_height", 95), ("wall", 3.5))))
+check("a recessed foot RING is not read as a taper",
+      not [f for f in _ring if f.code in ("D4", "D5")],
+      [f.text[:110] for f in _ring if f.code in ("D4", "D5")])
 
 
 section("check_geometry is silent when there is nothing to measure")
@@ -1124,6 +1288,33 @@ check("a plan that describes a lid is not blocked for having two",
       "D5" not in blocking(check_geometry(lid, two)))
 check("nor is one whose spec calls it an assembly",
       "D5" not in blocking(check_geometry(plan(), two, {"part": "hinge assembly"})))
+
+section("D5 built — ONE body, in pieces that do not touch")
+
+# The measured half of the same defect, and the stronger of the two: it needs
+# no plan, no taper arithmetic and no parse. Fusion does not FAIL a join
+# between two solids that never overlap — it returns one BRepBody holding two
+# lumps that do not touch — so the body COUNT reads 1, the bounding box is the
+# size the handle makes it, and the volume went up by the whole swept tube.
+# Every check written before this one passes it.
+_apart = check_geometry(plan(), state({"disjoint_lumps": 2}))
+check("a body in two disconnected lumps is blocked", "D5" in blocking(_apart),
+      [f.code for f in _apart])
+check("  ...naming the cause a builder can act on",
+      any("attached to a surface instead of INTO it" in f.text
+          for f in _apart))
+check("  ...and it is not the body COUNT that catches it",
+      "D5" not in blocking(check_geometry(plan(), state())),
+      "one connected body must stay silent")
+# `None` is could-not-tell, not one-connected-piece. Reading it as 1 would let
+# exactly this defect through on any bridge too old to report the field, which
+# is the degradation rule the whole module follows — and D0 says so separately.
+_older = check_geometry(plan(), state({"disjoint_lumps": None}))
+check("an unreported lump count is NOT read as one connected piece",
+      "D5" not in blocking(_older), [f.code for f in _older])
+check("  ...and is reported as a check that could not run",
+      "D0" in {f.code for f in _older}, [f.code for f in _older])
+
 
 section("D4 built — a vessel that was never hollowed")
 lump = check_geometry(plan(), state({"bbox_fill": 0.78}))
@@ -1234,8 +1425,9 @@ BOTTLE = plan("Water bottle", (60, 60, 219.3),
 swapped = check_geometry(BOTTLE, state({"base_footprint_mm2": 530.93,
                                         "top_opening_mm2": 2463.01}))
 check("the observed swap is blocked", "D6" in blocking(swapped))
+swapped_d6 = next(f for f in swapped if f.code == "D6")
 check("  ...and names both ends, not just one",
-      "60 mm body" in swapped[-1].text and "28 mm neck" in swapped[-1].text)
+      "60 mm body" in swapped_d6.text and "28 mm neck" in swapped_d6.text)
 CORRECT = check_geometry(BOTTLE, state({"base_footprint_mm2": 2650.0,
                                         "top_opening_mm2": 450.0}))
 check("a correctly stacked body+neck (wide footprint, narrow opening) is silent",

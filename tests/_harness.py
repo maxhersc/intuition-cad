@@ -20,12 +20,21 @@ def section(title: str) -> None:
     print(f"\n═══ {title} ═══")
 
 
-def check(label: str, condition, detail: str = "") -> bool:
-    """Record one assertion. Returns the condition so callers can branch."""
+def check(label: str, condition, detail="") -> bool:
+    """Record one assertion. Returns the condition so callers can branch.
+
+    *detail* is coerced to a string rather than required to be one. Callers
+    routinely pass a list of finding texts, which is the most useful thing to
+    see when an assertion fails — and which used to raise a TypeError inside
+    this function the moment the list was non-empty, taking the whole module
+    down mid-run and reporting every check below it as if it had never been
+    written.
+    """
     global _total
     _total += 1
     ok = bool(condition)
-    print(f"{'PASS' if ok else 'FAIL'}  {label}{('  — ' + detail) if detail else ''}")
+    shown = f"  — {detail}" if detail else ""
+    print(f"{'PASS' if ok else 'FAIL'}  {label}{shown}")
     if not ok:
         _failures.append(label)
     return ok

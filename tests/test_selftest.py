@@ -579,6 +579,42 @@ import fusion_actions as _fa  # noqa: E402
 import fusion_selftest as _cat  # noqa: E402
 
 _cat_ids = {a for _label, _n, steps in _cat.CATALOG_GROUPS for a, _ in steps}
+
+# THE FIXTURE MUST NOT ITSELF CARRY THE DEFECT. Every group here is executed
+# against real Fusion and judged on its body count, and a body count cannot
+# see a join that fused nothing — so a fixture attaching a handle at ONE
+# radius on a body that tapers passes while building a mug with the handle
+# floating beside it. That is precisely what this fixture used to do: a
+# Ø85-rim / Ø72-foot revolve with `attach_dia_mm` 80 for both ends, which is
+# 3.2 mm inside the wall at the top and 3.2 mm outside it at the bottom.
+_sweeps = [args for _l, _n, steps in _cat.CATALOG_GROUPS
+           for action, args in steps if action == "sweep_handle"]
+check("the swept-handle fixture states a diameter for EACH attachment height",
+      bool(_sweeps)
+      and all(a.get("attach_dia_bottom_mm") not in (None, a["attach_dia_mm"])
+              for a in _sweeps),
+      f"{_sweeps} — one radius cannot land in two different walls")
+# And the body it lands on has to be the body those diameters describe, or the
+# fixture is only self-consistent. r(z) = foot/2 + (rim - foot)/2 x z / height.
+_vessel = next((steps for _l, _n, steps in _cat.CATALOG_GROUPS
+                if any(a == "sweep_handle" for a, _ in steps)), [])
+_rev = next((args for a, args in _vessel if a == "revolve_profile"), None)
+_swp = next((args for a, args in _vessel if a == "sweep_handle"), None)
+
+
+def _wall_r(z):
+    lo, hi = _rev["foot_dia_mm"] / 2.0, _rev["rim_dia_mm"] / 2.0
+    return lo + (hi - lo) * z / _rev["height_mm"]
+
+
+check("  ...and each one is the body's OWN diameter at that height",
+      _rev is not None and _swp is not None
+      and abs(_swp["attach_dia_mm"] / 2 - _wall_r(_swp["top_z_mm"])) < 0.1
+      and abs(_swp["attach_dia_bottom_mm"] / 2
+              - _wall_r(_swp["bottom_z_mm"])) < 0.1,
+      f"wall is at r={_wall_r(_swp['bottom_z_mm']):.2f} and "
+      f"r={_wall_r(_swp['top_z_mm']):.2f}" if _rev and _swp else "no fixture")
+
 check("every catalog action has a fixture in the self-test",
       _cat_ids == set(_fa.ids()),
       f"never executed: {sorted(set(_fa.ids()) - _cat_ids)}")

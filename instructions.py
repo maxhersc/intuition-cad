@@ -490,6 +490,16 @@ sketch.sketchCurves.sketchFittedSplines.add(points)
 # that, end plane at r=36.5 against an inner wall at 38.5, and reported success.
 #     embed = min(section/2, wall/2)        1-2 mm on any real mug
 #     worked below: wall 3.5, Ø11 bar -> embed = min(5.5, 1.75) = 1.75
+# AND THE BODY IS AT A DIFFERENT RADIUS AT EACH END'S OWN HEIGHT. A tapered,
+# waisted or flared body has no single "diameter" -- it has one per height:
+#     r(z) = r_foot + (r_rim - r_foot) * z / height
+# Ø85 at the rim over 95 mm to a Ø72 foot -> r(12) = 36.82, r(84) = 41.75, a
+# 4.9 mm difference against a 3.5 mm wall. So ONE radius for both ends cannot
+# work: put both at the rim's and the lower end floats clear of the body and
+# fuses nothing; put both at the foot's and the upper end comes through the
+# wall into the cavity. That is the whole of "the handle misses, or the handle
+# goes through", and it is one mistake, not two. Subtract the embed from EACH
+# END'S OWN r(z), so the two path ends sit at DIFFERENT distances from the axis.
 # KEEP THE ARC NEAR A SEMICIRCLE too. The end cap is perpendicular to the
 # tangent, so it is a tilted DISC and the tilt digs deeper than embed. For
 # sagitta s (reach + embed) and half-chord h (half the span), R = (s*s + h*h)
@@ -498,9 +508,10 @@ sketch.sketchCurves.sketchFittedSplines.add(points)
 # embed + (section/2) * |R - s| / R and it must stay under the wall; spanning
 # the attachments about 2*(reach+embed) apart makes the caps meet it square.
 # THE PATH IS A CENTRELINE, so the opening a plan states is the bulge MINUS
-# half the section -- a Ø85 mug wanting a 30 mm opening bulges to 42.5+30+5.5.
+# half the section -- measured off the wall at MID-height, r(48) = 39.28, which
+# is where the gap is tightest: a 30 mm opening bulges to 39.28 + 30 + 5.5.
 path_sketch.sketchCurves.sketchArcs.addByThreePoints(
-    p3d(42.5 - 1.75, -12), p3d(42.5 + 35.5, -48), p3d(42.5 - 1.75, -84))
+    p3d(36.82 - 1.75, -12), p3d(39.28 + 30 + 5.5, -48), p3d(41.75 - 1.75, -84))
 # THE SECTION GOES IN AS A RADIUS. addByCenterRadius takes the radius, so a
 # plan asking for a Ø11 rod gives mm(5.5) -- halve it here and nowhere else.
 # 6 of the 7 logged handle sweeps passed the DIAMETER straight through and
@@ -517,6 +528,12 @@ sweeps.add(sweepInput)
 # handle ends up standing above the rim of the vessel it belongs to.
 bb = root.bRepBodies.item(0).boundingBox
 print('top mm', round(bb.maxPoint.z * 10, 1))   # compare with the body height
+# A JOIN THAT FUSED NOTHING LEAVES A SECOND BODY -- verified against Fusion
+# 2704.1.53, where a swept handle whose ends stop short of the wall came back
+# as two bodies with the mug's own volume unchanged. So 2 above means the
+# handle never reached the material, and a combine will not rescue it: a
+# boolean cannot fuse what does not overlap. Move the ends INTO the wall.
+print('lumps', root.bRepBodies.item(0).lumps.count)   # 1 = one piece
 
 ─── LOFT ─────────────────────────────────────────────────────────────────────
 

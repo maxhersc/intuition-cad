@@ -279,6 +279,9 @@ def _body_info(body):
         # Holes THROUGH the solid: 0 means a handle came out a plate, not a
         # loop you can get fingers through.
         "through_holes":      _genus(body),
+        # How many DISCONNECTED pieces this one body is in. 1 is a part;
+        # more than 1 is a part that falls apart when it is made.
+        "disjoint_lumps":     _lump_count(body),
         "max_overhang_deg":   _max_overhang_deg(body),
         "bounding_box_mm": {
             "min": [round(bb.minPoint.x * 10, 3),
@@ -315,6 +318,36 @@ def _param_info(param):
         "unit":       param.unit,
         "comment":    param.comment or "",
     }
+
+
+def _lump_count(body):
+    """How many disconnected pieces this body is in, or None if it cannot say.
+
+    A body in more than one lump is a body in more than one PIECE: they share
+    no material and nothing holds them together, so the part falls apart the
+    moment it is made. It is a COUNT rather than a measurement, so there is no
+    threshold to argue about and no tolerance to get wrong.
+
+    IT HAS NEVER BEEN SEEN TO FIRE, and that is worth stating rather than
+    assuming. This was added believing a join between two solids that do not
+    overlap returns ONE body holding two lumps. Measured against Fusion
+    2704.1.53 it does not: a swept handle whose ends stop short of the wall is
+    left as a SECOND BODY, and a `combine` join of two disjoint solids leaves
+    two bodies as well. So the BODY COUNT is what catches that failure, not
+    this. Kept anyway, for the reason `_literal_in_typed_slot` is kept in
+    `llm.check_script`: the claim is certain rather than heuristic, the
+    false-positive rate is zero by construction, and a check that never fires
+    costs nothing.
+
+    None when the collection is not available, so an older or unusual body
+    reads as "could not tell" rather than as one connected piece — silence
+    from a check that never ran must not pass for a clean result.
+    """
+    try:
+        count = body.lumps.count
+    except Exception:
+        return None
+    return count if isinstance(count, int) and count > 0 else None
 
 
 def _genus(body):

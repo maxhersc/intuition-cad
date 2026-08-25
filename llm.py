@@ -899,6 +899,17 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += f"  {holes} hole(s) through it"
                 if holes == 0:
                     extra += " (a handle here would be a SLAB, not a loop)"
+            # IS IT ONE PIECE? More than one lump means the body is in
+            # pieces that share no material. Measured against Fusion
+            # 2704.1.53 this does NOT happen when a join fails to overlap —
+            # that leaves a second BODY, which the body list above already
+            # shows — so this has never been seen to fire. Printed anyway,
+            # because a part in pieces is unmakeable and the line costs
+            # nothing on every part that is fine.
+            lumps = b.get("disjoint_lumps")
+            if isinstance(lumps, int) and not isinstance(lumps, bool) and lumps > 1:
+                extra += (f"  IN {lumps} DISCONNECTED PIECES (a join that "
+                          f"never happened — these do not touch)")
             overhang = b.get("max_overhang_deg")
             if isinstance(overhang, (int, float)) and not isinstance(overhang, bool):
                 extra += f"  worst overhang {overhang:g}° from vertical"
