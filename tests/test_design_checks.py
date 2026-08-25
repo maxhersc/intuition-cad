@@ -1831,4 +1831,142 @@ for bad_state in (None, {}, {"bodies": "nope"}, {"bodies": [None]},
     check(f"check_geometry survives {json.dumps(bad_state, default=str)[:30]!r}",
           isinstance(check_geometry(plan(), bad_state), list))
 
-raise SystemExit(report(min_checks=355))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("a member too thin to carry what hangs off it")
+# Every other check in this file measures a space — the opening, the cavity,
+# the wall, the envelope. 20260825_180936 shipped a Ø3 rod holding a 400 ml mug
+# and cleared all of them, and was reported as "the handle is really skinny".
+#
+# Replayed over all 58 plans in the logged record this fires ONCE, on that
+# run's final plan, which is the standard this module sets for a blocking
+# check: the defect caught and every correct plan silent.
+
+MUG_WALL = 3.0
+
+
+def member(section_mm, name="handle_section", wall=MUG_WALL, extra=()):
+    """The motivating plan reduced to the two numbers that decide it."""
+    params = [("body_dia", 85), ("body_height", 95), (name, section_mm)]
+    if wall is not None:
+        params.append(("wall", wall))
+    return plan(params=tuple(params) + tuple(extra))
+
+
+# --- the defect, exactly as it was logged -----------------------------------
+found = design_checks._member_findings(member(3.0))
+check("Ø3 handle on a 3 mm wall blocks", blocking(found) == ["D8"])
+check("it is reported as D8 (unmakeable), not D3",
+      all(f.code == "D8" for f in found))
+
+# The sentence that stops the loop that produced the defect. That run's gate
+# prescribed "reduce handle diameter to <= wall thickness (e.g. Ø3 mm)" and the
+# next plan copied it; a finding saying only "too thin" sends the planner
+# straight back into the same trade.
+text = found[0].text.lower()
+check("the finding names the EMBED as the lever, not the section",
+      "embed" in text)
+check("the finding says thinning the member buys nothing",
+      "thinning" in text)
+check("the finding quotes the 0.4-0.6 overlap rule", "0.4" in text)
+
+# --- correct plans stay silent ----------------------------------------------
+# The gate REJECTED this one and it is sound: Ø9 is wall x 3 exactly, the
+# derivation DESIGN_DERIVATION teaches. A check that fired here would be
+# endorsing the reasoning that caused the defect.
+check("Ø9 on a 3 mm wall is silent (wall x 3, the rule)",
+      design_checks._member_findings(member(9.0)) == [])
+check("Ø12 on a 4 mm wall is silent",
+      design_checks._member_findings(member(12.0, wall=4)) == [])
+check("Ø6 on a 4 mm wall is silent — thin, but it works, not broken",
+      design_checks._member_findings(member(6.0, wall=4)) == [])
+
+# A section stated as a RADIUS is half the number that has to clear the floor.
+# The record's own case (section_radius 6.0 on wall 4) lands EXACTLY on the
+# floor and so passes either way — it cannot demonstrate the doubling. This one
+# can: 5 read as a diameter is under the 6.0 floor and would fire falsely.
+check("section_radius 5 on a 4 mm wall is silent (it is a Ø10 rod)",
+      design_checks._member_findings(
+          member(5.0, name="section_radius", wall=4)) == [])
+check("...and firing here is what the doubling prevents",
+      design_checks._member_findings(
+          member(5.0, name="section_dia", wall=4)) != [])
+
+# The stiffener exception, which runs the opposite way: a rib is deliberately
+# 40-60% of the wall it braces, because a rib as thick as its wall sinks the
+# surface. Reporting one as starved reports a fault in correct work.
+# `rib_section` is the case that makes the exclusion load-bearing: `section`
+# alone is enough to name a member (the record carries `section_dia` with no
+# noun at all), so without the stiffener test a correctly-thin rib fires.
+for stiffener in ("rib_thickness", "fin_thickness", "gusset_thickness",
+                  "web_thickness", "rib_section", "web_section",
+                  "handle_rib_thickness"):
+    check(f"{stiffener} at 40% of wall is silent",
+          design_checks._member_findings(
+              member(1.6, name=stiffener, wall=4)) == [])
+
+# An opening is not a section. On the motivating plan `handle_span` and
+# `handle_depth` are the two dimensions of the OPENING, sized by HUMAN_FACTORS
+# under a different rule and already checked by _parameter_findings.
+for opening in ("handle_span", "handle_depth", "handle_width"):
+    check(f"{opening} is not read as a cross-section",
+          design_checks._member_findings(
+              member(9.0, extra=((opening, 2.0),))) == [])
+
+# A diameter that is not a member's. These are the ordinary contents of any
+# vessel plan's parameter table and none of them is a piece of solid.
+for other in ("body_dia", "foot_dia", "neck_dia", "hole_dia", "bore_dia",
+              "rim_dia", "inner_dia"):
+    check(f"{other} is not read as a member",
+          design_checks._member_findings(
+              member(9.0, extra=((other, 2.0),))) == [])
+
+# Tokens, never substrings: `post` is inside `position` and `rod` inside
+# `product`, and these are names written by a model rather than a fixed list.
+for innocent in ("position_dia", "product_thickness", "warm_dia"):
+    check(f"{innocent} does not match a member noun by substring",
+          design_checks._member_findings(
+              member(9.0, extra=((innocent, 1.0),))) == [])
+
+# --- the absolute floor, when the plan states no wall ------------------------
+# PROCESS_RULES' own ladder: 0.8 is what will merely print, 3 is what takes a
+# load. A member IS the structural case, so it gets the structural number.
+check("Ø2 leg with no wall stated blocks on the absolute floor",
+      blocking(design_checks._member_findings(
+          member(2.0, name="leg_dia", wall=None))) == ["D8"])
+check("Ø4 leg with no wall stated is silent",
+      design_checks._member_findings(
+          member(4.0, name="leg_dia", wall=None)) == [])
+
+# The rule is general — it is not a rule about handles. These are the members
+# the knowledge names, and every one of them carries a load.
+for noun in ("hook", "pull", "lug", "arm", "leg", "stem", "spoke", "prong",
+             "strut", "post", "rod", "spout"):
+    check(f"a starved {noun} blocks too",
+          blocking(design_checks._member_findings(
+              member(2.0, name=f"{noun}_dia", wall=None))) == ["D8"])
+
+# --- the call site, which every function-level check above passes without ----
+# The miss this file records for the settled-row chip at _settle and
+# format_history at run_builder: assert the entry point, not the helper.
+check("check_plan itself blocks the starved member",
+      "D8" in blocking(check_plan(member(3.0))))
+check("check_plan is silent on the sound one",
+      "D8" not in blocking(check_plan(member(9.0))))
+
+# --- the knowledge the reviewer reasons from --------------------------------
+# The run that produced the defect had a gate with no ATTACHMENT in its rubric.
+# It reasoned about the join from scratch, got the lever backwards, and wrote
+# the defect into its own issue list.
+from agents.design_knowledge import (DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC,
+                                     MEMBER_STRENGTH)
+check("the planner is told a member has a minimum section",
+      MEMBER_STRENGTH in DESIGN_KNOWLEDGE)
+check("the REVIEWER is told it too — it is the stage that got this wrong",
+      MEMBER_STRENGTH in DESIGN_REVIEW_RUBRIC)
+check("the knowledge names the embed as the lever",
+      "SECTION AND EMBED ARE INDEPENDENT" in MEMBER_STRENGTH)
+check("the knowledge carries the stiffener exception",
+      "STIFFENER" in MEMBER_STRENGTH)
+
+raise SystemExit(report(min_checks=402))

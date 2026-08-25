@@ -2762,6 +2762,158 @@ matters most reads backwards**: putting `embed = section/2` back does not only
 fail the embed assertion, it makes the correct two-finger handle **refused**,
 which is the proof that the old action could never build one.
 
+## Every measured check sized a SPACE, so a plan could build the part out of wire
+
+Reported as *"the last run was good, but the handle is really skinny"*, and
+correctly as the broader problem rather than the handle. `20260825_180936` is
+the second run in the project's history to reach `finished` — 38 calls, 32
+minutes, one body, PETG, every check in `design_checks.py` clean — and its
+handle is a **Ø3 mm rod carrying a 400 ml mug**.
+
+**Nothing could have caught it, and the reason is one sentence: every measured
+rule in this system sizes a VOID.** `HUMAN_FACTORS` sizes the opening,
+`FUNCTIONAL_FIT` the cavity, `PROCESS_RULES` the wall, `PROPORTION` the
+envelope, `_cavity_findings` the interior, `_stance_findings` the footprint.
+All of them measure space, or the skin around it. **The material between them
+had no floor at all.** A wire handle has the right envelope, the right genus,
+the right footprint, the right capacity and the right body count, and it joins
+to the body exactly as a good one does — so D3, D4, D5, D6 and D9 all pass it,
+correctly, because none of them is about the solid.
+
+### The planner had it right and the gate talked it out of it
+
+This is the half worth remembering, because the defect was not invented by the
+planner — it was **prescribed by the review stage**, twice removed from
+anything true:
+
+| plan | `handle_section` | verdict |
+|---|---|---|
+| 02 | **9.0** (wall x 3, the rule) | rejected — for an unrelated envelope error |
+| 04 | 9.0 | **rejected: "Handle section Ø9 exceeds wall thickness 3"** |
+| 06 | **3.0** | approved, built, shipped |
+
+The gate's issue reads, verbatim: *"sweeping the handle with ends sunk halfway
+into the wall intrudes into the cavity, breaking the vessel. Reduce handle
+diameter to <= wall thickness (**e.g., Ø3 mm**)"* — and plan 06 took the
+parenthetical literally, describing its new parameter as *"set <= wall
+thickness to avoid cavity intrusion"*.
+
+**The premise was already false.** `fusion_actions.sweep_handle` solves the
+embed against the end cap's tilt and bounds it at `wall/2`, so a thick member
+cannot reach the cavity however thick it is — that is the whole subject of
+**The handle went INTO the mug** above, which fixed exactly this by making the
+embed independent of the section. The reviewer re-derived the problem the
+action had already solved and pulled the one lever that does not fix it.
+
+**It re-derived it because it had nothing to read.** `DESIGN_REVIEW_RUBRIC`
+excludes `ATTACHMENT` — deliberately, since prompt size is a measured
+constraint here — so the stage that judges whether an attachment works had
+none of the attachment knowledge, while the planner had all of it. A reviewer
+reasoning from scratch about geometry the harness has already settled is a
+reviewer that writes defects into its own issue list, and this file already
+records that the gate's model half is the participant with no measurement
+behind it.
+
+### The check
+
+`_member_findings` is `design_checks.py`'s first check on the solid. Two
+independent floors and the **larger wins**, the shape `FLOOR_WALL_MULTIPLE`
+and `FLOOR_HEIGHT_FRACTION` already use:
+
+- **Absolute** — `MEMBER_MIN_MM` (3.0). `PROCESS_RULES` states the whole ladder
+  for FDM in its own words: *"Min wall 0.8, comfortable 1.6–2.4, structural
+  >= 3"*. A member IS the structural case, so it gets the structural number
+  rather than `MIN_WALL`.
+- **Relative** — `MEMBER_WALL_MULTIPLE` (1.5) x the wall. `DESIGN_DERIVATION`
+  says to derive a member at wall x 3, and **the record agrees with the rule
+  far more tightly than a threshold needs: all 26 swept members in the logged
+  history sit between 2.75 and 3.14 x their own wall**, and the defect sits at
+  exactly **1.0**. 1.5 is in a wide empty gap — 1.8x below the tightest good
+  plan on record, 1.5x above the defect — and is deliberately HALF what the
+  knowledge teaches, because this reports a part that breaks rather than one
+  that is merely under-designed.
+
+**Measured before shipping: 58 logged plans replayed, 1 finding**, and it is
+the plan the user complained about. That is the standard this file sets for a
+blocking check — the defect caught and every correct plan silent.
+
+Six things are load-bearing, and all 12 mutations of them fail
+`tests/test_design_checks.py`:
+
+- **It reads the PARAMETER TABLE, not the steps, and that is not a
+  preference.** `_handle_geometry` already parses a swept member out of the
+  prose — and on the very plan that motivated this it returns **None**, because
+  plan 06 states its arc as `(handle_x_low,0,handle_z_low)` and `_POINT` needs
+  numerals. So every existing handle check went silent on the defect, and a
+  check built on the same parser would have too. The parameter table is
+  structured data the plan always emits.
+- **A section stated as a RADIUS is doubled first.** The record carries
+  `section_radius = 6.0` on a 4 mm wall: read as a diameter that is 1.5 x wall
+  and reportable, read correctly it is a Ø12 rod at 3 x wall and perfectly
+  sound. Worth knowing that **the record cannot prove this one** — 6.0 lands
+  EXACTLY on the 6.0 floor and passes either way — so the test uses a case that
+  distinguishes (a Ø10 rod stated as `radius 5`), which is the vacuity this
+  file keeps recording caught before it shipped rather than after.
+- **The stiffener exception runs the opposite way.** A rib, fin, gusset or web
+  is deliberately THINNER than the wall it braces — 40–60% of it on a moulded
+  part, `PROCESS_RULES`' own number — because a rib as thick as its wall sinks
+  the surface. A stiffener holds a shape; a member holds a load. **This
+  exclusion was VACUOUS on the first pass** and the mutation caught it: those
+  names carry no member noun, so they were silent anyway. It only bites on
+  `rib_section`, since `section` alone is enough to name a member — that case
+  is now the test.
+- **Tokens, never substrings.** `post` is inside `position` and `rod` inside
+  `product`, and these are names written by a model rather than a fixed
+  vocabulary. `grip` is **absent from the noun list entirely**, for the reason
+  **A grip is not a loop** records at length — the bare word names a place the
+  hand goes at least as often as a piece of solid, and a grip band's
+  `grip_thickness` is a surface feature. Every other noun names a member or
+  nothing.
+- **`span`, `depth` and `width` are not cross-section words.** On the
+  motivating plan `handle_span` (61) and `handle_depth` (35) are the two
+  dimensions of the OPENING, which `HUMAN_FACTORS` sizes by a completely
+  different rule and `_parameter_findings` already checks. Reading either as a
+  section is the conflation this file already records as *"why a correct handle
+  gets reported as too small"*, arriving from the other side.
+- **The finding names the EMBED as the lever, and that sentence is the reason
+  the check exists rather than being a nicety.** A finding saying only "this is
+  too thin" sends the planner straight back into the trade that produced the
+  defect — the gate objects to intrusion, the planner thins the member, the
+  arithmetic blocks it, and the round is spent. It says outright that the
+  overlap is 0.4–0.6 of the wall whatever the piece measures and that the sweep
+  action already bounds it, so thinning buys nothing and costs the part.
+
+### The knowledge half, and where it goes
+
+`design_knowledge.MEMBER_STRENGTH` states the general rule for a handle, a
+leg, an arm, a hook, a stem, a spoke, a prong, a bracket arm — a member's
+section from the wall it grows out of, the process's structural floor, and
+Ø8–14 where fingers wrap it, since thinner cuts into the hand under load
+however strong the material is. It carries the stiffener exception so the rule
+cannot overreach, and the lever paragraph so a reviewer cannot re-derive the
+mistake.
+
+**It is composed into the REVIEWER's rubric as well as the planner's
+knowledge**, which is the narrow exception to that bundle's own rule that a
+reviewer gets only what it acts on. This reviewer demonstrably acted on it —
+it raised the attachment as a blocking issue and got the lever backwards — so
+1.8 KB is the price of the stage not writing the defect itself. Adding all of
+`ATTACHMENT` (2.5 KB of taper arithmetic a reviewer does not perform) was the
+alternative and is not the same trade.
+
+### What this does NOT do
+
+It reads sections the plan NAMES. A member the plan never states a section for
+is invisible to it, and **the built side cannot help** — the whole finding
+above is that a wire handle measures correctly on every geometric check there
+is. Slenderness (a member's section against its own free LENGTH, which is the
+more general statement) is deliberately not implemented: the parser that would
+supply the span is the one that goes silent on the motivating plan, and a
+ratio nobody has measured would be a threshold set on a hypothesis — the
+objection this file already records against `STALL_NO_PROGRESS_SCRIPTS`.
+Write it when a run states a member's path in numbers and comes out too
+slender anyway.
+
 ## The shell action removed the SIDE of every vessel, and said "success"
 
 `20260813_233134` was reported as "the shell bug that made the mug a bare
