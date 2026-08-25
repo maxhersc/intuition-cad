@@ -1092,6 +1092,23 @@ check("with two candidates, the well-SHAPED one is picked",
 check("a bad tool name is still reported as a bad tool",
       "invalid tool" in _rejected("analysisAgent",
                                   {"thought": "t", "tool": "nope"}))
+
+# Observed 2026-08-25 (`20260825_162528`, "Design a mug."): a designReviewAgent
+# verdict carrying `"tool": {...}` instead of a string. `c.get("tool") in spec`
+# hashes whatever it is handed against AGENT_TOOL_SPECS's keys, so this raised
+# a raw `TypeError: unhashable type: 'dict'` straight out of the candidate
+# generator — uncaught by the PipelineError handling both here and in
+# get_agent_decision's repair pass, which killed the run instead of asking the
+# model to reshape its answer. `_rejected` only catches PipelineError, so if
+# this regresses, the raw TypeError propagates and takes the module down.
+check("a non-string tool (dict) is reported as a bad tool, not a crash",
+      "invalid tool" in _rejected("designReviewAgent",
+                                  {"thought": "t", "tool": {"issue": "x"},
+                                   "pass": False}))
+check("  ...and a non-string tool (list) is caught the same way",
+      "invalid tool" in _rejected("designReviewAgent",
+                                  {"thought": "t", "tool": ["verdict"],
+                                   "pass": False}))
 check("a missing required field is still reported as missing",
       "missing required field" in _rejected(
           "designPlannerAgent", {"thought": "t", "tool": "plan",
