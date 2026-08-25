@@ -240,16 +240,32 @@ for sheet in MIN_BLOCKS:
           "runs DOWNWARD" in prompt or "runs DOWNWARD" in prompt.upper()
           or "DOWNWARD" in prompt.upper())
     # Every revolve half-profile must carry its height as NEGATIVE sketch-Y.
+    #
+    # The bound is `<= 0`, not `== 0`, and the difference matters: a profile
+    # that is REVOLVED AS A CUT legitimately starts partway up. A vessel's
+    # cavity begins at the top of its floor, so a profile running y=-3.5 to
+    # y=-96 is the correct one and the `== 0` form rejected it — a fault
+    # reported in correct work, which is the failure this suite guards hardest
+    # against. The defect being caught here is a POSITIVE height, which builds
+    # the part hanging below the origin, and `<= 0` catches that unchanged.
+    # That a body-building profile still stands ON the origin is asserted once,
+    # below, rather than demanded of every profile in the sheet.
+    reaches_origin = False
     for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]",
                            example_text(prompt)):
         pts = poly_points(args)
         if len(pts) < 4:
             continue
         ys = [y for _, y in pts]
-        ok_sign = min(ys) < 0 and max(ys) == 0
+        reaches_origin = reaches_origin or max(ys) == 0
+        ok_sign = min(ys) < 0 and max(ys) <= 0
         check(f"  {sheet}: profile {pts} carries height as negative Y", ok_sign,
               "" if ok_sign else f"y range {min(ys)}..{max(ys)} — a positive "
                                  "height builds the part inverted")
+    check(f"  {sheet}: and at least one worked profile stands ON the origin",
+          reaches_origin,
+          "a sheet whose every example starts above y=0 teaches a body that "
+          "floats clear of the build plate")
 
 check("geometryAgent tells the builder to verify the bbox after revolving",
       "min z should be ~0" in geo or "min z ~0" in geo)
@@ -495,6 +511,10 @@ section("the handle's ends must end up in the wall, not through it")
 # recipe here said only "bury the arc ends 1-2 mm inside the wall" — in a
 # comment BELOW the sweep call, with an example whose numbers demonstrated no
 # embedding at all. The example is the instruction, so the example is checked.
+#: The wall's own radius at a stated height — "r(12) = 36.82". A tapered body
+#: has one per height, and a recipe that does not state them cannot show an
+#: end being sunk into the wall it actually lands in.
+_WALL_AT = re.compile(r"\br\((\d+(?:\.\d+)?)\)\s*=\s*(\d+(?:\.\d+)?)")
 _WORKED = re.compile(
     r"wall ([\d.]+), \u00d8([\d.]+) bar -> embed = min\(([\d.]+), ([\d.]+)\)"
     r" = ([\d.]+)")
@@ -538,14 +558,42 @@ for sheet in MIN_BLOCKS:
         a, b = grp.split(",")
         xs.append(eval(a))                                       # noqa: S307
         ys.append(eval(b))                                       # noqa: S307
-    check(f"  {sheet}: its two ends sit at the same depth in the wall",
-          abs(xs[0] - xs[2]) < 1e-9 and abs(ys[1] - (ys[0] + ys[2]) / 2) < 1e-9,
-          f"ends {xs[0]}/{xs[2]} at {ys[0]}/{ys[2]}, middle at {ys[1]}")
+    check(f"  {sheet}: with its middle point at the ends' mid-height",
+          abs(ys[1] - (ys[0] + ys[2]) / 2) < 1e-9,
+          f"ends at {ys[0]}/{ys[2]}, middle at {ys[1]}")
+
+    # AND EACH END SUNK INTO THE WALL AT ITS OWN HEIGHT. This check used to
+    # demand `xs[0] == xs[2]` — the two ends at the SAME x — which is right
+    # only for a cylinder, and every vessel here tapers because a
+    # straight-sided revolve is blocked at the gate. So the old assertion
+    # required the recipe to teach the defect: one radius for two different
+    # walls, which is the lower end floating clear of the body or the upper
+    # end coming through into the cavity, and 25 of the 25 logged plans that
+    # state a handle path did exactly that. What must be equal is the DEPTH
+    # IN THE WALL, which on a tapered body means different x.
+    walls = {float(z): float(r) for z, r in _WALL_AT.findall(recipe)}
+    check(f"  {sheet}: states the wall's radius at each attachment height",
+          all(-y in walls for y in (ys[0], ys[2])),
+          f"heights {[-ys[0], -ys[2]]} against stated {sorted(walls)} — "
+          f"an end with no wall radius beside it has nothing to be sunk into")
+    if not all(-y in walls for y in (ys[0], ys[2])):
+        continue
+    r_lo, r_hi = walls[-ys[0]], walls[-ys[2]]
+    check(f"  {sheet}: whose two ends therefore land at DIFFERENT radii",
+          abs(xs[0] - xs[2]) > 1e-9 and abs(r_lo - r_hi) > 1e-9,
+          f"ends {xs[0]}/{xs[2]} against walls at {r_lo}/{r_hi} — one radius "
+          f"for both is the defect this recipe is teaching against")
+    check(f"  {sheet}: each sunk exactly the worked embed into ITS OWN wall",
+          abs((r_lo - xs[0]) - embed) < 5e-3
+          and abs((r_hi - xs[2]) - embed) < 5e-3,
+          f"{r_lo - xs[0]:.3f} and {r_hi - xs[2]:.3f} deep against a worked "
+          f"embed of {embed}")
     # The end cap is a DISC perpendicular to the tangent, so the tilt digs
     # deeper than the embed: for sagitta s and half-chord h the circle is
     # R = (s*s + h*h) / (2*s) and the tilt is |R - s| / R. This is the sum the
     # recipe now states, run on the recipe's own numbers.
-    sag = (xs[1] - xs[0]) + 0.0
+    # Measured off the MEAN of the two ends, since they no longer share an x.
+    sag = xs[1] - (xs[0] + xs[2]) / 2.0
     half = abs(ys[2] - ys[0]) / 2.0
     R = (sag * sag + half * half) / (2.0 * sag)
     pen = embed + (dia / 2.0) * abs(R - sag) / R

@@ -96,6 +96,18 @@ evidence and you do not need the render to trust them:
                        number here — same body count, same bounding box, a
                        similar volume. 0 on a part with a handle is D3, and
                        the render will usually show it once you know to look.
+  disjoint_lumps       how many DISCONNECTED pieces one body is in. 1 is a
+                       part; more than 1 is a part that falls apart when it is
+                       made, printed as "IN N DISCONNECTED PIECES". That is
+                       D5. The commoner form of the same defect is a second
+                       BODY in the list above: a swept handle whose ends never
+                       reach the wall is left unfused, which reads as two
+                       bodies with the main one's volume unchanged. Either way
+                       something was attached to a surface instead of INTO it
+                       — on a tapered or curved body the wall is at a
+                       different radius at every height, so an attachment
+                       stated at ONE radius misses at one end and breaks
+                       through into the cavity at the other.
   max_overhang_deg     the steepest down-facing flat surface, measured from
                        vertical, ignoring the face it stands on. Past 45 a
                        print needs support there — evidence about making it,

@@ -730,14 +730,19 @@ if root.bRepBodies.count > bodies_before:
                 "to the body.",
         planner_note="State the clear span and the depth of the opening "
                      "SEPARATELY — conflating them is why a correct handle "
-                     "gets reported as too small.",
-        expect="still ONE body (the join worked), genus 1 — a loop you can get "
-               "fingers through — and NOTHING added inside the cavity",
+                     "gets reported as too small. And state the body's "
+                     "diameter at BOTH attachment heights: a tapered or "
+                     "flared body has a different one at each, and one number "
+                     "for both is why a handle misses at one end and comes "
+                     "through the wall at the other.",
+        expect="still ONE body (the join worked), that body in ONE connected "
+               "piece, genus 1 — a loop you can get fingers through — and "
+               "NOTHING added inside the cavity",
         tags=("handle",),
         slots=(
             Slot("body_name", "name", "the body to join the handle to"),
             Slot("attach_dia_mm", "mm",
-                 "OUTER diameter of the body where the handle lands"),
+                 "OUTER diameter of the body at the TOP attachment height"),
             Slot("wall_mm", "mm",
                  "wall thickness there — the handle's ends are buried in this "
                  "and must not break through into the cavity. For a SOLID "
@@ -749,6 +754,16 @@ if root.bRepBodies.count > bodies_before:
                  "handle (HUMAN_FACTORS: >= 25 for fingers, >= 35 for a whole "
                  "hand). NOT the bulge to the bar's centreline"),
             Slot("section_dia_mm", "mm", "thickness of the handle bar"),
+            # Optional so every existing straight-sided call is unchanged, and
+            # so a body that really is a cylinder does not have to say the
+            # same number twice. Defaulting it to the TOP diameter is the
+            # honest default — it is the shape the old single-slot action
+            # assumed, made explicit instead of assumed.
+            Slot("attach_dia_bottom_mm", "mm",
+                 "OUTER diameter at the BOTTOM attachment height. State it "
+                 "whenever the body tapers, waists or flares — omit it only "
+                 "for a genuinely straight side, where it equals the top one",
+                 required=False, default=None),
         ),
         template='''\
 import math
@@ -759,81 +774,138 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-x0 = {attach_dia_mm} / 2.0
 span = {top_z_mm} - {bottom_z_mm}
 if span <= 0:
     raise ValueError(
         f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
+# THE BODY HAS A DIFFERENT RADIUS AT EACH ATTACHMENT HEIGHT, and for two
+# months this action had ONE. That is the whole of the reported failure: on
+# a Ø85-rim / Ø72-foot mug the wall stands at r=37.4 at z=20 and r=41.5 at
+# z=81, so a single stated radius buries one end 4 mm too deep — through a
+# 3.5 mm wall and into the cup — while the other floats 4 mm out in the air
+# and fuses nothing. Every logged mug tapers, because the design gate blocks
+# a straight-sided revolve, so this fired on all of them.
+r_top = {attach_dia_mm} / 2.0
+# Bound to a name before the test: `74.74 is not None` is a SyntaxWarning in
+# the script Fusion actually runs, and a warning in that console reads like a
+# defect. A diameter is positive by the slot's own kind, so falsiness is None.
+_dia_bot = {attach_dia_bottom_mm}
+r_bot = (_dia_bot / 2.0) if _dia_bot else r_top
 _r = {section_dia_mm} / 2.0
-# THE SLOT IS THE OPENING, NOT THE BULGE. The path is a CENTRELINE, so the gap a
-# finger goes through is the bulge MINUS half the section. Asking for the bulge
-# made the builder do that sum, and an observed run got it wrong in the
+# READ BACK WHAT IS ACTUALLY THERE. A stated diameter wider than the body has
+# ever been is not a taper the arithmetic can absorb — it is a number from the
+# wrong part of the plan, and it puts BOTH ends in mid-air. An observed run
+# stated r=48.5 on a body whose surface is at 42.5.
+bb0 = body.boundingBox
+r_actual = max(abs(bb0.maxPoint.x), abs(bb0.minPoint.x),
+               abs(bb0.maxPoint.y), abs(bb0.minPoint.y)) * 10.0
+if max(r_top, r_bot) > r_actual + 0.05:
+    raise ValueError(
+        f"you gave the body Ø{{2 * max(r_top, r_bot):.1f}} where {body_name} "
+        f"is never wider than Ø{{2 * r_actual:.1f}}, so the handle's ends "
+        f"would start outside it and the join would fuse nothing. Read the "
+        f"diameter off the state, at each attachment height")
+# THE SLOT IS THE OPENING, NOT THE BULGE. The path is a CENTRELINE, so the gap
+# a finger goes through is the bulge MINUS half the section. Asking for the
+# bulge made the builder do that sum, and an observed run got it wrong in the
 # expensive direction: for a plan asking a 35 mm opening it derived
 # "(arc radius - mug radius) + handle radius = 12" and built a 12 mm bulge on a
-# 12 mm bar — a 6 mm opening, which no finger fits. The sum lives here now.
-reach = {clear_depth_mm} + _r
+# 12 mm bar — a 6 mm opening, which no finger fits. The sum lives here now, and
+# it is measured off the wall at MID-height, which is where the gap is tightest.
+r_mid = (r_top + r_bot) / 2.0
+z_mid = ({top_z_mm} + {bottom_z_mm}) / 2.0
+x_mid = r_mid + {clear_depth_mm} + _r
 # THE ENDS MUST BE BURIED IN THE WALL, AND MUST STAY INSIDE IT. Parked on the
 # surface, the tube ends on a cap plane through the surface and meets the body
 # along a single tangent line: Fusion joins nothing, the step reports success,
 # and the handle hangs off the mug — an observed run's own edge-count script
 # printed "Handle edges: 0". So the ends are sunk in. But the depth was
-# `section_dia_mm / 2`, which is a fact about the BAR and none about the wall it
-# has to fit inside, and on a mug it is always the larger: half a Ø12 bar is
-# 6 mm and a mug wall is 3-4. Every handle this action ever built therefore
-# ended up INSIDE the cavity. Measured on run 20260821_010418 (Ø85 body, wall 4,
-# Ø12 bar): the end plane landed at r=36.5 against an inner wall at 38.5, and
-# the cap disc reached 5 mm into the mug. Two lumps in the drinking cavity, and
-# the step printed three cheerful lines. The depth is set by the WALL now.
-embed = min(_r, {wall_mm} / 2.0)
-# AND THE CAP IS A DISC, NOT A POINT. It sits perpendicular to the path's
-# tangent, so unless that tangent is square to the wall the disc is tilted and
-# its lower edge digs deeper than `embed`. For a three-point arc of sagitta s
-# and half-chord h the circle is R = (s*s + h*h) / (2*s), and the identity
-# h*h + (R-s)*(R-s) == R*R makes the tangent (h, -(R-s))/R — so the tilt is
-# |R-s|/R and the deepest the handle reaches into the wall is:
-_sag = reach + embed
-_half = span / 2.0
-_R = (_sag * _sag + _half * _half) / (2.0 * _sag)
-_tilt = abs(_R - _sag) / _R          # sin of the angle cap-to-wall
-# Measured at y=0, which is both the strictest slice and the right one: the
-# disc's deepest point lies on the tilt axis, which is in the sketch plane. Off
-# to either side the cylinder curves away from the disc AND from the cavity by
-# nearly the same amount, so the wall band there is no thinner.
-_pen = embed + _r * _tilt
-_theta = 2.0 * math.asin(min(1.0, _half / _R))
-if _sag > _R:                        # sagitta past the radius is a MAJOR arc
-    _theta = 2.0 * math.pi - _theta
-# THE TILT IS ZERO AT A SEMICIRCLE, WHICH IS THE OPPOSITE OF WHAT THIS ACTION
-# USED TO SAY. It refused `reach > span/2` on the grounds that past 180 deg "the
-# tangent at each end points back OUTWARD, away from the body". That is false:
-# the tangent's outward component is h/R, which is positive for EVERY arc. s == h
-# is where R == s and the tilt vanishes — the cap meets the wall dead square —
-# and the tilt grows as the arc departs from a semicircle in EITHER direction.
-# The old guard therefore forbade the good side and left the bad side wide open:
-# it rejected a 210 deg two-finger handle (tilt 0.26) while accepting a 67 deg
-# stub (tilt 0.84). Worse, it could not be satisfied at all by a correct mug —
-# HUMAN_FACTORS wants a >= 25 mm opening over a >= 45 mm span, which is always
-# past a semicircle once half a section is added, so the only way out it offered
-# was a handle no finger fits. What is checked now is the thing that matters.
-if _pen >= {wall_mm}:
-    raise ValueError(
-        f"the handle's ends would reach {{_pen:.2f}} mm into a {wall_mm} mm "
-        f"wall, so they break through into the cavity and the mug gets two "
-        f"lumps inside it. The arc is {{math.degrees(_theta):.0f}} deg and its "
-        f"end caps are tilted {{_tilt:.2f}} off the wall. Squarest fix, and it "
-        f"keeps the opening: "
-        f"widen the span to about {{2.0 * _sag:.1f}} mm (set top_z_mm - "
-        f"bottom_z_mm to that), which makes the arc a semicircle and the tilt "
-        f"nearly zero. Otherwise thin section_dia_mm, or attach where the wall "
-        f"is thicker")
+# `section_dia_mm / 2`, which is a fact about the BAR and none about the wall
+# it has to fit inside, and on a mug it is always the larger: half a Ø12 bar is
+# 6 mm and a mug wall is 3-4. Every handle this action built before that fix
+# ended up INSIDE the cavity. The depth is set by the WALL.
+# AND IT IS MEASURED PERPENDICULAR TO THE WALL, not along X. A tapered wall
+# leans, so moving straight in by `embed` buries LESS than `embed`; the sum is
+# dx = embed / cos(alpha), where alpha is the wall's own lean. On a straight
+# side the slope is 0, cos is 1, and this is exactly what it always was.
+slope = (r_top - r_bot) / span              # dr/dz along the wall
+_sec = math.sqrt(1.0 + slope * slope)       # 1 / cos(alpha)
+# THE END CAP IS A DISC, NOT A POINT, so the deepest bite is not the embed
+# either. The cap sits perpendicular to the path's TANGENT, and unless that
+# tangent is square to the wall the disc is tilted and its lower edge digs
+# deeper. That tilt is not something to refuse: a two-finger handle is a MAJOR
+# arc by construction (HUMAN_FACTORS wants >= 25 mm of depth over >= 45 mm of
+# span), so its caps are ALWAYS tilted. The version of this action that fixed
+# the embed at wall/2 and then added the tilt on top computed 3.48 mm into a
+# 3.5 mm wall for an ordinary Ø85 mug with a Ø11 bar, and raised on a correct
+# handle. So the tilt is measured and the embed is SOLVED against it instead.
+def _circle(p0, p1, p2):
+    (x0, z0), (x1, z1), (x2, z2) = p0, p1, p2
+    det = 2.0 * (x0 * (z1 - z2) + x1 * (z2 - z0) + x2 * (z0 - z1))
+    if abs(det) < 1e-9:
+        raise ValueError(
+            "the three arc points are collinear, so there is no arc to sweep "
+            "— increase clear_depth_mm")
+    s0, s1, s2 = x0 * x0 + z0 * z0, x1 * x1 + z1 * z1, x2 * x2 + z2 * z2
+    cx = (s0 * (z1 - z2) + s1 * (z2 - z0) + s2 * (z0 - z1)) / det
+    cz = (s0 * (x2 - x1) + s1 * (x0 - x2) + s2 * (x1 - x0)) / det
+    return cx, cz, math.hypot(x0 - cx, z0 - cz)
+
+# The wall's OUTWARD normal: away from the axis, leaning with the taper, and
+# perpendicular to the wall direction (slope, 1) by construction.
+n_x, n_z = 1.0 / _sec, -slope / _sec
+
+def _tilts(embed_bot, embed_top):
+    """How far past the centreline each END CAP digs, at these embeds."""
+    pb = (r_bot - embed_bot * _sec, {bottom_z_mm})
+    pt = (r_top - embed_top * _sec, {top_z_mm})
+    ccx, ccz, radius = _circle(pb, (x_mid, z_mid), pt)
+    out = []
+    for px, pz in (pb, pt):
+        t_x, t_z = -(pz - ccz) / radius, (px - ccx) / radius
+        dot = abs(n_x * t_x + n_z * t_z)       # 1 when the cap meets it square
+        out.append(_r * math.sqrt(max(0.0, 1.0 - dot * dot)))
+    return out, (pb, pt), (ccx, ccz, radius)
+
+# How much of the wall the deepest point of the handle may take. A quarter of
+# it is left, which is what keeps the cavity's own surface unbroken; the floor
+# under it is what keeps the OVERLAP real, since an attachment that merely
+# grazes fuses nothing at all.
+_allow = 0.75 * {wall_mm}
+_floor = max(0.3, 0.15 * {wall_mm})
+_start = min(_r, {wall_mm} / 2.0)
+# One pass to read the tilt, then solve, then a second pass to VERIFY rather
+# than to iterate: the arc's shape barely moves under a millimetre of end
+# shift. The numbers checked below are the final ones, never the provisional.
+_tilt, _, _ = _tilts(_start, _start)
+embed_bot = min(_start, max(_floor, _allow - _tilt[0]))
+embed_top = min(_start, max(_floor, _allow - _tilt[1]))
+_tilt, (P_bot, P_top), (cx, cz, _R) = _tilts(embed_bot, embed_top)
+x_bot, x_top = P_bot[0], P_top[0]
+P_mid = (x_mid, z_mid)
+for _label, _embed, _extra in (("lower", embed_bot, _tilt[0]),
+                               ("upper", embed_top, _tilt[1])):
+    _pen = _embed + _extra
+    print(f"{{_label}} end: centreline buried {{_embed:.2f}} mm, cap edge "
+          f"{{_pen:.2f}} mm into a {wall_mm} mm wall")
+    if _pen >= {wall_mm}:
+        raise ValueError(
+            f"the handle's {{_label}} end would reach {{_pen:.2f}} mm into a "
+            f"{wall_mm} mm wall even at the shallowest embed that still "
+            f"overlaps it, so it breaks through into the cavity and leaves a "
+            f"lump inside the part. Its cap is tilted {{_extra:.2f}} mm off "
+            f"the wall, which is what a Ø{section_dia_mm} bar costs on an arc "
+            f"this far from a semicircle. Widen the span so the arc is nearer "
+            f"a semicircle — that takes the tilt toward zero and KEEPS the "
+            f"opening — or thin section_dia_mm, or attach where the wall is "
+            f"thicker")
+
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
 # z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the
 # origin, under the body it is meant to join.
 path_sk = root.sketches.add(root.xZConstructionPlane)
 arc = path_sk.sketchCurves.sketchArcs.addByThreePoints(
-    p3d(x0 - embed, -{bottom_z_mm}),
-    p3d(x0 + reach, -({top_z_mm} + {bottom_z_mm}) / 2.0),
-    p3d(x0 - embed, -{top_z_mm}))
+    p3d(x_bot, -{bottom_z_mm}), p3d(x_mid, -z_mid), p3d(x_top, -{top_z_mm}))
 path = root.features.createPath(arc, False)
 # THE SECTION MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on a
 # standard plane is not on the path, and Fusion sweeps it anyway — that is the
@@ -859,12 +931,36 @@ if after_bodies != before_bodies:
     raise ValueError(
         f"the sweep left {{after_bodies}} bodies where there were "
         f"{{before_bodies}}: the handle did not fuse with {body_name}")
-# THE COUNT ALONE CANNOT SEE A GRAZE, which is the failure this action actually
-# had. A tube that merely touches the wall still leaves one body and still adds
-# volume, so both of the obvious checks pass. What separates them is HOW MUCH it
-# added: a handle embedded in the wall shares volume with the body, so the union
-# gains strictly LESS than the tube's own volume, while one that only touches
-# gains all of it. Compare against the swept tube computed from the path.
+# THE BODY COUNT ABOVE IS WHAT CATCHES A JOIN THAT FUSED NOTHING, and this
+# was written believing otherwise. Measured on Fusion 2704.1.53: a sweep whose
+# ends stop short of the wall leaves a SECOND BODY (the count above fires) and
+# the mug's own volume does not move at all. A single body in several lumps
+# has never been seen here. The check stays because the claim is certain and
+# costs nothing — a body in two lumps IS in two pieces — not because it is
+# what guards this action.
+joined = root.bRepBodies.itemByName({body_name})
+try:
+    _lumps = joined.lumps.count
+except Exception:
+    _lumps = None
+print(f"connected pieces: {{_lumps}} (1 means the handle is really attached)")
+if isinstance(_lumps, int) and _lumps > 1:
+    raise ValueError(
+        f"{body_name} is now ONE body in {{_lumps}} DISCONNECTED pieces — the "
+        f"handle sits beside the mug without touching it. Its ends are not "
+        f"inside the wall at the heights they land: check the diameter you "
+        f"gave for each attachment against the state")
+# THE COUNT ALONE CANNOT SEE A GRAZE either. A tube that merely touches the
+# wall still leaves one body and (in some kernels) one lump, and still adds
+# volume. What separates them is HOW MUCH it added: a handle embedded in the
+# wall shares volume with the body, so the union gains strictly LESS than the
+# tube's own volume, while one that only touches gains all of it.
+_a0 = math.atan2(P_bot[1] - cz, P_bot[0] - cx)
+_a1 = math.atan2(P_top[1] - cz, P_top[0] - cx)
+_am = math.atan2(P_mid[1] - cz, P_mid[0] - cx)
+_ccw = (_a1 - _a0) % (2.0 * math.pi)
+_theta = _ccw if ((_am - _a0) % (2.0 * math.pi)) <= _ccw \
+    else 2.0 * math.pi - _ccw
 _tube = math.pi * _r * _r * _R * _theta
 after_vol = body.physicalProperties.volume * 1000
 gained = after_vol - before_vol
@@ -882,10 +978,12 @@ if gained >= 0.99 * _tube:
 # check passed it. Deeper intrusion shares MORE volume, so the bound above moves
 # the wrong way for it and no bound here separates the two. That is why the
 # cavity is defended by the arithmetic ABOVE, before anything is built, and why
-# nothing was added here to pretend otherwise.
+# nothing was added here to pretend otherwise. If the interior matters and the
+# arithmetic is not worth deriving, use `clear_void` after this step: it re-cuts
+# the space that has to stay clear and removes anything reaching into it.
 print(f"opening {{{clear_depth_mm}:.1f}} deep x {{span - {section_dia_mm}:.1f}} "
-      f"tall; ends buried {{embed:.2f}} mm, reaching {{_pen:.2f}} mm into a "
-      f"{wall_mm} mm wall")
+      f"tall; ends at r={{x_bot:.2f}} (z={bottom_z_mm}) and r={{x_top:.2f}} "
+      f"(z={top_z_mm}), against a wall at r={{r_bot:.2f}} and r={{r_top:.2f}}")
 # The path is a CENTRELINE and the section is swept ROUND it, so the solid tops
 # out half a section above the arc's upper end. Three logged mugs came out
 # taller than their own body this way.
@@ -1160,6 +1258,15 @@ if removed < 0.6 * expected:
                                    "(raise), measured from the surface"),
             Slot("operation", "enum", "cut the ring in, or raise it out",
                  choices=("cut", "raise"), required=False, default="cut"),
+            # The same slot `sweep_handle` and `clear_void` carry, for the same
+            # reason: a body that tapers has a different diameter at every
+            # height, and this ring lands at ONE of them. Optional, so a
+            # straight side is unchanged and reads its radius off the body.
+            Slot("surface_dia_mm", "mm",
+                 "the body's OUTER diameter AT center_z_mm. State it whenever "
+                 "the body tapers, waists or flares — omit it only for a "
+                 "straight side, where the widest section is the right one",
+                 required=False, default=None),
         ),
         template='''\
 op = {operation}
@@ -1179,16 +1286,30 @@ bb = body.boundingBox
 # that half-span IS the outer radius. Taking it from the plan's stated diameter
 # instead would put the ring where the plan THINKS the surface is, and a shell,
 # a taper or a fillet has already moved it.
-r_surface = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
-                abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
-# Two things follow from it being a BOUNDING box, and both are stated rather
-# than guarded because the guards at the bottom are what catch them:
-#   * on a TAPERED body the surface at this height sits inside the widest
-#     section, so the ring bites shallower than depth_mm asks. That is the safe
-#     direction — the outward overshoot below is still outside the surface — and
-#     a ring that misses the material entirely is caught by the volume guard.
-#   * a body that already carries a raised band reads THAT band's radius. Cut
-#     the grooves before raising the lips, not after.
+r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+               abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+# ...AND THE WIDEST SECTION IS NOT THIS HEIGHT'S. That distinction used to be a
+# comment here claiming the error was in the safe direction. Half of that is
+# true and the other half cost a self-test failure the first time this ran
+# against real Fusion: on a Ø70-rim / Ø62-foot tumbler the bounding box reads
+# r=35 while the surface at z=12 is at r=31.4, so
+#   * a CUT does bite shallower than asked — safe, and the volume guard sees a
+#     ring that misses entirely;
+#   * a RAISE is built from r_surface outward, so it lands 2.6 mm CLEAR of the
+#     material and leaves a floating band. Measured: bodies 1 -> 2, and the
+#     guard at the bottom fired. Correct behaviour, and an action that cannot
+#     raise a band on any tapered body — which is every vessel here, since a
+#     straight-sided revolve is blocked at the gate.
+# So the radius at THIS height is a slot, exactly as it is for `sweep_handle`.
+r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
+if r_surface > r_widest + 0.05:
+    raise ValueError(
+        f"you gave {body_name} Ø{{2 * r_surface:.1f}} at z={center_z_mm} where "
+        f"it is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+        f"the state at the height the ring actually lands")
+# One thing still follows from reading the bounding box when no diameter is
+# given: a body that already carries a raised band reads THAT band's radius.
+# Cut the grooves before raising the lips, not after.
 lo_mm = {center_z_mm} - {width_mm} / 2.0
 hi_mm = {center_z_mm} + {width_mm} / 2.0
 if hi_mm <= bb.minPoint.z * 10.0 or lo_mm >= bb.maxPoint.z * 10.0:
@@ -1250,6 +1371,120 @@ if op == "raise" and after <= before:
     raise ValueError(
         "the raised band added no material — at that height it sits inside "
         "the surface, so nothing is standing proud of anything")
+''',
+    ),
+    Action(
+        id="clear_void",
+        purpose="Re-cut a round space that has to stay EMPTY — a vessel's "
+                "cavity, a bore, a clearance — so anything that has since "
+                "poked into it is removed.",
+        planner_note="The general answer to \"will this feature reach into "
+                     "the space that must stay clear?\", and the reason a "
+                     "plan does not have to derive the answer. Put it AFTER "
+                     "the step that could intrude — a handle join, a boss, a "
+                     "rib, a lug — naming the void's diameter and the two "
+                     "heights it runs between. On geometry that landed "
+                     "correctly it removes nothing and says so, so it is "
+                     "safe to include either way: that is what makes "
+                     "\"overlap deliberately, then trim\" a strategy a plan "
+                     "can commit to in advance.",
+        expect="the body COUNT is unchanged; the volume either drops by "
+               "exactly what had intruded or does not move at all, and BOTH "
+               "are a pass",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body whose void is being cleared"),
+            Slot("inner_dia_mm", "mm",
+                 "diameter of the space that must stay empty. For a shelled "
+                 "vessel with a STRAIGHT side that is outer_dia - 2 x wall; "
+                 "on a TAPERED side the shell offsets along the surface "
+                 "NORMAL, so the interior is outer_dia - 2 x wall / cos(a) "
+                 "where a is the taper's own lean — verified against Fusion, "
+                 "where the naive subtraction shaved 168.77 mm3 off the wall "
+                 "of an ordinary mug and reported it as an intrusion"),
+            Slot("from_z_mm", "coord",
+                 "height the void starts at — for a vessel, the top of the "
+                 "floor, i.e. one wall thickness"),
+            Slot("to_z_mm", "coord",
+                 "height it ends at. Set this AT or ABOVE the rim for an open "
+                 "vessel: past the rim there is only air, so overshooting "
+                 "costs nothing and guarantees the cut breaks the surface"),
+            # The void of a tapered vessel tapers with it — the SAME mistake
+            # this action exists to clean up after, one level down. A single
+            # diameter cut into a tapered mug is wider than the wall low down
+            # and severs it, which the body-count guard below would catch, but
+            # catching it is not the same as being able to express the shape.
+            Slot("inner_dia_bottom_mm", "mm",
+                 "diameter of the void at from_z_mm. State it whenever the "
+                 "body tapers — omit it only for a void with parallel sides",
+                 required=False, default=None),
+        ),
+        template='''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+if {to_z_mm} <= {from_z_mm}:
+    raise ValueError(
+        f"to_z_mm {to_z_mm} must be above from_z_mm {from_z_mm}")
+bb = body.boundingBox
+r_top = {inner_dia_mm} / 2.0
+_dia_bot = {inner_dia_bottom_mm}
+r_bot = (_dia_bot / 2.0) if _dia_bot else r_top
+r_outer = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+              abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+# A void as wide as the body is not a void, it is the body. Caught here rather
+# than by the body count below, because "I turned the whole mug into air" is
+# not a message anyone can act on.
+if max(r_top, r_bot) >= r_outer:
+    raise ValueError(
+        f"a Ø{{2 * max(r_top, r_bot):.1f}} void is not narrower than "
+        f"{body_name}, which is Ø{{2 * r_outer:.1f}} at its widest — that "
+        f"would cut the part away rather than clear a space inside it")
+before = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
+# MINUS z. The profile runs from the AXIS out to the void's radius, which is
+# what makes the revolve a solid cylinder of space rather than a ring.
+sk = root.sketches.add(root.xZConstructionPlane)
+poly(sk, [(0.0, -{from_z_mm}), (r_bot, -{from_z_mm}),
+          (r_top, -{to_z_mm}), (0.0, -{to_z_mm})])
+revs = root.features.revolveFeatures
+# REMOVING NOTHING IS A LEGITIMATE OUTCOME HERE, and it is the outcome on a
+# part that was built correctly — which is the whole point of being able to
+# run this unconditionally. Fusion may answer a cut that meets no material by
+# raising, so that is caught and REPORTED as the good news it is rather than
+# failing the step.
+_cut = True
+try:
+    inp = revs.createInput(profile_of(sk), root.zConstructionAxis,
+                           adsk.fusion.FeatureOperations.CutFeatureOperation)
+    inp.setAngleExtent(False, val_deg(360))
+    revs.add(inp)
+except Exception as exc:
+    _cut = False
+    print(f"the void was already clear — Fusion found nothing to cut "
+          f"({{type(exc).__name__}})")
+bodies_after = root.bRepBodies.count
+after = body.physicalProperties.volume * 1000 if _cut else before
+print(f"void Ø{{2 * r_bot:.1f}} at z={from_z_mm} to Ø{{2 * r_top:.1f}} at "
+      f"z={to_z_mm}: "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3 "
+      f"({{before - after:.1f}} mm3 was sticking into it)")
+# THE BODY COUNT FIRST, for the reason `groove` gives: a cut that severs the
+# part leaves a healthy-looking volume drop behind it, and after that `body`
+# no longer names the thing that was measured.
+if bodies_after != bodies_before:
+    raise ValueError(
+        f"clearing the void changed the body count from {{bodies_before}} to "
+        f"{{bodies_after}} — the void is cutting through material that was "
+        f"holding the part together. Check inner_dia_mm against the wall")
+if before - after <= 1e-6:
+    print("nothing had intruded: the space was already empty, which is what "
+          "a correctly attached feature leaves behind")
 ''',
     ),
     Action(

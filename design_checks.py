@@ -160,6 +160,12 @@ _FINISHING = re.compile(
 _HOLLOW = re.compile(
     r"shell|hollow|cavity|pocket|bore\b|scoop|cut\s+(?:out\s+)?the\s+(?:inside|interior)",
     re.I)
+#: A step that already asked for a JOIN. When one of these is present a second
+#: body is not a missing combine — the join ran and fused nothing — so the
+#: advice has to name the cause instead of repeating the operation.
+_JOINED_STEP = re.compile(r"\bjoin(?:ed|ing)?\b|\bfuse[ds]?\b|\bweld(?:ed)?\b",
+                          re.I)
+
 #: Language that makes more than one body a deliberate choice rather than D5.
 _MULTI_BODY = re.compile(
     r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
@@ -190,6 +196,19 @@ _BODY_DIA_PARAM = re.compile(
 #: diameter, and reading 72 mm as a floor would block a correct mug outright.
 _FLOOR_PARAM = re.compile(r"^floor$|^(?:floor|base|bottom)_?(?:thickness|thick)$",
                           re.I)
+#: The body's own base diameter, as a parameter. Anchored whole, and
+#: deliberately NOT matching `foot_outer_dia` / `foot_ring_dia`: a recessed
+#: foot RING is a detail cut into the underside, not the silhouette, and
+#: reading one as the body's base would invent a taper on a straight-sided
+#: mug — `20260821_010418` carries exactly that pair of parameters.
+_FOOT_DIA_PARAM = re.compile(r"^(?:foot|base|bottom)_?(?:dia|diameter)$", re.I)
+#: A plan saying, in as many words, that the side is NOT tapered. Needed
+#: because `_SHAPED_SILHOUETTE` matches the word `taper` inside `no taper`,
+#: and a stance of "vertical sides, no taper" is a real one from the record.
+_NO_TAPER = re.compile(
+    r"\bno\s+taper|\bnot\s+taper|\bwithout\s+(?:a\s+)?taper|\bno\s+draft"
+    r"|straight[-\s]?sided|vertical\s+sides?|\bparallel\s+sides?", re.I)
+
 #: A plan declaring that the base body's SILHOUETTE is not straight-sided.
 #: Deliberately excludes "arc", "curve" and "sweep": every logged mug plan
 #: describes its HANDLE as an arc while the body is legitimately a straight
@@ -866,10 +885,21 @@ def _action_findings(plan: dict | None) -> list[Finding]:
 #: A swept handle's path: two endpoints differing in exactly one axis, plus the
 #: bulge that sets how far it stands off the body.
 _POINT = re.compile(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)")
-_BULGE = re.compile(r"bulging\s+to\s+[xyz]\s*=\s*(-?[\d.]+)", re.I)
+_BULGE = re.compile(
+    r"bulging\s+to\s+(?P<axis>[xyz])\s*=\s*(?P<value>-?[\d.]+)", re.I)
 #: The swept section's diameter — "sweep a Ø11 circle", "a Ø11 profile".
 _SECTION = re.compile(r"sweep\s+a\s+Ø\s*([\d.]+)|Ø\s*([\d.]+)\s*(?:circle|profile|rod|section)",
                       re.I)
+#: The same, written as the PARAMETER that holds it: "Sweep a Øhandle_section
+#: circle along an arc...". A plan is asked to name its parameters and then
+#: penalised for using them — `20260821_010418` stated its path in full, in
+#: the three-point form this file asks for, and every handle check went silent
+#: because the one number it wrote as a name instead of a figure was the
+#: section. The plan's own parameter table is what resolves it, so this can
+#: only ever read a number the plan itself declared.
+_SECTION_PARAM = re.compile(
+    r"sweep\s+a\s+Ø\s*([A-Za-z_][A-Za-z0-9_]*)"
+    r"|Ø\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:circle|profile|rod|section)", re.I)
 #: A taper the plan states as an ANGLE, alongside the diameters it also states.
 _TAPER_DEG = re.compile(r"([\d.]+)\s*(?:deg|°)\s*(?:taper|draft)", re.I)
 _RIM_DIA = re.compile(r"Ø\s*([\d.]+)\s*(?:at\s+the\s+rim|rim\b)", re.I)
@@ -895,6 +925,15 @@ ENVELOPE_SLACK_MM = 3.0
 #: needs 99.75 against a declared 97.5) through by 0.75, which is the failure
 #: TAPER_SLACK_DEG's own comment is about.
 HANDLE_REACH_SLACK_MM = 1.0
+
+#: mm of BITE — how far the deepest point of an attachment's end cap reaches
+#: inside the surface — below which the join is called a sliver rather than a
+#: joint. Zero is the real boundary and it is MEASURED, not chosen: on Fusion
+#: 2704.1.53, a Ø11 bar swept onto a Ø85 cylinder fuses at a bite of +0.07 mm
+#: (one body) and leaves TWO BODIES at -0.05 mm. So anything at or below zero
+#: certainly does not join, and this is the band above it that technically
+#: joins by a sliver and is reported without blocking.
+ATTACH_MIN_BITE_MM = 0.5
 
 #: Index of the vertical axis in a plan's `(x, y, z)` step coordinates. The
 #: planner is told outright that height is Z, so the check below only speaks
@@ -952,6 +991,20 @@ class HandlePath(NamedTuple):
     #: with no coordinate to place it at, which leaves the arc undetermined —
     #: `standoff` is then the plan's own claim and nothing can check it.
     reach: float | None = None
+    #: Which of (x, y, z) the handle stands off the body along.
+    out_axis: int | None = None
+    #: How far from the axis each END sits — the radius the plan attaches at,
+    #: at the low end of the span and at the high end. TWO numbers, because
+    #: the wall is at two different radii on any body that is not a straight
+    #: cylinder, and stating one for both is the defect this exists to see.
+    #: None when nothing in the steps says which way the handle stands off.
+    attach_lo: float | None = None
+    attach_hi: float | None = None
+    #: Where the middle point sits ALONG the span. Needed to fit the circle
+    #: the arc really is, which is what decides how far each end cap reaches
+    #: past its own centreline. None for the two-point form, where the
+    #: symmetric reading (the ends' mid-height) is the plan's own meaning.
+    mid_span: float | None = None
 
 
 def _arc_reach(ends, mid, span_axis: int, out_axis: int) -> float | None:
@@ -964,30 +1017,100 @@ def _arc_reach(ends, mid, span_axis: int, out_axis: int) -> float | None:
     the section it then also doubled, is the whole of that run's 141.4 mm width
     against a declared 130.
 
-    Works in the plane of (span axis, standoff axis). The two ends share their
-    coordinate on the standoff axis — `_handle_geometry` only admits endpoints
-    differing on one axis — so the chord is square to the body and the centre
-    sits at the ends' midpoint along the span.
+    Works in the plane of (span axis, standoff axis), through the general
+    circumcentre. It used to assume the two ends SHARE their standoff
+    coordinate, which is true of every plan on record and is exactly the
+    defect: a handle landing on a tapered wall has its two ends at two
+    different radii, so a correctly-stated arc was the one shape this could
+    not measure.
 
-    PRECONDITION: the middle point is off the chord, `mid[out_axis] !=
-    ends[0][out_axis]`. The caller establishes it by construction — `out_axis`
-    is chosen as an axis on which they differ — so there is no guard for it
-    here. One was written and removed: nothing could reach it, which makes it a
-    branch no test can fail on, and this file has already paid for keeping one
-    of those.
+    None when the three points are collinear, which is a degenerate arc rather
+    than a curve with an extreme.
     """
-    v0, v1 = ends[0][span_axis], ends[1][span_axis]
-    u0, um, vm = ends[0][out_axis], mid[out_axis], mid[span_axis]
-    cv = (v0 + v1) / 2
-    cu = ((um ** 2 - u0 ** 2 + (cv - vm) ** 2 - (cv - v0) ** 2)
-          / (2 * (um - u0)))
-    radius = math.hypot(cu - um, cv - vm)
-    # The handle bulges away from the body, so the extreme that matters is the
+    u0, v0 = ends[0][out_axis], ends[0][span_axis]
+    u1, v1 = ends[1][out_axis], ends[1][span_axis]
+    um, vm = mid[out_axis], mid[span_axis]
+    det = 2.0 * (u0 * (vm - v1) + um * (v1 - v0) + u1 * (v0 - vm))
+    if abs(det) < 1e-9:
+        return None
+    s0, sm, s1 = u0 ** 2 + v0 ** 2, um ** 2 + vm ** 2, u1 ** 2 + v1 ** 2
+    cu = (s0 * (vm - v1) + sm * (v1 - v0) + s1 * (v0 - vm)) / det
+    cv = (s0 * (u1 - um) + sm * (u0 - u1) + s1 * (um - u0)) / det
+    radius = math.hypot(u0 - cu, v0 - cv)
+    # The handle bulges AWAY from the body, so the extreme that matters is the
     # one on the middle point's side of the chord.
-    return cu + radius if um > u0 else cu - radius
+    return cu + radius if um > (u0 + u1) / 2.0 else cu - radius
 
 
-def _handle_geometry(steps: str) -> HandlePath | None:
+def _ends_by_bulge(points):
+    """(ends, middle, span axis) for an arc whose ends are at DIFFERENT radii.
+
+    The rule above this one — "the unique pair of points differing on exactly
+    one axis" — identifies the ends without being told, and cannot see a
+    handle that lands correctly on a tapered wall, because there the two ends
+    differ on the standoff axis as well as on the span. So the instruction to
+    give each end its own radius would have switched off every handle check,
+    which is the trap `_handle_geometry`'s own docstring already records for
+    the three-point form.
+
+    What identifies the middle instead is what a handle IS: the middle point
+    bulges strictly past both ends on the standoff axis, and sits strictly
+    between them along the span. Two axis assignments can both satisfy that,
+    so the tiebreak is the physical fact — both ENDS land on the same wall, so
+    the pairing where their standoff values are closest together is the arc.
+    """
+    if len(points) != 3:
+        return None
+    best = None
+    for m in range(3):
+        mid = points[m]
+        pair = [p for n, p in enumerate(points) if n != m]
+        for span_axis in range(3):
+            for out_axis in range(3):
+                if out_axis == span_axis:
+                    continue
+                a, b = pair[0][span_axis], pair[1][span_axis]
+                if abs(a - b) < 1e-9:
+                    continue
+                if not (min(a, b) < mid[span_axis] < max(a, b)):
+                    continue
+                oa, ob, om = (pair[0][out_axis], pair[1][out_axis],
+                              mid[out_axis])
+                if not (om > max(oa, ob) or om < min(oa, ob)):
+                    continue
+                score = abs(oa - ob)
+                if best is None or score < best[0]:
+                    best = (score, (pair[0], pair[1]), mid, span_axis)
+    return best[1:] if best else None
+
+
+def _section_from_parameter(steps: str, params: dict | None) -> float | None:
+    """The swept section where the step names the parameter instead of a size.
+
+    Only ever resolves against the plan's OWN parameter table, so nothing is
+    invented: a name the plan never declared reads as no section at all, and
+    every handle check stays silent exactly as it did before. A plan is asked
+    to name its parameters and was then penalised for using them —
+    `20260821_010418` stated its path in the full three-point form this file
+    asks for, and every handle check went quiet because the one number it
+    wrote as a name rather than a figure was the section.
+    """
+    if not params:
+        return None
+    named = _SECTION_PARAM.search(steps)
+    if named is None:
+        return None
+    name = next((g for g in named.groups() if g), None)
+    if name is None:
+        return None
+    wanted = _dim_name(name)
+    for key, value in params.items():
+        if _dim_name(key) == wanted:
+            return _number(value)
+    return None
+
+
+def _handle_geometry(steps: str, params: dict | None = None) -> HandlePath | None:
     """The swept handle a plan's steps describe, or None.
 
     Reads both forms a plan may state the path in:
@@ -1010,9 +1133,10 @@ def _handle_geometry(steps: str) -> HandlePath | None:
     if len(points) < 2:
         return None
     section = _SECTION.search(steps)
-    if not section:
-        return None
-    section_dia = _group_mm(next(g for g in section.groups() if g))
+    if section:
+        section_dia = _group_mm(next(g for g in section.groups() if g))
+    else:
+        section_dia = _section_from_parameter(steps, params)
     if section_dia is None:
         return None
 
@@ -1022,7 +1146,8 @@ def _handle_geometry(steps: str) -> HandlePath | None:
     # so the whole function returned None and every handle check — the opening
     # floor, the width, the vertical reach — went silent on the plans that
     # described their handle best.
-    ends = mid = None
+    ends = mid = axis = None
+    ambiguous = False
     for i, j in ((0, 1), (0, 2), (1, 2)):
         if j >= len(points[:3]):
             continue
@@ -1031,30 +1156,60 @@ def _handle_geometry(steps: str) -> HandlePath | None:
         if len(moved) != 1:
             continue
         if ends is not None:
-            return None      # ambiguous: two pairs could be the ends
+            ambiguous = True     # two pairs could be the ends
+            break
         ends, axis = (points[i], points[j]), moved[0]
         mid = next((p for n, p in enumerate(points[:3])
                     if n not in (i, j)), None)
-    if ends is None:
+    if ambiguous:
         return None
+    if ends is None:
+        # No pair shares its standoff coordinate, which is what a handle
+        # landing on a TAPERED wall looks like when it is stated correctly:
+        # each end at the radius of its own height. Identify the middle by
+        # what it does instead.
+        found = _ends_by_bulge(points[:3])
+        if found is None:
+            return None
+        ends, mid, axis = found
 
     span = abs(ends[0][axis] - ends[1][axis])
     if section_dia >= span:
         return None          # a parse this inconsistent is a parse, not a plan
     span_top = max(ends[0][axis], ends[1][axis])
 
-    reach = standoff = None
+    reach = standoff = out_axis = None
     if mid is not None:
         # The standoff axis is the one the middle point leaves the chord on.
         off = [k for k in range(3)
                if k != axis and abs(mid[k] - ends[0][k]) > 1e-9]
         if len(off) == 1:
-            standoff = mid[off[0]]
-            reach = _arc_reach(ends, mid, axis, off[0])
+            out_axis = off[0]
+            standoff = mid[out_axis]
+            reach = _arc_reach(ends, mid, axis, out_axis)
     if standoff is None:
-        standoff = _group_mm(_BULGE.search(steps))
+        bulge = _BULGE.search(steps)
+        standoff = _group_mm(bulge, "value")
+        if out_axis is None and bulge is not None:
+            out_axis = "xyz".index(bulge.group("axis").lower())
+    if out_axis is None:
+        # No middle point and no bulge to name an axis. The two ends share
+        # both non-span coordinates, and the one they share a NON-ZERO value
+        # on is the one they stand off along: a handle on +X reads (40, 0, z).
+        # Ambiguous if both are non-zero, and then nothing is claimed.
+        shared = [k for k in range(3)
+                  if k != axis and abs(ends[0][k]) > 1e-9]
+        out_axis = shared[0] if len(shared) == 1 else None
+    attach_lo = attach_hi = None
+    if out_axis is not None:
+        low, high = sorted(ends, key=lambda p: p[axis])
+        # ABSOLUTE, because a handle on the far side of the body attaches at
+        # x = -40 and is at radius 40 like any other. The sign says which way
+        # it points and says nothing about how deep it lands.
+        attach_lo, attach_hi = abs(low[out_axis]), abs(high[out_axis])
     return HandlePath(span - section_dia, standoff, section_dia,
-                      axis, span_top, reach)
+                      axis, span_top, reach, out_axis, attach_lo, attach_hi,
+                      mid[axis] if mid is not None else None)
 
 
 def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
@@ -1082,7 +1237,7 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
                     f"be Ø{rim_d - 2 * height * math.tan(math.radians(deg)):.1f}.",
                     blocking=False))
 
-    handle = _handle_geometry(steps)
+    handle = _handle_geometry(steps, dict(_parameters(plan)))
     if handle is None:
         return findings
     clear_span, standoff, section_dia = (
@@ -1150,6 +1305,7 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
 
     findings += _undetermined_arc_findings(handle)
     findings += _handle_reach_findings(handle, envelope)
+    findings += _attachment_findings(plan, intent, envelope, handle)
     return findings
 
 
@@ -1273,6 +1429,253 @@ def _handle_reach_findings(handle: HandlePath, envelope) -> list[Finding]:
         f"±10% tolerance, so an overshoot this size is reported as being "
         f"within tolerance and nothing downstream sees it again.",
         blocking=True)]
+
+
+class Silhouette(NamedTuple):
+    """The body's outline as the plan states it: a radius at each end of Z.
+
+    Straight-sided is the ordinary case and is expressed as `rim_r == foot_r`,
+    not as a separate shape — every reader here wants "the radius at height z"
+    and a straight side is the case where the answer does not vary.
+    """
+
+    rim_r: float
+    foot_r: float
+    height: float
+
+    def radius_at(self, z: float) -> float:
+        """The outer radius of the wall at height *z*.
+
+        Linear between foot and rim, which is what `revolve_profile` builds
+        and what every logged vessel plan describes. Clamped at both ends: an
+        attachment above the rim or below the foot is a different defect
+        (`_handle_reach_findings` owns the first) and extrapolating the taper
+        past the body would report a wall where there is none.
+        """
+        if self.height <= 0:
+            return self.rim_r
+        t = min(1.0, max(0.0, z / self.height))
+        return self.foot_r + (self.rim_r - self.foot_r) * t
+
+    @property
+    def tapered(self) -> bool:
+        return abs(self.rim_r - self.foot_r) > 1e-9
+
+
+def _silhouette(plan, intent: dict, envelope) -> Silhouette | None:
+    """The body's outline, or None when the plan does not pin it down.
+
+    Two routes to the foot, and BOTH require the plan to claim a taper in
+    words. That is not belt-and-braces: `_FOOT_DIA` will happily match "a Ø70
+    foot ring", and a recessed foot ring under a straight body would read as
+    a 7.5 mm taper that is not there — which would put a false attachment
+    finding on a correct plan, the one failure this module guards hardest
+    against. A plan that says "vertical sides, no taper" is taken at its word.
+    """
+    height = None
+    if envelope:
+        height = _number(envelope.get("height"))
+    params = dict(_parameters(plan))
+    if height is None:
+        height = next((v for n, v in params.items()
+                       if _BODY_HEIGHT_PARAM.search(n)), None)
+    if not height or height <= 0:
+        return None
+
+    steps = _steps_text(plan)
+    stance = str(intent.get("stance", "") or "")
+    prose = "\n".join([stance, str(intent.get("archetype", "") or ""), steps])
+
+    rim_d = _group_mm(_RIM_DIA.search(steps + "\n" + stance))
+    if rim_d is None:
+        rim_d = next((v for n, v in params.items()
+                      if _BODY_DIA_PARAM.search(n)), None)
+    if not rim_d or rim_d <= 0:
+        return None
+
+    foot_d = None
+    if _SHAPED_SILHOUETTE.search(prose) and not _NO_TAPER.search(prose):
+        foot_d = _group_mm(_FOOT_DIA.search(stance + "\n" + steps))
+        if foot_d is None:
+            foot_d = next((v for n, v in params.items()
+                           if _FOOT_DIA_PARAM.search(n)), None)
+    # A "foot" wider than the rim is a flare, which this arithmetic handles;
+    # one that is absent or unusable leaves a straight side, and a straight
+    # side is a silhouette like any other rather than a reason to give up.
+    if not foot_d or foot_d <= 0:
+        foot_d = rim_d
+    return Silhouette(rim_d / 2.0, foot_d / 2.0, height)
+
+
+def _cap_bite(handle: HandlePath, sil: Silhouette, z: float,
+              attach: float, top: float, bottom: float) -> float | None:
+    """How far one end of the swept handle reaches INSIDE the wall, in mm.
+
+    Not the centreline. The swept solid ends on a DISC perpendicular to the
+    path's tangent, and unless that tangent is square to the wall the disc is
+    tilted, so its deepest edge sits `section/2 · tilt` further in than the
+    centreline does. That term is what decides whether the join takes at all,
+    and it is worth about 1 mm on an ordinary mug handle — enough to invert
+    the verdict on a plan whose end sits a millimetre outside the surface.
+
+    VERIFIED AGAINST FUSION 2704.1.53, which is the only reason this is
+    arithmetic and not a guess. A Ø11 bar swept onto a Ø85 cylinder, ends at
+    z=20 and z=80, bulging to x=80, one scratch document per sample:
+
+        centreline at r  43.0   43.4   43.5  |  43.6   43.8   44.0
+        this function     +1.14  +0.08  +0.07|  -0.05  -0.28  -0.51
+        Fusion bodies         1      1      1|      2      2      2
+
+    The sign of this number and the fuse/no-fuse boundary agree to 0.05 mm.
+    Above the table it stays right for 6.5 mm of embedding; below it, Fusion
+    leaves the handle as a SECOND BODY rather than fusing it.
+
+    None when the plan does not state enough to fit the arc.
+    """
+    if handle.standoff is None or handle.section_dia <= 0:
+        return None
+    mid_z = handle.mid_span if handle.mid_span is not None else (top + bottom) / 2
+    (x0, z0), (xm, zm), (x1, z1) = ((handle.attach_lo, bottom),
+                                    (handle.standoff, mid_z),
+                                    (handle.attach_hi, top))
+    det = 2.0 * (x0 * (zm - z1) + xm * (z1 - z0) + x1 * (z0 - zm))
+    if abs(det) < 1e-9:
+        return None                      # collinear: no arc to measure
+    s0, sm, s1 = (x0 * x0 + z0 * z0, xm * xm + zm * zm, x1 * x1 + z1 * z1)
+    cx = (s0 * (zm - z1) + sm * (z1 - z0) + s1 * (z0 - zm)) / det
+    cz = (s0 * (x1 - xm) + sm * (x0 - x1) + s1 * (xm - x0)) / det
+    radius = math.hypot(x0 - cx, z0 - cz)
+    if radius <= 0:
+        return None
+    slope = (sil.rim_r - sil.foot_r) / sil.height if sil.height else 0.0
+    secant = math.hypot(1.0, slope)
+    n_x, n_z = 1.0 / secant, -slope / secant     # the wall's outward normal
+    t_x, t_z = -(z - cz) / radius, (attach - cx) / radius
+    dot = abs(n_x * t_x + n_z * t_z)             # 1 when the cap meets it square
+    tilt = math.sqrt(max(0.0, 1.0 - dot * dot))
+    return (sil.radius_at(z) - attach) + (handle.section_dia / 2.0) * tilt
+
+
+def _attachment_findings(plan, intent: dict, envelope,
+                         handle: HandlePath) -> list[Finding]:
+    """Where the handle's two ends land against the wall that is actually there.
+
+    THE GENERAL RULE, of which a mug handle is one instance: a second form
+    landing on a first has to OVERLAP it. Two solids that do not share a
+    volume are two solids — Fusion's sweep-with-join leaves the handle as a
+    SECOND BODY (measured, below) rather than fusing it, and a plan that puts
+    an end past the inner surface leaves a lump inside the part instead. And
+    the surface being landed on has an ANGLE: a tapered, waisted or flared
+    body has a different radius at every height, so an attachment spanning two
+    heights meets two different radii and one stated number cannot serve both.
+
+    Both halves of the reported failure — "the handle does not meet the body,
+    or the handle goes through" — are that single mistake, and on most of these
+    plans they are the SAME plan: the low end never reaches the wall while the
+    high end comes through it.
+
+    MEASURED OVER THE WHOLE RECORD, with the arithmetic checked against a
+    running Fusion first (see `_cap_bite`). Across the 25 logged plans that
+    state a handle path — 50 attachment ends:
+
+        29 ends never reach the wall at all      (D5, blocking)
+        10 ends reach PAST the inner surface     (D4, blocking)
+         1 end  bites less than half a millimetre (advisory)
+        10 ends are sound
+
+    Every one of the 25 plans has at least one bad end, and seven have one of
+    each. That is the defect rate of the plans, not the error rate of the
+    check: nothing in the knowledge, the cheatsheet, the catalog or the worked
+    example had ever said how an attachment lands, and
+    `designPlannerAgent.EXAMPLE_PLAN` carried the defect itself, which is why
+    six logged plans transcribed it.
+
+    Blocking in both directions, because neither is a matter of degree.
+    """
+    if handle.attach_lo is None or handle.span_axis != _Z_AXIS:
+        return []
+    sil = _silhouette(plan, intent, envelope)
+    if sil is None:
+        return []
+    top = handle.span_top
+    bottom = top - (handle.clear_span + handle.section_dia)
+    if bottom < 0 or top > sil.height * _REACH_PARSE_LIMIT:
+        return []          # not a parse that describes this body
+    wall = next((v for n, v in _parameters(plan) if _WALL_PARAM.search(n)), None)
+    wall = wall if wall and wall > 0 else None
+
+    ends = []
+    for name, z, attach in (("lower", bottom, handle.attach_lo),
+                            ("upper", top, handle.attach_hi)):
+        bite = _cap_bite(handle, sil, z, attach, top, bottom)
+        if bite is None:
+            return []      # the arc is not stated well enough to measure
+        ends.append((name, z, sil.radius_at(z), attach, bite))
+    same = abs(handle.attach_lo - handle.attach_hi) < 1e-9
+
+    # Why the plan came out this way, when the answer is the taper. Only said
+    # when the plan really did state one radius for two different walls.
+    cause = ""
+    if same and sil.tapered:
+        cause = (f" This body runs Ø{sil.rim_r * 2:g} at the rim to "
+                 f"Ø{sil.foot_r * 2:g} at the foot over {sil.height:g}, so its "
+                 f"wall stands at r={ends[0][2]:.1f} at z={bottom:g} and "
+                 f"r={ends[1][2]:.1f} at z={top:g} — "
+                 f"{abs(ends[1][2] - ends[0][2]):.1f} mm apart. Both ends are "
+                 f"stated at r={handle.attach_lo:g}, and one number cannot land "
+                 f"in two different walls.")
+    fix = (f" Give each end the radius of ITS OWN height, sunk far enough in "
+           f"that the end CAP — a disc tilted off the wall, not a point — "
+           f"still bites {ATTACH_MIN_BITE_MM:g}–{(wall or 4.0) * 0.6:.1f} mm "
+           f"of material. The two ends of the path are then at DIFFERENT "
+           f"distances from the axis, which is correct and is what a tapered "
+           f"body needs. Or run both ends deliberately deep and re-cut the "
+           f"interior afterwards, which takes the overshoot back out and needs "
+           f"no taper arithmetic at all.")
+
+    findings: list[Finding] = []
+    loose = [e for e in ends if e[4] <= 0.0]
+    if loose:
+        named = ", ".join(
+            f"{name} (z={z:g}: path at r={a:g}, wall at r={r:.1f}, its end cap "
+            f"stops {-bite:.2f} mm SHORT of the material)"
+            for name, z, r, a, bite in loose)
+        findings.append(Finding(
+            "D5",
+            f"The handle's {named}. Two solids that do not share a volume are "
+            f"two solids: measured on Fusion 2704.1.53, a sweep-with-join in "
+            f"this position leaves the handle as a SECOND BODY and the mug's "
+            f"own volume does not move at all. Contact is not connection, and "
+            f"a surface has no thickness to hit." + cause + fix,
+            blocking=True))
+    if wall:
+        deep = [e for e in ends if e[4] >= wall]
+        if deep:
+            named = ", ".join(
+                f"{name} (z={z:g}: path at r={a:g}, wall at r={r:.1f}, cap "
+                f"reaching {bite:.2f} mm in)"
+                for name, z, r, a, bite in deep)
+            findings.append(Finding(
+                "D4",
+                f"The handle's {named} is at or past the INNER surface of a "
+                f"{wall:g} mm wall, so the bar breaks through and leaves a lump "
+                f"inside the part — invisible to every measurement of the "
+                f"outside." + cause + fix,
+                blocking=True))
+        sliver = [e for e in ends
+                  if 0.0 < e[4] < min(ATTACH_MIN_BITE_MM, wall)]
+        if sliver and not loose:
+            named = ", ".join(f"{name} (z={z:g}: {bite:.2f} mm)"
+                              for name, z, _r, _a, bite in sliver)
+            findings.append(Finding(
+                "D5",
+                f"The handle's {named} bites less than "
+                f"{ATTACH_MIN_BITE_MM:g} mm of material. It does fuse — the "
+                f"boundary is measured at zero — but a joint that thin is a "
+                f"tenth of a millimetre from not existing, and it is the first "
+                f"thing to break." + fix,
+                blocking=False))
+    return findings
 
 
 def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
@@ -1668,6 +2071,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _neck_orientation_findings(bodies, plan, intent, fam)
     findings += _form_findings(bodies, plan, intent)
     findings += _articulation_findings(bodies, intent, state or {})
+    findings += _connected_findings(bodies)
     findings += _loop_findings(bodies, plan, intent)
     findings += _overhang_findings(bodies, plan, requirements)
     findings += _fillet_findings(plan, intent, state)
@@ -1796,6 +2200,8 @@ _REQUIRED_FIELDS = {
                            "stands"),
     "top_opening_mm2": ("D4 — whether a vessel's cavity is OPEN or sealed shut",
                         "vessel"),
+    "disjoint_lumps": ("D5 — whether the part is ONE connected piece or a "
+                       "join that fused nothing", "any"),
 }
 
 
@@ -1815,7 +2221,10 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
     gone unseen.
     """
     applies = {"vessel": bool(fam is not None and fam.vessel),
-               "stands": _meant_to_stand(fam, intent)}
+               "stands": _meant_to_stand(fam, intent),
+               # Every part is one part, so this one is never out of scope —
+               # unlike a cavity or a foot, which only some families have.
+               "any": True}
     absent = [(field, what) for field, (what, scope) in _REQUIRED_FIELDS.items()
               if applies[scope] and all(b.get(field) is None for b in bodies)]
     if not absent:
@@ -1870,12 +2279,34 @@ def _body_count_findings(bodies, plan, requirements) -> list[Finding]:
     if _MULTI_BODY.search(context):
         return []      # a lid, an insert or an assembly is meant to be several
     names = ", ".join(str(b.get("name", "?")) for b in bodies)
+    # A JOIN THAT WAS ASKED FOR AND DID NOT HAPPEN NEEDS DIFFERENT ADVICE, and
+    # the generic wording here was actively wrong for it. "Combine them
+    # afterwards" is the fix when a feature was built with NewBody by mistake;
+    # it is a dead end when the operation already said Join. Measured on Fusion
+    # 2704.1.53: a swept handle whose ends stop short of the wall is left as a
+    # SECOND BODY by JoinFeatureOperation, and a `combine` join of two solids
+    # that do not touch ALSO leaves two bodies. So the builder is told the
+    # cause — no shared volume — rather than sent to repeat the operation.
+    joined = _JOINED_STEP.search(_steps_text(plan))
+    cause = (" These steps already ask for a JOIN, so this is not a missing "
+             "combine: the two solids share no volume, and a boolean cannot "
+             "fuse what does not overlap — combining them will leave two "
+             "bodies again. Something was aimed at a SURFACE instead of INTO "
+             "the material. On a body that tapers or curves the wall is at a "
+             "different radius at every height, so an attachment spanning two "
+             "heights needs its own radius at EACH end; and the swept solid "
+             "ends on a tilted disc, which reaches less far in than its "
+             "centreline does. Move the ends inside the wall at the height "
+             "each one lands, or run them deliberately deep and re-cut the "
+             "interior afterwards."
+             if joined else
+             " Features that should be one object were left unjoined — join "
+             "the extrude onto the body it touches, or combine them "
+             "afterwards.")
     return [Finding(
         "D5",
         f"{len(bodies)} separate bodies ({names}) for a part nothing describes "
-        f"as multi-part. Features that should be one object were left "
-        f"unjoined — join the extrude onto the body it touches, or combine "
-        f"them afterwards.",
+        f"as multi-part." + cause,
         blocking=True)]
 
 
@@ -2076,6 +2507,52 @@ def _form_findings(bodies, plan, intent) -> list[Finding]:
             f"before shelling or joining anything onto it.",
             blocking=True)]
     return []
+
+
+def _connected_findings(bodies) -> list[Finding]:
+    """A body in disconnected pieces — the join that reported success and fused
+    nothing.
+
+    A count rather than a measurement, so there is nothing to tune: a part in
+    two pieces is two parts, and it falls apart the moment it is made.
+
+    IT HAS NEVER BEEN SEEN TO FIRE, and the honest version of why is worth
+    more than the check. This was written believing that a join between two
+    solids which do not overlap returns ONE body holding two lumps — which
+    would make the body count blind to a handle that missed its wall.
+    Measured against Fusion 2704.1.53, that is false: such a sweep leaves a
+    SECOND BODY, and `combine` on two disjoint solids leaves two bodies as
+    well. `_body_count_findings` is therefore what catches the reported
+    failure, and it now says so in its own wording rather than advising a
+    combine that cannot work.
+
+    Kept regardless, for the reason `llm._literal_in_typed_slot` is kept: the
+    claim is certain rather than heuristic, the false-positive rate is zero by
+    construction, and a check that never fires costs nothing. If a lump count
+    above one ever does appear, it is a real defect and nothing else in the
+    system would see it.
+
+    Silent when the bridge does not report the field, which is an add-in older
+    than this check rather than a connected part; `_unmeasurable_findings`
+    says so separately.
+    """
+    findings = []
+    for body in bodies:
+        lumps = body.get("disjoint_lumps")
+        if not isinstance(lumps, int) or isinstance(lumps, bool) or lumps <= 1:
+            continue
+        findings.append(Finding(
+            "D5",
+            f"'{body.get('name', '?')}' is a single body in {lumps} "
+            f"DISCONNECTED pieces — they share no material and nothing holds "
+            f"them together, so the part comes apart when it is made. "
+            f"Something was attached to a surface instead of INTO it. Move the "
+            f"attaching feature's ends inside the wall at the height each one "
+            f"lands — on a tapered or curved body that is a different radius "
+            f"for each end — or re-run it deliberately deep and re-cut the "
+            f"interior afterwards to take the overshoot back out.",
+            blocking=True))
+    return findings
 
 
 def _articulation_findings(bodies, intent: dict, state: dict) -> list[Finding]:

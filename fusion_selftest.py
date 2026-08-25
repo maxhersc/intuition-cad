@@ -205,12 +205,38 @@ CATALOG_GROUPS = [
                         "open_face": "top"}),
         # The opening the plan states, not the bulge: 30 deep x 61 tall clears
         # both HUMAN_FACTORS floors. `wall_mm` MATCHES THE SHELL ABOVE, which
-        # is the whole point of the slot — the previous fixture had no wall to
+        # is the whole point of the slot — an earlier fixture had no wall to
         # check against and buried the ends 5.5 mm into a 3.5 mm one, so this
         # group built a handle inside the mug and passed on its body count.
-        ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 80,
+        #
+        # THE TWO ATTACHMENT DIAMETERS ARE THE BODY'S OWN, AT THE TWO HEIGHTS
+        # THE HANDLE LANDS. This revolve runs Ø85 at z=95 to Ø72 at z=0, so
+        # r(z) = 36 + 6.5 z / 95: Ø73.6 at z=12 and Ø83.5 at z=84. The fixture
+        # used to state ONE diameter (80) for both, which is neither — it is
+        # 3.2 mm inside the wall at the top and 3.2 mm outside it at the
+        # bottom, so the lower end fused nothing. That fixture passed, because
+        # a join that fuses nothing still leaves one BODY; what it leaves is
+        # one body in two LUMPS, which is what the count below now reads.
+        ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 83.49,
+                          "attach_dia_bottom_mm": 73.64,
                           "wall_mm": 3.5, "top_z_mm": 84, "bottom_z_mm": 12,
                           "clear_depth_mm": 30, "section_dia_mm": 11}),
+        # And the other half of the same idea: re-cut the space that had to
+        # stay clear, so anything the handle pushed into the cup comes back
+        # out. On a handle that landed correctly this removes NOTHING, which
+        # is exactly why a plan can commit to it in advance — and it is the
+        # only step in this file whose success includes "changed nothing".
+        # The void tapers with the body, and the offset is along the surface
+        # NORMAL rather than radial: a shell of thickness t leaves the
+        # interior at r(z) - t/cos(a), not r(z) - t. On this mug that is
+        # 3.5082 rather than 3.5, and the 0.008 mm difference is not academic
+        # — measured against Fusion, cutting at the naive r - t shaved
+        # 168.77 mm3 off the WALL and reported it as an intrusion, while
+        # r - t/cos(a) found nothing to cut, which is the correct answer for
+        # a handle that landed properly.
+        ("clear_void", {"body_name": "MugBody", "inner_dia_mm": 78.12,
+                        "inner_dia_bottom_mm": 65.46, "from_z_mm": 3.5,
+                        "to_z_mm": 96}),
     ]),
     # Two bodies in, one out: that is what `join` means, and a count of 2 says
     # the combine silently did nothing.
@@ -232,10 +258,20 @@ CATALOG_GROUPS = [
     ("a turned ring: revolve, a groove cut in, a band raised out", 1, [
         ("revolve_profile", {"body_name": "Tumbler", "rim_dia_mm": 70,
                              "foot_dia_mm": 62, "height_mm": 120}),
+        # THE DIAMETER AT THE RING'S OWN HEIGHT, not the widest section. This
+        # tumbler runs Ø70 at z=120 to Ø62 at z=0, so r(z) = 31 + 4 z / 120:
+        # Ø66 at z=60 and Ø62.8 at z=12. The fixture stated neither and the
+        # action read the bounding box — r=35, the RIM's — which put the
+        # raised band 2.6 mm clear of the material at z=12 and left it
+        # floating. Measured against real Fusion: bodies 1 -> 2, caught by the
+        # body-count guard, which is the same defect as a handle attached at
+        # one radius to a wall that has two.
         ("groove", {"body_name": "Tumbler", "center_z_mm": 60,
-                    "width_mm": 6, "depth_mm": 2, "operation": "cut"}),
+                    "width_mm": 6, "depth_mm": 2, "operation": "cut",
+                    "surface_dia_mm": 66.0}),
         ("groove", {"body_name": "Tumbler", "center_z_mm": 12,
-                    "width_mm": 4, "depth_mm": 1.5, "operation": "raise"}),
+                    "width_mm": 4, "depth_mm": 1.5, "operation": "raise",
+                    "surface_dia_mm": 62.8}),
     ]),
     # TWO, because these are two independent revolves and neither joins the
     # other. Both branches run here on purpose: the arc is the verified path,
