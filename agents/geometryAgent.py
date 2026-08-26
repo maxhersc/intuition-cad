@@ -639,15 +639,25 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   #    THE PATH IS A CENTRELINE: the opening the plan states is the bulge MINUS
   #    half the section, so add half the section back — and measure the bulge
   #    off the wall at MID-height, r(48) = 39.28, where the gap is tightest.
-  # 1c. AND KEEP THE ARC NEAR A SEMICIRCLE. The end cap is perpendicular to the
+  # 1c. AND THE SPAN IS NOT A FREE CHOICE — IT FOLLOWS THE DEPTH. The end cap is perpendicular to the
   #    tangent, so it is a tilted DISC, and the tilt is what digs deeper than
   #    `embed`. For sagitta s (reach + embed) and half-chord h (half the span),
   #    R = (s*s + h*h) / (2*s) and the tilt is |R - s| / R — ZERO when s == h,
   #    growing as the arc departs from a semicircle EITHER way. The deepest the
   #    handle reaches into the wall is embed + (section/2) * |R - s| / R, and
   #    that must stay under the wall. Span the attachment about 2*(reach+embed)
-  #    apart and the caps meet the wall square. `run_action sweep_handle` does
-  #    all of 1a-1c for you, including solving the embed against the tilt.
+  #    apart and the caps meet the wall square, which makes the span
+  #      span ~= 2 x (clear depth + half the section)
+  #    A handle 35 deep on a Ø12 bar wants ~82 mm between its ends, not 50.
+  #    Drawn tighter, the lean eats the wall the overlap needed and the handle
+  #    meets the body along a CREASE — one body, real shared volume, every
+  #    check clear, and it still reads as a gap. Measured on a Ø90 mug with a
+  #    Ø12 bar: span 50 shares 110 mm3 per end, span 76 shares 216. Widening
+  #    makes the OPENING bigger, so nothing ergonomic is given up.
+  #    `run_action sweep_handle` does all of 1a-1c for you and REFUSES an arc
+  #    too closed to land; `attach_mode='overlap_trim'` drives the ends clean
+  #    through the wall instead and always joins, and then `clear_void` puts
+  #    the interior back. That pair is the answer when the span cannot grow.
   ps = root.sketches.add(root.xZConstructionPlane)
   arc = ps.sketchCurves.sketchArcs.addByThreePoints(
             p3d(36.82 - 1.75, -12), p3d(39.28 + 30 + 5.5, -48),

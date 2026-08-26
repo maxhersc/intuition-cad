@@ -231,6 +231,24 @@ number the plan owns:
     wall is 4. Sink the bar by its own half-thickness and it comes out inside
     the cup.
 
+A SWEPT PIECE DOES NOT END AT A POINT — IT ENDS ON A DISC, AND THE DISC LEANS.
+The cut face at the end of a sweep sits square to the PATH, not square to the
+wall, so its deep edge digs past the centreline by half the section times how
+far the path is from meeting the wall head-on. That lean comes out of the same
+wall the overlap needs. State the overlap as the DEEPEST POINT, and give it
+the same 0.4 – 0.6 of the wall; the centreline then has to sit shallower than
+that, not deeper.
+
+WHICH MAKES A LOOP'S SPAN AND ITS DEPTH ONE DECISION, NOT TWO. The lean is
+zero when the arc is a half-circle and grows as it closes up, so:
+    span (between attachment centres) ~= 2 x (clear depth + half the section)
+A mug handle 35 deep on a Ø12 bar therefore wants ~82 mm between its ends, not
+50. Choose the depth from HUMAN FACTORS, then let the span follow — and note
+that this makes the OPENING larger, never smaller, so nothing ergonomic is
+given up by obeying it. A loop drawn much tighter than this cannot be landed
+in a thin wall at all: whatever radius its ends are given, the lean has eaten
+the overlap and the piece meets the body along a crease.
+
 THE SURFACE IT LANDS ON HAS AN ANGLE, AND THE ANGLE IS THE HALF THAT GETS
 MISSED. A body that tapers, waists, swells or curves does not have "a
 diameter" — it has a different one at every height, and an attachment states
@@ -265,7 +283,13 @@ say which in the step:
      simply not worth deriving: it converts a two-sided precision problem
      ("must not miss, must not break through") into a one-sided robust one.
 
-  Strategy B is the general answer and A is the tidy one. A part with an
+  Strategy B is the general answer and A is the tidy one, and B is the only
+  one that works on a loop too tight to square up: driving the ends clean
+  through the wall has no lean term in it at all, because the leaning cut face
+  finishes inside the material and is removed with the re-cut. Measured on a
+  Ø87.5 mug with a Ø12 handle 35 deep over a 62 mm span — a shape A cannot
+  land — B shares 821 mm³ of material with the body against A's 246, and the
+  re-cut takes back the 63 mm³ that reached into the cavity. A part with an
   interior that must stay clear — any vessel, any bore, any slot, any
   clearance the article needs — should say in its steps that the void is
   re-cut after the last feature that could reach into it.

@@ -2700,6 +2700,74 @@ tilt rule replaced. A closed arc cannot be landed deeply by strategy A at all;
 that is the case strategy B exists for, and it is now said where the builder
 reads it.
 
+### A warning is not a mechanism — 20260825_231559
+
+Third report of *"the handle doesn't fully meet the body"*, and this time the
+system had already worked it out. The action printed, twice, in these words:
+
+    SHALLOW JOIN: 1.13 mm of overlap where 1.60 mm (0.4 x wall) is what a join
+    wants ... The handle will meet the body along a crease rather than growing
+    out of it. Either widen the span to about 85 mm ... or run the ends
+    deliberately deep and call `clear_void` afterwards.
+
+and the builder went straight on to the next step. **The diagnosis was right,
+the remedy was right, and nothing was obliged to act on either.** That is the
+lesson: an advisory that is ignored is indistinguishable from no check at all,
+and this one had been made advisory deliberately.
+
+**The cause is the arc's SHAPE, not where its ends are put.** A swept end stops
+on a disc square to the PATH, so the further the arc is from a semicircle the
+harder that disc leans, and the lean digs past the centreline out of the same
+wall the overlap needs. This plan stated both ends 0.5 x wall inside the
+surface — exactly what `ATTACHMENT` asks — and still got 1.13 mm, because its
+62 mm span over a 35 mm reach on a Ø12 bar leans 1.87 of the 4 mm wall. No
+attachment radius fixes that.
+
+    span (between attachment centres)  ~=  2 x (clear depth + half the section)
+
+is where sagitta equals half-chord, the lean vanishes, and the whole embed is
+available. A handle 35 deep on a Ø12 bar wants ~82 mm between its ends, not
+50 — **and that makes the OPENING bigger, never smaller**, so nothing
+ergonomic is traded for it. `design_knowledge.ATTACHMENT` now states the
+overlap as the DEEPEST POINT rather than the centreline, and states that a
+loop's span and its depth are one decision.
+
+Three things changed, and the order matters:
+
+- **`sweep_handle` REFUSES** an arc that cannot bury 0.4 x wall of centreline,
+  instead of reporting it. It names the span that squares the caps up, the
+  shorter reach that shortens that span, and `attach_mode='overlap_trim'`.
+- **`attach_mode='overlap_trim'` makes strategy B something the ACTION can
+  do.** Before it, the only answers to a closed arc were "build a crease" or
+  "refuse", and the first is what shipped three times. It drives both ends a
+  whole wall THROUGH the surface — the join cannot miss, the lean stops
+  mattering because the leaning cut face finishes inside the material and is
+  removed — and says outright that `clear_void` must follow. Measured on the
+  failing run's own geometry: **821 mm³ of shared material against `land`'s
+  246**, with `clear_void` taking back the 63 mm³ that reached into the cavity.
+- **The gate blocks it too**, on the same arithmetic (`_reachable_embed`), so
+  it is caught before any build spends a step on it.
+
+**`EXAMPLE_PLAN` carried this one as well** — the third defect found in the
+artifact six logged plans transcribed. Its 61 mm span left 1.47 mm of embed
+and, with the lean, **0.25–0.34 mm of wall** between the handle joint and the
+cavity. At the corrected 77 mm span that is **1.25–1.29 mm**, roughly four
+times as much, for the same 35 mm depth and the same Ø11 bar. The contact
+patch grows 279 → 311 mm³, but the remaining wall is the number that matters.
+
+**The breach guard is gone, and its absence is a result.** With the cap
+budgeted at 0.75 x wall and anything under 0.4 x wall of centreline refused,
+the cap edge is arithmetically incapable of reaching the wall — driven over
+every (wall, section, lean) combination, the worst surviving cap edge is
+exactly 0.75. The old guard could no longer fire, and a branch no test can
+fail on is worse than no branch. `test_actions` pins the invariant instead, so
+if either constant moves the check comes back with evidence rather than by
+assumption.
+
+Replayed over all 63 logged plans: **6 gain the new finding, 0 lose any**, and
+each was checked by hand — four handles whose arcs cannot bury their ends, and
+the two rounds of the run that prompted this.
+
 ### Status against real Fusion
 
 `python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`

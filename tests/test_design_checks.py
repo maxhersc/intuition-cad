@@ -1220,11 +1220,17 @@ def taper_plan(step4, **over):
 ONE_RADIUS = ("4. Sketch the handle path as an arc from (40,0,20) through "
               "(80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined "
               "to 'MugBody'.")
-# Ø85 at the rim over 95 mm to a Ø72 foot puts the wall at r=37.4 at z=20 and
-# r=41.5 at z=81. Each end sunk 1.5 mm into the wall AT ITS OWN HEIGHT: 35.9
-# and 40.0. This is the corrected EXAMPLE_PLAN, and it must be silent.
-PER_END = ("4. Sketch the handle path as an arc from (35.9,0,20) through "
-           "(80,0,50.5) to (40,0,81); sweep a Ø11 circle along it, joined "
+# Ø85 at the rim over 95 mm to a Ø72 foot puts the wall at r=36.5 at z=8 and
+# r=41.8 at z=85. Each end sunk 1.75 mm into the wall AT ITS OWN HEIGHT: 34.8
+# and 40.1. This is the corrected EXAMPLE_PLAN, and it must be silent.
+#
+# THE SPAN IS 77, NOT 61, AND THAT IS THE SECOND CORRECTION. A swept end stops
+# on a disc square to the PATH, so a tight arc's disc leans and its deep edge
+# eats the wall the overlap needs. At the 61 mm span this fixture used to
+# carry, the same handle could bury only 0.94 mm of a 3.5 mm wall and met the
+# body along a crease — which is what was reported, twice.
+PER_END = ("4. Sketch the handle path as an arc from (34.8,0,8) through "
+           "(79.7,0,46.5) to (40.1,0,85); sweep a Ø11 circle along it, joined "
            "to 'MugBody'.")
 
 # END TO END through check_plan, not through _attachment_findings — every
@@ -1261,14 +1267,72 @@ check("  ...because an arc with ends at DIFFERENT radii parses at all",
       _ok_path is not None and _ok_path.attach_lo is not None,
       str(_ok_path))
 check("  ...with the ends still identified, not the first two points listed",
-      _ok_path is not None and _ok_path.span_top == 81
-      and _ok_path.clear_span == 50, str(_ok_path))
+      _ok_path is not None and _ok_path.span_top == 85
+      and _ok_path.clear_span == 66, str(_ok_path))
 check("  ...and each end's own attachment radius read off separately",
-      _ok_path is not None and abs(_ok_path.attach_lo - 35.9) < 1e-9
-      and abs(_ok_path.attach_hi - 40.0) < 1e-9, str(_ok_path))
+      _ok_path is not None and abs(_ok_path.attach_lo - 34.8) < 1e-9
+      and abs(_ok_path.attach_hi - 40.1) < 1e-9, str(_ok_path))
 check("  ...and the arc's reach still measured through all three points",
-      _ok_path is not None and abs(_ok_path.reach - 80.0) < 0.05,
+      _ok_path is not None and abs(_ok_path.reach - 79.7) < 0.05,
       str(_ok_path.reach if _ok_path else None))
+
+# ── THE ARC'S SHAPE, which decides the join before its radius does ─────────
+# 20260825_231559, the third report of "the handle doesn't fully meet the
+# body". That plan stated BOTH ends 0.5 x wall inside the surface — exactly
+# what the knowledge asks — and still built a crease: a 62 mm span over a
+# 35 mm reach on a Ø12 bar leans 1.89 mm, and the lean comes out of the same
+# 4 mm of wall the overlap needs, leaving 1.11 where 1.60 makes a joint. No
+# choice of attachment radius fixes that; only the SHAPE does.
+TIGHT_ARC = ("4. Sketch the handle path as an arc from (31.8,0,20) through "
+             "(78.8,0,51) to (39.8,0,82); sweep a Ø12 circle along it, "
+             "joined to 'MugBody'.")
+_tight_arc = check_plan(plan(
+    envelope=(180, 87.5, 98),
+    stance="Stands on XY, H97.5 x Ø87.5, 7.3 deg taper narrowing to a "
+           "Ø62.5 foot.",
+    steps=["1. parameters", "2. revolve the tapered half-profile",
+           "3. shell it, top face removed", TIGHT_ARC, "5. fillet the rim R2"],
+    params=(("body_dia", 87.5), ("foot_dia", 62.5), ("body_height", 97.5),
+            ("wall", 4), ("handle_section", 12))))
+check("an arc too closed to bury its ends is BLOCKED at the gate",
+      "D5" in blocking(_tight_arc), [f.code for f in _tight_arc])
+check("  ...saying the SHAPE decides it, not where the ends are put",
+      any("SHAPE, not by where the ends are put" in f.text
+          for f in _tight_arc))
+check("  ...quantifying the lean against the wall it comes out of",
+      any("leans 1.87 mm" in f.text and "0.4 x wall" in f.text
+          for f in _tight_arc),
+      [f.text[:200] for f in _tight_arc if f.code == "D5"])
+check("  ...and offering a wider span, a shorter reach, and the trim route",
+      any("widen the span" in f.text and "two-finger" in f.text
+          and "re-cut the interior" in f.text for f in _tight_arc))
+# The rule is about the LEAN, which is what a tight arc costs. Without it the
+# reachable embed is just "half a section or half a wall" and this passes.
+_h = design_checks._handle_geometry(TIGHT_ARC)
+_sil = design_checks.Silhouette(rim_r=43.75, foot_r=31.25, height=98.0)
+check("  ...and the lean is what makes the embed unreachable",
+      (lambda lean, reach: lean > 1.5 and reach < 0.4 * 4)(
+          design_checks._cap_lean(_h, _sil, 20.0, 31.8, 82.0, 20.0),
+          design_checks._reachable_embed(_h, _sil, 20.0, 31.8, 82.0, 20.0, 4)),
+      f"lean {design_checks._cap_lean(_h, _sil, 20.0, 31.8, 82.0, 20.0):.2f}, "
+      f"reachable "
+      f"{design_checks._reachable_embed(_h, _sil, 20.0, 31.8, 82.0, 20.0, 4):.2f}")
+# And an arc OPEN enough must be silent, or the check detects nothing while
+# scoring full marks. Same body, same reach, the span a semicircle wants.
+_open_arc = check_plan(plan(
+    envelope=(180, 87.5, 98),
+    stance="Stands on XY, H97.5 x Ø87.5, 7.3 deg taper narrowing to a "
+           "Ø62.5 foot.",
+    steps=["1. parameters", "2. revolve the tapered half-profile",
+           "3. shell it, top face removed",
+           "4. Sketch the handle path as an arc from (31.8,0,6) through "
+           "(78.8,0,49) to (41.0,0,92); sweep a Ø12 circle along it, joined.",
+           "5. fillet the rim R2"],
+    params=(("body_dia", 87.5), ("foot_dia", 62.5), ("body_height", 97.5),
+            ("wall", 4), ("handle_section", 12))))
+check("  ...while an arc near a semicircle is silent",
+      "D5" not in blocking(_open_arc),
+      [f.text[:110] for f in _open_arc if f.code == "D5"])
 
 # The through-the-wall half. Both ends at r=33 is inside the inner surface at
 # both heights (37.4 - 3.5 = 33.9 and 41.5 - 3.5 = 38.0), so the bar is in
@@ -1323,7 +1387,12 @@ check("  ...as is the 6 mm miss the record actually contains",
       "D5" in blocking(straight_at(48.5)))
 check("  ...saying the sweep leaves the handle as a SECOND body",
       any("SECOND BODY" in f.text for f in straight_at(48.5)))
-_inside = straight_at(41.0)
+# Sunk in, AND on an arc open enough to bury them: the straight fixture's
+# 61 mm span leans too hard for a 3.5 mm wall, so the span goes to 77 for the
+# same reason the tapered one did.
+_inside = check_plan(taper_plan(
+    "4. Sketch the handle path as an arc from (41,0,8) through (80,0,46.5) "
+    "to (41,0,85); sweep a Ø11 circle along it, joined.", **STRAIGHT))
 check("  ...and ends properly sunk into it are silent",
       not [f for f in _inside if f.code in ("D4", "D5")],
       [f.text[:100] for f in _inside if f.code in ("D4", "D5")])

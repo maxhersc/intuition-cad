@@ -764,6 +764,19 @@ if root.bRepBodies.count > bodies_before:
                  "whenever the body tapers, waists or flares — omit it only "
                  "for a genuinely straight side, where it equals the top one",
                  required=False, default=None),
+            # Strategy B from design_knowledge.ATTACHMENT, as something the
+            # action can actually DO. Without it the only answers to an arc
+            # too closed to land were "build a crease" or "refuse", and the
+            # first is what shipped three times running.
+            Slot("attach_mode", "enum",
+                 "how the ends meet the wall. `land` sinks them into it, and "
+                 "is REFUSED when the arc's own shape leaves no room for a "
+                 "real overlap. `overlap_trim` drives them straight THROUGH "
+                 "the wall on purpose, which always joins whatever the arc "
+                 "looks like — and then you MUST call `clear_void` next to "
+                 "take back what reached into the interior",
+                 choices=("land", "overlap_trim"), required=False,
+                 default="land"),
         ),
         template='''\
 import math
@@ -897,38 +910,77 @@ P_mid = (x_mid, z_mid)
 # >= 25 depth) produces, so raising here would be the guard that no correct mug
 # can satisfy — the exact failure the tilt rule replaced. The way out is named
 # instead, and the second one always works because it has no tilt term at all.
+# THE OVERLAP THE KNOWLEDGE ASKS FOR, which is not the same as "does not break
+# through". design_knowledge.ATTACHMENT states the rule as 0.4-0.6 of the wall,
+# and the solver above can be forced well under it: on an arc far from a
+# semicircle the end caps lean hard, the lean comes out of the same wall the
+# overlap needs, and the embed lands on `_floor`. That builds a JOIN — one
+# body, real shared volume, every downstream check clear — but a shallow one,
+# and it is exactly what "the handle doesn't fully meet the body" looks like.
+# Measured on Fusion 2704.1.53, a Ø90 mug with a Ø12 bar, contact per end:
+#     span 50, depth 35 -> 236 deg arc, embed 0.60, 110 mm3
+#     span 76, depth 35 -> 194 deg arc, embed 2.00, 216 mm3
+#
+# THIS USED TO PRINT A WARNING AND BUILD ANYWAY, and 20260825_231559 is why it
+# no longer does: the action printed the shortfall AND the fix, in those
+# words, twice, and the builder went straight on to the next step. A diagnosis
+# nothing is obliged to act on is a diagnosis that gets ignored. It refuses
+# now — and `overlap_trim` below is how to comply without giving up the
+# opening, so refusing never leaves a build with nowhere to go.
+_mode = {attach_mode}
 _want = 0.4 * {wall_mm}
-for _label, _embed, _extra in (("lower", embed_bot, _tilt[0]),
-                               ("upper", embed_top, _tilt[1])):
-    _pen = _embed + _extra
-    print(f"{{_label}} end: centreline buried {{_embed:.2f}} mm, cap edge "
-          f"{{_pen:.2f}} mm into a {wall_mm} mm wall")
-    if _embed < _want:
+if _mode == "overlap_trim":
+    # Straight THROUGH the wall on purpose. The ends cannot miss, the cap's
+    # lean stops mattering because the cap finishes inside the material and is
+    # cut away, and `clear_void` restores the interior afterwards. This is the
+    # general answer, and the only one that does not care about the arc.
+    embed_bot = embed_top = {wall_mm}
+    _tilt, (P_bot, P_top), (cx, cz, _R) = _tilts(embed_bot, embed_top)
+    x_bot, x_top = P_bot[0], P_top[0]
+    print(f"OVERLAP-AND-TRIM: both ends driven {wall_mm} mm through the wall, "
+          f"so the join cannot miss whatever the arc looks like. THE INTERIOR "
+          f"IS BREACHED BY DESIGN — call `clear_void` on {body_name} next, or "
+          f"the part keeps two lumps inside it that no measurement of the "
+          f"outside can see.")
+else:
+    for _label, _embed, _extra in (("lower", embed_bot, _tilt[0]),
+                                   ("upper", embed_top, _tilt[1])):
+        _pen = _embed + _extra
+        print(f"{{_label}} end: centreline buried {{_embed:.2f}} mm, cap edge "
+              f"{{_pen:.2f}} mm into a {wall_mm} mm wall")
         # The span that would make this arc a semicircle: there the cap meets
-        # the wall square, the tilt term vanishes and the full embed is
-        # available. Derived from sagitta == half-chord.
+        # the wall square, the lean vanishes and the whole embed is available.
+        # Sagitta == half-chord, and the sagitta is the clear depth plus half
+        # a section plus the embed.
         _square = 2.0 * ({clear_depth_mm} + _r + _want)
-        print(f"  SHALLOW JOIN: {{_embed:.2f}} mm of overlap where "
-              f"{{_want:.2f}} mm (0.4 x wall) is what a join wants. The arc is "
-              f"{{abs(_R - (({clear_depth_mm} + _r + _embed))) / _R:.2f}} off a "
-              f"semicircle, so its end cap leans {{_extra:.2f}} mm and takes "
-              f"the depth the overlap needed. The handle will meet the body "
-              f"along a crease rather than growing out of it. Either widen the "
-              f"span to about {{_square:.0f}} mm (top_z_mm - bottom_z_mm), "
-              f"which squares the cap up and keeps the opening exactly as it "
-              f"is, or run the ends deliberately deep and call `clear_void` "
-              f"afterwards to take back whatever reached into the interior.")
-    if _pen >= {wall_mm}:
-        raise ValueError(
-            f"the handle's {{_label}} end would reach {{_pen:.2f}} mm into a "
-            f"{wall_mm} mm wall even at the shallowest embed that still "
-            f"overlaps it, so it breaks through into the cavity and leaves a "
-            f"lump inside the part. Its cap is tilted {{_extra:.2f}} mm off "
-            f"the wall, which is what a Ø{section_dia_mm} bar costs on an arc "
-            f"this far from a semicircle. Widen the span so the arc is nearer "
-            f"a semicircle — that takes the tilt toward zero and KEEPS the "
-            f"opening — or thin section_dia_mm, or attach where the wall is "
-            f"thicker")
+        if _embed < _want:
+            raise ValueError(
+                f"the handle's {{_label}} end can only bury {{_embed:.2f}} mm "
+                f"of centreline, where {{_want:.2f}} mm (0.4 x wall, which is "
+                f"what design_knowledge.ATTACHMENT asks of any attachment) "
+                f"makes a joint. Its end cap leans {{_extra:.2f}} mm past the "
+                f"centreline and that comes out of the same {wall_mm} mm of "
+                f"wall, so the handle would meet the body along a CREASE "
+                f"rather than growing out of it — a join, but half the contact "
+                f"of a real one. THE ARC'S SHAPE decides this, not where the "
+                f"ends are put, so moving them does not help. Three ways out, "
+                f"and the last always works: widen the span to about "
+                f"{{_square:.0f}} mm (top_z_mm - bottom_z_mm), which squares "
+                f"the caps up and makes the opening BIGGER, not smaller; or "
+                f"reduce clear_depth_mm, which shortens the span a semicircle "
+                f"needs; or pass attach_mode='overlap_trim' to drive the ends "
+                f"through the wall on purpose and call `clear_void` after it")
+        # THERE IS NO BREACH CHECK HERE ANY MORE, and its absence is a
+        # result rather than an oversight. `land` gives the cap at most
+        # `_allow` (0.75 x wall) and refuses anything that leaves the
+        # centreline under 0.4 x wall, and those two together make the cap
+        # edge arithmetically incapable of reaching the wall: driven over
+        # every (wall, section, lean) combination, the worst cap edge that
+        # is NOT refused above is exactly 0.75 of the wall. The guard that
+        # used to sit here could no longer fire, and a branch no test can
+        # fail on is worse than no branch. `test_actions` pins the invariant
+        # instead, so if `_allow` or `_want` ever move, the check comes back
+        # with evidence rather than by assumption.
 
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
 # z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the

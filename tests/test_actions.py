@@ -1322,22 +1322,21 @@ def _drive_handle(**over):
 # every downstream check passed it, because half a section is ALWAYS more than a
 # mug wall and nothing in the action knew what the wall was.
 # A Ø14 bar reaching 40 mm out over a 25 mm span is an arc so far from a
-# semicircle that its end caps are tilted 5.9 mm off the wall — more than a
-# 3.5 mm wall on their own, so NO embed makes it safe and the action says so
-# rather than building two lumps into the cup. (The original 20260821_010418
-# numbers are now BUILDABLE, because the embed is solved rather than fixed:
-# at wall 4 the deepest point lands at 3.67 mm. That is the fix working, not
-# the guard weakening — the case below is what the guard is still for.)
+# semicircle that its end caps lean 6.09 mm — more than the whole 3.5 mm wall
+# on their own — so no embed makes it sound and the action says so before it
+# draws anything.
 _kind, _msg = _drive_handle(wall_mm=3.5, top_z_mm=45, bottom_z_mm=20,
                             clear_depth_mm=40, section_dia_mm=14)
-check("a handle whose ends would break into the cavity is refused",
-      _kind == "guard" and "break" in _msg and "cavity" in _msg,
-      f"{_kind}: {_msg[:110]}")
-check("  ...naming how deep it reaches and how thick the wall is",
-      _kind == "guard" and "mm into a 3.5 mm wall" in _msg, _msg[:140])
+check("a handle whose ends cannot bury in the wall is refused",
+      _kind == "guard" and "CREASE" in _msg, f"{_kind}: {_msg[:110]}")
+check("  ...naming what it can bury and what a joint needs",
+      _kind == "guard" and "0.4 x wall" in _msg and "3.5 mm of" in _msg,
+      _msg[:160])
 check("  ...and the way out that KEEPS the opening the plan asked for",
-      _kind == "guard" and "Widen the span" in _msg and "semicircle" in _msg,
-      _msg[:220])
+      _kind == "guard" and "widen the span" in _msg and "BIGGER" in _msg,
+      _msg[-260:])
+check("  ...and the one that always works, whatever the arc looks like",
+      _kind == "guard" and "overlap_trim" in _msg and "clear_void" in _msg)
 
 # THE EMBED IS SOLVED, NOT FIXED, and that is the difference between an action
 # that refuses correct work and one that builds it. Fixing the embed at wall/2
@@ -1412,24 +1411,73 @@ check("the embed is measured PERPENDICULAR to a leaning wall, not along X",
 
 # THE EMBED IS SOLVED AGAINST THE CAP TILT, NOT FIXED. The further an arc is
 # from a semicircle the more its end caps lean, and a leaning cap digs deeper
-# than the centreline — so a FIXED embed of wall/2 plus that tilt refuses
+# than the centreline — so a FIXED embed of wall/2 plus that lean refuses
 # handles that are perfectly buildable. A Ø11 bar reaching 30 mm out over a
-# 45 mm span bites 4.31 mm of a 3.5 mm wall fixed, and 2.94 mm solved: the
-# first refuses correct work, the second builds it and still leaves 0.56 mm
-# of wall. This is the case, and it must be ACCEPTED with a shallower embed.
-_tight = _run_handle(top_z_mm=65, bottom_z_mm=20, clear_depth_mm=30)
+# 60 mm span leans 1.17 mm: fixed at wall/2 it bites 2.92 mm of a 3.5 mm wall,
+# solved it buries 1.45 mm and bites 2.62 — inside the wall, and still past
+# the 1.40 mm (0.4 x wall) an overlap wants. It must BUILD, with an embed
+# below the wall/2 a fixed rule would have used.
+_tight = _run_handle(top_z_mm=80, bottom_z_mm=20, clear_depth_mm=30)
 _tight_buried = [float(re.search(r"buried ([\d.]+) mm", line).group(1))
                  for line in _tight.printed if "buried" in line]
 check("the embed is SOLVED against the cap tilt, not fixed at half the wall",
       _tight.ok and _tight_buried
-      and _tight_buried[0] < SAMPLE["sweep_handle"]["wall_mm"] / 2.0 - 0.5,
-      f"buried {_tight_buried} — a fixed wall/2 embed bites 4.31 mm of a "
-      f"3.5 mm wall here and refuses a correct handle")
-check("  ...and still leaves the cap edge inside the wall",
-      _tight.ok
-      and all(d < SAMPLE["sweep_handle"]["wall_mm"]
-              for d in [float(re.search(r"cap edge ([\d.]+) mm", ln).group(1))
-                        for ln in _tight.printed if "cap edge" in ln]))
+      and _tight_buried[0] < SAMPLE["sweep_handle"]["wall_mm"] / 2.0 - 0.1,
+      f"{_tight.error}: buried {_tight_buried}")
+check("  ...and still buries what a joint needs",
+      _tight_buried
+      and _tight_buried[0] >= 0.4 * SAMPLE["sweep_handle"]["wall_mm"],
+      f"buried {_tight_buried} against 0.4 x wall = "
+      f"{0.4 * SAMPLE['sweep_handle']['wall_mm']}")
+
+# THE INVARIANT THAT REPLACED THE BREACH GUARD. `land` gives the cap at most
+# 0.75 x wall and refuses anything leaving the centreline under 0.4 x wall,
+# and those two together make a breach arithmetically impossible — driven over
+# every (wall, section, lean) combination the worst surviving cap edge is
+# exactly 0.75 of the wall. The guard that used to sit in the template could
+# no longer fire, so it is gone; this is what keeps that honest if either
+# constant moves.
+def _worst_cap_fraction():
+    worst = 0.0
+    for w in [x / 4 for x in range(4, 41)]:
+        for r in [x / 4 for x in range(2, 61)]:
+            lean = 0.0
+            while lean <= r:
+                allow, floor, start = 0.75 * w, max(0.3, 0.15 * w), min(r, w / 2)
+                embed = min(start, max(floor, allow - lean))
+                if embed >= 0.4 * w:
+                    worst = max(worst, (embed + lean) / w)
+                lean += r / 40 if r else 1.0
+    return worst
+
+
+check("a cap edge can never reach the wall in `land` mode",
+      _worst_cap_fraction() < 1.0, f"worst {_worst_cap_fraction():.4f} x wall")
+check("  ...so the template carries no breach branch that cannot fire",
+      "breaks through into the cavity" not in _safe_render("sweep_handle"))
+
+# ── strategy B, as something the ACTION can do ─────────────────────────────
+# Without it the only answers to an arc too closed to land were "build a
+# crease" or "refuse", and the first is what shipped three times running.
+_trim = _run_handle(r_actual_mm=45.0, body_name="MugBody", attach_dia_mm=90,
+                    wall_mm=4, top_z_mm=75, bottom_z_mm=25,
+                    clear_depth_mm=35, section_dia_mm=12,
+                    attach_mode="overlap_trim")
+check("`overlap_trim` builds the arc that `land` refuses", _trim.ok,
+      str(_trim.error))
+_trim_ends = [_trim.end_radius("lower"), _trim.end_radius("upper")]
+check("  ...by driving the ends a whole wall THROUGH the surface",
+      all(45.0 - e >= 4.0 - 1e-6 for e in _trim_ends),
+      f"ends at {_trim_ends} against a wall at r=45.0")
+check("  ...and says the interior is breached ON PURPOSE",
+      any("BREACHED BY DESIGN" in ln for ln in _trim.printed),
+      [ln for ln in _trim.printed if "OVERLAP" in ln][:1])
+check("  ...naming the action that puts the interior back",
+      any("clear_void" in ln for ln in _trim.printed))
+check("  ...while `land` on the same numbers refuses",
+      _drive_handle(r_actual_mm=45.0, body_name="MugBody", attach_dia_mm=90,
+                    wall_mm=4, top_z_mm=75, bottom_z_mm=25,
+                    clear_depth_mm=35, section_dia_mm=12)[0] == "guard")
 
 # The mutation that matters: with the bottom diameter ignored, both ends land
 # on the TOP one, which is what the action did for two months. That must not
@@ -1563,52 +1611,36 @@ check("  ...refusing a diameter the body was never as wide as",
       "never wider than" in _ring_at_height)
 
 
-# ── the join that IS a join and still reads as a gap ────────────────────────
-# 20260825_203551, reported as "the handle doesn't fully meet the body". The
-# action built it, reported one body and real shared volume, and every check
-# passed — but the arc was 236 degrees, so its end caps leaned 2.82 mm and the
-# solver was forced onto its floor at 0.60 mm of overlap. Measured on Fusion
-# 2704.1.53, a Ø90 mug with a Ø12 bar:
-#     span 50, depth 35 -> embed 0.60, contact 110 mm3 per end
-#     span 76, depth 35 -> embed 2.00, contact 216 mm3 per end
-# Half the contact, and it shows in the render as a crease. Reported rather
-# than refused: HUMAN_FACTORS' own minimum produces a closed arc, so raising
-# would be the guard no correct mug can satisfy.
+# ── the shape that reads as a gap, and the one that does not ───────────────
+# 20260825_231559, reported as "the handle doesn't fully meet the body" for the
+# third time. The action had printed the shortfall AND the fix, in those words,
+# twice, and the builder went straight on to the next step — so this is now a
+# refusal rather than a report. Measured on Fusion 2704.1.53, contact per end
+# on a Ø90 mug with a Ø12 bar: span 50 gives 110 mm3, span 76 gives 216 mm3.
 _SHALLOW = {"body_name": "MugBody", "attach_dia_mm": 90, "wall_mm": 4,
             "top_z_mm": 75, "bottom_z_mm": 25, "clear_depth_mm": 35,
             "section_dia_mm": 12}
-_shallow = _run_handle(r_actual_mm=45.0, **_SHALLOW)
-check("a join too shallow for the wall it lands in is REPORTED", _shallow.ok
-      and any("SHALLOW JOIN" in line for line in _shallow.printed),
-      f"{_shallow.error}: {_shallow.printed}")
-check("  ...and still BUILT, because a closed arc is what the ergonomic "
-      "minimum produces",
-      _shallow.ok, str(_shallow.error))
+_kind, _msg = _drive_handle(r_actual_mm=45.0, **_SHALLOW)
+check("an arc too closed to bury its ends is REFUSED, not reported",
+      _kind == "guard" and "CREASE" in _msg, f"{_kind}: {_msg[:140]}")
 check("  ...measured against the 0.4 x wall the knowledge asks for",
-      any("1.60 mm (0.4 x wall)" in line for line in _shallow.printed),
-      [ln for ln in _shallow.printed if "SHALLOW" in ln][:1])
-# The way out has to be a NUMBER the builder can act on, not "try harder".
-# Sagitta == half-chord is where the cap meets the wall square, so the span
-# that squares it up is 2 x (depth + section/2 + wanted embed).
-_advice = next((ln for ln in _shallow.printed if "SHALLOW JOIN" in ln), "")
-check("  ...naming the span that squares the cap up",
-      "widen the span to about 85 mm" in _advice, _advice[-220:])
-check("  ...and the trim strategy, which has no tilt term at all",
-      "clear_void" in _advice)
-# Taking the advice must actually silence it — verified against real Fusion,
-# where span 76 doubles the shared volume (235.6 -> 432.7 mm3 over both ends).
+      _kind == "guard" and "1.60 mm (0.4 x wall" in _msg, _msg[:200])
+check("  ...naming the span that squares the caps up",
+      _kind == "guard" and "widen the span to about 85 mm" in _msg,
+      _msg[-240:])
+check("  ...and saying the ARC is what decides it, not the end radius",
+      _kind == "guard" and "ARC'S SHAPE" in _msg)
+# Taking the advice must actually work — verified against real Fusion, where
+# span 76 doubles the shared volume (235.6 -> 432.7 mm3 over both ends).
 _widened = _run_handle(r_actual_mm=45.0,
                        **{**_SHALLOW, "top_z_mm": 88, "bottom_z_mm": 12})
-check("  ...and a span that IS wide enough says nothing",
-      _widened.ok and not any("SHALLOW JOIN" in ln
-                              for ln in _widened.printed),
-      [ln for ln in _widened.printed if "SHALLOW" in ln])
+check("  ...and the widened span builds, with the full embed available",
+      _widened.ok, str(_widened.error))
 _wide_embed = [float(re.search(r"buried ([\d.]+) mm", ln).group(1))
                for ln in _widened.printed if "buried" in ln]
-check("  ...having bought the full embed the shallow one could not reach",
+check("  ...well past the 0.4 x wall a crease falls short of",
       _wide_embed and _wide_embed[0] >= 0.4 * _SHALLOW["wall_mm"],
-      f"embed {_wide_embed} against a 0.4 x wall floor of "
-      f"{0.4 * _SHALLOW['wall_mm']}")
+      f"embed {_wide_embed} against {0.4 * _SHALLOW['wall_mm']}")
 
 
 section("clear_void — overlap deliberately, then take the overshoot back out")
