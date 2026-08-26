@@ -1685,9 +1685,9 @@ def _silhouette(plan, intent: dict, envelope) -> Silhouette | None:
     return Silhouette(rim_d / 2.0, foot_d / 2.0, height)
 
 
-def _cap_bite(handle: HandlePath, sil: Silhouette, z: float,
+def _cap_lean(handle: HandlePath, sil: Silhouette, z: float,
               attach: float, top: float, bottom: float) -> float | None:
-    """How far one end of the swept handle reaches INSIDE the wall, in mm.
+    """How far one end CAP digs past its own centreline, in mm.
 
     Not the centreline. The swept solid ends on a DISC perpendicular to the
     path's tangent, and unless that tangent is square to the wall the disc is
@@ -1731,7 +1731,48 @@ def _cap_bite(handle: HandlePath, sil: Silhouette, z: float,
     t_x, t_z = -(z - cz) / radius, (attach - cx) / radius
     dot = abs(n_x * t_x + n_z * t_z)             # 1 when the cap meets it square
     tilt = math.sqrt(max(0.0, 1.0 - dot * dot))
-    return (sil.radius_at(z) - attach) + (handle.section_dia / 2.0) * tilt
+    return (handle.section_dia / 2.0) * tilt
+
+
+def _cap_bite(handle: HandlePath, sil: Silhouette, z: float,
+              attach: float, top: float, bottom: float) -> float | None:
+    """How far the deepest point of one end reaches inside the wall, in mm."""
+    lean = _cap_lean(handle, sil, z, attach, top, bottom)
+    if lean is None:
+        return None
+    return (sil.radius_at(z) - attach) + lean
+
+
+#: What fraction of the wall the deepest point of an attachment may take
+#: before it is called a breach, and what fraction the CENTRELINE must still
+#: bury for the join to be a joint rather than a crease. Both are
+#: `design_knowledge.ATTACHMENT`'s own numbers, and `fusion_actions`'
+#: `sweep_handle` solves against exactly the same two, so a plan that passes
+#: here is one the action can build without backing anything off.
+ATTACH_CAP_BUDGET = 0.75
+ATTACH_WANTED_EMBED = 0.4
+
+
+def _reachable_embed(handle: HandlePath, sil: Silhouette, z: float,
+                     attach: float, top: float, bottom: float,
+                     wall: float) -> float | None:
+    """The deepest the CENTRELINE can go at this end without breaching.
+
+    The end cap is a disc perpendicular to the path's tangent, so it digs
+    `section/2 · tilt` past the centreline. That term is set by the arc's
+    SHAPE and nothing else, and on an arc far from a semicircle it eats the
+    whole budget: what is left for the overlap is
+    `0.75 · wall − lean`, and when that falls under `0.4 · wall` the join is a
+    crease whatever radius the ends are stated at.
+
+    This is the same arithmetic `sweep_handle` runs before it draws, so the
+    gate and the builder agree on one number rather than each having its own.
+    """
+    lean = _cap_lean(handle, sil, z, attach, top, bottom)
+    if lean is None:
+        return None
+    start = min(handle.section_dia / 2.0, wall / 2.0)
+    return min(start, max(0.0, ATTACH_CAP_BUDGET * wall - lean))
 
 
 def _attachment_findings(plan, intent: dict, envelope,
@@ -1812,6 +1853,53 @@ def _attachment_findings(plan, intent: dict, envelope,
            f"no taper arithmetic at all.")
 
     findings: list[Finding] = []
+
+    # ── the arc's own SHAPE, which decides the join before its radius does ──
+    # A swept end does not stop at a point: it stops on a disc perpendicular
+    # to the path's tangent, and the further the arc is from a semicircle the
+    # harder that disc leans. The lean is what digs past the centreline, so it
+    # comes out of the same wall budget the overlap needs — and on a closed
+    # arc it takes all of it. `20260825_231559` stated both ends 0.5 x wall
+    # inside the surface, exactly as the knowledge asks, and still built a
+    # crease: its 62 mm span over a 35 mm depth on a Ø12 bar leans 1.89 mm,
+    # leaving 1.11 of the 1.60 an overlap wants.
+    #
+    # A HANDLE'S SPAN AND DEPTH ARE NOT INDEPENDENT. Sagitta equals half-chord
+    # at a semicircle, where the lean vanishes, so the span that squares the
+    # caps up is 2 x (depth + section/2) — and that is a bigger opening than
+    # the ergonomic floor, never a smaller one, so nothing is traded away.
+    shape = [e for e in ends
+             if (_reachable_embed(handle, sil, e[1], e[3], top, bottom, wall)
+                 or 0.0) < ATTACH_WANTED_EMBED * wall] if wall else []
+    if shape:
+        reach = handle.standoff - sil.radius_at((top + bottom) / 2.0)
+        square = 2.0 * (reach + ATTACH_WANTED_EMBED * wall)
+        lean = _cap_lean(handle, sil, shape[0][1], shape[0][3], top, bottom)
+        best = _reachable_embed(handle, sil, shape[0][1], shape[0][3],
+                                top, bottom, wall) or 0.0
+        findings.append(Finding(
+            "D5",
+            f"This handle's arc is too closed for the wall it lands in, and "
+            f"that is decided by its SHAPE, not by where the ends are put. A "
+            f"{handle.clear_span + handle.section_dia:g} mm span over a "
+            f"{reach:.0f} mm reach on a Ø{handle.section_dia:g} bar ends on a "
+            f"disc that "
+            f"leans {lean:.2f} mm past its own centreline, and that comes out "
+            f"of the same {wall:g} mm of wall the overlap needs: at best "
+            f"{best:.2f} mm is left where {ATTACH_WANTED_EMBED * wall:.2f} mm "
+            f"(0.4 x wall) makes a joint. The handle meets the body along a "
+            f"crease instead of growing out of it, and no choice of "
+            f"attachment radius changes that. Three ways out, and the last "
+            f"always works: widen the span to about {square:.0f} mm, which "
+            f"squares the caps up and makes the OPENING bigger rather than "
+            f"smaller; or take the reach down toward the two-finger "
+            f"{MIN_OPENING:g} mm, which shortens the span a semicircle needs "
+            f"to about "
+            f"{2.0 * (MIN_OPENING + handle.section_dia / 2.0 + ATTACH_WANTED_EMBED * wall):.0f} "
+            f"mm; or run the ends deliberately through the wall and re-cut the "
+            f"interior afterwards, which has no lean term in it at all.",
+            blocking=True))
+
     loose = [e for e in ends if e[4] <= 0.0]
     if loose:
         named = ", ".join(

@@ -500,13 +500,21 @@ sketch.sketchCurves.sketchFittedSplines.add(points)
 # wall into the cavity. That is the whole of "the handle misses, or the handle
 # goes through", and it is one mistake, not two. Subtract the embed from EACH
 # END'S OWN r(z), so the two path ends sit at DIFFERENT distances from the axis.
-# KEEP THE ARC NEAR A SEMICIRCLE too. The end cap is perpendicular to the
+# THE SPAN FOLLOWS THE DEPTH -- keep the arc near a semicircle. The end cap is perpendicular to the
 # tangent, so it is a tilted DISC and the tilt digs deeper than embed. For
 # sagitta s (reach + embed) and half-chord h (half the span), R = (s*s + h*h)
 # / (2*s) and the tilt is |R - s| / R -- zero when s == h, growing as the arc
 # departs from a semicircle EITHER way. The deepest reach into the wall is
 # embed + (section/2) * |R - s| / R and it must stay under the wall; spanning
 # the attachments about 2*(reach+embed) apart makes the caps meet it square.
+# So the span is NOT a free choice: span ~= 2 x (clear depth + section/2). A
+# handle 35 deep on a Ø12 bar wants ~82 mm between its ends, not 50. Drawn
+# tighter, the lean eats the wall the overlap needed and the handle meets the
+# body along a CREASE -- one body, real shared volume, every check clear, and
+# it still reads as a gap. Measured: span 50 shares 110 mm3 per end, span 76
+# shares 216. Widening makes the OPENING bigger, so nothing is given up. If
+# the span cannot grow, drive the ends clean THROUGH the wall and re-cut the
+# interior afterwards; that has no lean term in it at all.
 # THE PATH IS A CENTRELINE, so the opening a plan states is the bulge MINUS
 # half the section -- measured off the wall at MID-height, r(48) = 39.28, which
 # is where the gap is tightest: a 30 mm opening bulges to 39.28 + 30 + 5.5.
