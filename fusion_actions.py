@@ -883,11 +883,41 @@ embed_top = min(_start, max(_floor, _allow - _tilt[1]))
 _tilt, (P_bot, P_top), (cx, cz, _R) = _tilts(embed_bot, embed_top)
 x_bot, x_top = P_bot[0], P_top[0]
 P_mid = (x_mid, z_mid)
+# THE OVERLAP THE KNOWLEDGE ASKS FOR, which is not the same as "does not break
+# through". design_knowledge.ATTACHMENT states the rule as 0.4-0.6 of the wall,
+# and the solver above can be forced well under it: when the arc is far from a
+# semicircle its end caps lean hard, the tilt eats the whole allowance, and the
+# embed lands on `_floor`. That builds a JOIN — one body, real shared volume —
+# but a shallow one, and it is what "the handle doesn't fully meet the body"
+# looks like. Measured on Fusion 2704.1.53, a Ø90 mug with a Ø12 bar:
+#     span 50, depth 35 -> 236 deg arc, embed 0.60, contact 110 mm3 per end
+#     span 76, depth 35 -> 194 deg arc, embed 2.00, contact 216 mm3 per end
+# Half the contact, for a handle that met every other check. Reported, never
+# refused: a closed arc is what HUMAN_FACTORS' own minimum (>= 45 span over
+# >= 25 depth) produces, so raising here would be the guard that no correct mug
+# can satisfy — the exact failure the tilt rule replaced. The way out is named
+# instead, and the second one always works because it has no tilt term at all.
+_want = 0.4 * {wall_mm}
 for _label, _embed, _extra in (("lower", embed_bot, _tilt[0]),
                                ("upper", embed_top, _tilt[1])):
     _pen = _embed + _extra
     print(f"{{_label}} end: centreline buried {{_embed:.2f}} mm, cap edge "
           f"{{_pen:.2f}} mm into a {wall_mm} mm wall")
+    if _embed < _want:
+        # The span that would make this arc a semicircle: there the cap meets
+        # the wall square, the tilt term vanishes and the full embed is
+        # available. Derived from sagitta == half-chord.
+        _square = 2.0 * ({clear_depth_mm} + _r + _want)
+        print(f"  SHALLOW JOIN: {{_embed:.2f}} mm of overlap where "
+              f"{{_want:.2f}} mm (0.4 x wall) is what a join wants. The arc is "
+              f"{{abs(_R - (({clear_depth_mm} + _r + _embed))) / _R:.2f}} off a "
+              f"semicircle, so its end cap leans {{_extra:.2f}} mm and takes "
+              f"the depth the overlap needed. The handle will meet the body "
+              f"along a crease rather than growing out of it. Either widen the "
+              f"span to about {{_square:.0f}} mm (top_z_mm - bottom_z_mm), "
+              f"which squares the cap up and keeps the opening exactly as it "
+              f"is, or run the ends deliberately deep and call `clear_void` "
+              f"afterwards to take back whatever reached into the interior.")
     if _pen >= {wall_mm}:
         raise ValueError(
             f"the handle's {{_label}} end would reach {{_pen:.2f}} mm into a "

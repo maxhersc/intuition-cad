@@ -2625,6 +2625,81 @@ takes `surface_dia_mm` — the diameter at the ring's own height — exactly as
 place by running it, and it is the reason to believe the concept generalises
 rather than the handle being a special case.
 
+### It happened again, and the check was silent — 20260825_203551
+
+Reported again as *"the handle doesn't fully meet the body"*, on a run whose
+design gate returned **zero findings**. Two separate causes, and the first is
+the one worth remembering.
+
+**The plan stated its path in the parameter names it had just been asked to
+declare, and `_POINT` needed numerals.**
+
+    start point at (handle_sweep_radius,0,handle_attach_low_z), mid point at
+    (handle_sweep_radius+10,0,(handle_attach_low_z+handle_attach_high_z)/2)
+
+That is the FULLEST form this file asks a planner for — three points, every
+number traceable to a declared parameter — and it matched nothing, so
+`_handle_geometry` returned None and every handle check went quiet. The arc's
+ends sit at **r=85.5 against a wall at r=45**: forty millimetres of thin air,
+and the gate passed it. `handle_sweep_radius` was the planner's own name for
+the BULGE (45 + 35 + 6 = 85.5, correctly derived) used for the ends as well.
+The section was written `a circle of diameter handle_section` — no Ø anywhere
+— so that failed too. This is the same trap `_section_from_parameter` already
+records, one field over: **the plan is asked to name its parameters and then
+penalised for using them.** A later commit had already noticed it in passing
+(the note above `_MEMBER_NOUNS`) and worked around it by reading the parameter
+table instead of fixing the parse.
+
+`_points_in` resolves names and arithmetic against the plan's OWN table
+through `ast`, never `eval`, and never invents: a name the plan did not
+declare makes the coordinate unreadable and the point is dropped, exactly as
+before. `_section_plain` reads the Ø-less form. **Both are scoped to the step
+that sweeps**, and that scoping is load-bearing in both directions — resolving
+names made every point in the plan readable, including the REVOLVE step's own
+half-profile, which sorts ahead of the handle's arc and is what `points[:3]`
+would otherwise read as the handle; and a bare "diameter X" matches the foot
+recess and the body just as happily as the bar.
+
+Replayed over all 60 logged plans: **8 handles that never parsed now do, 7
+plans gain findings, 0 lose any.** Every new finding was checked by hand — two
+handles 5–6 mm clear of the body, two envelopes that forgot the handle, one
+per-end pair that still misses its own taper — and all seven are real.
+
+### A join can be real and still read as a gap
+
+The second cause is that the action BUILT it, and everything passed. The
+builder ignored the plan's bad coordinates and called `sweep_handle` with
+`attach_dia_mm: 90` — correct — and got one body, genus 1, a real shared
+volume. The render still shows the handle meeting the mug along a crease
+rather than growing out of it.
+
+The arc is the reason. `handle_span 50` over `handle_depth 35` on a Ø12 bar is
+a **236°** arc: its end caps lean 2.82 mm, the tilt eats the whole allowance,
+and the solver lands on its floor at **0.60 mm** of overlap.
+`design_knowledge.ATTACHMENT` asks for 0.4–0.6 of the wall — 1.6–2.4 mm here —
+so the action was delivering a quarter of what the knowledge states, and
+nothing said so. Measured on Fusion 2704.1.53, contact patch per end:
+
+| | embed | cap tilt | arc | contact |
+|---|---|---|---|---|
+| span 50, depth 35 (the run) | 0.60 | 0.469 | 236° | **110 mm³** |
+| span 76, depth 35 | 2.00 | 0.123 | 194° | **216 mm³** |
+
+Half the contact, for a handle that met every other check. The action now
+reports it and names the span that squares the cap up — `2 × (depth +
+section/2 + 0.4 × wall)`, which is where sagitta equals half-chord — and the
+`clear_void` alternative, which has no tilt term at all. Taking the advice was
+verified end to end: span 76 doubles the shared volume, **235.6 → 432.7 mm³**
+over both ends, and silences the report.
+
+**Reported, never refused, and that is the whole judgement here.** A closed arc
+is what HUMAN_FACTORS' own minimum produces — ≥45 mm of span over ≥25 mm of
+depth is past a semicircle once half a section is added — so raising would be
+the guard that no correct mug can satisfy, which is precisely the failure the
+tilt rule replaced. A closed arc cannot be landed deeply by strategy A at all;
+that is the case strategy B exists for, and it is now said where the builder
+reads it.
+
 ### Status against real Fusion
 
 `python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`

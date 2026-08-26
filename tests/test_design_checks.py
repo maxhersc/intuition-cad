@@ -1094,6 +1094,98 @@ def state(bodies=None, timeline=GOOD_TIMELINE, **rest):
     return out
 
 
+section("a path stated in the parameters the plan was asked to declare")
+
+# 20260825_203551, reported as "the handle doesn't fully meet the body". The
+# plan stated its arc in the fullest form this file asks a planner for —
+# three points, every number traceable to a declared parameter:
+#
+#   start point at (handle_sweep_radius,0,handle_attach_low_z), mid point at
+#   (handle_sweep_radius+10,0,(handle_attach_low_z+handle_attach_high_z)/2)
+#
+# and `_POINT` needed numerals, so it matched NOTHING, `_handle_geometry`
+# returned None, and `check_plan` returned ZERO findings on a plan whose arc
+# ends sit at r=85.5 against a wall at r=45. Forty millimetres of thin air,
+# and the design gate passed it. Same trap as the section diameter one field
+# over: the plan is asked to name its parameters and then penalised for using
+# them.
+PARAM_PATH = plan(
+    envelope=(180, 90, 100),
+    stance="Stands on XY, height 100 mm, outer diameter 90 mm, straight "
+           "sides (no taper).",
+    steps=["1. [user_parameters] Create user parameters.",
+           "2. [revolve_profile] Sketch a half-profile through (0,0,0), "
+           "(body_dia/2,0,0), (body_dia/2,0,body_height) and "
+           "(0,0,body_height); revolve that circle of diameter body_dia "
+           "360 deg about Z -> 'MugBody'.",
+           "3. [shell_body] Shell 'MugBody', removing the top face.",
+           "4. [sweep_handle] Sketch the handle path as an arc: start point "
+           "at (handle_sweep_radius,0,handle_attach_low_z), mid point at "
+           "(handle_sweep_radius+10,0,(handle_attach_low_z+"
+           "handle_attach_high_z)/2), end point at (handle_sweep_radius,0,"
+           "handle_attach_high_z); sweep a circle of diameter handle_section "
+           "along the path, joining to 'MugBody'.",
+           "5. [cut_pocket] Sketch a circle of diameter foot_recess_dia on "
+           "the base face and cut it foot_recess_depth inward.",
+           "6. [fillet_edges] Fillet the rim at R2."],
+    params=(("body_dia", 90), ("body_height", 100), ("wall", 4),
+            ("handle_span", 50), ("handle_depth", 35), ("handle_section", 12),
+            ("handle_attach_low_z", 25), ("handle_attach_high_z", 75),
+            ("handle_sweep_radius", 85.5), ("foot_recess_dia", 86),
+            ("foot_recess_depth", 1.5)))
+
+_params = dict(design_checks._parameters(PARAM_PATH))
+_steps = design_checks._steps_text(PARAM_PATH)
+check("a coordinate written as a PARAMETER NAME resolves",
+      (85.5, 0.0, 25.0) in design_checks._points_in(_steps, _params),
+      str(design_checks._points_in(_steps, _params)))
+check("  ...and so does one written as ARITHMETIC over two of them",
+      (95.5, 0.0, 50.0) in design_checks._points_in(_steps, _params))
+# Nothing is invented: only the plan's own table may resolve a name.
+check("  ...while a name the plan never declared resolves to nothing",
+      design_checks._points_in("path from (mystery_x,0,10) to (mystery_x,0,60)",
+                               _params) == [])
+check("  ...and prose that merely has brackets in it is not a point",
+      design_checks._points_in("fillet the junctions (both ends) at R1.5",
+                               _params) == [])
+# A section stated with no Ø at all — "a circle of diameter handle_section".
+check("a section stated in plain English, with no Ø, is read",
+      (lambda h: h is not None and h.section_dia == 12)(
+          design_checks._handle_geometry(_steps, _params)),
+      str(design_checks._handle_geometry(_steps, _params)))
+# ...but ONLY from the step that sweeps. Step 5 cuts "a circle of diameter
+# foot_recess_dia" for the foot ring, and reading THAT as the handle's section
+# would measure the handle against the base.
+check("  ...scoped to the sweep step, so a foot recess is not the section",
+      design_checks._section_plain(
+          "5. cut a circle of diameter foot_recess_dia in the base.",
+          _params) is None)
+# The scoping has to beat a "diameter" that appears EARLIER than the sweep —
+# step 2 revolves "a circle of diameter body_dia", and a whole-plan search
+# reads 90 as the handle's section, which is wider than the span and takes
+# the whole parse down with it.
+check("  ...and beats a diameter stated BEFORE the sweep step",
+      design_checks._section_plain(_steps, _params) == 12,
+      str(design_checks._section_plain(_steps, _params)))
+
+# THE POINT OF ALL OF IT: the gate now sees the handle it could not see.
+_seen = check_plan(PARAM_PATH)
+check("the plan that was passed with a handle 40 mm out in the air is BLOCKED",
+      "D5" in blocking(_seen), [f.code for f in _seen])
+check("  ...naming the radius stated and the wall that is really there",
+      any("r=85.5" in f.text and "r=45.0" in f.text for f in _seen),
+      [f.text[:120] for f in _seen])
+
+# And the path search is scoped to the sweep step for the same reason the
+# section is. Resolving names made every point in the plan readable, including
+# the REVOLVE step's half-profile — `(body_dia/2, 0, body_height)` resolves,
+# sorts ahead of the handle's arc, and would be read AS the handle.
+check("the REVOLVE step's own profile is not mistaken for the handle path",
+      (lambda h: h is not None and h.attach_lo == 85.5)(
+          design_checks._handle_geometry(_steps, _params)),
+      "the arc belongs to the step that sweeps it")
+
+
 section("D5 — where the handle MEETS the body, which nothing ever measured")
 
 # The reported failure, in the user's own words: "the handle either doesn't

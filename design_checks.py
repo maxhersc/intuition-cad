@@ -40,6 +40,7 @@ is capped by MAX_REVIEW_ITERATIONS and escalates to the user. The worst case
 for a wrong finding is a wasted replan, not a design that cannot be built.
 """
 
+import ast
 import json
 import math
 import re
@@ -906,7 +907,119 @@ def _action_findings(plan: dict | None) -> list[Finding]:
 
 #: A swept handle's path: two endpoints differing in exactly one axis, plus the
 #: bulge that sets how far it stands off the body.
+#: A parenthesised group, however deeply nested, so a coordinate written as an
+#: EXPRESSION can be found before it is evaluated. The old form matched three
+#: numerals and nothing else, which is why a plan stating its path in the
+#: parameter names it had just been asked to declare parsed as nothing at all
+#: — see `_points_in`.
 _POINT = re.compile(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)")
+
+
+def _split_top_level(text: str) -> list[str]:
+    """*text* split on commas that are not inside brackets."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _eval_coord(text: str, params: dict) -> float | None:
+    """One coordinate, which may be a number, a parameter name, or arithmetic.
+
+    Evaluated over the plan's OWN parameter table and nothing else, so no
+    number is ever invented: a name the plan never declared makes the whole
+    coordinate unreadable, and the point is dropped exactly as it was before.
+    Parsed with `ast` rather than `eval` — these strings are written by a
+    model, and a step is prose that happens to contain brackets.
+    """
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError:
+        return None
+
+    def walk(node):
+        if isinstance(node, ast.Constant):
+            return float(node.value) if isinstance(node.value, (int, float)) \
+                and not isinstance(node.value, bool) else None
+        if isinstance(node, ast.Name):
+            return _number(params.get(_dim_name(node.id)))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd,
+                                                                 ast.USub)):
+            inner = walk(node.operand)
+            if inner is None:
+                return None
+            return -inner if isinstance(node.op, ast.USub) else inner
+        if isinstance(node, ast.BinOp) and isinstance(
+                node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+            left, right = walk(node.left), walk(node.right)
+            if left is None or right is None:
+                return None
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            return left / right if right else None
+        return None
+
+    return walk(tree.body)
+
+
+def _points_in(steps: str, params: dict | None) -> list[tuple]:
+    """Every (x, y, z) the steps state, with parameter names resolved.
+
+    THE PLAN IS ASKED TO NAME ITS PARAMETERS AND WAS THEN PENALISED FOR USING
+    THEM. `20260825_203551` stated its handle path as
+
+        start point at (handle_sweep_radius,0,handle_attach_low_z), mid point
+        at (handle_sweep_radius+10,0,(handle_attach_low_z+handle_attach_high_z)/2)
+
+    which is the fullest form this file asks a planner for — three points,
+    every number traceable to a declared parameter — and `_POINT` needed
+    numerals, so it matched nothing, `_handle_geometry` returned None, and
+    EVERY handle check went silent. `check_plan` returned zero findings on a
+    plan whose arc ends sit at r=85.5 against a wall at r=45: forty millimetres
+    of thin air, and the design gate passed it. This is the same trap the
+    section diameter already cost (`_section_from_parameter`) arriving one
+    field over, and the same one CLAUDE.md records for the three-point arc.
+
+    Resolution is over the plan's own parameters only, so nothing is invented.
+    A group that is not three readable coordinates — prose like "(both ends)",
+    a name the plan never declared — is skipped, which is what the numerals-only
+    form did with everything.
+    """
+    if not params:
+        return [tuple(float(v) for v in m) for m in _POINT.findall(steps)]
+    by_name = {_dim_name(k): v for k, v in params.items()}
+    found: list[tuple] = []
+    depth = start = 0
+    for i, ch in enumerate(steps):
+        if ch == "(":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+            if depth:
+                continue
+            parts = _split_top_level(steps[start + 1:i])
+            if len(parts) != 3:
+                continue
+            coords = [_eval_coord(part, by_name) for part in parts]
+            if all(c is not None for c in coords):
+                found.append(tuple(coords))
+    return found
 _BULGE = re.compile(
     r"bulging\s+to\s+(?P<axis>[xyz])\s*=\s*(?P<value>-?[\d.]+)", re.I)
 #: The swept section's diameter — "sweep a Ø11 circle", "a Ø11 profile".
@@ -1106,6 +1219,38 @@ def _ends_by_bulge(points):
     return best[1:] if best else None
 
 
+#: "a circle of diameter handle_section", "a circle of diameter 12" — the
+#: plain-English form, with no Ø anywhere. Searched ONLY inside the step that
+#: does the sweeping, because a bare "diameter X" is ambiguous across a whole
+#: plan: `20260825_203551`'s step 5 cuts "a circle of diameter foot_recess_dia"
+#: for the foot ring, and reading that as the handle's section would measure
+#: the handle against the base.
+_SECTION_PLAIN = re.compile(
+    r"diameter\s+([A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?)", re.I)
+#: The step that actually sweeps something.
+_SWEEP_STEP = re.compile(r"^.*\bswe(?:ep|pt)\b.*$", re.I | re.M)
+
+
+def _section_plain(steps: str, params: dict | None) -> float | None:
+    """The swept section stated without a Ø, inside the sweep step only."""
+    step = _SWEEP_STEP.search(steps)
+    if step is None:
+        return None
+    hit = _SECTION_PLAIN.search(step.group(0))
+    if hit is None:
+        return None
+    token = hit.group(1)
+    if token[0].isdigit():
+        return _group_mm(token)
+    if not params:
+        return None
+    wanted = _dim_name(token)
+    for key, value in params.items():
+        if _dim_name(key) == wanted:
+            return _number(value)
+    return None
+
+
 def _section_from_parameter(steps: str, params: dict | None) -> float | None:
     """The swept section where the step names the parameter instead of a size.
 
@@ -1151,14 +1296,25 @@ def _handle_geometry(steps: str, params: dict | None = None) -> HandlePath | Non
     both identifies the span direction without being told and rejects a parse
     that landed on unrelated coordinates.
     """
-    points = [tuple(float(v) for v in m) for m in _POINT.findall(steps)]
+    # THE PATH BELONGS TO THE STEP THAT SWEEPS IT. Resolving parameter names
+    # made every point in the plan readable, including the REVOLVE step's
+    # half-profile — `20260821_010418` states its body as
+    # `(body_dia/2, 0, body_height)`, which now resolves, sorts ahead of the
+    # handle's arc, and is what `points[:3]` would read as the handle. So the
+    # sweep step is searched first and the whole text is only the fallback,
+    # which is what a plan that states its arc in a separate step still gets.
+    step = _SWEEP_STEP.search(steps)
+    points = _points_in(step.group(0), params) if step else []
+    if len(points) < 2:
+        points = _points_in(steps, params)
     if len(points) < 2:
         return None
     section = _SECTION.search(steps)
     if section:
         section_dia = _group_mm(next(g for g in section.groups() if g))
     else:
-        section_dia = _section_from_parameter(steps, params)
+        section_dia = (_section_from_parameter(steps, params)
+                       or _section_plain(steps, params))
     if section_dia is None:
         return None
 
