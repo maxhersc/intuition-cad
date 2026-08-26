@@ -1563,6 +1563,54 @@ check("  ...refusing a diameter the body was never as wide as",
       "never wider than" in _ring_at_height)
 
 
+# ── the join that IS a join and still reads as a gap ────────────────────────
+# 20260825_203551, reported as "the handle doesn't fully meet the body". The
+# action built it, reported one body and real shared volume, and every check
+# passed — but the arc was 236 degrees, so its end caps leaned 2.82 mm and the
+# solver was forced onto its floor at 0.60 mm of overlap. Measured on Fusion
+# 2704.1.53, a Ø90 mug with a Ø12 bar:
+#     span 50, depth 35 -> embed 0.60, contact 110 mm3 per end
+#     span 76, depth 35 -> embed 2.00, contact 216 mm3 per end
+# Half the contact, and it shows in the render as a crease. Reported rather
+# than refused: HUMAN_FACTORS' own minimum produces a closed arc, so raising
+# would be the guard no correct mug can satisfy.
+_SHALLOW = {"body_name": "MugBody", "attach_dia_mm": 90, "wall_mm": 4,
+            "top_z_mm": 75, "bottom_z_mm": 25, "clear_depth_mm": 35,
+            "section_dia_mm": 12}
+_shallow = _run_handle(r_actual_mm=45.0, **_SHALLOW)
+check("a join too shallow for the wall it lands in is REPORTED", _shallow.ok
+      and any("SHALLOW JOIN" in line for line in _shallow.printed),
+      f"{_shallow.error}: {_shallow.printed}")
+check("  ...and still BUILT, because a closed arc is what the ergonomic "
+      "minimum produces",
+      _shallow.ok, str(_shallow.error))
+check("  ...measured against the 0.4 x wall the knowledge asks for",
+      any("1.60 mm (0.4 x wall)" in line for line in _shallow.printed),
+      [ln for ln in _shallow.printed if "SHALLOW" in ln][:1])
+# The way out has to be a NUMBER the builder can act on, not "try harder".
+# Sagitta == half-chord is where the cap meets the wall square, so the span
+# that squares it up is 2 x (depth + section/2 + wanted embed).
+_advice = next((ln for ln in _shallow.printed if "SHALLOW JOIN" in ln), "")
+check("  ...naming the span that squares the cap up",
+      "widen the span to about 85 mm" in _advice, _advice[-220:])
+check("  ...and the trim strategy, which has no tilt term at all",
+      "clear_void" in _advice)
+# Taking the advice must actually silence it — verified against real Fusion,
+# where span 76 doubles the shared volume (235.6 -> 432.7 mm3 over both ends).
+_widened = _run_handle(r_actual_mm=45.0,
+                       **{**_SHALLOW, "top_z_mm": 88, "bottom_z_mm": 12})
+check("  ...and a span that IS wide enough says nothing",
+      _widened.ok and not any("SHALLOW JOIN" in ln
+                              for ln in _widened.printed),
+      [ln for ln in _widened.printed if "SHALLOW" in ln])
+_wide_embed = [float(re.search(r"buried ([\d.]+) mm", ln).group(1))
+               for ln in _widened.printed if "buried" in ln]
+check("  ...having bought the full embed the shallow one could not reach",
+      _wide_embed and _wide_embed[0] >= 0.4 * _SHALLOW["wall_mm"],
+      f"embed {_wide_embed} against a 0.4 x wall floor of "
+      f"{0.4 * _SHALLOW['wall_mm']}")
+
+
 section("clear_void — overlap deliberately, then take the overshoot back out")
 
 # The other half of the same concept, and the one that needs no arithmetic at
