@@ -479,6 +479,23 @@ points.add(p3d(30, 10))
 points.add(p3d(40, 30))
 sketch.sketchCurves.sketchFittedSplines.add(points)
 
+─── A CUT HAS TO LEAVE SOMETHING BEHIND ──────────────────────────────────────
+
+# Every cut is easy to check one way and almost never the other: did it remove
+# material? Two real failures cleared that bar and every other one going --
+# clear_void from z=0 took a mug's whole 4 mm floor and called it an intrusion,
+# and a 13 mm cut_pocket in a 12 mm plate cut straight through at "92% of the
+# pocket removed". Neither shows up in what people check: the BODY COUNT does
+# not move (a mug with no bottom is still one body, it is a tube) and the
+# VOLUME is supposed to drop, which is the point of a cut.
+# WHAT SEPARATES THEM IS TOPOLOGY. A blind cut -- a pocket, a recess, re-cutting
+# a void -- must not change how many holes go through the part; a through cut
+# must add one. The state reports it as `through_holes`, and it is countable off
+# any body:  G = S - (V - E + 2F - L) / 2,  L summed over every face's loops.
+# Read it before and after, and say which of the two you meant.
+# AND STATE THE FLOOR: a void inside a part starts at the top of whatever is
+# under it -- one wall up from the base on a shelled vessel -- never at z=0.
+
 ─── SWEEP ────────────────────────────────────────────────────────────────────
 
 # Sweep a profile along a path (e.g., a pipe, a wire, or a handle)

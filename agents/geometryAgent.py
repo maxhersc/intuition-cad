@@ -513,6 +513,32 @@ JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   The second is the load-bearing one. A body count of 1 is what a join between
   two solids that never overlap ALSO produces.
 
+A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
+  Every cut is easy to check one way and almost never checked the other: did
+  it remove material? Both of the failures below cleared that bar and every
+  other one going.
+      clear_void from z=0 on a shelled mug   took the whole 4 mm floor and
+                                             called it "19882.7 mm3 sticking
+                                             into the void"
+      cut_pocket 13 deep in a 12 mm plate    cut straight through, "92% of
+                                             the pocket removed"
+  Neither is visible in the two things people check. The BODY COUNT does not
+  move — a mug with no bottom is still one body, it is a tube — and the VOLUME
+  is SUPPOSED to drop, which is the whole point of a cut.
+
+  WHAT SEPARATES THEM IS TOPOLOGY. A blind cut (a pocket, a recess, re-cutting
+  a void) must not change how many holes go through the part; a through cut (a
+  hole, a bore) must add one. The state reports it as `through_holes`, and you
+  can count it yourself off any body:
+      V - E + 2F - L = 2(S - G)   ->   G = S - (V - E + 2F - L) / 2
+  with L summed over every loop on every face. Read `through_holes` before and
+  after any cut and say which of the two you meant. `run_action` does this for
+  `hole`, `cut_pocket` and `clear_void` and refuses the mismatch.
+
+  AND STATE THE FLOOR. A void inside a part starts at the top of whatever is
+  under it — one wall thickness up from the base for a shelled vessel — never
+  at z=0.
+
 PICKING A FACE BY WHICH WAY IT LOOKS
   Three separate steps of one logged run were lost here, so use these exactly.
 

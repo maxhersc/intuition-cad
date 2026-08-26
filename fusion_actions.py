@@ -371,6 +371,44 @@ def suggest(action_id: str, n: int = 1) -> list[str]:
     return difflib.get_close_matches(action_id or "", ids(), n=n, cutoff=0.5)
 
 
+#: Holes THROUGH a solid, as the same Euler-Poincare arithmetic the add-in
+#: exports for `through_holes`. Inlined into the cut templates because a
+#: template is standalone — it is rendered and sent, and there is nowhere for
+#: it to import from.
+#:
+#: WHY EVERY CUT NOW COUNTS IT. Each cut in this catalog asserted that it
+#: removed SOMETHING; only `counterbore` ever asserted anything about what
+#: SURVIVED. That gap is silent by construction, because the two obvious
+#: witnesses both read healthy on a cut that ate the part: the body COUNT does
+#: not change (a mug whose floor is gone is still one body — it is a tube) and
+#: the VOLUME is supposed to drop, which is the whole point of a cut. Measured
+#: against Fusion 2704.1.53, two live cases, neither of which raised anything:
+#:
+#:   clear_void from_z_mm=0 on a shelled Ø85 mug   genus 1 -> 2, floor gone,
+#:                                                 reported as "19882.7 mm3
+#:                                                 was sticking into it"
+#:   cut_pocket depth 13 into a 12 mm plate        genus 0 -> 1, cut clean
+#:                                                 through, "92% of the pocket"
+#:
+#: The genus sees both. It is a COUNT, so there is no threshold to argue over,
+#: and it says exactly the thing the volume cannot: whether the part gained a
+#: hole nobody asked for. A blind cut must leave it alone; a through cut must
+#: raise it.
+GENUS_FN = """\
+def _genus_of(_b):
+    try:
+        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
+        _l = sum(_x.loops.count for _x in _b.faces)
+        try:
+            _s = _b.shells.count or 1
+        except Exception:
+            _s = 1
+        _d = 2 * _s - (_v - _e + 2 * _f - _l)
+        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
+    except Exception:
+        return None
+"""
+
 # ── the catalog ──────────────────────────────────────────────────────────────
 #
 # Seeded from the operations the logged builds actually attempted, and no
@@ -1208,6 +1246,19 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
+def _genus_of(_b):
+    try:
+        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
+        _l = sum(_x.loops.count for _x in _b.faces)
+        try:
+            _s = _b.shells.count or 1
+        except Exception:
+            _s = 1
+        _d = 2 * _s - (_v - _e + 2 * _f - _l)
+        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
+    except Exception:
+        return None
+genus_before = _genus_of(body)
 before = body.physicalProperties.volume * 1000
 # Cut from a plane BELOW the body up past its top, rather than from xY by a
 # fixed 200 mm. The distance is read off the body, so this is through for any
@@ -1232,6 +1283,22 @@ ext.add(inp)
 after = body.physicalProperties.volume * 1000
 print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
       f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+# A HOLE THAT DID NOT GO THROUGH IS A DIMPLE, and the volume cannot tell them
+# apart: a drill that stops short, or one placed so it only clips the edge,
+# removes material and reports success either way. The genus can — a hole
+# through a solid adds one to it, by definition. This is the mirror of the
+# rule `cut_pocket` and `clear_void` carry: a blind cut must not change the
+# topology, a through cut must.
+genus_after = _genus_of(body)
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after <= genus_before):
+    raise ValueError(
+        f"the hole did not go THROUGH {body_name} — the count of holes "
+        f"through the part is still {{genus_after}}. It removed material, so "
+        f"it bit into the surface, but it either stopped short or clipped an "
+        f"edge and took a notch out instead of a bore. Check center_x_mm and "
+        f"center_y_mm land on solid material")
 if after >= before:
     raise ValueError(
         "the hole removed no material — its centre is outside the body, "
@@ -1255,6 +1322,18 @@ if after >= before:
             Slot("depth_mm", "mm", "how deep, measured DOWN from the top face"),
         ),
         template='''\
+def _genus_of(_b):
+    try:
+        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
+        _l = sum(_x.loops.count for _x in _b.faces)
+        try:
+            _s = _b.shells.count or 1
+        except Exception:
+            _s = 1
+        _d = 2 * _s - (_v - _e + 2 * _f - _l)
+        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
+    except Exception:
+        return None
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -1263,6 +1342,21 @@ for b in root.bRepBodies:
 if body is None:
     raise ValueError(f"no body named {body_name}")
 before = body.physicalProperties.volume * 1000
+genus_before = _genus_of(body)
+# A POCKET IS BLIND — THAT IS WHAT MAKES IT A POCKET. Nothing here said so, and
+# a depth larger than the part cut clean through it: measured against Fusion
+# 2704.1.53, a 13 mm pocket in a 12 mm plate reported "removed 14400.0 mm3 of
+# an expected 15600.0 mm3 (92% of the pocket)", passed every bar this template
+# sets, and left a rectangular hole. Checked against the body's own height, so
+# it needs nothing from the caller that could itself be wrong.
+_span_z = (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0
+if {depth_mm} >= _span_z:
+    raise ValueError(
+        f"a {depth_mm} mm pocket is as deep as {body_name} is tall "
+        f"({{_span_z:.2f}} mm), so it would cut straight through and leave a "
+        f"rectangular hole rather than a recess. A pocket is blind by "
+        f"definition. Reduce depth_mm, or use `hole` if what you want really "
+        f"does go through")
 # A pocket is measured DOWN from the top, and an extrude on a standard plane
 # runs UP. Rather than extruding a negative distance, sketch on a plane offset
 # to (top - depth) and cut upward through the top: the direction is then never
@@ -1302,6 +1396,18 @@ expected = {length_mm} * {width_mm} * {depth_mm}
 removed = before - after
 print(f"removed {{removed:.1f}} mm3 of an expected {{expected:.1f}} mm3 "
       f"({{100.0 * removed / expected:.0f}}% of the pocket)")
+# AND THE PART MUST NOT HAVE GAINED A HOLE. The volume and the body count
+# both read healthy on a pocket that went through — this is the one witness
+# that does not.
+genus_after = _genus_of(body)
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after > genus_before):
+    raise ValueError(
+        f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
+        f"{body_name} ({{genus_before}} -> {{genus_after}}) — it broke out of "
+        f"the far side instead of stopping inside. A pocket is blind; reduce "
+        f"depth_mm, or use `hole` for something meant to go through")
 if removed < 0.6 * expected:
     raise ValueError(
         f"the pocket removed only {{removed:.1f}} mm3 of the "
@@ -1502,6 +1608,18 @@ if op == "raise" and after <= before:
                  required=False, default=None),
         ),
         template='''\
+def _genus_of(_b):
+    try:
+        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
+        _l = sum(_x.loops.count for _x in _b.faces)
+        try:
+            _s = _b.shells.count or 1
+        except Exception:
+            _s = 1
+        _d = 2 * _s - (_v - _e + 2 * _f - _l)
+        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
+    except Exception:
+        return None
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -1528,6 +1646,26 @@ if max(r_top, r_bot) >= r_outer:
         f"would cut the part away rather than clear a space inside it")
 before = body.physicalProperties.volume * 1000
 bodies_before = root.bRepBodies.count
+genus_before = _genus_of(body)
+# A VOID IS A SPACE INSIDE THE PART, SO SOMETHING HAS TO BE UNDER IT. Nothing
+# here used to say so, and the whole floor of a mug went in one call: a run
+# passed from_z_mm=0 on a shelled Ø85 x 95 body, this action cut from the very
+# bottom, and the 4 mm floor came away with the handle's overshoot. It printed
+# "19882.7 mm3 was sticking into it" — the floor, described as an intrusion —
+# and reported success. The body count could not see it (a mug with no bottom
+# is still one body) and neither could the volume (a cut is meant to remove
+# material). Checked against the body's OWN lowest point rather than a stated
+# thickness, so it needs nothing from the caller it could get wrong.
+z_bottom = bb.minPoint.z * 10.0
+if {from_z_mm} <= z_bottom + 1e-6:
+    raise ValueError(
+        f"from_z_mm {from_z_mm} is at or below the bottom of {body_name} "
+        f"(z={{z_bottom:.2f}}), so this is not a void inside the part — it "
+        f"opens the underside and takes the floor with it. A vessel's cavity "
+        f"starts at the TOP of its floor: one wall thickness up from the "
+        f"base, not at zero. If a bore really is meant to go all the way "
+        f"through, `hole` is the action that does that")
+print(f"floor left under the void: {{{from_z_mm} - z_bottom:.2f}} mm")
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
 # MINUS z. The profile runs from the AXIS out to the void's radius, which is
 # what makes the revolve a solid cylinder of space rather than a ring.
@@ -1564,6 +1702,22 @@ if bodies_after != bodies_before:
         f"clearing the void changed the body count from {{bodies_before}} to "
         f"{{bodies_after}} — the void is cutting through material that was "
         f"holding the part together. Check inner_dia_mm against the wall")
+# AND THE PART MUST NOT HAVE GAINED A HOLE. This is the general form of the
+# floor check above: re-cutting a void can only ever remove what intruded INTO
+# it, so the part's topology cannot change. A genus that went up means the cut
+# broke out of the void and through a wall somewhere — the underside, the
+# side, anywhere — and that is invisible to both the body count and the volume.
+genus_after = _genus_of(root.bRepBodies.itemByName({body_name}))
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after > genus_before):
+    raise ValueError(
+        f"clearing the void opened {{genus_after - genus_before}} new hole(s) "
+        f"through {body_name} ({{genus_before}} -> {{genus_after}}). A void "
+        f"re-cut can only take back what reached INTO it, so the part's "
+        f"topology must not change; a new hole means the cut broke out "
+        f"through a wall. Check from_z_mm, to_z_mm and inner_dia_mm against "
+        f"the space that is actually meant to be empty")
 if before - after <= 1e-6:
     print("nothing had intruded: the space was already empty, which is what "
           "a correctly attached feature leaves behind")

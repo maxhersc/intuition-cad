@@ -282,6 +282,13 @@ say which in the step:
      Use this whenever the surface is curved, splined, already filleted, or
      simply not worth deriving: it converts a two-sided precision problem
      ("must not miss, must not break through") into a one-sided robust one.
+     THE RE-CUT IS BOUNDED BY WHAT HAS TO REMAIN, NOT BY WHAT HAS TO GO. A
+     void is a space INSIDE the part, so it starts at the top of the floor —
+     one wall thickness up from the base — and never at zero. Stated from the
+     bottom it does not clear the cavity, it removes the cavity's floor, and
+     the part becomes a tube: one body still, volume down as a cut should be,
+     and nothing to stand on or hold anything in. Say where the void STOPS at
+     both ends and what is left under it.
 
   Strategy B is the general answer and A is the tidy one, and B is the only
   one that works on a loop too tight to square up: driving the ends clean
