@@ -94,6 +94,7 @@ __all__ = [
     "Spend",
     "DEFAULT_RUN_SECONDS",
     "exceeded",
+    "remaining",
     "from_env",
     "format_budget",
 ]
@@ -235,6 +236,30 @@ def exceeded(spend: Spend, budget: Budget,
     if budget.calls and spend.calls >= budget.calls:
         return f"{spend.calls} of {budget.calls} agent calls"
     return None
+
+
+def remaining(spend: Spend, budget: Budget,
+              now: float | None = None) -> float | None:
+    """Wall-clock seconds this run has left, or None when it is unbounded.
+
+    The counterpart to `exceeded`, and the reason it exists separately is that
+    the two answer different questions. `exceeded` answers *has the run spent
+    its budget* — a verdict, at the moment of stopping. This answers *how much
+    is left*, which is what a caller needs to decide something BEFORE the
+    ceiling is reached: `pipeline._clock_reason` uses it to stop the builder
+    while there is still clock for the stages that judge the part.
+
+    Pure, like everything else here. `None` means the wall clock is off (the
+    `AI_CAD_MAX_RUN_SECONDS=0` escape hatch), and every caller has to read that
+    as "no reason to hold anything back" rather than as zero — a run with no
+    ceiling must behave exactly as it did before this existed. Clamped at zero
+    rather than going negative, because a run past its ceiling has nothing
+    left rather than a debt, and a negative number here would compare wrongly
+    against any reserve.
+    """
+    if not budget.seconds:
+        return None
+    return max(0.0, budget.seconds - spend.elapsed(now))
 
 
 def _minutes(seconds: float) -> str:

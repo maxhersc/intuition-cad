@@ -1030,6 +1030,93 @@ Five things are load-bearing, and every one of them fails
 `AI_CAD_MAX_RUN_SECONDS=0` removes the ceiling; `AI_CAD_MAX_RUN_TOKENS` and
 `AI_CAD_MAX_RUN_CALLS` add the other two.
 
+### And the two kinds of budget still did not know about each other
+
+Everything above counts SECONDS and everything in **Builder reliability** counts
+STEPS, and nothing reconciled the two. Put the constants side by side and they
+do not fit:
+
+| | |
+|---|---|
+| geometry | `MAX_PHASE_BUILDER_STEPS` 90 steps |
+| + up to `MAX_ACTION_BOUNCES` replans, each a fresh phase | 90 steps each |
+| + materials | 90 steps |
+| against | `DEFAULT_RUN_SECONDS` 5400 s |
+
+At the geometryAgent rate the record measures — 40 calls in 2032 s in
+`20260813_233134`, **50.8 s a call** — the geometry phase ALONE commits
+90 × 50.8 = **4572 s, 85% of the entire run budget**, leaving about fourteen
+minutes for research, requirements, planning, the design gate, both reviewers
+and the whole materials phase. A single-pass run commits 180 builder steps
+against a clock that affords roughly 100.
+
+So the wall clock always fires first, and — this is the part that matters — it
+fires **inside `run_builder`**. `_check_budget` raises `BudgetExhausted` before
+the next agent call wherever the run happens to be, and where it happens to be
+is the builder, because the builder is where the calls are. The run dies
+mid-build with a part sitting in Fusion that **nothing has judged**:
+`stage_analysis` and `stage_critique` are downstream of the builder returning,
+so a builder that never returns is a run that never reviews. That is this
+file's own opening fact — *"analysisAgent was reached ONCE and the materials
+stage never"* — seen from the budget's end rather than from the model's.
+
+**The fix is not another raise.** Raising the clock spends more of the user's
+evening on the same shape of run; raising the step cap is what was already
+tried in 2026-08-19, and this arithmetic is why that raise bought less than it
+looked like. What is wrong is the ORDER of spending: the builder is allowed to
+spend the reviewers' minutes, and the reviewers are the only participants that
+judge whether the design is any good.
+
+`REVIEW_RESERVE_CALLS` is the reserve, and six things are load-bearing:
+
+- **Counted in CALLS, converted with the run's OWN observed
+  seconds-per-call**, never stored as seconds. Not a refinement — the only form
+  that can work here. This file measures the free tier at a **24x** latency
+  spread on identical work an hour apart, so a reserve fixed in seconds is
+  wrong by that factor in one direction or the other: too small to cover a
+  review on a slow evening, most of the build budget on a fast one. A run that
+  reads its own pace is right on both.
+- **The pace is the average across every agent, deliberately.** The reviewers
+  have usually not run at the moment it is needed — the first build precedes
+  the first review by construction — so their own rate is the one number
+  reliably missing. The average is dominated by builder calls, which are the
+  slowest in a run now that the vision default measures 3.8 s, so it errs
+  LARGE. That is the correct direction: over-reserving costs a few builder
+  steps on a part the review loop can still ask to be rebuilt, under-reserving
+  costs the whole review.
+- **Two, and one of them is not what it looks like.** `build_and_review` runs
+  `stage_analysis` first and unconditionally, so ONE call is what gets the part
+  judged; the loop then breaks before `stage_critique`, because a critique
+  steers a rebuild and there is no clock to rebuild in. The second call is
+  headroom for the two things that must not be cut off after the verdict is in
+  — putting it to the user, and writing it down. A reserve of one would pay for
+  the review and then die rendering it, which is the run-with-no-record this
+  whole section exists to stop.
+- **`"clock"` is a fourth `BuildOutcome` word, not a kind of stall.** This
+  build was working; reading it as going in circles tells the user their design
+  is impossible when it merely ran late, and reading it as a cap says the plan
+  was too long. Its own event kind and its own TUI row for the same reason —
+  `build_stalled` renders as *"stopped — going in circles"*, which is precisely
+  what this build was not doing.
+- **The warning fires one call EARLIER than the stop**, and that is what makes
+  it exist at all. `_clock_reason` is tested before the prompt is composed, so
+  a warning sharing its exact condition would only ever be built on steps that
+  never happen — the vacuity this file keeps recording, and here it would have
+  been total rather than partial. `_idle_block`'s `- 1` is the same device.
+  What it asks for is a LANDING rather than a different approach: finish what
+  is in hand or call `done` naming what is unbuilt, since the summary is what
+  reaches the reviewer.
+- **Three ways of not knowing, and all three mean "hold nothing back".** An
+  unbounded wall clock, no budget armed, no measured pace. Reading any of them
+  as "no time left" would stop every build on its first step, which is the
+  false-positive direction this module is most careful about.
+
+The trap, the same one this file records for the settled-row chip at `_settle`
+and `format_history` at `run_builder`: **every unit check against
+`_clock_reason` passes with the call site deleted from `run_builder`.** The
+last section of `tests/test_budget.py` drives the real builder loop and asserts
+on how the build ENDED. Six mutations were confirmed to fail it.
+
 ## Lessons across runs — the record was read by people, and only by people
 
 **Nothing in this system has ever survived a run.** Every improvement made off
@@ -2269,11 +2356,11 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds sixteen: `user_parameters`, `revolve_profile`,
+  holds seventeen: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `shell_body`,
   `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`,
-  `groove`, `clear_void`, `counterbore`, `combine`, `pattern_rectangular`,
-  `loft`. **This list is checked against `fusion_actions.ids()` by
+  `groove`, `flute_band`, `clear_void`, `counterbore`, `combine`,
+  `pattern_rectangular`, `loft`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -2302,6 +2389,38 @@ be true and so "succeeded" having done nothing.
   entirely healthy, and by then `body` no longer names the thing that was
   measured. That is `shell_body`'s own signature arriving through a different
   action.
+- **`flute_band` is the move the knowledge asks four families for and nothing
+  could build.** `SIGNATURE_MOVES` wants a fluted or knurled grip band on a
+  Tumbler (8–12 flutes, ~1.5 deep), vertical flutes on a Vase, a faceted band
+  on a Bottle, a knurl on a cap — every one of them N copies around an axis,
+  against a catalog whose only pattern was RECTANGULAR. So the section above on
+  the signature could ask every plan to commit to a considered detail while the
+  detail it uses as its own worked example was unbuildable through an action.
+  It cuts flutes in or raises ribs out between two heights, and it takes
+  `surface_dia_mm` for the reason `groove`, `sweep_handle` and `clear_void` all
+  do: a tapered body has a different diameter at every height, and reading the
+  bounding box gives the widest.
+  **It places its own flutes rather than asking Fusion to pattern them**, and
+  that is deliberate rather than incidental: `pattern_rectangular` records this
+  installation returning **6 elements for a 2×1 request**, reproduced with no
+  project code in the way, so the one repetition primitive the catalog has is
+  known-unreliable here. A loop that positions each circle itself cannot be off
+  by a factor nobody controls.
+  Four outcome guards, and the interesting ones are the two the VOLUME cannot
+  see — the shape this file keeps meeting. A cut is *supposed* to remove
+  material, so "it removed some" says nothing about whether it removed the
+  right thing: a band cut past the wall severs the body (**count**) or opens
+  the cavity to the outside (**genus**, the rule `cut_pocket` and `clear_void`
+  already carry — a blind cut must not change the topology), and both read
+  perfectly healthy as a volume drop. The third is upstream of the solve and is
+  the one with no downstream detector at all: **overlapping flutes MERGE into
+  fewer profiles**, so a part asked for twelve comes out with six, the volume
+  still moves, the body count still holds, and every measured check passes it.
+  Fusion answers that exactly (`sk.profiles.count`), so it is asked before
+  anything is built. A raise deeper than the flute's own diameter is REFUSED
+  rather than built, because its inner edge would leave the surface behind —
+  `groove`'s logged floating-band failure, caught before the solve instead of
+  after it.
 - **The builder is shown an INDEX plus slots only for what its plan names.**
   `builder_view(focus)` renders every action's one-line purpose and the full
   slot list only for the ids the plan's own `[marker]`s name; `focus_from_plan`
@@ -2836,11 +2955,32 @@ floor.
 
 ### Status against real Fusion
 
-`python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`
-and `clear_void` build, the vessel group leaves **1 body**, and the ring group
-leaves **1 body**. The one remaining failure is `pattern_rectangular`, which is
-the pre-existing quirk this file already documents (6 elements for a 2×1
-request) and deliberately refuses to fudge.
+`python fusion_selftest.py` — sixteen of the seventeen catalog actions execute,
+`sweep_handle` and `clear_void` build, the vessel group leaves **1 body**, and
+the ring group leaves **1 body**. The one remaining failure is
+`pattern_rectangular`, which is the pre-existing quirk this file already
+documents (6 elements for a 2×1 request) and deliberately refuses to fudge.
+
+**Two of the groups below that line have never run at all**, because no Fusion
+was available when they landed: `a fluted band` (the new `flute_band` action)
+and `a stacked vessel` (`revolve_profile`'s new `base_z_mm`). Run
+`python fusion_selftest.py` with Fusion open before citing either.
+
+**`flute_band` is the seventeenth action and HAS NOT BEEN EXECUTED against real
+Fusion.** It has a self-test group (`a fluted band`, expecting **1 body**) and
+that group has never run. Its
+arithmetic is executed against a stub in `test_actions` — where the cutter axis
+lands for a cut and for a raise, the spacing, the merged-profile refusal, and
+all three outcome guards — so what is unproven is narrower than "the action",
+but it is the part this file says is worth nothing until run: whether Fusion
+builds what the template describes. Two things to watch for when it does run.
+The extrude takes an **ObjectCollection of profiles** rather than the single
+`profile_of(sk)` every other template uses, which is the one API shape here
+that no executed template already demonstrates. And `sk.profiles.count` is
+being trusted to equal the number of circles drawn — that is the merged-flute
+guard, and if Fusion counts profiles differently (an outer loop plus inner
+ones) it will refuse a band that is perfectly fine. Run it before citing a
+number from it.
 
 **What was NOT exercised, and why.** The installed add-in points at the main
 checkout, and re-running the installer from a worktree repoints Fusion at that
@@ -3400,8 +3540,9 @@ because a single untapered revolve doesn't SHOW it; it becomes destructive the
 moment a second body stacks on top, which this run was the first to do.
 
 The stacking made it visible in a way a solid render still passed inspection
-on. The neck's own hand-written revolve (step 09/10, `run_script`, since the
-catalog has no z-offset slot for a second piece) continued the SAME wrong
+on. The neck's own hand-written revolve (step 09/10, `run_script`, because at
+the time `revolve_profile` could only ever stand a piece on z=0 and the catalog
+had no way to express a second one) continued the SAME wrong
 sign the catalog action modeled — `(0, body_height)` to
 `(neck_dia/2, body_height+neck_height)`, POSITIVE, "counting up" the way the
 plan's numbers read — so the neck landed on the wrong side of the body's rim
@@ -3444,6 +3585,31 @@ catalog template's sign is fixed, and now prints the built z-range so a
 builder can self-check without a second agent call — the same "verify it
 landed the right way up" advice the cheatsheet already gave for the
 single-piece case, made free.
+
+**And the stacked piece is now an ACTION rather than advice.**
+`revolve_profile` takes `base_z_mm` — `coord` rather than `mm`, like `loft`'s
+own, because the first piece of every vessel sits at 0 and `mm` refuses it — so
+the second revolve no longer has to be hand-written at all. That matters more
+than the convenience: hand-writing it is precisely where the sign convention
+gets lost, and a cheatsheet paragraph is not enforcement. This run is the proof
+— both sheets already documented the downward convention, and the builder
+followed the plan's numbers upward anyway.
+
+**The template CHECKS where the piece landed instead of only printing it**,
+which is the other half of the same lesson. Printing the bounding box was
+already the advice, and the run that built the bottle inside out printed one at
+every step while nothing compared it with anything. A revolve is exact, so a
+piece that comes back mirrored about z=0, or standing on the origin when it was
+asked to stand on the piece below, is the sketch-Y sign being wrong — and that
+is the one mistake here that builds cleanly, reports success, and is invisible
+on any single untapered piece. It now raises, naming the convention.
+
+`fusion_selftest.py` carries the run rebuilt through the catalog — a Ø60 body,
+a Ø28 neck standing on it, joined, expecting **1 body**. The neck starts at 195
+on a body ending at 199.3 so the two OVERLAP rather than merely touch, which is
+`ATTACHMENT`'s own rule (two solids that do not share a volume are two solids)
+and the case that otherwise leaves 2 bodies and reports success. **That group
+has not been run** — no Fusion was available when it landed.
 
 ## The pull path could not answer the question that killed a run
 

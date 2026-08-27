@@ -453,29 +453,46 @@ for name, value in zip(wanted, values):
         planner_note="State the rim diameter, the foot diameter and the "
                      "height. A straight side is rim == foot, and saying so "
                      "is how the taper survives into the build.",
-        expect="one new solid body, standing from z=0 to z=height_mm; "
-               "bbox_fill below 0.785 whenever foot < rim",
+        expect="one new solid body, standing from base_z_mm to "
+               "base_z_mm + height_mm; bbox_fill below 0.785 whenever "
+               "foot < rim",
         tags=("body", "vessel"),
         slots=(
             Slot("body_name", "name", "name to give the new body"),
             Slot("rim_dia_mm", "mm", "outer diameter at the top"),
             Slot("foot_dia_mm", "mm", "outer diameter at the base"),
             Slot("height_mm", "mm", "overall height"),
+            # THE SLOT WHOSE ABSENCE BUILT A WATER BOTTLE INSIDE OUT.
+            # `20260818_183101` needed a neck stacked on a body and this action
+            # could only ever stand a piece on z=0, so the builder hand-wrote
+            # the second revolve — and hand-writing it is where the sign
+            # convention gets lost. It counted the plan's numbers UP, which is
+            # how they read, while sketch-Y on xZ runs DOWN; the neck landed on
+            # the wrong side of the body's rim and the bottle came out as a
+            # uniform cylinder with a sealed nub at one end and its mouth at
+            # the other. `coord` rather than `mm`, like `loft`'s own base_z_mm:
+            # the first piece of every vessel sits at 0, and `mm` refuses it.
+            Slot("base_z_mm", "coord",
+                 "height the FOOT of this piece sits at. 0 for the first piece "
+                 "of a part; for a second piece stacked on the first, the top "
+                 "of the one below — a neck on a 199.3 tall body starts at "
+                 "199.3, not at 0",
+                 required=False, default=0.0),
         ),
         template='''\
 sk = root.sketches.add(root.xZConstructionPlane)
 # Half-profile, rim at the top. poly() chains and CLOSES the loop — an open
 # loop leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
 # On xZ, sketch-Y runs DOWNWARD in the model, so the rim sits at NEGATIVE
-# sketch-Y: this is what makes the body stand from z=0 (foot) up to
-# z=+height_mm (rim) instead of hanging below the origin. Getting this
+# sketch-Y: this is what makes the body stand from base_z_mm (foot) up to
+# base_z_mm + height_mm (rim) instead of hanging below the origin. Getting this
 # backwards is invisible on a plain cylinder (both caps read the same) and
-# destructive the moment a second body stacks on top of this one — see the
-# REVOLVE recipe in the cheatsheet for the two-piece case.
-poly(sk, [(0.0, 0.0),
-          ({foot_dia_mm} / 2.0, 0.0),
-          ({rim_dia_mm} / 2.0, -{height_mm}),
-          (0.0, -{height_mm})])
+# destructive the moment a second body stacks on top of this one.
+_lo, _hi = float({base_z_mm}), float({base_z_mm}) + {height_mm}
+poly(sk, [(0.0, -_lo),
+          ({foot_dia_mm} / 2.0, -_lo),
+          ({rim_dia_mm} / 2.0, -_hi),
+          (0.0, -_hi)])
 prof = profile_of(sk)
 inp = root.features.revolveFeatures.createInput(
     prof, root.zConstructionAxis,
@@ -485,8 +502,22 @@ feat = root.features.revolveFeatures.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
 bb = body.boundingBox
+z_lo, z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
 print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
-      f"z {{bb.minPoint.z*10:.1f}}..{{bb.maxPoint.z*10:.1f}} mm")
+      f"z {{z_lo:.1f}}..{{z_hi:.1f}} mm")
+# AND THE Z-RANGE IS CHECKED, not merely printed. Printing it was already the
+# cheatsheet's advice for the single-piece case and it is not enforcement: the
+# run that built the bottle inside out printed a bounding box the whole way and
+# nothing compared it with anything. A revolve is exact, so the piece either
+# landed where it was asked to or the sketch-Y sign is wrong — and that is the
+# one mistake here that builds cleanly, reports success, and is invisible on
+# any single untapered piece.
+if abs(z_lo - _lo) > 0.05 or abs(z_hi - _hi) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {{_lo:.1f}}..{{_hi:.1f}} mm and "
+        f"landed z {{z_lo:.1f}}..{{z_hi:.1f}} mm. A piece that came out "
+        f"mirrored about z=0 means the profile's sketch-Y sign is wrong: on "
+        f"xZ, sketch-Y runs DOWNWARD, so a height of z is sketch-y of MINUS z")
 ''',
     ),
     Action(
@@ -1559,6 +1590,205 @@ if op == "raise" and after <= before:
     raise ValueError(
         "the raised band added no material — at that height it sits inside "
         "the surface, so nothing is standing proud of anything")
+''',
+    ),
+    Action(
+        id="flute_band",
+        purpose="Cut or raise a ring of evenly spaced flutes around a body — "
+                "the fluted or knurled grip band, the ribbed shoulder.",
+        planner_note="The fluted or knurled grip band round the middle of a "
+                     "tumbler, vertical flutes running the full height of a "
+                     "vase, a ribbed collar — this is what builds a SIGNATURE "
+                     "of that kind. State how many, how wide each one is, how "
+                     "deep it goes, and the two heights the band runs between. "
+                     "`cut` sinks flutes IN, `raise` stands ribs OUT. 8-12 "
+                     "flutes about 1.5 deep is the band the knowledge "
+                     "describes; a knurl is more of them, shallower. Keep the "
+                     "depth well under the wall thickness on a hollow vessel — "
+                     "a flute through the wall opens the cavity.",
+        expect="the body count and the number of holes through the part are "
+               "both unchanged; the volume drops for a cut and rises for a "
+               "raise",
+        tags=("detail",),
+        slots=(
+            Slot("body_name", "name", "the body to flute"),
+            Slot("count", "num",
+                 "how many flutes, evenly spaced around the full turn"),
+            Slot("flute_dia_mm", "mm",
+                 "diameter of each flute — the width of the round cutter, not "
+                 "the spacing between them"),
+            Slot("depth_mm", "mm",
+                 "how far each flute sinks in (cut) or stands out (raise), "
+                 "measured from the surface"),
+            # `coord`, never `mm`, for `groove`'s reason: a band that starts at
+            # the foot has from_z_mm = 0, and `mm` refuses anything <= 0.
+            Slot("from_z_mm", "coord", "height the band starts at"),
+            Slot("to_z_mm", "coord", "height the band ends at"),
+            # The slot `groove`, `sweep_handle` and `clear_void` all carry, for
+            # the same reason: a body that tapers has a different diameter at
+            # every height, and this band lands at one of them.
+            Slot("surface_dia_mm", "mm",
+                 "the body's OUTER diameter across the band. State it whenever "
+                 "the body tapers, waists or flares — omit it only for a "
+                 "straight side, where the widest section is the right one",
+                 required=False, default=None),
+            Slot("operation", "enum", "sink the flutes in, or stand them out",
+                 choices=("cut", "raise"), required=False, default="cut"),
+        ),
+        template='''\
+import math
+op = {operation}
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+''' + GENUS_FN + '''\
+n = int({count})
+# Three is where "evenly spaced around a body" starts meaning anything: one is
+# a pocket and two is a pair, and both are `cut_pocket`'s job rather than this
+# one. The upper bound is not tidiness — each flute is its own profile and its
+# own solve, so a plan asking for 500 spends the build's remaining clock inside
+# one script.
+if n < 3 or n > 64:
+    raise ValueError(
+        f"a flute band is 3 to 64 flutes; {{n}} was asked for. One or two is a "
+        f"pocket, not a band — use cut_pocket. The knowledge asks for 8-12 on "
+        f"a grip band.")
+lo_mm, hi_mm = float({from_z_mm}), float({to_z_mm})
+if hi_mm <= lo_mm:
+    raise ValueError(
+        f"the band runs from z={{lo_mm}} to z={{hi_mm}}, which is no height at "
+        f"all — to_z_mm must be above from_z_mm")
+bb = body.boundingBox
+body_lo, body_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+if hi_mm <= body_lo or lo_mm >= body_hi:
+    raise ValueError(
+        f"a band spanning z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm lies outside "
+        f"{body_name}, which runs z {{body_lo:.1f}}..{{body_hi:.1f}} mm — it "
+        f"would cut air and report success")
+# R_SURFACE IS READ OFF THE BODY UNLESS THE PLAN STATES IT, exactly as `groove`
+# does, and for the reason that action learned by failing against real Fusion:
+# the bounding box gives the WIDEST section, which on any tapered body is not
+# the section this band lands on. A cut then bites shallower than asked, and a
+# raise lands clear of the material and leaves floating ribs.
+r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+               abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
+if r_surface > r_widest + 0.05:
+    raise ValueError(
+        f"you gave {body_name} Ø{{2 * r_surface:.1f}} across the band where it "
+        f"is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+        f"the state at the height the band actually lands")
+fr = {flute_dia_mm} / 2.0
+# WHERE THE CUTTER AXIS SITS is the whole of this action's arithmetic, and it
+# differs by operation because depth is measured from the SURFACE in the
+# direction the operation acts — the same rule `groove` follows.
+#   cut:   the cutter's inner edge must reach r_surface - depth
+#   raise: the rib's outer edge must reach r_surface + depth
+if op == "cut":
+    r_axis = r_surface - {depth_mm} + fr
+    if r_surface - {depth_mm} <= 0.0:
+        raise ValueError(
+            f"depth {depth_mm} mm is not less than the radius of {body_name} "
+            f"({{r_surface:.1f}} mm), so the flutes would meet at the axis and "
+            f"there would be nothing left in the middle")
+else:
+    r_axis = r_surface + {depth_mm} - fr
+    # A RIB STANDING PROUD HAS TO STILL BE TOUCHING. Its inner edge sits at
+    # r_axis - fr = r_surface + depth - 2*fr, so once the depth reaches the
+    # flute's full diameter the rib has left the surface behind — and a
+    # floating rib is a second body, which is `groove`'s own logged failure
+    # arriving here. Refused rather than built, because the body-count guard
+    # below would catch it only after the solve.
+    if {flute_dia_mm} <= {depth_mm}:
+        raise ValueError(
+            f"a raised flute Ø{flute_dia_mm} mm cannot stand {depth_mm} mm "
+            f"proud — its inner edge would sit clear of the surface and the "
+            f"ribs would be loose bodies. Make flute_dia_mm larger than "
+            f"depth_mm, or cut the band instead of raising it")
+# EVERY FLUTE ON ONE SKETCH AND ONE EXTRUDE, rather than a circular pattern.
+# That is not a shortcut: `pattern_rectangular` records Fusion's own pattern
+# computation returning 6 elements for a 2x1 request on this installation,
+# reproduced with no project code in the way. A loop that places each circle
+# itself cannot be off by a factor nobody controls, and the profile count
+# below is a stronger check than a pattern element count.
+pin = root.constructionPlanes.createInput()
+pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm))
+sk = root.sketches.add(root.constructionPlanes.add(pin))
+for i in range(n):
+    a = 2.0 * math.pi * i / n
+    # mm() converts ONCE, here. p3d() takes mm and converts itself, so the
+    # centre goes in as millimetres and the radius through mm() — nesting the
+    # two is the double conversion that built an 8.7 mm mug.
+    sk.sketchCurves.sketchCircles.addByCenterRadius(
+        p3d(r_axis * math.cos(a), r_axis * math.sin(a)), mm(fr))
+# OVERLAPPING FLUTES MERGE INTO FEWER PROFILES, and nothing downstream can see
+# it: the volume still moves, the body count still holds, and the part comes
+# out with six flutes where twelve were asked for. Fusion answers that question
+# exactly, so it is asked before anything is built.
+if sk.profiles.count != n:
+    raise ValueError(
+        f"{{n}} flutes of Ø{flute_dia_mm} mm at r={{r_axis:.1f}} mm overlap "
+        f"each other — they formed {{sk.profiles.count}} profile(s), not "
+        f"{{n}}. Centre-to-centre spacing there is "
+        f"{{2 * math.pi * r_axis / n:.1f}} mm, so reduce flute_dia_mm below "
+        f"that or ask for fewer flutes")
+profiles = adsk.core.ObjectCollection.create()
+for p in sk.profiles:
+    profiles.add(p)
+before = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+genus_before = _genus_of(body)
+ext = root.features.extrudeFeatures
+inp = ext.createInput(
+    profiles,
+    adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+    else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+inp.setDistanceExtent(False, val_mm(hi_mm - lo_mm))
+ext.add(inp)
+after_body = root.bRepBodies.itemByName({body_name})
+bodies_after = root.bRepBodies.count
+print(f"{{op}} {{n}} flutes Ø{flute_dia_mm} mm on {body_name}: "
+      f"z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm, {depth_mm} mm off r "
+      f"{{r_surface:.1f}} mm; bodies {{bodies_before}} -> {{bodies_after}}")
+# THE BODY COUNT FIRST, for `groove`'s reason: once a body has been severed its
+# physicalProperties no longer describes the thing that was measured, so a
+# volume read after the fact is a number about something else.
+if bodies_after != bodies_before:
+    raise ValueError(
+        f"the band changed the body count from {{bodies_before}} to "
+        f"{{bodies_after}}. Cut deeper than the wall it severs the body; "
+        f"raised clear of the surface it leaves the ribs loose. Neither shows "
+        f"up in the volume. Reduce depth_mm below the wall thickness, or move "
+        f"the band onto material that is there")
+after = after_body.physicalProperties.volume * 1000 if after_body else 0.0
+print(f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+if op == "cut" and after >= before:
+    raise ValueError(
+        "the flutes removed no material — at that radius they sit outside the "
+        "surface, so they cut air and reported success")
+if op == "raise" and after <= before:
+    raise ValueError(
+        "the ribs added no material — at that radius they sit inside the "
+        "surface, so nothing is standing proud of anything")
+# A FLUTE THAT CUT THROUGH THE WALL IS A SLOT, and the volume reads healthier
+# the deeper it goes, so it moves the wrong way for this defect. The genus
+# answers it exactly: a band cut into a surface changes nothing about how many
+# holes go through the part, and one that breaches the cavity adds one per
+# flute. This is the rule `cut_pocket` and `clear_void` already carry — a blind
+# cut must not change the topology — applied to a blind cut made n times.
+genus_after = _genus_of(after_body) if after_body else None
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after > genus_before):
+    raise ValueError(
+        f"the flutes went THROUGH {body_name} — the count of holes through "
+        f"the part went {{genus_before}} -> {{genus_after}}. They are deeper "
+        f"than the wall, so the band has opened the cavity to the outside. "
+        f"Reduce depth_mm below the wall thickness")
 ''',
     ),
     Action(

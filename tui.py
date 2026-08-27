@@ -681,6 +681,17 @@ class Renderer:
         if ev.get("reason"):
             self._note(str(ev["reason"]), "·")
 
+    def _on_build_out_of_time(self, ev: dict) -> None:
+        # The third way a build ends early, and it needed its own row rather
+        # than riding on build_stalled: that one says "going in circles", which
+        # is precisely what this build was NOT doing. It was working, and it
+        # was stopped so the run would have clock left to review the part.
+        # Reading it as a stall tells the user their design is impossible when
+        # what actually happened is that it ran late.
+        self._settle("!", BRIGHT, "stopped — saving time to review")
+        if ev.get("reason"):
+            self._note(str(ev["reason"]), "·")
+
     def _on_tool(self, ev: dict) -> None:
         step = ev.get("step")
         self._detail = f"step {step}" if step else ""

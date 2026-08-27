@@ -339,6 +339,14 @@ class BuildOutcome:
     #:             first retry or two) and before _stall_reason existed nothing
     #:             else could either, so a dead operation consumed every
     #:             remaining step in the build.
+    #: "clock"   — the harness stopped it to leave the run enough wall clock to
+    #:             REVIEW what was built. Deliberately a fourth word rather than
+    #:             a kind of "cap", for `budget.py`'s reason: reaching a limit
+    #:             is not a verdict, and this build was neither going in circles
+    #:             nor out of steps. It was working, and it was late. Telling it
+    #:             apart matters downstream — a stalled build must not be
+    #:             rebuilt, while this one would build fine given a clock, so
+    #:             the two deserve different things said about them.
     ended: str
     summary: str = ""          #: the builder's own words, when it declared done
     #: Why the harness stopped it, when `ended` is "stalled".
@@ -2326,6 +2334,204 @@ STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
 #: of the 40 steps such a build would otherwise spend.
 STALL_NO_PROGRESS_SCRIPTS = STALL_CONSECUTIVE_FAILURES
 
+# ─── The step budgets and the wall clock did not know about each other ───────
+#
+# Every guard above counts STEPS, and `budget.py` counts SECONDS, and nothing
+# reconciled the two. Put the constants side by side and they do not fit:
+#
+#   geometry            MAX_PHASE_BUILDER_STEPS   90 steps
+#   + up to 2 action bounces, each a fresh phase   90 steps each
+#   + materials         MAX_PHASE_BUILDER_STEPS   90 steps
+#   against             DEFAULT_RUN_SECONDS       5400 s (90 minutes)
+#
+# At the geometryAgent rate the record actually measures — 40 calls in 2032 s
+# in `20260813_233134`, 50.8 s a call — the geometry phase ALONE commits
+# 90 x 50.8 = 4572 s, which is 85% of the entire run budget. That leaves about
+# fourteen minutes for research, requirements, planning, the design gate, both
+# reviewers and the whole materials phase. A single-pass run commits 180
+# builder steps against a clock that affords roughly 100 of them.
+#
+# So the wall clock always fires first, and — this is the part that matters —
+# it fires INSIDE `run_builder`. `_check_budget` raises `BudgetExhausted` before
+# the next agent call wherever the run happens to be, and where it happens to
+# be is the builder, because the builder is where the calls are. The run dies
+# mid-build with a part sitting in Fusion that NOTHING has judged: `stage_
+# analysis` and `stage_critique` are downstream of the builder returning, so a
+# builder that never returns is a run that never reviews. That is the same
+# mechanism this file already records at the top — *"analysisAgent was reached
+# ONCE and the materials stage never"* — seen from the budget's end rather than
+# from the model's.
+#
+# The reserve is the fix, and it is deliberately NOT another raise. Raising the
+# clock spends more of the user's evening on the same shape of run; raising the
+# step cap is what was already tried, and this arithmetic is why that raise
+# bought less than it looked like. What is wrong is the ORDER of spending: the
+# builder is allowed to spend the reviewers' minutes, and the reviewers are the
+# only participants that judge whether the design is any good.
+#
+#: Agent calls held back from the builder for the stages that judge the part.
+#:
+#: Two, and it is worth being exact about what they buy, because one of them is
+#: not what it first looks like. `build_and_review` runs `stage_analysis`
+#: FIRST and unconditionally on returning from the builder, so ONE call is what
+#: actually gets the part judged — and a build stopped this way then breaks the
+#: loop before `stage_critique`, deliberately: a critique exists to steer a
+#: rebuild, and there is no clock to rebuild in. So the second call is headroom
+#: rather than a second stage, and it is spent on the two things that must not
+#: be cut off after the verdict is in — putting it to the user, and getting it
+#: written down. A reserve of one would pay for the review and then die
+#: rendering it, which is the same run-with-no-record this module exists to
+#: stop.
+#:
+#: It is also the slack the pace estimate needs. `_observed_seconds_per_call`
+#: is an AVERAGE, so a run whose next call is slower than its mean — which on a
+#: gateway this file measures at a 24x spread is most of them — would overrun a
+#: reserve cut exactly to size.
+#:
+#: Counted in CALLS and converted with the run's OWN observed seconds-per-call
+#: (`_observed_seconds_per_call`), never stored as seconds. That is not a
+#: refinement, it is the only form that can work here: this file measures the
+#: free tier at a **24x** latency spread on identical work an hour apart, so a
+#: reserve fixed in seconds is wrong by that factor in one direction or the
+#: other — too small to cover a review on a slow evening, most of the build
+#: budget on a fast one. A run that reads its own pace is right on both.
+REVIEW_RESERVE_CALLS = 2
+
+
+def _observed_seconds_per_call() -> float | None:
+    """This run's own seconds per agent call, or None if it cannot yet say.
+
+    Read off `llm.usage_by_agent()`, the table the run already keeps and
+    already prints — the same discipline `budget.Spend.observe` follows, and
+    for the same reason: a second counter beside it is a second thing to drift.
+
+    The average across every agent, deliberately, rather than the review
+    agents' own rate. Two reasons, and the second is the load-bearing one.
+    The reviewers have usually not run yet at the moment this is needed — the
+    first build is before the first review by construction — so their rate is
+    the one number that is reliably missing. And the average is dominated by
+    builder calls, which are the SLOWEST calls in a run now that the vision
+    default is measured at 3.8 s, so the reserve it produces errs LARGE.
+    That is the correct direction: over-reserving costs a few builder steps on
+    a part the review loop can still ask to be rebuilt, and under-reserving
+    costs the entire review, which is the failure this whole mechanism exists
+    to prevent.
+
+    None rather than a guess when no call has been recorded, which turns the
+    reserve off — the degradation rule `_no_progress_scripts` follows. A run
+    that has not yet bought a call has nothing to measure and must behave
+    exactly as it did before this existed.
+    """
+    usage = llm.usage_by_agent()
+    if not usage:
+        return None
+    calls = sum(int(row.get("calls", 0)) for row in usage.values())
+    seconds = sum(float(row.get("seconds", 0.0)) for row in usage.values())
+    if calls <= 0 or seconds <= 0:
+        return None
+    return seconds / calls
+
+
+def _clock_left() -> tuple[float, float, float] | None:
+    """(seconds left, seconds reserved, seconds per call), or None if unknowable.
+
+    The one place the reserve is computed, so the guard that STOPS the build
+    and the warning that precedes it cannot drift apart on what they think is
+    left — the duplicated-rule failure `model_for` records, one level down.
+
+    None in every case where the question does not apply: an unbounded wall
+    clock (`AI_CAD_MAX_RUN_SECONDS=0`), a run whose budget was never armed, and
+    a run that has not yet bought a call to measure itself by. All three mean
+    "no reason to hold anything back", never "no time left".
+    """
+    if _spend is None or not BUDGET.seconds:
+        return None
+    left = run_budget.remaining(_spend, BUDGET)
+    if left is None:
+        return None
+    rate = _observed_seconds_per_call()
+    if rate is None:
+        return None
+    return left, REVIEW_RESERVE_CALLS * rate, rate
+
+
+def _clock_reason() -> str:
+    """Why the builder should stop now to leave the reviewers their clock, or "".
+
+    Silent in every case that is not this one, which is most of them — see
+    `_clock_left` — and in the ordinary one, a run with plenty of clock left.
+
+    Like `_stall_reason`, this is checked BEFORE the agent call rather than
+    after the step. The argument is `budget.py`'s own and is if anything
+    sharper here: the call this declines to buy is the one that would have
+    spent the reviewers' minutes, so testing afterwards would mean discovering
+    the reserve was gone by having just spent it.
+    """
+    state = _clock_left()
+    if state is None:
+        return ""
+    left, reserve, rate = state
+    if left > reserve:
+        return ""
+    return _clock_phrase(left, reserve, rate)
+
+
+def _clock_block() -> str:
+    """Warn a builder that the run is nearly out of clock.
+
+    The fourth of the warnings, and the only one that is not about anything
+    the builder did wrong — `_retry_block` needs a failed script, `_idle_block`
+    a step that ran no script, `_no_progress_block` a script that built
+    nothing, and this builder may be doing everything right and simply be late
+    in a long run.
+
+    Which is exactly why it needs saying. The other three warn a builder that
+    is going nowhere; this one warns a builder that is going somewhere and is
+    about to be cut off mid-feature. What it asks for is different too: not a
+    different approach, but a LANDING — finish the operation in hand, skip what
+    is optional, and call `done` so the part reaches the reviewer as something
+    coherent rather than as whatever existed when the clock ran out.
+
+    It fires ONE CALL EARLIER than the stop, which is the whole reason it can
+    be seen at all. `_clock_reason` is tested before the prompt is built, so a
+    warning sharing its exact condition would be composed only on steps that
+    never happen — the vacuity this codebase keeps finding, and here it would
+    have been total rather than partial. `_idle_block`'s `- 1` is the same
+    device: warn on the last step before the one that stops.
+    """
+    state = _clock_left()
+    if state is None:
+        return ""
+    left, reserve, rate = state
+    if left > reserve + rate:
+        return ""
+    return _hr("THE RUN IS NEARLY OUT OF TIME") + "\n" + (
+        f"{_clock_phrase(left, reserve, rate)}.\n"
+        f"So this is your LAST step, or very close to it: the build is stopped "
+        f"once the reserve is all that is left, so that the part you have "
+        f"built actually gets reviewed. A run that spends its last minutes "
+        f"building is a run whose part nobody ever looks at.\n"
+        f"Do not start anything new. If the operation in hand is one script "
+        f"from finished, send it; otherwise call \"done\" now and name in your "
+        f"summary what is still unbuilt. That summary is what reaches the "
+        f"reviewer, and an unfinished part described accurately is worth far "
+        f"more than a slightly larger one nobody can tell the state of."
+    ) + "\n"
+
+
+def _clock_phrase(left: float, reserve: float, rate: float) -> str:
+    """How the clock is worded wherever it is reported.
+
+    One function because the guard and the warning both say it, and this file
+    already records what happens when a rule is written out twice: the copies
+    drift, and here they would drift into a build stopped for a reason the
+    builder was told something different about one step earlier.
+    """
+    return (f"{left / 60:.0f} min of the run budget is left, and reviewing "
+            f"this part needs about {reserve / 60:.0f} min "
+            f"({REVIEW_RESERVE_CALLS} calls at this run's measured "
+            f"{rate:.0f} s)")
+
 
 def _scripts(steps: list[dict]) -> list[dict]:
     """The run_script steps, which are the only ones that can fail.
@@ -2759,7 +2965,9 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
         return ""
     capped  = outcome.ended == "cap"
     stalled = outcome.ended == "stalled"
-    if not capped and not stalled and not outcome.recurring and not outcome.final_error:
+    on_clock = outcome.ended == "clock"
+    if (not capped and not stalled and not on_clock
+            and not outcome.recurring and not outcome.final_error):
         return ""
 
     lines = []
@@ -2782,6 +2990,19 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
             f"is an operation that could not be made to work, not one nobody "
             f"got round to."
         )
+    elif on_clock:
+        # A third thing again, and the distinction is worth the line: this
+        # build was working. Reading it as a stall would tell the reviewer the
+        # missing features are impossible, and reading it as a cap would say
+        # the plan was too long — neither is true, and both would send the
+        # next participant after the wrong fix.
+        lines.append(
+            f"The build did NOT finish. The harness stopped it so the run "
+            f"would have time left to REVIEW the part: {outcome.stall_reason}. "
+            f"It was neither stuck nor out of steps — whatever is missing is "
+            f"simply unbuilt, and would most likely have built fine given more "
+            f"clock."
+        )
     elif outcome.summary:
         lines.append(f"The builder declared it finished: \"{outcome.summary}\"")
 
@@ -2792,7 +3013,7 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
                      "the retry did not help:")
         for signature, count in outcome.recurring:
             lines.append(f"  {count}x  {signature}")
-    if outcome.final_error and not capped and not stalled:
+    if outcome.final_error and not capped and not stalled and not on_clock:
         lines.append(f"\nThe last script also failed: {outcome.final_error}")
 
     if audience == "builder":
@@ -2896,6 +3117,22 @@ def run_builder(
                  steps=len(steps), reason=stall)
             return _record_outcome(ctx, phase, "stalled", steps, "", stall)
 
+        # And stop it while the reviewers can still be paid for. Checked here,
+        # beside the stall guard, because both answer the same question — is
+        # buying another builder call the right use of what is left — and both
+        # have to answer it BEFORE the call, which is the expensive thing.
+        #
+        # Ordered AFTER the stall check on purpose: a build that has stopped
+        # making progress should be recorded as stalled whatever the clock
+        # says, because that is the fact the next attempt and the reviewers
+        # need. "Ran out of time" on a build that was going in circles would
+        # file a dead operation under bad luck.
+        clock = _clock_reason()
+        if clock:
+            emit("build_out_of_time", agent=agent_name, phase=phase,
+                 steps=len(steps), reason=clock)
+            return _record_outcome(ctx, phase, "clock", steps, "", clock)
+
         history = ""
         if steps:
             history = (_hr(f"STEPS SO FAR ({len(steps)})") + "\n"
@@ -2919,6 +3156,7 @@ def run_builder(
             + _retry_block(steps, ctx.state)
             + _idle_block(steps)
             + _no_progress_block(steps, baseline)
+            + _clock_block()
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
         )
@@ -3440,6 +3678,23 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
                 f"so it is being put to you instead."
             )
             emit("note", text="not rebuilding — the last build stalled")
+            break
+        # The build stopped to leave the reviewers their clock, and that review
+        # has just happened — the loop runs `stage_analysis` before reaching
+        # here. Rebuilding now would spend the very reserve the stop protected,
+        # and end the run inside a builder again, which is the whole failure
+        # `REVIEW_RESERVE_CALLS` exists to prevent. So the reserve is spent on
+        # the verdict and the verdict goes to the user, which is the one thing
+        # that was never happening.
+        if outcome.ended == "clock":
+            reason = (
+                f"The {phase} build was stopped so the run could review what "
+                f"it had built: {outcome.stall_reason}. It was working rather "
+                f"than stuck, so another attempt would build — but there is no "
+                f"clock left to build in, and the review above is what that "
+                f"time was held back for."
+            )
+            emit("note", text="not rebuilding — the run is out of clock")
             break
         if budget <= 0:
             reason = (
