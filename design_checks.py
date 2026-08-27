@@ -2608,6 +2608,12 @@ _REQUIRED_FIELDS = {
                         "vessel"),
     "disjoint_lumps": ("D5 — whether the part is ONE connected piece or a "
                        "join that fused nothing", "any"),
+    # `base_span_mm` is deliberately NOT here. Every field above turns a check
+    # inert by its absence; that one only sharpens the reading of a check that
+    # still runs, so listing it would raise a D0 on every part built through an
+    # add-in nobody has reinstalled yet — a warning about nothing, and noise is
+    # how a real warning gets ignored. It degrades to a state line without the
+    # span, which is exactly what this file printed before it existed.
 }
 
 
@@ -3144,6 +3150,28 @@ def _overhang_findings(bodies, plan, requirements) -> list[Finding]:
 
 
 def _stance_findings(bodies, fam, intent) -> list[Finding]:
+    """Blocks a part with NO contact at all — never one with a small contact.
+
+    The near-zero floor is the whole check and it must stay near zero. The
+    tempting tightening is a ratio — footprint against the part's own
+    cross-section — and it would report the best mugs this system builds. A
+    RECESSED FOOT RING rests on a rim: a 4 mm ring on a Ø85 mug touches
+    1018 mm² where a flat disc touches 5675, so any ratio test that catches a
+    spike also catches 18% of a flat base. And the ring is not an accident the
+    check would be right to flag — `design_knowledge` asks for it by name (the
+    Coffee mug row's recessed base, the Bowl row's foot ring) and
+    SIGNATURE_MOVES uses one as its worked example of a good signature. A
+    reported run built exactly that and had it called a base too small to
+    stand on.
+
+    What a ratio would be reaching for is the SPAN, which the bridge now
+    reports separately as `base_span_mm` — a cone's apex spans ~0 while a foot
+    ring spans the full width of the part. Nothing blocks on it here: no
+    logged run has produced a part that is small in span and not already
+    caught by the floor below, and the blocking tier is for defects with a run
+    behind them. `format_state_for_prompt` prints the span and names the rim
+    case, which is where the misreading actually happened.
+    """
     if not _meant_to_stand(fam, intent):
         return []
     # None means "could not be measured" and is deliberately not zero, so only

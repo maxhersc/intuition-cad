@@ -868,11 +868,40 @@ def format_state_for_prompt(state: dict | None) -> str:
                 # builder is told to read this number for exactly that. At 0dp
                 # both 78.0% and 78.5% render as "78%".
                 extra += f"  fills {fill:.1%} of its box"
+            # STANCE IS THE SPAN, NOT THE AREA. A recessed foot ring — which
+            # design_knowledge asks for by name, and SIGNATURE_MOVES uses as
+            # its worked example of a good signature — touches the table only
+            # on a rim: 1018 mm² on a Ø85 mug against a flat disc's 5675, 18%
+            # of the area and a better base, since a rim cannot rock. Printed
+            # as an area alone that reads exactly like a spike, and a reported
+            # run had a deliberate foot ring called a base too small to stand
+            # on. The span is what separates them — a cone's apex spans ~0,
+            # a foot ring spans the full width of the part.
             foot = b.get("base_footprint_mm2")
+            span = b.get("base_span_mm")
             if foot is not None:
                 extra += f"  base {foot:.0f} mm²"
                 if foot < 1.0:
+                    # Nothing touches at all, so the span says nothing extra.
                     extra += " (NO FLAT BASE — cannot stand)"
+                elif isinstance(span, (int, float)) and not isinstance(span, bool) \
+                        and span > 0:
+                    extra += f" spanning {span:.0f} mm"
+                    width = max(hi[0] - lo[0], hi[1] - lo[1])
+                    # A solid base of that span would cover about π/4·span²
+                    # (less for a round one, more for a square — so the ratio
+                    # errs toward NOT calling a solid face a rim). Any real
+                    # foot ring lands far under: a rim wide enough to reach
+                    # 0.6 would be ~11% of the part's diameter, which is most
+                    # of the base rather than a rim. The gap is wide on both
+                    # sides, which is why one threshold can sit in it.
+                    solid_equivalent = 0.7854 * span * span
+                    if (width > 0 and span >= 0.9 * width
+                            and foot < 0.6 * solid_equivalent):
+                        extra += (" — the part's FULL width, so it stands on a"
+                                  " rim or on feet rather than on a full face."
+                                  " A small contact area at full span is a"
+                                  " deliberate foot ring, NOT an unstable base")
             # Is the cavity OPEN? bbox_fill proves one exists and cannot prove
             # it is reachable: a mug shelled without removing the top face
             # weighs 0.173 against a correct one's 0.148, so both clear the

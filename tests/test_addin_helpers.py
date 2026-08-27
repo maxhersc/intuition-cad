@@ -143,11 +143,20 @@ def geometry(planar, *, expose):
 
 
 class Face:
-    def __init__(self, zmin, zmax, area, planar=True, expose="surfaceType"):
+    def __init__(self, zmin, zmax, area, planar=True, expose="surfaceType",
+                 xy=(0.0, 0.0)):
+        """*xy* is the face's (min, max) horizontal extent in cm, both axes.
+
+        _base_span_mm reads x and y off the same boundingBox _base_footprint_mm2
+        reads z off, so the fake has to carry all three. It defaulted to a
+        point rather than to the body's width on purpose: a fake that made
+        every face full-width would report a healthy span for a cone.
+        """
         self.geometry = geometry(planar, expose=expose)
+        lo, hi = xy
         self.boundingBox = types.SimpleNamespace(
-            minPoint=types.SimpleNamespace(z=zmin),
-            maxPoint=types.SimpleNamespace(z=zmax))
+            minPoint=types.SimpleNamespace(z=zmin, x=lo, y=lo),
+            maxPoint=types.SimpleNamespace(z=zmax, x=hi, y=hi))
         self.area = area
 
 
@@ -210,6 +219,52 @@ check("a body with some planar faces reports a real number",
 no_base = Body([Face(10, 10, 28.274)] + [Face(0, 10, 5.0, planar=False)] * 8, zmin=0)
 check("planar faces present but none at the bottom → a true 0",
       footprint(no_base) == 0.0, repr(footprint(no_base)))
+
+section("base_span_mm — a foot ring is not a spike")
+# The reported defect: a mug with a recessed base rests on a RING. Its contact
+# AREA is a fraction of a flat disc's (1018 mm² against 5675 on Ø85, 18%) while
+# being the more stable base, since a rim cannot rock. Judged on area alone it
+# is indistinguishable from a cone on its apex — and design_knowledge asks for
+# the ring by name, so the system was penalising a feature it requested.
+span = ns["_base_span_mm"]
+RING = Body([Face(0, 0, 10.179, xy=(-4.25, 4.25)),          # the rim, Ø85
+             Face(0.2, 0.2, 46.57, xy=(-3.85, 3.85)),       # recess, 2mm up
+             Face(0, 9.5, 188.0, planar=False)], zmin=0)
+check("a foot ring's area really is a small fraction of a flat base",
+      footprint(RING) == 1017.9, f"{footprint(RING)} mm²")
+check("...but it spans the FULL width of the part",
+      span(RING) == 85.0, f"{span(RING)} mm")
+FLAT = Body([Face(0, 0, 56.745, xy=(-4.25, 4.25)),
+             Face(0, 9.5, 188.0, planar=False)], zmin=0)
+check("a flat disc base spans the same width", span(FLAT) == 85.0,
+      f"{span(FLAT)} mm")
+check("  ...so span alone does not separate them — the pair does",
+      footprint(FLAT) > 5 * footprint(RING),
+      f"{footprint(FLAT)} vs {footprint(RING)}")
+CONE = Body([Face(0, 10, 50, planar=False), Face(10, 10, 12.0, xy=(-2, 2))],
+            zmin=0)
+check("a cone on its apex spans nothing", span(CONE) == 0.0, f"{span(CONE)}")
+check("  ...which is what a foot ring is NOT", span(RING) > span(CONE))
+# A narrow pedestal is the real D6 the span exists to keep catching: a genuine
+# stance defect reads small in span, where the ring reads full width.
+PEDESTAL = Body([Face(0, 0, 3.14, xy=(-1.0, 1.0)),
+                 Face(0, 9.5, 188.0, planar=False)], zmin=0)
+check("a narrow pedestal under a wide body still reads as a small span",
+      span(PEDESTAL) == 20.0, f"{span(PEDESTAL)} mm")
+
+section("base_span_mm degrades exactly like base_footprint_mm2")
+# The two must agree on which faces count, or the state contradicts itself.
+check("undetectable planarity → None from both, never 0",
+      span(undetectable) is None and footprint(undetectable) is None,
+      f"span={span(undetectable)} foot={footprint(undetectable)}")
+check("a real planar-free solid (few faces) → 0.0 from both",
+      span(sphere) == 0.0 and footprint(sphere) == 0.0)
+check("planar faces present but none at the bottom → 0.0 from both",
+      span(no_base) == 0.0 and footprint(no_base) == 0.0)
+check("an unexpected body returns None rather than raising",
+      span(types.SimpleNamespace()) is None)
+check("a curved-only bottom counts for neither",
+      span(Body([Face(0, 0, 9.0, planar=False, xy=(-4, 4))], zmin=0)) == 0.0)
 
 section("_enum survives an adsk build that renames a member")
 # Not defensive theory: this add-in's own log has 41 failures of

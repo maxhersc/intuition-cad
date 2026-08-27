@@ -798,6 +798,17 @@ meets the spec but exhibits any of them is NOT done:
                    small to keep it upright. A part with no flat bottom face
                    at all — a cone or wedge balanced on its point — fails
                    here outright; check base_footprint_mm2, not the render.
+                   STANCE IS THE SPAN, NOT THE AREA. A recessed foot ring is
+                   asked for by name above — the mug row wants a recessed
+                   base, the bowl row a foot ring, and the signature example
+                   is one — and it touches the table only on a rim: a 4 mm
+                   ring on a Ø85 mug is 1018 mm² where a flat disc is 5675,
+                   18% of the area and a BETTER base, because a rim cannot
+                   rock the way a nominally flat face can. So read
+                   base_span_mm beside the area: a small area at the part's
+                   full width is a deliberate foot, not a defect. Only a
+                   contact that is small in SPAN — a point, an edge, a narrow
+                   pedestal under a wide body — is D6.
   D7 INCOHERENT    Dimensions with no relationship to each other; a scatter of
                    unrelated radii; wall thickness varying at random.
   D8 UNMAKEABLE    Violates the process rules — sharp internal corners for

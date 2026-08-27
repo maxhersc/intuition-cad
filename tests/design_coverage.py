@@ -124,8 +124,15 @@ COVERAGE = {
     "D6 WRONG STANCE": (
         MEASURED,
         "plan: base/height under the tip-prone floor. built: base_footprint_mm2 "
-        "for 'can it stand', envelope check for orientation",
-        None,
+        "for 'can it stand', base_span_mm for how far apart the feet are, "
+        "envelope check for orientation",
+        "the blocking half is still the near-zero footprint floor, and it "
+        "stays there deliberately: a ratio test over the area would report a "
+        "recessed foot ring, which is 18% of a flat base and a BETTER stance. "
+        "base_span_mm separates a rim from a spike and reaches the reviewer "
+        "through the state text rather than blocking, because no logged run "
+        "has produced a part small in span that the floor did not already "
+        "catch. Tighten it when one does.",
     ),
     "D7 INCOHERENT": (
         VISION,
