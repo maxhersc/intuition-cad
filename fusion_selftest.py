@@ -340,6 +340,83 @@ CATALOG_GROUPS = [
                                     "foot_dia_mm": 64, "height_mm": 120,
                                     "bulge_mm": -8, "profile_kind": "spline"}),
     ]),
+    # TWO bodies, because neither of these joins the other, and the group
+    # exists to put the two new PROFILE shapes in front of real Fusion. Both
+    # are checked against their own analytic area inside the template, so what
+    # this group adds is whether Fusion builds the profile the template
+    # describes at all — the half no arithmetic here can prove.
+    #
+    # The bracket stands at z=40, clear of the knob, so the slot's cut extrude
+    # is nowhere near it. That is belt AND braces: `slot_cut` names its
+    # participant body, so an unscoped cut would be caught by the count below
+    # rather than by the fixture happening to keep them apart.
+    ("a faceted knob, and an obround slot through a bracket", 2, [
+        # A hexagon stated ACROSS FLATS — 40 across flats is Ø46.19 across
+        # corners, and reading one figure as the other is a part 15% out that
+        # builds cleanly and passes every downstream check.
+        ("extrude_polygon", {"body_name": "Knob", "sides": 6, "across_mm": 40,
+                             "height_mm": 12, "measured_across": "flats"}),
+        ("extrude_rectangle", {"body_name": "Bracket", "length_mm": 80,
+                               "width_mm": 40, "height_mm": 6,
+                               "base_z_mm": 40}),
+        # Through, off-centre and turned 30 degrees, so a template that
+        # hardcoded the origin or ran the slot along X fails here rather than
+        # rendering something that merely looks right.
+        ("slot_cut", {"body_name": "Bracket", "center_x_mm": -12,
+                      "center_y_mm": 6, "length_mm": 30, "width_mm": 8,
+                      "through": "yes", "rotate_deg": 30}),
+    ]),
+    # THE ASSEMBLY GROUP, and its counts are the point of it.
+    #
+    # ZERO root bodies is what a finished assembly looks like — every body has
+    # been filed into a part — and on its own that number is also what a group
+    # that built nothing at all reports. So the assertion is the FOUR counts
+    # together: 0 loose bodies, 2 parts, 2 bodies inside those parts, 1 joint.
+    # Drop any one of them and a real failure walks through: 0/0/0/0 is a group
+    # that never built, 0/2/0/1 is two empty parts hinged to each other, and
+    # 2/0/0/0 is `make_component` reporting success while moving nothing —
+    # which is exactly the shape `shell_body` was in for thirteen consecutive
+    # calls while printing a cheerful result line.
+    #
+    # It is also the first group here where the pieces have to MISS each other
+    # deliberately. The pin stands in the space the socket is bored out of, so
+    # if either extrude is unscoped the two parts fuse into one body and the
+    # root count reads 1 instead of 2 — a two-piece assembly welded shut,
+    # reported as a successful join.
+    ("an assembly: two parts, pinned together and hinged", 0, [
+        ("extrude_rectangle", {"body_name": "Base", "length_mm": 60,
+                               "width_mm": 40, "height_mm": 10}),
+        # Standing ON the base rather than through it: z 10..16 against the
+        # base's 0..10. This is what `base_z_mm` was added for — before it,
+        # both blocks extruded from the origin and occupied each other, and a
+        # two-part assembly of rectangular parts could not be expressed.
+        ("extrude_rectangle", {"body_name": "Cap", "length_mm": 60,
+                               "width_mm": 40, "height_mm": 6,
+                               "base_z_mm": 10}),
+        # Ø5 pin 5 long out of the base's top face, into a Ø5.4 socket bored
+        # 5.5 deep into the cap's underside — inside the cap's own 6 mm, which
+        # the template checks, and clear of breaking through the top.
+        ("pin_socket", {"pin_body": "Base", "socket_body": "Cap",
+                        "center_x_mm": 20, "center_y_mm": 0, "base_z_mm": 10,
+                        "pin_dia_mm": 5, "pin_length_mm": 5,
+                        "clearance_mm": 0.2}),
+        # The base is grounded: an assembly with nothing fixed floats, and the
+        # joint below would then be free to move either half.
+        ("make_component", {"component_name": "BaseUnit",
+                            "body_names": "Base", "grounded": "yes"}),
+        ("make_component", {"component_name": "CapUnit",
+                            "body_names": "Cap"}),
+        # A hinge along the base's back edge, about Y. The origin is stated in
+        # the coordinates the parts were built in, which is what the template
+        # converts into each component's own space — and it then checks that
+        # NEITHER part moved when the joint landed, because a joint whose two
+        # points did not coincide drags one part onto the other and leaves a
+        # perfectly valid assembly with a part in the wrong place.
+        ("joint", {"joint_name": "CapHinge", "component_one": "BaseUnit",
+                   "component_two": "CapUnit", "motion": "revolute",
+                   "origin_x_mm": -30, "origin_y_mm": 0, "origin_z_mm": 10,
+                   "axis": "y"}),
+    ], {"components": 2, "joints": 1, "component_bodies": 2}),
 ]
 
 
@@ -367,7 +444,37 @@ def catalog_script(steps) -> str:
             f"        print('ACTION FAIL {action_id} ' + str(exc)[:160])\n")
     # Printed INSIDE the try, after every action, so a group that raised part
     # way through reports no count at all rather than a misleading one.
-    blocks.append("    print('BODIES ' + str(root.bRepBodies.count))\n")
+    #
+    # FOUR COUNTS, NOT ONE, BECAUSE ROOT BODIES STOPPED BEING THE WHOLE STORY.
+    # `make_component` moves bodies OUT of the root, so a root count is the one
+    # number an assembly group is expected to drive to zero — and on its own it
+    # cannot tell "both parts were filed correctly" from "nothing was ever
+    # built". COMPBODIES is what closes that: the geometry has to still exist
+    # somewhere. COMPONENTS and JOINTS are the assembly itself, and they are
+    # the only witnesses to it — two parts hinged together and two parts merely
+    # sitting next to each other are the same bodies in the same places.
+    #
+    # Every group reports all four whether or not it declares them, and the
+    # undeclared ones are asserted to be ZERO. That direction matters: a
+    # template that quietly created a component would otherwise be invisible.
+    blocks.append(
+        "    print('BODIES ' + str(root.bRepBodies.count))\n"
+        "    try:\n"
+        "        _occs = list(root.allOccurrences)\n"
+        "    except Exception:\n"
+        "        _occs = []\n"
+        "    print('COMPONENTS ' + str(len(_occs)))\n"
+        "    _cb = 0\n"
+        "    for _o in _occs:\n"
+        "        try:\n"
+        "            _cb += _o.bRepBodies.count\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "    print('COMPBODIES ' + str(_cb))\n"
+        "    try:\n"
+        "        print('JOINTS ' + str(root.joints.count))\n"
+        "    except Exception:\n"
+        "        print('JOINTS ?')\n")
     return (
         "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
         "try:\n"
@@ -390,7 +497,14 @@ def check_catalog() -> None:
     """
     llm.console.print("\n[bold]Action catalog[/]")
     attempted = set()
-    for label, expect_bodies, steps in CATALOG_GROUPS:
+    for group in CATALOG_GROUPS:
+        # A 4th element is the ASSEMBLY expectation and is optional, so every
+        # group written before components existed is unchanged and still means
+        # what it said. What it does not mean is "unchecked": an absent key
+        # defaults to 0 below, so a group that never mentions components is
+        # asserting that it makes none.
+        label, expect_bodies, steps = group[0], group[1], group[2]
+        expect_asm = group[3] if len(group) > 3 else {}
         script = catalog_script(steps)
         ok, response = run(script, label)
         out = response.get("stdout", "")
@@ -434,6 +548,33 @@ def check_catalog() -> None:
             else:
                 record(PASS, f"  {label[:24]}… left {expect_bodies} "
                              f"bod{'y' if expect_bodies == 1 else 'ies'}")
+
+            # The assembly, by the same rule and for the same reason. Each of
+            # these is a COUNT — certain rather than estimated, needing no
+            # measurement anybody has to trust — which is what let the body
+            # count catch the shell bug where "the action did not raise" could
+            # not. `make_component` reporting success while the move silently
+            # did nothing looks identical from inside the script.
+            for key, marker, blurb in (
+                    ("components", "COMPONENTS", "parts in the assembly"),
+                    ("joints", "JOINTS", "stated relationships between parts"),
+                    ("component_bodies", "COMPBODIES",
+                     "geometry that ended up inside those parts")):
+                want = expect_asm.get(key, 0)
+                got = next((ln.split()[1] for ln in out.splitlines()
+                            if ln.startswith(marker + " ")), None)
+                if got is None:
+                    record(FAIL, f"  {label[:24]}… reported no {marker}",
+                           "the group raised before it could be read, or the "
+                           "add-in predates the assembly export")
+                elif got != str(want):
+                    record(FAIL, f"  {label[:24]}… has {got} {blurb}, "
+                                 f"expected {want}",
+                           "every action reported success, so the assembly was "
+                           "built WRONG quietly — a move that did nothing, or "
+                           "a joint that never landed")
+                else:
+                    record(PASS, f"  {label[:24]}… has {want} {blurb}")
 
     # The same discipline `test_actions` applies to SAMPLE: an action nobody
     # wrote a fixture for is silently unverified, which is how seven templates

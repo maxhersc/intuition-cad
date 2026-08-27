@@ -2356,11 +2356,12 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds seventeen: `user_parameters`, `revolve_profile`,
-  `revolve_curved_profile`, `extrude_rectangle`, `shell_body`,
-  `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`,
-  `groove`, `flute_band`, `clear_void`, `counterbore`, `combine`,
-  `pattern_rectangular`, `loft`. **This list is checked against `fusion_actions.ids()` by
+  holds twenty-two: `user_parameters`, `revolve_profile`,
+  `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
+  `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
+  `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
+  `counterbore`, `combine`, `pattern_rectangular`, `loft`,
+  `make_component`, `joint`, `pin_socket`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -2886,6 +2887,199 @@ assumption.
 Replayed over all 63 logged plans: **6 gain the new finding, 0 lose any**, and
 each was checked by hand — four handles whose arcs cannot bury their ends, and
 the two rounds of the run that prompted this.
+
+## Everything this system could build was ONE BODY
+
+Every action above this line evolves a single solid in the root component, and
+`combine` — a boolean — was the only sense in which two things could be
+related. So a whole class of object was not merely hard to build here, it was
+**inexpressible**: a box with a lid that opens, a hinged case, a knob on a
+shaft, two halves that screw together, anything with a moving part. A lid
+modelled as part of its box cannot be opened, printed or assembled, however
+correct its shape.
+
+**The defect has no witness anywhere else in this system, which is the whole
+argument for the work.** Two parts hinged together and one lump with a line
+modelled on it are the same bodies in the same places: `bbox_fill`,
+`base_footprint_mm2`, `base_span_mm`, `top_opening_mm2`, `through_holes`,
+`disjoint_lumps` and the envelope are all computed per body and read
+identically for both. A lid that cannot open passes every check in
+`design_checks.py`.
+
+### The precondition, which is most of the risk
+
+**`export_design_state` walked `root.bRepBodies` and nothing else.** The first
+body moved into a component would have vanished from the state — and with it
+every measured check named above. Not one would have FAILED; they would all
+have gone quiet, which is the silently-inert failure this file already records
+twice (a stale add-in making D4 and D6 inert; a string `design_intent`
+returning a clean sheet from every check in `check_plan`). **Shipping the
+assembly actions without the export would have been strictly worse than
+shipping nothing.**
+
+The export now walks `root.allOccurrences` after the root's own bodies, tags
+each body with the part it belongs to, and adds `components` and `joints`.
+Three things are load-bearing:
+
+- **Proxies, not native bodies.** `occurrence.bRepBodies` reports geometry
+  through the occurrence's transform; `occurrence.component.bRepBodies` would
+  report every part sitting at the origin on top of each other. Every measured
+  check reads a bounding box, so a part moved 50 mm up has to measure as 50 mm
+  up.
+- **`allOccurrences` is flat and recursive**, so a part nested in a
+  sub-assembly is reported once rather than missed, and a component instanced
+  twice yields its bodies twice — correct, because two instances are two
+  physical parts.
+- **A design with no components reads exactly as it always did.** `components`
+  and `joints` come back `[]`, `component` is `None` on every body, and
+  `format_state_for_prompt` prints nothing new. That is every logged run in
+  the record.
+
+Joint motion is read as an **integer** and mapped, never by member name: this
+add-in's log carries 41 failures of a documented `VisualStyles` member that was
+simply absent on that build, which is why `_enum` exists. An unknown integer
+degrades to `"type_7"` rather than to a wrong word.
+
+### The actions
+
+Five new ones, and the shape of the addition matters as much as the count:
+**not one existing template changed.** Every action still builds into `root`,
+still finds bodies by `root.bRepBodies`, and still reports what it always did.
+A part becomes a part *afterwards*, by being moved — which is why
+`make_component` takes bodies rather than every body-maker taking a component.
+
+| | |
+|---|---|
+| `make_component` | built bodies become a named PART, optionally positioned and grounded |
+| `joint` | two parts, and what one may DO relative to the other |
+| `pin_socket` | the printed-assembly join: a pin, a matching socket, a real clearance |
+| `extrude_polygon` | a regular N-gon prism — the catalog had no faceted body at all |
+| `slot_cut` | an obround slot, the join that can be ADJUSTED after it is made |
+
+`extrude_rectangle` also gained `base_z_mm`, which `revolve_profile` and `loft`
+already had. Without it two rectangular parts both extruded from the origin and
+occupied each other, so an assembly of blocks — a box and its lid — could not
+be expressed at all. At `base_z_mm == 0` the template sketches on
+`xYConstructionPlane` exactly as before, byte for byte: the offset branch is
+only reached when a caller asks for one, so the path that has executed against
+real Fusion is not rerouted for the benefit of a slot it does not use.
+
+**Two real defects were found writing this, and both are about multiple
+bodies:**
+
+- **A cut or join extrude consumes every body it passes through** unless its
+  participants are named. Harmless for as long as a design was one evolving
+  solid; destructive the moment it is two. In `pin_socket` it is the whole
+  action's correctness — the pin stands in exactly the space the socket is
+  bored out of, so an unscoped JOIN fuses the two halves of a two-piece
+  assembly into one body and reports a healthy volume gain. `slot_cut` and
+  both `pin_socket` extrudes set `participantBodies`.
+- **`make_component` cannot trust `moveToComponent`.** It returns a Boolean
+  nothing reads, and a call that quietly did nothing leaves the bodies in the
+  root, the component empty, and every later `joint` referring to a part with
+  no geometry — an assembly that looks built and is not. It checks the root
+  count dropped by exactly the number asked for AND that the component holds
+  something, and raises otherwise. This is `shell_body`'s thirteen cheerful
+  successes arriving through a different action.
+
+**`joint` states the assembly rather than rearranging it**, and that is the
+subtlest thing here. A construction point added to a component is in the
+COMPONENT's coordinates, and a joint ALIGNS the two geometries it is given — so
+a joint stated in world coordinates and added naively silently drags one part
+onto the other, leaving a complete, valid, jointed assembly with a part in the
+wrong place. Every measurement of the bodies still reads healthy, because the
+geometry is untouched and only its position is wrong. The template converts the
+origin into each part's own space and then **checks that neither part moved**.
+
+The offset in `make_component` is the one call Fusion's parametric mode can
+refuse outright, so **the ordinary path never makes it** — `dx or dy or dz`
+guards it, every body-maker already takes coordinates, and when an offset *is*
+asked for the result is verified against the geometry rather than assumed from
+the call not raising. That is the lesson `documents.add()` taught, where the
+call returned happily and the document had not activated yet.
+
+### The knowledge and the checks
+
+`design_knowledge.ASSEMBLY_FIT` states the concept once: a part is one piece
+that leaves the machine on its own, a joint is what it may do, exactly one part
+is grounded, and a clearance is a real dimension with a ladder behind it
+(0.1 press / 0.2 slip / 0.35 free, **per side**, never as a diameter). It is
+composed into the reviewer rubric as well as the planner knowledge — the narrow
+exception `MEMBER_STRENGTH` already makes, for its reason: the gate is the
+stage that judges whether a design works, and an assembly is the case where
+"one body" is the defect.
+
+**Every new check is ADVISORY, and by this file's own tiering rule it has to
+be.** No logged run has ever built an assembly, so there is no observed case
+behind any of them, and a blocking finding with no run behind it spends a
+replan on a hypothesis — the argument `_spec_conflict_findings` and
+`_articulation_findings` already make.
+
+- **`_assembly_findings`** is scoped to plans whose steps NAME
+  `[make_component]` or `[joint]`, the discipline `_action_findings` already
+  follows. A check triggered on prose — "hinge", "lid", "two parts" — would be
+  reading intent out of vocabulary hundreds of single-part plans use, with no
+  way to measure the false-positive rate because the record contains no
+  assembly to measure against. A marker is a plan stating outright that it
+  intends a part; if the state then holds none, the two disagree, and that is a
+  fact rather than an inference. Silent when `components` is absent entirely —
+  an older add-in cannot answer, and reading "could not tell" as "there are
+  none" is what turns a check into a false alarm.
+- **`_clearance_findings`** speaks only in the TOO-TIGHT direction, and that is
+  what makes it safe rather than what makes it weak. A clearance of zero is
+  unambiguous: the faces are nominally the same size and the pieces weld. The
+  other end has no such reading — a 30 mm "clearance" is almost certainly a
+  finger gap wearing a fit word, and `HUMAN_FACTORS` sizes those at ≥ 25 mm
+  against ASSEMBLY_FIT's 0.2, two orders of magnitude apart under the same
+  word. `_FIT_NOT` is what keeps `handle_clearance` out of it.
+  It reads the parameter table **raw** rather than through `_parameters()`,
+  which is the one place in that file this is right: that helper yields only
+  POSITIVE numbers, correct for every other caller and fatal here, since zero
+  is precisely the value being caught. Going through it made the check silent
+  on the exact defect it was written for.
+
+### What is NOT true of this yet
+
+**No assembly action has been executed against real Fusion.** There was none
+available in the session that wrote them. What IS proven is narrower and worth
+stating exactly: all 22 templates render, parse, and pass `check_script`; the
+arithmetic and every outcome guard are executed against stubs in
+`test_actions`; and 25 mutations of the new mechanisms were confirmed to fail
+the suite — including four that were MISSED on the first pass and are recorded
+in that module (a grep for the joint's move-check that its own explanatory
+COMMENT satisfied, a fake that read a block's landing off the arguments rather
+than off the plane the template chose, a `make_component` fixture answering
+`itemByName` from the request itself so a missing body could never be reported,
+and a tier check whose single case never reached three of the four branches it
+claimed to cover).
+
+`fusion_selftest.py` carries the group that would prove the rest — two parts,
+pinned together and hinged, declaring **0 loose bodies, 2 parts, 2 bodies
+inside those parts, 1 joint**. Those four counts are asserted together on
+purpose: 0 root bodies is what a finished assembly looks like AND what a group
+that built nothing looks like, and each of the other three rules out a
+different silent failure (0/2/0/1 is two empty parts hinged to each other,
+2/0/0/0 is `make_component` reporting success while moving nothing). Every
+group that declares no assembly now asserts it has **zero** components, so an
+action that quietly created one is caught in a group that never mentions them.
+**Run `python fusion_selftest.py` with Fusion open before citing any of this as
+working.**
+
+The usual measurement this file demands of a new check — replay it over the
+logged record and report the false-positive count — **could not be made**:
+`self_correction_logs/` is gitignored and absent from the checkout this was
+written in. What stands in its place is weaker and should be read as such: the
+new checks are silent across every corner of every family range in
+`test_design_checks`' existing false-positive sweep, and silent on plans whose
+prose is full of hinges and lids. Replay them over a real record before
+promoting any of this to blocking.
+
+Two further limits worth knowing. `joint` covers rigid, revolute, slider,
+cylindrical and ball — `planar` and `pin_slot` take two direction arguments
+each and were left out to keep the new API surface small; add them when
+something needs one. And `make_component` reaches bodies in the ROOT only, so
+`pin_socket` and every other feature has to run BEFORE the parts are filed —
+which is the order the cheatsheets now teach, and the reason they teach it.
 
 ## A cut has to leave something behind — 20260826_161310
 

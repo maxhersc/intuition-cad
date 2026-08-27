@@ -826,6 +826,87 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     findings += _spec_conflict_findings(plan, requirements)
     findings += _self_consistency_findings(plan, intent, envelope)
     findings += _action_findings(plan)
+    findings += _clearance_findings(plan)
+    return findings
+
+
+#: A parameter whose name says it is a MATING GAP between two made pieces.
+#: Deliberately short: every word here has to mean a fit and nothing else.
+_FIT_WORDS = ("clearance", "clearence", "tolerance", "slop", "backlash")
+
+#: ...except when the same word is being used for a gap a BODY PART goes
+#: through, which HUMAN_FACTORS sizes by a completely different rule — 25 mm
+#: for fingers against 0.2 mm for a slip fit, two orders of magnitude apart.
+#: `handle_clearance` is a finger gap; `pin_clearance` is a fit. Reading one as
+#: the other is the conflation `_member_findings` already records for `span`
+#: and `depth`, and it is why this check speaks only in the direction where no
+#: innocent reading survives.
+_FIT_NOT = ("finger", "hand", "grip", "handle", "knuckle", "opening", "thumb",
+            "head", "body", "arm", "leg", "wrist", "palm")
+
+#: Below this, two printed faces are not separated by anything the process
+#: resolves — they fuse. ASSEMBLY_FIT states the ladder that starts here.
+MIN_FIT_CLEARANCE_MM = 0.05
+
+
+def _clearance_findings(plan: dict | None) -> list[Finding]:
+    """A mating clearance a printed part could not actually be assembled at.
+
+    ADVISORY, and by this file's own tiering rule it has to be: no logged run
+    has ever built an assembly, so there is no observed case behind it, and a
+    blocking finding with no run behind it spends a replan on a hypothesis —
+    the same argument `_spec_conflict_findings` and `_articulation_findings`
+    already make.
+
+    IT SPEAKS ONLY IN THE TOO-TIGHT DIRECTION, and that is what makes it safe
+    rather than what makes it weak. A clearance of zero is unambiguous: the two
+    faces are nominally the same size, the process puts material where the
+    boundary is, and the pieces weld together on the bed or split forcing
+    apart. There is no design in which that is what was meant. The other end
+    has no such reading — a 30 mm "clearance" is almost certainly a finger gap
+    wearing a fit word, and reporting it would be a fault raised against
+    correct work, which is the failure this module guards hardest against.
+
+    A DECLARED ZERO IS THE POINT. `_parameter_findings` reads a parameter table
+    for sizes; nothing anywhere reads it for a gap, so a plan stating
+    `pin_clearance = 0` passes every check in this file and builds two parts
+    that cannot come apart — and no measurement of either finished body can
+    see it, because both are exactly the shape they were asked to be.
+    """
+    findings: list[Finding] = []
+    # READ RAW, NOT THROUGH `_parameters()`, and this is the one check that
+    # has to. That helper yields only POSITIVE numbers — correct for every
+    # other caller, since a wall or a diameter of zero is meaningless — and
+    # zero is precisely the value this check exists to catch. Going through it
+    # made the check silent on the exact defect it was written for, which is
+    # the vacuity this file keeps recording: the tests passed on the tight-but-
+    # nonzero case and the headline case fired on nothing.
+    raw = (plan or {}).get("parameters")
+    if not isinstance(raw, list):
+        return findings
+    for param in raw:
+        if not isinstance(param, dict):
+            continue
+        value = param.get("value_mm")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        name = str(param.get("name", "?"))
+        lowered = name.lower()
+        if not any(word in lowered for word in _FIT_WORDS):
+            continue
+        if any(word in lowered for word in _FIT_NOT):
+            continue
+        if value >= MIN_FIT_CLEARANCE_MM:
+            continue
+        findings.append(Finding(
+            "D8",
+            f"`{name}` is {value:g} mm, which is not a fit — below "
+            f"{MIN_FIT_CLEARANCE_MM:g} mm there is nothing between the two "
+            f"faces that the process can resolve, so the pieces fuse where "
+            f"they were meant to separate. ASSEMBLY_FIT: 0.1 press, 0.2 slip, "
+            f"0.35 free, per side. State the gap as a radius or face "
+            f"difference, never as a diameter.",
+            blocking=False))
     return findings
 
 
@@ -2481,7 +2562,98 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _loop_findings(bodies, plan, intent)
     findings += _overhang_findings(bodies, plan, requirements)
     findings += _fillet_findings(plan, intent, state)
+    findings += _assembly_findings(plan, state or {})
     findings += _unmeasurable_findings(bodies, fam, intent)
+    return findings
+
+
+def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
+    """A plan that says it builds several parts, against what it built.
+
+    THE DEFECT HAS NO OTHER WITNESS, which is the whole argument for it. Two
+    parts hinged together and one solid lump with a line modelled on it are
+    not distinguishable by any measurement in this file: the bounding box, the
+    volume, the fill ratio, the genus, the footprint and the envelope are all
+    computed per body and all read exactly the same. A lid that cannot open is
+    a correct part by every other check here.
+
+    SCOPED TO PLANS THAT NAME THE ACTIONS, the discipline `_action_findings`
+    already follows and for its reason. Every plan in the logged record
+    predates assemblies entirely, so a check triggered on prose — "hinge",
+    "lid", "two parts" — would be reading intent out of vocabulary that
+    hundreds of single-part plans use innocently, with no way to measure the
+    false-positive rate because the record contains no assembly to measure
+    against. A `[make_component]` marker is a plan stating outright that it
+    intends a part; if the state then holds none, the two disagree, and that
+    is a fact rather than an inference.
+
+    ADVISORY, for `_articulation_findings`' reason: no logged run has ever
+    built one of these, so there is no observed case behind it, and the
+    blocking tier is for defects with a run behind them.
+
+    Silent on a state from an add-in that predates the assembly export —
+    `components` absent entirely is not the same claim as `components: []`,
+    and reading "could not tell" as "there are none" is what turns a check
+    into a false alarm on a working build. D0 exists for that difference.
+    """
+    if "components" not in state:
+        return []                       # older add-in — cannot speak
+
+    wanted = set()
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    for line in lines:
+        wanted.update(fusion_actions.actions_named(line))
+    if not ({"make_component", "joint"} & wanted):
+        return []
+
+    findings: list[Finding] = []
+    components = [c for c in (state.get("components") or []) if isinstance(c, dict)]
+    joints = [j for j in (state.get("joints") or []) if isinstance(j, dict)]
+
+    if "make_component" in wanted and not components:
+        findings.append(Finding(
+            "D9",
+            "the plan builds this as an assembly — its steps name "
+            "[make_component] — and the design holds no parts at all, so "
+            "whatever was built is one undivided lump. Every other "
+            "measurement passes it, because each body is exactly the shape it "
+            "was asked to be; what is missing is that they are separate "
+            "pieces. Check the make_component steps actually ran.",
+            blocking=False))
+    elif components:
+        empty = [c.get("component_name") or c.get("name") or "?"
+                 for c in components if c.get("body_count") == 0]
+        if empty:
+            findings.append(Finding(
+                "D9",
+                f"{', '.join(empty)} exist as parts and hold no geometry. A "
+                f"part with nothing in it is not a part — the bodies it was "
+                f"meant to contain are still loose, or went somewhere else.",
+                blocking=False))
+        # A part that cannot be located is a part the assembly does not
+        # actually constrain. Said only once there is more than one, since a
+        # single part has nothing to be grounded against.
+        if len(components) > 1 and not any(c.get("is_grounded")
+                                           for c in components):
+            findings.append(Finding(
+                "D9",
+                f"none of the {len(components)} parts is grounded, so the "
+                f"whole assembly floats: nothing fixes where any of it sits, "
+                f"and adding a joint moves whichever half Fusion picks. "
+                f"Ground the base — the part the others move relative to.",
+                blocking=False))
+
+    if "joint" in wanted and not joints:
+        findings.append(Finding(
+            "D9",
+            "the plan states a [joint] and the design holds none, so nothing "
+            "says how these parts move relative to each other. Two parts that "
+            "merely touch are two parts that touch — the motion is the one "
+            "thing no measurement of the geometry can recover.",
+            blocking=False))
     return findings
 
 

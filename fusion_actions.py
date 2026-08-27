@@ -663,6 +663,16 @@ if (delta > 0) != (bulge > 0):
             Slot("corner_r_mm", "coord", "radius of the four vertical corners, "
                                          "drawn into the sketch; 0 leaves them "
                                          "square", required=False, default=0.0),
+            # `revolve_profile` and `loft` both take one of these and this did
+            # not, so a rectangular part could only ever stand on z=0 — which
+            # made a two-part assembly of blocks unexpressible: a lid and a box
+            # would both extrude from the origin and occupy each other. `coord`
+            # rather than `mm` for their reason, since 0 is the ordinary value
+            # and `mm` refuses it.
+            Slot("base_z_mm", "coord",
+                 "height the BOTTOM of this block sits at. 0 for a part "
+                 "standing on the origin; for a lid resting on a 10 mm box, 10",
+                 required=False, default=0.0),
         ),
         template='''\
 hx, hy = {length_mm} / 2.0, {width_mm} / 2.0
@@ -679,7 +689,17 @@ if r >= min(hx, hy) and r > 0:
         f"the shorter side ({{min(hx, hy):.1f}} mm), and EDGE_TREATMENT "
         f"asks for {{0.05 * min({length_mm}, {width_mm}):.1f}}-"
         f"{{0.12 * min({length_mm}, {width_mm}):.1f}} mm here")
-sk = root.sketches.add(root.xYConstructionPlane)
+# AT z=0 THIS IS THE PLANE ITSELF, byte for byte what this template has always
+# used. The offset branch is only reached when a caller actually asks for one,
+# so every existing call keeps the exact path that has been executed against
+# real Fusion rather than being rerouted through a construction plane for the
+# benefit of a slot it does not use.
+if {base_z_mm}:
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+    sk = root.sketches.add(root.constructionPlanes.add(_pin))
+else:
+    sk = root.sketches.add(root.xYConstructionPlane)
 poly(sk, [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)])
 if r > 0:
     # A ROUNDED CORNER IS DRAWN, NOT ADDED AFTERWARDS. Filleting four tall
@@ -722,10 +742,114 @@ feat = root.features.extrudeFeatures.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
 bb = body.boundingBox
+_z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
 print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
       f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
       f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm footprint, "
-      f"corner R{corner_r_mm}")
+      f"corner R{corner_r_mm}, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
+# CHECKED, not merely printed — `revolve_profile`'s own lesson, which cost a
+# water bottle built inside out. A block that landed somewhere other than
+# where it was asked to stand builds cleanly and reports success, and on a
+# single part nothing downstream can see it; the moment a second part stacks
+# on this one it is the difference between an assembly and two solids
+# occupying each other.
+if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {base_z_mm}.."
+        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+        f"{{_z_hi:.1f}} mm")
+''',
+    ),
+    Action(
+        id="extrude_polygon",
+        purpose="Extrude a regular polygon into a prism — a hex knob, an "
+                "octagonal base, a triangular bracket gusset.",
+        planner_note="The catalog's other body-makers are round (revolve, "
+                     "loft) or square (extrude_rectangle), so anything faceted "
+                     "had to be hand-written. State the number of sides, the "
+                     "size across, and WHICH size that is — a hexagon is 15% "
+                     "wider corner-to-corner than flat-to-flat, and reading "
+                     "one as the other builds a part that is silently the "
+                     "wrong size. Round the vertical corners afterwards with "
+                     "`fillet_edges`.",
+        expect="one new solid body whose volume equals the polygon's own area "
+               "times the height, standing z=0..height_mm",
+        tags=("body",),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("sides", "num", "how many sides (3-24)"),
+            Slot("across_mm", "mm", "the size across the polygon"),
+            Slot("height_mm", "mm", "size along Z"),
+            # The slot that stops a hexagon coming out 15% too big. Across
+            # FLATS is how hex stock, nuts and spanners are specified in the
+            # real world, so it is the default; across CORNERS is the only
+            # measure that means anything for an odd number of sides, since
+            # there a flat sits opposite a vertex and "across the flats" names
+            # no single distance at all.
+            Slot("measured_across", "enum",
+                 "flats: the distance between two opposite faces, as a nut is "
+                 "specified — EVEN number of sides only. corners: the diameter "
+                 "of the circle through the vertices, meaningful for any number",
+                 choices=("flats", "corners"), required=False, default="flats"),
+            Slot("rotate_deg", "deg",
+                 "turn the polygon about Z; 0 puts a vertex on +X",
+                 required=False, default=0.0),
+        ),
+        template='''\
+import math
+n = int({sides})
+if n < 3 or n > 24:
+    raise ValueError(
+        f"a polygon has 3 to 24 sides here, not {{n}} — for a round body use "
+        f"revolve_profile or loft, which build a real circle rather than a "
+        f"24-sided approximation of one")
+across = {across_mm}
+# ACROSS THE FLATS IS NOT A DISTANCE ON AN ODD POLYGON. A pentagon has a vertex
+# opposite every face, so "flat to flat" names nothing; silently treating it as
+# the circumdiameter would build a part 1/cos(36 deg) = 24% too small.
+if {measured_across} == "flats" and n % 2:
+    raise ValueError(
+        f"a {{n}}-sided polygon has a VERTEX opposite every flat, so there is "
+        f"no across-flats distance to build to. State measured_across as "
+        f"'corners' (the circle through the vertices) and give that diameter")
+# The circumradius is what the sketch is drawn from; everything else converts
+# into it here, once, rather than in a builder's head.
+if {measured_across} == "flats":
+    R = (across / 2.0) / math.cos(math.pi / n)
+else:
+    R = across / 2.0
+start = math.radians({rotate_deg})
+pts = [(R * math.cos(start + 2.0 * math.pi * k / n),
+        R * math.sin(start + 2.0 * math.pi * k / n)) for k in range(n)]
+sk = root.sketches.add(root.xYConstructionPlane)
+# poly() chains AND closes: an open loop leaves profiles.count at 0 and the
+# extrude dies on "Bad index parameter", naming neither the sketch nor the gap.
+poly(sk, pts)
+prof = profile_of(sk)
+ext = root.features.extrudeFeatures
+inp = ext.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(False, val_mm({height_mm}))
+feat = ext.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+built = body.physicalProperties.volume * 1000
+# A PRISM'S VOLUME IS EXACT, so this is an equality rather than a bound. The
+# failure it catches is the one this catalog keeps meeting: a body that builds
+# cleanly, reports success and is the wrong size. A polygon drawn from the
+# across-flats figure as though it were the circumdiameter comes out 15% small
+# on a hexagon, and no downstream check measures a facet count.
+area = (n / 2.0) * R * R * math.sin(2.0 * math.pi / n)
+expected = area * {height_mm}
+across_flats = 2.0 * R * math.cos(math.pi / n)
+print(f"{{body.name}}: {{n}} sides, {{2 * R:.2f}} mm across corners / "
+      f"{{across_flats:.2f}} mm across flats, volume {{built:.1f}} mm3 "
+      f"(expected {{expected:.1f}})")
+if abs(built - expected) > 0.005 * expected:
+    raise ValueError(
+        f"{body_name} came out {{built:.1f}} mm3 where a {{n}}-gon "
+        f"{{2 * R:.2f}} mm across corners by {height_mm} mm tall is "
+        f"{{expected:.1f}} mm3. The profile is not the polygon that was asked "
+        f"for — check sides and measured_across")
 ''',
     ),
     Action(
@@ -1448,6 +1572,165 @@ if removed < 0.6 * expected:
         f"{{(({length_mm} ** 2 + {width_mm} ** 2) ** 0.5) / 2.0:.1f}} mm from "
         f"the centre at its CORNERS. Shrink it, move it onto solid material, "
         f"or use `hole` if what you want is round")
+''',
+    ),
+    Action(
+        id="slot_cut",
+        purpose="Cut an obround slot — a rounded rectangle — through a body or "
+                "to a depth. The adjustable-fixing hole.",
+        planner_note="A slot is what lets an assembly be ADJUSTED after it is "
+                     "made: a bracket whose screw can slide, a mount with "
+                     "travel in it. `hole` pins a position exactly; this one "
+                     "leaves a run of them. State the OVERALL length (end to "
+                     "end, not centre to centre), the width — which is the "
+                     "fastener's clearance diameter — and whether it goes "
+                     "through.",
+        expect="the volume drops by about the slot's own area times its depth; "
+               "the body is still ONE body; a through slot adds a hole, a "
+               "blind one adds none",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to cut into"),
+            Slot("center_x_mm", "coord", "slot centre X"),
+            Slot("center_y_mm", "coord", "slot centre Y"),
+            Slot("length_mm", "mm",
+                 "OVERALL length, end to end, including both rounded ends"),
+            Slot("width_mm", "mm",
+                 "width of the slot — the diameter of its rounded ends, and "
+                 "the clearance diameter of whatever passes through it"),
+            Slot("depth_mm", "mm",
+                 "how deep, measured DOWN from the top face. Ignored when "
+                 "through is 'yes'", required=False, default=1.0),
+            Slot("through", "enum", "cut clean through the body, or stop at "
+                                    "depth_mm", choices=("yes", "no"),
+                 required=False, default="yes"),
+            Slot("rotate_deg", "deg", "turn the slot about its own centre; 0 "
+                                      "runs it along X",
+                 required=False, default=0.0),
+        ),
+        template='''\
+import math
+''' + GENUS_FN + '''\
+body = None
+for b in root.bRepBodies:
+    if b.name == {body_name}:
+        body = b
+        break
+if body is None:
+    raise ValueError(f"no body named {body_name}")
+length, width = {length_mm}, {width_mm}
+# A SLOT NARROWER THAN IT IS LONG IS THE WHOLE POINT OF ONE. Equal is a circle,
+# and less is the two numbers swapped — which would build a slot at right
+# angles to the one that was asked for and still cut cleanly.
+if length <= width:
+    raise ValueError(
+        f"a slot's length ({{length}} mm) must exceed its width ({{width}} mm): "
+        f"equal is just a round hole, so use `hole`; smaller means the two are "
+        f"the wrong way round and the slot would run across its own travel")
+before = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+genus_before = _genus_of(body)
+bb = body.boundingBox
+top_mm = bb.maxPoint.z * 10.0
+bot_mm = bb.minPoint.z * 10.0
+_span_z = top_mm - bot_mm
+_through = {through} == "yes"
+if not _through and {depth_mm} >= _span_z:
+    raise ValueError(
+        f"a {depth_mm} mm slot is as deep as {body_name} is tall "
+        f"({{_span_z:.2f}} mm), so it would cut through rather than stop "
+        f"inside. Reduce depth_mm, or set through to 'yes' if it is meant to "
+        f"go all the way")
+depth = _span_z + 2.0 if _through else {depth_mm}
+# Sketched on a plane at (top - depth) and cut UPWARD, never as a negative
+# extrude: a slot is measured down from the top and an extrude on a standard
+# plane runs up, so offsetting the plane is what keeps the direction out of
+# the question. Same reasoning as `cut_pocket` and `hole`.
+pin = root.constructionPlanes.createInput()
+pin.setByOffset(root.xYConstructionPlane, val_mm(top_mm - depth))
+sk = root.sketches.add(root.constructionPlanes.add(pin))
+r = width / 2.0
+c = (length - width) / 2.0        # centre of each end arc, from the middle
+ang = math.radians({rotate_deg})
+ca, sa = math.cos(ang), math.sin(ang)
+cx, cy = {center_x_mm}, {center_y_mm}
+
+def _at(u, v):
+    """A point in slot coordinates, placed and turned in the sketch."""
+    return p3d(cx + u * ca - v * sa, cy + u * sa + v * ca)
+
+# TWO LINES AND TWO ARCS AS ONE CLOSED LOOP, never a rectangle overlapping two
+# circles. Overlapping shapes leave Fusion computing several sub-profiles, and
+# `profile_of(sk)` takes the first — which on a stadium drawn that way is one
+# end cap, so the cut comes out as a single round hole and the volume still
+# drops. One loop means there is exactly one profile and nothing to pick wrong.
+lines = sk.sketchCurves.sketchLines
+arcs = sk.sketchCurves.sketchArcs
+lines.addByTwoPoints(_at(-c, r), _at(c, r))
+arcs.addByThreePoints(_at(c, r), _at(c + r, 0.0), _at(c, -r))
+lines.addByTwoPoints(_at(c, -r), _at(-c, -r))
+arcs.addByThreePoints(_at(-c, -r), _at(-c - r, 0.0), _at(-c, r))
+if sk.profiles.count != 1:
+    raise ValueError(
+        f"the slot outline closed into {{sk.profiles.count}} profiles, not 1 — "
+        f"the loop did not join up, so the cut would take the wrong region")
+ext = root.features.extrudeFeatures
+inp = ext.createInput(profile_of(sk),
+                      adsk.fusion.FeatureOperations.CutFeatureOperation)
+# SCOPED TO ONE BODY. A cut extrude in Fusion consumes EVERY body it passes
+# through unless the participants are named — which never mattered while a
+# design was one evolving solid, and is destructive the moment it is an
+# assembly: a slot through a bracket would also slot the part sitting under
+# it, in silence, and the bracket's own volume drop would look exactly right.
+inp.participantBodies = [body]
+# Past the top by 1 mm so the cut certainly breaks the surface; the depth is
+# set by where the sketch plane sits, not by this number.
+inp.setDistanceExtent(False, val_mm(depth + 1.0))
+ext.add(inp)
+after = body.physicalProperties.volume * 1000
+removed = before - after
+area = math.pi * r * r + (length - width) * width
+expected = area * min(depth, _span_z)
+genus_after = _genus_of(body)
+print(f"{length_mm}x{width_mm} slot ({{'through' if _through else str({depth_mm}) + ' deep'}}); "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3, removed {{removed:.1f}} of "
+      f"an expected {{expected:.1f}} mm3; bodies {{bodies_before}} -> "
+      f"{{root.bRepBodies.count}}; holes {{genus_before}} -> {{genus_after}}")
+if after >= before:
+    raise ValueError(
+        "the slot removed no material — its centre is outside the body, or it "
+        "sits below the top face")
+# THE TOPOLOGY IS THE WITNESS THE VOLUME CANNOT BE. A cut is SUPPOSED to remove
+# material, so "it removed some" says nothing about whether it removed the
+# right thing: a blind slot that broke out of the far side, and a through slot
+# that stopped short, both look perfectly healthy as a volume drop and as a
+# body count. The genus is a COUNT, so there is no threshold to argue over.
+if isinstance(genus_before, int) and isinstance(genus_after, int):
+    if _through and genus_after <= genus_before:
+        raise ValueError(
+            f"the slot was meant to go THROUGH {body_name} and the part gained "
+            f"no hole ({{genus_before}} -> {{genus_after}}) — it stopped inside "
+            f"the material, or it clipped an edge and took a notch instead")
+    if not _through and genus_after > genus_before:
+        raise ValueError(
+            f"the slot opened {{genus_after - genus_before}} new hole(s) "
+            f"through {body_name} ({{genus_before}} -> {{genus_after}}) — a "
+            f"blind slot must stop inside. Reduce depth_mm, or set through to "
+            f"'yes' if it really is meant to break out")
+if root.bRepBodies.count > bodies_before:
+    raise ValueError(
+        f"the slot split {body_name} into pieces — it cut across the whole "
+        f"part rather than through a wall of it")
+# A slot laid partly off the material still cuts, and still reports a healthy
+# volume drop. Compare what came out against what a slot landing wholly on
+# solid material would have removed — the same bar `cut_pocket` sets.
+if removed < 0.6 * expected:
+    raise ValueError(
+        f"the slot removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
+        f"mm3 it describes, so most of it is cutting air: it reaches "
+        f"{{length / 2.0:.1f}} mm either side of ({center_x_mm}, "
+        f"{center_y_mm}) and is running off the material. Shorten it or move "
+        f"it onto solid material")
 ''',
     ),
     Action(
@@ -2190,6 +2473,499 @@ feat = lofts.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
 print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
+''',
+    ),
+
+    # ── the assembly ─────────────────────────────────────────────────────────
+    #
+    # Everything above this line builds ONE evolving body in the root
+    # component, which is what this system has always done and is the whole of
+    # what it could express: `combine` fuses two solids into one and there was
+    # no other sense in which two things could be related. A hinge, a lid that
+    # opens, a knob that turns, a part that is screwed to another part — none
+    # of them is a boolean, and none of them was buildable.
+    #
+    # The three actions below are that missing vocabulary, and they are
+    # deliberately additive: NOT ONE TEMPLATE ABOVE CHANGED. Every existing
+    # action still builds into `root`, still finds its bodies by
+    # `root.bRepBodies`, and still reports the outcome it always did. A part
+    # becomes a part AFTERWARDS, by being moved, which is why `make_component`
+    # takes bodies rather than every body-maker taking a component.
+    #
+    # THE PRECONDITION FOR ANY OF THIS IS THE STATE EXPORT, and it landed with
+    # them. `export_design_state` walked `root.bRepBodies` and nothing else, so
+    # the first body moved into a component would have vanished from the state
+    # — and with it bbox_fill, base_footprint_mm2, base_span_mm,
+    # top_opening_mm2, through_holes, disjoint_lumps and the envelope check.
+    # Not one of them would have FAILED; they would all have gone quiet, which
+    # is the silently-inert failure this project has already paid for twice.
+    Action(
+        id="make_component",
+        purpose="Turn built bodies into a named PART — a component that can be "
+                "positioned and jointed to other parts.",
+        planner_note="This is what makes an assembly an assembly. A lid and a "
+                     "box that are one body cannot come apart; two bodies "
+                     "sitting next to each other are two loose solids with no "
+                     "stated relationship. Name each part in its own step, "
+                     "after the steps that build its geometry, and ground the "
+                     "one that does not move. A mechanism needs at least two.",
+        expect="the named bodies leave the root and appear under this "
+               "component in the state's components list; the root body count "
+               "drops by exactly that many",
+        tags=("assembly",),
+        slots=(
+            Slot("component_name", "name", "name for the part"),
+            Slot("body_names", "namelist",
+                 "the bodies that make up this part, comma separated. A part "
+                 "may be several bodies — a bracket and the boss on it"),
+            # The offset is OPTIONAL and defaults to no move at all, which is
+            # not laziness: setting an occurrence transform is the one call
+            # here that Fusion's parametric mode can refuse, so the ordinary
+            # path never makes it. Every body-maker above already takes
+            # coordinates, so a part is usually built where it belongs.
+            Slot("offset_x_mm", "coord", "move the finished part this far in X",
+                 required=False, default=0.0),
+            Slot("offset_y_mm", "coord", "move the finished part this far in Y",
+                 required=False, default=0.0),
+            Slot("offset_z_mm", "coord", "move the finished part this far in Z",
+                 required=False, default=0.0),
+            Slot("grounded", "enum",
+                 "yes fixes this part in space. An assembly needs exactly one "
+                 "grounded part — the base, the body, the thing the others "
+                 "move relative to — or the whole mechanism floats",
+                 choices=("yes", "no"), required=False, default="no"),
+        ),
+        template='''\
+wanted = [n.strip() for n in {body_names}.split(",") if n.strip()]
+missing = [n for n in wanted if root.bRepBodies.itemByName(n) is None]
+if missing:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"make_component needs bodies that are loose in the root; "
+        f"{{missing}} are not there. The root holds {{have}}. A body already "
+        f"moved into another component cannot be moved again from here")
+before = root.bRepBodies.count
+occs = root.occurrences
+# CREATED AT IDENTITY, ALWAYS, and moved afterwards only if asked. Creating it
+# at the offset instead would leave the bodies where they were built and merely
+# renumber their local coordinates, which reads as a part that was positioned
+# and is a part that did not move.
+matrix = adsk.core.Matrix3D.create()
+occ = occs.addNewComponent(matrix)
+occ.component.name = {component_name}
+moved = []
+for name in wanted:
+    # RE-LOOKED-UP EVERY TIME, never captured up front. moveToComponent
+    # restructures the collection under it, so a list of bodies taken before
+    # the loop goes stale after the first move — the same trap
+    # `extrude_rectangle`'s corner fillet already records for sketch lines.
+    body = root.bRepBodies.itemByName(name)
+    if body is None:
+        raise ValueError(
+            f"{{name}} disappeared from the root part-way through — the "
+            f"previous move took it with something else")
+    body.moveToComponent(occ)
+    moved.append(name)
+after = root.bRepBodies.count
+# THE MOVE IS CHECKED, NOT TRUSTED. `moveToComponent` returns a Boolean that
+# nothing here reads, and a call that quietly did nothing would leave the
+# bodies in the root, the component empty, and every later `joint` referring
+# to a part with no geometry in it — an assembly that looks built and is not.
+inside = 0
+try:
+    inside = occ.bRepBodies.count
+except Exception:
+    inside = -1
+print(f"component {component_name}: {{len(moved)}} bodies moved "
+      f"({{', '.join(moved)}}); root bodies {{before}} -> {{after}}; "
+      f"component holds {{inside}}")
+if after != before - len(wanted):
+    raise ValueError(
+        f"asked to move {{len(wanted)}} bodies out of the root and the root "
+        f"went from {{before}} to {{after}} — the move did not take. The part "
+        f"is not a part, and jointing it would fix a component with no "
+        f"geometry in it")
+if inside == 0:
+    raise ValueError(
+        f"{component_name} was created and holds no bodies, so it is an empty "
+        f"part. Whatever the root lost did not arrive here")
+# The offset, only when one was asked for. Setting an occurrence transform is
+# refused outright in some parametric states, so it is attempted through both
+# spellings Fusion has used and then VERIFIED against the geometry rather than
+# assumed from the call not raising — the lesson `documents.add()` taught,
+# where the call returned happily and the document had not activated yet.
+dx, dy, dz = {offset_x_mm}, {offset_y_mm}, {offset_z_mm}
+if dx or dy or dz:
+    def _where():
+        bb = occ.bRepBodies.item(0).boundingBox
+        return (bb.minPoint.x * 10.0, bb.minPoint.y * 10.0, bb.minPoint.z * 10.0)
+    was = _where()
+    shift = adsk.core.Matrix3D.create()
+    shift.translation = adsk.core.Vector3D.create(mm(dx), mm(dy), mm(dz))
+    placed = False
+    for attr in ("transform2", "transform"):
+        if not hasattr(occ, attr):
+            continue
+        try:
+            current = getattr(occ, attr)
+            current.transformBy(shift)
+            setattr(occ, attr, current)
+            placed = True
+            break
+        except Exception:
+            continue
+    now = _where()
+    got = (now[0] - was[0], now[1] - was[1], now[2] - was[2])
+    print(f"moved {component_name} by ({{got[0]:.2f}}, {{got[1]:.2f}}, "
+          f"{{got[2]:.2f}}) mm, asked for ({{dx}}, {{dy}}, {{dz}})")
+    if not placed or max(abs(got[i] - v) for i, v in enumerate((dx, dy, dz))) > 0.05:
+        raise ValueError(
+            f"{component_name} did not move: asked for ({{dx}}, {{dy}}, "
+            f"{{dz}}) mm and the geometry shifted by ({{got[0]:.2f}}, "
+            f"{{got[1]:.2f}}, {{got[2]:.2f}}). Fusion refused the occurrence "
+            f"transform in this design state. Build the part at the position "
+            f"it belongs — every body-maker takes coordinates — and leave the "
+            f"offsets at 0")
+if {grounded} == "yes":
+    try:
+        occ.isGrounded = True
+        print(f"{component_name} is GROUNDED — the assembly is fixed to it")
+    except Exception as exc:
+        # Reported, never swallowed: an assembly whose base is not actually
+        # fixed drifts the moment a joint is added, and it would look exactly
+        # like a joint placed wrongly.
+        raise ValueError(
+            f"{component_name} could not be grounded ({{exc}}). Without a "
+            f"grounded part the whole assembly floats and a joint will move "
+            f"the wrong half") from None
+''',
+    ),
+    Action(
+        id="joint",
+        purpose="Connect two parts with a stated MOTION — rigid, or a hinge, "
+                "slide, screw axis or ball.",
+        planner_note="This is the only way a design says a part MOVES. Two "
+                     "parts that merely touch are two parts that touch; a "
+                     "revolute joint is a hinge, a slider is a drawer, a "
+                     "cylindrical is a screw or a telescoping tube, rigid is "
+                     "two pieces bolted solid. State where the axis is and "
+                     "which way it points. Both parts must exist as "
+                     "components first — see `make_component`.",
+        expect="the joint appears in the state's joints list with this motion, "
+               "and NEITHER part moves when it is added",
+        tags=("assembly", "mechanism"),
+        slots=(
+            Slot("joint_name", "name", "name for the joint"),
+            Slot("component_one", "name", "the first part"),
+            Slot("component_two", "name", "the second part"),
+            Slot("motion", "enum",
+                 "rigid: bolted solid, no movement. revolute: a hinge, turns "
+                 "about the axis. slider: travels along the axis. "
+                 "cylindrical: turns AND travels — a screw thread, a "
+                 "telescoping tube. ball: pivots freely about the point",
+                 choices=("rigid", "revolute", "slider", "cylindrical",
+                          "ball")),
+            Slot("origin_x_mm", "coord",
+                 "where the joint sits, in the same coordinates the parts were "
+                 "built in"),
+            Slot("origin_y_mm", "coord", "the joint's Y"),
+            Slot("origin_z_mm", "coord", "the joint's Z"),
+            Slot("axis", "enum",
+                 "which way the axis points — the hinge pin, the direction of "
+                 "travel. Ignored for rigid and ball",
+                 choices=("x", "y", "z"), required=False, default="z"),
+        ),
+        template='''\
+def _find(name):
+    for occ in root.occurrences:
+        try:
+            if occ.component.name == name or occ.name == name:
+                return occ
+        except Exception:
+            continue
+    return None
+
+one = _find({component_one})
+two = _find({component_two})
+if one is None or two is None:
+    have = []
+    for occ in root.occurrences:
+        try:
+            have.append(occ.component.name)
+        except Exception:
+            pass
+    raise ValueError(
+        f"a joint connects two PARTS and the design holds {{have}}. A body is "
+        f"not a part — call make_component on it first. Missing: "
+        f"{{[n for n, o in (({component_one}, one), ({component_two}, two)) if o is None]}}")
+# Compared as NAMES, before either lookup is trusted, for the reason `combine`
+# records at length: Fusion's SWIG bindings hand back a fresh wrapper on every
+# property read, so `one is two` compares two different Python objects around
+# what may be the same occurrence and can never be True.
+if {component_one} == {component_two}:
+    raise ValueError(
+        "component_one and component_two are the same part — a joint relates "
+        "two different parts, and a part jointed to itself states nothing")
+
+def _translation(occ):
+    try:
+        t = occ.transform.translation
+        return (t.x, t.y, t.z)
+    except Exception:
+        return None
+
+def _point_in(occ):
+    """The joint's world position, expressed in this part's own space.
+
+    A construction point added to a component is in the COMPONENT's
+    coordinates, and the joint aligns the two points it is given. If they do
+    not already coincide in world space Fusion MOVES a part to make them, so
+    a joint stated in world coordinates and added naively silently teleports
+    half the assembly. Subtracting the occurrence's own translation is what
+    puts both points at the same world place, which is what makes the joint
+    describe the assembly rather than rearrange it.
+    """
+    t = occ.transform.translation
+    return adsk.core.Point3D.create(
+        mm({origin_x_mm}) - t.x, mm({origin_y_mm}) - t.y,
+        mm({origin_z_mm}) - t.z)
+
+geos = []
+for occ in (one, two):
+    cpi = occ.component.constructionPoints.createInput()
+    cpi.setByPoint(_point_in(occ))
+    point = occ.component.constructionPoints.add(cpi)
+    # The joint lives in the ASSEMBLY, so it needs the point as seen through
+    # the occurrence, not the component's own native handle.
+    try:
+        point = point.createForAssemblyContext(occ)
+    except Exception:
+        pass
+    geos.append(adsk.fusion.JointGeometry.createByPoint(point))
+
+before_one, before_two = _translation(one), _translation(two)
+count_before = root.joints.count
+inp = root.joints.createInput(geos[0], geos[1])
+motion = {motion}
+if motion == "rigid":
+    inp.setAsRigidJointMotion()
+else:
+    if motion == "ball":
+        # A ball joint takes a PITCH and a YAW direction rather than one axis.
+        # X and Y are the conventional pair and leave Z as the roll.
+        names = ("XAxisJointDirection", "YAxisJointDirection")
+    else:
+        names = ({axis}.upper() + "AxisJointDirection",)
+    dirs = []
+    for member in names:
+        # Resolved by NAME through getattr with an explicit failure rather
+        # than referenced directly: this add-in's own log carries 41 failures
+        # of a VisualStyles member that was documented and absent, so an adsk
+        # enum member is checked before it is used.
+        if not hasattr(adsk.fusion.JointDirections, member):
+            raise ValueError(
+                f"this Fusion has no JointDirections.{{member}}, so the axis "
+                f"cannot be set. Use motion 'rigid', which needs no axis")
+        dirs.append(getattr(adsk.fusion.JointDirections, member))
+    if motion == "revolute":
+        inp.setAsRevoluteJointMotion(dirs[0])
+    elif motion == "slider":
+        inp.setAsSliderJointMotion(dirs[0])
+    elif motion == "cylindrical":
+        inp.setAsCylindricalJointMotion(dirs[0])
+    else:
+        inp.setAsBallJointMotion(dirs[0], dirs[1])
+joint = root.joints.add(inp)
+joint.name = {joint_name}
+after_one, after_two = _translation(one), _translation(two)
+print(f"joint {joint_name}: {component_one} <-{motion}-> {component_two} "
+      f"about {axis} at ({origin_x_mm}, {origin_y_mm}, {origin_z_mm}); "
+      f"joints {{count_before}} -> {{root.joints.count}}")
+if root.joints.count <= count_before:
+    raise ValueError(
+        "the joint was not added — the parts are unrelated and nothing "
+        "constrains how they move")
+# NEITHER PART MAY HAVE MOVED. This is the failure with no other witness: a
+# joint whose two geometries did not coincide drags one part onto the other,
+# and the result is a complete, valid, jointed assembly with a part in the
+# wrong place. Every measurement of the bodies still reads healthy, because
+# the geometry is untouched — only its position is wrong.
+for label, was, now in (({component_one}, before_one, after_one),
+                        ({component_two}, before_two, after_two)):
+    if was is None or now is None:
+        continue
+    shift = max(abs(now[i] - was[i]) for i in range(3)) * 10.0
+    if shift > 0.05:
+        raise ValueError(
+            f"adding this joint moved {{label}} by {{shift:.2f}} mm. The two "
+            f"joint points did not coincide, so Fusion pulled the parts "
+            f"together to make them. Check the origin is where the parts "
+            f"actually meet, in the coordinates they were built in")
+''',
+    ),
+    Action(
+        id="pin_socket",
+        purpose="Add a locating pin to one part and the matching socket to "
+                "another, with a printing clearance between them.",
+        planner_note="The join that lets two printed parts actually go "
+                     "together: a lid onto a box, two halves of an enclosure, "
+                     "a knob onto a shaft. The pin grows UPWARD out of the "
+                     "lower part and the socket is bored into the underside "
+                     "of the upper one, so state them that way round. The "
+                     "clearance is what decides whether the two pieces slip "
+                     "together or have to be forced — ASSEMBLY_FIT gives the "
+                     "numbers; a socket cut to the pin's own diameter does "
+                     "not fit at all.",
+        expect="the pin part gains about the pin's own volume and the socket "
+               "part loses about the socket's; both are still ONE body each, "
+               "and the socket does not break through the far side",
+        tags=("assembly", "join"),
+        slots=(
+            Slot("pin_body", "name", "the body the pin grows out of (lower)"),
+            Slot("socket_body", "name",
+                 "the body the socket is bored into (upper)"),
+            Slot("center_x_mm", "coord", "where the pin stands, X"),
+            Slot("center_y_mm", "coord", "where the pin stands, Y"),
+            Slot("base_z_mm", "coord",
+                 "the height the pin starts at — the face it grows out of"),
+            Slot("pin_dia_mm", "mm", "diameter of the pin itself"),
+            Slot("pin_length_mm", "mm", "how far the pin stands proud"),
+            # RADIAL, and the docstring says so twice, because the same number
+            # read as diametral is half the gap and the two parts jam.
+            Slot("clearance_mm", "mm",
+                 "the gap on EACH SIDE between pin and socket wall — a RADIUS "
+                 "difference, not a diameter one. 0.2 is an FDM slip fit; see "
+                 "ASSEMBLY_FIT", required=False, default=0.2),
+        ),
+        template='''\
+import math
+''' + GENUS_FN + '''\
+pin_body = root.bRepBodies.itemByName({pin_body})
+socket_body = root.bRepBodies.itemByName({socket_body})
+if pin_body is None or socket_body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"pin_socket needs two EXISTING bodies in the root; the design holds "
+        f"{{have}}. Bodies already moved into a component cannot be reached "
+        f"from here — add the pin and socket BEFORE calling make_component")
+if {pin_body} == {socket_body}:
+    raise ValueError(
+        "the pin and the socket are the same body, so this would bore a hole "
+        "straight back into the pin it just made. A join relates two parts")
+clear = {clearance_mm}
+# THE CLEARANCE IS THE WHOLE POINT OF THIS ACTION, so its range is checked
+# rather than left to whatever number arrived. Both ends are real failures on
+# a printed part and neither is visible in any measurement of the finished
+# geometry: too little and the parts fuse into one lump on the print bed or
+# split it forcing them together, too much and the joint rattles and does not
+# locate anything, which is what a locating pin is FOR.
+if clear < 0.05:
+    raise ValueError(
+        f"a {{clear}} mm clearance is below anything an FDM printer resolves — "
+        f"the pin and socket would be the same size, which does not assemble. "
+        f"ASSEMBLY_FIT: 0.1 press, 0.2 slip, 0.35 free")
+if clear > 1.0:
+    raise ValueError(
+        f"a {{clear}} mm clearance per side is {{2 * clear}} mm of slop across "
+        f"the joint — a locating pin that loose locates nothing. "
+        f"ASSEMBLY_FIT: 0.1 press, 0.2 slip, 0.35 free")
+pin_r = {pin_dia_mm} / 2.0
+sock_r = pin_r + clear
+# The socket is cut DEEPER than the pin is long, so the parts close on their
+# own faces rather than the pin bottoming out on the socket floor and holding
+# them apart — a gap no measurement of either part on its own can see.
+relief = 0.5
+depth = {pin_length_mm} + relief
+pin_before = pin_body.physicalProperties.volume * 1000
+sock_before = socket_body.physicalProperties.volume * 1000
+sock_genus_before = _genus_of(socket_body)
+bodies_before = root.bRepBodies.count
+sock_bb = socket_body.boundingBox
+sock_bottom = sock_bb.minPoint.z * 10.0
+sock_span = (sock_bb.maxPoint.z - sock_bb.minPoint.z) * 10.0
+if depth >= sock_span:
+    raise ValueError(
+        f"the socket needs {{depth:.2f}} mm of depth and {socket_body} is "
+        f"only {{sock_span:.2f}} mm tall, so it would bore straight through "
+        f"and out the top. Shorten pin_length_mm")
+# ── the pin ──────────────────────────────────────────────────────────────
+sk_pin_in = root.constructionPlanes.createInput()
+sk_pin_in.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+sk_pin = root.sketches.add(root.constructionPlanes.add(sk_pin_in))
+# addByCenterRadius takes a RADIUS as a plain float in internal centimetres —
+# mm() is the conversion. Passing the DIAMETER here is the mistake 6 of the 7
+# logged handle sweeps made, and it builds a pin twice as thick in silence.
+sk_pin.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d({center_x_mm}, {center_y_mm}), mm(pin_r))
+ext = root.features.extrudeFeatures
+pin_in = ext.createInput(profile_of(sk_pin),
+                         adsk.fusion.FeatureOperations.JoinFeatureOperation)
+# SCOPED, and this one is the whole action's correctness. The pin stands in
+# exactly the space the socket is about to be bored out of, so an unscoped
+# JOIN would fuse the pin part and the socket part into ONE BODY — the two
+# pieces of a two-piece assembly welded together, reported as a successful
+# join, with a volume gain that reads perfectly healthy.
+pin_in.participantBodies = [pin_body]
+pin_in.setDistanceExtent(False, val_mm({pin_length_mm}))
+ext.add(pin_in)
+pin_after = pin_body.physicalProperties.volume * 1000
+pin_gain = pin_after - pin_before
+pin_expect = math.pi * pin_r * pin_r * {pin_length_mm}
+# ── the socket ───────────────────────────────────────────────────────────
+sk_sock_in = root.constructionPlanes.createInput()
+sk_sock_in.setByOffset(root.xYConstructionPlane, val_mm(sock_bottom))
+sk_sock = root.sketches.add(root.constructionPlanes.add(sk_sock_in))
+sk_sock.sketchCurves.sketchCircles.addByCenterRadius(
+    p3d({center_x_mm}, {center_y_mm}), mm(sock_r))
+sock_in = ext.createInput(profile_of(sk_sock),
+                          adsk.fusion.FeatureOperations.CutFeatureOperation)
+# Scoped for the mirror-image reason: the bore runs down the same axis the pin
+# occupies, so an unscoped CUT would take the pin straight back off again and
+# leave both parts with a hole where the join should be.
+sock_in.participantBodies = [socket_body]
+sock_in.setDistanceExtent(False, val_mm(depth))
+ext.add(sock_in)
+sock_after = socket_body.physicalProperties.volume * 1000
+sock_loss = sock_before - sock_after
+sock_expect = math.pi * sock_r * sock_r * depth
+sock_genus_after = _genus_of(socket_body)
+print(f"pin Ø{pin_dia_mm} x {pin_length_mm} on {pin_body}: "
+      f"{{pin_before:.1f}} -> {{pin_after:.1f}} mm3 (+{{pin_gain:.1f}}, "
+      f"expected +{{pin_expect:.1f}})")
+print(f"socket Ø{{2 * sock_r:.2f}} x {{depth:.2f}} deep in {socket_body}: "
+      f"{{sock_before:.1f}} -> {{sock_after:.1f}} mm3 (-{{sock_loss:.1f}}, "
+      f"expected -{{sock_expect:.1f}}); clearance {{clear}} mm per side")
+print(f"bodies {{bodies_before}} -> {{root.bRepBodies.count}}; socket holes "
+      f"{{sock_genus_before}} -> {{sock_genus_after}}")
+# A JOIN THAT ADDED NOTHING IS THE FAILURE THIS ACTION EXISTS TO PREVENT, and
+# it is silent: the extrude runs, the step reports success, and the two parts
+# have nothing to locate them. A pin standing on air joins to no body at all.
+if pin_gain < 0.5 * pin_expect:
+    raise ValueError(
+        f"the pin added only {{pin_gain:.1f}} mm3 of an expected "
+        f"{{pin_expect:.1f}} — it is not standing on {pin_body}. base_z_mm "
+        f"{base_z_mm} is not a face of that part, or ({center_x_mm}, "
+        f"{center_y_mm}) is off the edge of it")
+if sock_loss < 0.5 * sock_expect:
+    raise ValueError(
+        f"the socket removed only {{sock_loss:.1f}} mm3 of an expected "
+        f"{{sock_expect:.1f}} — it is boring mostly air. ({center_x_mm}, "
+        f"{center_y_mm}) is not over solid material on {socket_body}")
+if root.bRepBodies.count != bodies_before:
+    raise ValueError(
+        f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}. "
+        f"The pin was meant to JOIN its part and the socket to cut its own: a "
+        f"new body means the pin landed clear of {pin_body} and is a loose "
+        f"peg floating beside it")
+# The socket is blind by construction, and the genus is the only witness that
+# says so — the volume drop of a socket that broke through the top looks
+# exactly like the volume drop of one that stopped.
+if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
+        and sock_genus_after > sock_genus_before):
+    raise ValueError(
+        f"the socket opened a hole clean through {socket_body} "
+        f"({{sock_genus_before}} -> {{sock_genus_after}}) — it is a blind "
+        f"pocket, not a bore. Shorten pin_length_mm")
 ''',
     ),
 )

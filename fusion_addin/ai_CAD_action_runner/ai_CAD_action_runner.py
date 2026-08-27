@@ -549,6 +549,105 @@ def _fillet_radii_mm(design):
         return None
 
 
+#: Fusion's JointTypes enum, read as INTEGERS rather than by member name.
+#:
+#: This add-in's own log carries 41 failures of `VisualStyles has no attribute
+#: 'ShadedWithEdgesVisualStyle'` and 58 of `deleteMe`, which is why `_enum`
+#: exists — adsk member NAMES are not stable across Fusion builds. The
+#: underlying integers of a released enum are, because they are what serialised
+#: documents carry. So the value is read and mapped here, and an integer this
+#: table does not know degrades to `"type_7"` rather than to a wrong word.
+_JOINT_TYPE_NAMES = {
+    0: "rigid", 1: "revolute", 2: "slider", 3: "cylindrical",
+    4: "pin_slot", 5: "planar", 6: "ball",
+}
+
+
+def _occurrence_bodies(occurrence):
+    """The bodies of one occurrence, as PROXIES in assembly space.
+
+    `occurrence.bRepBodies` are proxies: the same geometry the component
+    holds, reported through the occurrence's own transform. That is the
+    difference between a part's position in the assembly and its position in
+    its own sketch, and it is the one that matters here — every measured check
+    in this system reads a bounding box, and a part moved 50 mm up must
+    measure as being 50 mm up. `occurrence.component.bRepBodies` would report
+    every part sitting at the origin on top of each other.
+    """
+    try:
+        return list(occurrence.bRepBodies)
+    except Exception:
+        return []
+
+
+def _component_info(occurrence):
+    """Serialise one occurrence — a PART in the assembly sense."""
+    info = {}
+    try:
+        info["name"] = occurrence.name
+    except Exception:
+        info["name"] = "?"
+    try:
+        info["component_name"] = occurrence.component.name
+    except Exception:
+        info["component_name"] = info["name"]
+    try:
+        info["body_count"] = len(_occurrence_bodies(occurrence))
+    except Exception:
+        info["body_count"] = None
+    # Where the part sits in the assembly. A mechanism is parts in DIFFERENT
+    # places; two components both reporting the origin is the signature of an
+    # assembly that was created and never positioned.
+    try:
+        t = occurrence.transform.translation
+        info["origin_mm"] = [round(t.x * 10, 3), round(t.y * 10, 3),
+                             round(t.z * 10, 3)]
+    except Exception:
+        info["origin_mm"] = None
+    try:
+        info["is_grounded"] = bool(occurrence.isGrounded)
+    except Exception:
+        info["is_grounded"] = None
+    return info
+
+
+def _joint_info(joint):
+    """Serialise one joint — a part's DEGREES OF FREEDOM, not its geometry.
+
+    This is the one piece of design state no measurement of a body can
+    recover. Two parts that touch and two parts that are hinged together are
+    the same bodies in the same places; what separates them is a relationship
+    Fusion holds separately, and until it is exported "does this mechanism
+    move" is not a question anything here can ask.
+    """
+    info = {}
+    try:
+        info["name"] = joint.name
+    except Exception:
+        info["name"] = "?"
+    motion_type = None
+    try:
+        motion_type = joint.jointMotion.jointType
+    except Exception:
+        motion_type = None
+    if motion_type is None:
+        info["motion"] = None
+    else:
+        info["motion"] = _JOINT_TYPE_NAMES.get(motion_type, "type_%s" % motion_type)
+    for key, attr in (("occurrence_one", "occurrenceOne"),
+                      ("occurrence_two", "occurrenceTwo")):
+        try:
+            other = getattr(joint, attr)
+            info[key] = other.name if other else None
+        except Exception:
+            info[key] = None
+    try:
+        info["is_suppressed"] = bool(joint.isSuppressed)
+    except Exception:
+        info["is_suppressed"] = None
+    return info
+
+
 def _timeline_info(item, index):
     try:
         entity_type = type(item.entity).__name__
@@ -578,17 +677,102 @@ def export_design_state(design):
 
     root = design.rootComponent
 
-    # Bodies
+    # Bodies.
+    #
+    # THIS USED TO READ `root.bRepBodies` AND NOTHING ELSE, which was correct
+    # for exactly as long as every build put every body in the root component.
+    # The moment one moves into a sub-component — which is what `make_component`
+    # does, and what an assembly IS — that loop returns fewer bodies, or none,
+    # and says so without complaint. Every measured check in this system reads
+    # this list: bbox_fill, base_footprint_mm2, base_span_mm, top_opening_mm2,
+    # through_holes, disjoint_lumps, the envelope. A part built into a
+    # component would have been reported as a design containing no bodies at
+    # all, and the checks would have gone quiet rather than failing — the
+    # silently-inert failure this project has already paid for twice (a stale
+    # add-in making D4 and D6 inert; a string `design_intent` returning a clean
+    # sheet from every check in check_plan).
+    #
+    # So root's own bodies come first, exactly as before, and then every
+    # occurrence's. `component` names which part each body belongs to, and is
+    # None for a body sitting loose in the root — which is every body in every
+    # logged run to date, so a single-part build's state is unchanged.
     bodies = []
     try:
         for body in root.bRepBodies:
             try:
-                bodies.append(_body_info(body))
+                info = _body_info(body)
             except Exception as exc:
-                bodies.append({"name": getattr(body, "name", "?"), "error": str(exc)})
+                info = {"name": getattr(body, "name", "?"), "error": str(exc)}
+            info["component"] = None
+            bodies.append(info)
+    except Exception:
+        pass
+    # `allOccurrences` is FLAT and recursive, so a part nested inside a
+    # sub-assembly is reported once rather than missed. A component instanced
+    # twice yields its bodies twice, which is correct: two instances are two
+    # physical parts, and an assembly of four identical legs must not measure
+    # as one leg.
+    try:
+        for occurrence in root.allOccurrences:
+            try:
+                where = occurrence.name
+            except Exception:
+                where = "?"
+            for body in _occurrence_bodies(occurrence):
+                try:
+                    info = _body_info(body)
+                except Exception as exc:
+                    info = {"name": getattr(body, "name", "?"), "error": str(exc)}
+                info["component"] = where
+                bodies.append(info)
     except Exception:
         pass
     state["bodies"] = bodies
+
+    # Components and joints — the assembly, as distinct from the geometry.
+    #
+    # Both are [] for a design that has neither, which is every logged run in
+    # the record, so nothing downstream sees a change until a build actually
+    # makes a part.
+    components = []
+    try:
+        for occurrence in root.allOccurrences:
+            try:
+                components.append(_component_info(occurrence))
+            except Exception as exc:
+                components.append({"name": "?", "error": str(exc)})
+    except Exception:
+        pass
+    state["components"] = components
+
+    # Joints live on the component that owns them. The `joint` action puts
+    # every one it makes on the ROOT component, which is where an assembly's
+    # own joints belong, so root's list is the whole of what this system
+    # builds; a joint made inside a sub-assembly by hand is walked too rather
+    # than silently missed.
+    joints = []
+    try:
+        holders = [root]
+        try:
+            holders.extend(o.component for o in root.allOccurrences)
+        except Exception:
+            pass
+        seen = set()
+        for holder in holders:
+            try:
+                for joint in holder.joints:
+                    info = _joint_info(joint)
+                    key = (info.get("name"), info.get("occurrence_one"),
+                           info.get("occurrence_two"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    joints.append(info)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    state["joints"] = joints
 
     # Sketches
     sketches = []

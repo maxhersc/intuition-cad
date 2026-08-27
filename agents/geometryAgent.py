@@ -513,6 +513,52 @@ JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   The second is the load-bearing one. A body count of 1 is what a join between
   two solids that never overlap ALSO produces.
 
+SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
+  Everything above this line builds ONE solid. A box with a lid, a hinged
+  case, a knob on a shaft: each is two or more pieces that are MADE separately
+  and go together afterwards, and a lid fused to its box cannot be opened,
+  printed or assembled however correct its shape. Nothing you can measure
+  afterwards tells the two apart — the bounding box, the volume, the fill, the
+  genus and the footprint are all computed per body and read identically for a
+  hinged lid and a lump with a line on it.
+
+  BUILD EVERY PART'S GEOMETRY FIRST, IN THE ROOT, THEN FILE IT. Every action
+  and every recipe here works on `root.bRepBodies`, so a body moved into a
+  component early is a body the next step cannot find. Order:
+      1. build all the bodies, positioned where they belong
+      2. add the features that JOIN them (pins, sockets, bosses, grooves)
+      3. `run_action make_component` once per part, naming its bodies
+      4. `run_action joint` to say how the parts move
+
+  TWO BODIES AT THE SAME PLACE ARE NOT AN ASSEMBLY, THEY ARE A COLLISION.
+  Every body-maker centres on the origin unless told otherwise, so a second
+  part built with the defaults occupies the first. `extrude_rectangle` and
+  `revolve_profile` both take `base_z_mm`: a 6 mm lid on a 10 mm box starts at
+  10, not at 0.
+
+  A CUT OR A JOIN EXTRUDE CONSUMES EVERY BODY IT PASSES THROUGH unless you say
+  otherwise, which never mattered while a design was one solid and is
+  destructive the moment it is two. Name the participants:
+
+      lid = root.bRepBodies.itemByName('Lid')
+      sk = root.sketches.add(root.xYConstructionPlane)
+      sk.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 0), mm(2.7))
+      ext = root.features.extrudeFeatures
+      inp = ext.createInput(profile_of(sk),
+                            adsk.fusion.FeatureOperations.CutFeatureOperation)
+      inp.participantBodies = [lid]     # THIS body, not everything in the way
+      inp.setDistanceExtent(False, val_mm(5.5))
+      ext.add(inp)
+
+  Without it, a socket bored into a lid also bores the box under it, and a pin
+  joined to the box also welds itself to the lid — a two-piece assembly fused
+  shut, reported as a successful join, with a volume that reads exactly right.
+
+  A CLEARANCE IS A REAL DIMENSION AND ZERO IS NOT A FIT. Two printed faces at
+  the same nominal size weld. Every mating feature states a gap PER SIDE:
+  0.1 press, 0.2 slip, 0.35 free. `run_action pin_socket` does the pair with
+  the clearance and the guards attached.
+
 A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
   Every cut is easy to check one way and almost never checked the other: did
   it remove material? Both of the failures below cleared that bar and every
