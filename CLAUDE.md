@@ -2874,9 +2874,14 @@ the ring group leaves **1 body**. The one remaining failure is
 `pattern_rectangular`, which is the pre-existing quirk this file already
 documents (6 elements for a 2×1 request) and deliberately refuses to fudge.
 
-**`flute_band` is the seventeenth and HAS NOT BEEN EXECUTED against real
+**Two of the groups below that line have never run at all**, because no Fusion
+was available when they landed: `a fluted band` (the new `flute_band` action)
+and `a stacked vessel` (`revolve_profile`'s new `base_z_mm`). Run
+`python fusion_selftest.py` with Fusion open before citing either.
+
+**`flute_band` is the seventeenth action and HAS NOT BEEN EXECUTED against real
 Fusion.** It has a self-test group (`a fluted band`, expecting **1 body**) and
-that group has never run, because no Fusion was available when it landed. Its
+that group has never run. Its
 arithmetic is executed against a stub in `test_actions` — where the cutter axis
 lands for a cut and for a raise, the spacing, the merged-profile refusal, and
 all three outcome guards — so what is unproven is narrower than "the action",
@@ -3448,8 +3453,9 @@ because a single untapered revolve doesn't SHOW it; it becomes destructive the
 moment a second body stacks on top, which this run was the first to do.
 
 The stacking made it visible in a way a solid render still passed inspection
-on. The neck's own hand-written revolve (step 09/10, `run_script`, since the
-catalog has no z-offset slot for a second piece) continued the SAME wrong
+on. The neck's own hand-written revolve (step 09/10, `run_script`, because at
+the time `revolve_profile` could only ever stand a piece on z=0 and the catalog
+had no way to express a second one) continued the SAME wrong
 sign the catalog action modeled — `(0, body_height)` to
 `(neck_dia/2, body_height+neck_height)`, POSITIVE, "counting up" the way the
 plan's numbers read — so the neck landed on the wrong side of the body's rim
@@ -3492,6 +3498,31 @@ catalog template's sign is fixed, and now prints the built z-range so a
 builder can self-check without a second agent call — the same "verify it
 landed the right way up" advice the cheatsheet already gave for the
 single-piece case, made free.
+
+**And the stacked piece is now an ACTION rather than advice.**
+`revolve_profile` takes `base_z_mm` — `coord` rather than `mm`, like `loft`'s
+own, because the first piece of every vessel sits at 0 and `mm` refuses it — so
+the second revolve no longer has to be hand-written at all. That matters more
+than the convenience: hand-writing it is precisely where the sign convention
+gets lost, and a cheatsheet paragraph is not enforcement. This run is the proof
+— both sheets already documented the downward convention, and the builder
+followed the plan's numbers upward anyway.
+
+**The template CHECKS where the piece landed instead of only printing it**,
+which is the other half of the same lesson. Printing the bounding box was
+already the advice, and the run that built the bottle inside out printed one at
+every step while nothing compared it with anything. A revolve is exact, so a
+piece that comes back mirrored about z=0, or standing on the origin when it was
+asked to stand on the piece below, is the sketch-Y sign being wrong — and that
+is the one mistake here that builds cleanly, reports success, and is invisible
+on any single untapered piece. It now raises, naming the convention.
+
+`fusion_selftest.py` carries the run rebuilt through the catalog — a Ø60 body,
+a Ø28 neck standing on it, joined, expecting **1 body**. The neck starts at 195
+on a body ending at 199.3 so the two OVERLAP rather than merely touch, which is
+`ATTACHMENT`'s own rule (two solids that do not share a volume are two solids)
+and the case that otherwise leaves 2 bodies and reports success. **That group
+has not been run** — no Fusion was available when it landed.
 
 ## The pull path could not answer the question that killed a run
 

@@ -2387,4 +2387,76 @@ from agents.design_knowledge import SIGNATURE_MOVES as _SM  # noqa: E402
 check("...and the knowledge that asks for it is still asking",
       "flute" in _SM.lower())
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("revolve_profile can stack a second piece, and checks where it landed")
+# ═══════════════════════════════════════════════════════════════════════════
+# `20260818_183101` needed a neck on a body and this action could only stand a
+# piece on z=0, so the builder hand-wrote the second revolve — and hand-writing
+# it is where the sign convention gets lost. It counted the plan's numbers UP,
+# which is how they read, while sketch-Y on xZ runs DOWN. The neck landed on
+# the wrong side of the body's rim and the bottle came out a uniform cylinder
+# with a sealed nub at one end and its mouth at the other.
+
+
+def _run_revolve(landed=None, **over):
+    """Execute the template; `landed` forces the (lo, hi) Fusion reports back."""
+    args = {**SAMPLE["revolve_profile"], **over}
+    pts, printed = [], []
+    base = float(args.get("base_z_mm", 0.0))
+    lo, hi = landed if landed else (base, base + args["height_mm"])
+
+    body = _Stub()
+    body.name = ""
+    body.boundingBox.minPoint.z = lo / 10.0
+    body.boundingBox.maxPoint.z = hi / 10.0
+    body.physicalProperties.volume = 100.0
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    root = _Stub()
+    root.features.revolveFeatures.add = lambda _inp: feat
+    env = {"root": root, "adsk": _Stub(),
+           "poly": lambda _sk, p: pts.extend(p),
+           "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("revolve_profile"), args)
+    try:
+        exec(compile(code, "<revolve>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return pts, printed, exc
+    return pts, printed, None
+
+
+# — the default is byte-for-byte the behaviour every existing plan relies on.
+_pts, _l, _err = _run_revolve()
+check("a piece with no base stated still stands on z=0",
+      _err is None and len(_pts) == 4
+      and [y for _x, y in _pts] == [0.0, 0.0, -95.0, -95.0],
+      f"{_pts}")
+
+# — and a stacked piece sketches BOTH its ends at negative sketch-y, offset by
+#   the base. The bottle's own numbers: a 20 tall neck on a 199.3 body.
+_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20)
+check("a stacked piece is offset by its base, still at NEGATIVE sketch-y",
+      _err is None and [y for _x, y in _pts] == [-199.3, -199.3, -219.3, -219.3],
+      f"{_pts}")
+check("...so it stands ON the piece below rather than through the origin",
+      _err is None and any("199.3..219.3" in ln for ln in _l), f"{_l}")
+
+# — THE GUARD, and it is the half that matters. Printing the bounding box was
+#   already the cheatsheet's advice and is not enforcement: the run that built
+#   the bottle inside out printed one the whole way and nothing compared it
+#   with anything. A revolve is exact, so a piece that came back mirrored about
+#   z=0 is the sketch-Y sign being wrong — the one mistake here that builds
+#   cleanly, reports success, and is invisible on any single untapered piece.
+_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20,
+                              landed=(-219.3, -199.3))
+check("a piece that came back MIRRORED about z=0 is refused, not reported",
+      _err is not None and "sketch-Y sign is wrong" in str(_err), f"{_err}")
+_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20, landed=(0.0, 20.0))
+check("...and so is one that ignored the base and stood on the origin",
+      _err is not None and "asked to stand" in str(_err), f"{_err}")
+check("a piece that landed where it was asked to raises nothing",
+      _run_revolve(base_z_mm=50, height_mm=30)[2] is None)
+
 raise SystemExit(report(min_checks=300))

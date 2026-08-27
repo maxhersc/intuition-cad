@@ -453,29 +453,46 @@ for name, value in zip(wanted, values):
         planner_note="State the rim diameter, the foot diameter and the "
                      "height. A straight side is rim == foot, and saying so "
                      "is how the taper survives into the build.",
-        expect="one new solid body, standing from z=0 to z=height_mm; "
-               "bbox_fill below 0.785 whenever foot < rim",
+        expect="one new solid body, standing from base_z_mm to "
+               "base_z_mm + height_mm; bbox_fill below 0.785 whenever "
+               "foot < rim",
         tags=("body", "vessel"),
         slots=(
             Slot("body_name", "name", "name to give the new body"),
             Slot("rim_dia_mm", "mm", "outer diameter at the top"),
             Slot("foot_dia_mm", "mm", "outer diameter at the base"),
             Slot("height_mm", "mm", "overall height"),
+            # THE SLOT WHOSE ABSENCE BUILT A WATER BOTTLE INSIDE OUT.
+            # `20260818_183101` needed a neck stacked on a body and this action
+            # could only ever stand a piece on z=0, so the builder hand-wrote
+            # the second revolve — and hand-writing it is where the sign
+            # convention gets lost. It counted the plan's numbers UP, which is
+            # how they read, while sketch-Y on xZ runs DOWN; the neck landed on
+            # the wrong side of the body's rim and the bottle came out as a
+            # uniform cylinder with a sealed nub at one end and its mouth at
+            # the other. `coord` rather than `mm`, like `loft`'s own base_z_mm:
+            # the first piece of every vessel sits at 0, and `mm` refuses it.
+            Slot("base_z_mm", "coord",
+                 "height the FOOT of this piece sits at. 0 for the first piece "
+                 "of a part; for a second piece stacked on the first, the top "
+                 "of the one below — a neck on a 199.3 tall body starts at "
+                 "199.3, not at 0",
+                 required=False, default=0.0),
         ),
         template='''\
 sk = root.sketches.add(root.xZConstructionPlane)
 # Half-profile, rim at the top. poly() chains and CLOSES the loop — an open
 # loop leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
 # On xZ, sketch-Y runs DOWNWARD in the model, so the rim sits at NEGATIVE
-# sketch-Y: this is what makes the body stand from z=0 (foot) up to
-# z=+height_mm (rim) instead of hanging below the origin. Getting this
+# sketch-Y: this is what makes the body stand from base_z_mm (foot) up to
+# base_z_mm + height_mm (rim) instead of hanging below the origin. Getting this
 # backwards is invisible on a plain cylinder (both caps read the same) and
-# destructive the moment a second body stacks on top of this one — see the
-# REVOLVE recipe in the cheatsheet for the two-piece case.
-poly(sk, [(0.0, 0.0),
-          ({foot_dia_mm} / 2.0, 0.0),
-          ({rim_dia_mm} / 2.0, -{height_mm}),
-          (0.0, -{height_mm})])
+# destructive the moment a second body stacks on top of this one.
+_lo, _hi = float({base_z_mm}), float({base_z_mm}) + {height_mm}
+poly(sk, [(0.0, -_lo),
+          ({foot_dia_mm} / 2.0, -_lo),
+          ({rim_dia_mm} / 2.0, -_hi),
+          (0.0, -_hi)])
 prof = profile_of(sk)
 inp = root.features.revolveFeatures.createInput(
     prof, root.zConstructionAxis,
@@ -485,8 +502,22 @@ feat = root.features.revolveFeatures.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
 bb = body.boundingBox
+z_lo, z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
 print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
-      f"z {{bb.minPoint.z*10:.1f}}..{{bb.maxPoint.z*10:.1f}} mm")
+      f"z {{z_lo:.1f}}..{{z_hi:.1f}} mm")
+# AND THE Z-RANGE IS CHECKED, not merely printed. Printing it was already the
+# cheatsheet's advice for the single-piece case and it is not enforcement: the
+# run that built the bottle inside out printed a bounding box the whole way and
+# nothing compared it with anything. A revolve is exact, so the piece either
+# landed where it was asked to or the sketch-Y sign is wrong — and that is the
+# one mistake here that builds cleanly, reports success, and is invisible on
+# any single untapered piece.
+if abs(z_lo - _lo) > 0.05 or abs(z_hi - _hi) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {{_lo:.1f}}..{{_hi:.1f}} mm and "
+        f"landed z {{z_lo:.1f}}..{{z_hi:.1f}} mm. A piece that came out "
+        f"mirrored about z=0 means the profile's sketch-Y sign is wrong: on "
+        f"xZ, sketch-Y runs DOWNWARD, so a height of z is sketch-y of MINUS z")
 ''',
     ),
     Action(

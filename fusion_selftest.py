@@ -302,6 +302,30 @@ CATALOG_GROUPS = [
                         "depth_mm": 1.5, "from_z_mm": 95, "to_z_mm": 110,
                         "operation": "raise", "surface_dia_mm": 70}),
     ]),
+    # ONE, and this group is `20260818_183101` rebuilt through the catalog.
+    # That run needed a neck on a body, `revolve_profile` could only ever stand
+    # a piece on z=0, so the builder hand-wrote the second revolve — counting
+    # the plan's numbers UP, which is how they read, while sketch-Y on xZ runs
+    # DOWN. The neck landed on the wrong side of the body's rim and the bottle
+    # came out a uniform cylinder with a sealed nub at one end and its mouth at
+    # the other. `base_z_mm` is what makes the second piece expressible, and
+    # the template's own z-range check is what makes the sign impossible to get
+    # wrong silently.
+    #
+    # The neck starts at 195 on a body that ends at 199.3, so the two OVERLAP
+    # by 4.3 mm rather than merely touching. That is `ATTACHMENT`'s own rule —
+    # two solids that do not share a volume are two solids — and a join across
+    # a single coincident face is exactly the case that leaves 2 bodies and
+    # reports success.
+    ("a stacked vessel: a body, a neck standing on it, joined", 1, [
+        ("revolve_profile", {"body_name": "Bottle", "rim_dia_mm": 60,
+                             "foot_dia_mm": 60, "height_mm": 199.3}),
+        ("revolve_profile", {"body_name": "Neck", "rim_dia_mm": 28,
+                             "foot_dia_mm": 28, "height_mm": 25,
+                             "base_z_mm": 195}),
+        ("combine", {"target_body": "Bottle", "tool_body": "Neck",
+                     "operation": "join"}),
+    ]),
     # TWO, because these are two independent revolves and neither joins the
     # other. Both branches run here on purpose: the arc is the verified path,
     # the spline is the one nothing has executed, and a self-test that skipped
