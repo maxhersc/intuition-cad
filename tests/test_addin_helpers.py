@@ -216,7 +216,7 @@ section("_enum survives an adsk build that renames a member")
 # "VisualStyles has no attribute 'ShadedWithEdgesVisualStyle'" and 58 of
 # "has no attribute 'deleteMe'". Enum member names are not stable across Fusion
 # builds, so a hardcoded one is a liability.
-exec(extract(r"(def _enum\(holder, \*candidate_names\):.*?)(?=\ndef _save_view)"), ns)
+exec(extract(r"(def _enum\(holder, \*candidate_names\):.*?)(?=\ndef _fit_viewport)"), ns)
 _enum = ns["_enum"]
 
 holder = types.SimpleNamespace(Second="second-value", Third="third-value")
@@ -233,10 +233,67 @@ check("the real historical failure would now fall through",
 check("a holder with nothing at all does not raise",
       _enum(types.SimpleNamespace()) is None)
 
+exec(extract(r"(def _fit_viewport\(viewport\):.*?)(?=\ndef _save_view)"), ns)
+_fit_viewport = ns["_fit_viewport"]
+
 exec(extract(r"(def _save_view\(viewport, orientation, path\):.*?)(?=\ndef save_render)"), ns)
 _save_view = ns["_save_view"]
+ns["log"] = lambda *a, **k: None
+ns["RENDER_WIDTH"] = int(re.search(r"RENDER_WIDTH\s*=\s*(\d+)", SRC).group(1))
+ns["RENDER_HEIGHT"] = int(re.search(r"RENDER_HEIGHT\s*=\s*(\d+)", SRC).group(1))
 check("_save_view refuses a None orientation instead of raising",
       _save_view(None, None, "/tmp/x") is False)
+
+section("_save_view forces the fit synchronously, not just a scheduled one")
+# isFitView=True + reassigning the camera only SCHEDULES Fusion's next redraw
+# to fit — saveAsImageFile does not wait for that redraw, so a capture taken
+# right after can still carry whatever framing the previous step left behind.
+# viewport.fit() (and doEvents(), where this Fusion build has it) force the
+# redraw to actually happen before the image is written.
+
+
+class FakeCamera:
+    def __init__(self):
+        self.viewOrientation = None
+        self.isFitView = False
+
+
+class FakeViewport:
+    def __init__(self):
+        self.camera = FakeCamera()
+        self.fit_calls = 0
+        self.saved = []
+
+    def fit(self):
+        self.fit_calls += 1
+
+    def saveAsImageFile(self, path, w, h):
+        self.saved.append((path, w, h))
+        return True
+
+
+vp = FakeViewport()
+doevents_calls = []
+adsk.doEvents = lambda: doevents_calls.append(1)
+ok = _save_view(vp, "ISO_ORIENTATION", "/tmp/out.png")
+check("reports success", ok is True)
+check("sets the requested orientation on the camera",
+      vp.camera.viewOrientation == "ISO_ORIENTATION")
+check("requests a fit on the camera object",
+      vp.camera.isFitView is True)
+check("forces the redraw synchronously via viewport.fit()",
+      vp.fit_calls == 1, f"fit() called {vp.fit_calls} times")
+check("calls doEvents() when this Fusion build has it",
+      doevents_calls == [1])
+check("saves to the requested path at the configured render size",
+      vp.saved == [("/tmp/out.png", ns["RENDER_WIDTH"], ns["RENDER_HEIGHT"])],
+      repr(vp.saved))
+del adsk.doEvents
+
+vp2 = FakeViewport()
+ok2 = _save_view(vp2, "ISO_ORIENTATION", "/tmp/out2.png")
+check("still fits and saves when this Fusion build has no doEvents",
+      ok2 is True and vp2.fit_calls == 1)
 
 section("revert refuses a document it was not recorded in")
 # The timeline_marker is only an index. Run a build, switch documents, then edit
