@@ -56,6 +56,15 @@ So the contact sheet's ortho views and `base_footprint_mm2`'s planarity check
 both rest on members that exist here. Re-probe rather than assume after a Fusion
 update; the `_enum` fallbacks stay as insurance, not because a name is suspect.
 
+**`_base_span_mm` has NOT been run against live Fusion.** It is the newer half
+of the stance measurement — how far apart the feet are, which is what separates
+a deliberate foot ring from a spike where the area alone cannot (see **Stance
+was measured as an AREA** in the root `CLAUDE.md`). What it reads is
+`face.boundingBox.minPoint.x/.y` on the faces `_is_planar` already selects, so
+it touches only members proven in the table above and adds no new API surface —
+but the function itself has never executed here. Run `fusion_selftest.py` with
+Fusion open before quoting a span from a real build.
+
 **adsk enum member names are not stable across Fusion builds.** This add-in's
 own log carries 41 failures of `VisualStyles has no attribute
 'ShadedWithEdgesVisualStyle'` and 58 of `has no attribute 'deleteMe'` — both

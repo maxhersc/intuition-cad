@@ -827,9 +827,17 @@ cone can share an envelope:
                        shelled vessel is far below the solid of the same size.
                        A value near 0.26 for something meant to be a vessel
                        means you revolved a triangle and built a cone.
-  base_footprint_mm2   flat area on the bottom. This is "can it stand up".
-                       Near 0 means the part balances on a point or an edge —
-                       for anything meant to sit on a surface, that is broken.
+  base_footprint_mm2   flat area on the bottom. Near 0 means the part
+                       balances on a point or an edge — for anything meant to
+                       sit on a surface, that is broken.
+  base_span_mm         how far apart the feet are, and THIS is "can it stand
+                       up" — not the area above. If the plan asks for a
+                       recessed foot ring the part rests on a RIM, so the area
+                       is legitimately a fraction of a flat base (a 4 mm ring
+                       on a Ø85 mug is 1018 mm² against 5675) while the span
+                       stays the full width. Do not "fix" that by filling the
+                       recess in: a small area at full span is the feature
+                       working. A small SPAN is the defect.
   top_opening_mm2      the hole in the highest flat face — your check that the
                        shell OPENED the vessel. Printed as "top opening N mm²",
                        or "TOP SEALED" when it is zero. bbox_fill cannot tell
@@ -916,7 +924,9 @@ STRATEGY
    - body count is what the design intends (usually 1);
    - the bounding box matches the intended proportions and the part stands the
      right way up (height on Z for an upright part);
-   - base_footprint_mm2 is a real area for anything meant to sit on a surface;
+   - the part rests on a real base — read base_span_mm, not just the area: a
+     planned foot ring rests on a rim, so a small area at the part's full
+     span is correct and must not be filled in;
    - bbox_fill is consistent with the intended form — a vessel that was
      actually shelled is far lighter than the solid of the same envelope, and
      a value near 0.26 means you built a cone;

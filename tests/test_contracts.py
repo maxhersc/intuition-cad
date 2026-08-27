@@ -103,7 +103,8 @@ if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
 section("state fields the prompts promise are the ones the add-in writes")
 body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
 body_info = body_info[:body_info.index("\ndef ")]
-for field in ("bbox_fill", "base_footprint_mm2", "bounding_box_mm", "volume_cm3",
+for field in ("bbox_fill", "base_footprint_mm2", "base_span_mm",
+              "bounding_box_mm", "volume_cm3",
               "through_holes", "max_overhang_deg"):
     check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
     check("  ...and format_state_for_prompt or a prompt references it",

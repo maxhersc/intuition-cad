@@ -193,6 +193,64 @@ def _base_footprint_mm2(body):
         return None
 
 
+def _base_span_mm(body):
+    """How far apart the feet are (mm), or None if unknown.
+
+    `_base_footprint_mm2` answers "how much material touches the table", and
+    that is NOT what keeps a part upright. A RECESSED FOOT RING touches only
+    on a rim: on a Ø85 mug a 4 mm wide ring is 1018 mm² against a flat disc's
+    5675 — 18% of the area, and MORE stable, since a rim cannot rock the way a
+    nominally flat face can. Read as an area alone it is indistinguishable
+    from a spike, so a part that stands on a rim reads as a part that cannot
+    stand at all.
+
+    That is not a hypothetical shape. `design_knowledge` asks for it by name:
+    the Coffee mug row wants a "recessed base ~1.5 deep", the Bowl row a "foot
+    ring Ø0.5 × body", and SIGNATURE_MOVES uses "a 2 mm deep recessed foot ring
+    at Ø56, so the mug sits on a rim rather than a full face" as its worked
+    example of a GOOD signature. So the system asks for the feature and then
+    had no way to read the result as anything but a defect.
+
+    What separates a rim from a spike is how far apart the contact points are:
+    a cone's apex spans ~0 while a foot ring spans the full width of the part.
+    This is that span — the widest horizontal extent of the faces the part
+    actually rests on.
+
+    Deliberately a SIBLING of _base_footprint_mm2 rather than a refactor of it:
+    that function's numbers are verified against live Fusion (a cylinder at
+    2827.43, a cone at 0.0) and rewriting it to share a face-picking helper
+    would put verified code back in question to save eight lines. The two must
+    agree on which faces count, which `tests/test_addin_helpers.py` pins.
+
+    None means "could not tell", never 0, exactly as in _base_footprint_mm2 and
+    for the same reason: planarity detection that silently fails inside some
+    Fusion build must not read as a part with no base.
+    """
+    try:
+        bottom_z = body.boundingBox.minPoint.z
+        tol = 0.01                      # cm — planar-face coplanarity slack
+        lo_x = hi_x = lo_y = hi_y = None
+        planar_seen = 0
+        for face in body.faces:
+            if not _is_planar(face):
+                continue
+            planar_seen += 1
+            fbb = face.boundingBox
+            if abs(fbb.maxPoint.z - bottom_z) > tol or abs(fbb.minPoint.z - bottom_z) > tol:
+                continue
+            lo_x = fbb.minPoint.x if lo_x is None else min(lo_x, fbb.minPoint.x)
+            hi_x = fbb.maxPoint.x if hi_x is None else max(hi_x, fbb.maxPoint.x)
+            lo_y = fbb.minPoint.y if lo_y is None else min(lo_y, fbb.minPoint.y)
+            hi_y = fbb.maxPoint.y if hi_y is None else max(hi_y, fbb.maxPoint.y)
+        if planar_seen == 0 and body.faces.count > 4:
+            return None
+        if lo_x is None:
+            return 0.0                  # measured, and nothing rests anywhere
+        return round(max(hi_x - lo_x, hi_y - lo_y) * 10, 2)   # cm -> mm
+    except Exception:
+        return None
+
+
 def _top_opening_mm2(body):
     """Area (mm²) of the hole in the body's top face, or None if unknown.
 
@@ -275,6 +333,11 @@ def _body_info(body):
         # becomes a number rather than a guess.
         "bbox_fill":     round(body.volume / bbox_vol, 3) if bbox_vol > 1e-9 else None,
         "base_footprint_mm2": _base_footprint_mm2(body),
+        # How far apart the feet are. The AREA above cannot tell a deliberate
+        # foot ring from a spike — a Ø85 mug's 4 mm rim is 18% of a flat
+        # disc's area and stands better — so this is the number that decides
+        # stance. Full-width span with a small area is a rim, not a defect.
+        "base_span_mm":       _base_span_mm(body),
         "top_opening_mm2":    _top_opening_mm2(body),
         # Holes THROUGH the solid: 0 means a handle came out a plate, not a
         # loop you can get fingers through.

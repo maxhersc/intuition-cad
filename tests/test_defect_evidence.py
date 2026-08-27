@@ -141,6 +141,44 @@ check("a part lying down is readable from the bounding box",
 check("unmeasurable footprint is NOT reported as zero",
       "NO FLAT BASE" not in state_text([body("Odd", base_footprint_mm2=None)]))
 
+# A RECESSED FOOT RING is a feature design_knowledge asks for by name, and it
+# rests on a rim: 1018 mm² on a Ø85 mug where a flat disc is 5675 — 18% of the
+# area, and a better base, since a rim cannot rock. Judged on area alone the
+# reviewer sees a number five times smaller than a flat base and calls the
+# stance defective, which is what a reported run did. The span is the evidence
+# that separates the two, so it has to REACH the reviewer.
+ring = state_text([body("MugBody", base_footprint_mm2=1017.9, base_span_mm=84.0)])
+check("a foot ring's span reaches the reviewer", "spanning 84 mm" in ring, ring)
+check("  ...named as a rim, not left to be inferred", "stands on a rim" in ring)
+check("  ...and the wrong reading is contradicted outright",
+      "NOT an unstable base" in ring)
+check("  ...without claiming it has no base", "NO FLAT BASE" not in ring)
+
+# The false-positive direction, which matters more: an ORDINARY flat base must
+# never be described as a rim. It spans the same full width — only the area
+# separates them — so a span-only test would relabel every flat-bottomed part.
+flat = state_text([body("MugBody", base_footprint_mm2=5541.8, base_span_mm=84.0)])
+check("a plain flat base is NOT called a rim", "stands on a rim" not in flat, flat)
+check("  ...though its span is identical to the ring's", "spanning 84 mm" in flat)
+
+# A narrow pedestal is the real D6, and the fixture has to be a narrow RING
+# (a hollow stem, Ø20 wall 2) rather than a narrow disc. A disc is solid for
+# its own span, so it fails the area test on its own and the case passes even
+# with the span comparison deleted — it was written that way first and the
+# mutation went straight through it. A ring is small on area AND on span, so
+# only the span keeps it from being excused as a foot.
+pedestal = state_text([body("Trophy", base_footprint_mm2=113.1, base_span_mm=20.0)])
+check("a narrow pedestal under a wide body is not excused as a foot ring",
+      "stands on a rim" not in pedestal, pedestal)
+
+# An add-in predating the field must read exactly as it did before it existed.
+stale = state_text([body("MugBody", base_footprint_mm2=1017.9)])
+check("a stale add-in degrades to the old line, not to a claim",
+      "spanning" not in stale and "base 1018 mm²" in stale, stale)
+check("a spike still reports no base even with a span reported",
+      "NO FLAT BASE" in state_text([body("Cone", base_footprint_mm2=0.0,
+                                         base_span_mm=0.0)]))
+
 section("D9 OFF-PROPORTION — dimensions against the family")
 check("all three dimensions are shown", "84.0×84.0×95.0" in state_text([body()]))
 

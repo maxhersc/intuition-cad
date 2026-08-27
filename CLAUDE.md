@@ -2887,6 +2887,100 @@ generalised to the circumcentre through three points for the same reason.
 `HandlePath` carries `attach_lo` and `attach_hi`: **two** numbers, because the
 wall has two radii.
 
+## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
+
+Reported as the mug coming out with a raised outer rim on its underside — *"I
+like it when it does this, but the system mistook it for a small bottom surface
+area."* Both halves are exactly right, and the second is a mistake this file's
+own knowledge set up.
+
+**`design_knowledge` asks for that feature by name, three times over.** The
+Coffee mug row wants a *"recessed base ~1.5 deep"*; the Bowl row wants a *"foot
+ring Ø0.5 × body"*; and `SIGNATURE_MOVES` — the section added so every design
+has to commit to one considered detail — uses *"a 2 mm deep recessed foot ring
+at Ø56, so the mug sits on a rim rather than a full face and never rocks on a
+wet counter"* as its **worked example of a good signature**. So the planner was
+instructed to design a foot ring, the builder built one, and the only number
+anyone had for stance then read it as broken.
+
+**The cause is that `base_footprint_mm2` is an AREA, and stance is not an
+area.** The add-in sums the planar faces at the body's lowest Z, which for a
+recessed base is correctly just the rim. On a Ø85 mug:
+
+| base | contact area | reads as |
+|---|---|---|
+| flat disc | 5675 mm² | fine |
+| **4 mm foot ring** | **1018 mm²** | **18% — "small bottom surface area"** |
+| cone on its apex | 0 mm² | broken |
+
+The ring is 18% of the flat disc and is the **better** base — a rim cannot rock
+the way a nominally flat face can, which is the reason the knowledge asks for
+it. Judged on area alone it sits between the two and reads as the bad one.
+
+**What separates a rim from a spike is how far apart the contact points are**,
+and nothing measured that. A cone's apex spans ~0; a foot ring spans the full
+width of the part. `_base_span_mm` is that span — the widest horizontal extent
+of the faces the part actually rests on — exported beside the area, printed by
+`format_state_for_prompt`, and named in words when it sees one: *"the part's
+FULL width, so it stands on a rim or on feet rather than on a full face. A
+small contact area at full span is a deliberate foot ring, NOT an unstable
+base."*
+
+Six things are load-bearing, and all five mutations of them fail the suite:
+
+- **Nothing new blocks, and that is the finding rather than a gap.**
+  `_stance_findings` blocks at a **near-zero** footprint, so it never fired on
+  this mug — the misreading was a reviewer reading the state text, which is
+  where the fix went. The tempting tightening is a ratio, footprint against the
+  part's own cross-section, and it is exactly wrong: any ratio that catches a
+  spike also catches 18% of a flat base, i.e. every good mug this system
+  builds. That argument is now in `_stance_findings`' own docstring so the next
+  person does not "improve" it back.
+- **The pair is the discriminator, never either number alone.** A flat disc and
+  a foot ring span the *same* full width, so span alone relabels every
+  flat-bottomed part as a rim; a narrow hollow stem is small on area for its
+  own span, so area alone excuses a genuinely tip-prone part. Both mutations
+  were run and both are caught.
+- **The area comparison is against `π/4·span²`**, which under-states a square
+  base and so errs toward NOT calling a solid face a rim. The 0.6 threshold
+  sits in a wide gap: a real solid base lands at 1.0 or above, and a rim wide
+  enough to reach 0.6 would be ~11% of the part's diameter — most of the base
+  rather than a rim.
+- **`base_span_mm` is a SIBLING of `_base_footprint_mm2`, not a refactor of
+  it.** That function's numbers are verified against live Fusion (a cylinder at
+  2827.43, a cone at 0.0) and rewriting it to share a face-picking helper would
+  put verified code back in question to save eight lines. The two must agree on
+  which faces count, which `test_addin_helpers` pins in both directions.
+- **`None` never means 0**, the rule `_base_footprint_mm2` already follows: a
+  planarity check that silently fails inside some Fusion build must not read as
+  a part with no base.
+- **It is deliberately absent from `_REQUIRED_FIELDS`.** Every field there
+  turns a check *inert* by its absence; this one only sharpens a check that
+  still runs, so listing it would raise a D0 on every part built through an
+  add-in nobody has reinstalled yet — a warning about nothing.
+
+Four prompts read the old number and all four now read both: the D6 rubric in
+`design_knowledge` (which had said *"check base_footprint_mm2, not the
+render"*), `analysisAgent`'s field table, and the field tables plus the
+pre-`done` self-check in both builder cheatsheets — the builder's mattering
+most, since its instruction was to confirm a real base and the obvious way to
+satisfy that is to fill the recess back in.
+
+**The trap, and it was live.** The narrow-pedestal case — the real D6 the span
+has to keep catching — was first written as a narrow *disc*. A disc is solid
+for its own span, so it fails the area test on its own and the case passed
+**with the span comparison deleted outright**. It is a narrow *ring* now (a
+hollow stem, Ø20 wall 2), small on both, so only the span keeps it from being
+excused as a foot. Same vacuity this file keeps recording, caught by mutating
+rather than by reasoning.
+
+**Not executed against live Fusion, and that matters here less than usual but
+still matters.** `_base_span_mm` reads `face.boundingBox.minPoint.x/.y` — the
+same object `_base_footprint_mm2` already reads `.z` off, on faces the same
+`_is_planar` already selects, so the API surface is the verified one and only
+this function is new. Run `python fusion_selftest.py` with Fusion open before
+citing a real number from it.
+
 ## The handle went INTO the mug, because the action knew the bar and not the wall
 
 `sweep_handle` buried the two ends of the handle's arc by

@@ -627,10 +627,15 @@ can share an envelope:
                        ~1.0 block, ~0.79 cylinder, ~0.26 CONE, and a properly
                        shelled vessel is far below the solid of the same size.
                        A vessel near 0.26 means you revolved a triangle.
-  base_footprint_mm2   flat area on the bottom — "can it stand up". Near 0
-                       means the part balances on a point or an edge. If the
-                       field is ABSENT it could not be measured; do not read
-                       that as zero.
+  base_footprint_mm2   flat area on the bottom. Near 0 means the part
+                       balances on a point or an edge. If the field is ABSENT
+                       it could not be measured; do not read that as zero.
+  base_span_mm         how far apart the feet are — THIS is "can it stand up",
+                       not the area above. A recessed foot ring rests on a
+                       rim, so its area is a fraction of a flat base (a 4 mm
+                       ring on a Ø85 mug is 1018 mm² against 5675) while the
+                       span stays the full width. Small area at full span is a
+                       deliberate foot; small SPAN is the defect.
 
 profile_count on a sketch is your closure check: 0 means the loop is open.
 

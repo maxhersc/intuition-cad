@@ -129,6 +129,17 @@ evidence and you do not need the render to trust them:
                        If the state does not report this field at all, it
                        could not be measured. Judge stance from the render
                        instead, and do NOT treat a missing value as zero.
+  base_span_mm         how far apart the feet are — and THIS, not the area
+                       above, is what decides whether the part stands. A
+                       recessed foot ring is a feature the design knowledge
+                       asks for by name, and it touches only on a rim: 1018
+                       mm² on a Ø85 mug where a flat disc is 5675, 18% of the
+                       area and a better base, since a rim cannot rock. The
+                       state says so in words when it sees one ("stands on a
+                       rim... NOT an unstable base"). Do not raise a small
+                       base_footprint_mm2 as an issue when the span is the
+                       part's full width — that is the foot ring working.
+                       A base that is small in SPAN is the real D6.
 
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL
