@@ -18,7 +18,7 @@ naming a real action must come back SILENT, because a check that blocks correct
 plans is worse than no check.
 """
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import ast
 import math
@@ -1676,7 +1676,34 @@ check("  ...while a cut that SEVERS the part is refused",
       "changed the body count" in _void)
 
 
-def _run_void(r_actual_mm=42.5, removed_mm3=0.0, bodies=(1, 1), **over):
+# A body whose counts make the shipped `_genus_of` return exactly *g*.
+# Euler-Poincare on a cube (V=8, E=12, F=6): V - E + 2F - L = 2(S - G), so
+# L = 6 + 2G with one shell.
+def _brep_for(g):
+    holder = _Stub()
+    holder.vertices.count, holder.edges.count = 8, 12
+    holder.shells.count = 1
+
+    class _F:
+        def __init__(self, loops):
+            self.loops = _Stub()
+            self.loops.count = loops
+
+    class _Fs(list):
+        @property
+        def count(self):
+            return len(self)
+
+    if g is None:
+        holder.vertices.count = 7            # leaves an odd number -> None
+        holder.faces = _Fs([_F(1)] * 6)
+    else:
+        holder.faces = _Fs([_F(6 + 2 * g - 5)] + [_F(1)] * 5)
+    return holder
+
+
+def _run_void(r_actual_mm=42.5, removed_mm3=0.0, bodies=(1, 1),
+              genus=(0, 0), **over):
     """Execute clear_void far enough to reach its guards and its report."""
     printed = []
 
@@ -1691,9 +1718,35 @@ def _run_void(r_actual_mm=42.5, removed_mm3=0.0, bodies=(1, 1), **over):
 
     volumes = iter([100000.0, 100000.0 - removed_mm3] + [0.0] * 8)
 
+    # THE REAL `_genus_of` IS THE ONE UNDER TEST, so the counts are synthesised
+    # to land on the wanted genus rather than the function being stubbed out —
+    # the template defines it at the top and would shadow any injection
+    # anyway, which is how the first version of this fake quietly measured
+    # nothing. Euler-Poincare on a cube (V=8, E=12, F=6) gives
+    # V - E + 2F - L = 2(S - G), so L = 6 + 2G with one shell.
+
+    class _Face:
+        def __init__(self, loops):
+            self.loops = _Stub()
+            self.loops.count = loops
+
+    class _Faces(list):
+        @property
+        def count(self):
+            return len(self)
+
+    _brep = _brep_for
+
     class Body:
+        """The body as it is BEFORE the cut; `itemByName` hands back AFTER."""
+
         name = SAMPLE["clear_void"]["body_name"]
         boundingBox = Box(r_actual_mm / 10.0)
+
+        def __init__(self, which=0):
+            brep = _brep(genus[which])
+            for attr in ("vertices", "edges", "faces", "shells"):
+                setattr(self, attr, getattr(brep, attr))
 
         @property
         def physicalProperties(self):
@@ -1705,11 +1758,14 @@ def _run_void(r_actual_mm=42.5, removed_mm3=0.0, bodies=(1, 1), **over):
 
     class Bodies:
         def __iter__(self):
-            return iter([Body()])
+            return iter([Body(0)])
 
         @property
         def count(self):
             return next(counts)
+
+        def itemByName(self, _name):
+            return Body(1)
 
     root = _Stub()
     root.bRepBodies = Bodies()
@@ -1746,6 +1802,197 @@ _lines, _err = _run_void(inner_dia_mm=200)
 check("  ...and a void wider than the body is refused before it cuts",
       isinstance(_err, ValueError) and "not narrower than" in str(_err),
       str(_err)[:120])
+
+
+section("a cut has to leave something behind")
+
+# Every cut in this catalog asserted that it removed SOMETHING; only
+# `counterbore` ever asserted anything about what SURVIVED. That gap is silent
+# by construction, because the two obvious witnesses both read healthy on a cut
+# that ate the part: the BODY COUNT does not change (a mug whose floor is gone
+# is still one body — it is a tube) and the VOLUME is supposed to drop, which
+# is the whole point of a cut. Both cases below were run against Fusion
+# 2704.1.53 and neither raised anything before this.
+_cut_src = {i: _safe_render(i) for i in ("clear_void", "cut_pocket", "hole")}
+
+check("every cut counts the holes through the part, before and after",
+      all("_genus_of" in s and "genus_before" in s and "genus_after" in s
+          for s in _cut_src.values()),
+      {i: ("_genus_of" in s) for i, s in _cut_src.items()})
+# The arithmetic has to be the add-in's own, or the two disagree about what a
+# hole is. Compared as an AST so a reformat does not break it and a changed
+# FORMULA does.
+_addin = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+          / "ai_CAD_action_runner.py").read_text()
+_addin_genus = next(n for n in ast.walk(ast.parse(_addin))
+                    if isinstance(n, ast.FunctionDef) and n.name == "_genus")
+_tmpl_genus = next(n for n in ast.walk(ast.parse(fusion_actions.GENUS_FN))
+                   if isinstance(n, ast.FunctionDef))
+
+
+def _euler(fn):
+    """The one line that decides the genus, with names normalised away."""
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp):
+            text = ast.unparse(node.value)
+            if "2 *" in text and "-" in text:
+                return re.sub(r"[A-Za-z_][A-Za-z0-9_]*", "x", text)
+    return None
+
+
+check("  ...by the add-in's own Euler-Poincare arithmetic, not a second copy",
+      _euler(_tmpl_genus) is not None
+      and _euler(_tmpl_genus) == _euler(_addin_genus),
+      f"template {_euler(_tmpl_genus)!r} vs add-in {_euler(_addin_genus)!r}")
+
+def _run_cut(action, args, genus=(0, 0), volumes=(96000.0, 90000.0),
+             z_span_mm=12.0, bodies=(1, 1)):
+    """Execute a cut template far enough to reach its guards.
+
+    Asserting that the template CONTAINS a genus call is the vacuity this
+    suite keeps finding: all three source checks above pass with every guard
+    turned off. These drive the shipped `_genus_of` on synthesised counts.
+    """
+    printed = []
+
+    class Point:
+        def __init__(self, x, y, z):
+            self.x, self.y, self.z = x, y, z
+
+    class Box:
+        def __init__(self):
+            self.minPoint = Point(-5.0, -4.0, 0.0)
+            self.maxPoint = Point(5.0, 4.0, z_span_mm / 10.0)
+
+    vols = iter(list(volumes) + [volumes[-1]] * 8)
+
+    # `cut_pocket` and `hole` read the genus off the SAME body object before
+    # and after the cut, which is right — in Fusion the counts on a live body
+    # update when a feature is added. So the fake advances a phase once each
+    # full genus read completes. `_genus_of` touches `shells` last, which is
+    # what marks the end of one read.
+    phase = [0]
+
+    class Body:
+        name = args["body_name"]
+        boundingBox = Box()
+
+        def _brep(self):
+            return _brep_for(genus[min(phase[0], len(genus) - 1)])
+
+        @property
+        def vertices(self):
+            return self._brep().vertices
+
+        @property
+        def edges(self):
+            return self._brep().edges
+
+        @property
+        def faces(self):
+            return self._brep().faces
+
+        @property
+        def shells(self):
+            out = self._brep().shells
+            phase[0] += 1
+            return out
+
+        @property
+        def physicalProperties(self):
+            props = _Stub()
+            props.volume = next(vols) / 1000.0
+            return props
+
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+
+    class Bodies:
+        def __iter__(self):
+            return iter([Body()])
+
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, _name):
+            return Body()
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    env = {"root": root, "adsk": _Stub(), "poly": lambda *a: None,
+           "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v / 10.0,
+           "val_deg": lambda v: v, "mm": lambda v: v / 10.0,
+           "p3d": lambda *a: (0, 0),
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(fusion_actions.render(fusion_actions.get(action), args),
+                     f"<{action}>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+POCKET = dict(SAMPLE["cut_pocket"])
+_lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 13.0})
+check("a pocket as deep as the part is refused before it cuts",
+      isinstance(_err, ValueError) and "as deep as" in str(_err),
+      str(_err)[:150])
+check("  ...saying a pocket is blind by definition",
+      isinstance(_err, ValueError) and "blind by definition" in str(_err))
+_lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0})
+check("  ...while one that stops inside the part builds",
+      _err is None, str(_err))
+# The general form, for a pocket that fits the height and still breaks out.
+_lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0},
+                        genus=(0, 1))
+check("a pocket that opened a hole through the part is refused",
+      isinstance(_err, ValueError) and "new hole" in str(_err), str(_err)[:150])
+check("  ...and one that changed nothing is not",
+      _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0}, genus=(0, 0))[1]
+      is None)
+
+# The MIRROR of the rule: a cut that is meant to go through must prove it did.
+HOLE = dict(SAMPLE["hole"])
+_lines, _err = _run_cut("hole", HOLE, genus=(0, 1))
+check("a hole that went through builds", _err is None, str(_err))
+_lines, _err = _run_cut("hole", HOLE, genus=(0, 0))
+check("  ...and one that removed material without going through is refused",
+      isinstance(_err, ValueError) and "did not go THROUGH" in str(_err),
+      str(_err)[:150])
+check("  ...naming what it did instead",
+      isinstance(_err, ValueError) and "notch" in str(_err))
+check("  ...while an uncountable genus is not read as a failure",
+      _run_cut("hole", HOLE, genus=(None, None))[1] is None)
+
+
+# ── the reported failure: a void stated from the bottom of the part ────────
+# 20260826_161310 passed from_z_mm=0 on a shelled Ø85 x 95 mug. The action cut
+# from the very bottom, the 4 mm floor came away with the handle's overshoot,
+# and it printed "19882.7 mm3 was sticking into it" — the floor, described as
+# an intrusion. base_footprint fell 5674 -> 1018 mm2 and the genus went 1 -> 2.
+_lines, _err = _run_void(from_z_mm=0.0)
+check("a void stated from the bottom of the part is refused",
+      isinstance(_err, ValueError) and "at or below the bottom" in str(_err),
+      str(_err)[:150])
+check("  ...saying a cavity starts at the TOP of its floor",
+      isinstance(_err, ValueError) and "TOP of its floor" in str(_err))
+check("  ...and naming the action for a bore that really goes through",
+      isinstance(_err, ValueError) and "`hole`" in str(_err))
+_lines, _err = _run_void()
+check("  ...while a void above the floor reports what it left under it",
+      _err is None and any("floor left under the void" in ln for ln in _lines),
+      f"{_err}: {_lines}")
+
+# ── the general form: a blind cut must not change the topology ─────────────
+_lines, _err = _run_void(genus=(1, 2))
+check("a void that opened a new hole through the part is refused",
+      isinstance(_err, ValueError) and "new hole" in str(_err), str(_err)[:150])
+check("  ...and one that changed nothing is not",
+      _run_void(genus=(1, 1))[1] is None)
+# `None` is could-not-tell, and must not read as a change in either direction.
+check("  ...while an uncountable genus is not read as a breach",
+      _run_void(genus=(None, None))[1] is None)
+
 
 # THE VOID OF A TAPERED VESSEL TAPERS WITH IT — the same mistake this action
 # exists to clean up after, one level down. A single diameter cut into a

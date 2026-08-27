@@ -2768,6 +2768,72 @@ Replayed over all 63 logged plans: **6 gain the new finding, 0 lose any**, and
 each was checked by hand — four handles whose arcs cannot bury their ends, and
 the two rounds of the run that prompted this.
 
+## A cut has to leave something behind — 20260826_161310
+
+Reported as the handle finally being right and *"the base of the mug removed as
+a result"*. `clear_void` was called with `from_z_mm: 0` on a shelled Ø85 × 95
+mug, cut from the very bottom, and took the 4 mm floor away with the handle's
+overshoot. It printed **"19882.7 mm3 was sticking into it"** — the floor,
+described as an intrusion — and reported success.
+
+**The global fault is that every cut in the catalog asserted it removed
+SOMETHING, and only `counterbore` ever asserted anything about what SURVIVED.**
+That gap is silent by construction, because the two witnesses anyone would
+reach for both read healthy on a cut that ate the part:
+
+- the **body count** does not change — a mug whose floor is gone is still one
+  body, it is a tube;
+- the **volume** is *supposed* to drop, which is the entire point of a cut.
+
+So the failure has no signature in either. Driven against Fusion 2704.1.53 it
+turned out not to be one action's bug at all:
+
+| | what it did | what it reported |
+|---|---|---|
+| `clear_void` `from_z_mm=0` on a shelled mug | genus **1 → 2**, floor gone, `base_footprint` 5674 → 1018 mm² | "19882.7 mm3 was sticking into it" |
+| `cut_pocket` depth 13 into a 12 mm plate | genus **0 → 1**, cut clean through | "92% of the pocket removed" |
+
+The second was found by looking for the same shape elsewhere, not by a report.
+
+**What separates them is topology, and that is the fix.** A blind cut — a
+pocket, a recess, re-cutting a void — must not change how many holes go
+through the part; a through cut must add one. It is a COUNT, so there is no
+threshold to argue over, and it says the one thing the volume cannot: whether
+the part gained a hole nobody asked for. `fusion_actions.GENUS_FN` inlines the
+add-in's own Euler–Poincaré arithmetic (the templates are standalone and have
+nowhere to import from), and `test_actions` compares the two formulas as ASTs
+so they cannot drift. `clear_void` and `cut_pocket` now refuse an increase;
+`hole` refuses the absence of one, which catches a drill that stopped short or
+clipped an edge and took a notch.
+
+`clear_void` also gets the specific guard, because the general one fires after
+the damage: **`from_z_mm` at or below the body's own lowest point is refused**
+before anything is cut, read off the bounding box rather than taken from the
+caller, and the floor left under the void is printed either way. All four
+verified live: the reported call is refused with the exact reason, the same
+void stated from the top of the floor builds and correctly reports nothing
+intruded, the 13 mm pocket is refused, and the 5 mm pocket and the through
+hole still build.
+
+### The downstream check that was measured and NOT shipped
+
+Nothing in `design_checks` noticed the genus going 1 → 2 either, and the
+obvious fix is to compare the built genus against the loops the plan
+describes. **Measured over the record, it does not work.** The permissive
+form — genus above loops plus hole-ish steps — fires on **0 of 14** runs
+*including the broken one*, so it would have caught nothing. The tight form —
+a vessel gaining any hole beyond its handle — fires on **2 of 14**: the broken
+run, and `20260819_185559`, a water bottle whose step 7 deliberately cuts a
+through-hole in its lid. That is a fault reported in correct work at a 50%
+rate, which is the failure this file guards hardest against.
+
+The honest conclusion is that "is this hole meant to be here" is not decidable
+from the state: a vessel may legitimately be drilled, and the genus does not
+say WHERE the hole is. The action is the right place, it acts before the
+geometry is damaged rather than after, and it is where the fix went. Do not
+add the downstream version without a way to tell a lid's hole from a missing
+floor.
+
 ### Status against real Fusion
 
 `python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`
