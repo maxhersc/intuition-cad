@@ -834,14 +834,34 @@ def _enum(holder, *candidate_names):
     return None
 
 
+def _fit_viewport(viewport):
+    """Force the viewport to fit and redraw before a capture. Best-effort."""
+    try:
+        viewport.fit()
+        if hasattr(adsk, "doEvents"):
+            adsk.doEvents()
+    except Exception as e:
+        log(f"save_render: fit failed: {e}")
+
+
 def _save_view(viewport, orientation, path):
-    """Point the camera at *orientation*, fit, and save to *path*."""
+    """Point the camera at *orientation*, fit, and save to *path*.
+
+    Setting `isFitView` and reassigning the camera only SCHEDULES the fit —
+    Fusion applies it on the viewport's next redraw, which `saveAsImageFile`
+    does not wait for. Calling `viewport.fit()` forces that redraw
+    synchronously; `doEvents()`, where this Fusion build has it, lets the
+    paint actually happen before the capture. Without both, the saved image
+    can still carry whatever framing the viewport was left in by the
+    previous step, which crops or shrinks the object rather than fitting it.
+    """
     if orientation is None:
         return False
     camera = viewport.camera
     camera.viewOrientation = orientation
     camera.isFitView = True
     viewport.camera = camera
+    _fit_viewport(viewport)
     return viewport.saveAsImageFile(path, RENDER_WIDTH, RENDER_HEIGHT) is not False
 
 
@@ -897,9 +917,14 @@ def save_render():
         log("save_render: no known iso ViewOrientations member; saving the "
             "viewport as it stands")
     try:
-        saved = _save_view(viewport, iso, RENDER_PATH) if iso is not None else (
-            viewport.saveAsImageFile(RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT)
-            is not False)
+        if iso is not None:
+            saved = _save_view(viewport, iso, RENDER_PATH)
+        else:
+            # No known iso orientation to set, but the object should still be
+            # framed rather than left however the last step's camera sat.
+            _fit_viewport(viewport)
+            saved = viewport.saveAsImageFile(
+                RENDER_PATH, RENDER_WIDTH, RENDER_HEIGHT) is not False
     except Exception as e:
         log(f"save_render: iso view failed: {e}")
         return False
