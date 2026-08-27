@@ -711,4 +711,46 @@ for sheet in MIN_BLOCKS:
     check(f"  {sheet}: warns against finding a body by index",
           re.search(r"never look a body up by index", prompt, re.I) is not None)
 
+
+# ── an assembly is several parts, and the sheets have to say so ─────────────
+# `run_script` is the ordinary path, so a rule that lives only in an action's
+# template is a rule most steps never see. Three things had to reach the
+# builder here, and each has a failure behind it that no measurement of the
+# finished geometry can detect.
+for sheet in MIN_BLOCKS:
+    prompt = prompt_for(sheet)
+    if not TEACHES_DIMENSIONS.search(prompt):
+        continue
+    check(f"{sheet}: says several parts must not be built as one body",
+          re.search(r"SEVERAL PARTS ARE SEVERAL PARTS", prompt) is not None)
+    # A cut or join extrude consumes every body it passes through. Harmless
+    # while a design was one solid; the moment it is two, a socket bored into
+    # a lid also bores the box under it and the assembly comes out fused shut
+    # — reported as a successful join, with a volume that reads exactly right.
+    check(f"  {sheet}: names participantBodies as what scopes an extrude",
+          "participantBodies" in prompt)
+    check(f"  {sheet}: says a body must be built before it is filed into a part",
+          re.search(r"build .{0,30}bodies .{0,20}first|geometry first",
+                    prompt, re.I) is not None,
+          "every action works on root.bRepBodies, so a body moved into a "
+          "component early is a body the next step cannot find")
+    check(f"  {sheet}: gives the clearance ladder, per side",
+          "0.2 slip" in prompt and re.search(r"PER SIDE", prompt) is not None)
+    check(f"  {sheet}: says two parts built with the defaults collide",
+          re.search(r"base_z_mm", prompt) is not None)
+
+# THE FUNDAMENTALS ARE NEVER INSIDE A `<<recipe:>>` REGION. A fully-marked
+# plan trims every recipe whose actions it named, and these rules apply to
+# whatever the build makes — a builder writing an assembly by hand is exactly
+# the case they exist for, and it is also the case that trims the most.
+import pipeline as _pipe  # noqa: E402
+import fusion_actions as _fa  # noqa: E402
+
+_trimmed = _pipe._trim_recipes(prompt_for("geometryAgent"), set(_fa.ids()))
+check("the assembly rules survive a fully-marked plan's trim",
+      "SEVERAL PARTS ARE SEVERAL PARTS" in _trimmed
+      and "participantBodies" in _trimmed,
+      "a fundamentals section inside a recipe region disappears for the "
+      "builds most likely to need it")
+
 raise SystemExit(report(min_checks=245))

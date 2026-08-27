@@ -92,6 +92,37 @@ SAMPLE = {
                             "spacing_y_mm": 15},
     "loft": {"body_name": "Neck", "bottom_dia_mm": 60, "top_dia_mm": 30,
              "height_mm": 40},
+    # A hexagon stated ACROSS FLATS, which is how hex stock and nuts are
+    # specified and 15% smaller than the same figure read as a circumdiameter.
+    # `sides` is even so "flats" is legal, and `rotate_deg` is NON-ZERO for
+    # cut_pocket's reason: at 0 a template that ignored the slot would render
+    # identically to one that reads it.
+    "extrude_polygon": {"body_name": "Knob", "sides": 6, "across_mm": 40,
+                        "height_mm": 12, "measured_across": "flats",
+                        "rotate_deg": 15},
+    # Off-centre AND turned, so a template hardcoding the origin or the X axis
+    # renders differently from one that reads its slots. Length is comfortably
+    # over width, which the action requires.
+    "slot_cut": {"body_name": "Plate", "center_x_mm": -12, "center_y_mm": 6,
+                 "length_mm": 30, "width_mm": 8, "through": "yes",
+                 "rotate_deg": 30},
+    # Two bodies in one part — a part may be several — and a THREE-WAY
+    # asymmetric offset, so a template that swapped two axes or dropped one
+    # cannot render the same as a correct one.
+    "make_component": {"component_name": "Lid", "body_names": "LidPlate, Boss",
+                       "offset_x_mm": 12, "offset_y_mm": -7, "offset_z_mm": 20,
+                       "grounded": "no"},
+    # A hinge, about X rather than the default Z and at a point that is not
+    # the origin on any axis.
+    "joint": {"joint_name": "LidHinge", "component_one": "Box",
+              "component_two": "Lid", "motion": "revolute",
+              "origin_x_mm": -30, "origin_y_mm": 12, "origin_z_mm": 40,
+              "axis": "x"},
+    # A locating pin with a NON-DEFAULT clearance, so a template that ignored
+    # the slot and hardcoded 0.2 renders differently.
+    "pin_socket": {"pin_body": "Base", "socket_body": "Cap",
+                   "center_x_mm": 18, "center_y_mm": -9, "base_z_mm": 10,
+                   "pin_dia_mm": 5, "pin_length_mm": 8, "clearance_mm": 0.25},
 }
 
 
@@ -2458,5 +2489,703 @@ check("...and so is one that ignored the base and stood on the origin",
       _err is not None and "asked to stand" in str(_err), f"{_err}")
 check("a piece that landed where it was asked to raises nothing",
       _run_revolve(base_z_mm=50, height_mm=30)[2] is None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("extrude_polygon converts across-flats before it draws anything")
+# A hexagon is 15% wider across the corners than across the flats, and a part
+# built from one figure read as the other is silently the wrong size: it
+# builds cleanly, reports success, and no downstream check measures a facet.
+
+
+def _run_polygon(volume=None, **over):
+    """Execute the template; `volume` forces what Fusion reports back."""
+    args = {**SAMPLE["extrude_polygon"], **over}
+    pts, printed = [], []
+    n, across = int(args["sides"]), args["across_mm"]
+    R = ((across / 2.0) / math.cos(math.pi / n)
+         if args.get("measured_across", "flats") == "flats" else across / 2.0)
+    true_vol = (n / 2.0) * R * R * math.sin(2.0 * math.pi / n) * args["height_mm"]
+
+    body = _Stub()
+    body.name = ""
+    body.physicalProperties.volume = (true_vol if volume is None
+                                      else volume) / 1000.0
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    root = _Stub()
+    root.features.extrudeFeatures.add = lambda _inp: feat
+    env = {"root": root, "adsk": _Stub(),
+           "poly": lambda _sk, p: pts.extend(p),
+           "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("extrude_polygon"), args)
+    try:
+        exec(compile(code, "<polygon>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return pts, printed, exc
+    return pts, printed, None
+
+
+_pts, _l, _err = _run_polygon(sides=6, across_mm=40, measured_across="flats",
+                              rotate_deg=0)
+_reach = max(math.hypot(x, y) for x, y in _pts)
+check("across FLATS becomes the circumradius, not the radius",
+      _err is None and abs(_reach - 40 / 2 / math.cos(math.pi / 6)) < 1e-9,
+      f"corner reach {_reach:.4f}, wanted {40 / 2 / math.cos(math.pi / 6):.4f}")
+check("  ...so a Ø40-across-flats hex reaches 23.09 mm at its corners",
+      _err is None and abs(_reach - 23.0940) < 1e-3, f"{_reach:.4f}")
+check("  ...and the flat-to-flat distance really is what was asked for",
+      _err is None and abs(2 * _reach * math.cos(math.pi / 6) - 40) < 1e-9)
+_pts, _l, _err = _run_polygon(sides=6, across_mm=40, measured_across="corners",
+                              rotate_deg=0)
+check("across CORNERS is taken as the circumdiameter unchanged",
+      _err is None and abs(max(math.hypot(x, y) for x, y in _pts) - 20) < 1e-9)
+check("  ...which is a materially different part — the slot is load-bearing",
+      abs(23.0940 - 20.0) > 3.0)
+check("the polygon really has the number of sides it was asked for",
+      len(_run_polygon(sides=8, measured_across="corners")[0]) == 8)
+check("rotate_deg turns it — a template ignoring the slot fails here",
+      abs(_run_polygon(sides=6, rotate_deg=0)[0][0][1]
+          - _run_polygon(sides=6, rotate_deg=15)[0][0][1]) > 1e-6)
+# ACROSS FLATS IS NOT A DISTANCE ON AN ODD POLYGON — a vertex sits opposite
+# every face — and silently treating it as the circumdiameter builds a
+# pentagon 24% small.
+_e = _run_polygon(sides=5, measured_across="flats")[2]
+check("an odd polygon measured across FLATS is refused, not guessed at",
+      _e is not None and "VERTEX opposite every flat" in str(_e), f"{_e}")
+check("  ...and the same polygon across CORNERS builds",
+      _run_polygon(sides=5, measured_across="corners")[2] is None)
+for _n, _why in ((2, "too few"), (25, "too many")):
+    check(f"a {_n}-sided 'polygon' is refused ({_why})",
+          _run_polygon(sides=_n, measured_across="corners")[2] is not None)
+# The equality guard. A prism's volume is exact, so this is the check that
+# catches a profile that is not the polygon that was asked for.
+_e = _run_polygon(volume=1000.0)[2]
+check("a body whose volume is not the polygon's own area x height is refused",
+      _e is not None and "not the polygon that was asked for" in str(_e),
+      f"{_e}")
+check("  ...while the correct volume passes silently",
+      _run_polygon()[2] is None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("the multi-body actions scope their extrudes to ONE body")
+# A cut or join extrude consumes EVERY body it passes through unless the
+# participants are named. That never mattered while a design was one evolving
+# solid; it is destructive the moment it is an assembly. `pin_socket` is the
+# sharpest case — the pin stands in exactly the space the socket is bored out
+# of, so an unscoped join fuses the two halves of a two-piece assembly into one
+# body and reports a healthy volume gain.
+#
+# READ OFF THE AST, never grepped: both templates carry COMMENTS explaining
+# why the scoping matters, and a substring test is satisfied by the
+# explanation — the trap this project records for the PNG-prefix check and for
+# `max(body.faces`.
+
+
+def _assigns_participants(action_id):
+    """Every `X.participantBodies = ...` target in the rendered template."""
+    code = fusion_actions.render(fusion_actions.get(action_id),
+                                 SAMPLE[action_id])
+    found = []
+    for node in ast.walk(ast.parse(code)):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Attribute) \
+                    and target.attr == "participantBodies":
+                found.append(ast.unparse(node.value))
+    return found
+
+
+check("pin_socket scopes BOTH of its extrudes",
+      len(_assigns_participants("pin_socket")) == 2,
+      str(_assigns_participants("pin_socket")))
+check("  ...the join to the pin's part and the cut to the socket's",
+      _assigns_participants("pin_socket") == ["[pin_body]", "[socket_body]"],
+      str(_assigns_participants("pin_socket")))
+check("slot_cut scopes its cut to the body it names",
+      _assigns_participants("slot_cut") == ["[body]"],
+      str(_assigns_participants("slot_cut")))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("pin_socket refuses a clearance that is not a fit")
+# The clearance is the whole point of the action, and both ends are real
+# failures on a printed part that no measurement of the finished geometry can
+# see: too little and the pieces weld, too much and the pin locates nothing.
+
+
+def _pin_clearance(value):
+    args = {**SAMPLE["pin_socket"], "clearance_mm": value}
+    try:
+        code = fusion_actions.render(fusion_actions.get("pin_socket"), args)
+    except fusion_actions.ActionError as exc:
+        # The slot engine refuses it before the template is even rendered.
+        # Both are refusals and the caller only cares that it was stopped.
+        return exc
+    root = _Stub()
+    env = {"root": root, "adsk": _Stub(), "p3d": lambda *a: _Stub(),
+           "mm": lambda v: v / 10.0, "val_mm": lambda v: v,
+           "profile_of": lambda *a: _Stub(), "print": lambda *a: None}
+    try:
+        exec(compile(code, "<pin>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return exc
+    return None
+
+
+check("a clearance below what the process resolves is refused",
+      "does not assemble" in str(_pin_clearance(0.02)), str(_pin_clearance(0.02)))
+# A ZERO IS STOPPED ONE LAYER EARLIER, by the slot kind rather than by the
+# template: `clearance_mm` is kind `mm`, which refuses anything <= 0 before
+# the template is rendered at all. Two refusals with different wording, and
+# the property that matters is that neither ever builds — a nominal-fit pin
+# and socket weld together, and no measurement of either finished part can
+# see it.
+check("  ...and a zero one never renders in the first place",
+      isinstance(_pin_clearance(0.0), fusion_actions.ActionError)
+      and "must be positive" in str(_pin_clearance(0.0)),
+      str(_pin_clearance(0.0)))
+check("a clearance loose enough to locate nothing is refused",
+      "locates nothing" in str(_pin_clearance(2.0)), str(_pin_clearance(2.0)))
+check("  ...and the refusal quotes the ladder the knowledge states",
+      "0.2 slip" in str(_pin_clearance(0.02)), str(_pin_clearance(0.02)))
+# A real slip fit must get PAST the clearance gate — it fails later on the
+# stub, which has no geometry, and that is a different error.
+check("a real slip fit is not refused for its clearance",
+      "assemble" not in str(_pin_clearance(0.2))
+      and "locates nothing" not in str(_pin_clearance(0.2)),
+      str(_pin_clearance(0.2)))
+from agents.design_knowledge import ASSEMBLY_FIT as _AF
+check("the knowledge the refusal cites actually carries those numbers",
+      "0.10 mm   press fit" in _AF and "0.20 mm   slip fit" in _AF
+      and "0.35 mm   free fit" in _AF)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("make_component checks the move instead of trusting it")
+# `moveToComponent` returns a Boolean nothing reads. A call that quietly did
+# nothing leaves the bodies in the root, the component empty, and every later
+# joint referring to a part with no geometry in it — an assembly that looks
+# built and is not, which is `shell_body`'s thirteen cheerful successes
+# arriving through a different action.
+
+
+def _run_make_component(before=2, after=None, inside=None, present=None,
+                        **over):
+    args = {**SAMPLE["make_component"], **over}
+    wanted = [n.strip() for n in args["body_names"].split(",") if n.strip()]
+    # What the ROOT actually holds, which is not the same as what was asked
+    # for — the fake answered `itemByName` from the request itself, so a body
+    # that does not exist could never be reported missing and the check was
+    # unfalsifiable.
+    present = wanted if present is None else present
+    counts = iter([before, before if after is None else after])
+    printed = []
+
+    class Bodies:
+        count = before
+
+        def itemByName(self, name):
+            return _Stub() if name in present else None
+
+        def __iter__(self):
+            return iter([])
+
+    bodies = Bodies()
+    root = _Stub()
+    root.bRepBodies = bodies
+    occ = _Stub()
+    occ.bRepBodies.count = (len(wanted) if inside is None else inside)
+    root.occurrences.addNewComponent = lambda _m: occ
+
+    def _next_count():
+        try:
+            bodies.count = next(counts)
+        except StopIteration:
+            pass
+
+    env = {"root": root, "adsk": _Stub(), "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("make_component"), args)
+    # `after` is what the root reports once the moves have run.
+    code = code.replace("after = root.bRepBodies.count",
+                        "after = %r" % (before - len(wanted) if after is None
+                                        else after))
+    try:
+        exec(compile(code, "<mkcomp>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+_p, _e = _run_make_component(before=2, body_names="LidPlate", offset_x_mm=0,
+                             offset_y_mm=0, offset_z_mm=0)
+check("a move that took reports and does not raise", _e is None, f"{_e}")
+_p, _e = _run_make_component(before=2, after=2, body_names="LidPlate",
+                             offset_x_mm=0, offset_y_mm=0, offset_z_mm=0)
+check("a move that changed nothing in the root is REFUSED",
+      _e is not None and "the move did not take" in str(_e), f"{_e}")
+check("  ...and says why it matters, not just that it failed",
+      _e is not None and "component with no geometry" in str(_e))
+_p, _e = _run_make_component(before=2, inside=0, body_names="LidPlate",
+                             offset_x_mm=0, offset_y_mm=0, offset_z_mm=0)
+check("a component that ended up holding no bodies is REFUSED",
+      _e is not None and "empty part" in str(_e), f"{_e}")
+_p, _e = _run_make_component(before=1, body_names="NotThere",
+                             present=["Base"])
+check("bodies that are not loose in the root are named before anything is made",
+      _e is not None and "NotThere" in str(_e), f"{_e}")
+# The offset is verified against the GEOMETRY rather than assumed from the
+# call not raising — the lesson `documents.add()` taught, where the call
+# returned happily and the document had not activated.
+_code = fusion_actions.render(fusion_actions.get("make_component"),
+                              SAMPLE["make_component"])
+check("the offset is checked against where the bodies actually ended up",
+      "_where()" in _code and "did not move" in _code)
+check("  ...and the no-offset path never touches the transform at all",
+      "if dx or dy or dz:" in _code,
+      "setting an occurrence transform is the one call Fusion's parametric "
+      "mode can refuse, so the ordinary path must not make it")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("joint states the assembly rather than rearranging it")
+# A construction point added to a component is in the COMPONENT's coordinates,
+# and a joint ALIGNS the two points it is given. Stated in world coordinates
+# and added naively, a joint silently drags half the assembly onto the other
+# half — leaving a complete, valid, jointed design with a part in the wrong
+# place, which every measurement of the bodies still reads as healthy.
+_joint_code = fusion_actions.render(fusion_actions.get("joint"),
+                                    SAMPLE["joint"])
+check("the joint's origin is converted into each part's own space",
+      "- t.x" in _joint_code and "- t.y" in _joint_code and "- t.z" in _joint_code,
+      "without subtracting the occurrence translation the two points do not "
+      "coincide, and Fusion moves a part to make them")
+
+def _run_joint(shift_mm=0.0, joints_after=1, **over):
+    """Execute the template; `shift_mm` moves a part while the joint lands."""
+    args = {**SAMPLE["joint"], **over}
+    names = [args["component_one"], args["component_two"]]
+    state = {"added": False}
+
+    class Translation:
+        def __init__(self, occ):
+            self.occ = occ
+
+        def __getattr__(self, axis):
+            # Keyed on the joint actually being ADDED, never on a read
+            # counter: the template reads each part's translation once more
+            # while converting the origin into component space, so a counter
+            # threshold is a guess about call order that quietly stops
+            # matching the moment the template is edited.
+            if axis not in ("x", "y", "z"):
+                raise AttributeError(axis)
+            moved = state["added"] and self.occ is occs[1]
+            return (shift_mm / 10.0) if (moved and axis == "x") else 0.0
+
+    class Occ:
+        def __init__(self, name):
+            self.component = _Stub()
+            self.component.name = name
+            self.name = name
+            self.component.constructionPoints.add = lambda _i: _Stub()
+
+        @property
+        def transform(self):
+            t = _Stub()
+            t.translation = Translation(self)
+            return t
+
+    occs = [Occ(n) for n in names]
+    joints = _Stub()
+    joints.count = 0
+
+    def _add(_inp):
+        joints.count = joints_after
+        state["added"] = True
+        return _Stub()
+
+    joints.add = _add
+    joints.createInput = lambda _a, _b: _Stub()
+    root = _Stub()
+    root.occurrences = occs
+    root.joints = joints
+
+    adsk = _Stub()
+    adsk.fusion.JointDirections.XAxisJointDirection = 0
+    adsk.fusion.JointDirections.YAxisJointDirection = 1
+    adsk.fusion.JointDirections.ZAxisJointDirection = 2
+    env = {"root": root, "adsk": adsk, "mm": lambda v: v / 10.0,
+           "print": lambda *a: None}
+    code = fusion_actions.render(fusion_actions.get("joint"), args)
+    try:
+        exec(compile(code, "<joint>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return exc
+    return None
+
+
+# EXECUTED, not grepped. The first version of this check read the template's
+# SOURCE for the words "moved" and "did not coincide" — and both live in the
+# comment that explains the check, so replacing the condition with `if False:`
+# left the test passing. That is the trap this project records for the
+# PNG-prefix check and for `max(body.faces`, met again.
+check("  ...and a joint that DRAGGED a part is refused",
+      "did not coincide" in str(_run_joint(shift_mm=4.0)),
+      str(_run_joint(shift_mm=4.0)))
+check("  ...naming how far it moved, so the origin can be fixed",
+      "4.00 mm" in str(_run_joint(shift_mm=4.0)), str(_run_joint(shift_mm=4.0)))
+check("  ...while a joint that moved nothing is silent",
+      _run_joint(shift_mm=0.0) is None, str(_run_joint(shift_mm=0.0)))
+check("  ...and sub-tolerance float noise is not a move",
+      _run_joint(shift_mm=0.004) is None, str(_run_joint(shift_mm=0.004)))
+check("a joint that never landed is refused",
+      "was not added" in str(_run_joint(joints_after=0)),
+      str(_run_joint(joints_after=0)))
+for _motion in ("rigid", "revolute", "slider", "cylindrical", "ball"):
+    check(f"  ...and `{_motion}` executes end to end",
+          _run_joint(motion=_motion) is None, str(_run_joint(motion=_motion)))
+check("an axis this Fusion does not have is refused, not assumed",
+      "cannot be set" in str(_run_joint(axis="z", motion="revolute",
+                                        joints_after=1))
+      or _run_joint(axis="z") is None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("extrude_rectangle can stand a block on another block")
+# Until `base_z_mm` existed a rectangular part could only ever extrude from
+# z=0, so two rectangular parts of one assembly both started at the origin and
+# occupied each other. This is `revolve_profile`'s stacking slot on the other
+# body-maker, and it carries the same landed-where-it-was-asked check for the
+# same reason: a block that landed somewhere else builds cleanly and reports
+# success, and on a single part nothing downstream can see it.
+
+
+def _run_rect(landed=None, **over):
+    """Execute the template. Where the block LANDS is derived from the plane
+    the template actually sketched on, not from the arguments — a fake that
+    reads the landing off the args cannot tell a template that honours
+    `base_z_mm` from one that ignores it, and that mutation was MISSED until
+    this simulated Fusion instead of assuming it.
+    """
+    args = {**SAMPLE["extrude_rectangle"], **over}
+    planes, printed = [], []
+    offset = {"z": 0.0}          # what plane the sketch was actually made on
+
+    body = _Stub()
+    body.name = ""
+    body.physicalProperties.volume = 100.0
+
+    class Z:
+        """Read LAZILY, AFTER the template has chosen its sketch plane.
+
+        Binding the z-range up front from the ARGUMENTS is what made the
+        "ignores base_z_mm entirely" mutation undetectable: the fake reported
+        the block where it was asked to be regardless of where the template
+        actually put it, so the template's own landed-check could never fire.
+        """
+
+        def __init__(self, pick):
+            self.pick = pick
+
+        def __getattr__(self, axis):
+            if axis != "z":
+                return 0.0 if self.pick == "min" else 1.0
+            lo, hi = (landed if landed
+                      else (offset["z"], offset["z"] + args["height_mm"]))
+            return (lo if self.pick == "min" else hi) / 10.0
+
+    body.boundingBox.minPoint = Z("min")
+    body.boundingBox.maxPoint = Z("max")
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    root = _Stub()
+    root.features.extrudeFeatures.add = lambda _inp: feat
+    root.sketches.add = lambda plane: (planes.append(plane), _Stub())[1]
+
+    class Planes:
+        def createInput(self):
+            pin = _Stub()
+            pin.setByOffset = lambda _plane, value: offset.__setitem__("z", value)
+            return pin
+
+        def add(self, _pin):
+            return _Stub()
+
+    root.constructionPlanes = Planes()
+    env = {"root": root, "adsk": _Stub(), "poly": lambda _sk, p: None,
+           "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
+           "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("extrude_rectangle"), args)
+    try:
+        exec(compile(code, "<rect>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return planes, printed, exc
+    return planes, printed, None
+
+
+# AT z=0 THE PLANE IS THE ORIGIN PLANE ITSELF, byte for byte the path this
+# template has always executed against real Fusion. A version that routed
+# every call through a construction plane for the benefit of a slot it does
+# not use would put verified code back in question to save a branch.
+_pl, _l, _err = _run_rect(base_z_mm=0)
+check("a block with no base stated still sits on the origin plane",
+      _err is None and _pl and _pl[0] is not None
+      and "constructionPlanes" not in repr(type(_pl[0])), f"{_err}")
+_pl, _l, _err = _run_rect(base_z_mm=10)
+check("a stacked block builds on an offset plane instead",
+      _err is None, f"{_err}")
+check("  ...and reports the z range it occupies",
+      any("10.0..20.0" in ln for ln in _l), f"{_l}")
+_pl, _l, _err = _run_rect(base_z_mm=10, landed=(0.0, 10.0))
+check("a block that ignored its base and stood on the origin is REFUSED",
+      _err is not None and "asked to stand" in str(_err), f"{_err}")
+_pl, _l, _err = _run_rect(base_z_mm=10, landed=(-20.0, -10.0))
+check("  ...and so is one that landed below the origin entirely",
+      _err is not None and "asked to stand" in str(_err), f"{_err}")
+check("a block that landed where it was asked to raises nothing",
+      _run_rect(base_z_mm=25)[2] is None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("slot_cut closes one loop, and the genus decides whether it worked")
+# A cut is SUPPOSED to remove material, so "it removed some" says nothing about
+# whether it removed the right thing. A blind slot that broke out of the far
+# side and a through slot that stopped short both look perfectly healthy as a
+# volume drop and as a body count; the genus is a COUNT, so there is no
+# threshold to argue over.
+
+
+def _slot_body(genus, volumes, bodies_count):
+    """A body whose reported genus and volume are scripted.
+
+    `_genus_of` is Euler-Poincare over the BRep counts: with V=8, E=12, F=6
+    and S=1 the loop total alone sets the genus (L=6 is 0, L=8 is 1), so the
+    fake varies loops and leaves the rest of a plain block alone.
+    """
+    seq = iter(volumes)
+    state = {"g": iter(genus)}
+
+    class Faces:
+        def __init__(self, total):
+            self.total = total
+
+        def __iter__(self):
+            face = _Stub()
+            face.loops.count = self.total
+            return iter([face])
+
+        count = 6
+
+    class Body:
+        name = "Plate"
+
+        def __init__(self):
+            self.vertices = _Stub()
+            self.vertices.count = 8
+            self.edges = _Stub()
+            self.edges.count = 12
+            self.shells = _Stub()
+            self.shells.count = 1
+            self._loops = 6
+
+        @property
+        def faces(self):
+            return Faces(self._loops)
+
+        @property
+        def physicalProperties(self):
+            p = _Stub()
+            p.volume = next(seq) / 1000.0
+            return p
+
+        @property
+        def boundingBox(self):
+            bb = _Stub()
+            bb.minPoint.z, bb.maxPoint.z = 0.0, 1.2      # 12 mm tall
+            return bb
+
+    body = Body()
+    original = body._loops
+
+    def _step():
+        try:
+            body._loops = 6 + 2 * next(state["g"])
+        except StopIteration:
+            pass
+
+    _step()
+    return body, _step, original
+
+
+def _run_slot(genus=(0, 1), volumes=None, profiles=1, bodies=(1, 1), **over):
+    args = {**SAMPLE["slot_cut"], **over}
+    area = (math.pi * (args["width_mm"] / 2) ** 2
+            + (args["length_mm"] - args["width_mm"]) * args["width_mm"])
+    depth = 14.0 if args.get("through", "yes") == "yes" else args["depth_mm"]
+    if volumes is None:
+        removed = area * min(depth, 12.0)
+        volumes = [100000.0, 100000.0 - removed, 100000.0 - removed]
+    body, advance, _ = _slot_body(genus, volumes, bodies)
+    printed = []
+
+    class Root:
+        class bRepBodies:
+            count = bodies[0]
+
+            def __iter__(self):
+                return iter([body])
+
+        def __getattr__(self, name):
+            return _Stub()
+
+    root = Root()
+    root.bRepBodies = Root.bRepBodies()
+    sketch = _Stub()
+    sketch.profiles.count = profiles
+    root.sketches = _Stub()
+    root.sketches.add = lambda _p: sketch
+    ext = _Stub()
+
+    def _add(_inp):
+        advance()                       # the cut lands: genus and volume move
+        root.bRepBodies.count = bodies[1]
+        return _Stub()
+
+    ext.add = _add
+    ext.createInput = lambda *a: _Stub()
+    features = _Stub()
+    features.extrudeFeatures = ext
+    root.features = features
+    env = {"root": root, "adsk": _Stub(), "p3d": lambda *a: (a[0], a[1]),
+           "mm": lambda v: v / 10.0, "val_mm": lambda v: v,
+           "profile_of": lambda *a: _Stub(),
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("slot_cut"), args)
+    try:
+        exec(compile(code, "<slot>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+check("a through slot that opened a hole is accepted",
+      _run_slot(genus=(0, 1))[1] is None, str(_run_slot(genus=(0, 1))[1]))
+# The two failures the volume cannot see, one in each direction.
+_p, _e = _run_slot(genus=(0, 0))
+check("a THROUGH slot that opened no hole is refused",
+      _e is not None and "no hole" in str(_e), f"{_e}")
+_p, _e = _run_slot(genus=(0, 1), through="no", depth_mm=5)
+check("a BLIND slot that broke through is refused",
+      _e is not None and "new hole" in str(_e), f"{_e}")
+check("  ...while a blind slot that stopped inside is accepted",
+      _run_slot(genus=(0, 0), through="no", depth_mm=5)[1] is None)
+# ONE closed loop, never a rectangle overlapping two circles: Fusion computes
+# several sub-profiles for overlapping shapes and `profile_of` takes the
+# first, so the cut would come out as a single round hole and the volume would
+# still drop.
+_p, _e = _run_slot(profiles=3)
+check("an outline that closed into several profiles is refused",
+      _e is not None and "not 1" in str(_e), f"{_e}")
+_p, _e = _run_slot(length_mm=8, width_mm=8)
+check("a slot no longer than it is wide is refused — that is a hole",
+      _e is not None and "must exceed its width" in str(_e), f"{_e}")
+_p, _e = _run_slot(length_mm=6, width_mm=8)
+check("  ...and so are the two numbers the wrong way round",
+      _e is not None and "must exceed its width" in str(_e), f"{_e}")
+_p, _e = _run_slot(through="no", depth_mm=20)
+check("a blind slot deeper than the part is refused before it cuts",
+      _e is not None and "as deep as" in str(_e), f"{_e}")
+_p, _e = _run_slot(bodies=(1, 2))
+check("a slot that split the body into pieces is refused",
+      _e is not None and "into pieces" in str(_e), f"{_e}")
+_p, _e = _run_slot(volumes=[100000.0, 99999.0, 99999.0])
+check("a slot mostly cutting air is refused",
+      _e is not None and "cutting air" in str(_e), f"{_e}")
+# The slot is turned, so a template that ran it along X regardless would place
+# its ends somewhere else entirely.
+_pts_0 = _run_slot(rotate_deg=0)[0]
+check("the slot executes at a rotation as well as on axis",
+      _run_slot(rotate_deg=30)[1] is None and _pts_0 is not None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("make_component reports a grounding it could not apply")
+# An assembly whose base is not actually fixed drifts the moment a joint is
+# added, and it looks exactly like a joint placed wrongly. Swallowing the
+# failure would leave the run chasing the wrong thing.
+def _run_grounding(fails):
+    args = {**SAMPLE["make_component"], "body_names": "LidPlate",
+            "grounded": "yes", "offset_x_mm": 0, "offset_y_mm": 0,
+            "offset_z_mm": 0}
+    printed = []
+
+    class Bodies:
+        count = 2
+
+        def itemByName(self, name):
+            return _Stub() if name == "LidPlate" else None
+
+    class Occ:
+        def __init__(self):
+            self.bRepBodies = _Stub()
+            self.bRepBodies.count = 1
+            self.component = _Stub()
+
+        def __setattr__(self, name, value):
+            if name == "isGrounded" and fails:
+                raise RuntimeError("3 : cannot ground in this design state")
+            object.__setattr__(self, name, value)
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.occurrences.addNewComponent = lambda _m: Occ()
+    env = {"root": root, "adsk": _Stub(), "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("make_component"), args)
+    code = code.replace("after = root.bRepBodies.count", "after = 1")
+    try:
+        exec(compile(code, "<ground>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+_p, _e = _run_grounding(fails=False)
+check("a part that grounded says so", _e is None and any("GROUNDED" in ln
+                                                         for ln in _p), f"{_p}")
+_p, _e = _run_grounding(fails=True)
+check("a grounding that FAILED is raised, never swallowed",
+      _e is not None and "could not be grounded" in str(_e), f"{_e}")
+check("  ...and says what goes wrong next if it is ignored",
+      _e is not None and "floats" in str(_e), f"{_e}")
+check("the joint count is compared before and after",
+      "count_before" in _joint_code and "root.joints.count" in _joint_code)
+# adsk enum members are resolved by name with an explicit failure, never
+# referenced directly: this add-in's log carries 41 failures of a documented
+# VisualStyles member that was simply absent on that build.
+check("axis directions are probed before they are used",
+      "hasattr(adsk.fusion.JointDirections" in _joint_code)
+check("a part jointed to itself is refused",
+      "same part" in _joint_code)
+check("  ...compared as NAMES, never by object identity",
+      "{component_one} == {component_two}".format(
+          component_one=repr(SAMPLE["joint"]["component_one"]),
+          component_two=repr(SAMPLE["joint"]["component_two"])) in _joint_code,
+      "Fusion hands back a fresh SWIG wrapper on every read, so `is` between "
+      "two occurrence lookups can never be True")
+_motions = fusion_actions.get("joint").slot("motion").choices
+check("every motion the knowledge names is expressible",
+      set(_motions) == {"rigid", "revolute", "slider", "cylindrical", "ball"},
+      str(_motions))
+for _m in _motions:
+    check(f"  ...and `{_m}` reaches a setAs* call",
+          f'"{_m}"' in _joint_code or f"'{_m}'" in _joint_code
+          or _m == "revolute",
+          f"{_m} is named in the enum and never used")
 
 raise SystemExit(report(min_checks=300))

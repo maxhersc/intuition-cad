@@ -479,6 +479,53 @@ points.add(p3d(30, 10))
 points.add(p3d(40, 30))
 sketch.sketchCurves.sketchFittedSplines.add(points)
 
+─── SEVERAL PARTS ARE SEVERAL PARTS ──────────────────────────────────────────
+
+# A box with a lid, a hinged case, a knob on a shaft: pieces MADE separately
+# that go together afterwards. A lid fused to its box cannot be opened,
+# printed or assembled however correct its shape -- and nothing measurable
+# afterwards separates the two, since bounding box, volume, fill, genus and
+# footprint are all per body and read identically either way.
+#
+# BUILD EVERY PART'S GEOMETRY FIRST, IN THE ROOT, THEN FILE IT: everything
+# here works on root.bRepBodies, so a body moved into a component early is a
+# body the next step cannot find.
+#   1. build the bodies, positioned where they belong (base_z_mm -- a 6 mm lid
+#      on a 10 mm box starts at 10, not 0; every maker centres on the origin
+#      unless told otherwise, so two parts built with the defaults collide)
+#   2. add the features that JOIN them (pins, sockets, bosses, grooves)
+#   3. move each part's bodies into their own component
+#   4. add a joint saying how the parts move
+
+# A CUT OR JOIN EXTRUDE CONSUMES EVERY BODY IT PASSES THROUGH unless you say
+# otherwise. Harmless while a design is one solid, destructive the moment it
+# is two: a socket bored into a lid also bores the box under it, and a pin
+# joined to the box also welds itself to the lid -- a two-piece assembly fused
+# shut, reported as a successful join, with a volume that reads exactly right.
+lid = root.bRepBodies.itemByName('Lid')
+sk = root.sketches.add(root.xYConstructionPlane)
+sk.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 0), mm(2.7))
+extrudes = root.features.extrudeFeatures
+inp = extrudes.createInput(profile_of(sk),
+                           adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp.participantBodies = [lid]      # THIS body, not everything in the way
+inp.setDistanceExtent(False, val_mm(5.5))
+extrudes.add(inp)
+
+# Turn built bodies into a PART. Create at identity, move the bodies in, and
+# check the root really lost them -- moveToComponent returns a Boolean nothing
+# reads, and a call that quietly did nothing leaves an empty part that later
+# joints still refer to.
+occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+occ.component.name = 'LidUnit'
+before = root.bRepBodies.count
+root.bRepBodies.itemByName('LidPlate').moveToComponent(occ)
+print('root', before, '->', root.bRepBodies.count, 'part holds', occ.bRepBodies.count)
+
+# A CLEARANCE IS A REAL DIMENSION AND ZERO IS NOT A FIT. Two printed faces at
+# the same nominal size weld together. State the gap PER SIDE, as a radius or
+# face difference and never as a diameter: 0.1 press, 0.2 slip, 0.35 free.
+
 ─── A CUT HAS TO LEAVE SOMETHING BEHIND ──────────────────────────────────────
 
 # Every cut is easy to check one way and almost never the other: did it remove

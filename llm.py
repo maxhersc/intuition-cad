@@ -944,15 +944,62 @@ def format_state_for_prompt(state: dict | None) -> str:
                 extra += f"  worst overhang {overhang:g}° from vertical"
                 if overhang > 45:
                     extra += " (needs support to print)"
+            # WHICH PART THIS BODY BELONGS TO. Absent, or None, means it is
+            # loose in the root — which is every body in every run before
+            # assemblies existed, so a single-part build's state reads exactly
+            # as it always did.
+            part = b.get("component")
+            where = f"  [part: {part}]" if part else ""
             lines.append(
                 f"  • {b.get('name', '?')} ({solid}): "
                 f"{b.get('volume_cm3', 0):.2f} cm³  "
                 f"BB {dims[0]}×{dims[1]}×{dims[2]} mm  "
                 f"{b.get('face_count', 0)} faces / {b.get('edge_count', 0)} edges"
-                f"{extra}"
+                f"{extra}{where}"
             )
     else:
         lines.append("Bodies: none")
+
+    # ── the assembly ────────────────────────────────────────────────────────
+    #
+    # Printed the moment it exists, and silent otherwise. Two parts hinged
+    # together and two parts merely sitting next to each other are the same
+    # bodies in the same places, so this is the ONLY part of the state that
+    # says a design is a mechanism — and a field the agents are told to read
+    # while the state never prints it is a measurement that reaches nobody,
+    # which is the exact failure `top_opening_mm2` had for months.
+    components = state.get("components") or []
+    joints = state.get("joints") or []
+    if components:
+        lines.append(f"Parts ({len(components)}):")
+        for c in components:
+            bits = [f"{c.get('body_count', '?')} bodies"]
+            origin = c.get("origin_mm")
+            if isinstance(origin, list) and len(origin) == 3 and any(origin):
+                bits.append("at ({:g}, {:g}, {:g}) mm".format(*origin))
+            if c.get("is_grounded"):
+                bits.append("GROUNDED")
+            if c.get("body_count") == 0:
+                bits.append("— EMPTY, no geometry in this part")
+            lines.append(f"  • {c.get('component_name', c.get('name', '?'))}: "
+                         + ", ".join(bits))
+        if joints:
+            lines.append(f"Joints ({len(joints)}):")
+            for j in joints:
+                motion = j.get("motion") or "?"
+                lines.append(
+                    f"  • {j.get('name', '?')}: {j.get('occurrence_one', '?')} "
+                    f"<-{motion}-> {j.get('occurrence_two', '?')}"
+                    + ("  (SUPPRESSED)" if j.get("is_suppressed") else ""))
+        else:
+            # The case worth naming: parts exist and nothing says how they
+            # relate, which is an assembly that has been modelled and not
+            # designed. Said only when there is more than one part, since a
+            # single part has nothing to be jointed to.
+            if len(components) > 1:
+                lines.append(
+                    "Joints: none — the parts have no stated relationship, so "
+                    "nothing says which of them moves or how")
 
     sketches = state.get("sketches", [])
     if sketches:

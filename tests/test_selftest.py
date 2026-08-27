@@ -323,10 +323,31 @@ class Bridge:
             # that themselves, so a loose marker is true even for a script that
             # has stopped asking, and the mutation goes undetected.
             if "print('BODIES '" in script and self.flavour != "nocount":
-                wanted = next(n for _l, n, st in _groups()
-                              if [a for a, _ in st] == ids)
+                group = next(g for g in _groups()
+                             if [a for a, _ in g[2]] == ids)
+                wanted = group[1]
                 lines.append(
                     f"BODIES {wanted + 1 if self.flavour == 'split' else wanted}")
+            # The assembly counts, on the same terms as BODIES above: emitted
+            # only when the script actually asks, so "the selftest stopped
+            # measuring the assembly" stays a detectable mutation rather than
+            # being papered over by a fake that manufactures the lines.
+            #
+            # `unassembled` is the assembly's own version of `split`: every
+            # action reports success and the parts were never made. That is
+            # what `make_component` looks like when the move silently does
+            # nothing — the bodies stay loose in the root, the components are
+            # empty or absent, and the joint has nothing to hold.
+            if "print('COMPONENTS '" in script and self.flavour != "nocount":
+                group = next(g for g in _groups()
+                             if [a for a, _ in g[2]] == ids)
+                asm = group[3] if len(group) > 3 else {}
+                for marker, key in (("COMPONENTS", "components"),
+                                    ("COMPBODIES", "component_bodies"),
+                                    ("JOINTS", "joints")):
+                    want = asm.get(key, 0)
+                    lines.append(
+                        f"{marker} {0 if self.flavour == 'unassembled' else want}")
             lines.append("SCRATCH CLOSED active=UsersOwnDesign")
             return {"status": "success", "stdout": "\n".join(lines),
                     "state": {}, "error": None}
@@ -578,7 +599,9 @@ section("the action catalog is actually executed, and reported per action")
 import fusion_actions as _fa  # noqa: E402
 import fusion_selftest as _cat  # noqa: E402
 
-_cat_ids = {a for _label, _n, steps in _cat.CATALOG_GROUPS for a, _ in steps}
+# Indexed rather than unpacked: a group may carry a FOURTH element, the
+# assembly expectation, and every reader here cares only about its steps.
+_cat_ids = {a for _g in _cat.CATALOG_GROUPS for a, _ in _g[2]}
 
 # THE FIXTURE MUST NOT ITSELF CARRY THE DEFECT. Every group here is executed
 # against real Fusion and judged on its body count, and a body count cannot
@@ -587,8 +610,8 @@ _cat_ids = {a for _label, _n, steps in _cat.CATALOG_GROUPS for a, _ in steps}
 # floating beside it. That is precisely what this fixture used to do: a
 # Ø85-rim / Ø72-foot revolve with `attach_dia_mm` 80 for both ends, which is
 # 3.2 mm inside the wall at the top and 3.2 mm outside it at the bottom.
-_sweeps = [args for _l, _n, steps in _cat.CATALOG_GROUPS
-           for action, args in steps if action == "sweep_handle"]
+_sweeps = [args for _g in _cat.CATALOG_GROUPS
+           for action, args in _g[2] if action == "sweep_handle"]
 check("the swept-handle fixture states a diameter for EACH attachment height",
       bool(_sweeps)
       and all(a.get("attach_dia_bottom_mm") not in (None, a["attach_dia_mm"])
@@ -596,8 +619,8 @@ check("the swept-handle fixture states a diameter for EACH attachment height",
       f"{_sweeps} — one radius cannot land in two different walls")
 # And the body it lands on has to be the body those diameters describe, or the
 # fixture is only self-consistent. r(z) = foot/2 + (rim - foot)/2 x z / height.
-_vessel = next((steps for _l, _n, steps in _cat.CATALOG_GROUPS
-                if any(a == "sweep_handle" for a, _ in steps)), [])
+_vessel = next((_g[2] for _g in _cat.CATALOG_GROUPS
+                if any(a == "sweep_handle" for a, _ in _g[2])), [])
 _rev = next((args for a, args in _vessel if a == "revolve_profile"), None)
 _swp = next((args for a, args in _vessel if a == "sweep_handle"), None)
 
@@ -622,7 +645,8 @@ check("every catalog action has a fixture in the self-test",
 # The generated scripts must be valid Python and survive the SAME preflight a
 # real build's script does — otherwise the bridge rejects them before Fusion
 # ever sees them, and the whole section reports failures that are the fixture's.
-for _label, _expect, _steps in _cat.CATALOG_GROUPS:
+for _group in _cat.CATALOG_GROUPS:
+    _label, _steps = _group[0], _group[2]
     _script = _cat.catalog_script(_steps)
     check(f"the {_label[:26]!r} group survives check_script",
           llm.check_script(_script) is None,
@@ -662,10 +686,18 @@ check("  ...and the actions after it are still reported",
 # A body count is certain rather than estimated — a join leaves one, a 2x1
 # pattern leaves two — so it can be asserted without trusting a measurement.
 check("each group declares the body count it must leave",
-      all(isinstance(n, int) and n >= 1 for _l, n, _s in _cat.CATALOG_GROUPS),
-      str([(l[:18], n) for l, n, _ in _cat.CATALOG_GROUPS]))
+      all(isinstance(_g[1], int) and _g[1] >= 0 for _g in _cat.CATALOG_GROUPS),
+      str([(g[0][:18], g[1]) for g in _cat.CATALOG_GROUPS]))
+# The floor here used to be `>= 1`, and an assembly group is what made that
+# wrong rather than merely strict: `make_component` moves bodies OUT of the
+# root, so a FINISHED assembly correctly leaves zero loose ones. Keeping the
+# old floor would have made the one group that exercises the assembly actions
+# unexpressible — a fixture forced to state a count it must not have.
+check("  ...and a group may legitimately declare ZERO loose bodies",
+      any(_g[1] == 0 for _g in _cat.CATALOG_GROUPS),
+      "an assembly files every body into a part; nothing is left in the root")
 check("  ...and the vessel's is ONE, which is what the shell bug broke",
-      next(n for l, n, _ in _cat.CATALOG_GROUPS if "vessel" in l) == 1)
+      next(g[1] for g in _cat.CATALOG_GROUPS if "vessel" in g[0]) == 1)
 check("healthy: the count is reported as correct",
       "left 1 body" in healthy_out and "left 2 bodies" in healthy_out,
       healthy_out[-400:])
@@ -689,6 +721,57 @@ check("a group that reports no body count at all FAILS",
       "left no body count" in nocount_out, nocount_out[-400:])
 check("  ...rather than passing on the silence",
       "left 1 body" not in nocount_out, nocount_out[-400:])
+
+# ── the ASSEMBLY outcome, which a body count cannot see ─────────────────────
+# Zero root bodies is what a finished assembly looks like AND what a group that
+# built nothing at all looks like, so the root count alone cannot tell them
+# apart. Three more counts do: the parts, the geometry inside them, and the
+# joints. `unassembled` is the case that matters — every action reports
+# success and no part was ever made, which is `make_component` moving nothing
+# while printing a result line, the shell bug's exact shape one level up.
+_asm = next((g for g in _cat.CATALOG_GROUPS if len(g) > 3), None)
+check("a group can declare what ASSEMBLY it must leave",
+      _asm is not None,
+      "no group exercises components and joints, so make_component and joint "
+      "are executed with nothing asserted about what they produced")
+check("  ...and it asks for real parts, geometry inside them, and a joint",
+      bool(_asm) and _asm[3].get("components", 0) >= 2
+      and _asm[3].get("joints", 0) >= 1
+      and _asm[3].get("component_bodies", 0) >= 2,
+      str(_asm[3]) if _asm else "")
+check("  ...while its ROOT body count is zero, every body having been filed",
+      bool(_asm) and _asm[1] == 0, str(_asm[1]) if _asm else "")
+check("healthy: the assembly counts are reported as correct",
+      "has 2 parts in the assembly" in healthy_out
+      and "has 1 stated relationships between parts" in healthy_out,
+      healthy_out[-500:])
+
+unassembled_out = run_selftest("unassembled")[1]
+check("unassembled: parts that were never made FAIL",
+      "has 0 parts in the assembly" in unassembled_out
+      and "expected 2" in unassembled_out, unassembled_out[-600:])
+check("  ...and so does a joint that never landed",
+      "has 0 stated relationships between parts" in unassembled_out,
+      unassembled_out[-600:])
+check("  ...and geometry that never arrived inside a part",
+      "has 0 geometry that ended up inside those parts" in unassembled_out,
+      unassembled_out[-600:])
+check("  ...even though every action reported success",
+      "raised in Fusion" not in unassembled_out,
+      "if an action had raised, the per-action check would already catch it")
+# The direction that makes the whole thing worth having: a group that says
+# nothing about components is asserting there are NONE, so an action that
+# quietly created one is caught in a group that never mentions assemblies.
+# Asserted on the REPORT rather than on the fixture, because a harness that
+# only checked declared keys would pass every one of these silently.
+_vessel_group = next(g for g in _cat.CATALOG_GROUPS if "vessel" in g[0])
+check("a group that declares no assembly still has it asserted as zero",
+      len(_vessel_group) == 3
+      and healthy_out.count("has 0 parts in the assembly")
+      >= len(_cat.CATALOG_GROUPS) - 1,
+      f"{healthy_out.count('has 0 parts in the assembly')} groups reported "
+      f"zero parts, of {len(_cat.CATALOG_GROUPS) - 1} that build no assembly "
+      f"— an undeclared count that is never checked is not a check")
 
 
 section("document identity is compared by isActive, because `is` and `.name` both failed live")

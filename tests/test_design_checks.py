@@ -2130,4 +2130,184 @@ check("the knowledge names the embed as the lever",
 check("the knowledge carries the stiffener exception",
       "STIFFENER" in MEMBER_STRENGTH)
 
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("a mating clearance that is not a fit")
+# Everything else in this file sizes ONE solid. A clearance is the first
+# dimension here that is about two pieces going together, and a declared zero
+# is invisible to every other check: both parts come out exactly the shape
+# they were asked to be, and they weld on the print bed.
+#
+# THE CHECK SPEAKS IN ONE DIRECTION ONLY, and these cases are what that buys.
+def fit(name, value):
+    return plan(params=[("body_dia", 85), ("wall", 3.5), (name, value)])
+
+
+check("a zero clearance is reported",
+      "D8" in advisory(check_plan(fit("pin_clearance", 0))))
+check("  ...and so is one below what the process resolves",
+      "D8" in advisory(check_plan(fit("socket_clearance", 0.02))))
+check("a real slip fit is silent",
+      "D8" not in advisory(check_plan(fit("pin_clearance", 0.2))))
+check("  ...and so is a press fit at the bottom of the ladder",
+      "D8" not in advisory(check_plan(fit("dowel_clearance", 0.1))))
+# THE TRAP THIS CHECK IS MOST LIKELY TO FALL INTO, and the reason for
+# `_FIT_NOT`: HUMAN_FACTORS sizes a finger gap at >= 25 mm and ASSEMBLY_FIT
+# sizes a fit at 0.2, two orders of magnitude apart under the same word. A
+# check that read one as the other would report a correct handle.
+check("a FINGER clearance is not a fit, and is left alone",
+      "D8" not in advisory(check_plan(fit("handle_clearance", 30))))
+check("  ...even when it is small enough to look like one",
+      "D8" not in advisory(check_plan(fit("finger_clearance", 0.0))))
+# The other end has no unambiguous reading, so nothing is said about it. A
+# sloppy fit is a judgement; a zero gap is arithmetic.
+check("a loose fit is NOT reported — the check is one-sided on purpose",
+      "D8" not in advisory(check_plan(fit("pin_clearance", 5.0))))
+check("a parameter that is not a clearance at all is untouched",
+      "D8" not in advisory(check_plan(fit("wall_thickness", 0.0))))
+check("it never blocks — no logged run has ever built an assembly",
+      "D8" not in blocking(check_plan(fit("pin_clearance", 0))))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("an assembly the plan describes and the build did not make")
+# The defect with no other witness in this file. A lid that cannot open and a
+# lid that can are the same bodies in the same places: bounding box, volume,
+# fill, genus, footprint and envelope all read identically. What separates
+# them is whether the pieces are separate pieces, which only the component
+# list says.
+ASM_STEPS = ["1. [user_parameters] the numbers",
+             "2. [extrude_rectangle] the box",
+             "3. [extrude_rectangle] the lid",
+             "4. [make_component] the box becomes a part",
+             "5. [make_component] the lid becomes a part",
+             "6. [joint] hinge the lid to the box"]
+
+
+def asm_state(components=None, joints=None, has_key=True):
+    body = {"name": "Box", "volume_cm3": 24.0, "bbox_fill": 0.9,
+            "bounding_box_mm": {"min": [0, 0, 0], "max": [60, 40, 10]}}
+    state = {"bodies": [body]}
+    if has_key:
+        state["components"] = components or []
+        state["joints"] = joints or []
+    return state
+
+
+ASM_PLAN = plan(steps=ASM_STEPS)
+GOOD_PARTS = [{"component_name": "BoxUnit", "body_count": 1, "is_grounded": True},
+              {"component_name": "LidUnit", "body_count": 1, "is_grounded": False}]
+GOOD_JOINTS = [{"name": "LidHinge", "motion": "revolute",
+                "occurrence_one": "BoxUnit", "occurrence_two": "LidUnit"}]
+
+#: The assembly check's own sentences. Matched on these rather than on the
+#: word "part", which turns up in half the findings in this module — a filter
+#: that loose reported `bbox_fill` prose as an assembly defect and made the
+#: silence cases unfalsifiable.
+_ASM_MARKS = ("one undivided lump", "nothing says how these parts move",
+              "hold no geometry", "floats: nothing fixes")
+
+
+def _is_asm(finding):
+    return any(mark in finding.text for mark in _ASM_MARKS)
+
+
+def asm_only(findings):
+    return [f.text[:60] for f in findings if _is_asm(f)]
+
+
+check("a plan that builds parts, against a design with none, is reported",
+      "D9" in advisory(check_geometry(ASM_PLAN, asm_state())))
+check("  ...naming the lump rather than a measurement",
+      any("undivided lump" in f.text
+          for f in check_geometry(ASM_PLAN, asm_state()) if not f.blocking))
+check("a plan that states a joint and built none is reported",
+      any("nothing says how these parts move" in f.text
+          for f in check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, []))))
+check("a part that holds no geometry is reported",
+      any("hold no geometry" in f.text for f in check_geometry(
+          ASM_PLAN, asm_state([{"component_name": "LidUnit", "body_count": 0}]
+                              + GOOD_PARTS, GOOD_JOINTS))))
+check("an assembly with nothing grounded is reported",
+      any("floats" in f.text for f in check_geometry(
+          ASM_PLAN,
+          asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
+                    GOOD_JOINTS))))
+check("a correctly built assembly is SILENT",
+      not asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS))),
+      str(asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS)))))
+# SCOPED TO THE MARKERS, for `_action_findings`' reason. Every plan in the
+# logged record predates assemblies, and a check triggered on the WORDS would
+# be reading intent out of vocabulary hundreds of single-part plans use — with
+# no way to measure the false-positive rate, since the record holds no
+# assembly to measure against.
+check("a single-part plan is never asked about parts",
+      not asm_only(check_geometry(plan(), asm_state())))
+check("  ...even one whose prose is full of hinges and lids",
+      not asm_only(check_geometry(
+          plan(steps=["1. revolve the body", "2. add the hinged lid detail",
+                      "3. the two parts of the form meet at the waist"]),
+          asm_state())))
+# `components` ABSENT is an older add-in and is not the same claim as
+# `components: []`. Reading "could not tell" as "there are none" is what turns
+# a check into a false alarm on a build that is fine.
+check("a state from an add-in that cannot report parts stays silent",
+      not asm_only(check_geometry(ASM_PLAN, asm_state(has_key=False))))
+# THE CASE THAT MAKES THE SCOPING GUARD FALSIFIABLE. Every silence check above
+# passes with the marker scoping deleted outright, because a plan with no
+# markers and a state with no components reaches the same silence either way.
+# What separates them is a plan that never asked for an assembly meeting a
+# state that HAS one — leftovers in the document, or a part the plan does not
+# describe. Without the guard the grounded and empty-part checks both fire and
+# report a defect against a plan that never mentioned parts.
+check("a plan that never asked for parts is silent about the ones there are",
+      not asm_only(check_geometry(
+          plan(), asm_state([{"component_name": "Stray", "body_count": 0,
+                              "is_grounded": False},
+                             {"component_name": "Other", "body_count": 1,
+                              "is_grounded": False}], []))),
+      "a plan with no [make_component] marker is not making an assembly, so "
+      "the components in the document are not its to answer for")
+# EVERY state that produces an assembly finding, not just the first one. With
+# only the no-components case here, making the grounded finding blocking was a
+# mutation the suite MISSED — that branch never ran. A tier check has to walk
+# every branch that can speak.
+_ASM_CASES = [
+    asm_state(),                                              # no parts at all
+    asm_state(GOOD_PARTS, []),                                # no joint
+    asm_state([{"component_name": "LidUnit", "body_count": 0}] + GOOD_PARTS,
+              GOOD_JOINTS),                                   # an empty part
+    asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
+              GOOD_JOINTS),                                   # nothing grounded
+]
+check("nothing here blocks — the tier is for defects with a run behind them",
+      not [f for case in _ASM_CASES
+           for f in check_geometry(ASM_PLAN, case)
+           if f.blocking and _is_asm(f)],
+      "no logged run has ever built an assembly, so a blocking finding here "
+      "would spend a replan on a hypothesis")
+check("  ...and every one of those cases really does produce a finding",
+      all(asm_only(check_geometry(ASM_PLAN, case)) for case in _ASM_CASES),
+      "a tier check over cases that say nothing asserts nothing")
+# THE CALL SITE, which every check above would pass without. `_assembly_findings`
+# could be deleted from `check_geometry` outright and the function-level cases
+# would all still hold — the miss this project records for the settled-row chip
+# at `_settle` and `format_history` at `run_builder`.
+check("check_geometry actually CALLS it",
+      any("undivided lump" in f.text
+          for f in check_geometry(ASM_PLAN, asm_state())),
+      "every case above passes with the call site removed")
+
+from agents.design_knowledge import ASSEMBLY_FIT
+check("the planner is told what a part and a joint are",
+      ASSEMBLY_FIT in DESIGN_KNOWLEDGE)
+check("the REVIEWER is told too — it judges whether the design works",
+      ASSEMBLY_FIT in DESIGN_REVIEW_RUBRIC)
+check("the knowledge gives the clearance ladder the check cites",
+      "0.20 mm   slip fit" in ASSEMBLY_FIT)
+check("  ...and says a clearance is per side, never a diameter",
+      "PER SIDE" in ASSEMBLY_FIT)
+check("  ...and that exactly one part is grounded",
+      "grounded" in ASSEMBLY_FIT)
+
 raise SystemExit(report(min_checks=402))

@@ -357,6 +357,65 @@ snaps. A Ø12 bar on a 4 mm wall is correct and sinks 2 mm; a Ø12 bar sunk 6 mm
 is the same bar with the wrong embed.
 """
 
+ASSEMBLY_FIT = """
+AN OBJECT MADE OF SEVERAL PARTS IS SEVERAL PARTS, NOT ONE BODY WITH A LINE ON IT
+Everything else here sizes a single solid. A box with a lid, a hinged case, a
+knob on a shaft, a clamp that tightens: each is two or more pieces that are
+MADE separately and go together afterwards, and the difference is not
+cosmetic — a lid modelled as part of the box cannot be opened, printed or
+assembled, however correct its shape.
+    A PART is one piece that leaves the machine on its own. Give each one a
+        name, build its geometry, and declare it a part.
+    A JOINT is what one part is allowed to do relative to another. Two parts
+        that merely touch have no stated relationship at all.
+    Exactly ONE part is grounded — the base, the body, the frame. Everything
+        else is positioned relative to it.
+
+STATE THE MOTION, BECAUSE THE GEOMETRY CANNOT
+Two parts hinged together and two parts sitting next to each other are the
+same solids in the same places. Nothing measured about either body says which
+one you meant, so the plan has to.
+    rigid        bolted or bonded solid; no movement
+    revolute     a hinge — turns about one axis. A lid, a door, a linkage arm
+    slider       travels along one axis. A drawer, a rail, a tightening wedge
+    cylindrical  turns AND travels — a screw thread, a telescoping tube
+    ball         pivots freely about a point — a lamp head, a castor
+For anything that MOVES, say where the axis is and which way it points, and
+give the moving part somewhere to move to. A hinge whose lid fouls the box at
+30 degrees is a hinge that does not open.
+
+A CLEARANCE IS A REAL DIMENSION, AND ZERO IS NOT A FIT
+Two printed faces at the same nominal size do not slide, they weld — the
+process puts material where the drawing says a boundary is. Every mating
+feature therefore states a gap, PER SIDE, as a radius or face difference and
+never as a diameter:
+    0.10 mm   press fit — assembled once, with force, and stays
+    0.20 mm   slip fit — goes together by hand, locates firmly     ← default
+    0.35 mm   free fit — moves under load: a hinge pin, a shaft
+    0.50 mm+  loose — for a part that must never bind, and rattles
+Below 0.05 nothing an FDM machine resolves separates the two faces. Above
+about 1.0 per side the joint stops locating anything, which is what a locating
+feature is FOR. A hole for a fastener is the same idea by another name: a
+clearance hole for an M3 screw is Ø3.4, not Ø3.
+
+HOW PARTS ARE HELD TOGETHER — PICK ONE AND SIZE IT
+    Pin and socket   the general locator. Pin Ø4-8 on small work, length
+                     1.5-2 x its own diameter, socket bored 0.5 mm deeper than
+                     the pin is long so the parts close on their own faces
+                     rather than on the pin's end.
+    Lip and groove   a rim on one part sitting in a channel on the other.
+                     Seals and locates a whole perimeter at once.
+    Screw boss       a pillar with a pilot hole, for a real fastener. Boss
+                     outer Ø = 2-2.5 x the screw, wall >= the part's own.
+    Slot             the join that can be ADJUSTED after it is made. Width is
+                     the fastener's clearance diameter; length is the travel.
+Two or more locators stop a part rotating; ONE pin is a pivot, not a fixing.
+
+NOTHING HERE OVERRIDES THE PART'S OWN RULES
+A part in an assembly is still a part: its walls, members, edges and stance are
+sized by every rule above. An assembly adds constraints, it does not relax any.
+"""
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Object families — typical real-world dimensions, so nothing is invented cold
 # ═══════════════════════════════════════════════════════════════════════════
@@ -834,6 +893,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     FUNCTIONAL_FIT,
     ATTACHMENT,
     MEMBER_STRENGTH,
+    ASSEMBLY_FIT,
     HUMAN_FACTORS,
     PROPORTION_LIBRARY,
     SIGNATURE_MOVES,
@@ -855,6 +915,7 @@ DESIGN_REVIEW_RUBRIC = "\n".join([
     PROPORTION,
     HUMAN_FACTORS,
     MEMBER_STRENGTH,
+    ASSEMBLY_FIT,
     PROPORTION_LIBRARY,
     EDGE_TREATMENT,
 ])
@@ -869,6 +930,7 @@ __all__ = [
     "FUNCTIONAL_FIT",
     "ATTACHMENT",
     "MEMBER_STRENGTH",
+    "ASSEMBLY_FIT",
     "DESIGN_DEFECTS",
     "PROPORTION",
     "PROPORTION_LIBRARY",
