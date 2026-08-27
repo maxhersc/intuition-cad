@@ -417,6 +417,29 @@ CATALOG_GROUPS = [
                    "origin_x_mm": -30, "origin_y_mm": 0, "origin_z_mm": 10,
                    "axis": "y"}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
+    # ONE loose body and NO parts, which is the whole assertion: this group
+    # files a part and then takes it apart again, so a correct run ends with
+    # the geometry back where every other action can reach it.
+    #
+    # It exists because filing is a ONE-WAY DOOR for the other 15 actions —
+    # they all find their body in `root.bRepBodies`, and `make_component`
+    # moves it out. That matters most on a REBUILD: `build_and_review` runs
+    # analysis, then critique, then builds again on the same document, so a
+    # design that has filed its parts meets this every time a reviewer asks
+    # for a change.
+    #
+    # THE FOURTH STEP IS THE POINT. Unfiling that "worked" while leaving the
+    # bodies inside the component reports success and sends the next step
+    # back to `no body named X`; the fillet afterwards is what proves the body
+    # is genuinely reachable again rather than merely reported as such.
+    ("an assembly taken apart again: file a part, unfile it, then edit it", 1, [
+        ("extrude_rectangle", {"body_name": "Panel", "length_mm": 50,
+                               "width_mm": 30, "height_mm": 8}),
+        ("make_component", {"component_name": "PanelUnit",
+                            "body_names": "Panel"}),
+        ("unfile_component", {"component_name": "PanelUnit"}),
+        ("fillet_edges", {"body_name": "Panel", "radius_mm": 2}),
+    ]),
 ]
 
 

@@ -2641,6 +2641,116 @@ if {grounded} == "yes":
 ''',
     ),
     Action(
+        id="unfile_component",
+        purpose="Bring a part's bodies back out into the root so they can be "
+                "changed again — the inverse of make_component.",
+        planner_note="Only needed when a part that has already been filed has "
+                     "to be modified. Plan the geometry BEFORE the "
+                     "[make_component] step and this is never required; it "
+                     "exists because a review can ask for a change after the "
+                     "parts are made, and every other action reaches bodies "
+                     "in the root only.",
+        expect="the root gains this part's bodies, the part itself is gone, "
+               "and the bodies can be cut, filleted and shelled again",
+        tags=("assembly",),
+        slots=(
+            Slot("component_name", "name", "the part to dissolve"),
+        ),
+        template='''\
+occ = None
+for o in root.occurrences:
+    try:
+        if o.component.name == {component_name} or o.name == {component_name}:
+            occ = o
+            break
+    except Exception:
+        continue
+if occ is None:
+    have = []
+    for o in root.occurrences:
+        try:
+            have.append(o.component.name)
+        except Exception:
+            pass
+    raise ValueError(
+        f"no part named {component_name}; the design holds {{have}}. A body "
+        f"loose in the root is not a part and does not need unfiling")
+names = []
+for b in occ.bRepBodies:
+    try:
+        names.append(b.name)
+    except Exception:
+        pass
+if not names:
+    raise ValueError(
+        f"{component_name} holds no bodies, so there is nothing to bring "
+        f"back. An empty part is a make_component that did not take")
+before = root.bRepBodies.count
+# THE API FOR THIS IS NOT ONE CALL, AND WHICH ONE WORKS IS NOT KNOWN HERE.
+# `moveToComponent` is documented as taking an Occurrence, and the root is a
+# Component rather than an occurrence of one, so the obvious spelling may
+# simply be refused. Both plausible routes are tried and the RESULT IS
+# COUNTED — a body that did not come back must not be reported as one that
+# did, which is the failure `make_component` guards on the way in and
+# `documents.add()` taught this project on a different call entirely.
+moved, failed = [], []
+for name in names:
+    body = None
+    for b in occ.bRepBodies:
+        if b.name == name:
+            body = b
+            break
+    if body is None:
+        failed.append(name)
+        continue
+    ok = False
+    for attempt in ("move", "copy"):
+        try:
+            if attempt == "move":
+                body.moveToComponent(root)
+            else:
+                copy = body.copyToComponent(root)
+                if copy is not None:
+                    try:
+                        copy.name = name
+                    except Exception:
+                        pass
+                    body.deleteMe()
+            ok = True
+            break
+        except Exception:
+            continue
+    (moved if ok else failed).append(name)
+after = root.bRepBodies.count
+print(f"unfiled {component_name}: {{moved}} back to the root; "
+      f"root bodies {{before}} -> {{after}}")
+# COUNTED, NEVER TRUSTED. Both calls above can return without raising and
+# without having moved anything, and a part reported as dissolved whose
+# bodies are still inside it sends the next step back to the same dead end
+# with the error that started all this — "no body named X".
+if after != before + len(names):
+    raise ValueError(
+        f"unfiling {component_name} was meant to return {{len(names)}} "
+        f"bodies ({{names}}) to the root and it went from {{before}} to "
+        f"{{after}}. This Fusion refused both ways of moving a body out of a "
+        f"component, so the part cannot be modified in place. Build the "
+        f"replacement geometry as NEW bodies in the root and file them as a "
+        f"new part instead of trying to edit this one")
+if failed:
+    raise ValueError(
+        f"{{failed}} could not be brought back out of {component_name}")
+# The part is empty now, and an empty part is itself a reported defect — so
+# it is removed rather than left behind as the residue of a repair.
+try:
+    occ.deleteMe()
+    print(f"{component_name} is gone; its bodies are loose in the root again")
+except Exception as exc:
+    print(f"NOTE: {component_name} is empty but could not be removed "
+          f"({{exc}}). Its bodies are back in the root and can be worked on; "
+          f"file them into a NEW part rather than this one.")
+''',
+    ),
+    Action(
         id="joint",
         purpose="Connect two parts with a stated MOTION — rigid, or a hinge, "
                 "slide, screw axis or ball.",

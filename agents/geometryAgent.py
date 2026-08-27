@@ -530,6 +530,15 @@ SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
       3. `run_action make_component` once per part, naming its bodies
       4. `run_action joint` to say how the parts move
 
+  FILING IS A ONE-WAY DOOR, AND THE ERROR YOU GET IS MISLEADING. Once a body
+  is in a part, every other action reports `no body named X` — which is FALSE.
+  The body is in the design; it is just no longer in the root. Do NOT read
+  that as "it was never built" and build it again: a second body of the same
+  name is a duplicate, not a fix. To change a part that has already been
+  filed, `run_action unfile_component` brings its bodies back to the root,
+  and you file them again afterwards. This is what a REBUILD after a review
+  usually needs, because by then the parts are already made.
+
   TWO BODIES AT THE SAME PLACE ARE NOT AN ASSEMBLY, THEY ARE A COLLISION.
   Every body-maker centres on the origin unless told otherwise, so a second
   part built with the defaults occupies the first. `extrude_rectangle` and

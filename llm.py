@@ -2052,6 +2052,50 @@ def explain_fusion_error(error: str, script: str = "",
             "it up by index afterwards."
         )
 
+    # "no body named 'Lid'" IS A LIE ONCE ASSEMBLIES EXIST, and it is the most
+    # expensive kind of lie this project keeps meeting: a message that names
+    # neither the real cause nor anything to act on.
+    #
+    # 15 of the 22 catalog actions find their body with `root.bRepBodies`, and
+    # every one of them says "no body named X" when it is not there. After
+    # `make_component` files a part, the body is very much still in the design
+    # — it is inside a component — so the message is false, and the obvious
+    # response to it is the destructive one: build the body again, which
+    # leaves a duplicate beside the original.
+    #
+    # It bites hardest exactly where it costs most. `build_and_review` runs
+    # analysis, then critique, then REBUILD, on the same document — so every
+    # rebuild of a design that has filed its parts meets this, and the review
+    # loop is the mechanism the whole budget architecture exists to protect.
+    #
+    # Answered from the state rather than by parsing the message, which makes
+    # it general: any action that names a body in its error gets the truth,
+    # including ones not written yet. The answer is already on disk when the
+    # error arrives, so this costs no agent call — the same push-knowledge
+    # bargain `param name is not valid` above already makes.
+    filed = [b for b in ((state or {}).get("bodies") or [])
+             if isinstance(b, dict) and b.get("component")]
+    named = [b for b in filed if str(b.get("name") or "\x00") in text]
+    if named and re.search(r"no body named|EXISTING bodies|loose in the root",
+                           text):
+        where_filed = ", ".join(
+            f"'{b.get('name')}' is inside the part '{b.get('component')}'"
+            for b in named)
+        loose = [b.get("name", "?") for b in ((state or {}).get("bodies") or [])
+                 if isinstance(b, dict) and not b.get("component")]
+        notes.append(
+            f"THE BODY EXISTS — it is filed into a part, not missing. "
+            f"{where_filed}. Actions reach bodies that are LOOSE IN THE ROOT, "
+            f"and `make_component` moved this one out, so it can no longer be "
+            f"cut, filleted or shelled where it is. Do NOT build it again: a "
+            f"second body of the same name is a duplicate, not a fix. Either "
+            f"`run_action unfile_component` to bring the part's bodies back "
+            f"to the root, change them, and file the part again — or, if this "
+            f"change belongs in the first build, make it BEFORE the "
+            f"make_component step. "
+            + (f"Loose in the root right now: {', '.join(loose)}."
+               if loose else "Nothing is loose in the root right now."))
+
     not_callable = re.search(r"'(\w+)' object is not callable", text)
     if not_callable:
         member = ""

@@ -827,6 +827,98 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
     findings += _self_consistency_findings(plan, intent, envelope)
     findings += _action_findings(plan)
     findings += _clearance_findings(plan)
+    findings += _filing_order_findings(plan)
+    return findings
+
+
+#: Actions that reach their bodies through `root.bRepBodies`, so a body filed
+#: into a part is out of their reach. Derived from the catalog rather than
+#: listed by hand: an action added later gets this check for free, and one
+#: renamed cannot leave a stale name behind here.
+def _root_scoped_actions() -> set[str]:
+    scoped = set()
+    for action in fusion_actions.ACTIONS:
+        if action.id in ("make_component", "unfile_component", "joint"):
+            continue
+        slot = next((s for s in action.slots
+                     if s.kind in ("name", "namelist")), None)
+        if slot is None:
+            continue
+        scoped.add(action.id)
+    return scoped
+
+
+def _filing_order_findings(plan: dict | None) -> list[Finding]:
+    """A step that modifies a body the plan has already filed into a part.
+
+    FILING IS A ONE-WAY DOOR FOR EVERY OTHER ACTION. 15 of the catalog's
+    actions find their body with `root.bRepBodies`, and `make_component` moves
+    it out of the root — so a plan that files a part and then fillets, shells
+    or cuts one of its bodies has written a step that cannot run. The error it
+    gets is `no body named X`, which is FALSE (the body is in the design, just
+    inside a component) and whose obvious reading is that the body was never
+    built, so the recovery a builder reaches for is to build it again and
+    leave a duplicate.
+
+    CAUGHT AT THE GATE, which is the whole point: this costs no agent call and
+    no build step, where meeting it in the builder costs a step at the
+    measured 50-1000 s plus whatever the duplicate then confuses. That is the
+    same argument `_action_findings` makes for checking action ids here.
+
+    ADVISORY, like every other assembly check, and for the same reason: no
+    logged run has ever built an assembly, so there is no observed case behind
+    it. The ordering claim itself is certain — it follows from where the
+    actions look — but the tier is set by the record, not by confidence.
+
+    Scoped to plans that mark their steps, so it can only ever speak about a
+    plan that has said outright which action each step performs.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    if not lines:
+        return []
+
+    scoped = _root_scoped_actions()
+    filed: dict[str, int] = {}          # body name -> the step that filed it
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = fusion_actions.actions_named(line)
+        if not named:
+            continue
+        # A body name is any quoted or backticked token in the step. Read the
+        # step's own words rather than a slot table, because a plan's steps
+        # are prose by design and always have been.
+        words = set(re.findall(r"['\"`]([A-Za-z_][\w .\-]*)['\"`]", line))
+        if "unfile_component" in named:
+            # The way back, and the record is cleared WHOLESALE rather than
+            # for the names this step happens to mention. An unfile step names
+            # the PART, and a plan's steps are prose — there is no reliable way
+            # to tell from them which quoted word is a part and which is one of
+            # its bodies. Clearing everything can only ever make this check
+            # quieter, which is the right direction to be wrong in for a check
+            # whose whole risk is reporting a fault in a correct plan.
+            filed.clear()
+            continue
+        if "make_component" in named:
+            for word in words:
+                filed.setdefault(word, index)
+            continue
+        if not (set(named) & scoped):
+            continue
+        for word in sorted(words & set(filed)):
+            findings.append(Finding(
+                "D9",
+                f"step {index} works on '{word}', which step {filed[word]} "
+                f"already filed into a part. Every action except the assembly "
+                f"ones finds its body in the ROOT, and make_component moves it "
+                f"out — so this step cannot run, and the error it gets says "
+                f"'no body named {word}', which reads as the body never having "
+                f"been built. Do the geometry BEFORE the make_component step, "
+                f"or add an [unfile_component] step to bring the part's bodies "
+                f"back first.",
+                blocking=False))
     return findings
 
 
