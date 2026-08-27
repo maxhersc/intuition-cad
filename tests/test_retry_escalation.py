@@ -538,4 +538,69 @@ else:
           "closest real member is `modelParameters`" not in params,
           params[-260:])
 
+
+section("`no body named X` is a LIE once a part has been filed")
+# 15 of the 22 catalog actions find their body with `root.bRepBodies`, and
+# `make_component` moves it out — so after a part is filed every one of them
+# reports "no body named X" about a body that is very much still in the
+# design. The obvious reading is "it was never built", and the recovery that
+# follows is to build it again and leave a duplicate.
+#
+# It bites hardest where it costs most: `build_and_review` runs analysis, then
+# critique, then REBUILDS on the same document, so every rebuild of a design
+# that has filed its parts meets this.
+_FILED_STATE = {"bodies": [
+    {"name": "Lid", "component": "LidUnit"},
+    {"name": "Base", "component": "BaseUnit"},
+    {"name": "Scratch", "component": None},
+]}
+filed = llm.explain_fusion_error("ValueError: no body named 'Lid'",
+                                 state=_FILED_STATE)
+check("the harness says the body EXISTS rather than repeating the error",
+      "THE BODY EXISTS" in filed, filed[:200])
+check("  ...and names the part it is inside",
+      "inside the part 'LidUnit'" in filed, filed[:200])
+check("  ...and says not to build it again",
+      "duplicate, not a fix" in filed, filed[:300])
+check("  ...and names the way back",
+      "unfile_component" in filed, filed[:300])
+check("  ...and lists what IS reachable, so the next step has somewhere to go",
+      "Scratch" in filed, filed[:400])
+# The direction that matters most: a design with no assembly in it must read
+# exactly as it always did. Every logged run in the record is that design.
+plain = llm.explain_fusion_error(
+    "ValueError: no body named 'Mug'",
+    state={"bodies": [{"name": "Mug", "component": None}]})
+check("a design with nothing filed says nothing new",
+      "THE BODY EXISTS" not in plain, plain[:200])
+check("  ...and neither does one from an add-in that cannot report parts",
+      "THE BODY EXISTS" not in llm.explain_fusion_error(
+          "ValueError: no body named 'Mug'",
+          state={"bodies": [{"name": "Mug"}]}))
+# Answered from the STATE rather than by parsing the message, which is what
+# makes it general — `pin_socket` and `combine` word their failure completely
+# differently and both get the same answer.
+for _phrasing in ("pin_socket needs two EXISTING bodies in the root; the "
+                  "design holds ['Scratch']. Missing: Lid",
+                  "make_component needs bodies that are loose in the root; "
+                  "['Lid'] are not there"):
+    check("  ...whatever wording the action used",
+          "THE BODY EXISTS" in llm.explain_fusion_error(
+              _phrasing, state=_FILED_STATE), _phrasing[:60])
+# An unrelated error must not pick this up just because a filed body exists.
+check("an error that names no filed body is left alone",
+      "THE BODY EXISTS" not in llm.explain_fusion_error(
+          "RuntimeError: 3 : Bad index parameter", state=_FILED_STATE))
+# AND THE CASE THAT MAKES THE SCOPING FALSIFIABLE. The check above passes with
+# the phrasing scope deleted outright, because that error names no body at
+# all. What separates them is a failure that DOES name a filed body and is not
+# a lookup failure — a fillet that could not be applied to a part that is
+# perfectly reachable. Without the scope this answers "THE BODY EXISTS" to a
+# builder whose problem is the radius, which is a confident wrong diagnosis.
+check("a real failure ON a filed body is not re-read as a lookup failure",
+      "THE BODY EXISTS" not in llm.explain_fusion_error(
+          "RuntimeError: 3 : the fillet radius is too large for the edges "
+          "selected on 'Lid'", state=_FILED_STATE),
+      "only a body LOOKUP failure means the body is out of reach")
+
 raise SystemExit(report(min_checks=95))

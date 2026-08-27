@@ -522,6 +522,14 @@ before = root.bRepBodies.count
 root.bRepBodies.itemByName('LidPlate').moveToComponent(occ)
 print('root', before, '->', root.bRepBodies.count, 'part holds', occ.bRepBodies.count)
 
+# FILING IS A ONE-WAY DOOR AND THE ERROR IS MISLEADING. Once a body is in a
+# part, everything else reports "no body named X" -- which is FALSE, the body
+# is in the design and merely not in the root. Do NOT read that as "never
+# built" and build it again; a second body of the same name is a duplicate,
+# not a fix. Bring the part's bodies back before changing them, and file them
+# again afterwards. A REBUILD after a review usually needs this, because by
+# then the parts are already made.
+
 # A CLEARANCE IS A REAL DIMENSION AND ZERO IS NOT A FIT. Two printed faces at
 # the same nominal size weld together. State the gap PER SIDE, as a radius or
 # face difference and never as a diameter: 0.1 press, 0.2 slip, 0.35 free.

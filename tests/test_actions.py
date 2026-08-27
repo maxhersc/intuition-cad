@@ -118,6 +118,9 @@ SAMPLE = {
               "component_two": "Lid", "motion": "revolute",
               "origin_x_mm": -30, "origin_y_mm": 12, "origin_z_mm": 40,
               "axis": "x"},
+    # The way back out of a part. One slot, and the action is the inverse of
+    # make_component above.
+    "unfile_component": {"component_name": "LidUnit"},
     # A locating pin with a NON-DEFAULT clearance, so a template that ignored
     # the slot and hardcoded 0.2 renders differently.
     "pin_socket": {"pin_body": "Base", "socket_body": "Cap",
@@ -3163,6 +3166,107 @@ check("a grounding that FAILED is raised, never swallowed",
       _e is not None and "could not be grounded" in str(_e), f"{_e}")
 check("  ...and says what goes wrong next if it is ignored",
       _e is not None and "floats" in str(_e), f"{_e}")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("unfile_component counts the bodies back rather than trusting the call")
+# Filing is a ONE-WAY DOOR for the other 15 actions — they all find their body
+# in `root.bRepBodies`. This is the way back, and it matters most on a REBUILD:
+# build_and_review runs analysis, then critique, then builds again on the same
+# document, so a design that has filed its parts meets it every time a
+# reviewer asks for a change.
+#
+# THE API FOR IT IS NOT KNOWN HERE. `moveToComponent` is documented as taking
+# an Occurrence and the root is a Component, so the obvious spelling may
+# simply be refused; the template tries both plausible routes. What the test
+# pins is not which one works — that needs real Fusion — but that a move which
+# did NOT happen is reported rather than assumed.
+
+
+def _run_unfile(bodies=("Panel",), moves=True, root_before=0,
+                delete_fails=False):
+    printed = []
+    root_count = {"n": root_before}
+
+    class Body:
+        def __init__(self, name):
+            self.name = name
+
+        def moveToComponent(self, _target):
+            if not moves:
+                raise RuntimeError("3 : cannot move a body to the root")
+            root_count["n"] += 1
+
+        def copyToComponent(self, _target):
+            if not moves:
+                raise RuntimeError("3 : copy refused as well")
+            root_count["n"] += 1
+            return Body(self.name)
+
+        def deleteMe(self):
+            return True
+
+    made = [Body(n) for n in bodies]
+
+    class Occ:
+        name = "PanelUnit"
+
+        def __init__(self):
+            self.component = _Stub()
+            self.component.name = "PanelUnit"
+            self.bRepBodies = made
+
+        def deleteMe(self):
+            if delete_fails:
+                raise RuntimeError("3 : the occurrence is referenced")
+            return True
+
+    class RootBodies:
+        @property
+        def count(self):
+            return root_count["n"]
+
+    root = _Stub()
+    root.occurrences = [Occ()]
+    root.bRepBodies = RootBodies()
+    env = {"root": root, "adsk": _Stub(),
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    code = fusion_actions.render(fusion_actions.get("unfile_component"),
+                                 {"component_name": "PanelUnit"})
+    try:
+        exec(compile(code, "<unfile>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+_p, _e = _run_unfile(bodies=("Panel",))
+check("a part whose bodies came back is accepted", _e is None, f"{_e}")
+check("  ...and the part itself is removed, not left behind empty",
+      any("is gone" in ln for ln in _p), f"{_p}")
+_p, _e = _run_unfile(bodies=("Panel", "Boss"))
+check("every body of a multi-body part comes back", _e is None, f"{_e}")
+# THE CASE THE WHOLE TEMPLATE EXISTS FOR. Both calls can return without
+# raising and without having moved anything, and a part reported as dissolved
+# whose bodies are still inside it sends the next step straight back to the
+# `no body named X` that started all this.
+_p, _e = _run_unfile(moves=False)
+check("a move that did NOT happen is refused, not reported as done",
+      _e is not None and "refused both ways" in str(_e), f"{_e}")
+check("  ...and names what to do instead of editing in place",
+      _e is not None and "as a new part" in str(_e), f"{_e}")
+_p, _e = _run_unfile(bodies=())
+check("a part with no bodies in it is refused",
+      _e is not None and "nothing to bring back" in str(_e), f"{_e}")
+# A part that could not be deleted is a NOTE, not a failure: the bodies are
+# back in the root, which is the thing the caller actually needed.
+_p, _e = _run_unfile(delete_fails=True)
+check("a part that could not be removed still reports the bodies as back",
+      _e is None and any("could not be removed" in ln for ln in _p), f"{_p}")
+_code = fusion_actions.render(fusion_actions.get("unfile_component"),
+                              {"component_name": "Nope"})
+check("a part that does not exist names what the design does hold",
+      "the design holds" in _code)
 check("the joint count is compared before and after",
       "count_before" in _joint_code and "root.joints.count" in _joint_code)
 # adsk enum members are resolved by name with an explicit failure, never

@@ -2298,6 +2298,62 @@ check("check_geometry actually CALLS it",
           for f in check_geometry(ASM_PLAN, asm_state())),
       "every case above passes with the call site removed")
 
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("filing a part is a one-way door for every other action")
+# 15 of the catalog's actions find their body with `root.bRepBodies`, and
+# make_component moves it out — so a plan that files a part and THEN fillets,
+# shells or cuts one of its bodies has written a step that cannot run. The
+# error is `no body named X`, which is false and reads as "never built", so
+# the recovery a builder reaches for is to build it again and leave a
+# duplicate beside the original.
+def order(*steps):
+    return plan(steps=list(steps))
+
+
+BUILD = "1. [extrude_rectangle] build the box 'Base'"
+FILE_ = "2. [make_component] file 'Base' into the part BaseUnit"
+EDIT = "3. [fillet_edges] round the top edges of 'Base' R2"
+
+check("a step that edits a body already filed is reported",
+      "D9" in advisory(check_plan(order(BUILD, FILE_, EDIT))))
+check("  ...naming both steps, so the fix is obvious",
+      any("step 3" in f.text and "step 2" in f.text
+          for f in check_plan(order(BUILD, FILE_, EDIT))),
+      str([f.text[:80] for f in check_plan(order(BUILD, FILE_, EDIT))]))
+check("  ...and warning against building the body again",
+      any("no body named" in f.text and "never having" in f.text
+          for f in check_plan(order(BUILD, FILE_, EDIT))))
+# The correct order is SILENT — this is the ordinary way to write the plan,
+# and reporting it would be a fault raised against correct work.
+check("editing BEFORE filing is silent",
+      not [f for f in check_plan(order(BUILD, EDIT, FILE_))
+           if "already filed" in f.text])
+check("  ...and so is a plan that unfiles the part first",
+      not [f for f in check_plan(order(
+          BUILD, FILE_, "3. [unfile_component] dissolve BaseUnit",
+          "4. [fillet_edges] round 'Base' R2")) if "already filed" in f.text])
+check("a plan with no markers is never asked about filing order",
+      not [f for f in check_plan(order("1. build the box", "2. fillet it"))
+           if "already filed" in f.text])
+check("a single-part plan is untouched by it",
+      not [f for f in check_plan(plan()) if "already filed" in f.text])
+check("it never blocks — the tier is set by the record, not by confidence",
+      "D9" not in blocking(check_plan(order(BUILD, FILE_, EDIT))))
+# The action list is DERIVED from the catalog rather than written out here, so
+# an action added later is covered the day it lands and one renamed cannot
+# leave a stale name behind.
+import fusion_actions as _fa_order  # noqa: E402
+_scoped = design_checks._root_scoped_actions()
+check("the root-scoped list is derived from the catalog",
+      "fillet_edges" in _scoped and "shell_body" in _scoped
+      and "cut_pocket" in _scoped, str(sorted(_scoped))[:120])
+check("  ...and the assembly actions are excluded from it",
+      not ({"make_component", "unfile_component", "joint"} & _scoped),
+      "these three are the ones that legitimately act on a filed part")
+check("  ...and every id in it is a real action",
+      not (_scoped - set(_fa_order.ids())))
+
 from agents.design_knowledge import ASSEMBLY_FIT
 check("the planner is told what a part and a joint are",
       ASSEMBLY_FIT in DESIGN_KNOWLEDGE)

@@ -2356,12 +2356,12 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds twenty-two: `user_parameters`, `revolve_profile`,
+  holds twenty-three: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
-  `make_component`, `joint`, `pin_socket`. **This list is checked against `fusion_actions.ids()` by
+  `make_component`, `unfile_component`, `joint`, `pin_socket`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -3042,9 +3042,9 @@ replan on a hypothesis — the argument `_spec_conflict_findings` and
 
 **No assembly action has been executed against real Fusion.** There was none
 available in the session that wrote them. What IS proven is narrower and worth
-stating exactly: all 22 templates render, parse, and pass `check_script`; the
+stating exactly: all 23 templates render, parse, and pass `check_script`; the
 arithmetic and every outcome guard are executed against stubs in
-`test_actions`; and 25 mutations of the new mechanisms were confirmed to fail
+`test_actions`; and 35 mutations of the new mechanisms were confirmed to fail
 the suite — including four that were MISSED on the first pass and are recorded
 in that module (a grep for the joint's move-check that its own explanatory
 COMMENT satisfied, a fake that read a block's landing off the arguments rather
@@ -3073,6 +3073,116 @@ new checks are silent across every corner of every family range in
 `test_design_checks`' existing false-positive sweep, and silent on plans whose
 prose is full of hinges and lids. Replay them over a real record before
 promoting any of this to blocking.
+
+### Filing a part is a ONE-WAY DOOR, and the error says the opposite
+
+Found by auditing what had just been shipped rather than by a run, and it is
+the defect the assembly work introduced. **15 of the 23 actions find their
+body with `root.bRepBodies`**, and `make_component` moves it out — so once a
+part is filed, every one of them answers `no body named 'Lid'`.
+
+That message is **false**. The body is in the design; it is no longer in the
+root. And the obvious reading of it is the destructive one: a builder told a
+body does not exist builds it again, which leaves a duplicate beside the
+original rather than fixing anything.
+
+**It bites exactly where it costs most.** `build_and_review` runs analysis,
+then critique, then **rebuilds on the same document** — so every rebuild of a
+design that has filed its parts meets this, and the review loop is the
+mechanism this file's whole budget architecture exists to protect. A critique
+saying "make the lid thicker" was unactionable by construction.
+
+Three answers, at three different costs, and the order is deliberate:
+
+- **The error tells the truth, for no agent call.** `explain_fusion_error`
+  reads the state — which now carries each body's `component` — and answers
+  with where the body actually is, that a second body of the same name is a
+  duplicate rather than a fix, the way back, and what *is* loose in the root
+  so the next step has somewhere to go. Answered from the STATE rather than by
+  parsing the message, which is what makes it general: `pin_socket` and
+  `combine` word their failures completely differently and both get it, as
+  will any action written later. This is the push-knowledge bargain
+  `param name is not valid` already makes — the answer is on disk before the
+  error arrives.
+  **Scoped to a body LOOKUP failure**, and that scoping is load-bearing: a
+  fillet that fails on a filed body for a radius reason names that body too,
+  and without the scope the harness answers "THE BODY EXISTS" to a builder
+  whose problem is the radius. Every check written against the diagnosis
+  passes with the scope deleted, because the obvious negative case (`Bad index
+  parameter`) names no body at all; the case that catches it is a real failure
+  *on* a filed body.
+- **`unfile_component` is the way back**, and the inverse of `make_component`.
+  **The Fusion API for it is not known here**: `moveToComponent` is documented
+  as taking an Occurrence and the root is a Component, so the obvious spelling
+  may simply be refused. Both plausible routes are tried and the result is
+  **counted** — a part reported as dissolved whose bodies are still inside it
+  sends the next step straight back to the error that started this. When
+  neither route works it says so and names what to do instead (build the
+  replacement as new bodies and file a new part), rather than reporting a move
+  that did not happen. A part that could not be *deleted* afterwards is a NOTE
+  and not a failure: the bodies are back in the root, which is what the caller
+  needed.
+- **`_filing_order_findings` catches it at the GATE**, where it costs no agent
+  call and no build step — a plan whose step 6 fillets a body its step 4 filed
+  has written a step that cannot run, and that is arithmetic over the markers
+  rather than an inference. The root-scoped action list is **derived from the
+  catalog** rather than written out, so an action added later is covered the
+  day it lands and a renamed one cannot leave a stale name behind. An
+  `[unfile_component]` step clears the record **wholesale** rather than for
+  the names it mentions: an unfile step names the PART, a plan's steps are
+  prose, and there is no reliable way to tell which quoted word is a part and
+  which is one of its bodies — clearing everything can only make the check
+  quieter, which is the right direction to be wrong in.
+  Advisory like every other assembly check. The ordering claim itself is
+  certain — it follows from where the actions look — but the tier is set by
+  the record and no logged run has ever built an assembly.
+
+Both cheatsheets carry it as a fundamentals section, outside any `<<recipe:>>`
+region, because `run_script` is the ordinary path and a rebuild is exactly
+when a builder writing by hand meets this.
+
+`fusion_selftest.py` gains the group that would prove the remedy: build a
+body, file it, unfile it, **and then fillet it** — expecting **1 loose body
+and no parts**. The fillet is the point. An unfile that "worked" while leaving
+the bodies inside the component reports success and is only caught by the next
+step failing, so the group ends with the operation that needs the body to be
+genuinely reachable rather than merely reported as such. **That group has not
+been run.**
+
+### The per-part budget was measured and NOT built
+
+The obvious next worry after the actions landed was that `MAX_PHASE_BUILDER_STEPS`
+is a per-PHASE budget while an assembly is several parts, so the step cap
+should scale with the part count. **The arithmetic says otherwise, and it says
+so decisively:**
+
+| | |
+|---|---|
+| `MAX_PHASE_BUILDER_STEPS` | 90 |
+| one geometry phase at the record's 50.8 s/call | 4572 s — **85%** of the run budget |
+| steps `DEFAULT_RUN_SECONDS` actually affords, whole run | **106** |
+| assembly overhead, 2 parts (2 files + 1 joint) | 3 steps, **2.8%** |
+| assembly overhead, 3 parts | 5 steps, **4.7%** |
+
+Two things follow. **The step cap is not the binding constraint and has not
+been for a long time** — the clock affords 106 steps for the entire run and
+geometry alone is allowed 90, so the wall clock fires first whether the design
+has one part or three. Scaling the cap per part would change nothing at all.
+And **the per-part overhead is noise**: one `make_component` per part plus a
+joint between them is 3–5 steps against a 90-step phase. An assembly is not
+3x the work; it is the same bodies plus a handful of filing steps.
+
+So the thing that actually needed fixing was never the SIZE of the budget, it
+was what the run is left holding when the clock fires — and that is the
+one-way-door problem above, not a number. A build stopped mid-assembly leaves
+some bodies filed and some loose; before the state export those parts were
+invisible, and before the truthful error the next step could not tell a filed
+body from a missing one. Both are now reported.
+
+Whether the clock itself needs raising for a multi-part design is a question
+for real runs. Raising it here would be a threshold with no observed case
+behind it, which is the objection this file already records against
+`STALL_NO_PROGRESS_SCRIPTS` and against mandatory markers.
 
 Two further limits worth knowing. `joint` covers rigid, revolute, slider,
 cylindrical and ball — `planar` and `pin_slot` take two direction arguments
