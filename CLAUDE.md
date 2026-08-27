@@ -2269,11 +2269,11 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds sixteen: `user_parameters`, `revolve_profile`,
+  holds seventeen: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `shell_body`,
   `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`,
-  `groove`, `clear_void`, `counterbore`, `combine`, `pattern_rectangular`,
-  `loft`. **This list is checked against `fusion_actions.ids()` by
+  `groove`, `flute_band`, `clear_void`, `counterbore`, `combine`,
+  `pattern_rectangular`, `loft`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -2302,6 +2302,38 @@ be true and so "succeeded" having done nothing.
   entirely healthy, and by then `body` no longer names the thing that was
   measured. That is `shell_body`'s own signature arriving through a different
   action.
+- **`flute_band` is the move the knowledge asks four families for and nothing
+  could build.** `SIGNATURE_MOVES` wants a fluted or knurled grip band on a
+  Tumbler (8–12 flutes, ~1.5 deep), vertical flutes on a Vase, a faceted band
+  on a Bottle, a knurl on a cap — every one of them N copies around an axis,
+  against a catalog whose only pattern was RECTANGULAR. So the section above on
+  the signature could ask every plan to commit to a considered detail while the
+  detail it uses as its own worked example was unbuildable through an action.
+  It cuts flutes in or raises ribs out between two heights, and it takes
+  `surface_dia_mm` for the reason `groove`, `sweep_handle` and `clear_void` all
+  do: a tapered body has a different diameter at every height, and reading the
+  bounding box gives the widest.
+  **It places its own flutes rather than asking Fusion to pattern them**, and
+  that is deliberate rather than incidental: `pattern_rectangular` records this
+  installation returning **6 elements for a 2×1 request**, reproduced with no
+  project code in the way, so the one repetition primitive the catalog has is
+  known-unreliable here. A loop that positions each circle itself cannot be off
+  by a factor nobody controls.
+  Four outcome guards, and the interesting ones are the two the VOLUME cannot
+  see — the shape this file keeps meeting. A cut is *supposed* to remove
+  material, so "it removed some" says nothing about whether it removed the
+  right thing: a band cut past the wall severs the body (**count**) or opens
+  the cavity to the outside (**genus**, the rule `cut_pocket` and `clear_void`
+  already carry — a blind cut must not change the topology), and both read
+  perfectly healthy as a volume drop. The third is upstream of the solve and is
+  the one with no downstream detector at all: **overlapping flutes MERGE into
+  fewer profiles**, so a part asked for twelve comes out with six, the volume
+  still moves, the body count still holds, and every measured check passes it.
+  Fusion answers that exactly (`sk.profiles.count`), so it is asked before
+  anything is built. A raise deeper than the flute's own diameter is REFUSED
+  rather than built, because its inner edge would leave the surface behind —
+  `groove`'s logged floating-band failure, caught before the solve instead of
+  after it.
 - **The builder is shown an INDEX plus slots only for what its plan names.**
   `builder_view(focus)` renders every action's one-line purpose and the full
   slot list only for the ids the plan's own `[marker]`s name; `focus_from_plan`
@@ -2836,11 +2868,27 @@ floor.
 
 ### Status against real Fusion
 
-`python fusion_selftest.py` — all sixteen catalog actions execute, `sweep_handle`
-and `clear_void` build, the vessel group leaves **1 body**, and the ring group
-leaves **1 body**. The one remaining failure is `pattern_rectangular`, which is
-the pre-existing quirk this file already documents (6 elements for a 2×1
-request) and deliberately refuses to fudge.
+`python fusion_selftest.py` — sixteen of the seventeen catalog actions execute,
+`sweep_handle` and `clear_void` build, the vessel group leaves **1 body**, and
+the ring group leaves **1 body**. The one remaining failure is
+`pattern_rectangular`, which is the pre-existing quirk this file already
+documents (6 elements for a 2×1 request) and deliberately refuses to fudge.
+
+**`flute_band` is the seventeenth and HAS NOT BEEN EXECUTED against real
+Fusion.** It has a self-test group (`a fluted band`, expecting **1 body**) and
+that group has never run, because no Fusion was available when it landed. Its
+arithmetic is executed against a stub in `test_actions` — where the cutter axis
+lands for a cut and for a raise, the spacing, the merged-profile refusal, and
+all three outcome guards — so what is unproven is narrower than "the action",
+but it is the part this file says is worth nothing until run: whether Fusion
+builds what the template describes. Two things to watch for when it does run.
+The extrude takes an **ObjectCollection of profiles** rather than the single
+`profile_of(sk)` every other template uses, which is the one API shape here
+that no executed template already demonstrates. And `sk.profiles.count` is
+being trusted to equal the number of circles drawn — that is the merged-flute
+guard, and if Fusion counts profiles differently (an outer loop plus inner
+ones) it will refuse a band that is perfectly fine. Run it before citing a
+number from it.
 
 **What was NOT exercised, and why.** The installed add-in points at the main
 checkout, and re-running the installer from a worktree repoints Fusion at that

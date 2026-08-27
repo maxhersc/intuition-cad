@@ -273,6 +273,35 @@ CATALOG_GROUPS = [
                     "width_mm": 4, "depth_mm": 1.5, "operation": "raise",
                     "surface_dia_mm": 62.8}),
     ]),
+    # ONE, and the count is the whole assertion. A band of flutes fails in the
+    # two ways nothing downstream can see: cut past the wall it severs the body
+    # or opens the cavity, and raised clear of the surface it leaves N loose
+    # ribs — and the VOLUME reads healthy for all of them, since a cut is
+    # supposed to remove material and a raise to add it. The body count and the
+    # genus are what actually decide, so this group exists to put them in front
+    # of real Fusion.
+    #
+    # A straight-sided cylinder deliberately, unlike the tumbler above: the
+    # radius is then the same at every height in the band, so a failure here is
+    # the action's arithmetic and never the fixture's own taper. The raise runs
+    # last for the ring group's reason — a band standing proud moves the
+    # bounding box the next call would measure against.
+    ("a fluted band: 10 flutes cut in, then 8 ribs raised out", 1, [
+        ("revolve_profile", {"body_name": "Fluted", "rim_dia_mm": 70,
+                             "foot_dia_mm": 70, "height_mm": 120}),
+        # Ø6 cutters 1.5 deep on a Ø70 body put each axis at r=36.5, so the
+        # inner edge reaches 33.5 — exactly 1.5 inside the surface. Ten of them
+        # sit 22.9 mm apart, well clear of merging into fewer profiles.
+        ("flute_band", {"body_name": "Fluted", "count": 10, "flute_dia_mm": 6,
+                        "depth_mm": 1.5, "from_z_mm": 40, "to_z_mm": 80,
+                        "surface_dia_mm": 70}),
+        # And the other direction: Ø5 ribs standing 1.5 proud put the axis at
+        # r=36, outer edge 38.5 and inner edge 33.5 — still buried in the body,
+        # which is what keeps them one body rather than eight.
+        ("flute_band", {"body_name": "Fluted", "count": 8, "flute_dia_mm": 5,
+                        "depth_mm": 1.5, "from_z_mm": 95, "to_z_mm": 110,
+                        "operation": "raise", "surface_dia_mm": 70}),
+    ]),
     # TWO, because these are two independent revolves and neither joins the
     # other. Both branches run here on purpose: the arc is the verified path,
     # the spline is the one nothing has executed, and a self-test that skipped

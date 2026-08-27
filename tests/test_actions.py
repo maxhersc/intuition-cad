@@ -71,6 +71,12 @@ SAMPLE = {
     # the origin would render identically to one that reads it.
     "groove": {"body_name": "MugBody", "center_z_mm": 60, "width_mm": 6,
                "depth_mm": 2, "operation": "cut"},
+    # The grip band `SIGNATURE_MOVES` describes, at its own numbers: 10 flutes
+    # about 1.5 deep round the middle of a Ø85 mug. Ø6 cutters at that radius
+    # sit ~27 mm apart, so they are nowhere near merging.
+    "flute_band": {"body_name": "MugBody", "count": 10, "flute_dia_mm": 6,
+                   "depth_mm": 1.5, "from_z_mm": 30, "to_z_mm": 70,
+                   "surface_dia_mm": 85},
     # A vessel's own cavity, re-cut: Ø85 body with a 3.5 wall leaves Ø78
     # inside, one wall of floor under it, and a top set ABOVE the rim so the
     # cut certainly breaks the surface.
@@ -2149,5 +2155,236 @@ from agents.design_knowledge import (  # noqa: E402
 check("the planner is told the rule", "MINUS the wall" in _DK)
 check("  ...and so are the reviewers that judge the result",
       "MINUS the wall" in _RR)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("flute_band — the signature move nothing could build")
+# ═══════════════════════════════════════════════════════════════════════════
+# `SIGNATURE_MOVES` asks four families for a band of flutes, a knurl or a rib
+# ring, and every one of them is N copies around an axis. Only a RECTANGULAR
+# pattern existed, so the one move the knowledge names as its worked example of
+# a good signature was unbuildable through the catalog.
+#
+# The arithmetic is executed rather than read. Every circle the template draws
+# is captured, so where the cutter axis lands is asserted against the number
+# the geometry actually requires, not against the comment claiming it.
+
+import math as _math  # noqa: E402
+
+
+def _run_flutes(bodies=(1, 1), volumes=(120000.0, 118000.0), genus=(0, 0),
+                r_actual_mm=42.5, profiles=None, **over):
+    """Execute the rendered template against a stub Fusion. Returns the circles."""
+    args = {**SAMPLE["flute_band"], **over}
+    circles, printed = [], []
+    n_wanted = int(args["count"]) if profiles is None else profiles
+
+    class Box:
+        minPoint = _Stub()
+        maxPoint = _Stub()
+
+    box = Box()
+    box.minPoint.x = box.minPoint.y = -r_actual_mm / 10.0
+    box.maxPoint.x = box.maxPoint.y = r_actual_mm / 10.0
+    box.minPoint.z, box.maxPoint.z = 0.0, 9.5
+
+    class Faces:
+        """Iterable AND countable — `_genus_of` needs both off the same object."""
+
+        def __init__(self, loops, how_many):
+            face = _Stub()
+            face.loops.count = loops
+            self._items = [face]
+            self.count = how_many
+
+        def __iter__(self):
+            return iter(self._items)
+
+    def _brep(g):
+        # Euler-Poincare read BACKWARDS, so `_genus_of` in the template
+        # computes the genus rather than being handed it. The template solves
+        #     2G = 2S - (V - E + 2F - L)
+        # so the loop count that produces a wanted G is
+        #     L = 2G - 2S + V - E + 2F
+        # A first draft rearranged this wrongly, produced a NEGATIVE loop count
+        # and made `_genus_of` return None — at which point the guard under
+        # test cannot fire for a reason that has nothing to do with the guard.
+        v, e, f, s = 8, 12, 6, 1
+        b = _Stub()
+        b.vertices.count, b.edges.count = v, e
+        b.shells.count = s
+        b.faces = Faces(2 * g - 2 * s + v - e + 2 * f, f)
+        return b
+
+    vols = iter(list(volumes) + [volumes[-1]] * 4)
+
+    class Body:
+        name = args["body_name"]
+        boundingBox = box
+
+        def __init__(self, which=0):
+            src = _brep(genus[which])
+            self.vertices, self.edges = src.vertices, src.edges
+            self.faces, self.shells = src.faces, src.shells
+
+        @property
+        def physicalProperties(self):
+            p = _Stub()
+            p.volume = next(vols) / 1000.0
+            return p
+
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+
+    class Bodies:
+        def __iter__(self):
+            return iter([Body(0)])
+
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, _name):
+            return Body(1)
+
+    class Circles:
+        def addByCenterRadius(self, centre, radius):
+            circles.append((centre, radius))
+
+    class Profiles:
+        """Iterable AND countable, which is what the template asks of it."""
+
+        def __init__(self, how_many):
+            self._items = [_Stub() for _ in range(how_many)]
+            self.count = how_many
+
+        def __iter__(self):
+            return iter(self._items)
+
+    class Sketch:
+        def __init__(self):
+            self.sketchCurves = _Stub()
+            self.sketchCurves.sketchCircles = Circles()
+            self.profiles = Profiles(n_wanted)
+
+    class Sketches:
+        def add(self, _plane):
+            return Sketch()
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.sketches = Sketches()
+    env = {
+        "root": root, "adsk": _Stub(),
+        "p3d": lambda x, y: (x, y),
+        "mm": lambda v: v / 10.0,
+        "val_mm": lambda v: v,
+        "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
+    }
+    code = fusion_actions.render(fusion_actions.get("flute_band"), args)
+    try:
+        exec(compile(code, "<flutes>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return circles, printed, exc
+    return circles, printed, None
+
+
+# — the cut arithmetic. A Ø85 body fluted 1.5 deep with Ø6 cutters puts each
+#   axis at 42.5 - 1.5 + 3 = 44.0, so the cutter's INNER edge reaches
+#   42.5 - 1.5 = 41.0. That inner edge is the depth; the axis is not.
+_circles, _lines, _err = _run_flutes()
+check("the cut band builds without raising", _err is None, f"{_err}")
+check("...one circle per flute", len(_circles) == 10, f"{len(_circles)}")
+_radii = [_math.hypot(c[0][0], c[0][1]) for c in _circles]
+# `all()` over an empty list is True, so each of these states the count it
+# expects as well as the property — the vacuity CLAUDE.md keeps recording, and
+# it was live here on the first draft: two of these passed on zero circles.
+check("...every flute sits on one circle of radius r_surface - depth + r_flute",
+      len(_radii) == 10 and all(abs(r - 44.0) < 1e-6 for r in _radii),
+      f"{sorted(set(_radii))[:3]}")
+check("...so the cutter's INNER edge is exactly `depth` inside the surface",
+      abs((44.0 - 3.0) - (42.5 - 1.5)) < 1e-9)
+_angles = sorted(round(_math.degrees(_math.atan2(c[0][1], c[0][0])) % 360, 6)
+                 for c in _circles)
+check("...and they are evenly spaced round the full turn",
+      len(_angles) == 10 and all(abs((_angles[i + 1] - _angles[i]) - 36.0) < 1e-6
+                                 for i in range(len(_angles) - 1)), f"{_angles}")
+check("...the radius goes through mm() exactly once, as a RADIUS",
+      len(_circles) == 10 and all(abs(c[1] - 0.3) < 1e-9 for c in _circles),
+      f"{_circles[:1]}")
+
+# — the raise arithmetic runs the other way: the rib's OUTER edge is what
+#   stands `depth` proud, so the axis moves out rather than in.
+_circles, _lines, _err = _run_flutes(volumes=(120000.0, 121500.0),
+                                     operation="raise", flute_dia_mm=6,
+                                     depth_mm=2)
+check("the raised band builds", _err is None, f"{_err}")
+check("...with the axis at r_surface + depth - r_flute",
+      len(_circles) == 10
+      and all(abs(_math.hypot(c[0][0], c[0][1]) - 41.5) < 1e-6 for c in _circles),
+      f"{len(_circles)} circles")
+
+# — a rib cannot stand further proud than its own diameter without leaving the
+#   surface behind. `groove` learned this against real Fusion as a floating
+#   band and a body count of 2; here it is refused before the solve.
+_c, _l, _err = _run_flutes(operation="raise", flute_dia_mm=3, depth_mm=3)
+check("a rib as deep as it is wide is REFUSED, not built loose",
+      _err is not None and "loose bodies" in str(_err), f"{_err}")
+
+# — the guards that separate a band from something else entirely.
+# Both of these assert the MESSAGE, not merely that something raised. On the
+# first draft the stub itself was broken, and "an exception happened" passed
+# them while every real check in the section failed.
+_c, _l, _err = _run_flutes(count=2)
+check("two flutes is a pocket, not a band",
+      _err is not None and "3 to 64" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(count=200)
+check("200 flutes is refused rather than solved one by one",
+      _err is not None and "3 to 64" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(from_z_mm=70, to_z_mm=30)
+check("a band with its top below its bottom is refused",
+      _err is not None and "no height" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(from_z_mm=300, to_z_mm=340)
+check("a band clear of the body is refused rather than cutting air",
+      _err is not None and "lies outside" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(surface_dia_mm=200)
+check("a stated diameter wider than the body is refused",
+      _err is not None and "never wider" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(depth_mm=50)
+check("flutes deeper than the radius would meet at the axis, and are refused",
+      _err is not None and "nothing left in the middle" in str(_err), f"{_err}")
+
+# — OVERLAPPING FLUTES MERGE, and nothing downstream can see it: the volume
+#   still moves and the body count still holds, so the part comes out with
+#   fewer flutes than were asked for and every measured check passes it.
+_c, _l, _err = _run_flutes(profiles=6)
+check("flutes that merged into fewer profiles are caught before the cut",
+      _err is not None and "overlap" in str(_err), f"{_err}")
+
+# — the two silent-wrong-build guards, in the directions the volume cannot see.
+_c, _l, _err = _run_flutes(bodies=(1, 2))
+check("a band that severed the body is caught on the COUNT, before the volume",
+      _err is not None and "body count" in str(_err), f"{_err}")
+_c, _l, _err = _run_flutes(genus=(0, 1))
+check("a flute that broke through the wall is caught on the GENUS",
+      _err is not None and "went THROUGH" in str(_err), f"{_err}")
+check("...which the volume moves the WRONG way for",
+      _run_flutes(genus=(0, 1))[2] is not None
+      and _run_flutes(volumes=(120000.0, 120000.0))[2] is not None,
+      "a deeper breach removes MORE material, so a volume bound cannot see it")
+
+# — and it deliberately does not touch Fusion's pattern API. That is not
+#   incidental: `pattern_rectangular` records this installation returning 6
+#   elements for a 2x1 request, with no project code in the way.
+_src = fusion_actions.render(fusion_actions.get("flute_band"),
+                             SAMPLE["flute_band"])
+check("the band places its own flutes instead of asking Fusion to pattern them",
+      "PatternFeatures" not in _src and "patternElements" not in _src)
+
+# — the planner has to be able to find it, or it may as well not exist.
+check("the planner view names the move the knowledge asks for",
+      "flute" in fusion_actions.planner_view().lower())
+from agents.design_knowledge import SIGNATURE_MOVES as _SM  # noqa: E402
+check("...and the knowledge that asks for it is still asking",
+      "flute" in _SM.lower())
 
 raise SystemExit(report(min_checks=300))
