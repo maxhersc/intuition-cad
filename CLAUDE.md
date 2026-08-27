@@ -1030,6 +1030,93 @@ Five things are load-bearing, and every one of them fails
 `AI_CAD_MAX_RUN_SECONDS=0` removes the ceiling; `AI_CAD_MAX_RUN_TOKENS` and
 `AI_CAD_MAX_RUN_CALLS` add the other two.
 
+### And the two kinds of budget still did not know about each other
+
+Everything above counts SECONDS and everything in **Builder reliability** counts
+STEPS, and nothing reconciled the two. Put the constants side by side and they
+do not fit:
+
+| | |
+|---|---|
+| geometry | `MAX_PHASE_BUILDER_STEPS` 90 steps |
+| + up to `MAX_ACTION_BOUNCES` replans, each a fresh phase | 90 steps each |
+| + materials | 90 steps |
+| against | `DEFAULT_RUN_SECONDS` 5400 s |
+
+At the geometryAgent rate the record measures — 40 calls in 2032 s in
+`20260813_233134`, **50.8 s a call** — the geometry phase ALONE commits
+90 × 50.8 = **4572 s, 85% of the entire run budget**, leaving about fourteen
+minutes for research, requirements, planning, the design gate, both reviewers
+and the whole materials phase. A single-pass run commits 180 builder steps
+against a clock that affords roughly 100.
+
+So the wall clock always fires first, and — this is the part that matters — it
+fires **inside `run_builder`**. `_check_budget` raises `BudgetExhausted` before
+the next agent call wherever the run happens to be, and where it happens to be
+is the builder, because the builder is where the calls are. The run dies
+mid-build with a part sitting in Fusion that **nothing has judged**:
+`stage_analysis` and `stage_critique` are downstream of the builder returning,
+so a builder that never returns is a run that never reviews. That is this
+file's own opening fact — *"analysisAgent was reached ONCE and the materials
+stage never"* — seen from the budget's end rather than from the model's.
+
+**The fix is not another raise.** Raising the clock spends more of the user's
+evening on the same shape of run; raising the step cap is what was already
+tried in 2026-08-19, and this arithmetic is why that raise bought less than it
+looked like. What is wrong is the ORDER of spending: the builder is allowed to
+spend the reviewers' minutes, and the reviewers are the only participants that
+judge whether the design is any good.
+
+`REVIEW_RESERVE_CALLS` is the reserve, and six things are load-bearing:
+
+- **Counted in CALLS, converted with the run's OWN observed
+  seconds-per-call**, never stored as seconds. Not a refinement — the only form
+  that can work here. This file measures the free tier at a **24x** latency
+  spread on identical work an hour apart, so a reserve fixed in seconds is
+  wrong by that factor in one direction or the other: too small to cover a
+  review on a slow evening, most of the build budget on a fast one. A run that
+  reads its own pace is right on both.
+- **The pace is the average across every agent, deliberately.** The reviewers
+  have usually not run at the moment it is needed — the first build precedes
+  the first review by construction — so their own rate is the one number
+  reliably missing. The average is dominated by builder calls, which are the
+  slowest in a run now that the vision default measures 3.8 s, so it errs
+  LARGE. That is the correct direction: over-reserving costs a few builder
+  steps on a part the review loop can still ask to be rebuilt, under-reserving
+  costs the whole review.
+- **Two, and one of them is not what it looks like.** `build_and_review` runs
+  `stage_analysis` first and unconditionally, so ONE call is what gets the part
+  judged; the loop then breaks before `stage_critique`, because a critique
+  steers a rebuild and there is no clock to rebuild in. The second call is
+  headroom for the two things that must not be cut off after the verdict is in
+  — putting it to the user, and writing it down. A reserve of one would pay for
+  the review and then die rendering it, which is the run-with-no-record this
+  whole section exists to stop.
+- **`"clock"` is a fourth `BuildOutcome` word, not a kind of stall.** This
+  build was working; reading it as going in circles tells the user their design
+  is impossible when it merely ran late, and reading it as a cap says the plan
+  was too long. Its own event kind and its own TUI row for the same reason —
+  `build_stalled` renders as *"stopped — going in circles"*, which is precisely
+  what this build was not doing.
+- **The warning fires one call EARLIER than the stop**, and that is what makes
+  it exist at all. `_clock_reason` is tested before the prompt is composed, so
+  a warning sharing its exact condition would only ever be built on steps that
+  never happen — the vacuity this file keeps recording, and here it would have
+  been total rather than partial. `_idle_block`'s `- 1` is the same device.
+  What it asks for is a LANDING rather than a different approach: finish what
+  is in hand or call `done` naming what is unbuilt, since the summary is what
+  reaches the reviewer.
+- **Three ways of not knowing, and all three mean "hold nothing back".** An
+  unbounded wall clock, no budget armed, no measured pace. Reading any of them
+  as "no time left" would stop every build on its first step, which is the
+  false-positive direction this module is most careful about.
+
+The trap, the same one this file records for the settled-row chip at `_settle`
+and `format_history` at `run_builder`: **every unit check against
+`_clock_reason` passes with the call site deleted from `run_builder`.** The
+last section of `tests/test_budget.py` drives the real builder loop and asserts
+on how the build ENDED. Six mutations were confirmed to fail it.
+
 ## Lessons across runs — the record was read by people, and only by people
 
 **Nothing in this system has ever survived a run.** Every improvement made off

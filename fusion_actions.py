@@ -1596,15 +1596,16 @@ if op == "raise" and after <= before:
         id="flute_band",
         purpose="Cut or raise a ring of evenly spaced flutes around a body — "
                 "the fluted or knurled grip band, the ribbed shoulder.",
-        planner_note="The move `SIGNATURE_MOVES` asks for by name and nothing "
-                     "could build: a fluted or knurled grip band round the "
-                     "middle of a tumbler, vertical flutes running the full "
-                     "height of a vase, a ribbed collar. State how many, how "
-                     "wide each one is, how deep it goes, and the two heights "
-                     "the band runs between. `cut` sinks flutes IN, `raise` "
-                     "stands ribs OUT. 8-12 flutes about 1.5 deep is the band "
-                     "the knowledge describes; a knurl is more of them, "
-                     "shallower.",
+        planner_note="The fluted or knurled grip band round the middle of a "
+                     "tumbler, vertical flutes running the full height of a "
+                     "vase, a ribbed collar — this is what builds a SIGNATURE "
+                     "of that kind. State how many, how wide each one is, how "
+                     "deep it goes, and the two heights the band runs between. "
+                     "`cut` sinks flutes IN, `raise` stands ribs OUT. 8-12 "
+                     "flutes about 1.5 deep is the band the knowledge "
+                     "describes; a knurl is more of them, shallower. Keep the "
+                     "depth well under the wall thickness on a hollow vessel — "
+                     "a flute through the wall opens the cavity.",
         expect="the body count and the number of holes through the part are "
                "both unchanged; the volume drops for a cut and rises for a "
                "raise",
