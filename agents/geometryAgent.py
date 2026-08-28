@@ -328,6 +328,18 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   corner will produce a closed region, but it is the WRONG region: that is how
   a mug profile becomes a triangle and revolves into a cone.
 
+  poly() now REFUSES two other shapes that used to build successfully and
+  silently wrong, rather than reporting them as errors after the fact:
+    - two consecutive points at the same spot (a zero-length segment) —
+      usually two dimensions meant to differ that came out equal;
+    - a loop whose edges cross themselves. A crossing loop does not fail to
+      close — it closes into MORE THAN ONE profile, and profile_of() with no
+      index given now refuses to guess among them rather than silently
+      building whichever one Fusion happened to order first. If a sketch is
+      DELIBERATELY multi-profile (several separate circles, say), read
+      sketch.profiles.count and pass the index you actually mean:
+      profile_of(sk, 1).
+
   Mixing arcs into a closed loop: give the arc the SAME endpoints as the
   straight segments either side of it, and draw the straights with
   addByTwoPoints so you control both ends.

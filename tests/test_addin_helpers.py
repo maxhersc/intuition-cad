@@ -104,6 +104,52 @@ try:
 except ValueError:
     check("rejects a single point", True)
 
+section("poly() refuses degenerate loops that used to build silently wrong")
+try:
+    poly(Sketch(), [(0, 0), (30, 0)])
+    check("rejects 2 points when closed (no enclosed area)", False)
+except ValueError as exc:
+    check("rejects 2 points when closed (no enclosed area)", True)
+    check("  names why: needs at least 3", "at least 3" in str(exc), str(exc))
+try:
+    poly(Sketch(), [(0, 0), (30, 0), (30, 0), (0, 100)])
+    check("rejects a repeated point (zero-length segment)", False)
+except ValueError as exc:
+    check("rejects a repeated point (zero-length segment)", True)
+    check("  names the duplicated coordinate", "30" in str(exc), str(exc))
+s3 = Sketch()
+# Last point equals the first — a degenerate CLOSING edge, but close=False
+# never draws one, so this must not be rejected on that account.
+poly(s3, [(0, 0), (10, 0), (10, 10), (0, 0)], close=False)
+check("an open loop is NOT checked for a degenerate closing edge "
+      "(close=False never draws one)",
+      len(s3.sketchCurves.sketchLines.drawn) == 3)
+# A bowtie: (0,0)->(10,10)->(10,0)->(0,10)->back to (0,0). The two diagonals
+# cross in the middle, so this closes into TWO triangles, not one quad.
+try:
+    poly(Sketch(), [(0, 0), (10, 10), (10, 0), (0, 10)])
+    check("rejects a self-intersecting (bowtie) loop", False)
+except ValueError as exc:
+    check("rejects a self-intersecting (bowtie) loop", True)
+    check("  reads as a crossing, not an unrelated closure failure",
+          "cross" in str(exc) and "closed loop" not in str(exc), str(exc))
+# A vertex of one edge landing exactly on a non-adjacent edge's interior is
+# the same ambiguity by a different route — three edges would meet at one
+# point, and Fusion has no single answer for how that splits into profiles.
+try:
+    poly(Sketch(), [(0, 0), (20, 0), (20, 20), (10, 0), (0, 20)])
+    check("rejects a vertex touching a non-adjacent edge", False)
+except ValueError:
+    check("rejects a vertex touching a non-adjacent edge", True)
+# A CONCAVE but SIMPLE polygon must be accepted — an orientation-based
+# crossing test can misfire on a non-convex shape if it is not careful, and a
+# tapered vessel profile is routinely concave.
+s4 = Sketch()
+poly(s4, [(0, 0), (20, 0), (20, 20), (10, 5), (0, 20)])
+check("a concave but simple (non-self-intersecting) polygon is accepted",
+      len(s4.sketchCurves.sketchLines.drawn) == 5,
+      f"{len(s4.sketchCurves.sketchLines.drawn)}")
+
 section("profile_of() explains the real failure")
 try:
     profile_of(Sketch("BaseProfile", n_profiles=0, n_curves=3))
@@ -122,8 +168,20 @@ try:
     check("raises on an out-of-range index", False)
 except RuntimeError as exc:
     check("raises on an out-of-range index", "out of range" in str(exc))
-check("returns the profile when one exists",
+check("returns the profile when exactly one exists, no index needed",
+      profile_of(Sketch("S", n_profiles=1)) == "profile0")
+check("an explicit index still picks deliberately among several",
       profile_of(Sketch("S", n_profiles=2), 1) == "profile1")
+try:
+    profile_of(Sketch("Stadium", n_profiles=2))
+    check("refuses to GUESS among several profiles with no index given", False)
+except RuntimeError as exc:
+    msg = str(exc)
+    check("refuses to GUESS among several profiles with no index given", True)
+    check("  names the sketch and how many profiles it closed into",
+          "Stadium" in msg and "2 profiles" in msg, msg)
+    check("  tells the caller how to proceed instead of silently picking one",
+          "profile_of(sketch, INDEX)" in msg, msg)
 
 
 def geometry(planar, *, expose):
@@ -388,4 +446,4 @@ check("an unidentifiable design does not block on that alone",
 check("a blank active name does not block either",
       mismatch({"design_name": "MugProject"}, design_named("")) is None)
 
-raise SystemExit(report(min_checks=39))
+raise SystemExit(report(min_checks=75))

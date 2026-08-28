@@ -988,11 +988,78 @@ def execute_user_script(script_str, design):
         loop never closes, sketch.profiles stays empty, and the revolve dies
         with an opaque "Bad index parameter". Chaining consecutive points and
         wrapping back to the first makes an open loop impossible.
+
+        Two further failure modes build SUCCESSFULLY and silently wrong, so
+        both are refused here rather than left for Fusion to resolve on its
+        own: two consecutive points at the same spot (a zero-length segment,
+        which Fusion may fold into a degenerate near-zero-area profile with
+        no error at all) and a loop whose edges cross themselves — which does
+        not fail to close, it closes into MORE than one profile, and
+        profile_of() has no way to know which one was meant.
         """
-        pts = [adsk.core.Point3D.create(float(x) / 10.0, float(y) / 10.0, 0.0)
-               for x, y in points]
-        if len(pts) < 2:
+        raw = [(float(x), float(y)) for x, y in points]
+        if len(raw) < 2:
             raise ValueError("poly() needs at least 2 points")
+        if close and len(raw) < 3:
+            raise ValueError(
+                f"poly() got {len(raw)} point(s) with close=True: a closed "
+                "loop needs at least 3 to enclose any area. Two points "
+                "closed back on themselves draw the same segment twice, "
+                "which Fusion reports as 0 profiles with no clue why."
+            )
+
+        def _same_point(a, b, tol=1e-6):
+            return abs(a[0] - b[0]) < tol and abs(a[1] - b[1]) < tol
+
+        edges = list(zip(raw, raw[1:] + (raw[:1] if close else [])))
+        for i, (a, b) in enumerate(edges):
+            if _same_point(a, b):
+                raise ValueError(
+                    f"poly() point {i} and the next one are both "
+                    f"({a[0]:g}, {a[1]:g}) mm: that is a zero-length "
+                    "segment. Remove the duplicate — a repeated coordinate "
+                    "usually means two dimensions that were meant to differ "
+                    "came out equal."
+                )
+
+        if close:
+            def _orient(a, b, c):
+                val = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+                return 0 if abs(val) < 1e-9 else (1 if val > 0 else -1)
+
+            def _on_segment(a, b, c):
+                return (min(a[0], b[0]) - 1e-6 <= c[0] <= max(a[0], b[0]) + 1e-6
+                        and min(a[1], b[1]) - 1e-6 <= c[1] <= max(a[1], b[1]) + 1e-6)
+
+            def _crosses(p1, p2, p3, p4):
+                o1, o2 = _orient(p1, p2, p3), _orient(p1, p2, p4)
+                o3, o4 = _orient(p3, p4, p1), _orient(p3, p4, p2)
+                if o1 != o2 and o3 != o4:
+                    return True
+                return ((o1 == 0 and _on_segment(p1, p2, p3))
+                        or (o2 == 0 and _on_segment(p1, p2, p4))
+                        or (o3 == 0 and _on_segment(p3, p4, p1))
+                        or (o4 == 0 and _on_segment(p3, p4, p2)))
+
+            n = len(edges)
+            for i in range(n):
+                for j in range(i + 1, n):
+                    if j == i + 1 or (i == 0 and j == n - 1):
+                        continue  # adjacent edges share a vertex; that is normal
+                    if _crosses(*edges[i], *edges[j]):
+                        raise ValueError(
+                            f"poly()'s points cross themselves between edge "
+                            f"{i} ({edges[i][0]!r}->{edges[i][1]!r}) and edge "
+                            f"{j} ({edges[j][0]!r}->{edges[j][1]!r}): the loop "
+                            "is not simple, so Fusion will close it into more "
+                            "than one profile with no way to tell which piece "
+                            "was intended. Check the point ORDER — a "
+                            "polygon's points must run around the outline in "
+                            "one direction, never jumping across to a "
+                            "non-adjacent side."
+                        )
+
+        pts = [adsk.core.Point3D.create(x / 10.0, y / 10.0, 0.0) for x, y in raw]
         lines = sketch.sketchCurves.sketchLines
         pairs = list(zip(pts, pts[1:]))
         if close:
@@ -1001,8 +1068,18 @@ def execute_user_script(script_str, design):
             lines.addByTwoPoints(a, b)
         return sketch
 
-    def _profile_of(sketch, index=0):
-        """The sketch's profile, with an error that says what to actually fix."""
+    def _profile_of(sketch, index=-1):
+        """The sketch's profile, with an error that says what to actually fix.
+
+        With no explicit index, this asserts the sketch closes into exactly
+        ONE profile — true for a correctly closed loop and false the moment
+        stray leftover geometry or a self-intersecting poly() splits it into
+        more. Picking item(0) anyway would silently build whichever region
+        Fusion happened to order first, with no error and every measured
+        check downstream reading a plausible, wrong body. Pass an index
+        explicitly only once profiles.count has actually been checked and a
+        deliberate choice is being made.
+        """
         count = sketch.profiles.count
         if count == 0:
             raise RuntimeError(
@@ -1015,7 +1092,20 @@ def execute_user_script(script_str, design):
                 "extra line across the shape — that makes a different, wrong "
                 "profile."
             )
-        if index >= count:
+        if index == -1:
+            if count > 1:
+                raise RuntimeError(
+                    f"Sketch '{sketch.name}' closed into {count} profiles, "
+                    "not 1 — its curves enclose more than one region "
+                    "(self-intersecting segments, or stray geometry left "
+                    "over from an earlier attempt). profile_of() will not "
+                    "guess which one was meant: fix the sketch so it closes "
+                    "into a single loop, or call profile_of(sketch, INDEX) "
+                    "once sketch.profiles.count has been checked and a "
+                    "specific one is genuinely wanted."
+                )
+            index = 0
+        elif index >= count:
             raise RuntimeError(
                 f"Sketch '{sketch.name}' has {count} profile(s); index {index} "
                 "is out of range. Index 0 is the outermost loop."

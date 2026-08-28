@@ -1661,9 +1661,12 @@ def _at(u, v):
 
 # TWO LINES AND TWO ARCS AS ONE CLOSED LOOP, never a rectangle overlapping two
 # circles. Overlapping shapes leave Fusion computing several sub-profiles, and
-# `profile_of(sk)` takes the first — which on a stadium drawn that way is one
-# end cap, so the cut comes out as a single round hole and the volume still
-# drops. One loop means there is exactly one profile and nothing to pick wrong.
+# on a stadium drawn that way one of them is a single end cap — so a cut built
+# from it comes out as a round hole and the volume still drops, looking like
+# success. `profile_of(sk)` now refuses to pick among several profiles on its
+# own (see the add-in's helper), but the check below stays: its message names
+# what a slot builder should actually do about it, rather than the general
+# "check profiles.count yourself" profile_of() has no way to be specific about.
 lines = sk.sketchCurves.sketchLines
 arcs = sk.sketchCurves.sketchArcs
 lines.addByTwoPoints(_at(-c, r), _at(c, r))
