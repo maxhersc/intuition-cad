@@ -84,7 +84,7 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from llm import PipelineCancelled
 
@@ -321,10 +321,3 @@ def from_env() -> Budget:
     return Budget(seconds=seconds,
                   tokens=int(tokens) if tokens else None,
                   calls=int(calls) if calls else None)
-
-
-def without_wall_clock(budget: Budget) -> Budget:
-    """*budget* with the wall clock removed. Used by the tests, and by
-    `model_bench`, which times calls deliberately and must never be stopped for
-    taking too long doing it."""
-    return replace(budget, seconds=None)

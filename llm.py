@@ -41,7 +41,6 @@ from openai import OpenAI
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
-from rich.table import Table
 
 from instructions import INSTRUCTIONS
 
@@ -324,10 +323,6 @@ def reset_cancel() -> None:
     _pause_flag.clear()
 
 
-def cancel_requested() -> bool:
-    return _cancel_flag.is_set()
-
-
 # ─── Pause ──────────────────────────────────────────────────────────────────
 # A second cooperative flag, checked at the exact same checkpoints as
 # cancellation rather than a second set of call sites — `raise_if_cancelled`
@@ -456,19 +451,6 @@ def _print_banner():
     )
     console.print(f"[{STYLE_DIM}]Model:[/] [{STYLE_ACCENT}]{ACTIVE.summary()}[/]")
     console.print()
-
-
-def _print_model_menu(models: list[tuple[str, str, str]]) -> None:
-    """Show an interactive model-selection table (number, name, description)."""
-    table = Table(show_header=True, header_style=STYLE_ACCENT, border_style=STYLE_DIM)
-    table.add_column("#", style=STYLE_DIM, width=4)
-    table.add_column("Model", style="bold")
-    table.add_column("Description", style=STYLE_DIM)
-    for num, name, desc in models:
-        table.add_row(str(num), name, desc)
-    console.print()
-    console.print(f"[{STYLE_ACCENT}]Select a model[/]")
-    console.print(table)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
