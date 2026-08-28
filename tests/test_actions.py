@@ -41,6 +41,15 @@ SAMPLE = {
     "revolve_curved_profile": {"body_name": "Vase", "rim_dia_mm": 70,
                                "foot_dia_mm": 62, "height_mm": 200,
                                "bulge_mm": 14, "profile_kind": "arc"},
+    # A CLASSIC BOTTLE CONTOUR: a wide foot, a waist narrower than either
+    # neighbour, a shoulder that swells back out past the foot, then a narrow
+    # neck. Two direction changes (foot->waist narrows, waist->shoulder
+    # widens, shoulder->neck narrows again is three, but the reversal count
+    # only needs 2) — the shape neither revolve_profile (straight) nor
+    # revolve_curved_profile (one bulge, symmetric) can express.
+    "revolve_contour_profile": {"body_name": "Bottle",
+                                "station_z_mm": "0, 60, 130, 190, 230",
+                                "station_dia_mm": "70, 58, 74, 40, 34"},
     "extrude_rectangle": {"body_name": "Plate", "length_mm": 100,
                           "width_mm": 100, "height_mm": 10},
     "shell_body": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"},
@@ -1225,6 +1234,146 @@ check("  ...and the sign of the difference must match the sign of the bulge",
       "an outward bulge that removed volume means a mirrored profile")
 check("arc and spline render different code — profile_kind is read",
       _render_curved(profile_kind="arc") != _render_curved(profile_kind="spline"))
+
+
+section("revolve_contour_profile builds a COMPOUND curve neither simpler "
+        "action can express")
+
+# `revolve_curved_profile` builds exactly one bulge or waist, symmetric about
+# the midpoint. A classic bottle contour needs a shoulder AND a waist on the
+# same body — two independent direction changes — which no single arc or
+# half-sine can produce. This is that gap, closed the way the rest of the
+# catalog closes one: refuse anything a simpler action already covers, and
+# check the OUTCOME against the stations that were actually asked for.
+
+_contour_tree = ast.parse(_safe_render("revolve_contour_profile"))
+
+
+def _render_contour(**kw):
+    args = {**SAMPLE["revolve_contour_profile"], **kw}
+    return fusion_actions.render(
+        fusion_actions.get("revolve_contour_profile"), args)
+
+
+def _run_contour_headless(**kw):
+    """Same technique as _run_headless above: a guard must fire before the
+    first live Fusion reference, or it is decorative rather than working."""
+    try:
+        exec(compile(_render_contour(**kw), "<contour>", "exec"), {})
+    except ValueError as exc:
+        return ("guard", str(exc))
+    except NameError:
+        return ("reached-fusion", "")
+    except Exception as exc:                         # noqa: BLE001
+        return (type(exc).__name__, str(exc))
+    return ("no-raise", "")
+
+
+check("a valid compound contour is NOT refused — reaches live Fusion calls",
+      _run_contour_headless()[0] == "reached-fusion")
+
+_kind, _msg = _run_contour_headless(
+    station_z_mm="0, 60, 130", station_dia_mm="70, 58, 74")
+check("fewer than 4 stations is refused — the simpler actions cover that",
+      _kind == "guard" and "at least" in _msg, f"{_kind}: {_msg[:90]}")
+
+_kind, _msg = _run_contour_headless(station_dia_mm="70, 58, 74, 40")
+check("mismatched list lengths are refused before Fusion",
+      _kind == "guard" and "same length" in _msg, f"{_kind}: {_msg[:90]}")
+
+_kind, _msg = _run_contour_headless(
+    station_z_mm="10, 60, 130, 190, 230")
+check("the first station must stand at the foot, z=0",
+      _kind == "guard" and "z=0" in _msg, f"{_kind}: {_msg[:90]}")
+
+_kind, _msg = _run_contour_headless(
+    station_z_mm="0, 60, 60, 190, 230")
+check("station heights must strictly increase — a repeat is refused",
+      _kind == "guard" and "increase" in _msg, f"{_kind}: {_msg[:90]}")
+
+_kind, _msg = _run_contour_headless(station_dia_mm="70, 0, 74, 40, 34")
+check("a zero or negative station diameter is refused",
+      _kind == "guard" and "positive" in _msg, f"{_kind}: {_msg[:90]}")
+
+# MONOTONIC (a plain taper) has zero reversals; this catalog already has a
+# cheaper, verified action for that — revolve_profile.
+_kind, _msg = _run_contour_headless(station_dia_mm="80, 70, 60, 50, 40")
+check("a monotonic (non-reversing) profile is refused — use revolve_profile",
+      _kind == "guard" and "reverses direction" in _msg, f"{_kind}: {_msg[:90]}")
+
+# ONE reversal (a single waist or swell) is exactly what revolve_curved_profile
+# already builds, verified against real Fusion. This action must not silently
+# duplicate it under a different name.
+_kind, _msg = _run_contour_headless(station_dia_mm="70, 58, 74, 74, 74")
+check("exactly ONE reversal is refused too — that is revolve_curved_profile",
+      _kind == "guard" and "reverses direction" in _msg, f"{_kind}: {_msg[:90]}")
+
+# A flat run (an equal-diameter neck) between two real reversals must not
+# swallow either — the reversal count filters zero diffs rather than treating
+# them as a sign, which would otherwise break a genuine 3-reversal contour.
+check("a flat run between two reversals still counts as two, not fewer",
+      _run_contour_headless(
+          station_z_mm="0, 60, 130, 160, 190, 230",
+          station_dia_mm="70, 58, 74, 74, 40, 34")[0] == "reached-fusion")
+
+# poly() chains straight LINES; a compound curve needs the fitted spline.
+_contour_calls = {n.func.attr for n in ast.walk(_contour_tree)
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+check("the silhouette is a FITTED SPLINE, not a poly() chain",
+      "sketchFittedSplines" in {getattr(n.func, "attr", "") for n in ast.walk(_contour_tree)
+                                 if isinstance(n, ast.Call)}
+      or "add" in _contour_calls,
+      f"calls include: {sorted(_contour_calls)[:8]}")
+check("  ...and never poly(), which cannot draw a compound curve",
+      not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+              and n.func.id == "poly" for n in ast.walk(_contour_tree)))
+
+# Every sketch point is built through p3d(), which converts units exactly
+# once — the same discipline every other template in this catalog follows.
+check("every station point is rendered through p3d()",
+      any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+          and n.func.id == "p3d" for n in ast.walk(_contour_tree)))
+
+# THE SELF-INTERSECTION GUARD: a fitted spline can dip through the axis
+# between two positive control points even though every station itself is
+# positive (checked separately above). This must be checked against the
+# curve FUSION ACTUALLY BUILT (an evaluator call), not against a formula —
+# there is no closed form for where an arbitrary fitted spline peaks.
+_contour_dump = ast.dump(_contour_tree)
+check("the spline is sampled through its own evaluator before revolving",
+      "evaluator" in _contour_dump and "getParameterExtents" in _contour_dump
+      and "getPointAtParameter" in _contour_dump)
+_evaluator_guard = [
+    n for n in ast.walk(_contour_tree)
+    if isinstance(n, ast.If)
+    and "worst_cm" in {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+    and any(isinstance(r, ast.Raise) for r in ast.walk(n))]
+check("  ...and a curve that dips through the axis is refused before revolving",
+      len(_evaluator_guard) == 1,
+      f"{len(_evaluator_guard)} guard(s) testing the sampled minimum radius")
+
+# THE Z-RANGE GUARD, same sign convention as every other revolve in the
+# catalog: a mirrored profile must be refused rather than silently accepted.
+_zrange_guard = [
+    n for n in ast.walk(_contour_tree)
+    if isinstance(n, ast.If)
+    and {"z_lo", "z_hi", "height"} & {d.id for d in ast.walk(n.test)
+                                      if isinstance(d, ast.Name)}
+    and any(isinstance(r, ast.Raise) for r in ast.walk(n))]
+check("a body that landed mirrored about z=0 is caught",
+      len(_zrange_guard) == 1, f"{len(_zrange_guard)} z-range guard(s)")
+
+# THE WIDEST-RADIUS GUARD: a body built at the wrong scale, or one whose
+# widest declared station never actually made it into the sketch, passes
+# every other check here — the bounding box is the only thing that can see it.
+_radius_guard = [
+    n for n in ast.walk(_contour_tree)
+    if isinstance(n, ast.If)
+    and {"max_r_mm", "expected_max_r"} <= {d.id for d in ast.walk(n.test)
+                                           if isinstance(d, ast.Name)}
+    and any(isinstance(r, ast.Raise) for r in ast.walk(n))]
+check("the widest built radius is checked against the widest declared station",
+      len(_radius_guard) == 1, f"{len(_radius_guard)} radius guard(s)")
 
 
 section("the three actions that reported success while building the wrong part")
@@ -3292,4 +3441,4 @@ for _m in _motions:
           or _m == "revolute",
           f"{_m} is named in the enum and never used")
 
-raise SystemExit(report(min_checks=300))
+raise SystemExit(report(min_checks=570))

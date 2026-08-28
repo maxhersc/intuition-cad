@@ -2356,11 +2356,11 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds twenty-three: `user_parameters`, `revolve_profile`,
-  `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
-  `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
-  `counterbore`, `combine`, `pattern_rectangular`, `loft`,
+  holds twenty-four: `user_parameters`, `revolve_profile`,
+  `revolve_curved_profile`, `revolve_contour_profile`, `extrude_rectangle`,
+  `extrude_polygon`, `shell_body`, `sweep_handle`, `fillet_edges`,
+  `chamfer_edges`, `hole`, `cut_pocket`, `slot_cut`, `groove`, `flute_band`,
+  `clear_void`, `counterbore`, `combine`, `pattern_rectangular`, `loft`,
   `make_component`, `unfile_component`, `joint`, `pin_socket`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
@@ -2379,6 +2379,58 @@ be true and so "succeeded" having done nothing.
   sign of the bulge — because a curve that came out straight builds cleanly,
   has the right bounding box and lands `bbox_fill` on the frustum value, so
   every measured check downstream passes it.
+- **`revolve_curved_profile` builds exactly ONE bulge or waist, and a classic
+  bottle needs both on the same body — reported as "I tasked the system with
+  making one of those classic glass coke bottles, the shape wasn't the
+  best."** `SIGNATURE_MOVES`' own Bottle entry asks for two independent curve
+  features at once — *"a waisted grip zone at mid-height"* AND *"one
+  continuous shoulder radius from body to neck"* — and the Vase entry asks
+  for a defined shoulder plus, separately, *"one asymmetric swell so it
+  reads differently from each side"*. Nothing in the catalog could build
+  that: `revolve_curved_profile`'s arc and its half-sine spline are both a
+  single deviation, symmetric about the profile's own midpoint, from rim
+  straight to foot. Asked for a bottle, the only way to get anywhere near
+  the real contour was two calls to that action stacked (repeating the exact
+  stacking hazard `revolve_profile` gained `base_z_mm` to answer) or one call
+  that could only ever pick a shoulder OR a waist, never both — which is
+  what a not-quite-right bottle silhouette actually is: the knowledge asked
+  for a shape one action can express and the catalog could not build it, the
+  same class of gap `flute_band` closed for a fluted grip band and the
+  assembly actions closed for anything with a moving part.
+  `revolve_contour_profile` takes the silhouette as explicit STATIONS —
+  paired height/diameter lists, at least four of them, first at the foot
+  (z=0) — and fits one spline through all of them, so a bottle's whole
+  contour (foot, waist, shoulder, neck, rim) is one revolve rather than a
+  stack of joins. It REFUSES anything a cheaper, verified action already
+  covers: fewer than 4 stations, or a silhouette that reverses direction
+  fewer than 2 times (a monotonic taper is `revolve_profile`; a single swell
+  or waist, symmetric or not, is what `revolve_curved_profile` already
+  builds), keeping the catalog's "reliable and narrow" rule intact rather
+  than growing a general-purpose polyline revolver nobody asked for.
+  **A fitted spline overshoots its fit points, and there is no closed form
+  for where an arbitrary one peaks between five arbitrary stations** — unlike
+  `revolve_curved_profile`'s half-sine, whose overshoot is a known formula
+  checked before anything is drawn. So this is the read-only-probe move the
+  rest of this codebase already reaches for instead of guessing: after
+  Fusion builds the fitted spline, its own `evaluator` is sampled at 60
+  points along the curve, and a sampled radius at or past the axis refuses
+  the build before the revolve ever runs — asking Fusion what it actually
+  drew rather than assuming it behaves like the formula that motivated the
+  action. The outcome is then checked against the stations that were
+  actually asked for the same way `revolve_profile`'s own z-range check
+  already works: the body must stand `z=0..height_mm` (never mirrored about
+  the origin) and its widest measured radius must match the widest declared
+  station, catching a profile that was built at the wrong scale or never
+  actually reached the diameter it claimed to.
+  **This action is UNVERIFIED against real Fusion, and the evaluator calls
+  are exactly the part no arithmetic here can prove.** `getParameterExtents`
+  and `getPointAtParameter` are the documented shape of a Fusion curve
+  evaluator; whether this Fusion build answers them the way the template
+  assumes has not been executed, the same honest gap this file already
+  records for `flute_band` and the assembly actions on the day they shipped.
+  `fusion_selftest.py`'s `"a bottle contour: waist then shoulder on one
+  revolve"` group is written to prove it — run it before citing the action
+  as working.
 - **`groove` turns a RING, and the body count is what proves it worked.** A
   revolved ring at a stated height, cut in or raised out; two calls at one
   centre are a lip-and-groove joint, which is the move `SIGNATURE_MOVES` names

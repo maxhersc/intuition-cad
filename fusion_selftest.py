@@ -340,6 +340,26 @@ CATALOG_GROUPS = [
                                     "foot_dia_mm": 64, "height_mm": 120,
                                     "bulge_mm": -8, "profile_kind": "spline"}),
     ]),
+    # ONE, a single body — and this group is the one nothing above it can
+    # build: a shoulder AND a waist on the SAME body, which is what "the
+    # shape wasn't the best" meant on a classic bottle contour. Neither
+    # revolve_profile (straight) nor revolve_curved_profile (one symmetric
+    # bulge or waist) can express a silhouette that narrows to a waist,
+    # swells back out past the foot at the shoulder, and narrows again to a
+    # neck — three segments, two direction reversals, on one revolve.
+    # THIS ACTION IS ENTIRELY UNVERIFIED AGAINST REAL FUSION. The
+    # evaluator-based self-intersection guard in particular (`spline.geometry
+    # .evaluator.getParameterExtents()` / `.getPointAtParameter()`) is the
+    # documented shape of the Fusion API and has never been executed — it is
+    # the one thing in this action that could not be proven any other way,
+    # because there is no closed form for where an arbitrary fitted spline
+    # through five stations actually peaks. Run this group before citing the
+    # action as working.
+    ("a bottle contour: waist then shoulder on one revolve", 1, [
+        ("revolve_contour_profile",
+         {"body_name": "Bottle", "station_z_mm": "0, 60, 130, 190, 230",
+          "station_dia_mm": "70, 58, 74, 40, 34"}),
+    ]),
     # TWO bodies, because neither of these joins the other, and the group
     # exists to put the two new PROFILE shapes in front of real Fusion. Both
     # are checked against their own analytic area inside the template, so what

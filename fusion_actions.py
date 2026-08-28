@@ -524,14 +524,17 @@ if abs(z_lo - _lo) > 0.05 or abs(z_hi - _hi) > 0.05:
         id="revolve_curved_profile",
         purpose="Revolve a CURVED silhouette into a solid of revolution — a "
                 "body whose side swells or waists instead of running straight.",
-        planner_note="Reach for this whenever the side is not a straight line: "
-                     "a waist that narrows to hand width and flares again, a "
-                     "shoulder that swells before the neck, a belly. State the "
-                     "rim and foot diameters, the height, and the BULGE — how "
-                     "far the middle stands out from the straight line joining "
-                     "rim to foot. Bulge is signed: positive swells outward, "
-                     "NEGATIVE waists inward. A straight side is "
-                     "`revolve_profile`, not a bulge of zero.",
+        planner_note="Reach for this whenever the side has ONE swell or ONE "
+                     "waist: a waist that narrows to hand width and flares "
+                     "again, a shoulder that swells before the neck, a "
+                     "belly. State the rim and foot diameters, the height, "
+                     "and the BULGE — how far the middle stands out from the "
+                     "straight line joining rim to foot. Bulge is signed: "
+                     "positive swells outward, NEGATIVE waists inward. A "
+                     "straight side is `revolve_profile`, not a bulge of "
+                     "zero. A shape needing BOTH a shoulder AND a waist on "
+                     "the same body — a bottle's contour, an hourglass — is "
+                     "`revolve_contour_profile`, not two calls to this one.",
         expect="one new solid body standing z=0..height_mm, whose volume "
                "differs from the equivalent straight frustum in the same "
                "direction as the bulge",
@@ -638,6 +641,152 @@ if (delta > 0) != (bulge > 0):
         f"a bulge of {{bulge}} mm should have moved the volume "
         f"{{'up' if bulge > 0 else 'down'}} from the frustum, and it went the "
         f"other way ({{delta:+.1f}} mm3) — the profile is mirrored")
+''',
+    ),
+    Action(
+        id="revolve_contour_profile",
+        purpose="Revolve a COMPOUND curved silhouette through several stated "
+                "stations — a body whose side changes direction more than "
+                "once, the way a classic bottle contour needs a shoulder AND "
+                "a waist rather than either alone.",
+        planner_note="Reach for this only when ONE bulge or waist is not "
+                     "enough — a shoulder that swells before the neck AND a "
+                     "waisted grip zone below it, an hourglass, a gourd. A "
+                     "single swell or waist is revolve_curved_profile "
+                     "(cheaper and verified); a straight taper is "
+                     "revolve_profile. State at least 4 stations as two "
+                     "matched lists — heights from the foot (z=0) and the "
+                     "diameter at each — ascending in height, e.g. heights "
+                     "'0, 60, 130, 190, 230' with diameters '70, 58, 74, 40, "
+                     "34' for a wide foot, a narrower waist, a swelling "
+                     "shoulder, a narrow neck base and the rim. The "
+                     "silhouette must reverse direction (narrowing then "
+                     "widening, or the reverse) at least twice — that is "
+                     "what makes it a genuine compound contour rather than "
+                     "something the simpler actions already build.",
+        expect="one new solid body standing z=0..the last station's height; "
+               "its widest measured radius matches the widest declared "
+               "station",
+        tags=("body", "vessel"),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("station_z_mm", "numlist",
+                 "height of each station above the foot, mm, STRICTLY "
+                 "ASCENDING and starting at 0 — e.g. '0, 60, 130, 190, 230'"),
+            Slot("station_dia_mm", "numlist",
+                 "outer diameter at each station, same order and count as "
+                 "station_z_mm — e.g. '70, 58, 74, 40, 34'"),
+        ),
+        template='''\
+zs = [float(v) for v in {station_z_mm}.split(",")]
+rs = [float(v) / 2.0 for v in {station_dia_mm}.split(",")]
+if len(zs) != len(rs):
+    raise ValueError(
+        f"{{len(zs)}} heights in station_z_mm but {{len(rs)}} diameters in "
+        f"station_dia_mm — they must be the same length, in the same order")
+# A COMPOUND CONTOUR NEEDS AT LEAST 4 STATIONS: a shoulder AND a waist is a
+# minimum of foot, waist, shoulder, rim. Fewer than that is a shape the
+# simpler actions already build, and building it here anyway would mean this
+# action has no reliability argument at all — the same reasoning
+# revolve_curved_profile's own "bulge under 0.1 mm is refused" already makes.
+if len(zs) < 4:
+    raise ValueError(
+        f"only {{len(zs)}} station(s) — a compound contour needs at least "
+        f"4 (foot, waist, shoulder, rim, say). A single swell or waist is "
+        f"revolve_curved_profile; a straight taper is revolve_profile")
+if zs[0] != 0.0:
+    raise ValueError(
+        f"the first station must stand at z=0 (the foot) — got {{zs[0]}} mm")
+if any(b <= a for a, b in zip(zs, zs[1:])):
+    raise ValueError(
+        f"station_z_mm must strictly increase from the foot to the rim: "
+        f"{{zs}}")
+if any(r <= 0.0 for r in rs):
+    raise ValueError(
+        f"every station_dia_mm must be a positive diameter — got "
+        f"{{[2 * r for r in rs]}} mm")
+height = zs[-1]
+# THE DIRECTION-REVERSAL COUNT IS THE WHOLE REASON THIS ACTION EXISTS RATHER
+# THAN A GENERAL "REVOLVE ANY POLYLINE". A run of equal stations (a straight
+# neck) is neither a widening nor a narrowing and is excluded from the count
+# rather than breaking it, so a flat run between two real reversals still
+# counts both.
+diffs = [b - a for a, b in zip(rs, rs[1:])]
+signs = [s for s in (1 if d > 0 else -1 if d < 0 else 0 for d in diffs) if s]
+reversals = sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+if reversals < 2:
+    raise ValueError(
+        f"this silhouette only reverses direction {{reversals}} time(s) "
+        f"between its stations. A single swell or waist is "
+        f"revolve_curved_profile, and a straight taper is revolve_profile — "
+        f"this action is for a shape that narrows then widens (or the "
+        f"reverse) at least TWICE, the way a bottle's waist and shoulder "
+        f"both sit on the same body")
+sk = root.sketches.add(root.xZConstructionPlane)
+# ON xZ, SKETCH-Y RUNS DOWNWARD — the same convention every other revolve in
+# this catalog uses, so a station at height z sits at sketch-y = -z and the
+# body stands up from z=0 (the foot) rather than hanging below the origin.
+pts = adsk.core.ObjectCollection.create()
+for z, r in zip(zs, rs):
+    pts.add(p3d(r, -z))
+spline = sk.sketchCurves.sketchFittedSplines.add(pts)
+# A FITTED SPLINE OVERSHOOTS ITS FIT POINTS (see revolve_curved_profile's own
+# spline branch, verified). There the overshoot is a half-sine and can be
+# checked before drawing; here the caller states arbitrary stations and only
+# Fusion's own solver knows the curve it actually drew between them. So this
+# is the read-only-probe move the rest of this codebase reaches for instead
+# of a guess: sample the curve Fusion just built and ask whether it dipped
+# through the axis, rather than assume it behaves like any formula.
+# NOT VERIFIED AGAINST REAL FUSION — the evaluator calls below are the
+# documented shape of the API and have not been executed. Run
+# fusion_selftest.py's contour group before trusting this branch.
+curve = spline.geometry
+extents_ok, t_lo, t_hi = curve.evaluator.getParameterExtents()
+if extents_ok:
+    worst_cm = None
+    samples = 60
+    for i in range(samples + 1):
+        t = t_lo + (t_hi - t_lo) * i / samples
+        pt_ok, pt = curve.evaluator.getPointAtParameter(t)
+        if pt_ok and (worst_cm is None or pt.x < worst_cm):
+            worst_cm = pt.x
+    if worst_cm is not None and worst_cm * 10.0 <= 0.05:
+        raise ValueError(
+            f"the fitted spline through these stations dips to radius "
+            f"{{worst_cm * 10.0:.2f}} mm somewhere BETWEEN two of them — "
+            f"past the axis this would revolve into a self-intersecting "
+            f"solid. Space the stations further apart, or move the "
+            f"tightest waist away from its neighbours")
+lines = sk.sketchCurves.sketchLines
+lines.addByTwoPoints(p3d(rs[-1], -height), p3d(0.0, -height))
+lines.addByTwoPoints(p3d(0.0, -height), p3d(0.0, 0.0))
+lines.addByTwoPoints(p3d(0.0, 0.0), p3d(rs[0], 0.0))
+prof = profile_of(sk)
+inp = root.features.revolveFeatures.createInput(
+    prof, root.zConstructionAxis,
+    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setAngleExtent(False, val_deg(360))
+feat = root.features.revolveFeatures.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+bb = body.boundingBox
+z_lo, z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+if abs(z_lo) > 0.05 or abs(z_hi - height) > 0.05:
+    raise ValueError(
+        f"the body was asked to stand z 0..{{height:.1f}} mm and landed z "
+        f"{{z_lo:.1f}}..{{z_hi:.1f}} mm — a piece that came out mirrored "
+        f"about z=0 means the profile's sketch-Y sign is wrong")
+max_r_mm = max(bb.maxPoint.x, bb.maxPoint.y, -bb.minPoint.x, -bb.minPoint.y) * 10.0
+expected_max_r = max(rs)
+if abs(max_r_mm - expected_max_r) > 0.05 * expected_max_r + 0.5:
+    raise ValueError(
+        f"the widest point of the built body is {{max_r_mm:.1f}} mm from "
+        f"the axis, and the widest declared station is "
+        f"{{expected_max_r:.1f}} mm — that mismatch means the profile did "
+        f"not land as stated")
+print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} "
+      f"mm3, radius {{min(rs):.1f}}..{{max(rs):.1f}} mm over z "
+      f"0..{{height:.1f}} mm, {{reversals}} direction change(s)")
 ''',
     ),
     Action(
