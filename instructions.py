@@ -224,6 +224,14 @@ prof = profile_of(sketch)      # explains the failure instead of an index error
 # IF profile_count IS 0, CORRECT AN ENDPOINT. Do NOT close it by adding a line
 # across the shape: that makes a closed region, but the WRONG one — it is how
 # a mug half-profile becomes a triangle and revolves into a cone.
+#
+# poly() also refuses two shapes that used to build successfully and silently
+# wrong: two consecutive points at the same spot (a zero-length segment), and
+# a loop whose edges cross themselves — which closes into MORE THAN ONE
+# profile rather than failing to close. profile_of(sketch) with no index now
+# refuses to guess which profile was meant when there is more than one; pass
+# the index explicitly (profile_of(sketch, 1)) only for a sketch that is
+# DELIBERATELY multi-profile.
 # Arcs in a closed loop need the SAME endpoints as their neighbours:
 arc = sketch.sketchCurves.sketchArcs.addByThreePoints(
           p3d(30, 0), p3d(34, -50), p3d(30, -100))     # start, mid, end

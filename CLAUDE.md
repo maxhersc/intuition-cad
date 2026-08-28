@@ -5252,6 +5252,71 @@ paragraphs below in prose. Both sheets now show the tapered profile as the
 example and the rectangle as the WRONG line, and the test asserts arithmetically
 that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
 
+## A closed loop is not a SIMPLE loop, and profile_of() used to guess
+
+Every profile-based action in the catalog — every `revolve_profile`,
+`extrude_rectangle`, `hole`, `cut_pocket`, `counterbore`, `loft` section,
+`pin_socket` shank and socket — rests on the same two helpers: `poly()` draws
+a closed loop from mm points, `profile_of(sketch)` hands back the region to
+build from. Both only ever guarded against the loop failing to close at all
+(`profiles.count == 0`). Neither guarded against the loop closing into MORE
+than one region, which is a closed loop by every check that existed — Fusion
+raises nothing, `profiles.count` is simply 2 (or more) instead of 1, and
+`profile_of(sketch)` with no index handed back `item(0)`: whichever region
+Fusion happened to order first, with no error and no way for anything
+downstream to tell it apart from the one that was actually meant. This is the
+exact shape this file keeps finding elsewhere under a different name — `max()`
+picking the wrong face in `shell_body`, `pattern_rectangular` returning 6
+elements for a request of 2 — a step that reports success and quietly built
+something else. `slot_cut`'s own comment already named the risk directly:
+*"Overlapping shapes leave Fusion computing several sub-profiles, and
+`profile_of(sk)` takes the first — which on a stadium drawn that way is one
+end cap."* That comment described the general defect and shipped a fix scoped
+to one action; the defect itself sat underneath all seventeen others.
+
+A loop closes into more than one region two ways, and both are real risks
+for a generated script rather than hypothetical: a **self-intersecting**
+polygon (points given out of order, so the outline crosses itself and splits
+into a bowtie of two triangles instead of one quadrilateral) and a
+**zero-length segment** — two consecutive points at the same spot, usually
+two dimensions that were meant to differ (a wall thickness, an inner vs. outer
+radius) coming out equal by mistake, which Fusion may fold into a degenerate
+near-zero-area sliver rather than raising.
+
+`poly()` now refuses both **before** anything reaches Fusion, with an error
+that names the actual mistake — the duplicated coordinate, or the two edges
+that cross — rather than letting Fusion accept the geometry and leaving the
+wrong pick to `profile_of()` three lines later. `profile_of(sketch)` called
+with **no index** now additionally refuses outright when `sketch.profiles.count
+> 1`, naming the count and pointing at the two ways to actually proceed: fix
+the sketch so it closes into one loop, or pass the index deliberately
+(`profile_of(sketch, 1)`) once `profiles.count` has genuinely been checked.
+Passing an index explicitly is unchanged and still trusted — `flute_band`'s
+own multi-circle sketch is deliberately multi-profile and never calls
+`profile_of()` at all, and `slot_cut`'s pre-existing `profiles.count != 1`
+guard still fires first with a message specific to a slot, which `profile_of`'s
+general one cannot be.
+
+**This is pure plane geometry, not a Fusion API surface, so it needed no live
+Fusion to prove.** Unlike `_is_planar` or `_base_span_mm`, which read live
+`face.boundingBox`/`geometry` objects whose shape is a fact about one Fusion
+build, both new guards run entirely over the `(x, y)` mm pairs the caller
+passed in and raise before a single Fusion call is made — no enum member, no
+SWIG object, nothing that could differ across a Fusion version. Driven every
+existing catalog template's actual point lists by hand rather than assumed:
+every `poly()` call in `fusion_actions.py` builds a straight-sided quad or a
+regular N-gon from slots that are already individually validated (a `mm` slot
+refuses `<= 0`, `to_z_mm > from_z_mm` is checked before `clear_void` ever
+sketches), so none of them can trip either new guard — confirmed by running
+the full suite, `test_actions.py` included, unchanged. `tests/test_addin_helpers.py`
+execs the real helper source (as it already did for the 0-profile case) and
+drives both a self-intersecting and a vertex-touching sketch to a raise, and a
+genuinely concave-but-simple polygon (the shape a tapered vessel profile
+routinely is) through to a clean build — the failure mode this file keeps
+recording for a geometric guard is a false positive on ordinary correct work,
+and a concave polygon is the ordinary case an orientation-based crossing test
+could get wrong if it were not checked.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
