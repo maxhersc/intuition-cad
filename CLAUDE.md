@@ -1360,6 +1360,44 @@ Six things are load-bearing:
   `researchAgent` is told which of the two jobs it has (**THE TWO JOBS**): a
   named product wants that product's specification, an object class wants what
   such a thing normally measures.
+- **A generic family row can silence research for an object that is anything
+  but generic, and a capital letter is not the only way to name a real
+  thing.** Reported as *"I tasked the system with making one of those classic
+  glass coke bottles, the shape wasn't the best."* Neither existing trigger
+  fired: `_subjects()` finds a name by capitalisation, and nobody types brand
+  capitals on "a classic glass coke bottle" — the whole point of the phrase is
+  that everyone recognises the shape from the words alone, lowercase and
+  mid-sentence. `_unfamiliar()` stayed quiet too, for the opposite reason:
+  `PROPORTION_LIBRARY` already has a Bottle row (Ø60-75, H200-250, implicitly
+  straight-sided), so `design_knowledge.describes()` calls the brief covered —
+  and that row is exactly the wrong answer for an object whose entire point is
+  a specific, waisted, shouldered silhouette nothing generic produces. Neither
+  gap is really about bottles: any well-known, iconic product named
+  informally, whose real shape diverges from its category's generic entry,
+  falls through the same hole.
+  `_iconic_subjects()` is a small, explicit, phrase-matched table (currently
+  the Coca-Cola contour bottle, under three spellings) checked ahead of the
+  capitalisation scan and filed as **job A** — a named product wanting its own
+  specification and its own photo — never as job B, because routing it through
+  "no dimension table" would have the researcher report what a bottle
+  NORMALLY measures, which is the generic answer this exists to get past.
+  Deliberately a handful of whole phrases rather than a bare brand word: a
+  bare "coke" would fire on every brief mentioning the drink, which is the
+  same false-positive failure `_capitals_mean_something` already exists to
+  avoid one mechanism over. "a bottle of coke" (reversed word order) and "a
+  coke-shaped keychain" (the brand with no bottle in sight) are both silent on
+  purpose — narrower than useful is the safe direction to be wrong in, the
+  same argument `MEMBER_WALL_MULTIPLE` and every other threshold in this file
+  makes. Once filed as a subject, nothing else has to change: `should_research`
+  already runs the stage, `researchAgent` already searches, and a page naming
+  its own photo already gets it fetched and shown — multimodally — to the
+  researcher, the planner and the design gate (`ctx.ref_photo()`). The one
+  addition on the receiving end is in `revolve_contour_profile`'s own
+  `planner_note`: told to read a compound silhouette's stations as
+  PROPORTIONS off an attached photo (fraction of height, relative width at
+  each station) rather than guess blind, since a photo carries no millimetre
+  figure but its proportions are real evidence — the same OBSERVED-not-VERIFIED
+  distinction this section already draws for every other photo-derived claim.
 - **The false-positive direction is the one that matters**, so every brief in
   the logged record is driven through `targets()` demanding silence — the same
   discipline `test_design_checks` applies to the design rules. Two of the rules

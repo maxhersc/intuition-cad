@@ -663,7 +663,16 @@ if (delta > 0) != (bulge > 0):
                      "silhouette must reverse direction (narrowing then "
                      "widening, or the reverse) at least twice — that is "
                      "what makes it a genuine compound contour rather than "
-                     "something the simpler actions already build.",
+                     "something the simpler actions already build. If a "
+                     "REFERENCE PHOTO is attached, read the stations as "
+                     "PROPORTIONS off it rather than guessing blind — the "
+                     "photo has no scale, but where the waist and shoulder "
+                     "sit as a FRACTION of the overall height, and how much "
+                     "narrower or wider each is than its neighbours, is real "
+                     "evidence a picture carries even though no millimetre "
+                     "figure does. Estimate those fractions from the image, "
+                     "then scale them to whatever real height the part is "
+                     "getting.",
         expect="one new solid body standing z=0..the last station's height; "
                "its widest measured radius matches the widest declared "
                "station",

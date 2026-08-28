@@ -276,6 +276,47 @@ def _capitals_mean_something(tokens: list[str]) -> bool:
     return capitalised / len(words) < _TITLE_CASE_SHARE
 
 
+#: Real, specific products whose actual shape diverges sharply from the
+#: generic family that covers their category — reported as "the shape wasn't
+#: the best" on "a classic glass coke bottle". `PROPORTION_LIBRARY`'s Bottle
+#: row (Ø60-75, H200-250, neck Ø25-30, implicitly straight-sided — every
+#: template in the catalog before `revolve_contour_profile` was) is nothing
+#: like the Coca-Cola contour bottle's waisted, shouldered silhouette, and
+#: that generic row EXISTING is exactly what silences `_unfamiliar` for it —
+#: `design_knowledge.describes()` sees "bottle" and calls the brief covered.
+#: So the object needed job A (a named, specific real thing worth a real
+#: search and a real photo), and got neither trigger: `_subjects()` needs a
+#: capital letter to find a name, and nobody types "a classic glass Coke
+#: Bottle" with brand capitalisation — the whole point of "classic glass coke
+#: bottle" is that everyone recognises the shape from the words alone.
+#:
+#: Deliberately a handful of whole PHRASES, not a general lowercase-brand
+#: detector: a bare "coke" would fire on every brief that happens to mention
+#: the drink, and this project has already been burned once by a trigger that
+#: could not tell a name from an ordinary word (`_capitals_mean_something`'s
+#: own docstring). Each pattern requires the object noun adjacent to the
+#: brand, so it names exactly the recognisable thing and nothing looser.
+_ICONIC_PRODUCTS: dict[re.Pattern, str] = {
+    re.compile(r"\bcoke\s+bottles?\b", re.I): "Coca-Cola contour bottle",
+    re.compile(r"\bcoca[\s-]?cola\s+bottles?\b", re.I): "Coca-Cola contour bottle",
+    re.compile(r"\bhobble[\s-]?skirt\s+bottles?\b", re.I): "Coca-Cola contour bottle",
+}
+
+
+def _iconic_subjects(brief: str) -> list[str]:
+    """Named real objects findable ONLY by phrase, never by capitalisation.
+
+    Filed as a SUBJECT (job A: a named product) rather than as `_unfamiliar`
+    (job B: a class with no table) on purpose — `design_knowledge` already has
+    a Bottle row, so treating this as "no dimension table" would tell the
+    researcher to report what a bottle NORMALLY measures, which is the exact
+    generic answer that misses the point. This object needs its OWN
+    specification and its OWN photo, the way a linked product does.
+    """
+    return [name for pattern, name in _ICONIC_PRODUCTS.items()
+            if pattern.search(brief or "")]
+
+
 def _subjects(brief: str) -> list[str]:
     """Proper-noun / model-number phrases: the things worth searching for.
 
@@ -285,7 +326,7 @@ def _subjects(brief: str) -> list[str]:
     `tests/test_research.py` drives every brief in this project's logged record
     through it and demands silence.
     """
-    found: list[str] = []
+    found: list[str] = list(_iconic_subjects(brief))
     for sentence in re.split(r"[.!?\n]+", brief):
         tokens = sentence.split()
         informative = _capitals_mean_something(tokens)

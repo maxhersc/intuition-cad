@@ -248,6 +248,42 @@ check("  ...and runs it when there is a link",
 research.RESEARCH_MODE = _saved_mode
 
 # ═══════════════════════════════════════════════════════════════════════════
+section("an iconic product is findable by PHRASE, never by capitalisation")
+# ═══════════════════════════════════════════════════════════════════════════
+# Reported as "I tasked the system with making one of those classic glass coke
+# bottles, the shape wasn't the best." Neither trigger fired: `_subjects` needs
+# a capital letter and nobody types brand capitalisation on "a classic glass
+# coke bottle", and `_unfamiliar` stays quiet because `design_knowledge`
+# already has a generic Bottle row — which is exactly the wrong row for an
+# object whose entire point is a non-generic, recognisable silhouette.
+ICONIC = [
+    "Design a classic glass coke bottle",
+    "a classic glass coke bottle",
+    "make one of those classic glass coke bottles",
+    "Design a Coca-Cola bottle",
+    "design a coca cola bottle",
+    "make a hobble-skirt bottle",
+]
+for brief in ICONIC:
+    found = research.targets(brief)
+    check(f"fires on {brief!r}", bool(found), found.why())
+    check("  ...filed as a NAMED PRODUCT (job A), not a missing table (job B)",
+          "Coca-Cola contour bottle" in found.subjects and not found.unfamiliar,
+          f"subjects={found.subjects} unfamiliar={found.unfamiliar}")
+
+# The false-positive direction, which is the one that matters: this must stay
+# narrow. A bare mention of the drink, or the generic object alone, must not
+# turn into a search for a specific bottle nobody asked about.
+check("an ordinary bottle brief is untouched",
+      not research.targets("make a water bottle").subjects)
+check("  ...even a title-cased one",
+      not research.targets("Design A Nice Water Bottle").subjects)
+check("reversed word order does not match — deliberately narrow",
+      not research.targets("a bottle of coke").subjects)
+check("the drink alone, with no bottle in sight, does not match",
+      not research.targets("design a coke-shaped keychain").subjects)
+
+# ═══════════════════════════════════════════════════════════════════════════
 section("HTML becomes the text a fact can be quoted out of")
 # ═══════════════════════════════════════════════════════════════════════════
 PAGE = """<html><head><title>BERÄKNA Vase, clear glass, 22 cm</title>
