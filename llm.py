@@ -1006,9 +1006,35 @@ def format_state_for_prompt(state: dict | None) -> str:
         lines.append(f"Sketches ({len(sketches)}):")
         for s in sketches:
             vis = "" if s.get("is_visible") else " (hidden)"
+            where = f" in {s['component']}" if s.get("component") else ""
+            # The curve BREAKDOWN, not just a total: "8 curves" is the same
+            # number for a closed octagon and for eight loose lines, and the
+            # kinds are what say which shapes the sketch can possibly make.
+            kinds = s.get("curves") or {}
+            detail = (" [" + ", ".join(f"{n} {k}" for k, n in kinds.items())
+                      + "]") if kinds else ""
+            # OPEN ENDS IS THE FIELD THE OLD EXPORT COULD NOT SAY. A profile
+            # count is downstream of closure and answers a different question:
+            # a sketch with a gap AND a stray circle still reports a profile.
+            # None means could-not-tell and stays SILENT — the rule
+            # base_footprint_mm2 already follows, since reading it as 0 would
+            # report a broken sketch as a closed one.
+            ends = s.get("open_ends")
+            if ends:
+                detail += (f"  {ends} LOOSE END(S) — its curves do not all "
+                           f"meet, so this sketch is short of a closed loop")
+            elif ends == 0 and not s.get("profile_count"):
+                detail += ("  every curve meets another, and still no profile "
+                           "— the loops are closed but enclose nothing")
+            areas = s.get("profile_areas_mm2")
+            if areas:
+                shown = ", ".join(f"{a:g}" for a in areas)
+                more = ("+" if s.get("profile_count", 0) > len(areas) else "")
+                detail += f"  areas {shown}{more} mm²"
             lines.append(
-                f"  • {s.get('name', '?')}: {s.get('plane', '?')} plane  "
-                f"{s.get('profile_count', 0)} profiles / {s.get('curve_count', 0)} curves{vis}"
+                f"  • {s.get('name', '?')}{where}: {s.get('plane', '?')} plane  "
+                f"{s.get('profile_count', 0)} profiles / "
+                f"{s.get('curve_count', 0)} curves{vis}{detail}"
             )
     else:
         lines.append("Sketches: none")
@@ -2324,6 +2350,57 @@ def explain_fusion_error(error: str, script: str = "",
             f"make_component step. "
             + (f"Loose in the root right now: {', '.join(loose)}."
                if loose else "Nothing is loose in the root right now."))
+
+    # A PROFILE LOOKUP THAT FOUND NOTHING is the sketch failure this record
+    # names, and Fusion's word for it is the same "Bad index parameter" a body
+    # lookup gets: an index, no sketch, and nothing about the gap. The state
+    # now carries `open_ends` per sketch, so the answer is on disk BEFORE the
+    # error arrives — the push bargain `param name is not valid` already makes,
+    # and the reason this costs no agent call.
+    #
+    # SCOPED TO A PROFILE LOOKUP, the lesson the filed-body diagnosis records:
+    # plenty of failures happen on a design that also holds an empty sketch,
+    # and answering all of them with "your sketch does not close" tells a
+    # builder whose problem is something else to go and fix a sketch that is
+    # fine. Either the SWIG method names it or the script does.
+    if "Profiles_item" in text or ("Bad index parameter" in text
+                                   and ".profiles.item(" in script):
+        sketches = [s for s in ((state or {}).get("sketches") or [])
+                    if isinstance(s, dict)]
+        empty = [s for s in sketches if not s.get("profile_count")]
+        loose_ends = [s for s in empty if (s.get("open_ends") or 0) > 0]
+        if loose_ends:
+            named = ", ".join(
+                f"'{s.get('name', '?')}' has {s.get('open_ends')} loose end(s)"
+                for s in loose_ends)
+            notes.append(
+                f"THE SKETCH HAS NO PROFILE BECAUSE ITS CURVES DO NOT CLOSE, "
+                f"and that is what the index error is really saying. {named}. "
+                f"A profile exists only when the curves form ONE closed loop: "
+                f"every curve must END exactly where the next BEGINS. Correct "
+                f"the endpoint — do NOT add a line across the shape until "
+                f"something closes, which makes a different, wrong profile and "
+                f"is how a mug half-profile becomes a triangle. `poly()` and "
+                f"`arc_poly()` draw a loop that cannot be open, and "
+                f"`profile_of(sketch)` says which of these went wrong instead "
+                f"of raising an index error.")
+        elif empty:
+            named = ", ".join(f"'{s.get('name', '?')}'" for s in empty)
+            notes.append(
+                f"There is no profile at that index: {named} closed into NONE. "
+                f"Its curves do meet each other, so the loop is not open — it "
+                f"encloses no area, which is what a zero-width shape or a "
+                f"figure drawn twice over itself does. Check the coordinates "
+                f"are the ones you meant, and use `profile_of(sketch)`, which "
+                f"says which of these happened rather than raising an index "
+                f"error.")
+        else:
+            notes.append(
+                "There is no profile at that index. Read "
+                "`sketch.profiles.count` before indexing it, or use "
+                "`profile_of(sketch)`, which refuses rather than guess when a "
+                "sketch closed into more than one region and explains the "
+                "failure when it closed into none.")
 
     not_callable = re.search(r"'(\w+)' object is not callable", text)
     if not_callable:

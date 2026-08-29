@@ -698,7 +698,9 @@ STATE JSON SCHEMA  (injected before your first tool call,
   ],
   "sketches": [
     { "name": "Sketch1", "plane": "XY Construction Plane",
-      "profile_count": 1, "curve_count": 1, "is_visible": false }
+      "profile_count": 1, "curve_count": 4, "is_visible": false,
+      "component": null, "curves": { "lines": 3, "arcs": 1 },
+      "open_ends": 0, "profile_areas_mm2": [1686.44] }
   ],
   "parameters": [
     { "name": "width", "value_mm": 100.0, "expression": "100 mm" }
@@ -730,7 +732,17 @@ can share an envelope:
                        span stays the full width. Small area at full span is a
                        deliberate foot; small SPAN is the defect.
 
-profile_count on a sketch is your closure check: 0 means the loop is open.
+open_ends on a sketch is your closure check, and profile_count is NOT: a
+sketch with a gap AND a stray circle in it still reports a profile, and a
+deliberately open sweep path reports none while being perfectly correct.
+  open_ends 0    every curve meets another end to end
+  open_ends N    N points are the end of an odd number of curves — the loop is
+                 short of closing, and correcting an ENDPOINT is the fix
+  absent         this add-in is older than the field; re-run it in Fusion
+curves is the breakdown by kind, because "8 curves" is the same number for a
+closed octagon and for eight loose lines. profile_areas_mm2 is what each
+closed region actually measures — a profile COUNT says a region exists and
+nothing about which one, so compare the area against the outline you meant.
 
 ════════════════════════════════════════════════════════════
 DESIGN STRATEGY

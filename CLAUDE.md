@@ -3452,6 +3452,70 @@ Five things are worth knowing before touching them:
   reads. Both still render as Python LITERALS, never spliced, so the template
   engine is not a way to get free-form code back in through the side door.
 
+### The sketch state was five fields, and none of them said whether it CLOSED
+
+`name`, `plane`, `profile_count`, `curve_count`, `is_visible`. **A profile
+count is downstream of closure and answers a different question**: a sketch
+with a gap AND a stray circle in it still reports a profile, and a
+deliberately open sweep path reports none while being perfectly correct. And
+`8 curves` is the same number for a closed octagon and for eight loose lines.
+
+Three fields now, and one walk that was missing:
+
+- **`open_ends`** — how many points are the end of an ODD number of curves.
+  Zero is a sketch whose open curves all meet end to end. It is the measured
+  twin of the preflight's `_open_sketch_loop`, and it works where that one
+  cannot: on coordinates that are not literals, and on geometry a previous
+  step left behind. `None` rather than 0 whenever it cannot be told, the rule
+  `_base_footprint_mm2` already follows — a read that silently failed must not
+  report a broken sketch as a closed one. A curve with no ends (a circle)
+  contributes nothing, and Fusion is not consistent about whether that access
+  RETURNS None or RAISES, so both are handled; reading a raise as
+  "unmeasurable" answers `None` for every sketch containing a circle, and that
+  mutation was MISSED until a fixture raised rather than returned.
+- **`curves`** — the breakdown by kind, because the total says nothing about
+  which shapes the sketch can possibly make. Read with `getattr` per
+  collection: this add-in's own log carries 99 failures of `adsk` members that
+  were also documented, so a collection missing on some build costs that one
+  line rather than the whole state.
+- **`profile_areas_mm2`** — a profile COUNT says a region exists and nothing
+  about WHICH one, and a loop that closed the wrong way reads identically.
+  Bounded at 6 entries (the count stays exact) because a text sketch has one
+  region per closed letter loop, and an uncapped list is dozens of numbers in
+  a prompt whose growth this file measures as one of two causes of runs
+  failing to finish.
+
+**And the export now walks `allOccurrences`, as the bodies already did.** A
+sketch inside a component was invisible to the state entirely, so a build that
+filed its parts lost its sketches with them and the count silently DROPPED
+rather than failing — the same shape as the body export before it was fixed.
+
+All 9 mutations fail `tests/test_addin_helpers.py`, including the two missed
+on the first pass (the raising circle above, and a degree test written as
+"exactly two", which reports two closed loops meeting at a vertex as broken).
+Both cheatsheets document the fields, and `test_contracts` pins that the
+formatter RENDERS each of them — a field the state prints and no prompt
+explains is a measurement that reaches nobody, which is this file's own
+verdict on `top_opening_mm2`.
+
+### "Bad index parameter" on a PROFILE said nothing about the sketch
+
+It is the same word a body lookup gets: an index, no sketch, and nothing about
+the gap. `explain_fusion_error` now answers it from the state — `open_ends` is
+on disk before the error arrives, so this costs no agent call, the push bargain
+`param name is not valid` already makes. It tells the two failures apart,
+because they have different fixes: a sketch with loose ends needs an ENDPOINT
+corrected, and one whose curves all meet and still close into nothing encloses
+no area, where chasing an endpoint that is already right is wasted.
+
+**Scoped to a profile lookup**, the lesson the filed-body diagnosis records:
+a design that happens to hold an empty sketch fails at plenty of other things,
+and answering all of them with "your sketch does not close" tells a builder
+whose problem is something else to go and fix a sketch that is fine. A sketch
+that HAS a profile is never named even when it carries loose ends — a closed
+circle beside an open sweep path is exactly that, and the mutation reporting
+every sketch was MISSED until that case was in the fixture.
+
 ### The preflight had no sketch-topology check at all
 
 `check_script` could reject a nested unit conversion, a property called as a

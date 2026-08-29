@@ -357,6 +357,101 @@ def _body_info(body):
     }
 
 
+#: The sketch curve collections, in the order a reader wants them. Read with
+#: getattr rather than assumed: this add-in's own log carries 99 failures of
+#: `adsk` members that were also documented, and a collection missing on some
+#: build must cost that one line of the breakdown rather than the whole state.
+_CURVE_KINDS = (
+    ("lines", "sketchLines"),
+    ("arcs", "sketchArcs"),
+    ("circles", "sketchCircles"),
+    ("ellipses", "sketchEllipses"),
+    ("splines", "sketchFittedSplines"),
+    ("control_splines", "sketchControlPointSplines"),
+    ("elliptical_arcs", "sketchEllipticalArcs"),
+    ("conics", "sketchConicCurves"),
+)
+
+#: How many profile areas are exported. A text sketch has one region per closed
+#: letter loop, so an uncapped list is dozens of numbers in a prompt whose
+#: growth this project measures as one of two causes of runs failing to finish.
+#: The COUNT is always exact; only the list is bounded.
+_PROFILE_AREAS_SHOWN = 6
+
+
+def _curve_breakdown(sketch):
+    """How many of each kind of curve the sketch holds, or None."""
+    try:
+        curves = sketch.sketchCurves
+    except Exception:
+        return None
+    found = {}
+    for label, member in _CURVE_KINDS:
+        try:
+            count = getattr(curves, member).count
+        except Exception:
+            continue
+        if count:
+            found[label] = count
+    return found
+
+
+def _open_ends(sketch):
+    """How many endpoints are the end of an ODD number of curves.
+
+    Zero is a sketch whose open curves all meet end to end — the condition a
+    profile needs, and the one thing the old five-field export could not say.
+    `profile_count` is downstream of it and answers a different question: a
+    sketch with a gap AND a stray circle still reports a profile, and a sketch
+    drawn as a deliberately open sweep path reports none while being perfectly
+    correct.
+
+    None rather than 0 whenever it cannot be told, the rule `_base_footprint_mm2`
+    already follows: a count that silently failed must not read as a sketch
+    that closes.
+    """
+    try:
+        curves = list(sketch.sketchCurves)
+    except Exception:
+        return None
+    degree = {}
+    for curve in curves:
+        try:
+            start, end = curve.startSketchPoint, curve.endSketchPoint
+        except Exception:
+            continue                 # a circle or an ellipse has no ends
+        if start is None or end is None:
+            continue
+        try:
+            for point in (start.geometry, end.geometry):
+                key = (round(point.x, 6), round(point.y, 6))
+                degree[key] = degree.get(key, 0) + 1
+        except Exception:
+            return None
+    return sum(1 for count in degree.values() if count % 2)
+
+
+def _profile_areas_mm2(sketch):
+    """The area of each profile the sketch closes into, in mm2, or None.
+
+    A profile COUNT says a region exists and nothing about which one: a loop
+    that closed the wrong way, or one region where two were meant, reads
+    identically. The area is what tells them apart, and it is the number a
+    builder can compare against the outline it thought it drew.
+    """
+    try:
+        profiles = list(sketch.profiles)
+    except Exception:
+        return None
+    areas = []
+    for profile in profiles[:_PROFILE_AREAS_SHOWN]:
+        try:
+            areas.append(round(profile.areaProperties().area * 100.0, 2))
+        except Exception:
+            return None              # could-not-measure, never a zero area
+    return areas
+
+
 def _sketch_info(sketch):
     """Serialise one sketch to a state dict."""
     try:
@@ -369,6 +464,9 @@ def _sketch_info(sketch):
         "profile_count": sketch.profiles.count,
         "curve_count":   sketch.sketchCurves.count,
         "is_visible":    sketch.isVisible,
+        "curves":        _curve_breakdown(sketch),
+        "open_ends":     _open_ends(sketch),
+        "profile_areas_mm2": _profile_areas_mm2(sketch),
     }
 
 
@@ -774,14 +872,41 @@ def export_design_state(design):
         pass
     state["joints"] = joints
 
-    # Sketches
+    # Sketches. The ROOT's own first, then every occurrence's — the same walk
+    # the bodies already make, and for the same reason: a sketch inside a
+    # component was invisible to the state entirely, so a build that filed its
+    # parts lost the sketches with them and the count silently dropped rather
+    # than failing. `allOccurrences` is flat and recursive, so a sketch in a
+    # sub-assembly is reported once.
     sketches = []
     try:
         for sketch in root.sketches:
             try:
-                sketches.append(_sketch_info(sketch))
+                info = _sketch_info(sketch)
             except Exception as exc:
-                sketches.append({"name": getattr(sketch, "name", "?"), "error": str(exc)})
+                info = {"name": getattr(sketch, "name", "?"), "error": str(exc)}
+            info["component"] = None
+            sketches.append(info)
+    except Exception:
+        pass
+    try:
+        for occurrence in root.allOccurrences:
+            try:
+                where = occurrence.name
+            except Exception:
+                where = "?"
+            try:
+                inner = list(occurrence.component.sketches)
+            except Exception:
+                continue
+            for sketch in inner:
+                try:
+                    info = _sketch_info(sketch)
+                except Exception as exc:
+                    info = {"name": getattr(sketch, "name", "?"),
+                            "error": str(exc)}
+                info["component"] = where
+                sketches.append(info)
     except Exception:
         pass
     state["sketches"] = sketches

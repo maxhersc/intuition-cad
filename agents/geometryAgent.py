@@ -919,7 +919,10 @@ DESIGN STATE (returned after every run_script / get_state)
              "bbox_fill": 0.52, "base_footprint_mm2": 2827,
              "top_opening_mm2": 4778, "disjoint_lumps": 1,
              "bounding_box_mm": {"min": [0,0,0], "max": [100,100,50]}}],
- "sketches": [{"name": "...", "plane": "...", "profile_count": 1}],
+ "sketches": [{"name": "...", "plane": "...", "profile_count": 1,
+               "curve_count": 4, "is_visible": true, "component": null,
+               "curves": {"lines": 3, "arcs": 1}, "open_ends": 0,
+               "profile_areas_mm2": [1686.44]}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
 Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
@@ -958,7 +961,17 @@ cone can share an envelope:
                        "IN N DISCONNECTED PIECES". After any join, sweep or
                        combine, this is the number that says it worked.
 
-profile_count on a sketch is your closure check: 0 means the loop is open.
+open_ends on a sketch is your closure check, and profile_count is NOT: a
+sketch with a gap AND a stray circle in it still reports a profile, and a
+deliberately open sweep path reports none while being perfectly correct.
+  open_ends 0    every curve meets another end to end
+  open_ends N    N points are the end of an odd number of curves — the loop is
+                 short of closing, and correcting an ENDPOINT is the fix
+  absent         this add-in is older than the field; re-run it in Fusion
+curves is the breakdown by kind, because "8 curves" is the same number for a
+closed octagon and for eight loose lines. profile_areas_mm2 is what each
+closed region actually measures — a profile COUNT says a region exists and
+nothing about which one, so compare the area against the outline you meant.
 
 ────────────────────────────────────────────────────────────
 STRATEGY

@@ -81,7 +81,13 @@ for where, prompt in SCRIPT_WRITERS.items():
           "FRESH NAMESPACE" in prompt.upper())
     check(f"{where} warns against a corner-to-corner profile fix",
           "cone" in prompt.lower())
-    for field in ("bbox_fill", "base_footprint_mm2"):
+    # A FIELD THE STATE PRINTS AND NO PROMPT EXPLAINS is a measurement that
+    # reaches nobody — this file's own words for top_opening_mm2, which the
+    # add-in measured, design_checks read, and the formatter did not render.
+    # The sketch fields arrived the same way: the export was five fields and
+    # none of them said whether the sketch CLOSED.
+    for field in ("bbox_fill", "base_footprint_mm2",
+                  "open_ends", "curves", "profile_areas_mm2"):
         check(f"{where} explains the {field} state field", field in prompt)
 
 section("render filenames — drift silently disables the contact sheet")
@@ -914,6 +920,40 @@ check("  ...with real head sizes rather than invented ones",
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
 
+
+
+section("the enriched sketch state reaches the prompt")
+
+# The add-in measures these; design_checks and both cheatsheets now name them.
+# If format_state_for_prompt does not RENDER them the claim is false in the
+# direction this suite exists to catch — the exact shape of the
+# top_opening_mm2 gap, where the number was measured, read and never printed.
+_sketch_state = {"sketches": [{
+    "name": "BaseProfile", "plane": "XZ", "profile_count": 1,
+    "curve_count": 4, "is_visible": True, "component": "Lid:1",
+    "curves": {"lines": 3, "arcs": 1}, "open_ends": 2,
+    "profile_areas_mm2": [1686.44]}]}
+_rendered = llm.format_state_for_prompt(_sketch_state)
+check("the curve breakdown is printed", "3 lines" in _rendered and
+      "1 arcs" in _rendered, _rendered[:300])
+check("loose ends are printed, and named as such",
+      "2 LOOSE END" in _rendered, _rendered[:300])
+check("the profile area is printed", "1686.44" in _rendered, _rendered[:300])
+check("a sketch inside a part says which one", "in Lid:1" in _rendered,
+      _rendered[:300])
+
+# NONE IS NOT ZERO. An older add-in sends none of these, and the line must
+# read exactly as it always did rather than claiming a closed sketch.
+_old_state = {"sketches": [{"name": "S", "plane": "XY", "profile_count": 1,
+                            "curve_count": 4, "is_visible": True}]}
+_old = llm.format_state_for_prompt(_old_state)
+check("an older add-in's sketch line is unchanged",
+      "LOOSE END" not in _old and "S: XY plane" in _old, _old[:300])
+check("  ...and a could-not-tell open_ends says nothing either",
+      "LOOSE END" not in llm.format_state_for_prompt(
+          {"sketches": [{"name": "S", "plane": "XY", "profile_count": 1,
+                         "curve_count": 4, "is_visible": True,
+                         "open_ends": None}]}))
 
 section("the docs describe the catalog the code actually has")
 
