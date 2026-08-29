@@ -330,6 +330,13 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
   instead of raising an index error:
       prof = profile_of(s)
 
+  A HAND-DRAWN CHAIN IS NOW CHECKED BEFORE IT IS SENT. If you draw the
+  segments yourself with literal coordinates and then ask that sketch for a
+  profile, the preflight adds up the endpoints and rejects the script naming
+  the points that are the end of an odd number of curves — so a gap costs a
+  correction rather than a Fusion round-trip. An open chain that is NOT asked
+  for a profile (a sweep path) is left alone.
+
   IF profile_count IS 0, THE FIX IS TO CORRECT AN ENDPOINT — never to add an
   extra line across the shape until something closes. A line drawn corner to
   corner will produce a closed region, but it is the WRONG region: that is how

@@ -3452,6 +3452,55 @@ Five things are worth knowing before touching them:
   reads. Both still render as Python LITERALS, never spliced, so the template
   engine is not a way to get free-form code back in through the side door.
 
+### The preflight had no sketch-topology check at all
+
+`check_script` could reject a nested unit conversion, a property called as a
+method, a list where an `ObjectCollection` belongs and a member this Fusion
+does not have — and said **nothing about whether the curves a script draws
+actually close**. A hand-written `addByTwoPoints` chain with one endpoint a
+millimetre out passed preflight and died in Fusion with
+`RuntimeError: 3 : Bad index parameter`, which names neither the sketch nor
+the gap. Three checks now, and the scoping is the whole of the argument:
+
+- **`_open_sketch_loop` judges a sketch only when the script ASKS IT FOR A
+  PROFILE.** An open chain is not by itself a mistake — a sweep PATH is
+  deliberately open and the cheatsheet's own SWEEP recipe draws one — but an
+  open loop yields zero profiles, so a `profile_of(s)` or `s.profiles` in the
+  same script makes the failure certain. Four more ways it stays quiet, each a
+  case genuinely undecidable from the source: a coordinate that is not a
+  literal `p3d`, any other curve on that sketch, a loop helper on it, and
+  **a point of ODD degree is what is reported, never a count of regions** —
+  two separate closed loops are a washer, and two loops meeting at a vertex
+  put four curve-ends on one point. The `!= 2` form of that test was MISSED
+  until the touching-loops case was written.
+- **`_raw_fillet_radius` rejects a bare number as a sketch fillet radius.**
+  `addFillet` reads it in internal centimetres, like `createByReal` and unlike
+  `val_mm`, so the millimetre figure builds a corner ten times too big and
+  Fusion reports success — the claim `_raw_dimension_values` already makes for
+  `createByReal`. Scoped to the LAST of the five positional arguments: the
+  first four are two lines and two points, and flagging every argument reported
+  four defects for one call and rejected `addFillet(l1, p1, l2, p2, mm(6))`,
+  which is the RIGHT form.
+- **`_list_for_collection_add` rejects a list into `sketchFittedSplines.add`,**
+  which is the one curve constructor in the sketch API taking a collection
+  rather than points, and answers a list with the same SWIG overload dump
+  `createInput` gives. Scoped to that one member and to literals, exactly as
+  `_list_for_object_collection` is scoped to `createInput`.
+
+**Measured before shipping: 82 known-good scripts, 0 rejected** — every catalog
+template (through the self-test groups, which render all 29 with real slot
+values), every code block in both cheatsheets, and `FRESH_DOCUMENT_SCRIPT`.
+That sweep is a standing check rather than a one-off, with a floor on the
+corpus size, because an extractor that stops finding scripts asserts nothing.
+All 10 mutations fail `tests/test_preflight.py`, including the two that were
+missed on the first pass.
+
+One branch was DELETED rather than tested: the topology scan used to skip a
+method call named `poly`, and no such method exists — the loop helpers are bare
+names and are handled where bare names are. A branch no test can fail on is
+worse than no branch, which is the rule this file already applies to the
+`0 <= span_top` floor and the sweep breach guard.
+
 ### What is NOT proven
 
 **No new action and no new helper has been executed against real Fusion** — no

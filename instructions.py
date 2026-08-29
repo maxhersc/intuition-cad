@@ -228,6 +228,11 @@ poly(sketch, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
 print('profiles:', sketch.profiles.count)              # ALWAYS check: must be > 0
 prof = profile_of(sketch)      # explains the failure instead of an index error
 
+# A HAND-DRAWN CHAIN IS CHECKED BEFORE IT IS SENT: if you draw the segments
+# yourself with literal coordinates and then ask that sketch for a profile, the
+# preflight adds up the endpoints and names the ones that are the end of an odd
+# number of curves. An open chain never asked for a profile — a sweep path — is
+# left alone.
 # IF profile_count IS 0, CORRECT AN ENDPOINT. Do NOT close it by adding a line
 # across the shape: that makes a closed region, but the WRONG one — it is how
 # a mug half-profile becomes a triangle and revolves into a cone.
