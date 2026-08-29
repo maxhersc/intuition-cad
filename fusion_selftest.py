@@ -440,6 +440,101 @@ CATALOG_GROUPS = [
         ("unfile_component", {"component_name": "PanelUnit"}),
         ("fillet_edges", {"body_name": "Panel", "radius_mm": 2}),
     ]),
+    # ONE. An arbitrary outline is the shape nothing in this catalog could
+    # build — a rectangle, a regular N-gon, a circle and an obround slot were
+    # the whole vocabulary — and it is also the one whose failure is silent:
+    # the extrude is exactly the outline's area times the height, so a profile
+    # drawn at the wrong scale or mirrored builds cleanly, reports success and
+    # is caught only by that comparison. TWO would mean the loop closed into
+    # more than one region, which is what `profile_of` refuses.
+    ("an arbitrary outline: a tab with an arced flank, then a rounded plate",
+     2, [
+         ("extrude_outline", {"body_name": "Tab",
+                              "outline_mm": "0,0; 40,0; 40,30; 20,45,-10; 0,30",
+                              "height_mm": 6}),
+         # Rounded through round_poly rather than by chasing addFillet, and
+         # standing on the tab so a second body is genuinely a second body
+         # rather than two solids occupying each other.
+         ("extrude_outline", {"body_name": "Cap",
+                              "outline_mm": "-30,-20; 30,-20; 30,20; -30,20",
+                              "height_mm": 5, "corner_r_mm": 6,
+                              "base_z_mm": 6}),
+     ]),
+    # ONE, and the volume is exact: a revolved straight segment is a conical
+    # frustum with a closed-form volume, so the whole stepped silhouette's is
+    # too. A bottle with a shoulder and a neck is precisely what
+    # revolve_profile (one frustum) and revolve_curved_profile (one curve)
+    # cannot state.
+    ("a stepped silhouette: foot, body, shoulder, neck", 1, [
+        ("revolve_outline", {"body_name": "Bottle",
+                             "stations_mm": "30,0; 30,120; 14,150; 14,180"}),
+    ]),
+    # ONE. An ellipse is three points and only one order of them is right:
+    # putting the third at the major's distance builds a CIRCLE, which has a
+    # sensible bounding box and passes every measured check downstream. pi/4 x
+    # major x minor x height is what tells the two apart, and this group is
+    # what puts sketchEllipses — zero occurrences in this repo until now — in
+    # front of real Fusion.
+    ("an oval: a turned ellipse extruded", 1, [
+        ("extrude_ellipse", {"body_name": "Grip", "center_x_mm": 0,
+                             "center_y_mm": 0, "major_dia_mm": 40,
+                             "minor_dia_mm": 24, "height_mm": 15,
+                             "rotate_deg": 30}),
+    ]),
+    # ONE, and the count matters for the reason every cut group's does: a
+    # pocket that came out of the far side or severed the block reads as a
+    # perfectly healthy volume drop. What is new here is WHERE the cut lands —
+    # every other cut in the catalog is sketched square to Z and driven down,
+    # so a recess in the SIDE of a part was not expressible. The three faces
+    # are deliberately different directions: a front pocket, a right-hand
+    # round hole and an underside recess exercise all three axis pairs and
+    # both signs, which is where a face picked by an extreme coordinate rather
+    # than by which way it LOOKS goes wrong.
+    ("cuts into three different faces of one block", 1, [
+        ("extrude_rectangle", {"body_name": "Case", "length_mm": 100,
+                               "width_mm": 60, "height_mm": 40}),
+        ("face_pocket", {"body_name": "Case", "face": "front",
+                         "center_x_mm": 0, "center_y_mm": -30,
+                         "center_z_mm": 20, "length_mm": 30, "width_mm": 16,
+                         "depth_mm": 5}),
+        ("face_pocket", {"body_name": "Case", "face": "right",
+                         "center_x_mm": 50, "center_y_mm": 0,
+                         "center_z_mm": 20, "shape": "round",
+                         "length_mm": 12, "depth_mm": 6}),
+        ("face_pocket", {"body_name": "Case", "face": "bottom",
+                         "center_x_mm": 0, "center_y_mm": 0,
+                         "center_z_mm": 0, "length_mm": 60, "width_mm": 30,
+                         "depth_mm": 4, "corner_r_mm": 5}),
+    ]),
+    # ONE. A label engraved into a face removes material and leaves the part
+    # one body; a raised one adds material and, if it landed clear of the
+    # surface, leaves N loose letters — which the volume gain reads as
+    # healthy. The sketchTexts API is the most version-sensitive surface in
+    # this catalog and this group is the only thing that can settle it.
+    ("a label: engraved into a plate, then one raised on it", 1, [
+        ("extrude_rectangle", {"body_name": "Badge", "length_mm": 80,
+                               "width_mm": 40, "height_mm": 6}),
+        ("emboss_text", {"body_name": "Badge", "text": "350 ml",
+                         "center_x_mm": 0, "center_y_mm": 10,
+                         "base_z_mm": 6, "cap_height_mm": 6,
+                         "depth_mm": 0.5}),
+        ("emboss_text", {"body_name": "Badge", "text": "M4", "mode": "raise",
+                         "center_x_mm": 0, "center_y_mm": -10,
+                         "base_z_mm": 6, "cap_height_mm": 6,
+                         "depth_mm": 0.6}),
+    ]),
+    # THREE — one original and two copies, which is the whole assertion. This
+    # installation's RECTANGULAR pattern returns 6 elements for a 2x1 request,
+    # reproduced with no project code in the way, so the circular one is not
+    # assumed to behave: `after > before` reads a ring of nine as the ring of
+    # three that was planned, and only the exact count does not.
+    ("a ring of three feet about the Z axis", 3, [
+        ("extrude_ellipse", {"body_name": "Foot", "center_x_mm": 40,
+                             "center_y_mm": 0, "major_dia_mm": 24,
+                             "minor_dia_mm": 14, "height_mm": 8}),
+        ("pattern_circular", {"body_name": "Foot", "count": 3, "axis": "z",
+                              "angle_deg": 360}),
+    ]),
 ]
 
 
