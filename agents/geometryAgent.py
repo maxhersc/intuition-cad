@@ -146,9 +146,16 @@ PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
   p3d(x,y,z=0)  Point3D from mm coords:    p3d(25, 0) -> Point3D(0.25, 0, 0)
   val_mm(v)     ValueInput from mm:        val_mm(50)
   val_deg(d)    ValueInput from degrees:   val_deg(360)
-  poly(sketch, [(x,y), ...])   draw a GUARANTEED-CLOSED polyline (mm)
-  profile_of(sketch, i=0)      that sketch's profile, or a clear error saying
-                               why it has none
+  poly(sketch, [(x,y), ...])          a GUARANTEED-CLOSED straight-sided loop
+                                      (mm). close=False leaves it open.
+  arc_poly(sketch, [(x,y), ...])      the same loop, where a point written
+                                      (x, y, bulge) CURVES the edge leaving it
+  round_poly(sketch, [(x,y),...], r)  the same loop with every corner rounded
+  mirror_poly(sketch, [(x,y),...])    half a symmetric outline, drawn whole
+  profile_of(sketch)                  that sketch's ONE profile — it refuses
+                                      rather than guess if there are several
+  profile_of(sketch, index=N)         a deliberate pick, once you have read
+                                      sketch.profiles.count yourself
 
 val_deg IS the only way to give an angle. There is no adsk.core.degrees and no
 adsk.core.val_deg — these helpers are bare names in your namespace, never
@@ -340,15 +347,99 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
       sketch.profiles.count and pass the index you actually mean:
       profile_of(sk, 1).
 
-  Mixing arcs into a closed loop: give the arc the SAME endpoints as the
-  straight segments either side of it, and draw the straights with
-  addByTwoPoints so you control both ends.
-      arc = s.sketchCurves.sketchArcs.addByThreePoints(
-                p3d(30, 0), p3d(34, -50), p3d(30, -100))  # start, mid, end
-      lines = s.sketchCurves.sketchLines
-      lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))   # rim, from the arc END
-      lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))       # axis
-      lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))         # base, back to arc START
+  MIXING ARCS INTO A CLOSED LOOP IS arc_poly(), NOT A CHAIN OF CALLS. A point
+  written (x, y, BULGE) curves the edge LEAVING it: the bulge is the sagitta in
+  mm — how far the middle of that edge stands out from the straight chord —
+  positive to the LEFT of the direction of travel, negative to the right. Every
+  other point joins to the next with a straight line, so a list of plain pairs
+  draws exactly what poly() draws.
+      # the same tapered half-profile, with the flank bowed out 4 mm
+      arc_poly(s, [(0, 0), (30, 0, 4), (24, -100), (0, -100)])
+  Chaining addByThreePoints and addByTwoPoints yourself means matching every
+  endpoint by hand, which is the way a loop most often ends up open. arc_poly
+  computes each arc from the two points it joins, so its ends cannot miss.
+
+CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
+  A radius that belongs to the FORM goes into the profile that makes the
+  feature. Drawn in, it is one arc against geometry nothing has touched yet and
+  it survives every later operation. Added afterwards it means finding tall
+  edges again on a body that by then has holes, a pocket and a shell in it —
+  the step that most often fails and gets quietly dropped.
+
+  THREE LOOP HELPERS COVER ALMOST EVERY CURVED OUTLINE, and each one closes the
+  loop itself, so none of them can leave the gap that gives profile_count = 0.
+
+  ── arc_poly: lines and arcs in ONE closed loop ──
+  # (x, y, bulge) curves the edge LEAVING that point. The bulge is the SAGITTA
+  # in mm — how far the middle of that edge stands out from the straight chord
+  # — positive to the LEFT of the direction of travel, negative to the right.
+  arc_poly(s, [(0, 0), (60, 0), (60, 25, -12), (0, 25)])   # domed top, 60 x 25
+  # Travelling (60,25) -> (0,25) the direction is -x, so its left normal points
+  # at -y and the NEGATIVE bulge is what lifts the dome to y = 37.
+
+  ── round_poly: every corner rounded, drawn into the profile ──
+  # This is how a footprint gets soft corners. R = 0.05-0.12 x the shorter side.
+  round_poly(s, [(-40, -30), (40, -30), (40, 30), (-40, 30)], 6)
+  # It REFUSES a radius two neighbouring corners cannot share and names the
+  # largest that fits, so a corner that will not fit is not one that quietly
+  # comes out square. A vertex whose edges are already in line is left alone.
+
+  ── mirror_poly: half a symmetric outline, drawn whole ──
+  # BOTH ENDS of the half must sit ON the mirror line — they are where the
+  # reflected half joins back on. axis='y' (the default) mirrors x -> -x,
+  # axis='x' mirrors y -> -y. Points may carry a bulge, as arc_poly's do.
+  mirror_poly(s, [(0, 60), (25, 20, -6), (18, 0), (0, -10)])
+  # A symmetric part stated TWICE is a part that can stop being symmetric in
+  # one half; stating it once makes that impossible.
+
+  ── the raw API, for a shape none of those describe ──
+  # An ARC through three points: start, a point ON the curve, end. Three
+  # collinear points are a degenerate arc and Fusion may just draw the chord.
+  arc = s.sketchCurves.sketchArcs.addByThreePoints(
+      p3d(20, 0), p3d(34, -30), p3d(20, -60))   # bulges out to x=34 at mid-height
+  # A fitted SPLINE through several stations (a soft swell an arc cannot give).
+  # It OVERSHOOTS its fit points, so on a profile that gets revolved a station
+  # at or past the axis makes a self-intersecting solid that Fusion may build
+  # and report as success. Check before drawing.
+  pts = adsk.core.ObjectCollection.create()
+  for i in range(9):
+      t = i / 8.0
+      x = 20 + 14 * math.sin(math.pi * t)      # 0 at both ends, 14 at the middle
+      if x <= 0:
+          raise ValueError(f"spline station {i} is on or past the axis")
+      pts.add(p3d(x, -60 * t))
+  s.sketchCurves.sketchFittedSplines.add(pts)
+  # CLOSING such a loop by hand: the curve's ends must land exactly where the
+  # next one begins, so build the straight parts from the curve's OWN endpoints
+  # rather than retyping the coordinates. arc_poly exists so you do not have to.
+  e0 = arc.startSketchPoint.geometry
+  e1 = arc.endSketchPoint.geometry
+  L = s.sketchCurves.sketchLines
+  L.addByTwoPoints(e1, p3d(0, -60)); L.addByTwoPoints(p3d(0, -60), p3d(0, 0))
+  L.addByTwoPoints(p3d(0, 0), e0)
+  prof = profile_of(s)          # raises with what to fix if it is still open
+
+  ── ROUNDING A CORNER THAT IS ALREADY DRAWN ──
+  # round_poly draws its own corners, so this is only for a sketch built some
+  # other way. addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like
+  # createByReal and UNLIKE val_mm. Use mm(). Passing 6 builds R60.
+  # WRONG:  arcs.addFillet(l1, p1, l2, p2, 6)        # R60, reports success
+  # RIGHT:  arcs.addFillet(l1, p1, l2, p2, mm(6))    # R6
+  # It TRIMS the two lines it joins, so re-read sketchLines between corners —
+  # a list captured before the first call goes stale.
+  arcs = s.sketchCurves.sketchArcs
+  lines = [ln for ln in s.sketchCurves.sketchLines]
+  a, b = lines[0], lines[1]
+  arcs.addFillet(a, a.endSketchPoint.geometry,
+                 b, b.startSketchPoint.geometry, mm(6))
+  print(f"corner arcs now {arcs.count}")   # must reach the number you rounded
+
+  ── MATCHING an inside corner to its outside ──
+  # On a walled part the two radii are NOT independent: inner = outer - wall.
+  # R6 outside on a 3 wall is R3 inside. Equal radii change the wall thickness
+  # through the corner, which is the defect this rule exists to stop.
+  # If outer <= wall there is no inner radius to draw; a square inner corner
+  # is correct there, not an omission.
 
 <<recipe:revolve_profile>>
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
@@ -802,67 +893,6 @@ SWEEP (handles, grips, ribs — a profile driven along a path; this is how you
   # way and every measured check passed them, so this print is the one thing
   # that catches it — read it, do not just emit it.
 
-<</recipe>>
-<<recipe:revolve_curved_profile,extrude_rectangle>>
-CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
-  A radius that belongs to the FORM goes into the profile that makes the
-  feature. Drawn in, it is one arc against geometry nothing has touched yet and
-  it survives every later operation. Added afterwards it means finding tall
-  edges again on a body that by then has holes, a pocket and a shell in it —
-  the step that most often fails and gets quietly dropped.
-
-  poly() draws straight LINES ONLY. Every curve below is a separate call.
-
-  ── an ARC through three points (the workhorse) ──
-  # start, a point ON the curve, end. The middle point is what bends it; three
-  # collinear points are a degenerate arc and Fusion may just draw the chord.
-  arc = s.sketchCurves.sketchArcs.addByThreePoints(
-      p3d(20, 0), p3d(34, -30), p3d(20, -60))   # bulges out to x=34 at mid-height
-
-  ── ROUNDING A DRAWN CORNER (this is how a footprint gets soft corners) ──
-  # addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like
-  # createByReal and UNLIKE val_mm. Use mm(). Passing 6 builds R60.
-  # WRONG:  arcs.addFillet(l1, p1, l2, p2, 6)        # R60, reports success
-  # RIGHT:  arcs.addFillet(l1, p1, l2, p2, mm(6))    # R6
-  # It TRIMS the two lines it joins, so re-read sketchLines between corners —
-  # a list captured before the first call goes stale.
-  arcs = s.sketchCurves.sketchArcs
-  lines = [ln for ln in s.sketchCurves.sketchLines]
-  a, b = lines[0], lines[1]
-  arcs.addFillet(a, a.endSketchPoint.geometry,
-                 b, b.startSketchPoint.geometry, mm(6))
-  print(f"corner arcs now {arcs.count}")   # must reach the number you rounded
-
-  ── a SPLINE through several stations (a soft swell an arc cannot give) ──
-  # A fitted spline OVERSHOOTS its fit points. On a profile that gets revolved,
-  # a station at or past the axis makes a self-intersecting solid that Fusion
-  # may build and report as success, so check before drawing.
-  pts = adsk.core.ObjectCollection.create()
-  for i in range(9):
-      t = i / 8.0
-      x = 20 + 14 * math.sin(math.pi * t)      # 0 at both ends, 14 at the middle
-      if x <= 0:
-          raise ValueError(f"spline station {i} is on or past the axis")
-      pts.add(p3d(x, -60 * t))
-  s.sketchCurves.sketchFittedSplines.add(pts)
-
-  ── CLOSING a loop that mixes lines and arcs ──
-  # profile_of() still needs ONE closed loop. An arc's ends must land exactly
-  # where the next curve begins, so build the straight parts from the arc's own
-  # endpoints rather than retyping the coordinates.
-  e0 = arc.startSketchPoint.geometry
-  e1 = arc.endSketchPoint.geometry
-  L = s.sketchCurves.sketchLines
-  L.addByTwoPoints(e1, p3d(0, -60)); L.addByTwoPoints(p3d(0, -60), p3d(0, 0))
-  L.addByTwoPoints(p3d(0, 0), e0)
-  prof = profile_of(s)          # raises with what to fix if it is still open
-
-  ── MATCHING an inside corner to its outside ──
-  # On a walled part the two radii are NOT independent: inner = outer - wall.
-  # R6 outside on a 3 wall is R3 inside. Equal radii change the wall thickness
-  # through the corner, which is the defect this rule exists to stop.
-  # If outer <= wall there is no inner radius to draw; a square inner corner
-  # is correct there, not an omission.
 <</recipe>>
 <<recipe:pattern_rectangular,loft>>
 PATTERNS / MIRROR / LOFT are available too

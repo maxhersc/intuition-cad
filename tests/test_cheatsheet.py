@@ -12,10 +12,12 @@ snippet does the right thing in Fusion. Only a live run shows that.
 """
 
 import ast
+import math
 import re
 import textwrap
+import types
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import agents
 import llm
@@ -250,8 +252,16 @@ for sheet in MIN_BLOCKS:
     # the part hanging below the origin, and `<= 0` catches that unchanged.
     # That a body-building profile still stands ON the origin is asserted once,
     # below, rather than demanded of every profile in the sheet.
+    #
+    # SCOPED TO THE HALF-PROFILE HELPERS. `round_poly` and `mirror_poly` draw
+    # FOOTPRINTS on xY, where a positive Y is not merely legal but the ordinary
+    # case — a 80 x 60 plate runs -30..+30. What decides the convention is the
+    # sketch PLANE, which this regex cannot see, so the scoping is by call:
+    # `poly` and `arc_poly` are the two these sheets use for a revolved
+    # half-profile. Every loop-helper example, whichever it is, is separately
+    # driven through the real helper below.
     reaches_origin = False
-    for args in re.findall(r"poly\(\s*\w+\s*,\s*\[([^\]]+)\]",
+    for args in re.findall(r"(?<![A-Za-z_])(?:arc_)?poly\(\s*\w+\s*,\s*\[([^\]]+)\]",
                            example_text(prompt)):
         pts = poly_points(args)
         if len(pts) < 4:
@@ -266,6 +276,86 @@ for sheet in MIN_BLOCKS:
           reaches_origin,
           "a sheet whose every example starts above y=0 teaches a body that "
           "floats clear of the build plate")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Every loop-helper example is one the helper actually ACCEPTS
+#
+# The builders reproduce these snippets almost verbatim, so a documented point
+# list the helper refuses does not teach a shape — it teaches a failed step.
+# That is the trap this suite already records for the SWEEP recipe, where the
+# worked example demonstrated the very defect the prose beside it warned
+# against, and it is the reason these are EXECUTED rather than eyeballed.
+# The helpers cannot be imported (the add-in `import adsk`), so their source is
+# extracted and exec'd against a fake exactly as tests/test_addin_helpers.py
+# does.
+# ═══════════════════════════════════════════════════════════════════════════
+
+section("the loop-helper examples in both sheets build")
+
+_ADDIN = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+          / "ai_CAD_action_runner.py").read_text()
+_helpers = re.search(
+    r"(    def _loop_points_problem\(.*?)(?=\n    def _profile_of)", _ADDIN, re.S)
+if check("the add-in's loop helpers were found", _helpers is not None):
+    _ns = {"math": math, "adsk": types.SimpleNamespace(core=types.SimpleNamespace(
+        Point3D=types.SimpleNamespace(create=lambda x, y, z: (x, y))))}
+    exec("\n".join(ln[4:] for ln in _helpers.group(1).splitlines()), _ns)
+
+    class _Curves:
+        def __init__(self):
+            self.drawn = []
+
+        def addByTwoPoints(self, a, b):
+            self.drawn.append((a, b))
+
+        def addByThreePoints(self, a, b, c):
+            self.drawn.append((a, b, c))
+
+    def _fake_sketch():
+        return types.SimpleNamespace(sketchCurves=types.SimpleNamespace(
+            sketchLines=_Curves(), sketchArcs=_Curves()))
+
+    #: `helper(sketch, [points], rest)` — the point list never nests a bracket,
+    #: which is what lets one regex find every call in the prose.
+    _CALL = re.compile(
+        r"(?<![A-Za-z_])((?:arc_|round_|mirror_)?poly)\("
+        r"\s*\w+\s*,\s*(\[[^\]]+\])\s*(?:,\s*([^)\n]*))?\)")
+
+    _seen = 0
+    for sheet in MIN_BLOCKS:
+        for name, points, rest in _CALL.findall(example_text(prompt_for(sheet))):
+            try:
+                pts = ast.literal_eval(points)
+            except (ValueError, SyntaxError):
+                continue          # a call written with names, not literals
+            if not isinstance(pts, list) or not pts:
+                continue
+            extra, kwargs = [], {}
+            for part in [p.strip() for p in (rest or "").split(",") if p.strip()]:
+                key, _, value = part.partition("=")
+                try:
+                    parsed = ast.literal_eval(value if _ else part)
+                except (ValueError, SyntaxError):
+                    parsed = None
+                if parsed is None:
+                    break
+                if _:
+                    kwargs[key.strip()] = parsed
+                else:
+                    extra.append(parsed)
+            else:
+                _seen += 1
+                try:
+                    _ns["_" + name](_fake_sketch(), pts, *extra, **kwargs)
+                    check(f"  {sheet}: {name}({pts}) builds", True)
+                except Exception as exc:                         # noqa: BLE001
+                    check(f"  {sheet}: {name}({pts}) builds", False, str(exc))
+    # The floor is the vacuity guard: a regex that stops matching would leave
+    # every check above unrun and the module still reporting ALL PASSED.
+    check("both sheets' loop-helper examples were found and driven", _seen >= 8,
+          f"{_seen} calls matched; under 8 means the extractor stopped "
+          f"finding them and every check above went unrun")
 
 check("geometryAgent tells the builder to verify the bbox after revolving",
       "min z should be ~0" in geo or "min z ~0" in geo)

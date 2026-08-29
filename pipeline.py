@@ -1013,10 +1013,19 @@ def _trim_recipes(text: str, focus: set[str]) -> str:
     which is the same condition CLAUDE.md sets for making markers mandatory.
 
     What is NEVER inside a region, and so is never cut: units and the injected
-    helpers, SKETCHES, CLOSED PROFILES, PICKING A FACE BY WHICH WAY IT LOOKS,
-    REFERENCE / INSPECT, the threads advice, DESIGN STATE and STRATEGY. Those
-    are the fundamentals a raw script needs whatever it is building, and
-    `run_script` remains the ordinary path.
+    helpers, SKETCHES, CLOSED PROFILES, CURVES IN A SKETCH, PICKING A FACE BY
+    WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN STATE
+    and STRATEGY. Those are the fundamentals a raw script needs whatever it is
+    building, and `run_script` remains the ordinary path.
+
+    CURVES was the exception that proved the rule, and it was live: the whole
+    2-D vocabulary beyond a circle, a rectangle and a line — arcs, sketch
+    fillets, splines — sat inside
+    `<<recipe:revolve_curved_profile,extrude_rectangle>>`, so a plan that
+    marked both DELETED every curve the builder knew how to draw. A plan
+    marking a curved revolve is the plan most likely to need them. It is
+    fundamentals now, as this docstring always claimed sketch fundamentals
+    were.
     """
     def _one(match: re.Match) -> str:
         covers = {a for a in match.group(1).split(",") if a}

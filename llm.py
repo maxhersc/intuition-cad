@@ -1070,13 +1070,16 @@ def format_state_for_prompt(state: dict | None) -> str:
 #: with execute_user_script() in fusion_addin/ai_CAD_action_runner/.
 FUSION_SCRIPT_GLOBALS = frozenset({
     "adsk", "app", "ui", "design", "root",
-    "mm", "p3d", "val_mm", "val_deg", "poly", "profile_of",
+    "mm", "p3d", "val_mm", "val_deg",
+    "poly", "arc_poly", "round_poly", "mirror_poly", "profile_of",
 })
 
 #: Helpers that are bare names, never attributes. Reaching for
 #: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
 #: that cost three round-trips in a single observed run.
-_BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly", "profile_of"})
+_BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly",
+                           "arc_poly", "round_poly", "mirror_poly",
+                           "profile_of"})
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
 
