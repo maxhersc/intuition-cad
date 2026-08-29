@@ -887,6 +887,110 @@ def main() -> int:
            "profile_of() explains an open loop rather than an index error",
            error.strip().splitlines()[-1][:100] if error else "no error raised")
 
+    # ── 2a. the loop helpers that can draw a CURVE ───────────────────────
+    # arc_poly / round_poly / mirror_poly are plane geometry and are proved
+    # against a fake in tests/test_addin_helpers.py — what only a live Fusion
+    # can settle is whether the curves they draw actually CLOSE into the one
+    # profile they promise. All three in one scratch document, closed again.
+    ok, response = run(
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    def made(name, draw):\n"
+        "        s = r.sketches.add(r.xYConstructionPlane)\n"
+        "        s.name = name\n"
+        "        draw(s)\n"
+        "        ends = 0\n"
+        "        seen = {}\n"
+        "        for c in s.sketchCurves:\n"
+        "            try:\n"
+        "                a, b = c.startSketchPoint, c.endSketchPoint\n"
+        "            except Exception:\n"
+        "                continue\n"
+        "            if a is None or b is None:\n"
+        "                continue\n"
+        "            for pt in (a.geometry, b.geometry):\n"
+        "                k = (round(pt.x, 6), round(pt.y, 6))\n"
+        "                seen[k] = seen.get(k, 0) + 1\n"
+        "        ends = sum(1 for n in seen.values() if n % 2)\n"
+        "        area = 0.0\n"
+        "        if s.profiles.count:\n"
+        "            area = s.profiles.item(0).areaProperties().area * 100.0\n"
+        "        print('LOOP %s profiles=%d curves=%d open=%d area=%.1f'\n"
+        "              % (name, s.profiles.count, s.sketchCurves.count,\n"
+        "                 ends, area))\n"
+        "    # A 60 x 25 outline with a domed top: three lines and one arc, and\n"
+        "    # the arc's own circular segment is what makes the area 1995.0\n"
+        "    # rather than the 1500 the four corners alone enclose.\n"
+        "    made('ArcLoop', lambda s: arc_poly(\n"
+        "        s, [(0, 0), (60, 0), (60, 25, -12), (0, 25)]))\n"
+        "    # Four tangent corner arcs and four shortened lines: 8 curves.\n"
+        "    made('RoundLoop', lambda s: round_poly(\n"
+        "        s, [(-40, -30), (40, -30), (40, 30), (-40, 30)], 6))\n"
+        "    # Half an outline, drawn whole: 4 lines and 2 mirrored arcs.\n"
+        "    made('MirrorLoop', lambda s: mirror_poly(\n"
+        "        s, [(0, 60), (25, 20, -6), (18, 0), (0, -10)]))\n"
+        "    # TWO separate circles in one sketch: a deliberately multi-profile\n"
+        "    # sketch, which profile_of() must REFUSE rather than pick from.\n"
+        "    ms = r.sketches.add(r.xYConstructionPlane)\n"
+        "    ms.name = 'TwoRegions'\n"
+        "    ms.sketchCurves.sketchCircles.addByCenterRadius(p3d(-20, 0), mm(5))\n"
+        "    ms.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 0), mm(5))\n"
+        "    try:\n"
+        "        profile_of(ms)\n"
+        "        print('MULTI picked one anyway')\n"
+        "    except Exception as exc:\n"
+        "        print('MULTI refused: %s' % str(exc)[:70])\n"
+        "    print('MULTI indexed ok: %s'\n"
+        "          % (profile_of(ms, 1) is not None))\n"
+        "finally:\n"
+        "    nd.close(False)\n"
+        "    print('SCRATCH CLOSED')\n",
+        "the loop helpers draw closed profiles")
+    if ok:
+        out = response.get("stdout", "")
+        loops = {}
+        for line in out.splitlines():
+            if line.startswith("LOOP "):
+                bits = line.split()
+                loops[bits[1]] = dict(
+                    (k, float(v)) for k, v in
+                    (b.split("=") for b in bits[2:]))
+        # ONE profile each and NO loose ends is the whole assertion: a helper
+        # that drew the curves and left a gap builds a sketch with the right
+        # curve count and no profile at all, which is the failure poly() was
+        # written to make impossible and these three inherit.
+        for name, curves in (("ArcLoop", 4), ("RoundLoop", 8),
+                             ("MirrorLoop", 6)):
+            got = loops.get(name)
+            record(PASS if got and got["profiles"] == 1 and got["open"] == 0
+                   else FAIL,
+                   f"{name} closes into exactly one profile",
+                   f"{got}" if got else "no LOOP line — the helper raised")
+            record(PASS if got and got["curves"] == curves else FAIL,
+                   f"  ...from {curves} curves",
+                   f"{got.get('curves') if got else '?'} — a different count "
+                   f"means the helper drew a different shape")
+        # The arc really bows: 1500 mm2 is the four corners alone, and the
+        # -12 bulge adds its circular segment on top. A helper that dropped
+        # the bulge and drew a straight line closes just as cleanly.
+        arc = loops.get("ArcLoop")
+        record(PASS if arc and abs(arc["area"] - 1995.0) < 2.0 else FAIL,
+               "  ...and ArcLoop's arc really bows out of its chord",
+               f"area {arc['area'] if arc else '?'} mm2, against 1500 for the "
+               f"corners alone and 1995.0 with the arc's own segment")
+        record(PASS if "MULTI refused" in out else FAIL,
+               "profile_of() refuses to guess among several profiles",
+               next((ln for ln in out.splitlines()
+                     if ln.startswith("MULTI")), "no MULTI line"))
+        record(PASS if "MULTI indexed ok: True" in out else FAIL,
+               "  ...and still picks a deliberate one by index")
+        record(PASS if "SCRATCH CLOSED" in out else FAIL,
+               "the scratch document was closed again",
+               "the user's own design is never touched")
+
     # ── 3. the state fields the reviewers rely on ────────────────────────
     llm.console.print("\n[bold]State: can it stand, and is it the right shape?[/]")
     # Built in a SCRATCH DOCUMENT, closed without saving, so the user's open

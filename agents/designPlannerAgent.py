@@ -311,6 +311,23 @@ EXAMPLE — the shape of the output, not a plan to reuse
 Write the steps in plain engineering language, not code. The geometryAgent
 translates each step into the Fusion API.
 
+A STEP THAT MAKES A SOLID HAS TO SAY WHAT ITS OUTLINE IS, in numbers — see
+THE PROFILE IS THE DESIGN above. Every solid here starts as a 2-D outline, so
+"extrude the bracket body" leaves the form itself to whoever writes the code,
+and no measurement downstream can tell the shape you meant from the one that
+got built. Which numbers depends on the shape and there are only four cases:
+  - a rectangle, a circle or a regular polygon — the sizes across, and the
+    corner radius if it has one;
+  - any other closed outline — its corners in order, and which edges bow out
+    of the straight line between their ends, and by how far;
+  - a solid of revolution — the radius and the height at every station where
+    the silhouette changes direction, from the foot upward, and separately
+    whether any run between two of them CURVES;
+  - a symmetric outline — the mirror line and one half of it, never both
+    halves.
+A cut is the same: say which FACE it lands on and where its centre sits, so a
+recess in a side or an end is one step like any other.
+
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS — what this system can actually make
 ────────────────────────────────────────────────────────────

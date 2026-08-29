@@ -259,6 +259,48 @@ class Bridge:
         if "PROFILES:" in script:
             return {"status": "success", "stdout": "PROFILES:1",
                     "state": {}, "error": None}
+        if "LOOP %s profiles" in script:
+            # The loop-helper group. The helpers run INSIDE the scratch
+            # document and print their own lines, so the fake echoes what a
+            # working Fusion would — one LOOP line per helper, and the
+            # multi-profile sketch refusing to be guessed at.
+            #
+            # `split` is the flavour that reports success while building the
+            # wrong thing: every helper "runs", and the arc comes out as its
+            # own chord. A straight edge closes just as cleanly and reads
+            # identically on every count — only the AREA tells them apart,
+            # which is why the self-test asserts one.
+            area = 1500.0 if self.flavour == "split" else 1995.0
+            if self.flavour == "looseends":
+                # A helper that drew its curves and left a GAP: the curve
+                # count is right, the area is right for what closed, and
+                # there is no profile at all. And profile_of picking one of
+                # several rather than refusing — the two failures a body
+                # count and a curve count both read as healthy.
+                # RoundLoop is the OTHER defect and is deliberately healthy
+                # on every count but one: it closes into a single profile with
+                # no loose ends, from FOUR curves rather than eight — a
+                # rounding that came up short and left some corners square,
+                # which is exactly what extrude_rectangle's addFillet loop can
+                # do. Only the curve count can see it, and scoring it healthy
+                # on closure is what makes that assertion the one being
+                # tested rather than the previous line's failure bleeding in.
+                out = ("LOOP ArcLoop profiles=0 curves=4 open=2 area=0.0\n"
+                       "LOOP RoundLoop profiles=1 curves=4 open=0 area=4457.5\n"
+                       "LOOP MirrorLoop profiles=0 curves=6 open=2 area=0.0\n"
+                       "MULTI picked one anyway\n"
+                       "MULTI indexed ok: True\n"
+                       "SCRATCH CLOSED\n")
+                return {"status": "success", "stdout": out, "error": None,
+                        "state": {}}
+            out = (f"LOOP ArcLoop profiles=1 curves=4 open=0 area={area:.1f}\n"
+                   "LOOP RoundLoop profiles=1 curves=8 open=0 area=4457.5\n"
+                   "LOOP MirrorLoop profiles=1 curves=6 open=0 area=2611.0\n"
+                   "MULTI refused: Sketch 'TwoRegions' closed into 2 profiles\n"
+                   "MULTI indexed ok: True\n"
+                   "SCRATCH CLOSED\n")
+            return {"status": "success", "stdout": out, "error": None,
+                    "state": {}}
         if "spin(" in script:
             # The self-test measures inside the script and prints MEASURED lines,
             # because the bodies live in a scratch document that is closed before
@@ -867,4 +909,60 @@ check("no adsk.doEvents on this Fusion — degrades to the same honest report, "
       "COULD NOT ACTIVATE THE NEW DOCUMENT" in no_events_member,
       no_events_member)
 
-raise SystemExit(report(min_checks=85))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the loop helpers, and the failure a body count cannot see")
+
+# arc_poly, round_poly and mirror_poly are plane geometry and are proved
+# against a fake in test_addin_helpers. What only a live Fusion can settle is
+# whether the curves they draw CLOSE into the one profile they promise, and
+# that is what this group asks.
+_loops_out = run_selftest("healthy")[1]
+for _name in ("ArcLoop", "RoundLoop", "MirrorLoop"):
+    check(f"healthy: {_name} closes into exactly one profile",
+          f"{_name} closes into exactly one profile" in _loops_out
+          and "FAIL" not in _loops_out.split(_name)[1][:60],
+          _loops_out[-500:])
+check("healthy: profile_of refuses to guess among several profiles",
+      "refuses to guess among several profiles" in _loops_out)
+check("  ...and still picks a deliberate one by index",
+      "picks a deliberate one by index" in _loops_out)
+
+# THE AREA IS THE ASSERTION A COUNT CANNOT MAKE. An arc that came out as its
+# own CHORD closes just as cleanly, from the same number of curves, with the
+# same profile count and no loose ends — every count reads healthy and only
+# the area tells the two apart. That is the shell bug's shape arriving through
+# a sketch, and this is what catches it.
+_split_out = run_selftest("split")[1]
+check("split: an arc that came out STRAIGHT is caught",
+      "really bows out of its chord" in _split_out
+      and "FAIL" in _split_out.split("really bows")[0][-200:],
+      _split_out[-600:])
+check("  ...naming both the area it got and the one an arc gives",
+      "1500" in _split_out and "1995.0" in _split_out, _split_out[-400:])
+check("  ...while every COUNT in the same group still reads healthy",
+      "ArcLoop closes into exactly one profile" in _split_out,
+      "the point of this case is that the counts cannot see it")
+
+
+# A helper that drew its curves and left a GAP is the failure these three exist
+# to make impossible, and it reads healthy on every count that is not the
+# profile: the curve count is right and nothing raised.
+_gap_out = run_selftest("looseends")[1]
+check("looseends: a loop that did not close is caught",
+      "FAIL" in _gap_out and "closes into exactly one profile" in _gap_out
+      and "FAIL" in _gap_out.split("ArcLoop closes")[0][-160:],
+      _gap_out[-600:])
+check("  ...and so is profile_of picking one of several instead of refusing",
+      "FAIL" in _gap_out.split("refuses to guess")[0][-160:], _gap_out[-600:])
+check("  ...while ArcLoop's own curve count still reads healthy",
+      "from 4 curves" in _gap_out,
+      "the point of the gap case is that a curve count cannot see it")
+# A DIFFERENT DEFECT, and it needs its own assertion: a rounding that came up
+# short leaves some corners square, which is what extrude_rectangle's addFillet
+# loop can do. The loop closes, the profile is fine, and only the number of
+# curves says the shape is not the one asked for.
+check("looseends: a rounding that came up short is caught by its curve count",
+      "FAIL" in _gap_out.split("from 8 curves")[0][-160:], _gap_out[-700:])
+
+raise SystemExit(report(min_checks=96))

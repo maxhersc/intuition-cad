@@ -552,4 +552,48 @@ check("the example does not chamfer the base of a part a hand picks up",
       not re.search(r"chamfer[^.]*\bbase\b", STEPS + EX["finishing"], re.I),
       EX["finishing"])
 
-raise SystemExit(report(min_checks=126))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("the profile-first doctrine names shapes the catalog can build")
+# Knowledge that asks a planner for something nothing can make is worse than
+# silence: it produces a plan the builder bounces. SIGNATURE_MOVES had exactly
+# that problem — it used a fluted grip band as its worked example of a good
+# signature while the catalog's only pattern was rectangular.
+import fusion_actions  # noqa: E402
+from agents.design_knowledge import SKETCH_CRAFT  # noqa: E402
+
+_ids = set(fusion_actions.ids())
+for _what, _needs in (
+        ("an outline that is not a rectangle or a circle", "extrude_outline"),
+        ("a silhouette stated as stations", "revolve_outline"),
+        ("a cut that lands on a named face", "face_pocket"),
+        ("a corner radius drawn into a footprint", "extrude_rectangle"),
+):
+    check(f"the catalog can build {_what}", _needs in _ids,
+          f"{_needs} is missing, so SKETCH_CRAFT asks for something that "
+          f"cannot be made")
+check("it says the outline carries the form",
+      "THE PROFILE IS THE DESIGN" in SKETCH_CRAFT)
+check("  ...that a form radius is drawn IN rather than added on",
+      "GOES INTO THE PROFILE" in SKETCH_CRAFT)
+check("  ...and points at EDGE TREATMENT for the edge-breaking case, so the "
+      "two rules cannot be read as contradicting each other",
+      "EDGE TREATMENT" in SKETCH_CRAFT)
+check("  ...that a symmetric outline is stated once",
+      "SYMMETRIC OUTLINE ONCE" in SKETCH_CRAFT)
+check("  ...that a stepped silhouette is a list of stations",
+      "LIST OF STATIONS" in SKETCH_CRAFT)
+check("  ...and that a cut need not come down from the top",
+      "NOT HAVE TO COME DOWN FROM THE TOP" in SKETCH_CRAFT)
+# The planner must actually be TOLD to state it, not merely handed the
+# knowledge: every check above passes with the instruction deleted.
+import agents.designPlannerAgent as _planner  # noqa: E402
+
+check("the planner is told a solid step must state its outline in numbers",
+      "SAY WHAT ITS OUTLINE IS" in _planner.INSTRUCTIONS)
+check("  ...and given the four cases, so it is not a vague exhortation",
+      _planner.INSTRUCTIONS.count("  - ") >= 4
+      and "changes direction" in _planner.INSTRUCTIONS)
+
+
+raise SystemExit(report(min_checks=139))

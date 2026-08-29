@@ -646,8 +646,17 @@ section("reviewer prompts carry only what a reviewer acts on")
 # free tier (it succeeded on retry, so it is flakiness rather than a hard limit —
 # but every KB is paid on every call, and the pipeline makes dozens per run).
 from agents.design_knowledge import (  # noqa: E402
-    DESIGN_DERIVATION, DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC)
+    DESIGN_DERIVATION, DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC, SKETCH_CRAFT)
 
+# The profile is what the PLANNER decides, and what a reviewer would act on is
+# the built form rather than how the outline was stated — so this follows the
+# rubric's own rule that a reviewer gets only what it changes a verdict on.
+# MEMBER_STRENGTH is in there because a logged reviewer demonstrably got the
+# lever backwards; nothing here has an observed case, so it stays out.
+check("the planner gets the profile-first doctrine",
+      SKETCH_CRAFT in DESIGN_KNOWLEDGE)
+check("reviewers do NOT — no logged verdict has turned on it",
+      SKETCH_CRAFT not in DESIGN_REVIEW_RUBRIC)
 check("makers get the derivation guidance", DESIGN_DERIVATION in DESIGN_KNOWLEDGE)
 check("reviewers do NOT — it changes no verdict",
       DESIGN_DERIVATION not in DESIGN_REVIEW_RUBRIC)

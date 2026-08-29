@@ -799,6 +799,39 @@ above is the same rule stated from the other side.
 # The design method — Rams, made operational for a CAD build plan
 # ═══════════════════════════════════════════════════════════════════════════
 
+SKETCH_CRAFT = """
+THE PROFILE IS THE DESIGN — everything else is how far it travels
+- EVERY SOLID THIS SYSTEM MAKES STARTS AS A 2-D OUTLINE that is extruded,
+  revolved, swept or lofted. So the outline carries the form, and a plan that
+  never says what the outline IS has left the most consequential decision of
+  the design to whoever writes the code. Say it in numbers: the corners of a
+  footprint, the stations of a silhouette, the radius at each corner.
+- A RADIUS THAT BELONGS TO THE FORM GOES INTO THE PROFILE, not onto the solid
+  afterwards. Drawn in, it is one curve against geometry nothing has touched
+  yet and it survives every later operation; added afterwards it means finding
+  tall edges again on a body that by then has holes, a pocket and a shell in
+  it, which is the step that most often fails and gets quietly dropped. A
+  chamfer to break an edge nobody looks at is the opposite case and belongs in
+  the finishing pass — see EDGE TREATMENT.
+- STATE A SYMMETRIC OUTLINE ONCE. A part described twice is a part that can be
+  symmetric in one half and not the other: every coordinate exists in two
+  places and a change to one of them is a silhouette nobody chose. Say which
+  line it is mirrored about and give the half.
+- A SILHOUETTE WITH STEPS IN IT IS A LIST OF STATIONS, not a description. A
+  bottle with a shoulder and a neck, a knob with a collar, a stepped shaft:
+  give the radius and the height at every point where the outline changes
+  direction, from the foot upward. Two stations are a straight taper; a curve
+  between two of them is a different thing and has to be said so.
+- AN OUTLINE THAT IS NOT A RECTANGLE, A CIRCLE OR A REGULAR POLYGON IS STILL
+  BUILDABLE. Give its corners in order and say which edges bow, and by how
+  far out of the straight line between their ends. A shape is not out of reach
+  for being irregular — it is out of reach for being unstated.
+- A CUT DOES NOT HAVE TO COME DOWN FROM THE TOP. A recess in the side, an
+  opening in an end, a scallop under a base: name the FACE it lands on and
+  where its centre sits, and it is one step like any other. Designing around
+  that limitation is how a part ends up with everything on one surface.
+"""
+
 DESIGN_METHOD = """
 HOW TO DESIGN THE PART (not just satisfy the spec)
 1. NAME THE ARCHETYPE. What is this object, really, and what does the best
@@ -888,6 +921,7 @@ never asked for.
 #: For the agents that decide the design — they need everything.
 DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_METHOD,
+    SKETCH_CRAFT,
     PROPORTION,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,

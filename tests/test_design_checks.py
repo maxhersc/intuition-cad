@@ -2366,4 +2366,76 @@ check("  ...and says a clearance is per side, never a diameter",
 check("  ...and that exactly one part is grounded",
       "grounded" in ASSEMBLY_FIT)
 
-raise SystemExit(report(min_checks=402))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("sketches left open in the document")
+# The state has carried `sketches` since the export was written and nothing
+# has ever read them, so a build whose profile attempts were piling up open
+# said nothing anywhere.
+
+
+def _debris(sketches, bodies=None):
+    state = {"bodies": bodies if bodies is not None
+             else [{"name": "B", "volume_cm3": 10}],
+             "sketches": sketches}
+    return design_checks._sketch_debris_findings(state)
+
+
+_STRAY = [{"name": "S1", "profile_count": 0, "open_ends": 2},
+          {"name": "S2", "profile_count": 0, "open_ends": 1}]
+_found = _debris(_STRAY + [{"name": "Good", "profile_count": 1,
+                            "open_ends": 0}])
+check("two abandoned sketches are reported", len(_found) == 1, str(_found))
+check("  ...naming them", "S1" in _found[0].text and "S2" in _found[0].text,
+      _found[0].text[:160])
+check("  ...and never the one that closed",
+      "Good" not in _found[0].text, _found[0].text[:200])
+check("  ...as ADVISORY — no logged run has been measured for this",
+      not _found[0].blocking)
+check("  ...under D0, which is not a verdict on the part's form",
+      _found[0].code == "D0", _found[0].code)
+check("  ...saying the part beside them is not what is at fault",
+      "not a fault in the part" in _found[0].text, _found[0].text[:300])
+check("  ...and naming the helpers that cannot leave a loop open",
+      "arc_poly()" in _found[0].text, _found[0].text[-200:])
+
+# ONE is the sketch the builder may be part way through: check_geometry runs
+# MID-BUILD as well as after it, and reporting the step in hand is a fault
+# found in work that is going fine.
+check("one open sketch is the step in hand, not debris",
+      _debris(_STRAY[:1]) == [], str(_debris(_STRAY[:1])))
+# A sketch with a profile is doing its job whatever else it carries: a closed
+# circle beside an open sweep path is exactly that.
+check("a sketch that HAS a profile is never debris, loose ends or not",
+      _debris([{"name": "A", "profile_count": 1, "open_ends": 2},
+               {"name": "B", "profile_count": 2, "open_ends": 4}]) == [])
+# And the deliberately open path with no profile asked of it: two of them is
+# the shape this check reports, which is the honest limit of it — it cannot
+# see what a sketch was FOR. Stated here so the limit is on the record.
+check("a sketch with no profile and no loose ends is not reported",
+      _debris([{"name": "A", "profile_count": 0, "open_ends": 0},
+               {"name": "B", "profile_count": 0, "open_ends": 0}]) == [])
+
+# SILENT WITHOUT open_ends. An add-in predating the field reports no sketch as
+# open; reading that as "nothing is wrong" claims a measurement never made.
+check("an older add-in's state says nothing either way",
+      _debris([{"name": "S1", "profile_count": 0},
+               {"name": "S2", "profile_count": 0}]) == [])
+check("  ...and one sketch carrying the field is enough to speak",
+      len(_debris([{"name": "S1", "profile_count": 0, "open_ends": 2},
+                   {"name": "S2", "profile_count": 0, "open_ends": 2},
+                   {"name": "S3", "profile_count": 0}])) == 1)
+check("no sketches at all is silence, not a clean bill", _debris([]) == [])
+
+# THE CALL SITE, which every check above passes without: the same miss this
+# file records for the settled-row chip at `_settle`.
+_wired = check_geometry(plan(), {"bodies": [{"name": "B", "volume_cm3": 10}],
+                                 "sketches": _STRAY})
+check("check_geometry actually runs it",
+      any("loose ends" in f.text for f in _wired),
+      str([f.text[:60] for f in _wired]))
+check("  ...and it is not blocking there either",
+      not [f for f in _wired if f.blocking and "loose ends" in f.text])
+
+
+raise SystemExit(report(min_checks=416))

@@ -3565,6 +3565,93 @@ names and are handled where bare names are. A branch no test can fail on is
 worse than no branch, which is the rule this file already applies to the
 `0 <= span_top` floor and the sweep breach guard.
 
+### The state carried `sketches` and nothing had ever read them
+
+`_sketch_debris_findings` reports sketches sitting in the document with no
+profile and loose ends — loops that never closed, so whatever they were drawn
+for was not built from them.
+
+**Filed under D0, and the choice is deliberate rather than a shrug.** Every
+D1–D9 code is a verdict on the PART's form; an abandoned sketch is a fact
+about the DOCUMENT, and the part beside it may be perfect. D0 is this file's
+own code for a finding that is not a verdict on the shape, `design_coverage`
+does not score it, and filing this under D1 or D9 would label it a defect of
+the geometry it is not about.
+
+Three things are load-bearing, and all 6 mutations fail
+`tests/test_design_checks.py`:
+
+- **The floor is two.** `check_geometry` runs MID-BUILD as well as after it,
+  so ONE open sketch is the step the builder may be part way through, and
+  reporting it is a fault found in work that is going fine. Two is the
+  smallest number that means "again" — `lessons.MIN_RUNS`' number and its
+  reasoning.
+- **Advisory, and it has to be.** The record is gitignored and absent from
+  this checkout, so no false-positive rate has been measured, and the
+  blocking tier is for defects with a run behind them.
+- **Silent without `open_ends`, STRUCTURALLY rather than by a guard.** An
+  early return was written here first and removed: the filter wants the field
+  ABOVE ZERO, so an older bridge yields nothing to report without anything
+  testing for it, and a branch no test can fail on is worse than no branch.
+
+**SKETCH CHURN WAS MEASURED AND NOT BUILT**, and the reasoning is in the
+function's own docstring so nobody adds it on a hunch. Every ratio that
+suggests itself has a correct build inside it: sketches per body flags a mug
+at 5:1, repeated identical profile areas flags two Ø6 holes, and sketches per
+timeline entry cannot separate a reworked profile from a part with several
+features. A threshold nobody has measured stops good runs on a hypothesis,
+which is this file's standing objection to `STALL_NO_PROGRESS_SCRIPTS`.
+
+### `SKETCH_CRAFT` — the profile-first doctrine, as knowledge
+
+`design_knowledge` sized voids, walls, members, clearances and envelopes, and
+said nothing about the OUTLINE every one of those solids starts as. So a plan
+could say "extrude the bracket body" and leave the form itself to whoever
+wrote the code, with no measurement downstream able to tell the shape that was
+meant from the one that got built.
+
+`SKETCH_CRAFT` states it once: the outline carries the form and belongs in the
+plan in numbers; a radius that belongs to the form is drawn INTO the profile
+rather than added on afterwards (with the edge-breaking case pointed at
+EDGE_TREATMENT, so the two rules cannot be read as contradicting each other); a
+symmetric outline is stated once; a stepped silhouette is a list of stations; an
+irregular outline is out of reach for being unstated rather than for being
+irregular; and a cut does not have to come down from the top.
+
+**Composed into the planner's knowledge and NOT into the reviewer's rubric.**
+The profile is what the planner decides, and what a reviewer acts on is the
+built form rather than how the outline was stated. `MEMBER_STRENGTH` is the
+narrow exception to that bundle's rule because a logged reviewer demonstrably
+got the lever backwards; nothing here has an observed case, so it stays out.
+`designPlannerAgent` is separately TOLD to state the outline — every check
+against the knowledge passes with that instruction deleted — and given the
+four cases rather than an exhortation. `test_knowledge_consistency` pins that
+every shape the doctrine asks for is one the catalog can actually build: asking
+a planner for something nothing can make is worse than silence, which is the
+problem `SIGNATURE_MOVES` had when its worked example was a fluted band and
+the only pattern in the catalog was rectangular.
+
+### The self-test's sketch group, and the failure a count cannot see
+
+`fusion_selftest.py` gains a group that draws all three loop helpers plus a
+deliberately multi-profile sketch in one scratch document. Each helper must
+close into **exactly one profile with zero loose ends, from the number of
+curves it should draw** — and `ArcLoop`'s **area** is asserted at 1995.0 mm²
+against the 1500 its four corners enclose alone.
+
+That last one is the point. **An arc that came out as its own CHORD closes
+just as cleanly**: same curve count, same profile count, no loose ends, and
+every count reads healthy. It is the shell bug's shape arriving through a
+sketch, and only the area tells the two apart. `tests/test_selftest.py` proves
+it with a `split` flavour where exactly that happens, and a `looseends`
+flavour carrying two separate defects — a loop with a gap, and a rounding that
+came up short and left four curves where eight were asked for, healthy on
+closure so that the curve-count assertion is the one being tested rather than
+the previous line's failure bleeding into it. All 5 mutations fail that
+module, three of which were MISSED until those flavours existed.
+
+**That group has NOT been run against real Fusion.**
+
 ### What is NOT proven
 
 **No new action and no new helper has been executed against real Fusion** — no

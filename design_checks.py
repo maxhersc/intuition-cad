@@ -2655,6 +2655,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _overhang_findings(bodies, plan, requirements)
     findings += _fillet_findings(plan, intent, state)
     findings += _assembly_findings(plan, state or {})
+    findings += _sketch_debris_findings(state or {})
     findings += _unmeasurable_findings(bodies, fam, intent)
     return findings
 
@@ -2879,6 +2880,78 @@ _REQUIRED_FIELDS = {
     # how a real warning gets ignored. It degrades to a state line without the
     # span, which is exactly what this file printed before it existed.
 }
+
+
+#: How many abandoned sketches it takes before the harness says anything. ONE
+#: is the sketch the builder may be part way through — `check_geometry` runs
+#: mid-build as well as after it, and reporting the step in hand would be a
+#: fault found in work that is going fine, which is the failure this file
+#: guards hardest against. Two is the smallest number that means "again",
+#: `lessons.MIN_RUNS`' number and its reasoning.
+SKETCH_DEBRIS_MIN = 2
+
+
+def _sketch_debris_findings(state: dict) -> list[Finding]:
+    """Sketches left open in the document, with no profile and loose ends.
+
+    D0, not a D1-D9 code, and the choice is deliberate rather than a shrug.
+    Every rubric code is a verdict on the PART's form — its edges, its cavity,
+    its stance, its proportions — and an abandoned sketch is a fact about the
+    DOCUMENT: the part it sits beside may be perfect. D0 is this file's own
+    code for a finding that is not a verdict on the shape, `design_coverage`
+    does not score it, and putting this under D1 or D9 would file it as a
+    defect of the geometry it is not about.
+
+    What it is worth: the state has carried `sketches` since the export was
+    written and nothing has ever read them, so a build whose profile attempts
+    are piling up open said nothing anywhere. The builder reads these findings
+    mid-build, and "your last two profiles are still sitting there unclosed"
+    is the one it can act on immediately — and it is the same fact `open_ends`
+    now prints per sketch, gathered into a statement about the build rather
+    than a line the reader has to add up.
+
+    ADVISORY, and it has to be: no logged run has ever been measured for this
+    (the record is gitignored and absent from this checkout), so there is no
+    observed false-positive rate, and the blocking tier is for defects with a
+    run behind them — the rule `_spec_conflict_findings` and
+    `_articulation_findings` already follow.
+
+    SILENT WITHOUT `open_ends`, and STRUCTURALLY rather than by a guard. An
+    add-in predating the field reports the key on no sketch at all, and the
+    filter below wants it ABOVE ZERO — so an older bridge yields nothing to
+    report without anything having to test for it. An explicit early return
+    was written here first and then removed: it could not change the answer on
+    any input, and a branch no test can fail on is worse than no branch, which
+    is the rule this file already applies to `_arc_reach`'s chord check and
+    the `0 <= span_top` floor.
+
+    SKETCH CHURN WAS CONSIDERED AND NOT BUILT, and the reasoning is worth
+    keeping so nobody adds it on a hunch. Every ratio that suggests itself has
+    a correct build sitting inside it: sketches per body flags a mug at 5:1,
+    which is ordinary; repeated identical profile areas flags two Ø6 holes,
+    which is ordinary; sketches per timeline entry cannot separate a build that
+    reworked a profile from one that simply has several features. A threshold
+    nobody has measured stops good runs on a hypothesis, which is this file's
+    own standing objection to `STALL_NO_PROGRESS_SCRIPTS`. Write it when a run
+    is observed failing this way.
+    """
+    sketches = [s for s in ((state or {}).get("sketches") or [])
+                if isinstance(s, dict)]
+    stray = [s.get("name", "?") for s in sketches
+             if not s.get("profile_count") and (s.get("open_ends") or 0) > 0]
+    if len(stray) < SKETCH_DEBRIS_MIN:
+        return []
+    return [Finding(
+        "D0",
+        f"{len(stray)} sketches are sitting in the document with no profile "
+        f"and loose ends: {', '.join(stray)}. Each one is a loop that never "
+        f"closed, so whatever it was drawn for was not built from it. This is "
+        f"not a fault in the part beside them — it is the record of attempts "
+        f"that did not take, and the next `profile_of` on the wrong one of "
+        f"these is a step spent on an error already made. Correct the "
+        f"endpoints, or draw the loop with poly()/arc_poly(), which cannot "
+        f"leave one open.",
+        blocking=False)]
 
 
 def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
