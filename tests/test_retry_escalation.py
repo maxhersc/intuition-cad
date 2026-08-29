@@ -603,4 +603,79 @@ check("a real failure ON a filed body is not re-read as a lookup failure",
           "selected on 'Lid'", state=_FILED_STATE),
       "only a body LOOKUP failure means the body is out of reach")
 
-raise SystemExit(report(min_checks=95))
+
+# ═══════════════════════════════════════════════════════════════════════════
+# "Bad index parameter" on a PROFILE says nothing about the sketch
+#
+# It is the same word a body lookup gets: an index, no sketch, and nothing
+# about the gap. The state now carries `open_ends` per sketch, so the answer
+# is on disk BEFORE the error arrives — the push bargain
+# `param name is not valid` already makes, and the reason this costs no agent
+# call.
+# ═══════════════════════════════════════════════════════════════════════════
+
+section("a profile lookup that found nothing")
+
+_OPEN_STATE = {"sketches": [
+    {"name": "BaseProfile", "profile_count": 0, "open_ends": 2},
+    {"name": "Handle", "profile_count": 1, "open_ends": 0},
+    # A sketch that HAS a profile and still carries loose ends: a closed
+    # circle beside an open sweep path is exactly that, and it is a perfectly
+    # good sketch. The profile lookup did not fail because of this one, so
+    # naming it sends the builder to fix something that is not broken — the
+    # mutation that reports every sketch was MISSED until this entry existed.
+    {"name": "PathAndCircle", "profile_count": 1, "open_ends": 2},
+]}
+_note = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
+                                 "prof = sk.profiles.item(0)", _OPEN_STATE)
+check("an index error on a profile is explained as a sketch that does not close",
+      "DO NOT CLOSE" in _note.upper(), _note[:200])
+check("  ...naming the sketch and how many ends are loose",
+      "'BaseProfile'" in _note and "2 loose end" in _note, _note[:220])
+check("  ...and never a sketch that is fine",
+      "'Handle'" not in _note and "'PathAndCircle'" not in _note, _note[:260])
+check("  ...warning against the corner-to-corner 'fix' that made the cone",
+      "line across the shape" in _note, _note[:400])
+check("  ...and naming the helpers that cannot leave the gap",
+      "arc_poly()" in _note and "profile_of(sketch)" in _note, _note[-300:])
+
+# A sketch whose curves DO meet and still close into nothing is a different
+# defect with a different fix, and reading it as an open loop sends the
+# builder chasing an endpoint that is already right.
+_FLAT_STATE = {"sketches": [{"name": "Flat", "profile_count": 0,
+                             "open_ends": 0}]}
+_flat = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
+                                 "prof = sk.profiles.item(0)", _FLAT_STATE)
+check("a closed loop enclosing no area is told apart from an open one",
+      "encloses no area" in _flat and "DO NOT CLOSE" not in _flat.upper(),
+      _flat[:220])
+
+# An older add-in sends no open_ends at all, and guessing which of the two it
+# is would be worse than saying neither.
+_note = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
+                                 "prof = sk.profiles.item(0)", {})
+check("with nothing to read, it says what to read instead",
+      "sketch.profiles.count" in _note and "loose end" not in _note,
+      _note[:220])
+
+# SCOPED TO A PROFILE LOOKUP, the lesson the filed-body diagnosis records: a
+# design that happens to hold an empty sketch fails at plenty of other things,
+# and answering all of them with "your sketch does not close" tells a builder
+# whose problem is something else to go and fix a sketch that is fine.
+check("a BODY index error on the same state is not answered about sketches",
+      "loose end" not in llm.explain_fusion_error(
+          "RuntimeError: 3 : in method 'BRepBodies_item' : Bad index parameter",
+          "b = root.bRepBodies.item(3)", _OPEN_STATE))
+check("  ...nor an unrelated failure that merely mentions an index",
+      llm.explain_fusion_error(
+          "RuntimeError: 2 : InternalValidationError", "x = 1",
+          _OPEN_STATE) == "")
+# The SWIG method name is the other way in, for a script that reached the
+# profiles through a name this diagnosis cannot see.
+check("the SWIG method name alone is enough to recognise it",
+      "loose end" in llm.explain_fusion_error(
+          "RuntimeError: 3 : in method 'Profiles_item' : Bad index parameter",
+          "", _OPEN_STATE))
+
+
+raise SystemExit(report(min_checks=105))

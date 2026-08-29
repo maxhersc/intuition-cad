@@ -65,9 +65,16 @@ redefine them:
   p3d(x,y,z=0)  Point3D from mm coords:           p3d(25, 0) → Point3D(0.25,0,0)
   val_mm(v)     ValueInput from mm:                val_mm(50) → "50 mm"
   val_deg(d)    ValueInput from degrees:           val_deg(360) → "360 deg"
-  poly(sketch, [(x,y), ...])   draw a GUARANTEED-CLOSED polyline (mm)
-  profile_of(sketch, i=0)      that sketch's profile, or a clear error saying
-                               why it has none
+  poly(sketch, [(x,y), ...])          a GUARANTEED-CLOSED straight-sided loop
+                                      (mm). close=False leaves it open.
+  arc_poly(sketch, [(x,y), ...])      the same loop, where a point written
+                                      (x, y, bulge) CURVES the edge leaving it
+  round_poly(sketch, [(x,y),...], r)  the same loop with every corner rounded
+  mirror_poly(sketch, [(x,y),...])    half a symmetric outline, drawn whole
+  profile_of(sketch)                  that sketch's ONE profile — it refuses
+                                      rather than guess if there are several
+  profile_of(sketch, index=N)         a deliberate pick, once you have read
+                                      sketch.profiles.count yourself
 
 These are BARE NAMES in your namespace. There is no adsk.core.val_deg, and no
 adsk.core.degrees — reaching for either is an AttributeError.
@@ -88,7 +95,7 @@ EACH run_script RUNS IN A FRESH NAMESPACE.  Nothing you assign survives into
 your next script — only the names above are pre-injected, plus whatever is now
 in the Fusion DOCUMENT.  Never reach for a variable from an earlier step;
 re-fetch it from the document:
-  WRONG (next script):  prof = sketch.profiles.item(0)     # sketch is gone
+  WRONG (next script):  prof = profile_of(sketch)     # sketch is gone
   RIGHT:                sketch = root.sketches.itemByName('BaseProfile')
                         extrudes = root.features.extrudeFeatures
                         body = root.bRepBodies.itemByName('Cylinder')
@@ -182,7 +189,7 @@ sketch.sketchCurves.sketchLines.addByTwoPoints(p3d(0,0), p3d(30,0))
 ─── EXTRUDE ──────────────────────────────────────────────────────────────────
 
 # New body — extrude the first (and only) profile upward 50 mm
-prof = sketch.profiles.item(0)
+prof = profile_of(sketch)
 extrudes = root.features.extrudeFeatures
 extInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 extInput.setDistanceExtent(False, val_mm(50))
@@ -221,6 +228,11 @@ poly(sketch, [(0, 0), (30, 0), (30, -100), (0, -100)])  # mm, closes itself
 print('profiles:', sketch.profiles.count)              # ALWAYS check: must be > 0
 prof = profile_of(sketch)      # explains the failure instead of an index error
 
+# A HAND-DRAWN CHAIN IS CHECKED BEFORE IT IS SENT: if you draw the segments
+# yourself with literal coordinates and then ask that sketch for a profile, the
+# preflight adds up the endpoints and names the ones that are the end of an odd
+# number of curves. An open chain never asked for a profile — a sweep path — is
+# left alone.
 # IF profile_count IS 0, CORRECT AN ENDPOINT. Do NOT close it by adding a line
 # across the shape: that makes a closed region, but the WRONG one — it is how
 # a mug half-profile becomes a triangle and revolves into a cone.
@@ -232,13 +244,31 @@ prof = profile_of(sketch)      # explains the failure instead of an index error
 # refuses to guess which profile was meant when there is more than one; pass
 # the index explicitly (profile_of(sketch, 1)) only for a sketch that is
 # DELIBERATELY multi-profile.
-# Arcs in a closed loop need the SAME endpoints as their neighbours:
+# CURVES IN A CLOSED LOOP ARE arc_poly(), NOT A CHAIN OF CALLS. A point written
+# (x, y, BULGE) curves the edge LEAVING it: the bulge is the sagitta in mm —
+# how far the middle of that edge stands out from the straight chord —
+# positive to the LEFT of the direction of travel. Points with no bulge join to
+# the next with a straight line, so plain pairs draw what poly() draws.
+arc_poly(sketch, [(0, 0), (30, 0, 4), (24, -100), (0, -100)])   # flank bowed out
+# round_poly draws a rounded corner INTO the profile, which is where a radius
+# belonging to the form should be — the extrude then carries it up the whole
+# height and no finishing pass has to find four tall edges later. It refuses a
+# radius two neighbouring corners cannot share, naming the largest that fits.
+round_poly(sketch, [(-40, -30), (40, -30), (40, 30), (-40, 30)], 6)
+# mirror_poly states half a symmetric outline and draws the whole loop. BOTH
+# ENDS of the half must sit ON the mirror line; axis='y' (default) mirrors
+# x -> -x, axis='x' mirrors y -> -y. A symmetric part stated twice is a part
+# that can stop being symmetric in one half.
+mirror_poly(sketch, [(0, 60), (25, 20, -6), (18, 0), (0, -10)])
+# Building a mixed loop by hand instead means matching every endpoint yourself,
+# which is how a loop most often ends up open. If a shape genuinely needs the
+# raw API, take each straight segment from the CURVE'S OWN endpoints:
 arc = sketch.sketchCurves.sketchArcs.addByThreePoints(
           p3d(30, 0), p3d(34, -50), p3d(30, -100))     # start, mid, end
 lines = sketch.sketchCurves.sketchLines
-lines.addByTwoPoints(p3d(30, -100), p3d(0, -100))      # from the arc END
+lines.addByTwoPoints(arc.endSketchPoint.geometry, p3d(0, -100))
 lines.addByTwoPoints(p3d(0, -100), p3d(0, 0))
-lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
+lines.addByTwoPoints(p3d(0, 0), arc.startSketchPoint.geometry)
 
 ─── REVOLVE ──────────────────────────────────────────────────────────────────
 
@@ -259,7 +289,7 @@ lines.addByTwoPoints(p3d(0, 0), p3d(30, 0))            # back to the arc START
 # Ø73 is 66.2%; even a 1° draft is 75.5%). Draft is drawn INTO this profile,
 # never added later, so read that percentage right after the revolve and redo
 # THIS step if it comes back 78.5%.
-prof = sketch.profiles.item(0)
+prof = profile_of(sketch)
 revolves = root.features.revolveFeatures
 revInput = revolves.createInput(
     prof, root.zConstructionAxis,
@@ -409,7 +439,7 @@ root.features.chamferFeatures.add(chamInput)
 # Drill a 5 mm diameter hole at (15, 15) mm on the XY plane
 hole_sketch = root.sketches.add(root.xYConstructionPlane)
 hole_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(15, 15), mm(2.5))  # Ø5
-hole_prof = hole_sketch.profiles.item(0)
+hole_prof = profile_of(hole_sketch)
 extrudes = root.features.extrudeFeatures
 cutInput = extrudes.createInput(hole_prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
 cutInput.setDistanceExtent(False, val_mm(200))   # cuts through anything
@@ -437,7 +467,7 @@ print(f"Size Z: {(bb.maxPoint.z - bb.minPoint.z)*10:.1f} mm")
 # When a sketch contains more than one closed loop, pick profiles by index
 # index 0 = outermost, higher indices = inner loops (holes)
 # To extrude the outermost ring only:
-prof = sketch.profiles.item(0)
+prof = profile_of(sketch)
 
 # Print how many profiles exist to debug
 print(f"Profiles in sketch: {sketch.profiles.count}")
@@ -605,7 +635,7 @@ path_sketch.sketchCurves.sketchArcs.addByThreePoints(
 # 6 of the 7 logged handle sweeps passed the DIAMETER straight through and
 # built a rod twice as thick; Fusion reports success, so nothing catches it.
 profile_sketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(5.5))  # Ø11
-prof = profile_sketch.profiles.item(0)
+prof = profile_of(profile_sketch)
 path = root.features.createPath(path_sketch.sketchCurves.item(0))
 sweeps = root.features.sweepFeatures
 sweepInput = sweeps.createInput(prof, path, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
@@ -626,8 +656,8 @@ print('lumps', root.bRepBodies.item(0).lumps.count)   # 1 = one piece
 ─── LOFT ─────────────────────────────────────────────────────────────────────
 
 # Loft between two profiles on different planes to create a smooth transition
-prof1 = sketch1.profiles.item(0)
-prof2 = sketch2.profiles.item(0)
+prof1 = profile_of(sketch1)
+prof2 = profile_of(sketch2)
 lofts = root.features.loftFeatures
 loftInput = lofts.createInput(adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 loftInput.loftSections.add(prof1)
@@ -668,7 +698,9 @@ STATE JSON SCHEMA  (injected before your first tool call,
   ],
   "sketches": [
     { "name": "Sketch1", "plane": "XY Construction Plane",
-      "profile_count": 1, "curve_count": 1, "is_visible": false }
+      "profile_count": 1, "curve_count": 4, "is_visible": false,
+      "component": null, "curves": { "lines": 3, "arcs": 1 },
+      "open_ends": 0, "profile_areas_mm2": [1686.44] }
   ],
   "parameters": [
     { "name": "width", "value_mm": 100.0, "expression": "100 mm" }
@@ -700,7 +732,17 @@ can share an envelope:
                        span stays the full width. Small area at full span is a
                        deliberate foot; small SPAN is the defect.
 
-profile_count on a sketch is your closure check: 0 means the loop is open.
+open_ends on a sketch is your closure check, and profile_count is NOT: a
+sketch with a gap AND a stray circle in it still reports a profile, and a
+deliberately open sweep path reports none while being perfectly correct.
+  open_ends 0    every curve meets another end to end
+  open_ends N    N points are the end of an odd number of curves — the loop is
+                 short of closing, and correcting an ENDPOINT is the fix
+  absent         this add-in is older than the field; re-run it in Fusion
+curves is the breakdown by kind, because "8 curves" is the same number for a
+closed octagon and for eight loose lines. profile_areas_mm2 is what each
+closed region actually measures — a profile COUNT says a region exists and
+nothing about which one, so compare the area against the outline you meant.
 
 ════════════════════════════════════════════════════════════
 DESIGN STRATEGY
@@ -756,7 +798,7 @@ Step 2 — sketch and extrude:
 {
   "thought": "Sketch a circle on XY and extrude to create the cylinder body",
   "tool": "run_script",
-  "script": "# Sketch\\nsketch = root.sketches.add(root.xYConstructionPlane)\\nsketch.name = \'BaseCircle\'\\nsketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(50))\\n\\n# Extrude\\nprof = sketch.profiles.item(0)\\nextrudes = root.features.extrudeFeatures\\nextInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\\nextInput.setDistanceExtent(False, val_mm(50))\\nextrude = extrudes.add(extInput)\\nbody = extrude.bodies.item(0)\\nbody.name = \'Cylinder\'\\nprint(f\'Extruded: {body.name}\')"
+  "script": "# Sketch\\nsketch = root.sketches.add(root.xYConstructionPlane)\\nsketch.name = \'BaseCircle\'\\nsketch.sketchCurves.sketchCircles.addByCenterRadius(p3d(0,0), mm(50))\\n\\n# Extrude\\nprof = profile_of(sketch)\\nextrudes = root.features.extrudeFeatures\\nextInput = extrudes.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\\nextInput.setDistanceExtent(False, val_mm(50))\\nextrude = extrudes.add(extInput)\\nbody = extrude.bodies.item(0)\\nbody.name = \'Cylinder\'\\nprint(f\'Extruded: {body.name}\')"
 }
 
 Step 3 — fillet all edges:

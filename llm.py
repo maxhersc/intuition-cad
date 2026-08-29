@@ -1006,9 +1006,35 @@ def format_state_for_prompt(state: dict | None) -> str:
         lines.append(f"Sketches ({len(sketches)}):")
         for s in sketches:
             vis = "" if s.get("is_visible") else " (hidden)"
+            where = f" in {s['component']}" if s.get("component") else ""
+            # The curve BREAKDOWN, not just a total: "8 curves" is the same
+            # number for a closed octagon and for eight loose lines, and the
+            # kinds are what say which shapes the sketch can possibly make.
+            kinds = s.get("curves") or {}
+            detail = (" [" + ", ".join(f"{n} {k}" for k, n in kinds.items())
+                      + "]") if kinds else ""
+            # OPEN ENDS IS THE FIELD THE OLD EXPORT COULD NOT SAY. A profile
+            # count is downstream of closure and answers a different question:
+            # a sketch with a gap AND a stray circle still reports a profile.
+            # None means could-not-tell and stays SILENT — the rule
+            # base_footprint_mm2 already follows, since reading it as 0 would
+            # report a broken sketch as a closed one.
+            ends = s.get("open_ends")
+            if ends:
+                detail += (f"  {ends} LOOSE END(S) — its curves do not all "
+                           f"meet, so this sketch is short of a closed loop")
+            elif ends == 0 and not s.get("profile_count"):
+                detail += ("  every curve meets another, and still no profile "
+                           "— the loops are closed but enclose nothing")
+            areas = s.get("profile_areas_mm2")
+            if areas:
+                shown = ", ".join(f"{a:g}" for a in areas)
+                more = ("+" if s.get("profile_count", 0) > len(areas) else "")
+                detail += f"  areas {shown}{more} mm²"
             lines.append(
-                f"  • {s.get('name', '?')}: {s.get('plane', '?')} plane  "
-                f"{s.get('profile_count', 0)} profiles / {s.get('curve_count', 0)} curves{vis}"
+                f"  • {s.get('name', '?')}{where}: {s.get('plane', '?')} plane  "
+                f"{s.get('profile_count', 0)} profiles / "
+                f"{s.get('curve_count', 0)} curves{vis}{detail}"
             )
     else:
         lines.append("Sketches: none")
@@ -1070,15 +1096,23 @@ def format_state_for_prompt(state: dict | None) -> str:
 #: with execute_user_script() in fusion_addin/ai_CAD_action_runner/.
 FUSION_SCRIPT_GLOBALS = frozenset({
     "adsk", "app", "ui", "design", "root",
-    "mm", "p3d", "val_mm", "val_deg", "poly", "profile_of",
+    "mm", "p3d", "val_mm", "val_deg",
+    "poly", "arc_poly", "round_poly", "mirror_poly", "profile_of",
 })
 
 #: Helpers that are bare names, never attributes. Reaching for
 #: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
 #: that cost three round-trips in a single observed run.
-_BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly", "profile_of"})
+_BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly",
+                           "arc_poly", "round_poly", "mirror_poly",
+                           "profile_of"})
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
+
+#: The injected helpers that draw a whole closed loop. A sketch one of these
+#: touched has had its closure guaranteed already, so the topology check below
+#: must not also judge whatever segments were drawn beside it.
+_LOOP_HELPERS = frozenset({"poly", "arc_poly", "round_poly", "mirror_poly"})
 
 #: API members whose ValueInput argument is a LENGTH, and the attributes a
 #: length ValueInput gets assigned to. Everything the builder cheatsheets teach.
@@ -1427,6 +1461,224 @@ def _list_for_object_collection(tree: ast.AST) -> list[str]:
                     "and pass `coll`."
                 ] = None
     return list(problems)
+
+
+def _raw_fillet_radius(tree: ast.AST) -> list[str]:
+    """`sketchArcs.addFillet(..., 6)` — a millimetre figure in a centimetre slot.
+
+    addFillet takes its radius as a RAW FLOAT IN INTERNAL CENTIMETRES, like
+    `createByReal` and unlike `val_mm`, so passing the millimetre number builds
+    a corner TEN TIMES too big — and Fusion reports success, which is the whole
+    error class this preflight exists for. Both cheatsheets carry the
+    WRONG/RIGHT pair and `extrude_rectangle`'s template uses `mm(r)`.
+
+    The claim is the one `_raw_dimension_values` already makes for
+    `createByReal`, and it has the same shape: a numeric LITERAL in a slot
+    whose correct form is a helper call. A caller who really did mean 0.6 cm
+    is asked to write `mm(6)` instead, which is the form every worked example
+    in this system uses; a caller who wrote `mm(6)` is untouched.
+    """
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "addFillet"):
+            continue
+        # THE RADIUS ONLY — the LAST of the five positional arguments. The
+        # first four are two lines and two points, and a script naming a line
+        # by index (`lines[0]`) legitimately carries a number there; flagging
+        # every argument reported four defects for one call and would have
+        # rejected `addFillet(l1, p1, l2, p2, mm(6))`, which is the RIGHT form.
+        radius = None
+        if len(node.args) == 5:
+            radius = node.args[4]
+        for keyword in node.keywords:
+            if keyword.arg == "radius":
+                radius = keyword.value
+        for arg in ([radius] if radius is not None else []):
+            value = _literal_number(arg)
+            if value is None:
+                continue
+            problems[
+                f"`addFillet(..., {value:g})` passes the radius as a raw "
+                f"number, and addFillet reads it in Fusion's INTERNAL "
+                f"CENTIMETRES — so that is R{value * 10:g} mm, ten times what "
+                f"it looks like, and Fusion builds it and reports success. "
+                f"Write mm({value:g}) for R{value:g} mm. round_poly() draws "
+                f"rounded corners without this call at all."
+            ] = None
+    return list(problems)
+
+
+def _list_for_collection_add(tree: ast.AST) -> list[str]:
+    """A Python list where a sketch collection's `add` wants an ObjectCollection.
+
+    `sketchFittedSplines.add` is the one curve constructor in the whole sketch
+    API that takes a collection rather than points, and it is answered with the
+    same SWIG overload dump `createInput` gives — two C++ prototypes and not
+    the mistake. `_list_for_object_collection` makes exactly this argument for
+    `createInput` and is scoped to that name, so this is its sibling rather
+    than a widening: the scope is still one member, and still LITERALS only,
+    because a bare name might be a collection already.
+    """
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add"
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "sketchFittedSplines"):
+            continue
+        for arg in node.args:
+            if isinstance(arg, (ast.List, ast.Tuple)):
+                problems[
+                    "A Python list was passed to sketchFittedSplines.add(). "
+                    "It wants an ObjectCollection of Point3D, and the SWIG "
+                    "binding answers a list with an overload dump that names "
+                    "two C++ prototypes and not the mistake. Build one:  "
+                    "pts = adsk.core.ObjectCollection.create(); "
+                    "pts.add(p3d(x, y))  and pass `pts`."
+                ] = None
+    return list(problems)
+
+
+def _literal_number(node: ast.AST) -> float | None:
+    """The value of a numeric literal, negation included, or None."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) \
+            and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        inner = _literal_number(node.operand)
+        return None if inner is None else -inner
+    return None
+
+
+def _base_name(node: ast.AST) -> str | None:
+    """The Name at the root of an attribute chain: `s.a.b` -> `s`."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _open_sketch_loop(tree: ast.AST) -> list[str]:
+    """A hand-drawn chain of segments that does not close, on a sketch whose
+    PROFILE the same script then asks for.
+
+    `poly()` cannot produce an open loop and `arc_poly()` cannot either, which
+    is why they exist — but `run_script` is the ordinary path and a builder
+    writing `addByTwoPoints` calls by hand matches every endpoint itself. One
+    coordinate off and `sketch.profiles` stays empty; Fusion answers
+    "RuntimeError: 3 : Bad index parameter", which names neither the sketch nor
+    the gap, and the step is gone at 60-1000 s.
+
+    THE SCOPE IS WHAT MAKES THIS SAFE, because an open chain is not by itself a
+    mistake: a sweep PATH is deliberately open, and the cheatsheet's own SWEEP
+    recipe draws one. So a sketch is only judged when the script ASKS IT FOR A
+    PROFILE — `profile_of(s)` or `s.profiles` — because an open loop then
+    yields nothing and the feature certainly fails. Four more ways it stays
+    quiet, each of them a case where the answer is genuinely not decidable from
+    the source:
+
+      * any coordinate that is not a literal `p3d(...)`;
+      * any other curve on that sketch (a circle, an ellipse, a spline, text),
+        which legitimately closes a region the segments do not;
+      * a `poly()`/`arc_poly()`/`round_poly()`/`mirror_poly()` call on it,
+        which closes its own loop;
+      * a point of ODD degree is what is reported, never a count of loops — two
+        separate closed loops are a washer, not a defect.
+    """
+    curves: dict[str, list[tuple]] = {}
+    other: set[str] = set()
+    wanted: set[str] = set()
+    alias: dict[str, str] = {}
+
+    # `lines = s.sketchCurves.sketchLines` is how every worked example reaches
+    # them, so the segments have to be traced back through that name.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            base = _base_name(node.value)
+            if base is not None and base != node.targets[0].id:
+                alias[node.targets[0].id] = base
+
+    def _sketch(expr: ast.AST) -> str | None:
+        base = _base_name(expr)
+        seen = 0
+        while base in alias and seen < 8:
+            base, seen = alias[base], seen + 1
+        return base
+
+    def _point(expr: ast.AST) -> tuple | None:
+        if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)
+                and expr.func.id == "p3d"):
+            return None
+        coords = [_literal_number(a) for a in expr.args]
+        if not 2 <= len(coords) <= 3 or any(c is None for c in coords):
+            return None
+        return tuple(round(c, 6) for c in coords) + (0.0,) * (3 - len(coords))
+
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)):
+            continue
+        member = node.func.attr
+        target = _sketch(node.func.value)
+        if target is None:
+            continue
+        if member == "addByTwoPoints" and len(node.args) == 2:
+            ends = [_point(a) for a in node.args]
+        elif member == "addByThreePoints" and len(node.args) == 3:
+            ends = [_point(node.args[0]), _point(node.args[2])]
+        elif member.startswith("add"):
+            other.add(target)
+            continue
+        else:
+            continue
+        if any(e is None for e in ends):
+            other.add(target)
+        else:
+            curves.setdefault(target, []).append(tuple(ends))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id in _LOOP_HELPERS and node.args:
+            base = _sketch(node.args[0])
+            if base is not None:
+                other.add(base)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id == "profile_of" and node.args:
+            base = _sketch(node.args[0])
+            if base is not None:
+                wanted.add(base)
+        if isinstance(node, ast.Attribute) and node.attr == "profiles":
+            base = _sketch(node.value)
+            if base is not None:
+                wanted.add(base)
+
+    problems: list[str] = []
+    for target, segments in sorted(curves.items()):
+        if target in other or target not in wanted or len(segments) < 2:
+            continue
+        degree: dict[tuple, int] = {}
+        for a, b in segments:
+            degree[a] = degree.get(a, 0) + 1
+            degree[b] = degree.get(b, 0) + 1
+        loose = sorted(p for p, n in degree.items() if n % 2)
+        if not loose:
+            continue
+        shown = ", ".join(f"({p[0]:g}, {p[1]:g})" for p in loose[:4])
+        problems.append(
+            f"The curves drawn on `{target}` do not close: "
+            f"{len(loose)} point(s) are the end of an odd number of them — "
+            f"{shown}. `{target}.profiles` will be 0 and the feature fails "
+            f"with \"Bad index parameter\", which names neither the sketch "
+            f"nor the gap. Correct the endpoint so each curve ENDS exactly "
+            f"where the next BEGINS — do NOT add a line across the shape "
+            f"until something closes, which makes a different, wrong profile. "
+            f"poly() and arc_poly() close the loop for you and cannot leave "
+            f"this gap at all."
+        )
+    return problems
 
 
 def _properties_called(tree: ast.AST) -> list[str]:
@@ -1800,6 +2052,9 @@ def check_script(script: str) -> str | None:
     problems += _unknown_member_names(tree)
     problems += _helper_type_mismatch(tree)
     problems += _literal_in_typed_slot(tree)
+    problems += _raw_fillet_radius(tree)
+    problems += _list_for_collection_add(tree)
+    problems += _open_sketch_loop(tree)
 
     bound = _BoundNames()
     bound.visit(tree)
@@ -2095,6 +2350,57 @@ def explain_fusion_error(error: str, script: str = "",
             f"make_component step. "
             + (f"Loose in the root right now: {', '.join(loose)}."
                if loose else "Nothing is loose in the root right now."))
+
+    # A PROFILE LOOKUP THAT FOUND NOTHING is the sketch failure this record
+    # names, and Fusion's word for it is the same "Bad index parameter" a body
+    # lookup gets: an index, no sketch, and nothing about the gap. The state
+    # now carries `open_ends` per sketch, so the answer is on disk BEFORE the
+    # error arrives — the push bargain `param name is not valid` already makes,
+    # and the reason this costs no agent call.
+    #
+    # SCOPED TO A PROFILE LOOKUP, the lesson the filed-body diagnosis records:
+    # plenty of failures happen on a design that also holds an empty sketch,
+    # and answering all of them with "your sketch does not close" tells a
+    # builder whose problem is something else to go and fix a sketch that is
+    # fine. Either the SWIG method names it or the script does.
+    if "Profiles_item" in text or ("Bad index parameter" in text
+                                   and ".profiles.item(" in script):
+        sketches = [s for s in ((state or {}).get("sketches") or [])
+                    if isinstance(s, dict)]
+        empty = [s for s in sketches if not s.get("profile_count")]
+        loose_ends = [s for s in empty if (s.get("open_ends") or 0) > 0]
+        if loose_ends:
+            named = ", ".join(
+                f"'{s.get('name', '?')}' has {s.get('open_ends')} loose end(s)"
+                for s in loose_ends)
+            notes.append(
+                f"THE SKETCH HAS NO PROFILE BECAUSE ITS CURVES DO NOT CLOSE, "
+                f"and that is what the index error is really saying. {named}. "
+                f"A profile exists only when the curves form ONE closed loop: "
+                f"every curve must END exactly where the next BEGINS. Correct "
+                f"the endpoint — do NOT add a line across the shape until "
+                f"something closes, which makes a different, wrong profile and "
+                f"is how a mug half-profile becomes a triangle. `poly()` and "
+                f"`arc_poly()` draw a loop that cannot be open, and "
+                f"`profile_of(sketch)` says which of these went wrong instead "
+                f"of raising an index error.")
+        elif empty:
+            named = ", ".join(f"'{s.get('name', '?')}'" for s in empty)
+            notes.append(
+                f"There is no profile at that index: {named} closed into NONE. "
+                f"Its curves do meet each other, so the loop is not open — it "
+                f"encloses no area, which is what a zero-width shape or a "
+                f"figure drawn twice over itself does. Check the coordinates "
+                f"are the ones you meant, and use `profile_of(sketch)`, which "
+                f"says which of these happened rather than raising an index "
+                f"error.")
+        else:
+            notes.append(
+                "There is no profile at that index. Read "
+                "`sketch.profiles.count` before indexing it, or use "
+                "`profile_of(sketch)`, which refuses rather than guess when a "
+                "sketch closed into more than one region and explains the "
+                "failure when it closed into none.")
 
     not_callable = re.search(r"'(\w+)' object is not callable", text)
     if not_callable:

@@ -2356,12 +2356,14 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds twenty-three: `user_parameters`, `revolve_profile`,
+  holds twenty-nine: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
-  `make_component`, `unfile_component`, `joint`, `pin_socket`. **This list is checked against `fusion_actions.ids()` by
+  `make_component`, `unfile_component`, `joint`, `pin_socket`,
+  `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
+  `emboss_text`, `pattern_circular`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -3330,6 +3332,348 @@ pairing whose standoff values are closest is the arc. `_arc_reach` was
 generalised to the circumcentre through three points for the same reason.
 `HandlePath` carries `attach_lo` and `attach_hi`: **two** numbers, because the
 wall has two radii.
+
+## Every solid started as a sketch, and the sketch vocabulary was the narrowest thing in the system
+
+Measured across the whole repo before this landed: **`poly()` — the one
+profile-drawing helper — drew straight LINES only**, and no helper anywhere
+could build a closed loop containing an arc. The builder's fundamentals taught
+three 2-D primitives (a circle, a two-point rectangle, a line); arcs, sketch
+fillets and splines were taught **only inside
+`<<recipe:revolve_curved_profile,extrude_rectangle>>`**, which
+`pipeline._trim_recipes` DELETES when a plan marks both — from the plan most
+likely to need them, while that function's own docstring listed sketch
+fundamentals among what is never cut. Of the catalog's actions, fourteen drew
+a sketch, and between them they could express a rectangle, a regular N-gon, a
+circle, an obround slot, one three-point arc and one fitted spline. **There
+was no action for an arbitrary outline at all.** Every sketch was placed on an
+origin plane or a Z-offset plane, so **a hole in the SIDE of a part was not
+expressible**. `sketchEllipses`, `sketchTexts`, `sketch.project`,
+`sketch.offset`, `geometricConstraints`, `sketchDimensions` and
+`isFullyConstrained` had **zero occurrences** in the repo. And both cheatsheets
+documented `profile_of(sketch, i=0)` — the parameter is `index` and the default
+is `-1`, so a model writing `profile_of(sk, i=0)` got a `TypeError`.
+
+### Three loop helpers, injected beside `poly()`
+
+`arc_poly` takes the same point list where a point written `(x, y, bulge)`
+CURVES the edge leaving it; `round_poly` rounds every corner into the profile;
+`mirror_poly` states half a symmetric outline and draws the whole loop. Six
+things are load-bearing:
+
+- **The bulge is the SAGITTA in mm, positive to the LEFT of travel** — the same
+  word and the same sign convention `revolve_curved_profile` already uses for a
+  silhouette. A point with no bulge joins to the next with a line, so a list of
+  plain pairs draws exactly what `poly()` draws and the helper is a superset
+  rather than an alternative.
+- **`poly()`'s refusals are FACTORED, not copied.** `_loop_points_problem` and
+  `_crossing_problem` are shared, so the four helpers cannot drift on the two
+  failures that build successfully and silently wrong.
+- **`arc_poly` runs the crossing test over its arcs SAMPLED into 16 chords
+  each**, and that is a detector rather than a proof — stated as such in its
+  own docstring. What it catches is the case chords alone cannot: an arc swung
+  across the shape whose points are in a perfectly good order. `profile_of`'s
+  "closed into N profiles" refusal remains the backstop, and the mutation that
+  drops the sampling fails the suite.
+- **`round_poly` computes tangent arcs; it does not chase
+  `sketchArcs.addFillet`.** `extrude_rectangle` does it the second way, has to
+  re-read the line collection after every corner because `addFillet` TRIMS what
+  it joins, and its loop can come up short and leave a part-rounded outline
+  reporting success. An arc computed from the two edge directions cannot. It
+  refuses a radius two neighbouring corners cannot share and NAMES the largest
+  that fits, and it leaves a near-collinear vertex alone rather than drawing a
+  degenerate arc there.
+- **The corner's SIGN is the whole thing.** A corner rounded the wrong way is a
+  BITE out of the part where a round was asked for, and it builds and reports
+  success. The mutation that flips it fails the suite.
+- **`mirror_poly` carries a bulge through the reflection UNCHANGED**, and that
+  is not an omission: mirroring swaps left for right and the return leg is
+  travelled backwards, so the two flips cancel. Negating it makes the two arcs
+  bow the same way and the "symmetric" outline comes out a comma. Both ENDS of
+  the half must sit ON the mirror line — that is where the reflected half joins
+  back on, and a gap there is a loop that never closes.
+
+**This is plane geometry, so it needed no live Fusion to prove**, unlike
+`_is_planar` or `_base_span_mm`: every guard runs over the `(x, y)` mm pairs
+the caller passed and raises before a single Fusion call. All 7 mutations fail
+`tests/test_addin_helpers.py`.
+
+### Six actions, and what each one made expressible
+
+The catalog goes from 23 to 29.
+
+| | |
+|---|---|
+| `extrude_outline` | any closed outline of straight edges and arcs, with an optional uniform corner radius |
+| `revolve_outline` | a silhouette with STEPS in it — a bottle with a shoulder and a neck, a stepped shaft |
+| `extrude_ellipse` | an oval; `sketchEllipses` had zero occurrences in this repo |
+| `face_pocket` | a pocket or a round hole in a picked FACE — a side, an end, the underside |
+| `emboss_text` | a label engraved into a face or raised proud of one |
+| `pattern_circular` | N copies about an axis, asserting the EXACT count |
+
+Five things are worth knowing before touching them:
+
+- **`extrude_outline` and `revolve_outline` assert an EXACT volume, and that is
+  what makes an arbitrary shape safe rather than merely possible.** An extrude
+  is the outline's own area times the height and a revolved straight segment is
+  a conical frustum, both closed-form — so the template computes what the shape
+  must weigh and refuses anything else. A profile drawn at a tenth scale, a
+  mirrored outline, a height in centimetres all build cleanly and report
+  success, and every one fails that comparison. The area arithmetic is shoelace
+  PLUS each arc's circular segment, signed by which side of its own edge the
+  bulge falls on; ignoring the arc term under-states the tab in the fixture by
+  186.5 mm² and fails nine checks.
+- **`face_pocket` MEASURES which way is into the body.** Fusion chooses a
+  sketch's own axes on a face, so the sign of the extrude is read back through
+  `modelToSketchSpace` from a world point one depth below the surface. A
+  guessed sign cuts outward into air, which removes nothing and reports
+  success — and the mutation that hardcodes `+depth` was MISSED until the test
+  compared the two sketch orientations rather than merely asserting the step
+  built. The face itself is picked by which way it LOOKS, never by an extreme
+  coordinate: that is the tie that shelled thirteen mugs down their own side.
+  The rectangle's corners are placed on the FACE'S two world axes, so its
+  orientation is a fact about the face rather than about whatever axes Fusion
+  chose.
+- **`emboss_text` is the first slot whose value may legally contain a quote,
+  and that broke the template.** `repr("it's 350 ml")` is DOUBLE-quoted, which
+  terminates any double-quoted f-string it is dropped into — so a label with an
+  apostrophe was a `SyntaxError` before Fusion ever saw the script. The value
+  is bound to `label` once and every message reads the variable. `test_actions`
+  drives this GENERICALLY over the catalog rather than over the one action that
+  has a text slot today, because the next action with a label will meet it.
+- **`pattern_circular` asserts `after == before + count - 1`, never
+  `after > before`.** This installation's RECTANGULAR pattern returns 6
+  elements for a 2×1 request, reproduced with no project code in the way, and
+  the weaker guard reads 6 as a success. The error says outright NOT to
+  compensate by asking for a different number — that is the fudge this file
+  already refuses once.
+- **Two new slot kinds.** `points` is an outline (`x,y; x,y; ...`, a third
+  number bulging the edge leaving that point) and `text` is a label a person
+  reads. Both still render as Python LITERALS, never spliced, so the template
+  engine is not a way to get free-form code back in through the side door.
+
+### The sketch state was five fields, and none of them said whether it CLOSED
+
+`name`, `plane`, `profile_count`, `curve_count`, `is_visible`. **A profile
+count is downstream of closure and answers a different question**: a sketch
+with a gap AND a stray circle in it still reports a profile, and a
+deliberately open sweep path reports none while being perfectly correct. And
+`8 curves` is the same number for a closed octagon and for eight loose lines.
+
+Three fields now, and one walk that was missing:
+
+- **`open_ends`** — how many points are the end of an ODD number of curves.
+  Zero is a sketch whose open curves all meet end to end. It is the measured
+  twin of the preflight's `_open_sketch_loop`, and it works where that one
+  cannot: on coordinates that are not literals, and on geometry a previous
+  step left behind. `None` rather than 0 whenever it cannot be told, the rule
+  `_base_footprint_mm2` already follows — a read that silently failed must not
+  report a broken sketch as a closed one. A curve with no ends (a circle)
+  contributes nothing, and Fusion is not consistent about whether that access
+  RETURNS None or RAISES, so both are handled; reading a raise as
+  "unmeasurable" answers `None` for every sketch containing a circle, and that
+  mutation was MISSED until a fixture raised rather than returned.
+- **`curves`** — the breakdown by kind, because the total says nothing about
+  which shapes the sketch can possibly make. Read with `getattr` per
+  collection: this add-in's own log carries 99 failures of `adsk` members that
+  were also documented, so a collection missing on some build costs that one
+  line rather than the whole state.
+- **`profile_areas_mm2`** — a profile COUNT says a region exists and nothing
+  about WHICH one, and a loop that closed the wrong way reads identically.
+  Bounded at 6 entries (the count stays exact) because a text sketch has one
+  region per closed letter loop, and an uncapped list is dozens of numbers in
+  a prompt whose growth this file measures as one of two causes of runs
+  failing to finish.
+
+**And the export now walks `allOccurrences`, as the bodies already did.** A
+sketch inside a component was invisible to the state entirely, so a build that
+filed its parts lost its sketches with them and the count silently DROPPED
+rather than failing — the same shape as the body export before it was fixed.
+
+All 9 mutations fail `tests/test_addin_helpers.py`, including the two missed
+on the first pass (the raising circle above, and a degree test written as
+"exactly two", which reports two closed loops meeting at a vertex as broken).
+Both cheatsheets document the fields, and `test_contracts` pins that the
+formatter RENDERS each of them — a field the state prints and no prompt
+explains is a measurement that reaches nobody, which is this file's own
+verdict on `top_opening_mm2`.
+
+### "Bad index parameter" on a PROFILE said nothing about the sketch
+
+It is the same word a body lookup gets: an index, no sketch, and nothing about
+the gap. `explain_fusion_error` now answers it from the state — `open_ends` is
+on disk before the error arrives, so this costs no agent call, the push bargain
+`param name is not valid` already makes. It tells the two failures apart,
+because they have different fixes: a sketch with loose ends needs an ENDPOINT
+corrected, and one whose curves all meet and still close into nothing encloses
+no area, where chasing an endpoint that is already right is wasted.
+
+**Scoped to a profile lookup**, the lesson the filed-body diagnosis records:
+a design that happens to hold an empty sketch fails at plenty of other things,
+and answering all of them with "your sketch does not close" tells a builder
+whose problem is something else to go and fix a sketch that is fine. A sketch
+that HAS a profile is never named even when it carries loose ends — a closed
+circle beside an open sweep path is exactly that, and the mutation reporting
+every sketch was MISSED until that case was in the fixture.
+
+### The preflight had no sketch-topology check at all
+
+`check_script` could reject a nested unit conversion, a property called as a
+method, a list where an `ObjectCollection` belongs and a member this Fusion
+does not have — and said **nothing about whether the curves a script draws
+actually close**. A hand-written `addByTwoPoints` chain with one endpoint a
+millimetre out passed preflight and died in Fusion with
+`RuntimeError: 3 : Bad index parameter`, which names neither the sketch nor
+the gap. Three checks now, and the scoping is the whole of the argument:
+
+- **`_open_sketch_loop` judges a sketch only when the script ASKS IT FOR A
+  PROFILE.** An open chain is not by itself a mistake — a sweep PATH is
+  deliberately open and the cheatsheet's own SWEEP recipe draws one — but an
+  open loop yields zero profiles, so a `profile_of(s)` or `s.profiles` in the
+  same script makes the failure certain. Four more ways it stays quiet, each a
+  case genuinely undecidable from the source: a coordinate that is not a
+  literal `p3d`, any other curve on that sketch, a loop helper on it, and
+  **a point of ODD degree is what is reported, never a count of regions** —
+  two separate closed loops are a washer, and two loops meeting at a vertex
+  put four curve-ends on one point. The `!= 2` form of that test was MISSED
+  until the touching-loops case was written.
+- **`_raw_fillet_radius` rejects a bare number as a sketch fillet radius.**
+  `addFillet` reads it in internal centimetres, like `createByReal` and unlike
+  `val_mm`, so the millimetre figure builds a corner ten times too big and
+  Fusion reports success — the claim `_raw_dimension_values` already makes for
+  `createByReal`. Scoped to the LAST of the five positional arguments: the
+  first four are two lines and two points, and flagging every argument reported
+  four defects for one call and rejected `addFillet(l1, p1, l2, p2, mm(6))`,
+  which is the RIGHT form.
+- **`_list_for_collection_add` rejects a list into `sketchFittedSplines.add`,**
+  which is the one curve constructor in the sketch API taking a collection
+  rather than points, and answers a list with the same SWIG overload dump
+  `createInput` gives. Scoped to that one member and to literals, exactly as
+  `_list_for_object_collection` is scoped to `createInput`.
+
+**Measured before shipping: 82 known-good scripts, 0 rejected** — every catalog
+template (through the self-test groups, which render all 29 with real slot
+values), every code block in both cheatsheets, and `FRESH_DOCUMENT_SCRIPT`.
+That sweep is a standing check rather than a one-off, with a floor on the
+corpus size, because an extractor that stops finding scripts asserts nothing.
+All 10 mutations fail `tests/test_preflight.py`, including the two that were
+missed on the first pass.
+
+One branch was DELETED rather than tested: the topology scan used to skip a
+method call named `poly`, and no such method exists — the loop helpers are bare
+names and are handled where bare names are. A branch no test can fail on is
+worse than no branch, which is the rule this file already applies to the
+`0 <= span_top` floor and the sweep breach guard.
+
+### The state carried `sketches` and nothing had ever read them
+
+`_sketch_debris_findings` reports sketches sitting in the document with no
+profile and loose ends — loops that never closed, so whatever they were drawn
+for was not built from them.
+
+**Filed under D0, and the choice is deliberate rather than a shrug.** Every
+D1–D9 code is a verdict on the PART's form; an abandoned sketch is a fact
+about the DOCUMENT, and the part beside it may be perfect. D0 is this file's
+own code for a finding that is not a verdict on the shape, `design_coverage`
+does not score it, and filing this under D1 or D9 would label it a defect of
+the geometry it is not about.
+
+Three things are load-bearing, and all 6 mutations fail
+`tests/test_design_checks.py`:
+
+- **The floor is two.** `check_geometry` runs MID-BUILD as well as after it,
+  so ONE open sketch is the step the builder may be part way through, and
+  reporting it is a fault found in work that is going fine. Two is the
+  smallest number that means "again" — `lessons.MIN_RUNS`' number and its
+  reasoning.
+- **Advisory, and it has to be.** The record is gitignored and absent from
+  this checkout, so no false-positive rate has been measured, and the
+  blocking tier is for defects with a run behind them.
+- **Silent without `open_ends`, STRUCTURALLY rather than by a guard.** An
+  early return was written here first and removed: the filter wants the field
+  ABOVE ZERO, so an older bridge yields nothing to report without anything
+  testing for it, and a branch no test can fail on is worse than no branch.
+
+**SKETCH CHURN WAS MEASURED AND NOT BUILT**, and the reasoning is in the
+function's own docstring so nobody adds it on a hunch. Every ratio that
+suggests itself has a correct build inside it: sketches per body flags a mug
+at 5:1, repeated identical profile areas flags two Ø6 holes, and sketches per
+timeline entry cannot separate a reworked profile from a part with several
+features. A threshold nobody has measured stops good runs on a hypothesis,
+which is this file's standing objection to `STALL_NO_PROGRESS_SCRIPTS`.
+
+### `SKETCH_CRAFT` — the profile-first doctrine, as knowledge
+
+`design_knowledge` sized voids, walls, members, clearances and envelopes, and
+said nothing about the OUTLINE every one of those solids starts as. So a plan
+could say "extrude the bracket body" and leave the form itself to whoever
+wrote the code, with no measurement downstream able to tell the shape that was
+meant from the one that got built.
+
+`SKETCH_CRAFT` states it once: the outline carries the form and belongs in the
+plan in numbers; a radius that belongs to the form is drawn INTO the profile
+rather than added on afterwards (with the edge-breaking case pointed at
+EDGE_TREATMENT, so the two rules cannot be read as contradicting each other); a
+symmetric outline is stated once; a stepped silhouette is a list of stations; an
+irregular outline is out of reach for being unstated rather than for being
+irregular; and a cut does not have to come down from the top.
+
+**Composed into the planner's knowledge and NOT into the reviewer's rubric.**
+The profile is what the planner decides, and what a reviewer acts on is the
+built form rather than how the outline was stated. `MEMBER_STRENGTH` is the
+narrow exception to that bundle's rule because a logged reviewer demonstrably
+got the lever backwards; nothing here has an observed case, so it stays out.
+`designPlannerAgent` is separately TOLD to state the outline — every check
+against the knowledge passes with that instruction deleted — and given the
+four cases rather than an exhortation. `test_knowledge_consistency` pins that
+every shape the doctrine asks for is one the catalog can actually build: asking
+a planner for something nothing can make is worse than silence, which is the
+problem `SIGNATURE_MOVES` had when its worked example was a fluted band and
+the only pattern in the catalog was rectangular.
+
+### The self-test's sketch group, and the failure a count cannot see
+
+`fusion_selftest.py` gains a group that draws all three loop helpers plus a
+deliberately multi-profile sketch in one scratch document. Each helper must
+close into **exactly one profile with zero loose ends, from the number of
+curves it should draw** — and `ArcLoop`'s **area** is asserted at 1995.0 mm²
+against the 1500 its four corners enclose alone.
+
+That last one is the point. **An arc that came out as its own CHORD closes
+just as cleanly**: same curve count, same profile count, no loose ends, and
+every count reads healthy. It is the shell bug's shape arriving through a
+sketch, and only the area tells the two apart. `tests/test_selftest.py` proves
+it with a `split` flavour where exactly that happens, and a `looseends`
+flavour carrying two separate defects — a loop with a gap, and a rounding that
+came up short and left four curves where eight were asked for, healthy on
+closure so that the curve-count assertion is the one being tested rather than
+the previous line's failure bleeding into it. All 5 mutations fail that
+module, three of which were MISSED until those flavours existed.
+
+**That group has NOT been run against real Fusion.**
+
+### What is NOT proven
+
+**No new action and no new helper has been executed against real Fusion** — no
+Fusion was available. What IS proven is narrower and worth stating exactly:
+every template renders, parses and passes `check_script`; the arithmetic and
+every refusal branch are EXECUTED against stubs in `tests/test_actions.py`; the
+three loop helpers are executed against a fake in `tests/test_addin_helpers.py`;
+and 31 mutations of the new mechanisms were confirmed to fail the suite,
+including two that were MISSED on the first pass and are recorded above.
+`fusion_selftest.py` carries a group per action with a declared body count.
+**Run `python fusion_selftest.py` with Fusion open before citing any of this as
+working**, and `emboss_text` first: `sketchTexts` is the most version-sensitive
+surface in the catalog, its input factory and both alignment enums are probed
+with `getattr` rather than assumed, and nothing here can settle whether this
+Fusion spells them the way the template expects.
+
+One mutation was found to be EQUIVALENT rather than missed, and is recorded so
+nobody re-tests it: picking the face by `maxPoint · n` instead of by the
+centre. A planar face has zero extent along its own normal and all six
+directions are world axes, so its min, max and centre agree there. The centre
+form is written because it stays correct if a face at an angle is ever allowed,
+not because any case can tell the three apart.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 

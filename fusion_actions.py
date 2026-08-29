@@ -84,6 +84,17 @@ class Slot:
       ``enum``  one of *choices*
       ``namelist`` comma-separated identifiers, each validated as ``name``
       ``numlist``  comma-separated numbers, each validated as a number
+      ``points``   an OUTLINE: ``x,y; x,y; ...`` in mm, where a third number on
+                a point is the BULGE of the edge leaving it (the sagitta, as
+                ``arc_poly`` takes it). Rendered as a list of tuples, so the
+                template hands it straight to a loop helper. Until this
+                existed no action could express an outline at all: the
+                catalog could build a rectangle, a regular N-gon, a circle
+                and an obround slot, and nothing else.
+      ``text``  a LABEL a person reads — spaces and punctuation and all. Still
+                rendered as a repr'd string, so it is a literal and never
+                code, and still refused if it carries a newline or a control
+                character, which would break out of the line it is written on.
 
     The two list kinds exist because a parameter table is genuinely plural and
     the alternative — repeated slots — would put a second shape into the engine
@@ -151,6 +162,58 @@ def _render_value(slot: Slot, value: object) -> str:
                 f"`{slot.name}` must be one of {', '.join(slot.choices)} — got "
                 f"{text!r}.")
         return repr(text)
+
+    if slot.kind == "points":
+        raw = value
+        if isinstance(raw, str):
+            groups = [g.strip() for g in raw.split(";") if g.strip()]
+            raw = [[n.strip() for n in g.split(",")] for g in groups]
+        try:
+            items = [tuple(point) for point in raw]
+        except TypeError:
+            raise ActionError(
+                f"`{slot.name}` is an outline ({slot.describe}): give it as "
+                f"`x,y; x,y; x,y` in mm, or as a list of (x, y) pairs — got "
+                f"{value!r}.") from None
+        if len(items) < 3:
+            raise ActionError(
+                f"`{slot.name}` has {len(items)} point(s); an outline needs at "
+                f"least 3 to enclose any area.")
+        cleaned: list[tuple[float, ...]] = []
+        for index, point in enumerate(items):
+            if len(point) not in (2, 3):
+                raise ActionError(
+                    f"`{slot.name}` point {index} has {len(point)} number(s): "
+                    f"every point is `x,y`, or `x,y,bulge` to curve the edge "
+                    f"leaving it.")
+            try:
+                numbers = tuple(float(n) for n in point)
+            except (TypeError, ValueError):
+                raise ActionError(
+                    f"`{slot.name}` point {index} is {point!r}: every "
+                    f"coordinate must be a number in millimetres.") from None
+            for number in numbers:
+                if number != number or number in (float("inf"), float("-inf")):
+                    raise ActionError(
+                        f"`{slot.name}` point {index} is not finite.")
+            cleaned.append(numbers)
+        return repr(cleaned)
+
+    if slot.kind == "text":
+        label = str(value).strip()
+        if not label:
+            raise ActionError(
+                f"`{slot.name}` is empty ({slot.describe}) — give the words to "
+                f"put on the part.")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in label):
+            raise ActionError(
+                f"`{slot.name}` contains a newline or a control character. A "
+                f"label is one line of readable text.")
+        if len(label) > 64:
+            raise ActionError(
+                f"`{slot.name}` is {len(label)} characters. A label engraved "
+                f"into a part is a few words, not a paragraph — 64 at most.")
+        return repr(label)
 
     if slot.kind in ("namelist", "numlist"):
         items = [part.strip() for part in str(value).split(",") if part.strip()]
@@ -3079,6 +3142,702 @@ if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
         f"the socket opened a hole clean through {socket_body} "
         f"({{sock_genus_before}} -> {{sock_genus_after}}) — it is a blind "
         f"pocket, not a bore. Shorten pin_length_mm")
+''',
+    ),
+    Action(
+        id="extrude_outline",
+        purpose="Extrude an ARBITRARY closed outline — any run of straight "
+                "edges and arcs — into a solid.",
+        planner_note="The catalog's other body-makers each build one fixed "
+                     "shape: a rectangle, a regular N-gon, a circle, a solid "
+                     "of revolution. Anything whose plan view is none of "
+                     "those — a bracket with a waisted arm, a D-handle, a "
+                     "teardrop base, a cam, a tab with a rounded nose — had "
+                     "no action at all and had to be hand-written. State the "
+                     "outline's corners in order as `x,y; x,y; ...` in mm, "
+                     "and put a THIRD number on a point to curve the edge "
+                     "leaving it: that number is how far the middle of the "
+                     "edge stands out from the straight line, positive to the "
+                     "LEFT of the direction you are travelling. State "
+                     "corner_r_mm instead when every corner takes the same "
+                     "round — EDGE_TREATMENT asks for that on an outside "
+                     "corner, and drawn into the profile it survives every "
+                     "later operation.",
+        expect="one new solid body whose volume is exactly the outline's own "
+               "area times the height — the action computes that area and "
+               "refuses anything else",
+        tags=("body",),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("outline_mm", "points",
+                 "the outline's corners in order, `x,y; x,y; ...`, all in "
+                 "mm; a third number on a point BULGES the edge leaving it"),
+            Slot("height_mm", "mm", "how far it is extruded, along Z"),
+            Slot("corner_r_mm", "coord",
+                 "one radius applied to EVERY corner, drawn into the profile; "
+                 "0 leaves them as stated. Cannot be combined with a per-edge "
+                 "bulge — state one or the other",
+                 required=False, default=0.0),
+            Slot("base_z_mm", "coord",
+                 "height the BOTTOM of the body sits at; 0 stands it on the "
+                 "origin", required=False, default=0.0),
+        ),
+        template='''\
+import math
+pts = {outline_mm}
+r = {corner_r_mm}
+flat = [(p[0], p[1]) for p in pts]
+bulges = [(p[2] if len(p) > 2 else 0.0) for p in pts]
+if r < 0:
+    raise ValueError(f"corner_r_mm {corner_r_mm} cannot be negative")
+if r and any(bulges):
+    raise ValueError(
+        f"corner_r_mm {corner_r_mm} rounds EVERY corner of a straight-sided "
+        f"outline, and this outline already states curves of its own "
+        f"(bulges {{[b for b in bulges if b]}}). State one or the other: put "
+        f"the radius in as bulges if the corners differ, or drop the bulges")
+# THE AREA IS COMPUTED, NOT GUESSED, and that is what makes the check below
+# worth having. Shoelace over the corners, plus each arc's circular segment
+# signed by which side of its own edge the bulge falls on: a bulge to the LEFT
+# of travel eats into a counter-clockwise outline and adds to a clockwise one,
+# which `abs(shoelace - sum)` gets right either way round.
+shoelace = 0.0
+for _i in range(len(flat)):
+    _a, _b = flat[_i], flat[(_i + 1) % len(flat)]
+    shoelace += _a[0] * _b[1] - _b[0] * _a[1]
+shoelace /= 2.0
+segments = 0.0
+for _i, _bulge in enumerate(bulges):
+    if not _bulge:
+        continue
+    _a, _b = flat[_i], flat[(_i + 1) % len(flat)]
+    _half = math.hypot(_b[0] - _a[0], _b[1] - _a[1]) / 2.0
+    _rad = (_bulge * _bulge + _half * _half) / (2.0 * abs(_bulge))
+    _ang = 2.0 * math.atan2(_half, _rad - abs(_bulge))
+    segments += math.copysign(
+        _rad * _rad / 2.0 * (_ang - math.sin(_ang)), _bulge)
+area = abs(shoelace - segments)
+if area <= 0.0:
+    raise ValueError(
+        f"the outline encloses no area — its points are collinear, or every "
+        f"arc cancels the polygon they close. Check the coordinates")
+if {base_z_mm}:
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+    sk = root.sketches.add(root.constructionPlanes.add(_pin))
+else:
+    sk = root.sketches.add(root.xYConstructionPlane)
+# round_poly and arc_poly both CLOSE the loop themselves and both refuse a
+# self-intersecting outline before Fusion sees it, so the "profiles.count is
+# 0" and "closed into 3 profiles" failures cannot arrive from here.
+if r:
+    round_poly(sk, flat, r)
+else:
+    arc_poly(sk, [tuple(p) for p in pts])
+prof = profile_of(sk)
+inp = root.features.extrudeFeatures.createInput(
+    prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(False, val_mm({height_mm}))
+feat = root.features.extrudeFeatures.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+bb = body.boundingBox
+built = body.physicalProperties.volume * 1000
+square = area * {height_mm}
+_z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+print(f"{{body.name}} volume {{built:.1f}} mm3 from a {{area:.1f}} mm2 outline "
+      f"x {height_mm} mm, corner R{corner_r_mm}, "
+      f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
+      f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm, "
+      f"z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
+# AN EXTRUDE IS EXACT: area x height, to the last decimal. So this compares
+# against the number rather than against zero, which is what separates "a body
+# appeared" from "the body the outline describes appeared". A profile drawn at
+# a tenth scale, a mirrored outline, a height in centimetres all build cleanly
+# and report success, and all of them fail here.
+if r:
+    # Rounding only ever REMOVES material, so the exact figure is not
+    # available — but "less than square, and actually less" is, and it is the
+    # assertion that matters: extrude_rectangle's addFillet loop can come up
+    # short and leave a part-rounded outline that reports success.
+    if built >= square - 1e-9:
+        raise ValueError(
+            f"rounding to R{corner_r_mm} removed nothing: {{built:.1f}} mm3 "
+            f"against the {{square:.1f}} mm3 of the square-cornered outline. "
+            f"The corners did not take")
+    if built < 0.5 * square:
+        raise ValueError(
+            f"rounding to R{corner_r_mm} took {{100 * (1 - built / square):.0f}}% "
+            f"of the part with it ({{built:.1f}} of {{square:.1f}} mm3) — that "
+            f"is a radius eating the shape, not softening it")
+elif abs(built - square) > 0.01 * square:
+    raise ValueError(
+        f"the body came out {{built:.1f}} mm3 where the outline's own "
+        f"{{area:.1f}} mm2 over {height_mm} mm is {{square:.1f}} mm3 "
+        f"({{100 * built / square:.0f}}%). The profile is not the outline that "
+        f"was asked for — check the coordinates and the height")
+if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {base_z_mm}.."
+        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+        f"{{_z_hi:.1f}} mm")
+''',
+    ),
+    Action(
+        id="revolve_outline",
+        purpose="Revolve an arbitrary half-profile — any number of (radius, "
+                "height) stations — into a solid of revolution.",
+        planner_note="`revolve_profile` is a straight frustum and "
+                     "`revolve_curved_profile` is one continuous curve; "
+                     "neither can build a silhouette with STEPS in it — a "
+                     "bottle with a shoulder and a neck, a knob with a "
+                     "collar, a stepped shaft, a foot ring. State the "
+                     "stations as `radius,height; radius,height; ...` in mm, "
+                     "from the FOOT upward, with the height as the real "
+                     "height above the table: the action puts them the right "
+                     "way up, which is the sign convention that built a water "
+                     "bottle inside out. Give the foot a real radius — a "
+                     "profile taken to r=0 at the bottom is a cone standing "
+                     "on its point.",
+        expect="one new solid body standing on the lowest station and "
+               "reaching the highest, whose volume is exactly the solid the "
+               "stations describe",
+        tags=("body", "vessel"),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("stations_mm", "points",
+                 "the silhouette as `radius,height; radius,height; ...` in "
+                 "mm, from the foot upward"),
+        ),
+        template='''\
+import math
+stations = [tuple(p) for p in {stations_mm}]
+if any(len(p) > 2 and p[2] for p in stations):
+    raise ValueError(
+        "revolve_outline joins its stations with STRAIGHT segments, so a "
+        "bulge on one means nothing here. For a silhouette that curves "
+        "between two diameters use revolve_curved_profile; for one that "
+        "steps, give it more stations")
+prof_pts = [(float(p[0]), float(p[1])) for p in stations]
+for _i, (_r, _z) in enumerate(prof_pts):
+    if _r < 0:
+        raise ValueError(
+            f"station {{_i}} has radius {{_r}} mm. A half-profile is measured "
+            f"OUT from the axis, so every radius is zero or more — a negative "
+            f"one is the profile written on the wrong side of the axis")
+for _i in range(len(prof_pts) - 1):
+    if prof_pts[_i + 1][1] < prof_pts[_i][1] - 1e-9:
+        raise ValueError(
+            f"station {{_i + 1}} sits at height {{prof_pts[_i + 1][1]}} mm, "
+            f"BELOW station {{_i}} at {{prof_pts[_i][1]}} mm. State the "
+            f"silhouette from the foot upward; two stations at the same "
+            f"height are a horizontal step and are fine")
+if max(_r for _r, _z in prof_pts) <= 0:
+    raise ValueError("every station is on the axis — there is nothing to turn")
+z_lo = min(_z for _r, _z in prof_pts)
+z_hi = max(_z for _r, _z in prof_pts)
+if z_hi - z_lo <= 0:
+    raise ValueError(
+        f"every station is at height {{z_lo}} mm, so the profile is a flat "
+        f"line and revolving it makes a disc with no thickness")
+# EXACT, because a revolved straight segment is a conical frustum and its
+# volume is closed-form. Summing the signed frustum between consecutive
+# stations gives the solid the silhouette describes, and the axis return
+# contributes nothing because its radius is zero.
+expected = 0.0
+for _i in range(len(prof_pts) - 1):
+    _r0, _z0 = prof_pts[_i]
+    _r1, _z1 = prof_pts[_i + 1]
+    expected += (math.pi / 3.0 * (_z1 - _z0)
+                 * (_r0 * _r0 + _r0 * _r1 + _r1 * _r1))
+expected = abs(expected)
+if expected <= 0:
+    raise ValueError(
+        "the stations enclose no volume once revolved — check the radii")
+sk = root.sketches.add(root.xZConstructionPlane)
+# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height above the table is a
+# NEGATIVE sketch-Y. Getting this backwards hangs the body below the origin,
+# which is invisible on a single untapered piece and destructive the moment a
+# second one stacks on it — it is what built a water bottle with its neck at
+# the bottom, and every measured check passed that part.
+loop = [(_r, -_z) for _r, _z in prof_pts]
+# Return down the axis. A station already ON the axis must not be repeated:
+# poly() refuses a zero-length segment, correctly, and that would refuse a
+# perfectly good profile whose top or bottom closes at r=0.
+for _corner in ((0.0, -z_hi), (0.0, -z_lo)):
+    if abs(loop[-1][0] - _corner[0]) > 1e-9 or abs(loop[-1][1] - _corner[1]) > 1e-9:
+        loop.append(_corner)
+if abs(loop[-1][0] - loop[0][0]) < 1e-9 and abs(loop[-1][1] - loop[0][1]) < 1e-9:
+    loop.pop()
+poly(sk, loop)
+prof = profile_of(sk)
+inp = root.features.revolveFeatures.createInput(
+    prof, root.zConstructionAxis,
+    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setAngleExtent(False, val_deg(360))
+feat = root.features.revolveFeatures.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+bb = body.boundingBox
+built = body.physicalProperties.volume * 1000
+_z0, _z1 = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+print(f"{{body.name}} volume {{built:.1f}} mm3 of an expected "
+      f"{{expected:.1f}} mm3 over {{len(prof_pts)}} stations, "
+      f"z {{_z0:.1f}}..{{_z1:.1f}} mm")
+if abs(built - expected) > 0.01 * expected:
+    raise ValueError(
+        f"the body came out {{built:.1f}} mm3 where the stations describe "
+        f"{{expected:.1f}} mm3 ({{100 * built / expected:.0f}}%). The profile "
+        f"that got revolved is not the one stated")
+# CHECKED, not merely printed. A revolve is exact, so a piece that came back
+# mirrored about z=0 or standing somewhere other than on its own lowest
+# station has had its sketch-Y sign lost — the one mistake here that builds
+# cleanly, reports success, and is invisible on a single piece.
+if abs(_z0 - z_lo) > 0.05 or abs(_z1 - z_hi) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {{z_lo:.1f}}..{{z_hi:.1f}} mm and "
+        f"landed z {{_z0:.1f}}..{{_z1:.1f}} mm. On xZ a height above the table "
+        f"is a NEGATIVE sketch-Y")
+''',
+    ),
+    Action(
+        id="extrude_ellipse",
+        purpose="Extrude an ellipse into an oval body — a pill-section grip, "
+                "an oval base, a stadium boss.",
+        planner_note="An oval is not a squashed circle you can get any other "
+                     "way here: `extrude_rectangle` is square, "
+                     "`extrude_polygon` is faceted, and a circle is one "
+                     "diameter. Reach for this whenever a section is longer "
+                     "one way than the other and still wants to be smooth — a "
+                     "grip a hand closes around, an oval spout, a foot that "
+                     "resists tipping along one axis. State BOTH diameters "
+                     "across the whole shape, not the semi-axes.",
+        expect="one new solid body of exactly pi/4 x major x minor x height",
+        tags=("body",),
+        slots=(
+            Slot("body_name", "name", "name to give the new body"),
+            Slot("center_x_mm", "coord", "centre of the ellipse, X"),
+            Slot("center_y_mm", "coord", "centre of the ellipse, Y"),
+            Slot("major_dia_mm", "mm", "the LONG diameter, corner to corner "
+                                       "across the whole oval"),
+            Slot("minor_dia_mm", "mm", "the SHORT diameter, likewise across "
+                                       "the whole oval"),
+            Slot("height_mm", "mm", "how far it is extruded, along Z"),
+            Slot("rotate_deg", "deg",
+                 "turn the long axis this far from +X", required=False,
+                 default=0.0),
+            Slot("base_z_mm", "coord",
+                 "height the BOTTOM of the body sits at", required=False,
+                 default=0.0),
+        ),
+        template='''\
+import math
+a = {major_dia_mm} / 2.0
+b = {minor_dia_mm} / 2.0
+if b > a:
+    raise ValueError(
+        f"minor_dia_mm {minor_dia_mm} is larger than major_dia_mm "
+        f"{major_dia_mm}. The MAJOR one is the long diameter — swap them "
+        f"rather than turning the oval, or the rotate_deg you state will be "
+        f"measured from the wrong axis")
+if {base_z_mm}:
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+    sk = root.sketches.add(root.constructionPlanes.add(_pin))
+else:
+    sk = root.sketches.add(root.xYConstructionPlane)
+t = math.radians({rotate_deg})
+cx, cy = {center_x_mm}, {center_y_mm}
+# add(centre, a point at the END of the major axis, a point ON the curve).
+# The third point is what sets the minor axis, so it is put a full `b` out
+# along the perpendicular — half of the SHORT diameter, not half the long one.
+sk.sketchCurves.sketchEllipses.add(
+    p3d(cx, cy),
+    p3d(cx + a * math.cos(t), cy + a * math.sin(t)),
+    p3d(cx - b * math.sin(t), cy + b * math.cos(t)))
+prof = profile_of(sk)
+inp = root.features.extrudeFeatures.createInput(
+    prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(False, val_mm({height_mm}))
+feat = root.features.extrudeFeatures.add(inp)
+body = feat.bodies.item(0)
+body.name = {body_name}
+bb = body.boundingBox
+built = body.physicalProperties.volume * 1000
+expected = math.pi / 4.0 * {major_dia_mm} * {minor_dia_mm} * {height_mm}
+_z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+print(f"{{body.name}} volume {{built:.1f}} mm3 of an expected "
+      f"{{expected:.1f}} mm3, Ø{major_dia_mm} x Ø{minor_dia_mm} turned "
+      f"{rotate_deg} deg, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
+# AN ELLIPSE HAS THREE DEFINING POINTS AND ONLY ONE ORDER OF THEM IS RIGHT.
+# Passing the minor point at the major's distance builds a CIRCLE, which is a
+# clean body with a sensible bounding box that every downstream check passes —
+# and pi/4 x major x minor is what tells the two apart.
+if abs(built - expected) > 0.01 * expected:
+    raise ValueError(
+        f"the body came out {{built:.1f}} mm3 where an "
+        f"Ø{major_dia_mm} x Ø{minor_dia_mm} ellipse {height_mm} mm tall is "
+        f"{{expected:.1f}} mm3 ({{100 * built / expected:.0f}}%) — the section "
+        f"that got extruded is not the oval that was asked for")
+if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {base_z_mm}.."
+        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+        f"{{_z_hi:.1f}} mm")
+''',
+    ),
+    Action(
+        id="face_pocket",
+        purpose="Cut a pocket or a round hole into a picked FACE of a body — "
+                "a side, an end, the underside, not only the top.",
+        planner_note="Every other cut in this catalog is sketched on a plane "
+                     "square to Z and driven down, so a recess in the SIDE of "
+                     "a part could not be expressed at all: a cable exit, a "
+                     "switch cut-out, a finger scallop, a socket in an end "
+                     "face, a lightening pocket underneath. Say which face by "
+                     "which way it LOOKS — top, bottom, front, back, left, "
+                     "right — and give the pocket's centre in ordinary world "
+                     "coordinates; the action finds the face, converts the "
+                     "point onto it and cuts INWARD. State a round shape for "
+                     "anything a cable or a fastener passes into.",
+        expect="the body loses about the pocket's own volume, is still ONE "
+               "body, and gains no hole through it — a pocket is blind",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to cut into"),
+            Slot("face", "enum",
+                 "which face, by the direction it looks in",
+                 choices=("top", "bottom", "front", "back", "left", "right")),
+            Slot("center_x_mm", "coord", "centre of the pocket, world X"),
+            Slot("center_y_mm", "coord", "centre of the pocket, world Y"),
+            Slot("center_z_mm", "coord", "centre of the pocket, world Z"),
+            Slot("length_mm", "mm",
+                 "size across the face's FIRST axis — and for a round pocket, "
+                 "the DIAMETER"),
+            Slot("depth_mm", "mm", "how far it cuts INTO the body"),
+            Slot("shape", "enum",
+                 "rect: a rectangle, and width_mm is required. round: a "
+                 "circle of length_mm across, and width_mm must be left out",
+                 choices=("rect", "round"), required=False, default="rect"),
+            Slot("width_mm", "mm",
+                 "size across the face's SECOND axis. Required for a rect "
+                 "pocket, and must be omitted for a round one",
+                 required=False, default=None),
+            Slot("corner_r_mm", "coord",
+                 "round the rectangle's four corners by this much, drawn into "
+                 "the profile", required=False, default=0.0),
+        ),
+        template='''\
+import math
+''' + GENUS_FN + '''\
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}. A body "
+        f"already moved into a component cannot be reached from here")
+shape = {shape}
+_w = {width_mm}
+if shape == "rect" and not _w:
+    raise ValueError(
+        "a rect pocket needs width_mm as well as length_mm — those are its "
+        "two sides. For a single diameter, state shape='round'")
+if shape == "round" and _w:
+    raise ValueError(
+        f"a round pocket is one diameter, and length_mm already carries it "
+        f"({length_mm} mm). Drop width_mm, or state shape='rect'")
+if shape == "round" and {corner_r_mm}:
+    raise ValueError("a round pocket has no corners to round")
+# THE FACE IS CHOSEN BY WHICH WAY IT LOOKS, never by an extreme coordinate
+# alone: a revolved body's side is a CYLINDER whose bounding box ties with the
+# cap's, and `max(body.faces, key=maxPoint.z)` returns whichever Fusion
+# happened to order first — the tie that shelled thirteen mugs down their side
+# and reported success every time.
+_dirs = {{"top": (0.0, 0.0, 1.0), "bottom": (0.0, 0.0, -1.0),
+          "front": (0.0, -1.0, 0.0), "back": (0.0, 1.0, 0.0),
+          "left": (-1.0, 0.0, 0.0), "right": (1.0, 0.0, 0.0)}}
+_axes = {{"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+          "bottom": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+          "front": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+          "back": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+          "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+          "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}}
+nx, ny, nz = _dirs[{face}]
+flat = [f for f in body.faces
+        if isinstance(f.geometry, adsk.core.Plane)
+        and (f.geometry.normal.x * nx + f.geometry.normal.y * ny
+             + f.geometry.normal.z * nz) > 0.9]
+# A filter can come back EMPTY where min/max cannot, and answering that by
+# falling back to the unfiltered pick is how the wrong face gets chosen with
+# no error at all.
+if not flat:
+    raise ValueError(
+        f"{body_name} has no flat {face} face to cut into. A round side is a "
+        f"cylinder, not a plane, so it cannot carry a sketch this way — flatten "
+        f"it first, or cut from a face that is flat")
+# The OUTERMOST of them, along the direction it looks in. A planar face has
+# zero extent along its own normal, and all six directions here are world
+# axes, so its min, max and centre agree on that axis — this is written as the
+# centre because that stays true if a face at an angle is ever allowed, not
+# because any case here can tell the three apart.
+face_obj = max(flat, key=lambda f: (
+    (f.boundingBox.minPoint.x + f.boundingBox.maxPoint.x) / 2.0 * nx
+    + (f.boundingBox.minPoint.y + f.boundingBox.maxPoint.y) / 2.0 * ny
+    + (f.boundingBox.minPoint.z + f.boundingBox.maxPoint.z) / 2.0 * nz))
+before = body.physicalProperties.volume * 1000
+genus_before = _genus_of(body)
+bodies_before = root.bRepBodies.count
+sk = root.sketches.add(face_obj)
+
+def _on_face(x, y, z):
+    q = sk.modelToSketchSpace(p3d(x, y, z))
+    return (q.x * 10.0, q.y * 10.0)
+
+cx, cy, cz = {center_x_mm}, {center_y_mm}, {center_z_mm}
+if shape == "round":
+    sk.sketchCurves.sketchCircles.addByCenterRadius(
+        sk.modelToSketchSpace(p3d(cx, cy, cz)), mm({length_mm} / 2.0))
+    area = math.pi / 4.0 * {length_mm} * {length_mm}
+else:
+    (ux, uy, uz), (vx, vy, vz) = _axes[{face}]
+    ha, hb = {length_mm} / 2.0, _w / 2.0
+    corners = [_on_face(cx + ux * sa * ha + vx * sb * hb,
+                        cy + uy * sa * ha + vy * sb * hb,
+                        cz + uz * sa * ha + vz * sb * hb)
+               for sa, sb in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    if {corner_r_mm}:
+        round_poly(sk, corners, {corner_r_mm})
+    else:
+        poly(sk, corners)
+    area = {length_mm} * _w
+prof = profile_of(sk)
+# WHICH WAY IS INTO THE BODY IS MEASURED, NOT ASSUMED. The sketch sits on the
+# face and Fusion chooses its own axes there; the sign of the extrude is
+# whatever the sketch makes of a world point one depth BELOW the surface. A
+# guessed sign cuts outward into air, which removes nothing and reports
+# success.
+_near = sk.modelToSketchSpace(p3d(cx, cy, cz))
+_into = sk.modelToSketchSpace(p3d(cx - nx * {depth_mm}, cy - ny * {depth_mm},
+                                  cz - nz * {depth_mm}))
+_reach = (_into.z - _near.z) * 10.0
+if abs(abs(_reach) - {depth_mm}) > 0.05:
+    raise ValueError(
+        f"the {face} face is not square to the direction it looks in — a "
+        f"{depth_mm} mm cut into it measures {{_reach:.2f}} mm along the "
+        f"sketch. This action cuts perpendicular to a flat face")
+inp = root.features.extrudeFeatures.createInput(
+    prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp.setDistanceExtent(False, val_mm(_reach))
+# SCOPED TO THIS BODY. An unscoped cut consumes every body it passes through,
+# which is harmless while a design is one evolving solid and destructive the
+# moment it is an assembly.
+inp.participantBodies = [body]
+root.features.extrudeFeatures.add(inp)
+after = body.physicalProperties.volume * 1000
+removed = before - after
+expected = area * {depth_mm}
+print(f"{face} pocket in {body_name}: removed {{removed:.1f}} mm3 of an "
+      f"expected {{expected:.1f}} mm3 ({{100.0 * removed / expected:.0f}}%), "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+if removed <= 0:
+    raise ValueError(
+        f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
+        f"{center_z_mm}) is not on the {face} face of {body_name}, or it is "
+        f"off the edge of it")
+genus_after = _genus_of(body)
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after > genus_before):
+    raise ValueError(
+        f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
+        f"{body_name} ({{genus_before}} -> {{genus_after}}) — it came out of "
+        f"the far side. A pocket is blind: reduce depth_mm")
+if root.bRepBodies.count != bodies_before:
+    raise ValueError(
+        f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "
+        f"the cut severed {body_name} into pieces. The pocket is deeper than "
+        f"the material behind it")
+if removed < 0.6 * expected:
+    raise ValueError(
+        f"the pocket removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
+        f"it describes, so most of it is cutting air — it hangs off the edge "
+        f"of the {face} face. Shrink it or move it onto solid material")
+''',
+    ),
+    Action(
+        id="emboss_text",
+        purpose="Engrave a label into a face, or raise it proud of one.",
+        planner_note="A size, a capacity, a part number, a name, an arrow, a "
+                     "unit mark: a real object usually carries one and nothing "
+                     "here could put one on. State the words, where the "
+                     "surface is, how tall the letters stand and how deep the "
+                     "cut goes. Engraved is the safe choice on a printed part "
+                     "— raised letters that thin need support — and 0.4-0.6 mm "
+                     "of depth is enough to read.",
+        expect="the volume moves the way the mode says: down for engrave, up "
+               "for raise",
+        tags=("finish",),
+        slots=(
+            Slot("body_name", "name", "the body carrying the label"),
+            Slot("text", "text", "the words themselves"),
+            Slot("center_x_mm", "coord", "middle of the label, X"),
+            Slot("center_y_mm", "coord", "middle of the label, Y"),
+            Slot("base_z_mm", "coord",
+                 "the height of the surface it goes on — the body's top face"),
+            Slot("cap_height_mm", "mm", "how tall the letters are"),
+            Slot("depth_mm", "mm", "how far it is cut in, or stands proud"),
+            Slot("mode", "enum", "engrave cuts in; raise stands proud",
+                 choices=("engrave", "raise"), required=False,
+                 default="engrave"),
+        ),
+        template='''\
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}")
+# BOUND TO A NAME, NEVER SPLICED INTO A MESSAGE. This is the first slot kind
+# whose value may legally contain a quote, and repr("it's 350 ml") is
+# DOUBLE-quoted — which terminates any double-quoted f-string it is dropped
+# into, turning a label with an apostrophe into a SyntaxError before Fusion
+# sees the script. Every message below reads the variable instead.
+label = {text}
+before = body.physicalProperties.volume * 1000
+_pin = root.constructionPlanes.createInput()
+_pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+sk = root.sketches.add(root.constructionPlanes.add(_pin))
+texts = sk.sketchTexts
+_make = getattr(texts, "createInput2", None) or getattr(texts, "createInput", None)
+if _make is None:
+    raise ValueError(
+        "this Fusion's SketchTexts has neither createInput2 nor createInput, "
+        "so text cannot be sketched from a script here. Build the label as "
+        "geometry instead, or leave it off")
+tin = _make(label, mm({cap_height_mm}))
+# The label is placed by the BOX it is set in, and centred in that box, so the
+# stated centre is the centre of the words rather than a corner they grow away
+# from. A generous box: a proportional face is wider than cap height x letters.
+_half_w = max(mm({cap_height_mm}),
+               mm({cap_height_mm} * 0.75 * len(label)))
+_half_h = mm({cap_height_mm})
+_h_align = getattr(getattr(adsk.core, "HorizontalAlignments", None),
+                   "CenterHorizontalAlignment", None)
+_v_align = getattr(getattr(adsk.core, "VerticalAlignments", None),
+                   "MiddleVerticalAlignment", None)
+if _h_align is None or _v_align is None:
+    raise ValueError(
+        "this Fusion does not expose the text alignment enums this action "
+        "needs. Leave the label off rather than placing it by guesswork")
+tin.setAsMultiLine(
+    p3d({center_x_mm} - _half_w * 10.0, {center_y_mm} - _half_h * 10.0),
+    p3d({center_x_mm} + _half_w * 10.0, {center_y_mm} + _half_h * 10.0),
+    _h_align, _v_align, 0.0)
+texts.add(tin)
+# A TEXT SKETCH IS DELIBERATELY MULTI-PROFILE — one region per closed letter
+# loop — so profile_of() is the wrong tool here and says so. Collect them all.
+if sk.profiles.count < 1:
+    raise ValueError(
+        f"the label {{label!r}} produced no profile to build from. An empty or "
+        f"unrenderable string leaves the sketch with nothing in it")
+profs = adsk.core.ObjectCollection.create()
+for _p in sk.profiles:
+    profs.add(_p)
+up = 1.0 if {mode} == "raise" else -1.0
+op = (adsk.fusion.FeatureOperations.JoinFeatureOperation if {mode} == "raise"
+      else adsk.fusion.FeatureOperations.CutFeatureOperation)
+inp = root.features.extrudeFeatures.createInput(profs, op)
+inp.setDistanceExtent(False, val_mm({depth_mm} * up))
+inp.participantBodies = [body]
+root.features.extrudeFeatures.add(inp)
+after = body.physicalProperties.volume * 1000
+print(f"{mode}d {{label!r}} on {body_name} at {cap_height_mm} mm cap, "
+      f"{{sk.profiles.count}} letter profiles, "
+      f"volume {{before:.1f}} -> {{after:.1f}} mm3")
+# THE DIRECTION IS THE WHOLE FAILURE. A label extruded the wrong way cuts
+# nothing and joins nothing — the feature builds, the step reports success,
+# and the part comes out blank.
+if {mode} == "engrave" and after >= before:
+    raise ValueError(
+        f"engraving {{label!r}} removed no material ({{before:.1f}} -> "
+        f"{{after:.1f}} mm3). base_z_mm {base_z_mm} is not the surface the "
+        f"letters sit on, or they land off the edge of {body_name}")
+if {mode} == "raise" and after <= before:
+    raise ValueError(
+        f"raising {{label!r}} added no material ({{before:.1f}} -> {{after:.1f}} "
+        f"mm3). base_z_mm {base_z_mm} is not the surface the letters sit on, "
+        f"or they land off the edge of {body_name}")
+''',
+    ),
+    Action(
+        id="pattern_circular",
+        purpose="Repeat a body N times about an axis — spokes, lugs, feet, "
+                "bolt holes on a circle.",
+        planner_note="The catalog's only repetition was RECTANGULAR, so "
+                     "anything arranged around a centre — three feet under a "
+                     "bowl, six lugs round a cap, a bolt circle, the spokes "
+                     "of a handwheel — had to be placed one at a time. State "
+                     "how many copies IN TOTAL (the original counts as one) "
+                     "and which axis they turn about. Leave the angle at 360 "
+                     "for an even ring; a smaller one fans them across part "
+                     "of a turn.",
+        expect="the design gains exactly count-1 new bodies, and each is the "
+               "same size as the original",
+        tags=("pattern",),
+        slots=(
+            Slot("body_name", "name", "the body to repeat"),
+            Slot("count", "num",
+                 "how many there are AFTERWARDS, counting the original"),
+            Slot("axis", "enum", "the axis they turn about",
+                 choices=("x", "y", "z"), required=False, default="z"),
+            Slot("angle_deg", "deg",
+                 "the total angle the copies are spread over",
+                 required=False, default=360.0),
+        ),
+        template='''\
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}")
+count = int({count})
+if count < 2:
+    raise ValueError(
+        f"count {count} makes no copies — a pattern of one is the body you "
+        f"already have. State how many there are AFTERWARDS")
+if not 0 < {angle_deg} <= 360:
+    raise ValueError(
+        f"angle_deg {angle_deg} must be over 0 and at most 360")
+before_volume = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+entities = adsk.core.ObjectCollection.create()
+entities.add(body)
+axis = {{"x": root.xConstructionAxis, "y": root.yConstructionAxis,
+         "z": root.zConstructionAxis}}[{axis}]
+feats = root.features.circularPatternFeatures
+inp = feats.createInput(entities, axis)
+# createByReal is CORRECT here and nowhere else in this catalog: a quantity is
+# a unitless count, not a length. val_mm(6) would be six millimetres of
+# copies, which is not a number of anything.
+inp.quantity = adsk.core.ValueInput.createByReal(count)
+inp.totalAngle = val_deg({angle_deg})
+inp.isSymmetric = False
+feats.add(inp)
+made = root.bRepBodies.count - bodies_before
+print(f"patterned {body_name} into {count} about {axis} over {angle_deg} deg: "
+      f"bodies {{bodies_before}} -> {{root.bRepBodies.count}}")
+# THE EXACT COUNT, never `more than before`. This installation's
+# RECTANGULAR pattern returns 6 elements for a 2x1 request — reproduced with
+# no project code in the way, every input property reading back exactly as
+# asked — and the weaker guard reads 6 as a success. Whatever Fusion does
+# here, the step must not report a ring of six as the ring of three that was
+# planned.
+if made != count - 1:
+    raise ValueError(
+        f"asked for {count} copies of {body_name} and the body count moved by "
+        f"{{made}}, where {count} - 1 = {{count - 1}} was expected. Do NOT "
+        f"compensate by asking for a different number: copy the body by hand "
+        f"instead, with copyToComponent() and a moveFeatures rotation, so the "
+        f"count is one this script controls")
 ''',
     ),
 )

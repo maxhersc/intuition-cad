@@ -23,6 +23,7 @@ from _harness import ROOT, check, report, section
 import ast
 import math
 import re
+import types
 
 import design_checks
 import fusion_actions
@@ -126,6 +127,38 @@ SAMPLE = {
     "pin_socket": {"pin_body": "Base", "socket_body": "Cap",
                    "center_x_mm": 18, "center_y_mm": -9, "base_z_mm": 10,
                    "pin_dia_mm": 5, "pin_length_mm": 8, "clearance_mm": 0.25},
+    # A tab with a rounded nose: five corners, one of them ARCED. A bulge on
+    # exactly one edge is what distinguishes a template that reads the third
+    # number from one that drops it, and the nose is what no other body-maker
+    # in the catalog can express at all.
+    "extrude_outline": {"body_name": "Tab",
+                        "outline_mm": "0,0; 40,0; 40,30; 20,45,-10; 0,30",
+                        "height_mm": 6},
+    # A stepped silhouette — foot, body, shoulder, neck — which is exactly what
+    # revolve_profile (one frustum) and revolve_curved_profile (one curve)
+    # cannot do. Non-zero foot radius, and a horizontal step at the shoulder.
+    "revolve_outline": {"body_name": "Bottle",
+                        "stations_mm": "30,0; 30,120; 14,150; 14,180"},
+    # Genuinely oval and genuinely TURNED: with major == minor a template that
+    # built a circle renders the same volume, and with rotate 0 one that
+    # ignored the slot renders the same points.
+    "extrude_ellipse": {"body_name": "Grip", "center_x_mm": 5,
+                        "center_y_mm": -8, "major_dia_mm": 40,
+                        "minor_dia_mm": 24, "height_mm": 15,
+                        "rotate_deg": 30},
+    # A cut-out in the SIDE, which is the whole reason this action exists — a
+    # `top` sample would be indistinguishable from cut_pocket and would leave
+    # the face-picking and the world-to-sketch conversion unexercised.
+    "face_pocket": {"body_name": "Case", "face": "front",
+                    "center_x_mm": 10, "center_y_mm": -25, "center_z_mm": 18,
+                    "length_mm": 20, "width_mm": 12, "depth_mm": 4},
+    "emboss_text": {"body_name": "Plate", "text": "350 ml",
+                    "center_x_mm": 0, "center_y_mm": -20, "base_z_mm": 12,
+                    "cap_height_mm": 5, "depth_mm": 0.5},
+    # Three, not two: with count 2 the expected body delta is 1 and a template
+    # that patterned once whatever it was asked renders the same result.
+    "pattern_circular": {"body_name": "Foot", "count": 3, "axis": "z",
+                         "angle_deg": 360},
 }
 
 
@@ -3292,4 +3325,800 @@ for _m in _motions:
           or _m == "revolute",
           f"{_m} is named in the enum and never used")
 
-raise SystemExit(report(min_checks=300))
+# ═════════════════════════════════════════════════════════════════════════════
+section("extrude_outline computes the area it is going to demand")
+# The catalog could build a rectangle, a regular N-gon, a circle and an obround
+# slot, and NOTHING ELSE — so a bracket with a waisted arm, a D-handle, a
+# teardrop base or a tab with a rounded nose had no action at all. What makes
+# this one safe rather than merely capable is that an extrude is exact: the
+# outline's own area times the height, to the last decimal. A profile drawn at
+# a tenth scale, a mirrored outline, a height in centimetres all build cleanly
+# and report success, and every one of them fails that comparison.
+
+
+def _run_outline(volume=None, scale=1.0, landed=None, **over):
+    """Execute the template.
+
+    `volume` forces the mm3 Fusion reports back; `scale` multiplies the honest
+    figure, which is how a near-miss is expressed without copying a number out
+    of a previous run and into the test.
+    """
+    args = {**SAMPLE["extrude_outline"], **over}
+    drawn, printed = {"arc": [], "round": []}, []
+    rendered = fusion_actions.render(fusion_actions.get("extrude_outline"), args)
+
+    body = _Stub()
+    body.name = ""
+    base = float(args.get("base_z_mm", 0.0))
+    lo, hi = landed if landed else (base, base + args["height_mm"])
+    body.boundingBox.minPoint.x = body.boundingBox.minPoint.y = 0.0
+    body.boundingBox.maxPoint.x = body.boundingBox.maxPoint.y = 4.0
+    body.boundingBox.minPoint.z, body.boundingBox.maxPoint.z = lo / 10.0, hi / 10.0
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    root = _Stub()
+    root.features.extrudeFeatures.add = lambda _inp: feat
+
+    def _area_of(pts):
+        """The same arithmetic the template does, computed independently."""
+        flat = [(p[0], p[1]) for p in pts]
+        shoe = sum(flat[i][0] * flat[(i + 1) % len(flat)][1]
+                   - flat[(i + 1) % len(flat)][0] * flat[i][1]
+                   for i in range(len(flat))) / 2.0
+        segs = 0.0
+        for i, p in enumerate(pts):
+            b = p[2] if len(p) > 2 else 0.0
+            if not b:
+                continue
+            a2, b2 = flat[i], flat[(i + 1) % len(flat)]
+            h = math.hypot(b2[0] - a2[0], b2[1] - a2[1]) / 2.0
+            rad = (b * b + h * h) / (2.0 * abs(b))
+            ang = 2.0 * math.atan2(h, rad - abs(b))
+            segs += math.copysign(rad * rad / 2.0 * (ang - math.sin(ang)), b)
+        return abs(shoe - segs)
+
+    def _arc_poly(_sk, pts):
+        drawn["arc"].append([tuple(p) for p in pts])
+
+    def _round_poly(_sk, pts, r):
+        drawn["round"].append(([tuple(p) for p in pts], r))
+
+    env = {"root": root, "adsk": _Stub(), "math": math,
+           "arc_poly": _arc_poly, "round_poly": _round_poly,
+           "poly": lambda _sk, p: drawn["arc"].append([tuple(x) for x in p]),
+           "profile_of": lambda *a: _Stub(),
+           "val_mm": lambda v: v, "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    # Fusion answers with what the outline really is unless the caller forces
+    # something else, so the happy path exercises the comparison rather than
+    # side-stepping it.
+    honest = _area_of([tuple(p) for p in args["outline_mm"]]
+                      if not isinstance(args["outline_mm"], str)
+                      else [tuple(float(n) for n in g.split(","))
+                            for g in args["outline_mm"].split(";")])
+    body.physicalProperties.volume = (
+        (volume if volume is not None
+         else honest * args["height_mm"] * scale) / 1000.0)
+    try:
+        exec(compile(rendered, "<outline>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return drawn, printed, exc
+    return drawn, printed, None
+
+
+_d, _l, _err = _run_outline()
+check("an outline with an arc in it builds", _err is None, f"{_err}")
+check("  ...and the bulge reaches the loop helper, not just the slot",
+      _err is None and len(_d["arc"]) == 1 and len(_d["arc"][0]) == 5
+      and _d["arc"][0][3] == (20.0, 45.0, -10.0), f"{_d['arc']}")
+# The five corners enclose 1500 mm2 by the shoelace, and the -10 bulge on the
+# flank leaving (20,45) bows OUTWARD of a counter-clockwise outline, so its
+# circular segment ADDS 186.5 — which is the half a polygon-only area would
+# get wrong, in the direction that under-states the part.
+check("  ...and the area it reports is the outline's own, arc included",
+      _err is None
+      and abs(float(re.search(r"a ([\d.]+) mm2", " ".join(_l)).group(1))
+              - 1686.4) < 0.5,
+      " ".join(_l))
+check("  ...which is NOT the polygon area — the arc is really counted",
+      _err is None
+      and abs(float(re.search(r"a ([\d.]+) mm2", " ".join(_l)).group(1))
+              - 1500.0) > 100.0,
+      " ".join(_l))
+
+# THE COMPARISON IS THE ACTION. Every one of these builds cleanly in Fusion.
+_d, _l, _err = _run_outline(scale=0.01)     # the outline drawn at a tenth scale
+check("a body a hundredth the size the outline describes is REFUSED",
+      _err is not None and "not the outline that was asked for" in str(_err),
+      f"{_err}")
+check("  ...naming both figures so the mistake is visible",
+      _err is not None and "1%" in str(_err) and "mm3" in str(_err), f"{_err}")
+_d, _l, _err = _run_outline(scale=1.005)
+check("half a percent of solver noise is not a defect", _err is None, f"{_err}")
+_d, _l, _err = _run_outline(scale=1.02)
+check("  ...and two percent is", _err is not None, f"{_err}")
+_d, _l, _err = _run_outline(landed=(-6.0, 0.0))
+check("a body that landed below the origin is refused",
+      _err is not None and "asked to stand" in str(_err), f"{_err}")
+check("a stacked outline stands on its own base",
+      _run_outline(base_z_mm=12)[2] is None)
+
+# ROUNDING TAKES A DIFFERENT PATH AND A DIFFERENT ASSERTION, because the exact
+# area is no longer available — but "less than square, and actually less" is,
+# and it is the assertion that matters: extrude_rectangle's addFillet loop can
+# come up short and leave a part-rounded outline reporting success.
+_d, _l, _err = _run_outline(outline_mm="0,0; 40,0; 40,30; 0,30",
+                            corner_r_mm=5, volume=1200 * 6 * 0.95)
+check("a rounded outline goes through round_poly, not arc_poly",
+      _err is None and len(_d["round"]) == 1 and _d["round"][0][1] == 5.0
+      and not _d["arc"], f"{_d}")
+_d, _l, _err = _run_outline(outline_mm="0,0; 40,0; 40,30; 0,30",
+                            corner_r_mm=5, volume=1200 * 6)
+check("rounding that removed NOTHING is refused",
+      _err is not None and "did not take" in str(_err), f"{_err}")
+_d, _l, _err = _run_outline(outline_mm="0,0; 40,0; 40,30; 0,30",
+                            corner_r_mm=5, volume=1200 * 6 * 0.2)
+check("  ...and so is a radius that ate the shape",
+      _err is not None and "eating the shape" in str(_err), f"{_err}")
+_d, _l, _err = _run_outline(corner_r_mm=5)
+check("one radius for every corner and a per-edge bulge are refused together",
+      _err is not None and "State one or the other" in str(_err), f"{_err}")
+_d, _l, _err = _run_outline(outline_mm="0,0; 40,0; 80,0")
+check("a collinear outline enclosing no area is refused before Fusion",
+      _err is not None and "encloses no area" in str(_err), f"{_err}")
+try:
+    fusion_actions.render(fusion_actions.get("extrude_outline"),
+                          {**SAMPLE["extrude_outline"], "outline_mm": "0,0; 40,0"})
+    check("an outline of two points is refused by the slot itself", False)
+except fusion_actions.ActionError as exc:
+    check("an outline of two points is refused by the slot itself",
+          "at least 3" in str(exc), str(exc))
+try:
+    fusion_actions.render(fusion_actions.get("extrude_outline"),
+                          {**SAMPLE["extrude_outline"],
+                           "outline_mm": "0,0; 40,0; 40,30,1,2"})
+    check("a point carrying four numbers is refused by the slot itself", False)
+except fusion_actions.ActionError as exc:
+    check("a point carrying four numbers is refused by the slot itself",
+          "every point is" in str(exc), str(exc))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("revolve_outline turns a silhouette nothing else could state")
+# revolve_profile is ONE frustum and revolve_curved_profile is ONE curve, so a
+# silhouette with steps in it — a bottle with a shoulder and a neck, a stepped
+# shaft, a knob with a collar — was not expressible. A revolved straight
+# segment is a conical frustum with a closed-form volume, so the whole
+# silhouette's volume is exact and the check can be an equality.
+
+
+def _run_revolve_outline(volume=None, landed=None, **over):
+    args = {**SAMPLE["revolve_outline"], **over}
+    pts, printed = [], []
+    rendered = fusion_actions.render(fusion_actions.get("revolve_outline"), args)
+    stations = (args["stations_mm"] if not isinstance(args["stations_mm"], str)
+                else [tuple(float(n) for n in g.split(","))
+                      for g in args["stations_mm"].split(";")])
+    honest = abs(sum(
+        math.pi / 3.0 * (stations[i + 1][1] - stations[i][1])
+        * (stations[i][0] ** 2 + stations[i][0] * stations[i + 1][0]
+           + stations[i + 1][0] ** 2)
+        for i in range(len(stations) - 1)))
+    zs = [s[1] for s in stations]
+    lo, hi = landed if landed else (min(zs), max(zs))
+
+    body = _Stub()
+    body.name = ""
+    body.boundingBox.minPoint.z, body.boundingBox.maxPoint.z = lo / 10.0, hi / 10.0
+    body.physicalProperties.volume = (
+        (volume if volume is not None else honest) / 1000.0)
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    root = _Stub()
+    root.features.revolveFeatures.add = lambda _inp: feat
+    env = {"root": root, "adsk": _Stub(), "math": math,
+           "poly": lambda _sk, p: pts.extend(p),
+           "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(rendered, "<revolve_outline>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return pts, printed, exc
+    return pts, printed, None
+
+
+_pts, _l, _err = _run_revolve_outline()
+check("a four-station bottle silhouette builds", _err is None, f"{_err}")
+# ON xZ SKETCH-Y RUNS DOWNWARD, so a height above the table is a NEGATIVE
+# sketch-Y. This is the sign that hung every revolve_profile body below the
+# origin for months and built a water bottle with its neck at the bottom.
+check("  ...with every stated height sketched at NEGATIVE sketch-y",
+      _err is None and [y for _x, y in _pts][:4] == [0.0, -120.0, -150.0, -180.0],
+      f"{_pts}")
+check("  ...and the axis return closing the loop at r=0",
+      _err is None and _pts[-2:] == [(0.0, -180.0), (0.0, 0.0)], f"{_pts[-2:]}")
+check("  ...reporting the exact volume the stations describe",
+      _err is None and any("of an expected" in ln for ln in _l), f"{_l}")
+_d, _l, _err = _run_revolve_outline(volume=100.0)
+check("a body that is not the solid the stations describe is refused",
+      _err is not None and "is not the one stated" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(landed=(-180.0, 0.0))
+check("a body that came back mirrored about z=0 is refused",
+      _err is not None and "NEGATIVE sketch-Y" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="30,0; 30,120; 14,60")
+check("stations that run back DOWN the part are refused",
+      _err is not None and "from the foot upward" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="30,0; 30,120; -4,150")
+check("a NEGATIVE radius — the profile written across the axis — is refused",
+      _err is not None and "wrong side of the axis" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="0,0; 0,120; 0,180")
+check("a silhouette lying entirely on the axis is refused",
+      _err is not None and "nothing to turn" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="30,50; 24,50; 10,50")
+check("a silhouette with no height is refused",
+      _err is not None and "no thickness" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="30,0; 30,120,6; 14,150")
+check("a BULGE is refused here, and points at the action that takes one",
+      _err is not None and "revolve_curved_profile" in str(_err), f"{_err}")
+# A profile that closes ON the axis must not be refused for repeating a point:
+# poly() rejects a zero-length segment, correctly, and a cone's apex sits at
+# exactly the corner the axis return would add.
+_pts, _l, _err = _run_revolve_outline(stations_mm="30,0; 20,60; 0,90")
+check("a silhouette that closes at r=0 does not repeat the axis point",
+      _err is None and len(_pts) == len(set(_pts)), f"{_pts}")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("extrude_ellipse is an oval, and pi/4 is what proves it")
+# sketchEllipses had ZERO occurrences in this repo. An ellipse is defined by
+# three points and only one order of them is right: passing the minor point at
+# the major's distance builds a CIRCLE, which is a clean body with a sensible
+# bounding box that every downstream check passes.
+
+
+def _run_ellipse(volume=None, landed=None, **over):
+    args = {**SAMPLE["extrude_ellipse"], **over}
+    made, printed = [], []
+    rendered = fusion_actions.render(fusion_actions.get("extrude_ellipse"), args)
+    honest = (math.pi / 4.0 * args["major_dia_mm"] * args["minor_dia_mm"]
+              * args["height_mm"])
+    base = float(args.get("base_z_mm", 0.0))
+    lo, hi = landed if landed else (base, base + args["height_mm"])
+
+    body = _Stub()
+    body.name = ""
+    body.boundingBox.minPoint.z, body.boundingBox.maxPoint.z = lo / 10.0, hi / 10.0
+    body.physicalProperties.volume = (
+        (volume if volume is not None else honest) / 1000.0)
+    feat = _Stub()
+    feat.bodies.item = lambda _i: body
+    sketch = _Stub()
+
+    class Ellipses:
+        def add(self, centre, major, minor):
+            made.append((centre, major, minor))
+            return _Stub()
+
+    sketch.sketchCurves.sketchEllipses = Ellipses()
+    root = _Stub()
+    root.sketches.add = lambda _plane: sketch
+    root.features.extrudeFeatures.add = lambda _inp: feat
+    env = {"root": root, "adsk": _Stub(), "math": math,
+           "p3d": lambda x, y: (x, y),
+           "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(rendered, "<ellipse>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return made, printed, exc
+    return made, printed, None
+
+
+_made, _l, _err = _run_ellipse()
+check("an oval builds", _err is None, f"{_err}")
+check("  ...from three points: the centre, the major END, a point on the curve",
+      _err is None and len(_made) == 1 and len(_made[0]) == 3, f"{_made}")
+_c, _maj, _min = _made[0] if _made else ((0, 0), (0, 0), (0, 0))
+check("  ...with the major point a HALF-major out, turned by rotate_deg",
+      abs(math.hypot(_maj[0] - _c[0], _maj[1] - _c[1]) - 20.0) < 1e-6
+      and abs(math.degrees(math.atan2(_maj[1] - _c[1], _maj[0] - _c[0])) - 30.0)
+      < 1e-6, f"{_c} -> {_maj}")
+# THE HALF THAT SILENTLY BUILDS A CIRCLE. The third point must be a half-MINOR
+# out, perpendicular; at a half-major it is the same ellipse turned 90 degrees,
+# i.e. a circle when the two match.
+check("  ...and the third point a half-MINOR out, square to the major",
+      abs(math.hypot(_min[0] - _c[0], _min[1] - _c[1]) - 12.0) < 1e-6
+      and abs((_maj[0] - _c[0]) * (_min[0] - _c[0])
+              + (_maj[1] - _c[1]) * (_min[1] - _c[1])) < 1e-6,
+      f"{_c} -> {_min}")
+_made, _l, _err = _run_ellipse(volume=math.pi / 4.0 * 40 * 40 * 15)
+check("a body that came out CIRCULAR is refused, not reported",
+      _err is not None and "not the oval that was asked for" in str(_err),
+      f"{_err}")
+_made, _l, _err = _run_ellipse(minor_dia_mm=50)
+check("a minor diameter larger than the major is refused",
+      _err is not None and "MAJOR one is the long diameter" in str(_err),
+      f"{_err}")
+check("a stacked oval stands on its own base",
+      _run_ellipse(base_z_mm=20)[2] is None)
+_made, _l, _err = _run_ellipse(base_z_mm=20, landed=(0.0, 15.0))
+check("  ...and one that ignored its base is refused",
+      _err is not None and "asked to stand" in str(_err), f"{_err}")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("face_pocket cuts into a SIDE, which nothing could do")
+# Every other cut in the catalog is sketched square to Z and driven down, so a
+# recess in the side of a part — a cable exit, a switch cut-out, a finger
+# scallop — was not expressible at all. Two things make it safe: the face is
+# picked by which way it LOOKS (never by an extreme coordinate, which ties on a
+# revolved body and shelled thirteen mugs down their side), and which way is
+# INTO the body is MEASURED through the sketch rather than assumed.
+
+
+class _FaceList(list):
+    """A face collection: iterable AND carrying `.count`, as Fusion's is."""
+
+    @property
+    def count(self):
+        return len(self)
+
+
+def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
+                     looks=("front", "top", "right"), flip_sketch=False,
+                     **over):
+    """Execute the template against a body whose faces look known ways."""
+    args = {**SAMPLE["face_pocket"], **over}
+    drawn = {"poly": [], "round": [], "circle": [], "reach": []}
+    printed = []
+    rendered = fusion_actions.render(fusion_actions.get("face_pocket"), args)
+    dirs = {"top": (0.0, 0.0, 1.0), "bottom": (0.0, 0.0, -1.0),
+            "front": (0.0, -1.0, 0.0), "back": (0.0, 1.0, 0.0),
+            "left": (-1.0, 0.0, 0.0), "right": (1.0, 0.0, 0.0)}
+    axes = {"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            "bottom": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            "front": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+            "back": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+            "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+            "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}
+
+    class Plane:
+        """Stands in for adsk.core.Plane, which the template isinstance()s."""
+
+        def __init__(self, normal):
+            self.normal = normal
+
+    class Cylinder:
+        """A round side — a real face, and NOT one a sketch can sit on."""
+
+        def __init__(self, normal):
+            self.normal = normal
+
+    class Face:
+        def __init__(self, look, planar=True, out=5.0):
+            self.look = look
+            n = dirs[look]
+            geom = Plane if planar else Cylinder
+            self.geometry = geom(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+            centre = tuple(c * out for c in n)
+            self.boundingBox = types.SimpleNamespace(
+                minPoint=types.SimpleNamespace(
+                    x=centre[0], y=centre[1], z=centre[2]),
+                maxPoint=types.SimpleNamespace(
+                    x=centre[0], y=centre[1], z=centre[2]))
+            self.loops = types.SimpleNamespace(count=1)
+
+    faces = _FaceList(Face(look) for look in looks)
+    vols = iter(list(volumes) + [volumes[-1]] * 8)
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+    genera = iter(list(genus) + [genus[-1]] * 8)
+
+    class Body:
+        name = args["body_name"]
+
+        @property
+        def physicalProperties(self):
+            return types.SimpleNamespace(volume=next(vols) / 1000.0)
+
+        @property
+        def vertices(self):
+            # GENUS_FN reads vertices first, so the sequence is pulled here and
+            # the vertex count solved backwards from the genus wanted:
+            # 2s - (v - e + 2f - l) = 2g with s=1, l=f gives v = e + 2 - 2g - f.
+            want = next(genera)
+            return types.SimpleNamespace(count=12 + 2 - 2 * want - len(faces))
+
+        edges = types.SimpleNamespace(count=12)
+        shells = types.SimpleNamespace(count=1)
+
+    # Set on the instance rather than in the class body: a class body does not
+    # see the enclosing function's locals, so `faces = faces` there is a
+    # NameError rather than the capture it looks like.
+    Body.faces = faces
+    body = Body()
+
+    class Bodies:
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, _name):
+            return body
+
+        def __iter__(self):
+            return iter([body])
+
+    class Sketch:
+        profiles = types.SimpleNamespace(count=1)
+
+        def __init__(self):
+            self.sketchCurves = types.SimpleNamespace(sketchCircles=self)
+
+        def addByCenterRadius(self, centre, radius):
+            drawn["circle"].append((centre, radius))
+
+        def modelToSketchSpace(self, point):
+            # A sketch on a planar face is square to it: the two world axes
+            # spanning the face become the sketch's own x and y, and the axis
+            # the face LOOKS along becomes its z. `flip_sketch` is Fusion
+            # orienting that z the other way, which this action must not
+            # assume it will not do.
+            n = dirs[args["face"]]
+            u, v = axes[args["face"]]
+            dot = lambda a: sum(point[i] * a[i] for i in range(3))  # noqa: E731
+            along = dot(n)
+            return types.SimpleNamespace(
+                x=dot(u) / 10.0, y=dot(v) / 10.0,
+                z=(-along if flip_sketch else along) / 10.0)
+
+    sketch = Sketch()
+
+    class ExtrudeInput:
+        participantBodies = ()
+
+        def setDistanceExtent(self, _symmetric, distance):
+            drawn["reach"].append(distance)
+
+    class Extrudes:
+        def createInput(self, _prof, _op):
+            return ExtrudeInput()
+
+        def add(self, _inp):
+            return _Stub()
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.sketches.add = lambda _f: sketch
+    root.features.extrudeFeatures = Extrudes()
+    env = {"root": root, "math": math,
+           "adsk": types.SimpleNamespace(
+               core=types.SimpleNamespace(Plane=Plane),
+               fusion=types.SimpleNamespace(FeatureOperations=_Stub())),
+           "poly": lambda _sk, p: drawn["poly"].append([tuple(x) for x in p]),
+           "round_poly": lambda _sk, p, r: drawn["round"].append(
+               ([tuple(x) for x in p], r)),
+           "profile_of": lambda *a: _Stub(),
+           "p3d": lambda x, y, z=0.0: (x, y, z),
+           "val_mm": lambda v: v, "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(rendered, "<face_pocket>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return drawn, printed, exc
+    return drawn, printed, None
+
+
+# The sample cuts a 20 x 12 x 4 pocket into the FRONT face — 960 mm3.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+check("a pocket in the front face builds", _err is None, f"{_err}")
+check("  ...drawn as a closed loop through poly(), never a chain of lines",
+      _err is None and len(_d["poly"]) == 1 and len(_d["poly"][0]) == 4,
+      f"{_d['poly']}")
+check("  ...and reports what it removed against what it describes",
+      _err is None and any("pocket in" in ln and "100%" in ln for ln in _l),
+      f"{_l}")
+
+# THE FACE IS PICKED BY WHICH WAY IT LOOKS. On a body whose only flat face
+# points the other way there is nothing to cut, and saying so beats falling
+# through to a face pointing anywhere at all — the tie that shelled thirteen
+# mugs down their own side and reported success every time.
+_d, _l, _err = _run_face_pocket(looks=("top", "bottom"))
+check("a body with no face looking that way is refused, not cut anyway",
+      _err is not None and "no flat" in str(_err)
+      and "face to cut into" in str(_err), f"{_err}")
+check("  ...saying why a round side cannot carry the sketch",
+      _err is not None and "cylinder, not a plane" in str(_err), f"{_err}")
+
+# WHICH WAY IS INTO THE BODY IS MEASURED, NOT ASSUMED. Fusion chooses the
+# sketch's own axes on a face, and a guessed sign cuts outward into air —
+# which removes nothing and reports success. The ASSERTION has to be on the
+# distance the extrude was actually given: a template that hardcoded +depth
+# passes every "it built" check here, because the fake cuts wherever it is
+# told. That mutation was MISSED until this compared the two orientations.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+_normal_reach = list(_d["reach"])
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                flip_sketch=True)
+_flipped_reach = list(_d["reach"])
+check("the cut direction follows the sketch Fusion actually made",
+      _err is None, f"{_err}")
+check("  ...so a sketch oriented the other way is cut the other way",
+      len(_normal_reach) == 1 and len(_flipped_reach) == 1
+      and _normal_reach[0] == -_flipped_reach[0]
+      and abs(abs(_normal_reach[0]) - 4.0) < 1e-9,
+      f"{_normal_reach} vs {_flipped_reach}")
+check("  ...and the cut is SCOPED to the body it was asked to cut",
+      "participantBodies" in fusion_actions.render(
+          fusion_actions.get("face_pocket"), SAMPLE["face_pocket"]),
+      "an unscoped cut consumes every body it passes through")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0))
+check("a pocket that removed nothing is refused",
+      _err is not None and "removed nothing" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 100.0))
+check("  ...and one cutting mostly air off the edge of the face",
+      _err is not None and "cutting air" in str(_err), f"{_err}")
+# The volume drop of a pocket that broke out of the far side looks exactly like
+# the volume drop of one that stopped. The genus is the only witness.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                genus=(0, 1))
+check("a pocket that came out of the far side is refused",
+      _err is not None and "came out of" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                bodies=(1, 2))
+check("  ...and one that severed the body into pieces",
+      _err is not None and "severed" in str(_err), f"{_err}")
+
+_round_vol = math.pi / 4.0 * 20 * 20 * 4
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - _round_vol),
+                                shape="round", width_mm=None, length_mm=20)
+check("a ROUND pocket is a circle, not a four-cornered one",
+      _err is None and len(_d["circle"]) == 1 and not _d["poly"],
+      f"{_err or _d}")
+_d, _l, _err = _run_face_pocket(shape="round")
+check("a round pocket carrying a width is refused",
+      _err is not None and "one diameter" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(shape="rect", width_mm=None)
+check("a rect pocket with no width is refused",
+      _err is not None and "needs width_mm" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 900.0),
+                                corner_r_mm=3)
+check("a rounded pocket goes through round_poly",
+      _err is None and len(_d["round"]) == 1 and _d["round"][0][1] == 3.0,
+      f"{_d}")
+
+# THE CORNERS ARE PLACED ON THE FACE'S OWN TWO AXES, in world coordinates, so
+# the rectangle's orientation is a fact about the face rather than about
+# whatever axes Fusion chose for the sketch. On the FRONT face those axes are
+# world X and world Z.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+_corners = _d["poly"][0] if _d["poly"] else []
+# On the FRONT face those axes are world X and world Z, so a 20 x 12 pocket
+# centred at (10, -25, 18) spans x 0..20 and z 12..24. Reading the second axis
+# as world Y instead collapses the rectangle to a line — which is what a
+# template that assumed the sketch's axes rather than measuring them does.
+check("the rectangle spans the face's own two world axes",
+      len(_corners) == 4
+      and sorted({round(c[0], 3) for c in _corners}) == [0.0, 20.0]
+      and sorted({round(c[1], 3) for c in _corners}) == [12.0, 24.0],
+      f"{_corners}")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("pattern_circular asserts the EXACT count")
+# This installation's RECTANGULAR pattern returns 6 elements for a 2x1 request,
+# reproduced with no project code in the way and every input property reading
+# back exactly as asked. The weaker `more than before` guard reads 6 as a
+# success, so whatever Fusion does here the step must not report a ring of six
+# as the ring of three that was planned.
+
+
+def _run_circular(bodies=(4, 6), **over):
+    args = {**SAMPLE["pattern_circular"], **over}
+    printed, built = [], []
+    rendered = fusion_actions.render(fusion_actions.get("pattern_circular"), args)
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+
+    body = _Stub()
+    body.name = args["body_name"]
+    body.physicalProperties.volume = 1.0
+
+    class Bodies:
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, _name):
+            return body
+
+        def __iter__(self):
+            return iter([body])
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.features.circularPatternFeatures.add = lambda inp: built.append(inp)
+    env = {"root": root, "adsk": _Stub(), "val_deg": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(rendered, "<circular>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+_l, _err = _run_circular(bodies=(4, 6))
+check("three feet about Z: the body count moves by exactly two",
+      _err is None, f"{_err}")
+check("  ...and says so", _err is None and any("4 -> 6" in ln for ln in _l),
+      f"{_l}")
+_l, _err = _run_circular(bodies=(4, 10))
+check("a pattern that made three times what was asked is REFUSED",
+      _err is not None and "moved by" in str(_err), f"{_err}")
+check("  ...and is told NOT to compensate by asking for a different number",
+      _err is not None and "Do NOT" in str(_err) and "copyToComponent" in str(_err),
+      f"{_err}")
+_l, _err = _run_circular(count=1)
+check("a pattern of one is refused", _err is not None and "no copies" in str(_err),
+      f"{_err}")
+_l, _err = _run_circular(angle_deg=0.0)
+check("a total angle of zero is refused",
+      _err is not None and "must be over 0" in str(_err), f"{_err}")
+for _axis in ("x", "y", "z"):
+    _l, _err = _run_circular(axis=_axis)
+    check(f"  ...and `{_axis}` reaches a construction axis", _err is None,
+          f"{_err}")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("emboss_text puts a label on a part, or refuses to pretend it did")
+# NOT executed against real Fusion, and the sketchTexts API is the most
+# version-sensitive surface in this catalog — so the two enum lookups and the
+# input factory are probed rather than assumed, and each says what to do when
+# it is absent instead of dying with an AttributeError.
+
+
+class _Collection:
+    """adsk.core.ObjectCollection: add() and count, nothing else."""
+
+    def __init__(self):
+        self.items = []
+
+    def add(self, item):
+        self.items.append(item)
+
+    @property
+    def count(self):
+        return len(self.items)
+
+
+def _run_text(volumes=(96000.0, 95900.0), profiles=6, has_make=True,
+              has_align=True, **over):
+    args = {**SAMPLE["emboss_text"], **over}
+    printed, made = [], []
+    rendered = fusion_actions.render(fusion_actions.get("emboss_text"), args)
+    vols = iter(list(volumes) + [volumes[-1]] * 8)
+
+    body = _Stub()
+    body.name = args["body_name"]
+
+    class Body:
+        name = args["body_name"]
+
+        @property
+        def physicalProperties(self):
+            return types.SimpleNamespace(volume=next(vols) / 1000.0)
+
+    body = Body()
+
+    class Texts:
+        def add(self, tin):
+            made.append(tin)
+
+    texts = Texts()
+    if has_make:
+        texts.createInput2 = lambda text, height: _Stub()
+
+    sketch = _Stub()
+    sketch.sketchTexts = texts
+    sketch.profiles = _FaceList([_Stub() for _ in range(profiles)])
+    root = _Stub()
+    root.bRepBodies.itemByName = lambda _n: body
+    root.sketches.add = lambda _p: sketch
+    align = (types.SimpleNamespace(CenterHorizontalAlignment="c"),
+             types.SimpleNamespace(MiddleVerticalAlignment="m")) if has_align \
+        else (types.SimpleNamespace(), types.SimpleNamespace())
+    env = {"root": root, "math": math,
+           "adsk": types.SimpleNamespace(
+               core=types.SimpleNamespace(
+                   HorizontalAlignments=align[0], VerticalAlignments=align[1],
+                   ObjectCollection=types.SimpleNamespace(
+                       create=lambda: _Collection())),
+               fusion=types.SimpleNamespace(FeatureOperations=_Stub())),
+           "p3d": lambda x, y, z=0.0: (x, y, z),
+           "val_mm": lambda v: v, "mm": lambda v: v / 10.0,
+           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(compile(rendered, "<text>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return printed, exc
+    return printed, None
+
+
+_l, _err = _run_text()
+check("an engraved label builds", _err is None, f"{_err}")
+check("  ...reporting the letter profiles it found",
+      _err is None and any("letter profiles" in ln for ln in _l), f"{_l}")
+# THE DIRECTION IS THE WHOLE FAILURE: a label extruded the wrong way cuts
+# nothing and joins nothing, the feature builds, and the part comes out blank.
+_l, _err = _run_text(volumes=(96000.0, 96000.0))
+check("engraving that removed no material is refused",
+      _err is not None and "removed no material" in str(_err), f"{_err}")
+_l, _err = _run_text(volumes=(96000.0, 96000.0), mode="raise")
+check("raising that added no material is refused",
+      _err is not None and "added no material" in str(_err), f"{_err}")
+_l, _err = _run_text(volumes=(96000.0, 96100.0), mode="raise")
+check("  ...and a raised label that did add material builds", _err is None,
+      f"{_err}")
+_l, _err = _run_text(profiles=0)
+check("a label that produced no profile is refused",
+      _err is not None and "no profile to build from" in str(_err), f"{_err}")
+_l, _err = _run_text(has_make=False)
+check("a Fusion with no SketchTexts input factory says so",
+      _err is not None and "createInput2" in str(_err), f"{_err}")
+_l, _err = _run_text(has_align=False)
+check("  ...and one missing the alignment enums refuses to place by guesswork",
+      _err is not None and "guesswork" in str(_err), f"{_err}")
+try:
+    fusion_actions.render(fusion_actions.get("emboss_text"),
+                          {**SAMPLE["emboss_text"], "text": "line\nbreak"})
+    check("a label carrying a newline is refused by the slot", False)
+except fusion_actions.ActionError as exc:
+    check("a label carrying a newline is refused by the slot",
+          "control character" in str(exc), str(exc))
+try:
+    fusion_actions.render(fusion_actions.get("emboss_text"),
+                          {**SAMPLE["emboss_text"], "text": "x" * 100})
+    check("a paragraph is refused by the slot", False)
+except fusion_actions.ActionError as exc:
+    check("a paragraph is refused by the slot", "64 at most" in str(exc),
+          str(exc))
+# The label is a LITERAL, never spliced: a quote in it must not terminate the
+# string and become code.
+_quoted = fusion_actions.render(
+    fusion_actions.get("emboss_text"),
+    {**SAMPLE["emboss_text"], "text": "it's 350 ml"})
+check("a label containing a quote still parses as Python",
+      llm.check_script(_quoted) is None, str(llm.check_script(_quoted))[:200])
+check("  ...and reaches the script as a STRING LITERAL, never as code",
+      any(isinstance(n, ast.Constant) and n.value == "it's 350 ml"
+          for n in ast.walk(ast.parse(_quoted))),
+      "an apostrophe that terminated the literal would be a way to get "
+      "free-form code back in through the side door")
+
+# GENERIC OVER THE CATALOG, not scoped to the one action that has a text slot
+# today. `text` is the first kind whose value may legally contain a quote, and
+# the trap is not the literal — repr handles that — it is a message that quotes
+# the value BACK into an f-string, where repr's own choice of delimiter
+# terminates the string early. The next action with a label will meet it, and
+# the check that catches it has to exist before that action does.
+_HOSTILE = """it's a "35 ml" mark"""
+for _action in fusion_actions.ACTIONS:
+    for _slot in _action.slots:
+        if _slot.kind != "text":
+            continue
+        _args = {**SAMPLE[_action.id], _slot.name: _HOSTILE}
+        try:
+            _code = fusion_actions.render(_action, _args)
+        except fusion_actions.ActionError as exc:
+            check(f"{_action.id}.{_slot.name} accepts ordinary punctuation",
+                  False, str(exc))
+            continue
+        check(f"{_action.id}.{_slot.name} survives quotes in the value",
+              llm.check_script(_code) is None,
+              str(llm.check_script(_code))[:200])
+        check(f"  ...and {_action.id} carries it as one literal",
+              any(isinstance(n, ast.Constant) and n.value == _HOSTILE
+                  for n in ast.walk(ast.parse(_code))),
+              "the value must reach the script as data, never as code")
+
+
+raise SystemExit(report(min_checks=360))

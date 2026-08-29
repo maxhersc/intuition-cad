@@ -440,6 +440,101 @@ CATALOG_GROUPS = [
         ("unfile_component", {"component_name": "PanelUnit"}),
         ("fillet_edges", {"body_name": "Panel", "radius_mm": 2}),
     ]),
+    # ONE. An arbitrary outline is the shape nothing in this catalog could
+    # build — a rectangle, a regular N-gon, a circle and an obround slot were
+    # the whole vocabulary — and it is also the one whose failure is silent:
+    # the extrude is exactly the outline's area times the height, so a profile
+    # drawn at the wrong scale or mirrored builds cleanly, reports success and
+    # is caught only by that comparison. TWO would mean the loop closed into
+    # more than one region, which is what `profile_of` refuses.
+    ("an arbitrary outline: a tab with an arced flank, then a rounded plate",
+     2, [
+         ("extrude_outline", {"body_name": "Tab",
+                              "outline_mm": "0,0; 40,0; 40,30; 20,45,-10; 0,30",
+                              "height_mm": 6}),
+         # Rounded through round_poly rather than by chasing addFillet, and
+         # standing on the tab so a second body is genuinely a second body
+         # rather than two solids occupying each other.
+         ("extrude_outline", {"body_name": "Cap",
+                              "outline_mm": "-30,-20; 30,-20; 30,20; -30,20",
+                              "height_mm": 5, "corner_r_mm": 6,
+                              "base_z_mm": 6}),
+     ]),
+    # ONE, and the volume is exact: a revolved straight segment is a conical
+    # frustum with a closed-form volume, so the whole stepped silhouette's is
+    # too. A bottle with a shoulder and a neck is precisely what
+    # revolve_profile (one frustum) and revolve_curved_profile (one curve)
+    # cannot state.
+    ("a stepped silhouette: foot, body, shoulder, neck", 1, [
+        ("revolve_outline", {"body_name": "Bottle",
+                             "stations_mm": "30,0; 30,120; 14,150; 14,180"}),
+    ]),
+    # ONE. An ellipse is three points and only one order of them is right:
+    # putting the third at the major's distance builds a CIRCLE, which has a
+    # sensible bounding box and passes every measured check downstream. pi/4 x
+    # major x minor x height is what tells the two apart, and this group is
+    # what puts sketchEllipses — zero occurrences in this repo until now — in
+    # front of real Fusion.
+    ("an oval: a turned ellipse extruded", 1, [
+        ("extrude_ellipse", {"body_name": "Grip", "center_x_mm": 0,
+                             "center_y_mm": 0, "major_dia_mm": 40,
+                             "minor_dia_mm": 24, "height_mm": 15,
+                             "rotate_deg": 30}),
+    ]),
+    # ONE, and the count matters for the reason every cut group's does: a
+    # pocket that came out of the far side or severed the block reads as a
+    # perfectly healthy volume drop. What is new here is WHERE the cut lands —
+    # every other cut in the catalog is sketched square to Z and driven down,
+    # so a recess in the SIDE of a part was not expressible. The three faces
+    # are deliberately different directions: a front pocket, a right-hand
+    # round hole and an underside recess exercise all three axis pairs and
+    # both signs, which is where a face picked by an extreme coordinate rather
+    # than by which way it LOOKS goes wrong.
+    ("cuts into three different faces of one block", 1, [
+        ("extrude_rectangle", {"body_name": "Case", "length_mm": 100,
+                               "width_mm": 60, "height_mm": 40}),
+        ("face_pocket", {"body_name": "Case", "face": "front",
+                         "center_x_mm": 0, "center_y_mm": -30,
+                         "center_z_mm": 20, "length_mm": 30, "width_mm": 16,
+                         "depth_mm": 5}),
+        ("face_pocket", {"body_name": "Case", "face": "right",
+                         "center_x_mm": 50, "center_y_mm": 0,
+                         "center_z_mm": 20, "shape": "round",
+                         "length_mm": 12, "depth_mm": 6}),
+        ("face_pocket", {"body_name": "Case", "face": "bottom",
+                         "center_x_mm": 0, "center_y_mm": 0,
+                         "center_z_mm": 0, "length_mm": 60, "width_mm": 30,
+                         "depth_mm": 4, "corner_r_mm": 5}),
+    ]),
+    # ONE. A label engraved into a face removes material and leaves the part
+    # one body; a raised one adds material and, if it landed clear of the
+    # surface, leaves N loose letters — which the volume gain reads as
+    # healthy. The sketchTexts API is the most version-sensitive surface in
+    # this catalog and this group is the only thing that can settle it.
+    ("a label: engraved into a plate, then one raised on it", 1, [
+        ("extrude_rectangle", {"body_name": "Badge", "length_mm": 80,
+                               "width_mm": 40, "height_mm": 6}),
+        ("emboss_text", {"body_name": "Badge", "text": "350 ml",
+                         "center_x_mm": 0, "center_y_mm": 10,
+                         "base_z_mm": 6, "cap_height_mm": 6,
+                         "depth_mm": 0.5}),
+        ("emboss_text", {"body_name": "Badge", "text": "M4", "mode": "raise",
+                         "center_x_mm": 0, "center_y_mm": -10,
+                         "base_z_mm": 6, "cap_height_mm": 6,
+                         "depth_mm": 0.6}),
+    ]),
+    # THREE — one original and two copies, which is the whole assertion. This
+    # installation's RECTANGULAR pattern returns 6 elements for a 2x1 request,
+    # reproduced with no project code in the way, so the circular one is not
+    # assumed to behave: `after > before` reads a ring of nine as the ring of
+    # three that was planned, and only the exact count does not.
+    ("a ring of three feet about the Z axis", 3, [
+        ("extrude_ellipse", {"body_name": "Foot", "center_x_mm": 40,
+                             "center_y_mm": 0, "major_dia_mm": 24,
+                             "minor_dia_mm": 14, "height_mm": 8}),
+        ("pattern_circular", {"body_name": "Foot", "count": 3, "axis": "z",
+                              "angle_deg": 360}),
+    ]),
 ]
 
 
@@ -791,6 +886,110 @@ def main() -> int:
     record(PASS if "closed loop" in error else FAIL,
            "profile_of() explains an open loop rather than an index error",
            error.strip().splitlines()[-1][:100] if error else "no error raised")
+
+    # ── 2a. the loop helpers that can draw a CURVE ───────────────────────
+    # arc_poly / round_poly / mirror_poly are plane geometry and are proved
+    # against a fake in tests/test_addin_helpers.py — what only a live Fusion
+    # can settle is whether the curves they draw actually CLOSE into the one
+    # profile they promise. All three in one scratch document, closed again.
+    ok, response = run(
+        "orig = app.activeDocument\n"
+        "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
+        "try:\n"
+        "    d = adsk.fusion.Design.cast(app.activeProduct)\n"
+        "    r = d.rootComponent\n"
+        "    def made(name, draw):\n"
+        "        s = r.sketches.add(r.xYConstructionPlane)\n"
+        "        s.name = name\n"
+        "        draw(s)\n"
+        "        ends = 0\n"
+        "        seen = {}\n"
+        "        for c in s.sketchCurves:\n"
+        "            try:\n"
+        "                a, b = c.startSketchPoint, c.endSketchPoint\n"
+        "            except Exception:\n"
+        "                continue\n"
+        "            if a is None or b is None:\n"
+        "                continue\n"
+        "            for pt in (a.geometry, b.geometry):\n"
+        "                k = (round(pt.x, 6), round(pt.y, 6))\n"
+        "                seen[k] = seen.get(k, 0) + 1\n"
+        "        ends = sum(1 for n in seen.values() if n % 2)\n"
+        "        area = 0.0\n"
+        "        if s.profiles.count:\n"
+        "            area = s.profiles.item(0).areaProperties().area * 100.0\n"
+        "        print('LOOP %s profiles=%d curves=%d open=%d area=%.1f'\n"
+        "              % (name, s.profiles.count, s.sketchCurves.count,\n"
+        "                 ends, area))\n"
+        "    # A 60 x 25 outline with a domed top: three lines and one arc, and\n"
+        "    # the arc's own circular segment is what makes the area 1995.0\n"
+        "    # rather than the 1500 the four corners alone enclose.\n"
+        "    made('ArcLoop', lambda s: arc_poly(\n"
+        "        s, [(0, 0), (60, 0), (60, 25, -12), (0, 25)]))\n"
+        "    # Four tangent corner arcs and four shortened lines: 8 curves.\n"
+        "    made('RoundLoop', lambda s: round_poly(\n"
+        "        s, [(-40, -30), (40, -30), (40, 30), (-40, 30)], 6))\n"
+        "    # Half an outline, drawn whole: 4 lines and 2 mirrored arcs.\n"
+        "    made('MirrorLoop', lambda s: mirror_poly(\n"
+        "        s, [(0, 60), (25, 20, -6), (18, 0), (0, -10)]))\n"
+        "    # TWO separate circles in one sketch: a deliberately multi-profile\n"
+        "    # sketch, which profile_of() must REFUSE rather than pick from.\n"
+        "    ms = r.sketches.add(r.xYConstructionPlane)\n"
+        "    ms.name = 'TwoRegions'\n"
+        "    ms.sketchCurves.sketchCircles.addByCenterRadius(p3d(-20, 0), mm(5))\n"
+        "    ms.sketchCurves.sketchCircles.addByCenterRadius(p3d(20, 0), mm(5))\n"
+        "    try:\n"
+        "        profile_of(ms)\n"
+        "        print('MULTI picked one anyway')\n"
+        "    except Exception as exc:\n"
+        "        print('MULTI refused: %s' % str(exc)[:70])\n"
+        "    print('MULTI indexed ok: %s'\n"
+        "          % (profile_of(ms, 1) is not None))\n"
+        "finally:\n"
+        "    nd.close(False)\n"
+        "    print('SCRATCH CLOSED')\n",
+        "the loop helpers draw closed profiles")
+    if ok:
+        out = response.get("stdout", "")
+        loops = {}
+        for line in out.splitlines():
+            if line.startswith("LOOP "):
+                bits = line.split()
+                loops[bits[1]] = dict(
+                    (k, float(v)) for k, v in
+                    (b.split("=") for b in bits[2:]))
+        # ONE profile each and NO loose ends is the whole assertion: a helper
+        # that drew the curves and left a gap builds a sketch with the right
+        # curve count and no profile at all, which is the failure poly() was
+        # written to make impossible and these three inherit.
+        for name, curves in (("ArcLoop", 4), ("RoundLoop", 8),
+                             ("MirrorLoop", 6)):
+            got = loops.get(name)
+            record(PASS if got and got["profiles"] == 1 and got["open"] == 0
+                   else FAIL,
+                   f"{name} closes into exactly one profile",
+                   f"{got}" if got else "no LOOP line — the helper raised")
+            record(PASS if got and got["curves"] == curves else FAIL,
+                   f"  ...from {curves} curves",
+                   f"{got.get('curves') if got else '?'} — a different count "
+                   f"means the helper drew a different shape")
+        # The arc really bows: 1500 mm2 is the four corners alone, and the
+        # -12 bulge adds its circular segment on top. A helper that dropped
+        # the bulge and drew a straight line closes just as cleanly.
+        arc = loops.get("ArcLoop")
+        record(PASS if arc and abs(arc["area"] - 1995.0) < 2.0 else FAIL,
+               "  ...and ArcLoop's arc really bows out of its chord",
+               f"area {arc['area'] if arc else '?'} mm2, against 1500 for the "
+               f"corners alone and 1995.0 with the arc's own segment")
+        record(PASS if "MULTI refused" in out else FAIL,
+               "profile_of() refuses to guess among several profiles",
+               next((ln for ln in out.splitlines()
+                     if ln.startswith("MULTI")), "no MULTI line"))
+        record(PASS if "MULTI indexed ok: True" in out else FAIL,
+               "  ...and still picks a deliberate one by index")
+        record(PASS if "SCRATCH CLOSED" in out else FAIL,
+               "the scratch document was closed again",
+               "the user's own design is never touched")
 
     # ── 3. the state fields the reviewers rely on ────────────────────────
     llm.console.print("\n[bold]State: can it stand, and is it the right shape?[/]")

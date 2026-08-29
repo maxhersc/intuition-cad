@@ -947,10 +947,212 @@ with _tempfile.TemporaryDirectory() as _tmp:
 fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
 fusion_api_surface.clear_cache()
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The sketch had no topology check at all
+#
+# `check_script` could reject a nested unit conversion, a property called as a
+# method, a list where an ObjectCollection belongs and a member this Fusion
+# does not have — and said NOTHING about whether the curves a script draws
+# actually close. A hand-written addByTwoPoints chain with one endpoint off
+# passed preflight and died in Fusion with "RuntimeError: 3 : Bad index
+# parameter", which names neither the sketch nor the gap.
+# ═══════════════════════════════════════════════════════════════════════════
+
+section("a hand-drawn loop that does not close")
+
+_CLOSED = """
+s = root.sketches.add(root.xYConstructionPlane)
+L = s.sketchCurves.sketchLines
+L.addByTwoPoints(p3d(0, 0), p3d(30, 0))
+L.addByTwoPoints(p3d(30, 0), p3d(30, 40))
+L.addByTwoPoints(p3d(30, 40), p3d(0, 0))
+prof = profile_of(s)
+"""
+check("a loop that really closes is accepted", check_script(_CLOSED) is None,
+      (check_script(_CLOSED) or "")[:200])
+_OPEN = _CLOSED.replace("p3d(30, 40), p3d(0, 0))", "p3d(30, 41), p3d(0, 0))")
+_msg = check_script(_OPEN) or ""
+check("one endpoint a millimetre out is rejected", "do not close" in _msg, _msg[:200])
+check("  ...naming the sketch and the loose ends",
+      "`s`" in _msg and "(30, 40)" in _msg and "(30, 41)" in _msg, _msg[:260])
+check("  ...and warning against the corner-to-corner 'fix' that made the cone",
+      "do NOT add a line across the shape" in _msg, _msg[:400])
+
+# THE SCOPE IS WHAT MAKES THIS SAFE. An open chain is not by itself a mistake:
+# a sweep PATH is deliberately open, and the cheatsheet's own SWEEP recipe
+# draws one. Only a sketch the script ASKS FOR A PROFILE is judged.
+_PATH = """
+s = root.sketches.add(root.xZConstructionPlane)
+L = s.sketchCurves.sketchLines
+L.addByTwoPoints(p3d(0, 0), p3d(30, 0))
+L.addByTwoPoints(p3d(30, 0), p3d(30, 40))
+"""
+check("an open SWEEP PATH is not a defect and says nothing",
+      check_script(_PATH) is None, (check_script(_PATH) or "")[:200])
+check("  ...and the same chain IS judged once a profile is asked of it",
+      check_script(_PATH + "prof = profile_of(s)\n") is not None)
+check("  ...including through `s.profiles`, not only profile_of()",
+      check_script(_PATH + "n = s.profiles.count\n") is not None)
+
+# Four more ways it stays quiet, each a case genuinely not decidable here.
+_VAR = _OPEN.replace("p3d(30, 41)", "p3d(30, top)").replace(
+    "s = root.sketches", "top = 40\ns = root.sketches")
+check("a coordinate that is not a literal says nothing",
+      check_script(_VAR) is None, (check_script(_VAR) or "")[:200])
+_CIRCLE = _OPEN.replace("prof = profile_of(s)",
+                        "s.sketchCurves.sketchCircles.addByCenterRadius("
+                        "p3d(0, 0), mm(5))\nprof = profile_of(s)")
+check("another curve on the same sketch says nothing",
+      check_script(_CIRCLE) is None, (check_script(_CIRCLE) or "")[:200])
+_POLY = _OPEN.replace("prof = profile_of(s)",
+                      "poly(s, [(0, 0), (5, 0), (5, 5)])\nprof = profile_of(s)")
+check("a loop helper on the same sketch says nothing — it closes its own",
+      check_script(_POLY) is None, (check_script(_POLY) or "")[:200])
+# Two separate closed loops are a washer, not a defect: what is reported is a
+# point of ODD degree, never a count of regions.
+_WASHER = """
+s = root.sketches.add(root.xYConstructionPlane)
+L = s.sketchCurves.sketchLines
+L.addByTwoPoints(p3d(0, 0), p3d(30, 0))
+L.addByTwoPoints(p3d(30, 0), p3d(30, 30))
+L.addByTwoPoints(p3d(30, 30), p3d(0, 0))
+L.addByTwoPoints(p3d(5, 5), p3d(10, 5))
+L.addByTwoPoints(p3d(10, 5), p3d(10, 10))
+L.addByTwoPoints(p3d(10, 10), p3d(5, 5))
+prof = profile_of(s)
+"""
+check("two separate closed loops are a washer, not a defect",
+      check_script(_WASHER) is None, (check_script(_WASHER) or "")[:200])
+# And two loops meeting AT a vertex, where that point is the end of FOUR
+# curves. Both loops are closed and Fusion makes two profiles; a check written
+# as "every point is the end of exactly two" reports it, which is a fault
+# reported in correct work. That mutation was MISSED until this case existed.
+_TOUCHING = """
+s = root.sketches.add(root.xYConstructionPlane)
+L = s.sketchCurves.sketchLines
+L.addByTwoPoints(p3d(0, 0), p3d(10, 0))
+L.addByTwoPoints(p3d(10, 0), p3d(10, 10))
+L.addByTwoPoints(p3d(10, 10), p3d(0, 0))
+L.addByTwoPoints(p3d(10, 10), p3d(20, 10))
+L.addByTwoPoints(p3d(20, 10), p3d(20, 20))
+L.addByTwoPoints(p3d(20, 20), p3d(10, 10))
+prof = profile_of(s)
+"""
+check("two closed loops meeting at one vertex are not a defect either",
+      check_script(_TOUCHING) is None, (check_script(_TOUCHING) or "")[:200])
+# An arc joins two points like a line does, so a loop that mixes them closes.
+_MIXED = """
+s = root.sketches.add(root.xZConstructionPlane)
+L = s.sketchCurves.sketchLines
+s.sketchCurves.sketchArcs.addByThreePoints(p3d(30, 0), p3d(34, -50), p3d(30, -100))
+L.addByTwoPoints(p3d(30, -100), p3d(0, -100))
+L.addByTwoPoints(p3d(0, -100), p3d(0, 0))
+L.addByTwoPoints(p3d(0, 0), p3d(30, 0))
+prof = profile_of(s)
+"""
+check("a loop mixing lines and an arc closes and is accepted",
+      check_script(_MIXED) is None, (check_script(_MIXED) or "")[:200])
+check("  ...and the same loop with the arc's end moved is rejected",
+      check_script(_MIXED.replace("p3d(30, -100))", "p3d(31, -100))"))
+      is not None)
+
+
+section("a sketch fillet radius, and a list where a collection belongs")
+
+# addFillet reads its radius in Fusion's INTERNAL CENTIMETRES, like
+# createByReal and unlike val_mm, so the millimetre figure builds a corner ten
+# times too big and Fusion reports success.
+_msg = check_script("arcs = 1\narcs.addFillet(1, 2, 3, 4, 6)") or ""
+check("a raw number as a sketch fillet radius is rejected",
+      "addFillet" in _msg and "INTERNAL" in _msg, _msg[:220])
+check("  ...saying what it really builds and what to write instead",
+      "R60 mm" in _msg and "mm(6)" in _msg, _msg[:260])
+check("  ...and pointing at the helper that needs no such call",
+      "round_poly()" in _msg, _msg[:300])
+check("the same call through mm() says nothing",
+      check_script("arcs = 1\narcs.addFillet(1, 2, 3, 4, mm(6))") is None)
+
+_msg = check_script("s = 1\ns.sketchCurves.sketchFittedSplines.add("
+                    "[p3d(0, 0), p3d(5, 5)])") or ""
+check("a list into sketchFittedSplines.add is rejected",
+      "ObjectCollection" in _msg, _msg[:220])
+check("  ...showing the two lines that build one",
+      "ObjectCollection.create()" in _msg and "pts.add" in _msg, _msg[:300])
+check("a collection built properly says nothing",
+      check_script("s = 1\npts = adsk.core.ObjectCollection.create()\n"
+                   "pts.add(p3d(0, 0))\n"
+                   "s.sketchCurves.sketchFittedSplines.add(pts)") is None)
+# Scoped to that ONE member, as _list_for_object_collection is to createInput:
+# a bare `add` takes an item everywhere else in the API.
+check("a list into some other add() says nothing",
+      check_script("c = 1\nc.someCollection.add([1, 2])") is None)
+
+
+section("the three new checks over known-good code: the false-positive rate")
+
+# The standard this project sets for any new check, and the only reason a
+# claim this broad is safe to make: a defective input comes back rejected AND
+# every correct one comes back silent. The corpus is every catalog template
+# (through the self-test groups, which render all of them with real slot
+# values), every code block in both cheatsheets, and the shipped
+# fresh-document script.
+import agents.geometryAgent as _geo  # noqa: E402
+import fusion_selftest as _selftest  # noqa: E402
+import instructions as _single  # noqa: E402
+
+_corpus = [(f"selftest:{g[0][:24]}", _selftest.catalog_script(g[2]))
+           for g in _selftest.CATALOG_GROUPS]
+for _name, _text in (("geometryAgent", _geo.INSTRUCTIONS),
+                     ("instructions.py", _single.INSTRUCTIONS)):
+    # The same longest-run-that-parses-and-calls-something extractor
+    # test_cheatsheet uses, minus the lines each sheet marks WRONG — those are
+    # deliberately broken and asserting they pass would invert the sheet.
+    _lines = [ln for ln in _text.splitlines()
+              if not ln.strip().lstrip("# ").upper().startswith("WRONG")]
+    _i = 0
+    while _i < len(_lines):
+        _found = None
+        # Bounded at 40 lines: no worked example in either sheet is longer,
+        # and an unbounded scan is quadratic in the whole 1000-line prompt.
+        for _j in range(min(len(_lines), _i + 40), _i, -1):
+            _chunk = "\n".join(ln.strip() for ln in _lines[_i:_j])
+            if not _chunk.strip():
+                continue
+            try:
+                _tree = _ast.parse(_chunk)
+            except SyntaxError:
+                continue
+            if _j - _i > 1 and any(isinstance(n, _ast.Call)
+                                   for n in _ast.walk(_tree)):
+                _found = (_j, _chunk)
+                break
+        if _found:
+            _corpus.append((f"{_name}:{_i}", _found[1]))
+            _i = _found[0]
+        else:
+            _i += 1
+_corpus.append(("FRESH_DOCUMENT_SCRIPT", llm.FRESH_DOCUMENT_SCRIPT))
+
+_NEW_CHECKS = (llm._raw_fillet_radius, llm._list_for_collection_add,
+               llm._open_sketch_loop)
+_false = []
+for _label, _code in _corpus:
+    _hits = [m for _c in _NEW_CHECKS for m in _c(_ast.parse(_code))]
+    if _hits:
+        _false.append((_label, _hits[0][:120]))
+check("the corpus was actually assembled, not silently emptied",
+      len(_corpus) >= 60,
+      f"{len(_corpus)} scripts — under 60 means the extractor stopped finding "
+      f"them and the sweep below asserts nothing")
+check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks",
+      not _false, f"{_false[:4]}")
+
+
 # Conditional, the way test_image_attach keys its floor on Pillow: the eight
 # `_literal_in_typed_slot` checks cannot run without the generated table, and
 # a floor that ignored that turns an ABSENT optional artifact into a red
 # suite on every fresh clone. Both numbers are exact — lower either one and
 # a check that stopped running stops being noticed.
 raise SystemExit(report(
-    min_checks=145 if fusion_api_surface.load() is not None else 137))
+    min_checks=169 if fusion_api_surface.load() is not None else 161))

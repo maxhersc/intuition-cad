@@ -357,6 +357,101 @@ def _body_info(body):
     }
 
 
+#: The sketch curve collections, in the order a reader wants them. Read with
+#: getattr rather than assumed: this add-in's own log carries 99 failures of
+#: `adsk` members that were also documented, and a collection missing on some
+#: build must cost that one line of the breakdown rather than the whole state.
+_CURVE_KINDS = (
+    ("lines", "sketchLines"),
+    ("arcs", "sketchArcs"),
+    ("circles", "sketchCircles"),
+    ("ellipses", "sketchEllipses"),
+    ("splines", "sketchFittedSplines"),
+    ("control_splines", "sketchControlPointSplines"),
+    ("elliptical_arcs", "sketchEllipticalArcs"),
+    ("conics", "sketchConicCurves"),
+)
+
+#: How many profile areas are exported. A text sketch has one region per closed
+#: letter loop, so an uncapped list is dozens of numbers in a prompt whose
+#: growth this project measures as one of two causes of runs failing to finish.
+#: The COUNT is always exact; only the list is bounded.
+_PROFILE_AREAS_SHOWN = 6
+
+
+def _curve_breakdown(sketch):
+    """How many of each kind of curve the sketch holds, or None."""
+    try:
+        curves = sketch.sketchCurves
+    except Exception:
+        return None
+    found = {}
+    for label, member in _CURVE_KINDS:
+        try:
+            count = getattr(curves, member).count
+        except Exception:
+            continue
+        if count:
+            found[label] = count
+    return found
+
+
+def _open_ends(sketch):
+    """How many endpoints are the end of an ODD number of curves.
+
+    Zero is a sketch whose open curves all meet end to end — the condition a
+    profile needs, and the one thing the old five-field export could not say.
+    `profile_count` is downstream of it and answers a different question: a
+    sketch with a gap AND a stray circle still reports a profile, and a sketch
+    drawn as a deliberately open sweep path reports none while being perfectly
+    correct.
+
+    None rather than 0 whenever it cannot be told, the rule `_base_footprint_mm2`
+    already follows: a count that silently failed must not read as a sketch
+    that closes.
+    """
+    try:
+        curves = list(sketch.sketchCurves)
+    except Exception:
+        return None
+    degree = {}
+    for curve in curves:
+        try:
+            start, end = curve.startSketchPoint, curve.endSketchPoint
+        except Exception:
+            continue                 # a circle or an ellipse has no ends
+        if start is None or end is None:
+            continue
+        try:
+            for point in (start.geometry, end.geometry):
+                key = (round(point.x, 6), round(point.y, 6))
+                degree[key] = degree.get(key, 0) + 1
+        except Exception:
+            return None
+    return sum(1 for count in degree.values() if count % 2)
+
+
+def _profile_areas_mm2(sketch):
+    """The area of each profile the sketch closes into, in mm2, or None.
+
+    A profile COUNT says a region exists and nothing about which one: a loop
+    that closed the wrong way, or one region where two were meant, reads
+    identically. The area is what tells them apart, and it is the number a
+    builder can compare against the outline it thought it drew.
+    """
+    try:
+        profiles = list(sketch.profiles)
+    except Exception:
+        return None
+    areas = []
+    for profile in profiles[:_PROFILE_AREAS_SHOWN]:
+        try:
+            areas.append(round(profile.areaProperties().area * 100.0, 2))
+        except Exception:
+            return None              # could-not-measure, never a zero area
+    return areas
+
+
 def _sketch_info(sketch):
     """Serialise one sketch to a state dict."""
     try:
@@ -369,6 +464,9 @@ def _sketch_info(sketch):
         "profile_count": sketch.profiles.count,
         "curve_count":   sketch.sketchCurves.count,
         "is_visible":    sketch.isVisible,
+        "curves":        _curve_breakdown(sketch),
+        "open_ends":     _open_ends(sketch),
+        "profile_areas_mm2": _profile_areas_mm2(sketch),
     }
 
 
@@ -774,14 +872,41 @@ def export_design_state(design):
         pass
     state["joints"] = joints
 
-    # Sketches
+    # Sketches. The ROOT's own first, then every occurrence's — the same walk
+    # the bodies already make, and for the same reason: a sketch inside a
+    # component was invisible to the state entirely, so a build that filed its
+    # parts lost the sketches with them and the count silently dropped rather
+    # than failing. `allOccurrences` is flat and recursive, so a sketch in a
+    # sub-assembly is reported once.
     sketches = []
     try:
         for sketch in root.sketches:
             try:
-                sketches.append(_sketch_info(sketch))
+                info = _sketch_info(sketch)
             except Exception as exc:
-                sketches.append({"name": getattr(sketch, "name", "?"), "error": str(exc)})
+                info = {"name": getattr(sketch, "name", "?"), "error": str(exc)}
+            info["component"] = None
+            sketches.append(info)
+    except Exception:
+        pass
+    try:
+        for occurrence in root.allOccurrences:
+            try:
+                where = occurrence.name
+            except Exception:
+                where = "?"
+            try:
+                inner = list(occurrence.component.sketches)
+            except Exception:
+                continue
+            for sketch in inner:
+                try:
+                    info = _sketch_info(sketch)
+                except Exception as exc:
+                    info = {"name": getattr(sketch, "name", "?"),
+                            "error": str(exc)}
+                info["component"] = where
+                sketches.append(info)
     except Exception:
         pass
     state["sketches"] = sketches
@@ -980,6 +1105,85 @@ def execute_user_script(script_str, design):
     def _val_deg(d):
         return adsk.core.ValueInput.createByString(f"{float(d)} deg")
 
+    def _loop_points_problem(flat, close, who):
+        """Why *flat* cannot bound one region, or None if nothing is wrong.
+
+        Shared by poly() and arc_poly() so the two cannot drift apart: every
+        refusal here is about the POINT LIST rather than about which kind of
+        curve joins the points, and arc_poly checks its arcs by sampling them
+        into a list of exactly this shape. *who* names the caller because the
+        caller is what the builder has to fix.
+        """
+        if len(flat) < 2:
+            return f"{who} needs at least 2 points"
+        if close and len(flat) < 3:
+            return (
+                f"{who} got {len(flat)} point(s) with close=True: a closed "
+                "loop needs at least 3 to enclose any area. Two points "
+                "closed back on themselves draw the same segment twice, "
+                "which Fusion reports as 0 profiles with no clue why."
+            )
+        edges = list(zip(flat, flat[1:] + (flat[:1] if close else [])))
+        for i, (a, b) in enumerate(edges):
+            if abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6:
+                return (
+                    f"{who} point {i} and the next one are both "
+                    f"({a[0]:g}, {a[1]:g}) mm: that is a zero-length "
+                    "segment. Remove the duplicate — a repeated coordinate "
+                    "usually means two dimensions that were meant to differ "
+                    "came out equal."
+                )
+        return None
+
+    def _crossing_problem(flat, close, who, label=None):
+        """The first pair of non-adjacent segments that cross, or None.
+
+        A loop that crosses itself does NOT fail to close — it closes into
+        more than one region, and profile_of() then has no way to know which
+        one was meant. *label* renders a segment index for the message, so a
+        sampled arc can name the point its edge left rather than a meaningless
+        sample number.
+        """
+        edges = list(zip(flat, flat[1:] + (flat[:1] if close else [])))
+        if label is None:
+            def label(i):
+                return f"edge {i} ({edges[i][0]!r}->{edges[i][1]!r})"
+
+        def _orient(a, b, c):
+            val = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            return 0 if abs(val) < 1e-9 else (1 if val > 0 else -1)
+
+        def _on_segment(a, b, c):
+            return (min(a[0], b[0]) - 1e-6 <= c[0] <= max(a[0], b[0]) + 1e-6
+                    and min(a[1], b[1]) - 1e-6 <= c[1] <= max(a[1], b[1]) + 1e-6)
+
+        def _crosses(p1, p2, p3, p4):
+            o1, o2 = _orient(p1, p2, p3), _orient(p1, p2, p4)
+            o3, o4 = _orient(p3, p4, p1), _orient(p3, p4, p2)
+            if o1 != o2 and o3 != o4:
+                return True
+            return ((o1 == 0 and _on_segment(p1, p2, p3))
+                    or (o2 == 0 and _on_segment(p1, p2, p4))
+                    or (o3 == 0 and _on_segment(p3, p4, p1))
+                    or (o4 == 0 and _on_segment(p3, p4, p2)))
+
+        n = len(edges)
+        for i in range(n):
+            for j in range(i + 1, n):
+                if j == i + 1 or (close and i == 0 and j == n - 1):
+                    continue  # adjacent edges share a vertex; that is normal
+                if _crosses(*edges[i], *edges[j]):
+                    return (
+                        f"{who}'s outline crosses itself between "
+                        f"{label(i)} and {label(j)}: the loop is not simple, "
+                        "so Fusion will close it into more than one profile "
+                        "with no way to tell which piece was intended. Check "
+                        "the point ORDER — a closed outline's points must run "
+                        "around it in one direction, never jumping across to "
+                        "a non-adjacent side."
+                    )
+        return None
+
     def _poly(sketch, points, close=True):
         """Draw a polyline through *points* (mm (x, y) pairs) that is CLOSED.
 
@@ -996,68 +1200,20 @@ def execute_user_script(script_str, design):
         no error at all) and a loop whose edges cross themselves — which does
         not fail to close, it closes into MORE than one profile, and
         profile_of() has no way to know which one was meant.
+
+        STRAIGHT LINES ONLY. For an outline with a rounded end, a curved
+        flank or a filleted corner, use arc_poly() or round_poly() — chaining
+        the curves by hand is the failure this helper exists to prevent, one
+        curve type over.
         """
         raw = [(float(x), float(y)) for x, y in points]
-        if len(raw) < 2:
-            raise ValueError("poly() needs at least 2 points")
-        if close and len(raw) < 3:
-            raise ValueError(
-                f"poly() got {len(raw)} point(s) with close=True: a closed "
-                "loop needs at least 3 to enclose any area. Two points "
-                "closed back on themselves draw the same segment twice, "
-                "which Fusion reports as 0 profiles with no clue why."
-            )
-
-        def _same_point(a, b, tol=1e-6):
-            return abs(a[0] - b[0]) < tol and abs(a[1] - b[1]) < tol
-
-        edges = list(zip(raw, raw[1:] + (raw[:1] if close else [])))
-        for i, (a, b) in enumerate(edges):
-            if _same_point(a, b):
-                raise ValueError(
-                    f"poly() point {i} and the next one are both "
-                    f"({a[0]:g}, {a[1]:g}) mm: that is a zero-length "
-                    "segment. Remove the duplicate — a repeated coordinate "
-                    "usually means two dimensions that were meant to differ "
-                    "came out equal."
-                )
-
+        problem = _loop_points_problem(raw, close, "poly()")
+        if problem:
+            raise ValueError(problem)
         if close:
-            def _orient(a, b, c):
-                val = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-                return 0 if abs(val) < 1e-9 else (1 if val > 0 else -1)
-
-            def _on_segment(a, b, c):
-                return (min(a[0], b[0]) - 1e-6 <= c[0] <= max(a[0], b[0]) + 1e-6
-                        and min(a[1], b[1]) - 1e-6 <= c[1] <= max(a[1], b[1]) + 1e-6)
-
-            def _crosses(p1, p2, p3, p4):
-                o1, o2 = _orient(p1, p2, p3), _orient(p1, p2, p4)
-                o3, o4 = _orient(p3, p4, p1), _orient(p3, p4, p2)
-                if o1 != o2 and o3 != o4:
-                    return True
-                return ((o1 == 0 and _on_segment(p1, p2, p3))
-                        or (o2 == 0 and _on_segment(p1, p2, p4))
-                        or (o3 == 0 and _on_segment(p3, p4, p1))
-                        or (o4 == 0 and _on_segment(p3, p4, p2)))
-
-            n = len(edges)
-            for i in range(n):
-                for j in range(i + 1, n):
-                    if j == i + 1 or (i == 0 and j == n - 1):
-                        continue  # adjacent edges share a vertex; that is normal
-                    if _crosses(*edges[i], *edges[j]):
-                        raise ValueError(
-                            f"poly()'s points cross themselves between edge "
-                            f"{i} ({edges[i][0]!r}->{edges[i][1]!r}) and edge "
-                            f"{j} ({edges[j][0]!r}->{edges[j][1]!r}): the loop "
-                            "is not simple, so Fusion will close it into more "
-                            "than one profile with no way to tell which piece "
-                            "was intended. Check the point ORDER — a "
-                            "polygon's points must run around the outline in "
-                            "one direction, never jumping across to a "
-                            "non-adjacent side."
-                        )
+            problem = _crossing_problem(raw, close, "poly()")
+            if problem:
+                raise ValueError(problem)
 
         pts = [adsk.core.Point3D.create(x / 10.0, y / 10.0, 0.0) for x, y in raw]
         lines = sketch.sketchCurves.sketchLines
@@ -1067,6 +1223,336 @@ def execute_user_script(script_str, design):
         for a, b in pairs:
             lines.addByTwoPoints(a, b)
         return sketch
+
+    #: Below this, an arc is within a hair of its own chord: the three points
+    #: Fusion is given are collinear to within its sketch tolerance, and it
+    #: either refuses them or silently folds the arc back to a straight line.
+    #: A straight edge is what omitting the bulge already means, so a bulge
+    #: this small is always a mistake rather than a very shallow curve.
+    _ARC_MIN_BULGE_MM = 0.01
+
+    #: How many chords each arc is sampled into for the self-intersection
+    #: check. The chords lie INSIDE the arc, so a sampled crossing means the
+    #: real curves cross or come within a fraction of a millimetre of it.
+    _ARC_SAMPLES = 16
+
+    def _arc_geometry(a, b, bulge):
+        """(arc midpoint, centre, radius) for the arc from *a* to *b*.
+
+        *bulge* is the SAGITTA in mm — how far the middle of the edge stands
+        out from the straight chord — signed POSITIVE to the LEFT of the
+        direction of travel. That is the same word and the same sign
+        convention `revolve_curved_profile` already uses for a silhouette.
+        """
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        chord = math.hypot(dx, dy)
+        ux, uy = dx / chord, dy / chord
+        nx, ny = -uy, ux                       # left normal
+        mid = ((a[0] + b[0]) / 2.0 + nx * bulge,
+               (a[1] + b[1]) / 2.0 + ny * bulge)
+        half = chord / 2.0
+        radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+        offset = (bulge * bulge - half * half) / (2.0 * bulge)
+        centre = ((a[0] + b[0]) / 2.0 + nx * offset,
+                  (a[1] + b[1]) / 2.0 + ny * offset)
+        return mid, centre, radius
+
+    def _arc_samples(a, b, bulge, count):
+        """*count* points along the arc from *a* to *b*, endpoints included."""
+        mid, centre, radius = _arc_geometry(a, b, bulge)
+
+        def _ang(p):
+            return math.atan2(p[1] - centre[1], p[0] - centre[0])
+
+        def _wrap(t):
+            return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+        start = _ang(a)
+        to_end = _wrap(_ang(b) - start)
+        to_mid = _wrap(_ang(mid) - start)
+        # The arc is the way round that PASSES THROUGH the midpoint. A bulge
+        # past a semicircle sweeps the long way, and reading it as the short
+        # way would sample a curve on the wrong side of the chord entirely.
+        if to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0) \
+                or abs(to_mid) > abs(to_end):
+            to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+        return [(centre[0] + radius * math.cos(start + to_end * i / count),
+                 centre[1] + radius * math.sin(start + to_end * i / count))
+                for i in range(count + 1)]
+
+    def _arc_poly(sketch, points, close=True):
+        """A closed outline of LINES AND ARCS, from mm points that may bulge.
+
+        poly() draws straight segments and nothing else, which is why every
+        outline this system could build was a polygon: a D-section, a
+        teardrop, a slot end, a cam, a tab with a rounded nose all had to be
+        hand-written as a chain of addByTwoPoints/addByThreePoints calls with
+        the endpoints matched by hand — which is the way a generated script
+        most often fails to close.
+
+        Each point is ``(x, y)`` or ``(x, y, bulge)``. The bulge belongs to
+        the edge LEAVING that point and is the SAGITTA in mm: how far the
+        middle of that edge stands out from the straight chord, POSITIVE to
+        the LEFT of the direction of travel. A point with no bulge is joined
+        to the next by a straight line, so a list of plain pairs draws exactly
+        what poly() would.
+
+        Carries poly()'s refusals unchanged, with the crossing test run over
+        the arcs SAMPLED into chords. That is a detector rather than a proof:
+        16 chords per arc catch a point-order mistake or an arc swung across
+        the shape, and profile_of()'s own "closed into N profiles" refusal
+        remains the backstop for anything finer.
+        """
+        raw = []
+        for i, point in enumerate(points):
+            item = tuple(point)
+            if len(item) == 2:
+                raw.append((float(item[0]), float(item[1]), 0.0))
+            elif len(item) == 3:
+                raw.append((float(item[0]), float(item[1]), float(item[2])))
+            else:
+                raise ValueError(
+                    f"arc_poly() point {i} is {point!r}: every point is "
+                    "(x, y) for a straight edge or (x, y, bulge) for a curved "
+                    "one, both in mm — nothing else.")
+        flat = [(x, y) for x, y, _bulge in raw]
+        problem = _loop_points_problem(flat, close, "arc_poly()")
+        if problem:
+            raise ValueError(problem)
+
+        n_edges = len(raw) if close else len(raw) - 1
+        if not close and raw[-1][2]:
+            raise ValueError(
+                f"arc_poly() point {len(raw) - 1} carries a bulge of "
+                f"{raw[-1][2]:g} mm, but with close=False no edge LEAVES the "
+                "last point for it to curve. Drop the bulge, or close the "
+                "loop.")
+        for i in range(n_edges):
+            bulge = raw[i][2]
+            if bulge and abs(bulge) < _ARC_MIN_BULGE_MM:
+                raise ValueError(
+                    f"arc_poly() point {i} carries a bulge of {bulge:g} mm, "
+                    f"under the {_ARC_MIN_BULGE_MM} mm an arc needs to be one: "
+                    "three points that close to collinear are a degenerate "
+                    "arc, which Fusion either refuses or silently folds back "
+                    "to the chord. Omit the bulge for a straight edge, or "
+                    "state a curve big enough to be drawn.")
+
+        sampled, owner = [], []
+        for i in range(n_edges):
+            a, b = flat[i], flat[(i + 1) % len(flat)]
+            bulge = raw[i][2]
+            if not bulge:
+                sampled.append(a)
+                owner.append(i)
+                continue
+            # Every sample but the last: the next edge contributes its own
+            # start point, and the closing edge wraps to sample 0.
+            for point in _arc_samples(a, b, bulge, _ARC_SAMPLES)[:-1]:
+                sampled.append(point)
+                owner.append(i)
+        if not close:
+            sampled.append(flat[-1])
+            owner.append(n_edges)
+
+        def _label(index):
+            edge = owner[index]
+            kind = "the arc" if raw[edge][2] else "the edge"
+            return (f"{kind} leaving point {edge} "
+                    f"({flat[edge][0]:g}, {flat[edge][1]:g})")
+
+        problem = _crossing_problem(sampled, close, "arc_poly()", _label)
+        if problem:
+            raise ValueError(problem)
+
+        def _pt(point):
+            return adsk.core.Point3D.create(point[0] / 10.0, point[1] / 10.0, 0.0)
+
+        lines = sketch.sketchCurves.sketchLines
+        arcs = sketch.sketchCurves.sketchArcs
+        for i in range(n_edges):
+            a, b = flat[i], flat[(i + 1) % len(flat)]
+            bulge = raw[i][2]
+            if bulge:
+                mid, _centre, _radius = _arc_geometry(a, b, bulge)
+                arcs.addByThreePoints(_pt(a), _pt(mid), _pt(b))
+            else:
+                lines.addByTwoPoints(_pt(a), _pt(b))
+        return sketch
+
+    def _round_poly(sketch, points, radius, close=True):
+        """A closed outline whose every corner is rounded to *radius* mm.
+
+        EDGE_TREATMENT asks for the outside corners of a part to be rounded,
+        and rounding the OUTLINE is not the same job as filleting the solid:
+        the curve is drawn into the profile, so the extrude carries it up the
+        whole height for free and no finishing pass has to find four tall
+        vertical edges among the holes and pockets added since.
+
+        The corners are computed as tangent arcs and handed to arc_poly(),
+        rather than drawn square and then chased with sketchArcs.addFillet.
+        `extrude_rectangle` does it the second way and has to re-read the line
+        collection after every corner because addFillet TRIMS what it joins;
+        that loop can also come up short and leave a part-rounded outline. An
+        arc computed from the two edge directions cannot.
+
+        A vertex whose two edges are nearly in line is left alone — the
+        rounding there is smaller than the tolerance it would be drawn with —
+        and a radius that will not fit between two corners is REFUSED, naming
+        the largest one that does.
+        """
+        radius = float(radius)
+        if radius <= 0:
+            raise ValueError(
+                f"round_poly() radius {radius:g} mm must be positive — for "
+                "square corners use poly().")
+        raw = []
+        for i, point in enumerate(points):
+            item = tuple(point)
+            if len(item) != 2:
+                raise ValueError(
+                    f"round_poly() point {i} is {point!r}: every point is a "
+                    "plain (x, y) pair in mm. A corner radius and a per-edge "
+                    "bulge are two different shapes — use arc_poly() to state "
+                    "the curves yourself.")
+            raw.append((float(item[0]), float(item[1])))
+        problem = _loop_points_problem(raw, close, "round_poly()")
+        if problem:
+            raise ValueError(problem)
+
+        count = len(raw)
+        first, last = (0, count) if close else (1, count - 1)
+        trims = [0.0] * count
+        sagittas = [0.0] * count
+        for index in range(first, last):
+            before = raw[(index - 1) % count]
+            here = raw[index]
+            after = raw[(index + 1) % count]
+            ux, uy = before[0] - here[0], before[1] - here[1]
+            vx, vy = after[0] - here[0], after[1] - here[1]
+            un, vn = math.hypot(ux, uy), math.hypot(vx, vy)
+            ux, uy, vx, vy = ux / un, uy / un, vx / vn, vy / vn
+            interior = math.acos(max(-1.0, min(1.0, ux * vx + uy * vy)))
+            if interior > math.pi - 1e-3:
+                continue                      # already straight; nothing to round
+            if interior < 1e-3:
+                raise ValueError(
+                    f"round_poly() point {index} at "
+                    f"({here[0]:g}, {here[1]:g}) mm doubles back on itself — "
+                    "its two edges point the same way, so there is no corner "
+                    "to round. Check the point order.")
+            trims[index] = radius / math.tan(interior / 2.0)
+            half_chord = radius * math.cos(interior / 2.0)
+            # Signed by which way the outline TURNS here: a left turn rounds
+            # with an arc bowing right of travel, and vice versa. Getting this
+            # backwards draws the corner inside out — a bite out of the part
+            # where a round was asked for, which builds and reports success.
+            turn = (here[0] - before[0]) * (after[1] - here[1]) \
+                - (here[1] - before[1]) * (after[0] - here[0])
+            magnitude = radius - math.sqrt(
+                max(0.0, radius * radius - half_chord * half_chord))
+            sagittas[index] = -math.copysign(magnitude, turn)
+
+        for index in range(count if close else count - 1):
+            nxt = (index + 1) % count
+            here, there = raw[index], raw[nxt]
+            span = math.hypot(there[0] - here[0], there[1] - here[1])
+            used = trims[index] + trims[nxt]
+            if used > span + 1e-9:
+                fits = radius * span / used
+                raise ValueError(
+                    f"round_poly() cannot round to R{radius:g} mm: the corners "
+                    f"at point {index} and point {nxt} would each eat into the "
+                    f"{span:.2f} mm edge between them and meet "
+                    f"({used:.2f} mm of trim for {span:.2f} mm of edge). The "
+                    f"largest radius that fits this outline everywhere is "
+                    f"about R{fits:.2f} mm.")
+
+        built = []
+        for index in range(count):
+            here = raw[index]
+            if not trims[index]:
+                built.append((here[0], here[1]))
+                continue
+            before = raw[(index - 1) % count]
+            after = raw[(index + 1) % count]
+            ux, uy = before[0] - here[0], before[1] - here[1]
+            vx, vy = after[0] - here[0], after[1] - here[1]
+            un, vn = math.hypot(ux, uy), math.hypot(vx, vy)
+            trim = trims[index]
+            built.append((here[0] + ux / un * trim, here[1] + uy / un * trim,
+                          sagittas[index]))
+            built.append((here[0] + vx / vn * trim, here[1] + vy / vn * trim))
+        return _arc_poly(sketch, built, close=close)
+
+    def _mirror_poly(sketch, points, axis="y"):
+        """One HALF of a symmetric outline, drawn as the whole closed loop.
+
+        A symmetric part stated twice is a part that can be symmetric in one
+        half and not the other: every coordinate exists in two places, and a
+        change to one of them is a silhouette nobody chose. Stating the half
+        and reflecting it makes that impossible.
+
+        *points* run from one end of the mirror line to the other, and BOTH
+        ends must sit ON it — that is what makes the reflected half close the
+        loop rather than leave a gap across the axis. ``axis="y"`` mirrors
+        left-to-right (x -> -x), ``axis="x"`` top-to-bottom (y -> -y).
+
+        Points may carry a bulge exactly as arc_poly()'s do, and the value is
+        unchanged by the reflection: mirroring flips left for right and the
+        return leg is travelled backwards, so the two flips cancel.
+        """
+        if axis not in ("x", "y"):
+            raise ValueError(
+                f"mirror_poly() axis {axis!r} must be 'y' to mirror left for "
+                "right (x -> -x) or 'x' to mirror top for bottom (y -> -y).")
+        raw = []
+        for i, point in enumerate(points):
+            item = tuple(point)
+            if len(item) == 2:
+                raw.append((float(item[0]), float(item[1]), 0.0))
+            elif len(item) == 3:
+                raw.append((float(item[0]), float(item[1]), float(item[2])))
+            else:
+                raise ValueError(
+                    f"mirror_poly() point {i} is {point!r}: every point is "
+                    "(x, y) or (x, y, bulge) in mm, as arc_poly() takes them.")
+        if len(raw) < 3:
+            raise ValueError(
+                f"mirror_poly() got {len(raw)} point(s): a half-outline needs "
+                "at least 3 — one on the mirror line at each end and at least "
+                "one off it, or the reflection encloses no area.")
+        across = 0 if axis == "y" else 1
+        for end in (0, len(raw) - 1):
+            if abs(raw[end][across]) > 1e-6:
+                raise ValueError(
+                    f"mirror_poly() point {end} at ({raw[end][0]:g}, "
+                    f"{raw[end][1]:g}) mm is {abs(raw[end][across]):g} mm off "
+                    f"the {axis} mirror line. Both ENDS of the half-outline "
+                    "have to sit on it — they are where the reflected half "
+                    "joins back on, and a gap there is a loop that never "
+                    "closes.")
+        if all(abs(point[across]) <= 1e-6 for point in raw):
+            raise ValueError(
+                "mirror_poly() got a half-outline lying entirely ON the "
+                f"{axis} mirror line: reflecting it draws the same straight "
+                "line back over itself and encloses nothing. At least one "
+                "point has to stand off the line.")
+
+        def _flip(point):
+            if axis == "y":
+                return (-point[0], point[1])
+            return (point[0], -point[1])
+
+        # Out along the half, then back along its reflection. The bulge stated
+        # on an edge belongs to the point it LEAVES, so the return leg's point
+        # i carries the bulge of the outward edge that arrives at it.
+        built = [(x, y, bulge) for x, y, bulge in raw[:-1]]
+        built.append((raw[-1][0], raw[-1][1], raw[-2][2]))
+        for i in range(len(raw) - 2, 0, -1):
+            flipped = _flip(raw[i])
+            built.append((flipped[0], flipped[1], raw[i - 1][2]))
+        return _arc_poly(sketch, built, close=True)
 
     def _profile_of(sketch, index=-1):
         """The sketch's profile, with an error that says what to actually fix.
@@ -1125,8 +1611,11 @@ def execute_user_script(script_str, design):
         "p3d":     _p3d,
         "val_mm":  _val_mm,
         "val_deg": _val_deg,
-        "poly":       _poly,
-        "profile_of": _profile_of,
+        "poly":        _poly,
+        "arc_poly":    _arc_poly,
+        "round_poly":  _round_poly,
+        "mirror_poly": _mirror_poly,
+        "profile_of":  _profile_of,
     }
 
     stdout_buf = io.StringIO()

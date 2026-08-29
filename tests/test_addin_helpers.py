@@ -10,6 +10,7 @@ catch the regressions these helpers exist to prevent:
   * a cone-on-its-apex being indistinguishable from a mug in the state.
 """
 
+import math
 import re
 import types
 
@@ -64,12 +65,31 @@ class Lines:
         return object()
 
 
+class Arcs:
+    def __init__(self):
+        self.drawn = []
+
+    def addByThreePoints(self, a, b, c):
+        self.drawn.append((a, b, c))
+        return object()
+
+
 class Sketch:
     def __init__(self, name="S", n_profiles=0, n_curves=0):
         self.name = name
-        self.sketchCurves = types.SimpleNamespace(sketchLines=Lines(), count=n_curves)
+        self.sketchCurves = types.SimpleNamespace(sketchLines=Lines(),
+                                                  sketchArcs=Arcs(),
+                                                  count=n_curves)
         self.profiles = types.SimpleNamespace(count=n_profiles,
                                               item=lambda i: f"profile{i}")
+
+    @property
+    def lines(self):
+        return self.sketchCurves.sketchLines.drawn
+
+    @property
+    def arcs(self):
+        return self.sketchCurves.sketchArcs.drawn
 
 
 def extract(pattern, source=SRC, dedent=0):
@@ -78,12 +98,22 @@ def extract(pattern, source=SRC, dedent=0):
     return "\n".join(ln[dedent:] for ln in m.group(1).splitlines())
 
 
-ns = {"adsk": adsk}
-exec(extract(r"(    def _poly\(.*?)(?=\n    def )", dedent=4), ns)
+# The sketch helpers are one contiguous block sharing two private checkers,
+# so they are exec'd together rather than one regex per function — a per-
+# function extract would have to re-declare that sharing here, and would go
+# quiet the moment it moved.
+ns = {"adsk": adsk, "math": math}
+exec(extract(r"(    def _loop_points_problem\(.*?)(?=\n    def _profile_of)",
+             dedent=4), ns)
 exec(extract(r"(    def _profile_of\(.*?)(?=\n    exec_globals)", dedent=4), ns)
+exec(extract(r"(_CURVE_KINDS = \(.*?)(?=\ndef _sketch_info)"), ns)
 exec(extract(r"(def _is_planar\(face\):.*?)(?=\ndef _base_footprint_mm2)"), ns)
 exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
 poly, profile_of = ns["_poly"], ns["_profile_of"]
+arc_poly, round_poly = ns["_arc_poly"], ns["_round_poly"]
+mirror_poly = ns["_mirror_poly"]
+curve_breakdown, open_ends = ns["_curve_breakdown"], ns["_open_ends"]
+profile_areas = ns["_profile_areas_mm2"]
 footprint, is_planar = ns["_base_footprint_mm2"], ns["_is_planar"]
 
 section("poly() cannot produce an open loop")
@@ -149,6 +179,196 @@ poly(s4, [(0, 0), (20, 0), (20, 20), (10, 5), (0, 20)])
 check("a concave but simple (non-self-intersecting) polygon is accepted",
       len(s4.sketchCurves.sketchLines.drawn) == 5,
       f"{len(s4.sketchCurves.sketchLines.drawn)}")
+
+# ═══════════════════════════════════════════════════════════════════════════
+# arc_poly() / round_poly() / mirror_poly()
+#
+# poly() draws STRAIGHT LINES and nothing else, so every outline this system
+# could build was a polygon: a D-section, a rounded tab, a teardrop, a cam had
+# to be hand-written as a chain of addByTwoPoints/addByThreePoints calls with
+# the endpoints matched by hand — which is the way a generated script most
+# often fails to close, and the failure poly() exists to make impossible for
+# the one curve type it knows.
+# ═══════════════════════════════════════════════════════════════════════════
+
+section("arc_poly() draws lines and arcs in one closed loop")
+s = Sketch()
+arc_poly(s, [(0, 0), (30, 0), (30, 100), (0, 100)])
+check("plain pairs draw exactly what poly() draws — 4 lines, no arcs",
+      len(s.lines) == 4 and not s.arcs, f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+check("  ...to the same coordinates, in cm",
+      s.lines[1][0] == Pt(3.0, 0.0, 0.0), repr(s.lines[1][0]))
+
+# A D-section: a 20 x 10 outline whose top edge bows DOWN into the shape by
+# 5 mm. Travelling (20,10) -> (0,10) the direction is -x, so its left normal
+# points at -y and a POSITIVE bulge dips the arc to y = 5.
+s = Sketch()
+arc_poly(s, [(0, 0), (20, 0), (20, 10, 5), (0, 10)])
+check("a bulge on one point curves the edge LEAVING it",
+      len(s.lines) == 3 and len(s.arcs) == 1,
+      f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+check("  ...through the sagitta stated, left of the direction of travel",
+      s.arcs[0][1] == Pt(1.0, 0.5, 0.0), repr(s.arcs[0][1]))
+check("  ...with the arc's ends exactly the two points it joins",
+      s.arcs[0][0] == Pt(2.0, 1.0, 0.0) and s.arcs[0][2] == Pt(0.0, 1.0, 0.0),
+      f"{s.arcs[0][0]!r} .. {s.arcs[0][2]!r}")
+s = Sketch()
+arc_poly(s, [(0, 0), (20, 0), (20, 10, -5), (0, 10)])
+check("a NEGATIVE bulge swings the same arc the other way",
+      s.arcs[0][1] == Pt(1.0, 1.5, 0.0), repr(s.arcs[0][1]))
+
+# Past a semicircle the arc sweeps the LONG way round, and reading it as the
+# short way would sample and draw a curve on the wrong side of its own chord.
+s = Sketch()
+arc_poly(s, [(0, 0), (20, 0), (20, 10, 30), (0, 10)])
+check("a bulge past a semicircle still passes through its own midpoint",
+      s.arcs[0][1] == Pt(1.0, -2.0, 0.0), repr(s.arcs[0][1]))
+
+s = Sketch()
+arc_poly(s, [(0, 0), (20, 0, 4), (20, 10)], close=False)
+check("close=False draws the chain and no closing edge",
+      len(s.lines) == 1 and len(s.arcs) == 1,
+      f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+
+section("arc_poly() refuses what would build silently wrong")
+try:
+    arc_poly(Sketch(), [(0, 0), (20, 0), (20, 10, 0.004), (0, 10)])
+    check("rejects a bulge too small to be an arc", False)
+except ValueError as exc:
+    check("rejects a bulge too small to be an arc", True)
+    check("  names the floor and says a straight edge is the alternative",
+          "0.01" in str(exc) and "Omit the bulge" in str(exc), str(exc))
+try:
+    arc_poly(Sketch(), [(0, 0), (20, 0, 1, 2), (20, 10)])
+    check("rejects a point that is neither (x, y) nor (x, y, bulge)", False)
+except ValueError as exc:
+    check("rejects a point that is neither (x, y) nor (x, y, bulge)", True)
+    check("  names the point and both shapes it accepts",
+          "point 1" in str(exc) and "(x, y, bulge)" in str(exc), str(exc))
+try:
+    arc_poly(Sketch(), [(0, 0), (20, 0), (20, 10, 5)], close=False)
+    check("rejects a bulge on the last point of an OPEN chain", False)
+except ValueError as exc:
+    check("rejects a bulge on the last point of an OPEN chain", True)
+    check("  says no edge leaves it", "no edge LEAVES" in str(exc), str(exc))
+try:
+    arc_poly(Sketch(), [(0, 0), (30, 0), (30, 0), (0, 100)])
+    check("inherits poly()'s zero-length segment refusal", False)
+except ValueError as exc:
+    check("inherits poly()'s zero-length segment refusal",
+          "zero-length" in str(exc), str(exc))
+try:
+    arc_poly(Sketch(), [(0, 0), (10, 10), (10, 0), (0, 10)])
+    check("inherits poly()'s bowtie refusal", False)
+except ValueError as exc:
+    check("inherits poly()'s bowtie refusal", "crosses itself" in str(exc),
+          str(exc))
+# THE CHECK THAT NEEDED THE ARCS SAMPLING. This outline's points are in a
+# perfectly good order and no two CHORDS cross — the crossing is the arc
+# itself, swung 30 mm down out of a 10 mm tall shape and straight through the
+# bottom edge. A chord-only test reads this as simple.
+try:
+    arc_poly(Sketch(), [(0, 0), (20, 0), (20, 10, 15), (0, 10)])
+    check("rejects an ARC swung across the shape, not just crossing chords",
+          False)
+except ValueError as exc:
+    check("rejects an ARC swung across the shape, not just crossing chords",
+          "crosses itself" in str(exc), str(exc))
+    check("  names the arc by the point it leaves, not by a sample number",
+          "the arc leaving point 2" in str(exc), str(exc))
+# The false-positive direction, which matters more: an outline that curves a
+# long way and is perfectly simple must build. A semicircular nose on a tab is
+# the ordinary case and its sagitta is half its own chord.
+s = Sketch()
+arc_poly(s, [(0, 0), (20, 0), (20, 40, -10), (0, 40)])
+check("a semicircular nose on a tab is accepted",
+      len(s.arcs) == 1 and len(s.lines) == 3,
+      f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+check("  ...standing proud of the outline it caps",
+      s.arcs[0][1] == Pt(1.0, 5.0, 0.0), repr(s.arcs[0][1]))
+
+section("round_poly() rounds every corner into the profile")
+s = Sketch()
+round_poly(s, [(0, 0), (20, 0), (20, 20), (0, 20)], 5)
+check("a square becomes 4 arcs and 4 lines", len(s.arcs) == 4 and len(s.lines) == 4,
+      f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+_mids = sorted((round(a[1].x, 5), round(a[1].y, 5)) for a in s.arcs)
+check("  ...each arc tangent to both edges it joins",
+      _mids[0] == (0.14645, 0.14645) and _mids[-1] == (1.85355, 1.85355),
+      f"{_mids}")
+# THE SIGN IS THE WHOLE THING. A corner rounded the wrong way is a BITE out of
+# the part where a round was asked for, and it builds and reports success.
+_corner = [a for a in s.arcs if round(a[1].x, 5) == 1.85355
+           and round(a[1].y, 5) == 0.14645]
+check("  ...bowing toward the corner it replaces, never away from it",
+      len(_corner) == 1
+      and math.hypot(_corner[0][1].x - 2.0, _corner[0][1].y - 0.0) < 0.5 * 0.5,
+      f"{[(a[1].x, a[1].y) for a in s.arcs]}")
+
+s = Sketch()
+round_poly(s, [(0, 0), (10, 0), (20, 0), (20, 20), (0, 20)], 5)
+check("a vertex whose edges are already in line is left alone",
+      len(s.arcs) == 4, f"{len(s.arcs)} arcs")
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], 12)
+    check("refuses a radius two corners cannot share", False)
+except ValueError as exc:
+    check("refuses a radius two corners cannot share", True)
+    check("  names the largest radius that does fit", "R10.00" in str(exc),
+          str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], 0)
+    check("refuses a radius of zero", False)
+except ValueError as exc:
+    check("refuses a radius of zero", "use poly()" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0, 3), (20, 20), (0, 20)], 5)
+    check("refuses a per-point bulge — that is arc_poly()'s job", False)
+except ValueError as exc:
+    check("refuses a per-point bulge — that is arc_poly()'s job",
+          "arc_poly()" in str(exc), str(exc))
+
+section("mirror_poly() states a symmetric outline once")
+s = Sketch()
+mirror_poly(s, [(0, 0), (10, 0), (10, 20), (0, 20)])
+check("the half is drawn, then its reflection", len(s.lines) == 6,
+      f"{len(s.lines)} segments")
+_xs = sorted({round(p.x, 5) for seg in s.lines for p in seg})
+check("  ...so the outline reaches the same distance either side",
+      _xs[0] == -1.0 and _xs[-1] == 1.0, f"{_xs}")
+# A bulge survives the reflection UNCHANGED: mirroring swaps left for right
+# and the return leg is travelled backwards, so the two flips cancel. If the
+# sign were carried over naively the two arcs would bow opposite ways and the
+# "symmetric" outline would be a comma.
+s = Sketch()
+mirror_poly(s, [(0, 10, 2), (5, 0), (0, -10)])
+check("a bulge is mirrored too", len(s.arcs) == 2 and len(s.lines) == 2,
+      f"{len(s.lines)} lines, {len(s.arcs)} arcs")
+_arcmids = sorted((round(a[1].x, 4), round(a[1].y, 4)) for a in s.arcs)
+check("  ...to a genuinely symmetric pair, not two arcs bowing the same way",
+      _arcmids == [(-0.4289, 0.5894), (0.4289, 0.5894)], f"{_arcmids}")
+try:
+    mirror_poly(Sketch(), [(0, 0), (10, 0), (3, 20)])
+    check("refuses a half whose end is off the mirror line", False)
+except ValueError as exc:
+    check("refuses a half whose end is off the mirror line", True)
+    check("  names the offending end and why it matters",
+          "point 2" in str(exc) and "never closes" in str(exc), str(exc))
+try:
+    mirror_poly(Sketch(), [(0, 0), (0, 10), (0, 20)])
+    check("refuses a half lying entirely on the mirror line", False)
+except ValueError as exc:
+    check("refuses a half lying entirely on the mirror line",
+          "encloses nothing" in str(exc), str(exc))
+try:
+    mirror_poly(Sketch(), [(0, 0), (10, 0), (0, 20)], axis="diagonal")
+    check("refuses an axis that is neither x nor y", False)
+except ValueError as exc:
+    check("refuses an axis that is neither x nor y", "'y'" in str(exc), str(exc))
+check("mirroring about x works the same way, one axis over",
+      len(mirror_poly(Sketch(), [(0, 0), (0, 10), (20, 0)],
+                      axis="x").lines) == 4)
+
 
 section("profile_of() explains the real failure")
 try:
@@ -446,4 +666,152 @@ check("an unidentifiable design does not block on that alone",
 check("a blank active name does not block either",
       mismatch({"design_name": "MugProject"}, design_named("")) is None)
 
-raise SystemExit(report(min_checks=75))
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The sketch state was five fields, and none of them said whether it CLOSED
+#
+# name / plane / profile_count / curve_count / is_visible. A profile count is
+# downstream of closure and answers a different question: a sketch with a gap
+# AND a stray circle still reports a profile, and a deliberately open sweep
+# path reports none while being perfectly correct. "8 curves" is the same
+# number for a closed octagon and for eight loose lines.
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class Curve:
+    """A sketch curve with two ends, as a line, an arc or a spline has."""
+
+    def __init__(self, a, b):
+        self.startSketchPoint = types.SimpleNamespace(
+            geometry=types.SimpleNamespace(x=a[0], y=a[1]))
+        self.endSketchPoint = types.SimpleNamespace(
+            geometry=types.SimpleNamespace(x=b[0], y=b[1]))
+
+
+class Closed:
+    """A circle or an ellipse: a real curve, and it has no ends at all."""
+
+    startSketchPoint = None
+    endSketchPoint = None
+
+
+class Curves(list):
+    def __init__(self, items=(), **kinds):
+        super().__init__(items)
+        for name, count in kinds.items():
+            setattr(self, name, types.SimpleNamespace(count=count))
+
+    @property
+    def count(self):
+        return len(self)
+
+
+def sketch_with(curves, profiles=(), **kinds):
+    sk = types.SimpleNamespace()
+    sk.sketchCurves = Curves(curves, **kinds)
+    sk.profiles = list(profiles)
+    return sk
+
+
+section("the curve breakdown says which shapes a sketch can make")
+_sk = sketch_with([], sketchLines=3, sketchArcs=1, sketchCircles=0)
+check("only the kinds actually present are reported",
+      curve_breakdown(_sk) == {"lines": 3, "arcs": 1}, str(curve_breakdown(_sk)))
+_sk = sketch_with([])
+check("a Fusion missing a curve collection costs that line, not the state",
+      curve_breakdown(_sk) == {}, str(curve_breakdown(_sk)))
+check("a sketch that cannot be read at all answers None, never {}",
+      curve_breakdown(types.SimpleNamespace()) is None)
+
+section("open_ends is the closure witness profile_count could not be")
+_closed = sketch_with([Curve((0, 0), (30, 0)), Curve((30, 0), (30, 40)),
+                       Curve((30, 40), (0, 0))])
+check("a loop that meets end to end has no loose ends",
+      open_ends(_closed) == 0, str(open_ends(_closed)))
+_open = sketch_with([Curve((0, 0), (30, 0)), Curve((30, 0), (30, 40)),
+                     Curve((30, 41), (0, 0))])
+check("one endpoint a millimetre out leaves two loose ends",
+      open_ends(_open) == 2, str(open_ends(_open)))
+# A circle has no endpoints at all, and reading that as a failure would report
+# every sketch containing one as broken.
+_ring = sketch_with([Closed(), Closed()])
+check("a sketch of circles has no loose ends — they have no ends",
+      open_ends(_ring) == 0, str(open_ends(_ring)))
+_mixed = sketch_with([Closed(), Curve((0, 0), (10, 0)), Curve((10, 0), (0, 0))])
+check("a circle beside a closed chain is still zero",
+      open_ends(_mixed) == 0, str(open_ends(_mixed)))
+
+
+class Raises:
+    """A closed curve whose end-point members RAISE rather than return None.
+
+    Fusion is not consistent about which of the two a circle does, and the
+    difference is the whole reason that access sits in a try. Reading a raise
+    as "this sketch cannot be measured" would answer None for every sketch
+    with a circle in it — the mutation that does exactly that was MISSED until
+    this class existed, because a fixture returning None takes a different
+    branch entirely.
+    """
+
+    @property
+    def startSketchPoint(self):
+        raise RuntimeError("3 : Bad index parameter")
+
+    @property
+    def endSketchPoint(self):
+        raise RuntimeError("3 : Bad index parameter")
+
+
+_raising = sketch_with([Raises(), Curve((0, 0), (10, 0)),
+                        Curve((10, 0), (0, 0))])
+check("  ...and so is one whose ends RAISE rather than answer None",
+      open_ends(_raising) == 0, str(open_ends(_raising)))
+# TWO CLOSED LOOPS MEETING AT A VERTEX put four curve-ends on one point, and
+# both loops are closed. A test written as "every point is the end of exactly
+# two" reports that as broken — a fault in correct work, and the mutation that
+# writes it was MISSED until this case existed.
+_touching = sketch_with([
+    Curve((0, 0), (10, 0)), Curve((10, 0), (10, 10)), Curve((10, 10), (0, 0)),
+    Curve((10, 10), (20, 10)), Curve((20, 10), (20, 20)),
+    Curve((20, 20), (10, 10))])
+check("two closed loops meeting at one vertex have no loose ends",
+      open_ends(_touching) == 0, str(open_ends(_touching)))
+# NONE IS NOT ZERO, the rule base_footprint_mm2 already follows: a read that
+# silently failed must not report a broken sketch as a closed one.
+check("a sketch whose curves cannot be read answers None, not 0",
+      open_ends(types.SimpleNamespace()) is None)
+
+
+class Unreadable:
+    startSketchPoint = types.SimpleNamespace(geometry=None)
+    endSketchPoint = types.SimpleNamespace(geometry=None)
+
+
+check("  ...and so does one whose geometry cannot be read",
+      open_ends(sketch_with([Unreadable()])) is None)
+
+section("a profile COUNT says a region exists, and nothing about which one")
+
+
+def profile(area_cm2):
+    return types.SimpleNamespace(
+        areaProperties=lambda: types.SimpleNamespace(area=area_cm2))
+
+
+_sk = sketch_with([], profiles=[profile(16.8644)])
+check("the area comes back in mm2, not Fusion's cm2",
+      profile_areas(_sk) == [1686.44], str(profile_areas(_sk)))
+# A text sketch has one region per closed letter loop, so an uncapped list is
+# dozens of numbers in a prompt whose growth is a measured cause of runs
+# failing to finish.
+_many = sketch_with([], profiles=[profile(float(i)) for i in range(1, 20)])
+check("the list is bounded even when the sketch is not",
+      len(profile_areas(_many)) == 6, str(len(profile_areas(_many))))
+check("a sketch with no profiles reports an empty list, not None",
+      profile_areas(sketch_with([])) == [])
+check("a Fusion that cannot measure an area answers None, never a zero area",
+      profile_areas(sketch_with([], profiles=[types.SimpleNamespace()]))
+      is None)
+
+
+raise SystemExit(report(min_checks=125))
