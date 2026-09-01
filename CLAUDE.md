@@ -5983,8 +5983,10 @@ out of that glob: it runs the suite once per check, which is minutes rather
 than seconds, and it is a tool for the moment you ADD a check rather than a
 regression gate.
 
-    python tests/vacuity_sweep.py            # design_checks' findings
-    python tests/vacuity_sweep.py --blocks   # pipeline's prompt blocks
+    python tests/vacuity_sweep.py              # design_checks' findings
+    python tests/vacuity_sweep.py --blocks     # pipeline's prompt blocks
+    python tests/vacuity_sweep.py --preflight  # check_script's objections
+    python tests/vacuity_sweep.py --predicates # bool rules, BOTH directions
     python tests/vacuity_sweep.py --all
 
 Four things are load-bearing:
@@ -6004,6 +6006,12 @@ Four things are load-bearing:
 - **`-B`**, because two edits of the same length within one second leave
   CPython serving the first one's `.pyc` — the trap this file already records
   for mutation-testing `design_checks`.
+- **A boolean rule is swept BOTH WAYS, because one value proves half of it.** A
+  predicate neutered to `False` that nothing notices might still be well
+  covered in the other direction, and this codebase has broken these both ways
+  — `_shares_a_word` was too narrow (`fluted` and `flutes` are the same word
+  and neither is a prefix of the other), the `_SIGNATURE_STOP` list too short.
+  So the neutral value may be a tuple, and for a `-> bool` it has to be.
 
 ### What the first run found
 
@@ -6048,9 +6056,17 @@ branch. The module's assertion floor moved 161 → 169 on a machine with no
 table; the old 161 is exactly what let eight checks disappear without anything
 noticing.
 
-The third target is selected by SIGNATURE rather than by a list of names —
-private, and returning `list[str]` — so a preflight check added later is swept
-the day it lands, which is the only version of this that stays true.
+The third and fourth targets are selected by SIGNATURE rather than by a list
+of names — private and returning `list[str]`, private and returning `bool` —
+so a check added later is swept the day it lands, which is the only version of
+this that stays true.
+
+**The `bool` sweep came back clean, and it is worth recording as a result**:
+all four rules in `design_checks` — `_dims_pinned`, `_shares_a_word`,
+`_meant_to_stand`, `_hollowed` — are noticed in BOTH directions. So are the
+same-shaped rules in `research.py` (`_name_like`,
+`_capitals_mean_something`, `_quote_supports`) and `revise.py` (`_literal`),
+driven the same way. Sixteen mutations, sixteen caught.
 
 ## The two cheatsheets had drifted, and every "both cheatsheets now..." was unchecked
 

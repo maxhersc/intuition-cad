@@ -18,6 +18,7 @@ know which checks they are.
     python tests/vacuity_sweep.py                 # design_checks' findings
     python tests/vacuity_sweep.py --blocks        # pipeline's prompt blocks
     python tests/vacuity_sweep.py --preflight     # llm.py's check_script objections
+    python tests/vacuity_sweep.py --predicates   # design_checks' bool rules, both ways
     python tests/vacuity_sweep.py --all
     python tests/vacuity_sweep.py --only _member_findings
 
@@ -44,6 +45,12 @@ HERE = Path(__file__).resolve().parent
 
 #: (module, name predicate, what the neutered function returns instead).
 #:
+#: The third element may be a TUPLE, and for a boolean predicate it has to be.
+#: One value proves half of it: a guard neutered to `False` that nothing
+#: notices might still be well covered in the other direction, and a rule this
+#: codebase has broken both ways — `_shares_a_word` was too narrow, the
+#: `_SIGNATURE_STOP` list too short — needs asking twice.
+#:
 #: The neutral value has to match what callers expect, or the sweep measures
 #: a TypeError rather than the absence of a finding — every module would go red
 #: and every check would look covered. `*_findings` returns a list of findings;
@@ -69,6 +76,16 @@ TARGETS = {
                   lambda fn: (fn.name.startswith("_")
                               and _returns(fn, "list[str]")),
                   "[]"),
+    # Both directions, because half a sweep proves half a predicate. Selected
+    # by signature again — private, annotated `-> bool` — so a rule added later
+    # is swept the day it lands. `__bool__` is excluded: neutering a
+    # dataclass's own truthiness is a different question from neutering a rule,
+    # and it makes every caller of that object behave arbitrarily.
+    "predicates": ("design_checks.py",
+                   lambda fn: (fn.name.startswith("_")
+                               and fn.name != "__bool__"
+                               and _returns(fn, "bool")),
+                   ("True", "False")),
 }
 
 #: Tried in this order, and the sweep stops at the first module that goes red.
@@ -124,6 +141,7 @@ def imports_cleanly(module_name: str) -> bool:
 
 def sweep(target: str, only: str | None) -> list[tuple[str, str]]:
     filename, wanted, value = TARGETS[target]
+    values = value if isinstance(value, tuple) else (value,)
     path = ROOT / filename
     original = path.read_text()
     module_name = path.stem
@@ -139,17 +157,20 @@ def sweep(target: str, only: str | None) -> list[tuple[str, str]]:
     missed = []
     try:
         for fn in fns:
-            path.write_text(neuter(original, fn, value))
-            if not imports_cleanly(module_name):
-                print(f"  SKIP    {fn.name}  (neutering it breaks the import — "
-                      f"the neutral value is probably wrong for this one)")
-                continue
-            caught = next((m.name for m in test_modules() if not run(m)), None)
-            if caught:
-                print(f"  caught  {fn.name:34} by {caught}")
-            else:
-                print(f"  MISSED  {fn.name:34} nothing went red")
-                missed.append((filename, fn.name))
+            for one in values:
+                label = fn.name if len(values) == 1 else f"{fn.name} -> {one}"
+                path.write_text(neuter(original, fn, one))
+                if not imports_cleanly(module_name):
+                    print(f"  SKIP    {label}  (neutering it breaks the "
+                          f"import — the neutral value is wrong for this one)")
+                    continue
+                caught = next((m.name for m in test_modules() if not run(m)),
+                              None)
+                if caught:
+                    print(f"  caught  {label:38} by {caught}")
+                else:
+                    print(f"  MISSED  {label:38} nothing went red")
+                    missed.append((filename, label))
     finally:
         path.write_text(original)
         if path.read_text() != original:
@@ -165,13 +186,16 @@ def main() -> int:
                     help="sweep pipeline.py's prompt blocks instead")
     ap.add_argument("--preflight", action="store_true",
                     help="sweep llm.py's check_script objections instead")
+    ap.add_argument("--predicates", action="store_true",
+                    help="sweep design_checks' bool rules, BOTH directions")
     ap.add_argument("--all", action="store_true", help="sweep every target")
     ap.add_argument("--only", metavar="NAME", help="sweep one function by name")
     args = ap.parse_args()
 
     targets = (list(TARGETS) if args.all
                else ["blocks"] if args.blocks
-               else ["preflight"] if args.preflight else ["findings"])
+               else ["preflight"] if args.preflight
+               else ["predicates"] if args.predicates else ["findings"])
     missed = []
     for target in targets:
         missed += sweep(target, args.only)
