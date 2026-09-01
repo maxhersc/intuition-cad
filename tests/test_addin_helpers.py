@@ -111,6 +111,7 @@ exec(extract(r"(def _is_planar\(face\):.*?)(?=\ndef _base_footprint_mm2)"), ns)
 exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
 poly, profile_of = ns["_poly"], ns["_profile_of"]
 arc_poly, round_poly = ns["_arc_poly"], ns["_round_poly"]
+round_loop = ns["_round_loop"]
 mirror_poly = ns["_mirror_poly"]
 curve_breakdown, open_ends = ns["_curve_breakdown"], ns["_open_ends"]
 profile_areas = ns["_profile_areas_mm2"]
@@ -327,6 +328,64 @@ try:
 except ValueError as exc:
     check("refuses a per-point bulge — that is arc_poly()'s job",
           "arc_poly()" in str(exc), str(exc))
+
+# A SINGLE RADIUS CANNOT LEAVE A CORNER ALONE, and that is what a revolved
+# half-profile needs: its loop closes by returning down the axis, so two of its
+# corners are the return path rather than the silhouette. Rounding those draws
+# a shape the plan never asked for, and at r=0 the arc can cross the axis and
+# revolve into a solid that self-intersects.
+s = Sketch()
+round_poly(s, [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 5, 5, 0])
+check("a per-corner list rounds only the corners it names",
+      len(s.arcs) == 2, f"{len(s.arcs)} arcs, {len(s.lines)} lines")
+_sq = [(round(pt.x, 5), round(pt.y, 5))
+       for seg in s.lines for pt in seg]
+check("  ...and the corners given 0 stay square, on the outline's own points",
+      (0.0, 0.0) in _sq and (0.0, 2.0) in _sq,
+      f"{sorted(set(_sq))}")
+# Radii differ per corner, so the trims differ too — one number cannot state a
+# heel R3 under a shoulder R8.
+s = Sketch()
+round_poly(s, [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 2, 8, 0])
+_mids = sorted((round(a[1].x, 4), round(a[1].y, 4)) for a in s.arcs)
+# R2 at (20, 0) trims 2 either side, so its arc mid lands at (19.414, 0.586)
+# mm; R8 at (20, 20) trims 8 and lands at (17.657, 17.657). A shared radius
+# would put both the same distance from their corner.
+check("  ...each corner rounded to ITS OWN radius, not a shared one",
+      len(s.arcs) == 2
+      and abs(_mids[0][0] - 1.7657) < 1e-3 and abs(_mids[0][1] - 1.7657) < 1e-3
+      and abs(_mids[1][0] - 1.9414) < 1e-3 and abs(_mids[1][1] - 0.0586) < 1e-3,
+      f"{_mids}")
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [5, 5, 5])
+    check("refuses a per-corner list of the wrong length", False)
+except ValueError as exc:
+    check("refuses a per-corner list of the wrong length",
+          "3 radii" in str(exc) and "4 points" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [5, -1, 5, 0])
+    check("refuses a negative radius in the list", False)
+except ValueError as exc:
+    # ON THE MESSAGE, not merely on something being raised. Without the guard
+    # a negative radius trims the corner BACKWARDS, the outline crosses itself
+    # and arc_poly refuses it two steps later with a message that also happens
+    # to name point 1 — so a check for "point 1" alone passes with the guard
+    # deleted outright. That mutation was MISSED until this said "is negative".
+    check("refuses a negative radius in the list",
+          "is negative" in str(exc) and "point 1" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 0, 0, 0])
+    check("refuses a list that rounds nothing at all", False)
+except ValueError as exc:
+    check("refuses a list that rounds nothing at all",
+          "use poly()" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 18, 18, 0])
+    check("refuses a per-corner pair two corners cannot share", False)
+except ValueError as exc:
+    check("refuses a per-corner pair two corners cannot share", True)
+    check("  names BOTH radii and the pair that would fit",
+          "R18" in str(exc) and "R10.00" in str(exc), str(exc))
 
 section("mirror_poly() states a symmetric outline once")
 s = Sketch()
@@ -889,4 +948,4 @@ finally:
     _dir.cleanup()
 
 
-raise SystemExit(report(min_checks=131))
+raise SystemExit(report(min_checks=139))

@@ -820,8 +820,20 @@ THE PROFILE IS THE DESIGN — everything else is how far it travels
 - A SILHOUETTE WITH STEPS IN IT IS A LIST OF STATIONS, not a description. A
   bottle with a shoulder and a neck, a knob with a collar, a stepped shaft:
   give the radius and the height at every point where the outline changes
-  direction, from the foot upward. Two stations are a straight taper; a curve
-  between two of them is a different thing and has to be said so.
+  direction, from the foot upward. Two stations are a straight taper.
+- AND A RUN BETWEEN TWO STATIONS MAY ITSELF CURVE, which is what lets a
+  silhouette be stepped and curved at once. Say how far the middle of that run
+  stands off the straight line joining its two ends — outward for a swell,
+  inward for a waist — and say it for each run separately. A contour bottle is
+  exactly this and nothing else: a heel that swells, a belly, a waist, a
+  shoulder that swells again, then a straight neck and a lip. Describing that
+  as "an elegant curved profile" leaves the whole form to whoever writes the
+  code, and the arithmetic downstream has nothing to check it against.
+- WHERE TWO RUNS MEET AT AN ANGLE THEY MAKE A HARD RING, and a form that is
+  meant to flow says the radius that softens it. State one radius per corner
+  of the silhouette; a corner deliberately left sharp is a decision worth
+  stating too. This is the same rule as the one above about a radius belonging
+  in the profile, applied to a solid of revolution.
 - AN OUTLINE THAT IS NOT A RECTANGLE, A CIRCLE OR A REGULAR POLYGON IS STILL
   BUILDABLE. Give its corners in order and say which edges bow, and by how
   far out of the straight line between their ends. A shape is not out of reach

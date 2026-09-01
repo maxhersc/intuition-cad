@@ -1396,7 +1396,16 @@ def execute_user_script(script_str, design):
         return sketch
 
     def _round_poly(sketch, points, radius, close=True):
-        """A closed outline whose every corner is rounded to *radius* mm.
+        """Draw the outline `round_loop()` computes, with its corners rounded.
+
+        The geometry is `round_loop()`'s; this is the drawing of it, so the two
+        cannot disagree about where a rounded corner goes.
+        """
+        return _arc_poly(sketch, _round_loop(points, radius, close=close),
+                         close=close)
+
+    def _round_loop(points, radius, close=True):
+        """A closed outline whose corners are rounded to *radius* mm.
 
         EDGE_TREATMENT asks for the outside corners of a part to be rounded,
         and rounding the OUTLINE is not the same job as filleting the solid:
@@ -1415,23 +1424,54 @@ def execute_user_script(script_str, design):
         rounding there is smaller than the tolerance it would be drawn with —
         and a radius that will not fit between two corners is REFUSED, naming
         the largest one that does.
+
+        *radius* is ONE number for every corner, or a SEQUENCE of one radius
+        per point where 0 leaves that corner square. A single number cannot
+        state a heel R3 under a shoulder R8, and — the case that forced this —
+        it cannot leave a corner ALONE. A revolved half-profile closes its loop
+        by returning down the axis, so two of its corners are the return path
+        rather than part of the silhouette; rounding those draws a shape the
+        plan never asked for, and at r=0 the arc can cross the axis outright
+        and revolve into a solid that self-intersects.
         """
-        radius = float(radius)
-        if radius <= 0:
-            raise ValueError(
-                f"round_poly() radius {radius:g} mm must be positive — for "
-                "square corners use poly().")
         raw = []
         for i, point in enumerate(points):
             item = tuple(point)
             if len(item) != 2:
                 raise ValueError(
-                    f"round_poly() point {i} is {point!r}: every point is a "
+                    f"round_loop() point {i} is {point!r}: every point is a "
                     "plain (x, y) pair in mm. A corner radius and a per-edge "
                     "bulge are two different shapes — use arc_poly() to state "
                     "the curves yourself.")
             raw.append((float(item[0]), float(item[1])))
-        problem = _loop_points_problem(raw, close, "round_poly()")
+        # AFTER the points, because the per-corner form is length-checked
+        # against them and because a malformed point is the more useful thing
+        # to be told about first.
+        if isinstance(radius, (int, float)):
+            radii = [float(radius)] * len(raw)
+        else:
+            try:
+                radii = [float(r) for r in radius]
+            except TypeError:
+                raise ValueError(
+                    f"round_loop() radius {radius!r} is neither a number nor "
+                    "a sequence of one radius per point.") from None
+            if len(radii) != len(raw):
+                raise ValueError(
+                    f"round_loop() was given {len(radii)} radii for "
+                    f"{len(raw)} points. A per-corner radius list carries one "
+                    "entry per point, in the same order; use 0 to leave a "
+                    "corner square.")
+        for _i, _r in enumerate(radii):
+            if _r < 0:
+                raise ValueError(
+                    f"round_loop() radius {_r:g} mm at point {_i} is "
+                    "negative. A corner rounds inward or not at all.")
+        if not any(radii):
+            raise ValueError(
+                "round_loop() was given no radius at all — for square corners "
+                "use poly().")
+        problem = _loop_points_problem(raw, close, "round_loop()")
         if problem:
             raise ValueError(problem)
 
@@ -1440,6 +1480,9 @@ def execute_user_script(script_str, design):
         trims = [0.0] * count
         sagittas = [0.0] * count
         for index in range(first, last):
+            radius = radii[index]
+            if not radius:
+                continue                      # asked for square; leave it
             before = raw[(index - 1) % count]
             here = raw[index]
             after = raw[(index + 1) % count]
@@ -1452,7 +1495,7 @@ def execute_user_script(script_str, design):
                 continue                      # already straight; nothing to round
             if interior < 1e-3:
                 raise ValueError(
-                    f"round_poly() point {index} at "
+                    f"round_loop() point {index} at "
                     f"({here[0]:g}, {here[1]:g}) mm doubles back on itself — "
                     "its two edges point the same way, so there is no corner "
                     "to round. Check the point order.")
@@ -1474,14 +1517,15 @@ def execute_user_script(script_str, design):
             span = math.hypot(there[0] - here[0], there[1] - here[1])
             used = trims[index] + trims[nxt]
             if used > span + 1e-9:
-                fits = radius * span / used
+                scale = span / used
                 raise ValueError(
-                    f"round_poly() cannot round to R{radius:g} mm: the corners "
-                    f"at point {index} and point {nxt} would each eat into the "
-                    f"{span:.2f} mm edge between them and meet "
-                    f"({used:.2f} mm of trim for {span:.2f} mm of edge). The "
-                    f"largest radius that fits this outline everywhere is "
-                    f"about R{fits:.2f} mm.")
+                    f"round_loop() cannot round point {index} to "
+                    f"R{radii[index]:g} mm and point {nxt} to R{radii[nxt]:g} "
+                    f"mm: the corners would each eat into the {span:.2f} mm "
+                    f"edge between them and meet ({used:.2f} mm of trim for "
+                    f"{span:.2f} mm of edge). Scaled back to fit, that pair is "
+                    f"about R{radii[index] * scale:.2f} mm and "
+                    f"R{radii[nxt] * scale:.2f} mm.")
 
         built = []
         for index in range(count):
@@ -1498,7 +1542,7 @@ def execute_user_script(script_str, design):
             built.append((here[0] + ux / un * trim, here[1] + uy / un * trim,
                           sagittas[index]))
             built.append((here[0] + vx / vn * trim, here[1] + vy / vn * trim))
-        return _arc_poly(sketch, built, close=close)
+        return built
 
     def _mirror_poly(sketch, points, axis="y"):
         """One HALF of a symmetric outline, drawn as the whole closed loop.
@@ -1629,6 +1673,7 @@ def execute_user_script(script_str, design):
         "poly":        _poly,
         "arc_poly":    _arc_poly,
         "round_poly":  _round_poly,
+        "round_loop":  _round_loop,
         "mirror_poly": _mirror_poly,
         "profile_of":  _profile_of,
     }

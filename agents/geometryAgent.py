@@ -170,7 +170,12 @@ PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
                                       (mm). close=False leaves it open.
   arc_poly(sketch, [(x,y), ...])      the same loop, where a point written
                                       (x, y, bulge) CURVES the edge leaving it
-  round_poly(sketch, [(x,y),...], r)  the same loop with every corner rounded
+  round_poly(sketch, [(x,y),...], r)  the same loop with its corners rounded.
+                                      r is ONE radius, or one PER POINT where
+                                      0 leaves that corner square
+  round_loop([(x,y),...], r)          the same rounded outline as POINTS, and
+                                      nothing drawn — for measuring a profile
+                                      before committing to it
   mirror_poly(sketch, [(x,y),...])    half a symmetric outline, drawn whole
   profile_of(sketch)                  that sketch's ONE profile — it refuses
                                       rather than guess if there are several
@@ -411,6 +416,17 @@ CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
   # It REFUSES a radius two neighbouring corners cannot share and names the
   # largest that fits, so a corner that will not fit is not one that quietly
   # comes out square. A vertex whose edges are already in line is left alone.
+  # ONE RADIUS PER POINT where the corners differ, and 0 LEAVES ONE ALONE:
+  round_poly(s, [(0, 0), (30, 0), (30, 90), (12, 110), (0, 110)], [0, 3, 8, 4, 0])
+  # That last form is what a revolved half-profile needs. Its loop closes by
+  # returning down the axis, so the corners at r=0 are the return path rather
+  # than any part of the silhouette: rounding them draws a shape you did not
+  # ask for, and an arc at r=0 crosses the axis and revolves into a solid that
+  # passes through itself.
+  # round_loop() is the same computation returning the POINTS instead of
+  # drawing them, for when you want to measure the outline first:
+  #   loop = round_loop([(0,0), (30,0), (30,90), (0,90)], [0, 3, 3, 0])
+  #   arc_poly(s, loop)
 
   ── mirror_poly: half a symmetric outline, drawn whole ──
   # BOTH ENDS of the half must sit ON the mirror line — they are where the

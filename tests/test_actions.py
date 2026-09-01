@@ -2236,6 +2236,20 @@ check("every cut counts the holes through the part, before and after",
 # FORMULA does.
 _addin = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
           / "ai_CAD_action_runner.py").read_text()
+
+
+def _extract_addin(pattern, dedent=4):
+    """One nested helper lifted out of the add-in source, ready to exec.
+
+    The add-in cannot be imported outside Fusion, so its helpers are read as
+    text — the idiom `tests/test_addin_helpers.py` already uses. Reading the
+    REAL one matters here: a template that asserts a volume against a fake
+    rounding proves nothing about the rounding that ships.
+    """
+    body = re.search(pattern, _addin, re.S).group(1)
+    return "\n".join(line[dedent:] if line.startswith(" " * dedent) else line
+                      for line in body.splitlines())
+
 _addin_genus = next(n for n in ast.walk(ast.parse(_addin))
                     if isinstance(n, ast.FunctionDef) and n.name == "_genus")
 _tmpl_genus = next(n for n in ast.walk(ast.parse(fusion_actions.GENUS_FN))
@@ -3969,46 +3983,177 @@ except fusion_actions.ActionError as exc:
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("revolve_outline turns a silhouette nothing else could state")
-# revolve_profile is ONE frustum and revolve_curved_profile is ONE curve, so a
-# silhouette with steps in it — a bottle with a shoulder and a neck, a stepped
-# shaft, a knob with a collar — was not expressible. A revolved straight
-# segment is a conical frustum with a closed-form volume, so the whole
-# silhouette's volume is exact and the check can be an equality.
+# revolve_profile is ONE frustum and revolve_curved_profile is ONE curve from
+# foot to rim, so a silhouette that is BOTH stepped AND curved — a contour
+# bottle's heel, belly, waist, shoulder, neck and lip — was not expressible at
+# all. The station list now carries a per-run bulge, and the reason it could
+# not before was never Fusion: it was that a frustum sum says nothing about an
+# arc, so a curved silhouette could not be CHECKED, and this catalog does not
+# ship a body-maker that cannot assert its own outcome.
+
+# ── the closed form, executed rather than read ──────────────────────────────
+# Green's theorem gives V = pi * |contour of x^2 dy| over the drawn loop. These
+# are the textbook solids: the sphere exercises an arc through a half turn and
+# the torus is the one that checks the arc term ON ITS OWN, since Pappus gives
+# its volume without any of this arithmetic.
+_vol_ns = {"math": math}
+exec(fusion_actions.REVOLVE_VOLUME_FN, _vol_ns)                  # noqa: S102
+_revolved_volume = _vol_ns["_revolved_volume"]
+_loop_min_x = _vol_ns["_loop_min_x"]
+for _name, _loop, _want in (
+        ("cylinder R20 H50", [(0, 0), (20.0, 0), (20.0, 50.0), (0, 50.0)],
+         math.pi * 400 * 50),
+        ("cone R20 H50", [(0, 0), (20.0, 0), (0, 50.0)],
+         math.pi * 400 * 50 / 3),
+        ("frustum R20->R10", [(0, 0), (20.0, 0), (10.0, 50.0), (0, 50.0)],
+         math.pi * 50 / 3 * (400 + 200 + 100)),
+        ("sphere R15 (one arc, half a turn)",
+         [(0.0, 0.0), (0.0, 30.0, 15.0)], 4.0 / 3.0 * math.pi * 15 ** 3),
+        ("torus r5 about R30 (Pappus, independent of all of this)",
+         [(30.0, -5.0, 5.0), (30.0, 5.0, 5.0)],
+         2 * math.pi * 30 * math.pi * 25)):
+    _got = _revolved_volume(_loop)
+    check(f"the shipped closed form is exact for a {_name}",
+          abs(_got - _want) < 1e-6 * _want, f"{_got:.6f} vs {_want:.6f}")
+
+# The arc arithmetic has to be the ADD-IN'S OWN, or the template asserts
+# against a shape nobody drew — the drift `GENUS_FN` is compared for.
+_addin_arc = next(n for n in ast.walk(ast.parse(_addin))
+                  if isinstance(n, ast.FunctionDef) and n.name == "_arc_geometry")
+_tmpl_arc = next(n for n in ast.walk(ast.parse(fusion_actions.ARC_GEOMETRY_FN))
+                 if isinstance(n, ast.FunctionDef) and n.name == "_arc_geometry")
+
+
+def _no_docstring(fn):
+    """The function's statements with a leading docstring dropped."""
+    body = list(fn.body)
+    if body and isinstance(body[0], ast.Expr) \
+            and isinstance(body[0].value, ast.Constant) \
+            and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return "\n".join(ast.unparse(stmt) for stmt in body)
+
+
+check("  ...and its arc geometry is the add-in's, not a second copy of it",
+      _no_docstring(_tmpl_arc) == _no_docstring(_addin_arc),
+      f"template:\n{_no_docstring(_tmpl_arc)}\n\nadd-in:\n{_no_docstring(_addin_arc)}")
+
+# A bulge that swings the silhouette across the axis revolves into a solid
+# passing through itself. Every STATION can be on or outside the axis and the
+# arc between two of them still dip past it, which is why this is measured on
+# the loop rather than on the numbers the plan stated.
+check("an arc dipping past the axis between two good stations is found",
+      _loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -14.0), (0, 40.0)])[0] < -1e-6,
+      f"{_loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -14.0), (0, 40.0)])}")
+check("  ...and a waist that stays clear of it is not",
+      _loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -4.0), (0, 40.0)])[0] >= -1e-9,
+      f"{_loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -4.0), (0, 40.0)])}")
+
+# ── the real loop helpers, so the volume is measured on the real rounding ───
+_helper_ns = {"math": math}
+exec(_extract_addin(r"(    _ARC_MIN_BULGE_MM = .*?)(?=\n    def _round_poly)"),
+     _helper_ns)                                                 # noqa: S102
+exec(_extract_addin(r"(    def _round_poly\(.*?)(?=\n    def _mirror_poly)"),
+     _helper_ns)                                                 # noqa: S102
+exec(_extract_addin(r"(    def _loop_points_problem\(.*?)(?=\n    def _profile_of)"),
+     _helper_ns)                                                 # noqa: S102
+_round_loop = _helper_ns["_round_loop"]
+
+
+def _numeric_loop_volume(loop, per_arc=4000):
+    """The same volume by a route that shares no arithmetic with the shipped
+    one: sample every edge into a dense polyline and integrate pi x^2 dy.
+
+    A second, independent statement of the same fact — the idiom
+    `test_knowledge_consistency` uses on the family table. If the two disagree
+    it says one of them is wrong without saying which, and the textbook solids
+    above are what settle it.
+
+    It reads the loop the template actually DREW rather than the stations it
+    was given, which is what lets it check the rounded case too: a corner
+    radius changes the solid, and a stub feeding back the volume of the
+    unrounded stations would fail a correct rounding and pass a broken one.
+    """
+    pts = [(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0)
+           for p in loop]
+    dense = []
+    for i in range(len(pts)):
+        a3, b3 = pts[i], pts[(i + 1) % len(pts)]
+        bulge = a3[2]
+        if not bulge:
+            dense.append((a3[0], a3[1]))
+            continue
+        a, b = (a3[0], a3[1]), (b3[0], b3[1])
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        chord = math.hypot(dx, dy)
+        ux, uy = dx / chord, dy / chord
+        nx, ny = -uy, ux
+        half = chord / 2.0
+        radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+        offset = (bulge * bulge - half * half) / (2.0 * bulge)
+        cx = (a[0] + b[0]) / 2.0 + nx * offset
+        cy = (a[1] + b[1]) / 2.0 + ny * offset
+        mid = ((a[0] + b[0]) / 2.0 + nx * bulge, (a[1] + b[1]) / 2.0 + ny * bulge)
+
+        def _ang(p, _cx=cx, _cy=cy):
+            return math.atan2(p[1] - _cy, p[0] - _cx)
+
+        def _wrap(t):
+            return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+        start = _ang(a)
+        to_end = _wrap(_ang(b) - start)
+        to_mid = _wrap(_ang(mid) - start)
+        if to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0) \
+                or abs(to_mid) > abs(to_end):
+            to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+        for k in range(per_arc):
+            t = start + to_end * k / per_arc
+            dense.append((cx + radius * math.cos(t), cy + radius * math.sin(t)))
+    dense.append(dense[0])
+    return abs(sum(
+        math.pi / 3.0 * (dense[i + 1][1] - dense[i][1])
+        * (dense[i][0] ** 2 + dense[i][0] * dense[i + 1][0] + dense[i + 1][0] ** 2)
+        for i in range(len(dense) - 1)))
 
 
 def _run_revolve_outline(volume=None, landed=None, **over):
     args = {**SAMPLE["revolve_outline"], **over}
-    pts, printed = [], []
+    loop, printed = [], []
     rendered = fusion_actions.render(fusion_actions.get("revolve_outline"), args)
     stations = (args["stations_mm"] if not isinstance(args["stations_mm"], str)
                 else [tuple(float(n) for n in g.split(","))
                       for g in args["stations_mm"].split(";")])
-    honest = abs(sum(
-        math.pi / 3.0 * (stations[i + 1][1] - stations[i][1])
-        * (stations[i][0] ** 2 + stations[i][0] * stations[i + 1][0]
-           + stations[i + 1][0] ** 2)
-        for i in range(len(stations) - 1)))
     zs = [s[1] for s in stations]
     lo, hi = landed if landed else (min(zs), max(zs))
 
     body = _Stub()
     body.name = ""
     body.boundingBox.minPoint.z, body.boundingBox.maxPoint.z = lo / 10.0, hi / 10.0
-    body.physicalProperties.volume = (
-        (volume if volume is not None else honest) / 1000.0)
     feat = _Stub()
     feat.bodies.item = lambda _i: body
     root = _Stub()
     root.features.revolveFeatures.add = lambda _inp: feat
+
+    def _drew(_sk, points, **_kw):
+        # The body Fusion "built" is the loop that was actually drawn, measured
+        # by the independent integrator. A stub that answered with the
+        # template's own `expected` would make the volume assertion circular.
+        loop.extend(tuple(x) for x in points)
+        body.physicalProperties.volume = (
+            (volume if volume is not None else _numeric_loop_volume(loop))
+            / 1000.0)
+
     env = {"root": root, "adsk": _Stub(), "math": math,
-           "poly": lambda _sk, p: pts.extend(p),
+           "arc_poly": _drew,
+           "round_loop": _round_loop,
            "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
            "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
     try:
-        exec(compile(rendered, "<revolve_outline>", "exec"), env)
+        exec(compile(rendered, "<revolve_outline>", "exec"), env)  # noqa: S102
     except Exception as exc:                                     # noqa: BLE001
-        return pts, printed, exc
-    return pts, printed, None
+        return loop, printed, exc
+    return loop, printed, None
 
 
 _pts, _l, _err = _run_revolve_outline()
@@ -4017,10 +4162,11 @@ check("a four-station bottle silhouette builds", _err is None, f"{_err}")
 # sketch-Y. This is the sign that hung every revolve_profile body below the
 # origin for months and built a water bottle with its neck at the bottom.
 check("  ...with every stated height sketched at NEGATIVE sketch-y",
-      _err is None and [y for _x, y in _pts][:4] == [0.0, -120.0, -150.0, -180.0],
+      _err is None and [p[1] for p in _pts][:4] == [0.0, -120.0, -150.0, -180.0],
       f"{_pts}")
 check("  ...and the axis return closing the loop at r=0",
-      _err is None and _pts[-2:] == [(0.0, -180.0), (0.0, 0.0)], f"{_pts[-2:]}")
+      _err is None and [tuple(p) for p in _pts[-2:]] == [(0.0, -180.0), (0.0, 0.0)],
+      f"{_pts[-2:]}")
 check("  ...reporting the exact volume the stations describe",
       _err is None and any("of an expected" in ln for ln in _l), f"{_l}")
 _d, _l, _err = _run_revolve_outline(volume=100.0)
@@ -4041,15 +4187,91 @@ check("a silhouette lying entirely on the axis is refused",
 _d, _l, _err = _run_revolve_outline(stations_mm="30,50; 24,50; 10,50")
 check("a silhouette with no height is refused",
       _err is not None and "no thickness" in str(_err), f"{_err}")
-_d, _l, _err = _run_revolve_outline(stations_mm="30,0; 30,120,6; 14,150")
-check("a BULGE is refused here, and points at the action that takes one",
-      _err is not None and "revolve_curved_profile" in str(_err), f"{_err}")
 # A profile that closes ON the axis must not be refused for repeating a point:
 # poly() rejects a zero-length segment, correctly, and a cone's apex sits at
 # exactly the corner the axis return would add.
 _pts, _l, _err = _run_revolve_outline(stations_mm="30,0; 20,60; 0,90")
 check("a silhouette that closes at r=0 does not repeat the axis point",
-      _err is None and len(_pts) == len(set(_pts)), f"{_pts}")
+      _err is None and len({tuple(p) for p in _pts}) == len(_pts), f"{_pts}")
+
+# ── THE CONTOUR BOTTLE, which is the whole reason any of this changed ───────
+# Heel, swelling belly, waist, shoulder, neck, lip: three curved runs and three
+# straight ones in one silhouette. Neither of the other two revolve actions can
+# state it, and before the bulge landed this action REFUSED it outright.
+_COKE = "27,0; 31,18,2.5; 30,60,-3.5; 32,120,4; 13,168; 13,193"
+_pts, _l, _err = _run_revolve_outline(stations_mm=_COKE)
+check("a silhouette that is BOTH stepped and curved builds", _err is None,
+      f"{_err}")
+check("  ...drawing one arc per bulged run and lines for the rest",
+      _err is None and sum(1 for p in _pts if len(p) > 2 and p[2]) == 3,
+      f"{[p for p in _pts if len(p) > 2 and p[2]]}")
+# The volume the template computed had to survive being compared against a
+# dense numerical integration that shares none of its arithmetic — a frustum
+# sum would be out by the whole of the curve.
+_stations = [tuple(float(n) for n in g.split(",")) for g in _COKE.split(";")]
+_numeric = _numeric_loop_volume(_pts)
+_frustum = abs(sum(
+    math.pi / 3.0 * (_stations[i + 1][1] - _stations[i][1])
+    * (_stations[i][0] ** 2 + _stations[i][0] * _stations[i + 1][0]
+       + _stations[i + 1][0] ** 2)
+    for i in range(len(_stations) - 1)))
+check("  ...and it is checked against a volume that includes the curves",
+      _err is None and abs(_numeric - _frustum) > 0.005 * _numeric,
+      f"curved {_numeric:.1f} vs chord-only {_frustum:.1f} — if these agreed, "
+      f"the old frustum sum would have been check enough and the tolerance "
+      f"would be doing the work instead of the arithmetic")
+# THE SIGN IS THE WHOLE THING, exactly as it is for revolve_curved_profile.
+# arc_poly's bulge is signed to the LEFT of travel and this template mirrors
+# the height axis, so a template that "corrected" for the mirror would bow
+# every curve the wrong way — building a waist where a belly was asked for,
+# cleanly, with a plausible bounding box.
+_belly = _run_revolve_outline(stations_mm="20,0; 20,100,6; 20,200")[1]
+_waist = _run_revolve_outline(stations_mm="20,0; 20,100,-6; 20,200")[1]
+_straight = math.pi * 20.0 ** 2 * 200.0
+check("a POSITIVE bulge swells the body outward, a negative one waists it in",
+      float(_belly[0].split()[2]) > _straight > float(_waist[0].split()[2]),
+      f"belly {_belly[0]} / straight {_straight:.1f} / waist {_waist[0]}")
+
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0,3; 30,0; 30,50")
+check("a bulge on a horizontal STEP is refused — there is no outward there",
+      _err is not None and "flat ring" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 25,20; 30,50,3")
+check("a bulge on the LAST station is refused — no run leaves it",
+      _err is not None and "nothing leaves it" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="10,0; 10,40,-14; 10,80")
+check("a bulge swinging the silhouette across the axis is refused",
+      _err is not None and "PAST the axis" in str(_err), f"{_err}")
+
+# ── corner radii, which is the other half of a silhouette that flows ────────
+_sharp = _run_revolve_outline(stations_mm="30,0; 30,100; 12,120; 12,150")
+_round = _run_revolve_outline(stations_mm="30,0; 30,100; 12,120; 12,150",
+                              corner_r_mm=6)
+check("corner_r_mm rounds the silhouette's corners into the profile",
+      _round[2] is None
+      and sum(1 for p in _round[0] if len(p) > 2 and p[2]) == 4,
+      f"{_round[2] or _round[0]}")
+# THE AXIS CORNERS MUST STAY SQUARE. They are the loop's return path rather
+# than any part of the silhouette; rounding them draws a shape the plan never
+# asked for, and at r=0 the arc crosses the axis and revolves into a solid that
+# passes through itself. A single shared radius could not have left them alone,
+# which is why round_loop grew a per-corner form.
+_axis_pts = [p for p in _round[0] if abs(p[0]) < 1e-9]
+check("  ...and leaves every corner ON THE AXIS square",
+      _round[2] is None and len(_axis_pts) == 2
+      and all(len(p) == 2 or not p[2] for p in _axis_pts), f"{_axis_pts}")
+check("  ...taking real material off, and not much of it",
+      _round[2] is None and _sharp[2] is None
+      and 0 < (float(_sharp[1][0].split()[2]) - float(_round[1][0].split()[2]))
+      < 0.05 * float(_sharp[1][0].split()[2]),
+      f"sharp {_sharp[1][0]} / rounded {_round[1][0]}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 25,40,3; 25,80",
+                                    corner_r_mm=4)
+check("a corner radius and per-run bulges together are refused",
+      _err is not None and "State one or the other" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 22,20; 20,40",
+                                    corner_r_mm=-2)
+check("a negative corner radius is refused",
+      _err is not None and "cannot be negative" in str(_err), f"{_err}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════

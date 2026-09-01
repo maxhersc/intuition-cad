@@ -485,6 +485,131 @@ def _genus_of(_b):
         return None
 """
 
+#: The add-in's own arc arithmetic, inlined because a template is standalone
+#: and has nowhere to import from — the bargain `GENUS_FN` already makes. A
+#: template that computed an arc differently from the helper DRAWING that arc
+#: would assert against a shape nobody built, so `test_actions` compares the
+#: two as ASTs.
+ARC_GEOMETRY_FN = """\
+def _arc_geometry(a, b, bulge):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    chord = math.hypot(dx, dy)
+    ux, uy = dx / chord, dy / chord
+    nx, ny = -uy, ux                       # left normal
+    mid = ((a[0] + b[0]) / 2.0 + nx * bulge,
+           (a[1] + b[1]) / 2.0 + ny * bulge)
+    half = chord / 2.0
+    radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+    offset = (bulge * bulge - half * half) / (2.0 * bulge)
+    centre = ((a[0] + b[0]) / 2.0 + nx * offset,
+              (a[1] + b[1]) / 2.0 + ny * offset)
+    return mid, centre, radius
+"""
+
+#: The EXACT volume of a closed sketch loop revolved about the sketch's y axis.
+#:
+#: Every revolve template in this catalog asserts its own outcome against a
+#: closed-form volume, because a revolve that came out mirrored, collapsed to
+#: its chord or drawn at a tenth scale BUILDS CLEANLY and reports success —
+#: this file's most expensive shape. `revolve_profile` and the old
+#: `revolve_outline` could do that by summing conical frustums, which is exact
+#: for straight segments and says nothing about an arc. So a curved silhouette
+#: could not be checked at all, and that was the reason `revolve_outline`
+#: refused a bulge outright rather than a fact about what Fusion can revolve.
+#:
+#: Green's theorem closes it. The first moment of the enclosed area about the
+#: axis is the contour integral of x^2/2 dy, so V = pi * |contour of x^2 dy| —
+#: and that integral is elementary for BOTH edge kinds arc_poly can draw:
+#:
+#:   straight  (y1 - y0) * (x0^2 + x0*x1 + x1^2) / 3    (the frustum formula)
+#:   arc       R * [cx^2 sin t + cx R (t + sin 2t / 2)
+#:                  + R^2 (sin t - sin^3 t / 3)]  over the swept angle
+#:
+#: Verified against a cylinder, a cone, a frustum, a sphere and a torus, all to
+#: within 1e-6 relative — the torus being the one that checks the arc term on
+#: its own, since Pappus gives its volume independently.
+#:
+#: It takes the loop in SKETCH coordinates rather than in (radius, height)
+#: stations, deliberately: the bulge sign is defined relative to the direction
+#: of travel, and mirroring the height axis flips handedness. Measuring the
+#: loop that is actually DRAWN means the arithmetic and the drawing cannot
+#: disagree about which way a curve bows.
+REVOLVE_VOLUME_FN = ARC_GEOMETRY_FN + """\
+def _arc_sweep(a, b, bulge):
+    # Centre, radius, start angle and SIGNED sweep of the arc as drawn. The
+    # arc is the way round that PASSES THROUGH the midpoint — the add-in's own
+    # rule, because a bulge past a semicircle sweeps the long way and reading
+    # it as the short way describes a curve on the wrong side of the chord.
+    mid, centre, radius = _arc_geometry(a, b, bulge)
+    cx, cy = centre
+
+    def _ang(p):
+        return math.atan2(p[1] - cy, p[0] - cx)
+
+    def _wrap(t):
+        return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+    start = _ang(a)
+    to_end = _wrap(_ang(b) - start)
+    to_mid = _wrap(_ang(mid) - start)
+    if to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0) \
+            or abs(to_mid) > abs(to_end):
+        to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+    return centre, radius, start, to_end
+
+
+def _revolved_volume(loop):
+    total = 0.0
+    n = len(loop)
+    for _i in range(n):
+        a, b = loop[_i], loop[(_i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        x0, y0, x1, y1 = a[0], a[1], b[0], b[1]
+        if not bulge:
+            total += (y1 - y0) * (x0 * x0 + x0 * x1 + x1 * x1) / 3.0
+            continue
+        centre, radius, start, to_end = _arc_sweep((x0, y0), (x1, y1), bulge)
+        cx = centre[0]
+
+        def _F(t, _cx=cx, _r=radius):
+            return _r * (_cx * _cx * math.sin(t)
+                         + _cx * _r * (t + math.sin(2.0 * t) / 2.0)
+                         + _r * _r * (math.sin(t) - math.sin(t) ** 3 / 3.0))
+
+        total += _F(start + to_end) - _F(start)
+    return abs(math.pi * total)
+
+
+def _loop_min_x(loop):
+    # (smallest x anywhere on the loop, the edge it happens on). A silhouette
+    # is measured OUT from the axis, so a loop reaching x < 0 revolves into a
+    # solid that passes through itself — which Fusion may well build. The
+    # STATIONS are checked one by one before this; what this adds is the arc
+    # BETWEEN two perfectly good stations, whose deepest point is nowhere in
+    # the numbers the plan stated.
+    best, where = None, 0
+    n = len(loop)
+    for _i in range(n):
+        a, b = loop[_i], loop[(_i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        candidates = [a[0], b[0]]
+        if bulge:
+            centre, radius, start, to_end = _arc_sweep(
+                (a[0], a[1]), (b[0], b[1]), bulge)
+            # x = cx + R cos t is smallest at t = pi, so the arc dips below its
+            # own endpoints only when the sweep actually crosses that angle.
+            lo = min(start, start + to_end)
+            hi = max(start, start + to_end)
+            k = math.ceil((lo - math.pi) / (2.0 * math.pi))
+            if lo <= math.pi + 2.0 * math.pi * k <= hi:
+                candidates.append(centre[0] - radius)
+        here = min(candidates)
+        if best is None or here < best:
+            best, where = here, _i
+    return best, where
+"""
+
+
 # ── the catalog ──────────────────────────────────────────────────────────────
 #
 # Seeded from the operations the logged builds actually attempted, and no
@@ -3410,19 +3535,30 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
     Action(
         id="revolve_outline",
         purpose="Revolve an arbitrary half-profile — any number of (radius, "
-                "height) stations — into a solid of revolution.",
-        planner_note="`revolve_profile` is a straight frustum and "
-                     "`revolve_curved_profile` is one continuous curve; "
-                     "neither can build a silhouette with STEPS in it — a "
-                     "bottle with a shoulder and a neck, a knob with a "
-                     "collar, a stepped shaft, a foot ring. State the "
-                     "stations as `radius,height; radius,height; ...` in mm, "
-                     "from the FOOT upward, with the height as the real "
-                     "height above the table: the action puts them the right "
-                     "way up, which is the sign convention that built a water "
-                     "bottle inside out. Give the foot a real radius — a "
-                     "profile taken to r=0 at the bottom is a cone standing "
-                     "on its point.",
+                "height) stations, straight or CURVED between them — into a "
+                "solid of revolution.",
+        planner_note="THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED AND "
+                     "CURVED, which is most real vessels and was until now "
+                     "not expressible at all: `revolve_profile` is one "
+                     "straight frustum and `revolve_curved_profile` is a "
+                     "single curve from foot to rim, so a contour bottle — "
+                     "heel, swelling belly, waist, shoulder, neck, lip — fell "
+                     "between the two. State the stations as "
+                     "`radius,height; radius,height; ...` in mm, from the "
+                     "FOOT upward, with the height as the real height above "
+                     "the table: the action puts them the right way up, which "
+                     "is the sign convention that built a water bottle inside "
+                     "out. Put a THIRD number on a station to CURVE the run "
+                     "between it and the next one — that number is the bulge "
+                     "in mm, how far the middle of the run stands off the "
+                     "straight line joining the two, POSITIVE swelling "
+                     "outward and NEGATIVE waisting in, the same word and the "
+                     "same sign `revolve_curved_profile` uses. State "
+                     "corner_r_mm instead to round every corner of the "
+                     "silhouette by one radius — a heel that is not a sharp "
+                     "ring, a shoulder that flows into the neck. Give the "
+                     "foot a real radius: a profile taken to r=0 at the "
+                     "bottom is a cone standing on its point.",
         expect="one new solid body standing on the lowest station and "
                "reaching the highest, whose volume is exactly the solid the "
                "stations describe",
@@ -3431,72 +3567,131 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
             Slot("body_name", "name", "name to give the new body"),
             Slot("stations_mm", "points",
                  "the silhouette as `radius,height; radius,height; ...` in "
-                 "mm, from the foot upward"),
+                 "mm, from the foot upward; a third number on a station is "
+                 "the outward bulge of the run leaving it"),
+            Slot("corner_r_mm", "coord",
+                 "round every corner of the silhouette to this radius; omit "
+                 "for sharp corners. Not usable together with per-station "
+                 "bulges — state one or the other",
+                 required=False, default=0.0),
         ),
         template='''\
 import math
+''' + REVOLVE_VOLUME_FN + '''\
 stations = [tuple(p) for p in {stations_mm}]
-if any(len(p) > 2 and p[2] for p in stations):
+corner_r = float({corner_r_mm})
+prof = [(float(p[0]), float(p[1]), (float(p[2]) if len(p) > 2 else 0.0))
+        for p in stations]
+if corner_r < 0:
     raise ValueError(
-        "revolve_outline joins its stations with STRAIGHT segments, so a "
-        "bulge on one means nothing here. For a silhouette that curves "
-        "between two diameters use revolve_curved_profile; for one that "
-        "steps, give it more stations")
-prof_pts = [(float(p[0]), float(p[1])) for p in stations]
-for _i, (_r, _z) in enumerate(prof_pts):
+        f"corner_r_mm {corner_r_mm} cannot be negative — a corner rounds "
+        f"inward or not at all")
+# ONE OR THE OTHER, the rule `extrude_outline` already sets. A corner radius is
+# a tangent arc computed from the two STRAIGHT edges meeting at the corner, so
+# there is no defined answer for a corner where one of those edges is itself an
+# arc. Say which shape you meant.
+if corner_r and any(_b for _r, _z, _b in prof):
+    raise ValueError(
+        f"corner_r_mm {corner_r_mm} rounds every corner of a straight-sided "
+        f"silhouette, and these stations already carry bulges "
+        f"({{[_b for _r, _z, _b in prof if _b]}}). State one or the other: "
+        f"put the curve in as bulges if the runs differ, or drop the bulges "
+        f"and round the corners")
+for _i, (_r, _z, _b) in enumerate(prof):
     if _r < 0:
         raise ValueError(
             f"station {{_i}} has radius {{_r}} mm. A half-profile is measured "
             f"OUT from the axis, so every radius is zero or more — a negative "
             f"one is the profile written on the wrong side of the axis")
-for _i in range(len(prof_pts) - 1):
-    if prof_pts[_i + 1][1] < prof_pts[_i][1] - 1e-9:
+for _i in range(len(prof) - 1):
+    if prof[_i + 1][1] < prof[_i][1] - 1e-9:
         raise ValueError(
-            f"station {{_i + 1}} sits at height {{prof_pts[_i + 1][1]}} mm, "
-            f"BELOW station {{_i}} at {{prof_pts[_i][1]}} mm. State the "
+            f"station {{_i + 1}} sits at height {{prof[_i + 1][1]}} mm, "
+            f"BELOW station {{_i}} at {{prof[_i][1]}} mm. State the "
             f"silhouette from the foot upward; two stations at the same "
             f"height are a horizontal step and are fine")
-if max(_r for _r, _z in prof_pts) <= 0:
+# A BULGE IS SIGNED OUTWARD, and "outward" is only defined while the run is
+# going somewhere in height. On a horizontal step the run is purely radial, its
+# two sides are up and down rather than in and out, and a plan asking to curve
+# one has almost certainly meant to round the corner instead.
+for _i in range(len(prof) - 1):
+    if prof[_i][2] and abs(prof[_i + 1][1] - prof[_i][1]) < 1e-9:
+        raise ValueError(
+            f"station {{_i}} bulges {{prof[_i][2]}} mm into a run that ends at "
+            f"the same height {{prof[_i][1]}} mm. That step is a flat ring, so "
+            f"there is no outward for the bulge to mean — round the corner "
+            f"with corner_r_mm, or give the two stations different heights")
+# The last station's bulge would belong to the run LEAVING it, and what leaves
+# the last station is the return down the axis rather than any silhouette.
+if prof[-1][2]:
+    raise ValueError(
+        f"the last station carries a bulge of {{prof[-1][2]}} mm, but nothing "
+        f"leaves it — a bulge curves the run from its own station to the NEXT "
+        f"one. Put it on the station below, or add the station it was meant "
+        f"to curve towards")
+if max(_r for _r, _z, _b in prof) <= 0:
     raise ValueError("every station is on the axis — there is nothing to turn")
-z_lo = min(_z for _r, _z in prof_pts)
-z_hi = max(_z for _r, _z in prof_pts)
+z_lo = min(_z for _r, _z, _b in prof)
+z_hi = max(_z for _r, _z, _b in prof)
 if z_hi - z_lo <= 0:
     raise ValueError(
         f"every station is at height {{z_lo}} mm, so the profile is a flat "
         f"line and revolving it makes a disc with no thickness")
-# EXACT, because a revolved straight segment is a conical frustum and its
-# volume is closed-form. Summing the signed frustum between consecutive
-# stations gives the solid the silhouette describes, and the axis return
-# contributes nothing because its radius is zero.
-expected = 0.0
-for _i in range(len(prof_pts) - 1):
-    _r0, _z0 = prof_pts[_i]
-    _r1, _z1 = prof_pts[_i + 1]
-    expected += (math.pi / 3.0 * (_z1 - _z0)
-                 * (_r0 * _r0 + _r0 * _r1 + _r1 * _r1))
-expected = abs(expected)
-if expected <= 0:
-    raise ValueError(
-        "the stations enclose no volume once revolved — check the radii")
-sk = root.sketches.add(root.xZConstructionPlane)
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height above the table is a
 # NEGATIVE sketch-Y. Getting this backwards hangs the body below the origin,
 # which is invisible on a single untapered piece and destructive the moment a
 # second one stacks on it — it is what built a water bottle with its neck at
 # the bottom, and every measured check passed that part.
-loop = [(_r, -_z) for _r, _z in prof_pts]
+#
+# THE MIRROR IS ALSO WHY THE BULGE PASSES THROUGH UNTOUCHED. arc_poly's bulge
+# is signed to the LEFT of travel; travelling from a station to a higher one
+# means travelling in -y here, whose left normal is +x — straight out from the
+# axis. So "left of travel" and "outward" are the same direction for every run
+# this action draws, and negating the bulge to "correct" for the mirror is what
+# would put the curve on the wrong side.
+loop = [(_r, -_z, _b) for _r, _z, _b in prof]
 # Return down the axis. A station already ON the axis must not be repeated:
 # poly() refuses a zero-length segment, correctly, and that would refuse a
 # perfectly good profile whose top or bottom closes at r=0.
-for _corner in ((0.0, -z_hi), (0.0, -z_lo)):
+for _corner in ((0.0, -z_hi, 0.0), (0.0, -z_lo, 0.0)):
     if abs(loop[-1][0] - _corner[0]) > 1e-9 or abs(loop[-1][1] - _corner[1]) > 1e-9:
         loop.append(_corner)
 if abs(loop[-1][0] - loop[0][0]) < 1e-9 and abs(loop[-1][1] - loop[0][1]) < 1e-9:
     loop.pop()
-poly(sk, loop)
-prof = profile_of(sk)
+if corner_r:
+    # PER CORNER, and every corner ON THE AXIS gets ZERO. A single radius
+    # rounds the whole loop, and the two corners closing it are the return path
+    # rather than any part of the silhouette: rounding them draws a shape the
+    # plan never asked for, and at r=0 the arc crosses the axis outright and
+    # revolves into a solid that passes through itself.
+    radii = [corner_r if abs(_pt[0]) > 1e-9 else 0.0 for _pt in loop]
+    if not any(radii):
+        raise ValueError(
+            f"corner_r_mm {corner_r_mm} has no corner to round — every "
+            f"station sits on the axis")
+    loop = round_loop([(_x, _y) for _x, _y, _b in loop], radii)
+else:
+    loop = [(_x, _y, _b) if _b else (_x, _y) for _x, _y, _b in loop]
+# EXACT for both edge kinds — see REVOLVE_VOLUME_FN. Measured on the loop that
+# is about to be DRAWN rather than on the stations, so a rounded corner is
+# inside the number too and this stays an identity rather than becoming a band.
+expected = _revolved_volume(loop)
+if expected <= 0:
+    raise ValueError(
+        "the stations enclose no volume once revolved — check the radii")
+_min_x, _edge = _loop_min_x(loop)
+if _min_x < -1e-6:
+    raise ValueError(
+        f"the silhouette reaches {{_min_x:.2f}} mm on the run leaving point "
+        f"{{_edge}} — that is PAST the axis it is revolved about, so the solid "
+        f"would pass through itself. Every station is on or outside the axis, "
+        f"so it is a bulge that swings across: reduce it, or widen the "
+        f"stations it runs between")
+sk = root.sketches.add(root.xZConstructionPlane)
+arc_poly(sk, loop)
+prof_region = profile_of(sk)
 inp = root.features.revolveFeatures.createInput(
-    prof, root.zConstructionAxis,
+    prof_region, root.zConstructionAxis,
     adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 inp.setAngleExtent(False, val_deg(360))
 feat = root.features.revolveFeatures.add(inp)
@@ -3505,12 +3700,13 @@ body.name = {body_name}
 bb = body.boundingBox
 built = body.physicalProperties.volume * 1000
 _z0, _z1 = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+_curves = sum(1 for _pt in loop if len(_pt) > 2 and _pt[2])
 print(f"{{body.name}} volume {{built:.1f}} mm3 of an expected "
-      f"{{expected:.1f}} mm3 over {{len(prof_pts)}} stations, "
-      f"z {{_z0:.1f}}..{{_z1:.1f}} mm")
+      f"{{expected:.1f}} mm3 over {{len(prof)}} stations "
+      f"({{_curves}} curved), z {{_z0:.1f}}..{{_z1:.1f}} mm")
 if abs(built - expected) > 0.01 * expected:
     raise ValueError(
-        f"the body came out {{built:.1f}} mm3 where the stations describe "
+        f"the body came out {{built:.1f}} mm3 where the outline describes "
         f"{{expected:.1f}} mm3 ({{100 * built / expected:.0f}}%). The profile "
         f"that got revolved is not the one stated")
 # CHECKED, not merely printed. A revolve is exact, so a piece that came back

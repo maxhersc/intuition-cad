@@ -469,6 +469,36 @@ CATALOG_GROUPS = [
         ("revolve_outline", {"body_name": "Bottle",
                              "stations_mm": "30,0; 30,120; 14,150; 14,180"}),
     ]),
+    # ONE, and this is the group that puts the CONTOUR BOTTLE in front of real
+    # Fusion — a silhouette that is both stepped AND curved, which neither
+    # revolve_profile (one frustum) nor revolve_curved_profile (one curve from
+    # foot to rim) can state and which this action refused outright until the
+    # station list grew a bulge.
+    #
+    # Three of its six runs curve: the heel swells out, the belly waists in,
+    # the shoulder swells again into a straight neck. The template asserts its
+    # own volume against the closed form for a loop of lines and arcs, so what
+    # this group is really asking Fusion is whether the arcs it drew are the
+    # arcs the arithmetic measured. A curve that came out as its own CHORD is
+    # the failure to watch for: it builds cleanly, stands the right height and
+    # has a perfectly plausible bounding box — the shape this file keeps
+    # meeting — and only the volume tells the two apart.
+    ("a contour bottle: a silhouette that is stepped AND curved", 1, [
+        ("revolve_outline", {"body_name": "Contour",
+                             "stations_mm": "27,0; 31,18,2.5; 30,60,-3.5; "
+                                            "32,120,4; 13,168; 13,193"}),
+    ]),
+    # ONE. The other half of a silhouette that flows: corners rounded INTO the
+    # profile rather than chased with a finishing fillet afterwards. The two
+    # corners on the AXIS must come back square — a single shared radius could
+    # not leave them alone, and an arc at r=0 revolves into a solid that passes
+    # through itself, so this group is what proves the per-corner form reaches
+    # Fusion the way the template intends.
+    ("a rounded silhouette: corners drawn into a revolve", 1, [
+        ("revolve_outline", {"body_name": "Rounded",
+                             "stations_mm": "30,0; 30,100; 12,120; 12,150",
+                             "corner_r_mm": 6}),
+    ]),
     # ONE. An ellipse is three points and only one order of them is right:
     # putting the third at the major's distance builds a CIRCLE, which has a
     # sensible bounding box and passes every measured check downstream. pi/4 x
