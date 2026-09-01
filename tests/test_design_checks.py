@@ -563,6 +563,57 @@ check("  ...and stays silent when the bridge reports no timeline at all",
       "D1" not in blocking(check_geometry(plan(), {
           "bodies": [{"name": "B", "volume_cm3": 1.0}]})))
 
+# ROLLED BACK IS NOT BUILT. Fusion applies a feature only while the timeline
+# marker sits past it, so an entry behind the marker is listed and touches no
+# body — and every timeline reader here asked only "is there a fillet
+# anywhere in this timeline". A rolled-back fillet therefore made the
+# BLOCKING D1 go quiet on a part that is genuinely sharp on every edge: a
+# false negative, which is the quiet direction and still a check reading its
+# evidence wrongly. Nothing in this system moves the marker, so this speaks
+# only for a document the user had rolled back — which
+# AI_CAD_FRESH_DOCUMENT=0 allows a run to build into.
+check("a rolled-back fillet is not a finishing pass",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": True}]}) is False)
+check("  ...and check_geometry blocks D1 on that part, as it should",
+      "D1" in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": True}]})))
+check("  ...while a fillet that IS applied still clears it",
+      "D1" not in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": False}]})))
+# ONLY AN EXPLICIT True COUNTS. An add-in too old to export the flag sends it
+# absent, and reading absent as rolled back reports every part built through
+# an older bridge as unfinished — the direction that actually costs a correct
+# build, and the one this file guards hardest against.
+for _missing in ({}, {"is_rolled_back": None}):
+    check("a feature that cannot say is treated as applied",
+          design_checks._finishing_ran({"timeline": [
+              {"entity_type": "FilletFeature", **_missing}]}) is True,
+          str(_missing))
+# A NON-BOOL TRUTHY IS TREATED AS APPLIED, which is the safe direction and
+# the one that distinguishes `is not True` from a plain `not`. The add-in
+# wraps this in bool() now — as `_joint_info` already did and this did not —
+# so Fusion cannot produce the case; what the check pins is which way an
+# unrecognised value falls, since reporting a fault on one is how a correct
+# build gets blocked. Without this the two spellings are equivalent mutants.
+check("an unrecognised flag value does not make a part unfinished",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": "yes"}]}) is True)
+# The hollow test reads the timeline the same way and had the same hole: a
+# rolled-back shell is not a cavity, and `_hollowed` gates the cavity checks.
+check("a rolled-back shell does not count as hollowed",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature", "is_rolled_back": True}]}) is False)
+check("  ...while an applied one does",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature"}]}) is True)
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("D9 — a plan that contradicts the SPEC it was given")
@@ -2506,4 +2557,4 @@ check("  ...and it is not blocking there either",
       not [f for f in _wired if f.blocking and "loose ends" in f.text])
 
 
-raise SystemExit(report(min_checks=425))
+raise SystemExit(report(min_checks=440))

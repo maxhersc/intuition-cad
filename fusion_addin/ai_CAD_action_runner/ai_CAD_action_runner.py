@@ -766,7 +766,11 @@ def _timeline_info(item, index):
         "index":          index,
         "name":           item.name,
         "entity_type":    entity_type,
-        "is_rolled_back": item.isRolledBack,
+        # bool() for `_joint_info`'s reason, and it was missing here: SWIG
+        # hands back whatever the binding produces, and the readers of this
+        # flag test it by IDENTITY against True — so a truthy non-bool would
+        # be read as applied by one caller and as rolled back by another.
+        "is_rolled_back": bool(item.isRolledBack),
     }
 
 

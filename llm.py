@@ -1089,7 +1089,18 @@ def format_state_for_prompt(state: dict | None) -> str:
     timeline = state.get("timeline", [])
     if timeline:
         def _entry(t):
-            return f"{t.get('name', '?')}({t.get('entity_type', '?')})"
+            # ROLLED BACK IS NOT BUILT. Fusion applies a feature only when the
+            # timeline marker is past it, so an entry behind the marker is
+            # listed and has no effect on any body — and printing it like the
+            # rest tells the reader the part was filleted when it is sharp on
+            # every edge. The add-in has exported this since the timeline did
+            # and the state never said it, which is the `top_opening_mm2`
+            # shape. Nothing here moves the marker, so this is silent on
+            # every run the system drives itself; it speaks for a document
+            # the user had rolled back, which AI_CAD_FRESH_DOCUMENT=0 allows.
+            mark = ", ROLLED BACK — not applied to any body" \
+                if t.get("is_rolled_back") is True else ""
+            return f"{t.get('name', '?')}({t.get('entity_type', '?')}{mark})"
 
         # Elide the MIDDLE, never the end. Truncating the tail — which is what
         # timeline[:12] did — systematically hid the finishing features, because

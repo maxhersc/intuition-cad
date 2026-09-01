@@ -3512,6 +3512,42 @@ someone reading the old sentence.
 printed, read by nobody, because `_genus` counts the edges itself. That is
 what forced the measurement/description split below.
 
+### A rolled-back feature is in the timeline and on no body
+
+The fourth collection, and the last one the sweep reached. `is_rolled_back`
+has been exported since the timeline was and was printed nowhere. Fusion
+applies a feature only while the timeline marker sits **past** it, so an entry
+behind the marker is listed and touches nothing — and the state said
+`Fillet1(FilletFeature)` about a part that is sharp on every edge.
+
+**Two timeline readers took the entry as proof the feature was built.**
+`_finishing_ran` gates the blocking D1 and `_hollowed` gates every cavity
+check, and both asked only *"is there a fillet anywhere in this timeline"*. A
+rolled-back fillet therefore made a BLOCKING check go quiet on a part that
+genuinely lacks the feature — a false negative, which is the quiet direction
+rather than the loud one, and still a check reading its evidence wrongly.
+`_applied()` is the filter, used by both.
+
+**Only an explicit `True` counts.** An add-in too old to export the flag sends
+it absent, and reading absent as rolled back reports every part built through
+an older bridge as unfinished — the direction that actually costs a correct
+build. Both mutations fail.
+
+Nothing in this system moves the marker — a grep across the catalog, both
+cheatsheets and the add-in finds one occurrence, the export itself — so this
+is silent on every run the system drives for itself. It speaks for a document
+the user had rolled back, which `AI_CAD_FRESH_DOCUMENT=0` allows a run to
+build into.
+
+**And the two exports disagreed about the flag's type.** `_joint_info` wraps
+`isSuppressed` in `bool()` and `_timeline_info` did not, while every reader
+tests by identity against `True` — so a truthy non-bool out of SWIG would be
+read as applied by one caller and rolled back by another. Wrapped now. Worth
+knowing because until a case distinguished them, `is not True` and a plain
+`not` were EQUIVALENT MUTANTS: the mutation ran, nothing failed, and the
+reason was that no value in the fixtures could tell the two spellings apart.
+The case that separates them pins which way an unrecognised value falls.
+
 ### The two lists named the same part differently
 
 Found in the same sweep, in `format_state_for_prompt` rather than in a check.

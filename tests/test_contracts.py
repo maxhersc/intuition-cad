@@ -261,6 +261,30 @@ for _fn, (_key, _sample, _want) in sorted(_COLLECTIONS.items()):
           _key.rstrip("es").capitalize() not in llm.format_state_for_prompt(
               {"bodies": []}) or _key == "sketches")
 
+# The timeline entry is the fourth collection and the last unswept one.
+# `is_rolled_back` was exported from the day the timeline was and printed
+# nowhere: Fusion applies a feature only while the marker sits past it, so
+# an entry behind the marker is listed and touches no body, and the state
+# said "Fillet1(FilletFeature)" about a part that is sharp on every edge.
+_TL = {"index": 3, "name": "Fillet1", "entity_type": "FilletFeature",
+       "is_rolled_back": True}
+_tl_src = ADDIN_SRC[ADDIN_SRC.index("def _timeline_info"):]
+_tl_src = _tl_src[:_tl_src.index("\ndef ")]
+check("the timeline entry's fields are the ones rendered",
+      set(re.findall(r'"([a-z0-9_]+)":', _tl_src)) == set(_TL),
+      sorted(set(re.findall(r'"([a-z0-9_]+)":', _tl_src))))
+_tl_line = llm.format_state_for_prompt({"timeline": [_TL]})
+check("a rolled-back feature says so", "ROLLED BACK" in _tl_line, _tl_line)
+check("  ...and names what that means, not just the flag",
+      "not applied" in _tl_line, _tl_line)
+check("an applied feature is printed exactly as it always was",
+      "ROLLED BACK" not in llm.format_state_for_prompt(
+          {"timeline": [{**_TL, "is_rolled_back": False}]}))
+check("  ...and so is one from a bridge that cannot say",
+      "ROLLED BACK" not in llm.format_state_for_prompt(
+          {"timeline": [{k: v for k, v in _TL.items()
+                         if k != "is_rolled_back"}]}))
+
 # Not a body field — fillets are features, so this one is exported alongside
 # the timeline. Same contract though: an add-in that stops writing it makes
 # design_checks' D7 comparison inert, and nothing else would say so.
@@ -1567,4 +1591,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=405))
+raise SystemExit(report(min_checks=415))
