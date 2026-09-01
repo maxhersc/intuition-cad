@@ -76,9 +76,20 @@ dicts.
 - Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
   `lookup_api` / `done` / `pause`. `geometryAgent` additionally has
   **`run_action`** (perform one catalogued operation, filling its slots — the
-  better path for the six operations it covers) and **`unknown_action`** (the
-  plan needs an operation this system cannot perform at all; ends the build and
-  sends the plan back to the planner).
+  better path for the operations it covers), **`run_actions`** (several of
+  them in ONE model call, run in order and stopped at the first that did not
+  do what it said) and **`unknown_action`** (the plan needs an operation this
+  system cannot perform at all; ends the build and sends the plan back to the
+  planner).
+  **`run_actions` is the only budget in the harness aimed at agent CALLS
+  rather than at work.** `run_builder` made exactly one model call per Fusion
+  operation, and that is what ends these runs — 40 of the 48 calls in
+  `20260813_233134` were the builder, at a measured 50.8 s each, against a
+  clock affording about 106 for the whole run. It batches actions only: a
+  `run_script` carries no outcome guard, so a batch mixing the two would have
+  no honest place to stop. The phase budget is spent per SCRIPT and never per
+  turn, or batching would silently multiply `MAX_PHASE_BUILDER_STEPS` by
+  `MAX_ACTIONS_PER_TURN`.
   **`run_script` is the ordinary path, and the prompt used to say the
   opposite** — *"PREFER run_action OVER run_script, ALWAYS"* — which could not
   be obeyed when it was written, because the catalog then held six actions and

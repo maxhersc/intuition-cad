@@ -1073,4 +1073,88 @@ for _topic, (_actions, _words) in sorted(pipeline._TOPICS.items()):
           bool(_words),
           "the prose test is what keeps a partially-marked plan safe")
 
-raise SystemExit(report(min_checks=320))
+section("no two live Fusion objects are compared with `is`")
+
+# `if target is tool:` in `combine` read correctly and COULD NEVER FIRE.
+# Fusion's SWIG bindings hand back a fresh Python wrapper on every property
+# read, so two references to the same live object compare unequal under `is` —
+# the same quirk that made the fresh-document probe report a working add-in as
+# broken, twice, in two different ways. That guard silently permitted the exact
+# mistake CLAUDE.md records costing one logged run five steps and three
+# different Fusion errors. CLAUDE.md's own note says the rest of the codebase
+# has never been swept for it. This is the sweep, and it stands so the class
+# cannot come back: a comparison written this way is invisible in review,
+# because it reads exactly like the correct thing.
+#
+# Compare by NAME, or by a value Fusion computes ON the object in hand
+# (`doc.isActive`), never by identity.
+import fusion_selftest as _selftest  # noqa: E402
+
+#: Identity comparisons that are known-safe, spelled exactly. Everything here
+#: compares against a TYPE object, which is a true singleton in CPython and has
+#: nothing to do with Fusion. Add to this only with a reason.
+_IDENTITY_ALLOWED = {"expected is not bool"}
+
+
+def _identity_compares(source: str) -> list[str]:
+    """Every `is` / `is not` against something that is not None/True/False."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare):
+            continue
+        for op, right in zip(node.ops, node.comparators):
+            if not isinstance(op, (ast.Is, ast.IsNot)):
+                continue
+            if isinstance(right, ast.Constant) and right.value in (None, True, False):
+                continue
+            text = ast.unparse(node)
+            if text not in _IDENTITY_ALLOWED:
+                found.append(f"{text}  (line {node.lineno})")
+    return found
+
+
+_PY = sorted(p for p in ROOT.glob("*.py")) + sorted(ROOT.glob("agents/*.py"))
+check("there are modules to sweep, or every check here is vacuous",
+      len(_PY) >= 15, f"only {len(_PY)} module(s) found")
+_module_hits = {p.name: _identity_compares(p.read_text()) for p in _PY}
+_module_hits = {k: v for k, v in _module_hits.items() if v}
+check("no module compares two objects by identity",
+      not _module_hits, f"{_module_hits}")
+
+_ADDIN = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
+          / "ai_CAD_action_runner.py").read_text()
+check("nor does the add-in, which holds live Fusion objects throughout",
+      not _identity_compares(_ADDIN),
+      f"{_identity_compares(_ADDIN)}")
+
+# The templates are where the one real instance lived, and they are not
+# scanned by the sweep above: they are Python inside strings, so a module-level
+# AST walk cannot see them. Rendered with the self-test's own slot values,
+# which is the only place in the repo that has a plausible call for every
+# action — and asserting the count means a group that stops covering an action
+# fails here rather than quietly narrowing the sweep.
+_rendered, _template_hits = {}, {}
+for _group in _selftest.CATALOG_GROUPS:
+    for _step in next(x for x in _group if isinstance(x, list)):
+        _aid, _args = _step[0], _step[1]
+        if _aid in _rendered:
+            continue
+        _rendered[_aid] = _catalog.render(_catalog.get(_aid), _args)
+        _hits = _identity_compares(_rendered[_aid])
+        if _hits:
+            _template_hits[_aid] = _hits
+
+check("every catalog action is rendered by some self-test group",
+      set(_rendered) == set(_catalog.ids()),
+      f"unrendered: {sorted(set(_catalog.ids()) - set(_rendered))}")
+check("no rendered template compares two Fusion objects by identity",
+      not _template_hits, f"{_template_hits}")
+
+# The one that proves the scanner works. `combine`'s own bug, put back.
+check("  ...and the sweep would SEE it — the original bug is detected",
+      _identity_compares("if target is tool:\n    pass\n") == [
+          "target is tool  (line 1)"],
+      "the scanner cannot find the defect it exists for")
+
+
+raise SystemExit(report(min_checks=327))
