@@ -141,13 +141,15 @@ _full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
          "face_count": 7, "edge_count": 19, "bbox_fill": 0.4321,
          "base_footprint_mm2": 1018.7, "base_span_mm": 84.3,
          "top_opening_mm2": 2463.01, "through_holes": 1,
-         "max_overhang_deg": 52.5, "disjoint_lumps": 2}
+         "max_overhang_deg": 52.5, "disjoint_lumps": 2,
+         "tangent_edges": 6}
 _shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
           "bounding_box_mm": "42.0", "face_count": "7 faces",
           "edge_count": "19 edges", "bbox_fill": "43.2%",
           "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
           "top_opening_mm2": "2463", "through_holes": "1 hole",
-          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED"}
+          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED",
+          "tangent_edges": "6 tangent edge"}
 check("the rendering table covers exactly what the add-in emits",
       set(_shown) == _emitted,
       f"only in add-in {sorted(_emitted - set(_shown))}, "
@@ -192,6 +194,21 @@ for _field, _phrase in (("base_footprint_mm2", "base "),
               "bounding_box_mm": {"min": [0, 0, 0],
                                   "max": [41.0, 42.0, 95.0]},
               "face_count": 7, "edge_count": 19, _field: None}]}))
+
+# `tangent_edges` HAS TWO RENDERINGS and the sweep above can only name one
+# phrase per field: "N tangent edge(s)" when some edge blends, and the
+# uppercase "NO TANGENT EDGES" when none does. A could-not-measure must print
+# NEITHER — and a check naming only the lowercase form passed with None
+# rendering as the uppercase one, which is this field's own D0 rule ("nothing
+# blends here" is a claim; "could not read the flag" is not) failing silently.
+for _label, _extra in (("absent", {}), ("could-not-measure",
+                                        {"tangent_edges": None})):
+    _line = llm.format_state_for_prompt({"bodies": [dict(
+        {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+         "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
+         "face_count": 7, "edge_count": 19}, **_extra)]})
+    check(f"a {_label} `tangent_edges` prints neither of its two forms",
+          "tangent" not in _line.lower(), _line[:300])
 
 # THE SAME SWEEP OVER THE OTHER THREE COLLECTIONS, because `_body_info` is
 # not where the next gap turned up. `_joint_info` has exported

@@ -785,6 +785,10 @@ can share an envelope:
   base_footprint_mm2   flat area on the bottom. Near 0 means the part
                        balances on a point or an edge. If the field is ABSENT
                        it could not be measured; do not read that as zero.
+  tangent_edges        how many edges the faces meet TANGENTIALLY across.
+                       0 on a part whose plan promised a blend means every
+                       junction is a hard ring. Draw the radius INTO the
+                       profile rather than chasing it with a fillet later.
   base_span_mm         how far apart the feet are — THIS is "can it stand up",
                        not the area above. A recessed foot ring rests on a
                        rim, so its area is a fraction of a flat base (a 4 mm

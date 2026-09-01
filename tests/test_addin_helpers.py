@@ -948,4 +948,80 @@ finally:
     _dir.cleanup()
 
 
-raise SystemExit(report(min_checks=139))
+
+section("_tangent_edges — the one number that tells a blend from a crease")
+# A shoulder that flows into a neck and one that meets it in a hard ring have
+# the same face count, the same edge count, the same bounding box, the same
+# bbox_fill and the same genus. Fusion states tangency outright per edge, so
+# this is a fact rather than an inference from surface normals.
+tangent_edges = ns["_tangent_edges"]
+
+
+class _Edge:
+    def __init__(self, flag, spelling="isTangentiallyConnected"):
+        if flag is not None:
+            setattr(self, spelling, flag)
+
+
+class _Edges(list):
+    @property
+    def count(self):
+        return len(self)
+
+
+class _EdgeBody:
+    def __init__(self, edges):
+        self.edges = _Edges(edges)
+
+
+check("it counts the edges whose faces meet tangentially",
+      tangent_edges(_EdgeBody([_Edge(True), _Edge(False), _Edge(True),
+                               _Edge(True)])) == 3,
+      str(tangent_edges(_EdgeBody([_Edge(True), _Edge(False), _Edge(True),
+                                   _Edge(True)]))))
+check("  ...and a part where nothing blends reads 0, not None",
+      tangent_edges(_EdgeBody([_Edge(False), _Edge(False)])) == 0,
+      str(tangent_edges(_EdgeBody([_Edge(False), _Edge(False)]))))
+# Both spellings, read with getattr rather than assumed: this add-in's own log
+# carries 99 failures of `adsk` members that were also documented.
+check("it reads the other spelling of the flag too",
+      tangent_edges(_EdgeBody([_Edge(True, "isTangentToAdjacentFaces"),
+                               _Edge(False, "isTangentToAdjacentFaces")])) == 1,
+      str(tangent_edges(_EdgeBody([_Edge(True, "isTangentToAdjacentFaces")]))))
+# NONE IS NOT ZERO. A Fusion that exposes neither spelling must report that it
+# could not tell — reading it as 0 says every part built through that build has
+# no blend anywhere on it, which is the false-alarm direction this file has
+# already been burned by over document identity.
+check("a Fusion exposing neither spelling answers None, never 0",
+      tangent_edges(_EdgeBody([_Edge(None), _Edge(None)])) is None,
+      str(tangent_edges(_EdgeBody([_Edge(None)]))))
+check("  ...and so does one where only SOME edges answer",
+      tangent_edges(_EdgeBody([_Edge(True), _Edge(None)])) is None,
+      str(tangent_edges(_EdgeBody([_Edge(True), _Edge(None)]))))
+
+
+class _Raises:
+    @property
+    def isTangentiallyConnected(self):
+        raise RuntimeError("3 : not available on this build")
+
+
+check("  ...and so does one whose property RAISES rather than being absent",
+      tangent_edges(_EdgeBody([_Raises()])) is None,
+      str(tangent_edges(_EdgeBody([_Raises()]))))
+check("a body with no edges at all answers None",
+      tangent_edges(_EdgeBody([])) is None,
+      str(tangent_edges(_EdgeBody([]))))
+check("a body whose edges cannot be read answers None",
+      tangent_edges(object()) is None, str(tangent_edges(object())))
+# A non-bool must not be read as an answer either — the trap `_timeline_info`
+# and `_joint_info` disagreed over: every reader here tests identity against
+# True/False, so a truthy SWIG value that is not a bool has to fall through to
+# the other spelling rather than being counted.
+check("a truthy value that is not a bool is not read as tangency",
+      tangent_edges(_EdgeBody([type("E", (), {
+          "isTangentiallyConnected": 1})()])) is None,
+      "only a real bool is an answer")
+
+
+raise SystemExit(report(min_checks=148))

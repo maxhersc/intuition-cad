@@ -929,6 +929,23 @@ def format_state_for_prompt(state: dict | None) -> str:
                 else:
                     extra += ("  TOP SEALED (no opening — shelled with the top "
                               "face left on)")
+            # DOES THE FORM FLOW, OR IS IT STACKED PIECES? A crease and a
+            # blend are the same edge to every other number on this line —
+            # same face count, same edge count, same box, same fill, same
+            # genus — so a plan that asked for a shoulder radius and got a
+            # sharp step reads here exactly like one that got the radius.
+            # Fusion states tangency outright per edge, so this is the one
+            # number that can tell them apart. `None` stays silent: an add-in
+            # that could not read the flag must not report a part as having no
+            # blends anywhere, which is the D0 rule the base and the opening
+            # already follow.
+            tangent = b.get("tangent_edges")
+            if isinstance(tangent, int) and not isinstance(tangent, bool):
+                if tangent > 0:
+                    extra += f"  {tangent} tangent edge(s)"
+                else:
+                    extra += ("  NO TANGENT EDGES (every junction on it is a "
+                              "hard crease — nothing blends into anything)")
             # Topology and manufacturability. A field the reviewers are told to
             # read and the state never prints is a measurement that reaches
             # nobody — which is what happened here to `bbox_fill`'s precision,

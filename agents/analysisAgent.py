@@ -129,6 +129,16 @@ evidence and you do not need the render to trust them:
                        If the state does not report this field at all, it
                        could not be measured. Judge stance from the render
                        instead, and do NOT treat a missing value as zero.
+  tangent_edges        how many edges the faces meet TANGENTIALLY across.
+                       A crease and a blend are the same edge to every other
+                       number here — same face count, same box, same fill,
+                       same genus — so this is the only one that separates a
+                       form that flows from one assembled out of stacked
+                       pieces with a hard ring at every junction. ZERO on a
+                       part whose plan promised a blended shoulder or a
+                       rounded heel is that blend not having been built.
+                       Absent means it could not be measured; do not read
+                       that as zero, and judge continuity from the render.
   base_span_mm         how far apart the feet are — and THIS, not the area
                        above, is what decides whether the part stands. A
                        recessed foot ring is a feature the design knowledge

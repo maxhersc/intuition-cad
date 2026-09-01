@@ -981,6 +981,16 @@ cone can share an envelope:
   base_footprint_mm2   flat area on the bottom. Near 0 means the part
                        balances on a point or an edge — for anything meant to
                        sit on a surface, that is broken.
+  tangent_edges        how many edges your faces meet TANGENTIALLY across.
+                       If the plan asked for a blended shoulder, a rounded
+                       heel or a corner radius in the silhouette and this
+                       reads 0, the blend is not there — every junction on
+                       the part is a hard ring. Fix it in the PROFILE
+                       (revolve_outline's corner_r_mm, or a bulge that
+                       arrives along the same direction), not with a
+                       finishing fillet: a fillet chased afterwards has to
+                       find those edges again on a body that by then has a
+                       shell and a cavity in it.
   base_span_mm         how far apart the feet are, and THIS is "can it stand
                        up" — not the area above. If the plan asks for a
                        recessed foot ring the part rests on a RIM, so the area

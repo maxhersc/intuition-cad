@@ -193,6 +193,49 @@ def _base_footprint_mm2(body):
         return None
 
 
+def _tangent_edges(body):
+    """How many of the body's edges its two faces meet TANGENTIALLY across.
+
+    A crease and a blend are the same edge to every other number this file
+    exports. `face_count`, `edge_count`, the bounding box, `bbox_fill` and the
+    genus are identical for a form that flows and one assembled from stacked
+    pieces with a hard ring at every junction — so a plan that asked for a
+    shoulder radius and got a sharp step passed every measured check there was.
+
+    This is the one fact that separates them, and Fusion states it outright
+    rather than leaving it to be inferred from surface normals: an edge is
+    tangentially connected or it is not. Zero of them on a part whose plan
+    promised a blend is that blend not having been built.
+
+    Read with getattr over both spellings, and answering None when neither is
+    there. This add-in's own log carries 99 failures of `adsk` members that
+    were also documented, and a member missing on some build must cost this
+    one number rather than the whole state — which is also why None is
+    "could not tell" and never 0, the rule `_base_footprint_mm2` follows: a
+    property that silently failed must not read as a part with no blends
+    anywhere on it.
+    """
+    try:
+        edges = body.edges
+        if edges.count == 0:
+            return None
+        seen = 0
+        for edge in edges:
+            flag = None
+            for name in ("isTangentiallyConnected", "isTangentToAdjacentFaces"):
+                value = getattr(edge, name, None)
+                if isinstance(value, bool):
+                    flag = value
+                    break
+            if flag is None:
+                return None
+            if flag:
+                seen += 1
+        return seen
+    except Exception:
+        return None
+
+
 def _base_span_mm(body):
     """How far apart the feet are (mm), or None if unknown.
 
@@ -338,6 +381,12 @@ def _body_info(body):
         # disc's area and stands better — so this is the number that decides
         # stance. Full-width span with a small area is a rim, not a defect.
         "base_span_mm":       _base_span_mm(body),
+        # How many edges the faces meet TANGENTIALLY across. A crease and a
+        # blend are the same edge to every other number here — same face
+        # count, same edge count, same box, same genus — so this is the only
+        # one that can tell a form that flows from one assembled out of
+        # stacked pieces.
+        "tangent_edges":      _tangent_edges(body),
         "top_opening_mm2":    _top_opening_mm2(body),
         # Holes THROUGH the solid: 0 means a handle came out a plate, not a
         # loop you can get fingers through.
