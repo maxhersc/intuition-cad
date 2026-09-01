@@ -309,6 +309,17 @@ Two gotchas that bite constantly:
 - `self_correction_logs/{timestamp}/` — per-run logs (spec, plan, design verdict,
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
+  **`AI_CAD_LOG_DIR` relocates them, and the TEST SUITE sets it itself.** This
+  tree is not scratch space: `lessons.py` mines it for standing instructions
+  that enter every future run's prompt once a signature appears in two runs,
+  and `ledger.py` groups it into the rows meant to settle the model question.
+  Several test modules exercise code that writes a run directory and were
+  writing into the real record — latent rather than live, since those fixtures
+  write no step subdirectories and so taught nothing, which is exactly the kind
+  of accident worth closing before a test that logs steps makes it real.
+  `tests/_harness.py` points it at a temporary directory before any module
+  imports `llm`, and `test_contracts` asserts on `llm.LOG_DIR` itself rather
+  than on the variable, because that is what every writer actually reads.
   **`summary.txt` is written on every exit, and used not to be** — which is
   why this file could say in one breath that the logs are the primary debugging
   tool and that *no run has ever written a `summary.txt`*. Both were true and
@@ -663,7 +674,7 @@ shown, most of them stale. That run went from about a minute per call at step 5
 to **twelve minutes at step 19**, and was abandoned there. History now carries
 `llm.state_digest()` — a line of body names, volumes and counts, which is what
 "what changed" actually needs — and every step's entry is roughly **half** the
-size, ~25 000 characters saved at the 40-step cap. Steps recorded without a
+size, ~25 000 characters saved over 40 steps. Steps recorded without a
 digest, and the `pause` step whose `state_text` is the user's *answer* rather
 than a state, still render in full.
 
@@ -683,7 +694,7 @@ attempt's dead ends — **the last `HISTORY_FULL_STEPS` (8) keep theirs whatever
 their status**, and an older step that *succeeded* keeps its thought, result,
 output and digest and loses only the source. What a superseded success has to
 carry is that it happened and what it left behind; the digest is that. Worth
-**10 136 characters at the 40-step cap, 14% of the whole prompt** and 29% of
+**10 136 characters at step 40, 14% of the whole prompt** and 29% of
 the history.
 That window is set from what reads it, not chosen: `_retry_block` escalates at
 `STUCK_AFTER_FAILURES` (3) and `_stall_reason` stops at 5, so 8 is past both.
@@ -706,8 +717,12 @@ that module.
 builds ended on 5+ consecutive failed scripts, one spending 19 steps on a
 single fillet, and a rebuild then started a fresh 40-step builder regardless —
 a worst case of 240 agent calls for one phase. See **Builder reliability**
-below: `_stall_reason` and `MAX_PHASE_BUILDER_STEPS` cut that to 60, and a
-build that has proved it cannot execute now stops instead of buying more.
+below: `_stall_reason` and `MAX_PHASE_BUILDER_STEPS` bound the whole phase
+rather than each attempt, and a build that has proved it cannot execute now
+stops instead of buying more. (Both figures in that sentence used to be
+written out and both went stale at the 2026-08-19 raise; the constants are
+pinned against the code by `test_contracts` now, for the reason the section
+on prompt sizes gives.)
 
 **The two interlock, and the same run shows both.** The dead tail is what
 carried `20260728_224517` out to step 19 at all; the bloat is what made step 19
@@ -982,7 +997,7 @@ account that will use it.
 
 ## The run stops itself — every other budget in this system counts steps
 
-**`MAX_PHASE_BUILDER_STEPS` is 60, the builder loop caps at 40, and
+**`MAX_PHASE_BUILDER_STEPS` is 90, the builder loop caps at 60, and
 `MAX_DESIGN_REVISIONS`, `MAX_REVIEW_ITERATIONS`, `MAX_ACTION_BOUNCES` and
 `MAX_RESEARCH_STEPS` all count rounds. Not one of them counts a second**, and
 the section above this one is entirely about seconds being what ends these
@@ -1310,7 +1325,72 @@ file records for the settled-row chip at `_settle` and `format_history` at
 behind, including that build attempts are summed across *every* attempt rather
 than read off the latest.
 
+**The row also carries ADOPTION now, and nothing could answer that before.**
+Both savings this system has — the recipe/topic trim and `run_actions` —
+arrive only with marked plans, and this file asks for "a second marked run" in
+several places while having no column to read one from. Four integers:
+`marked` and `plan_steps` are the planner's half (how much of the plan named
+an action), `actions` and `batches` the builder's (catalog actions executed,
+and turns that ran more than one). `python ledger.py --rows` prints them; a
+prose run reads `0/8  0  0` and a marked one `9/9  17  4`.
+
+Three things about it are load-bearing:
+
+- **They are OUTCOME, never configuration**, and `config_key` is the whole
+  config dict — so one of them filed there would put a marked run and a prose
+  run of the SAME models in different groups, halve the evidence on both sides
+  and defeat the comparison. That mutation was MISSED by a fixture that set
+  the fields on a finished `Row`, because the config is stamped inside
+  `row()`; the check builds both rows through the real constructor now.
+- **They are absent from the grouped table on purpose.** That table compares
+  configurations, and how much of a plan carried markers is a property of the
+  run rather than of the models it used — a column there would average two
+  different questions together.
+- **A batch counts as ONE turn, counted on its first element.** Every element
+  of a batch carries the same `batch_size`, so counting `> 1` counts scripts
+  instead of turns and reports a three-action batch as three. That mutation
+  fails the suite, as does dropping the counting from `_record_outcome` and
+  dropping the wiring from `_write_outcome`.
+
+The planner's half is read off the plan the run ENDED with, which is a stated
+limit rather than an oversight: a run that replanned records the last plan's
+markers, not each attempt's. A per-plan column is not something a table across
+runs could group, and the question these exist to answer — is the planner
+marking at all — is answered either way.
+
 `AI_CAD_LEDGER=0` turns it off.
+
+### The numbers this file states about itself are pinned now
+
+Two of them were wrong. This section opened by giving the phase cap as 60 and
+the builder loop as 40 while the code held **90** and **60** — both
+stale since the 2026-08-19 raise, which this file records **elsewhere in the
+same breath**. So one section argued its arithmetic from 60 steps and another
+tabulated 90, and which figure a reader took depended on where they opened it.
+The prompt sizes were pinned after going stale the same way; the constants
+were pinned by nothing.
+
+`test_contracts` derives the list rather than holding one: every ALL-CAPS name
+this file writes in backticks that resolves to a NUMBER on one of the eight
+modules is checked against every figure stated for it — **14 claims across 12
+constants** today. A constant added later is covered the day it is first
+mentioned here, which is the property the hand-written lists in this suite
+kept failing to have.
+
+Only two claim shapes are matched, `` `NAME` is 5 `` and `` `NAME` (5) ``, and
+that narrowness is deliberate: this file is full of derived arithmetic
+(*"90 × 50.8 = 4572"*), and a scan for any number near a name would report a
+correct calculation as a stale constant. Both directions are mutations that
+fail — the original drift put back, and the code moving while the prose does
+not.
+
+Historical figures are left alone and should be. *"ran the full 40-step cap"*
+describes a run that happened under a 40-step cap and is still true; what was
+wrong was the present tense. The check cannot tell those apart — it caught
+this section's own QUOTATION of the stale sentence, which is why the wrong
+figures are described here rather than quoted with the name in backticks.
+Read that as the tolerance it is: a claim written in the pinned shape is
+asserted to be current, so a historical one has to be written some other way.
 
 ## The benchmark had no held-out set, and everything had been tuned against it
 
@@ -1979,6 +2059,41 @@ what it was load-bearing for.
   The state now prints `top opening N mm²` or `TOP SEALED`, `None` stays
   silent (could-not-measure is not measured-and-sealed; D0 says so separately),
   and both builder and inspector state-field lists name it.
+  **And the check that was supposed to stop this recurring was a
+  HAND-WRITTEN list of seven field names, against the thirteen `_body_info`
+  actually emits** — so `top_opening_mm2`, `disjoint_lumps`, `is_solid`,
+  `face_count` and `edge_count` were all outside it, and the very field this
+  paragraph is about would have gone unnoticed a second time. That is the
+  action-id list going stale, in the one place where staleness costs a
+  measurement rather than a paragraph. The keys are DERIVED from the add-in
+  now and only the RENDERING is written out, so a field added to `_body_info`
+  fails `test_contracts` until somebody decides what it looks like in the
+  prompt — which is exactly the decision that was skipped.
+  **Extended to the other three collections**, because `_body_info` is not
+  where the next gap turned up: `_joint_info` had exported `is_suppressed`
+  since assemblies landed with nothing reading it (see **A suppressed joint
+  is a joint to every check** below). One collection swept and three not is
+  the hand-written list again, one level up. The key scan reads **three**
+  forms, because these build their dicts three ways — a literal, an
+  `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs. A scan
+  reading only the first comes back EMPTY for all three and every check below
+  it passes vacuously; one reading only the first two silently drops
+  `occurrence_one` and `occurrence_two`, which is half of what a joint IS.
+  Both are mutations that fail.
+  Two tiers, and the split is the point rather than an exemption.
+  A MEASUREMENT is a field some check or rubric acts on, and one nothing
+  reads is this gap again; DESCRIPTION (`name`, `volume_cm3`, `is_solid`,
+  `bounding_box_mm`, `edge_count`) earns its place by orienting whoever reads
+  the state and needs no actor. `edge_count` is the honest case that forced
+  the distinction — it is exported, printed, and read by nobody downstream,
+  since `_genus` counts the edges itself. Naming the two sets separately is
+  what stops "nothing reads this" being answered by widening a disjunction
+  until it always passes, and the mutation proving that is the one worth
+  keeping: putting `top_opening_mm2` into the descriptive set STILL fails,
+  because whether a field is printed is asserted independently of whether
+  anything acts on it. The absent/`None` half is swept per field too, so a
+  formatter that starts reading a missing base as 0 mm² is caught the same
+  way — the D0 rule applied to the formatter rather than to a check.
 - **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
   cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
   revolved a triangle" and "this was never hollowed"; footprint catches "it
@@ -2745,7 +2860,10 @@ removes the empty part as a tidy-up whose failure is a NOTE **on purpose**,
 because by then the bodies are already where the caller needed them and
 raising would turn a completed repair into a dead build. The exemption is
 pinned so it cannot start covering a real gap — deleting that action's actual
-outcome guard fails the suite. All seven mutations of this work fail it.
+outcome guard fails the suite. All six mutations of this work fail it —
+`chamfer_edges`' two guards, `combine`'s count comparison, `loft`'s volume
+assertion, `user_parameters`' read-back, and `unfile_component`'s own outcome
+guard, which the exemption must not excuse.
 
 **Neither self-test group needed changing, and one of them gets stronger.**
 The `loft` group builds a Ø60→Ø30 neck from z=0 and a 70×70×8 base from z=0, so
@@ -2778,7 +2896,14 @@ region on purpose**, by the rule three bullets down. So the trimmable share
 fell from about two thirds to under a third while the total rose, and the
 saving the mechanism was built for quietly shrank. That is the same silent
 staleness the action-id list hit twice; the difference is that the id list is
-pinned by `test_contracts` and this was pinned by nothing.
+pinned by `test_contracts` and this was pinned by nothing. **It is pinned
+now**: that module re-measures the three figures in the table above and fails
+when the file is more than 5% out, carrying the new number in the message so
+refreshing it is a copy-paste. Bounded rather than exact on purpose — exact
+would turn every paragraph added to a prompt into a red suite, taxing the
+ordinary edit to catch the rare drift, while 5% still catches the 50% growth
+that actually happened. The pattern match is asserted separately, because a
+reworded table would otherwise make all three checks vacuous rather than red.
 
 It was also, when it landed, doing **100%** of the work: no plan had ever
 carried a marker and no builder had ever called `run_action`, so every real
@@ -2837,8 +2962,12 @@ whatever it builds; it is a fundamental for a class of build this one is not.
 opposite of a recipe's**, which is why the two cannot share a sentinel: a
 recipe goes when EVERY action it duplicates is marked (the catalog now does
 that work), a topic goes when NONE of its actions is marked (the plan does no
-work of that kind). Six things are load-bearing, and all 10 mutations of them
-fail `tests/test_actions.py` and `tests/test_contracts.py`:
+work of that kind). Six things are load-bearing, and all 9 mutations of them
+fail `tests/test_actions.py` and `tests/test_contracts.py` — each of the three
+drop conditions removed in turn, an unknown topic deleted rather than kept, the
+call site dropping the prose argument, the markers left in `_plan_prose`, the
+topic regions never substituted at all, a sentinel removed from the sheet, and
+a trigger action renamed out from under its topic:
 
 - **A topic needs THREE conditions before it is dropped**, and each closes a
   different way of being wrong. The plan must carry markers at all — with an
@@ -2870,6 +2999,16 @@ fail `tests/test_actions.py` and `tests/test_contracts.py`:
   dangerous one and is pinned too: an action renamed out of a trigger set
   makes the section droppable for exactly the plans that need it, silently,
   because dropping is what this mechanism does.
+  **`Action.tags` is the second statement of that, and until it was used for
+  this it had NO READER anywhere** — 29 actions carrying a classification that
+  looked meaningful and did nothing. It says what the trigger sets say,
+  arrived at separately, so a new cutting action tagged `cut` and forgotten in
+  `_TOPICS`, or an action renamed in one place and not the other, both fail
+  the suite. CONTAINMENT rather than equality, and one-directional on purpose:
+  the trigger sets are deliberately WIDER, because both topic tests err toward
+  keeping — `cutting` holds `shell_body` and `emboss_text`, tagged `hollow`
+  and `finish`, which remove material all the same. What must never happen is
+  the reverse.
 - **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
   60% of the sheet sits in no region at all — 56.1% today. That is the check
   that was missing while the number went from a third to 68%, and it is what
@@ -3365,6 +3504,109 @@ replan on a hypothesis — the argument `_spec_conflict_findings` and
   POSITIVE numbers, correct for every other caller and fatal here, since zero
   is precisely the value being caught. Going through it made the check silent
   on the exact defect it was written for.
+
+### A suppressed joint is a joint to every check, and the assembly is frozen
+
+Sweeping the state export for fields nothing reads — the `top_opening_mm2`
+shape — turned up three in the assembly half, and they are three different
+answers.
+
+**`is_suppressed` was the gap.** `_assembly_findings` reports a plan that
+names `[joint]` and built none; a design holding ONE joint with Fusion's
+suppression flag set passes that branch, and every other measurement here
+passes it too, because the bodies are exactly the shapes they were asked to
+be. The parts are filed, the joint exists, and nothing may move. It is the
+one field that decides whether an assembly is an assembly, and it had been
+exported and printed since assemblies landed with no check reading it.
+
+Certain rather than heuristic — Fusion states suppression outright, so there
+is no threshold and no inference — and **advisory anyway**, because the tier
+is set by the record and no logged run has ever built an assembly. Named
+only when EVERY joint is suppressed: a mechanism may legitimately carry a
+switched-off joint beside working ones (an alternate constraint, a joint kept
+for a variant), and reporting that is a fault found in an assembly that moves
+perfectly well. All five mutations fail `tests/test_design_checks.py`,
+including the one that matters most — firing when ANY joint is suppressed —
+and the two that read an absent or `None` flag as suppressed, which would
+report every assembly built through an older bridge as frozen.
+
+**`origin_mm` is the opposite finding, and the comment was the defect.**
+`_component_info` said in its own words that *"two components both reporting
+the origin is the signature of an assembly that was created and never
+positioned"*. That is backwards for the way this system builds: **eleven
+catalog actions place their own geometry by a z coordinate**, and
+`make_component`'s offset call is guarded by `dx or dy or dz` because
+Fusion's parametric mode can refuse it outright — so the ORDINARY, CORRECT
+path files parts that are already in the right place and leaves every
+occurrence transform at the identity. A check written on that signature
+reports a fault in every correct assembly this system can make, which is the
+failure this file guards hardest against. The comment is corrected and a
+false-positive case pins it, so the check it invited cannot be added by
+someone reading the old sentence.
+
+**`edge_count` is the third, and it is genuinely description.** Exported,
+printed, read by nobody, because `_genus` counts the edges itself. That is
+what forced the measurement/description split below.
+
+### A rolled-back feature is in the timeline and on no body
+
+The fourth collection, and the last one the sweep reached. `is_rolled_back`
+has been exported since the timeline was and was printed nowhere. Fusion
+applies a feature only while the timeline marker sits **past** it, so an entry
+behind the marker is listed and touches nothing — and the state said
+`Fillet1(FilletFeature)` about a part that is sharp on every edge.
+
+**Two timeline readers took the entry as proof the feature was built.**
+`_finishing_ran` gates the blocking D1 and `_hollowed` gates every cavity
+check, and both asked only *"is there a fillet anywhere in this timeline"*. A
+rolled-back fillet therefore made a BLOCKING check go quiet on a part that
+genuinely lacks the feature — a false negative, which is the quiet direction
+rather than the loud one, and still a check reading its evidence wrongly.
+`_applied()` is the filter, used by both.
+
+**Only an explicit `True` counts.** An add-in too old to export the flag sends
+it absent, and reading absent as rolled back reports every part built through
+an older bridge as unfinished — the direction that actually costs a correct
+build. Both mutations fail.
+
+Nothing in this system moves the marker — a grep across the catalog, both
+cheatsheets and the add-in finds one occurrence, the export itself — so this
+is silent on every run the system drives for itself. It speaks for a document
+the user had rolled back, which `AI_CAD_FRESH_DOCUMENT=0` allows a run to
+build into.
+
+**And the two exports disagreed about the flag's type.** `_joint_info` wraps
+`isSuppressed` in `bool()` and `_timeline_info` did not, while every reader
+tests by identity against `True` — so a truthy non-bool out of SWIG would be
+read as applied by one caller and rolled back by another. Wrapped now. Worth
+knowing because until a case distinguished them, `is not True` and a plain
+`not` were EQUIVALENT MUTANTS: the mutation ran, nothing failed, and the
+reason was that no value in the fixtures could tell the two spellings apart.
+The case that separates them pins which way an unrecognised value falls.
+
+### The two lists named the same part differently
+
+Found in the same sweep, in `format_state_for_prompt` rather than in a check.
+The Parts list was labelled by `component_name` and the Joints list states
+its ends as `occurrence_one`/`occurrence_two`, which are occurrence names —
+so two adjacent lists named the same part `LidUnit` and `LidUnit:1`, and a
+reader could not match a joint's end to the part it moves. Worse for the case
+the export is explicit about: **a component instanced twice is two physical
+parts** and printed the SAME label twice, while the joints told them apart.
+Both the state text and `_assembly_findings`' empty-part sentence now name
+the occurrence.
+
+The fixture is why this survived. `GOOD_PARTS` carries no `name` key at all,
+so the fallback fires and the check passes whichever field is read — the
+vacuity this file keeps recording. The case that catches it is a component
+instanced twice with one instance empty, where naming the component cannot
+say which.
+
+**And the Joints list was nested inside `if components:`**, so a state
+carrying joints and no components dropped every one of them in silence. The
+joints are the half of an assembly no measurement of the bodies can recover,
+which is the entire argument for exporting them; five checks fail when it is
+re-nested.
 
 ### What is NOT true of this yet
 
@@ -4786,6 +5028,29 @@ guessed from here and then reported as defects on a real machine, which is the
 false-alarm direction this file has already been burned by three times over
 document identity. A count is structural.
 
+**And the declared counts are now cross-checked without Fusion.** They are
+hand-written, and until Fusion is open nothing checked them: a group that
+declares the wrong number either fails on correct code or passes on broken
+code, and both cost the person who finally runs it. A count is also
+DERIVABLE, because what each action does to the number of loose bodies in the
+root follows from the feature operation it performs — so `test_selftest` walks
+every group and compares. That is `test_knowledge_consistency`'s idiom one
+file over: a second, independent statement of the same fact, where a
+disagreement says one of the two is wrong **without saying which**, and
+running the self-test with Fusion open is what settles it. All sixteen groups
+agree today. Every action is classified explicitly and the classification is
+asserted COMPLETE, because the dangerous direction is an unclassified one: it
+would count as neutral, and a new body-maker modelled that way could make a
+wrong declaration agree. **The ASSEMBLY expectation is derived the same way**
+— components, joints and filed bodies follow from the `make_component`,
+`unfile_component` and `joint` steps — and that half checks the fifteen SILENT
+groups as well as the one that speaks, since an absent key defaults to zero
+and a stray `make_component` would otherwise hide there. All four mutations
+fail the suite: a group's body count changed, an action moved out of the
+body-makers as if its template had switched to a join, the assembly group's
+component count changed, and a group quietly given a `make_component` while
+still declaring no assembly.
+
 `tests/test_selftest.py` proves it against the fake in both directions — a
 `split` flavour where every action reports success and the count is wrong, and
 a `nocount` flavour where the measurement never arrives and must be REPORTED
@@ -6024,6 +6289,29 @@ regression gate.
     python tests/vacuity_sweep.py --preflight  # check_script's objections
     python tests/vacuity_sweep.py --predicates # bool rules, BOTH directions
     python tests/vacuity_sweep.py --all
+
+**IT REWRITES SOURCE FILES, SO NOTHING ELSE MAY RUN WHILE IT DOES.** That is
+not a caution, it is a measured failure: a full suite run started alongside a
+sweep reported `test_budget` and `test_lessons` red on one pass and
+`test_preflight` on the next, with the tree clean and every one of them green
+on its own. A **different** module each time, which is exactly why it reads as
+flakiness rather than as a race — and the other direction is worse, because a
+suite that goes GREEN against a mutated file says a check is fine at the
+moment the sweep has switched it off. `.vacuity-sweep-running` is an exclusive
+lock: a second sweep refuses, `run_tests.py` refuses with **exit 2** (the
+machine is busy, not the code is wrong — the D0 split it already makes for a
+missing dependency), and the release is in a `finally` for the reason the byte
+restore is.
+
+The trap, and it was live: the first version of that check asserted the lock
+name, the exclusive create and the exit code **by reading the source**, and
+every one passed with `_take_lock()`'s CALL SITE disabled — the miss this file
+records for the settled-row chip at `_settle`. Both programs are run for real
+now, with the lock held, and have to refuse. The suite run it spawns asks for
+`installer` rather than `contracts` deliberately: if the gate ever stopped
+firing, asking for its own module would have it re-enter itself without end,
+and the cheapest module in the suite makes that failure a passing 21-assertion
+run instead.
 
 Four things are load-bearing:
 

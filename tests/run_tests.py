@@ -80,6 +80,31 @@ def main(argv: list[str]) -> int:
               "and none of the results would have meant anything.")
         return 2
 
+    # A VACUITY SWEEP REWRITES SOURCE FILES IN PLACE, so a suite running
+    # beside one reads a neutered check and reports a regression that is not
+    # there. Observed exactly that: `test_budget` and `test_lessons` on one
+    # pass, `test_preflight` on the next, tree clean and every module green
+    # on its own — a different module each time, which reads as flakiness
+    # rather than as a race and is what makes it worth refusing outright.
+    #
+    # The other direction is worse and is the real reason for this: a suite
+    # that goes GREEN against a mutated file says a check is fine when the
+    # sweep has just switched it off.
+    #
+    # Exit 2, like the missing-dependency case above, and for its reason —
+    # the code is not wrong, the machine is busy.
+    sweep_lock = HERE.parent / ".vacuity-sweep-running"
+    if sweep_lock.exists():
+        print(f"{'━' * 70}\nSETUP — the suite did not run\n{'━' * 70}")
+        print(f"\nA vacuity sweep is rewriting the working tree "
+              f"(pid {sweep_lock.read_text().strip() or '?'}).")
+        print("\nIt neuters one check at a time and restores it afterwards, so\n"
+              "anything reading the source meanwhile sees a defect that is not\n"
+              "there — or worse, passes against a check that is switched off.\n"
+              "Wait for it to finish. If no such process exists, remove\n"
+              f"{sweep_lock.name} and try again.")
+        return 2
+
     _drop_stale_bytecode()
     # -B on the children so a run never leaves a cache behind for the next one.
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}

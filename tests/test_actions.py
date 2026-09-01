@@ -23,6 +23,7 @@ from _harness import ROOT, check, report, section
 import ast
 import math
 import re
+import types as _types
 import types
 
 import design_checks
@@ -1102,10 +1103,57 @@ for _pat in (r"^<<recipe:[^>]*>>\n(.*?)^<</recipe>>\n",
              r"^<<topic:[^>]*>>\n(.*?)^<</topic>>\n"):
     _cut += sum(len(b) for b in re.findall(_pat, _SHEET, re.S | re.M))
 _fixed = (len(_SHEET) - _cut) / len(_SHEET)
-check("the un-cuttable share of the cheatsheet is under 60%",
-      _fixed < 0.60,
+check("the un-cuttable share of the cheatsheet is under 52%",
+      _fixed < 0.52,
       f"{_fixed:.1%} of {len(_SHEET):,} chars is in no region — wrap the new "
       f"section in <<topic:>> or raise this bound on purpose")
+
+# THE CURVE BLOCK, 5,554 characters on every builder call. Everything in it
+# is about drawing a CURVED outline by hand, and a mug that revolves a
+# straight frustum, shells it and breaks its edges never touches one —
+# `poly()` draws straight-sided loops and is taught in CLOSED PROFILES,
+# which is a fundamental and stays.
+def _sheet_for(steps):
+    return pipeline._builder_instructions(
+        "geometryAgent", _types.SimpleNamespace(plan={"steps": steps}))
+
+
+_STRAIGHT = ["1. [revolve_profile] revolve the body",
+             "2. [shell_body] shell it to 3.5 wall",
+             "3. [fillet_edges] R2 on the rim",
+             "4. [chamfer_edges] break the base edge"]
+_straight = _sheet_for(_STRAIGHT)
+check("a marked plan that draws no curve loses the curve block",
+      "MIXING ARCS INTO A CLOSED LOOP" not in _straight)
+check("  ...and keeps the straight-loop fundamental it does need",
+      "CLOSED PROFILES" in _straight and "poly(" in _straight)
+check("  ...and it is worth having", len(_straight) < 52_000,
+      f"{len(_straight):,}")
+# BOTH HALVES KEEP IT, and each catches what the other misses.
+check("a plan MARKING a curved action keeps it",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          ["1. [revolve_curved_profile] revolve it", "2. [shell_body] shell"]))
+check("a plan whose PROSE says curve keeps it, unmarked",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          _STRAIGHT[:1] + ["2. narrow the waist with a bowed flank"]
+          + _STRAIGHT[1:]))
+check("  ...and 'rounded corners' does too, since round_poly is the answer",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          _STRAIGHT + ["5. the corners are rounded into the outline"]))
+# A PROSE PLAN IS UNCHANGED. That is the ordinary case, not a fallback, and
+# the invariant the whole topic mechanism rests on.
+check("a plan with no markers at all keeps the whole sheet",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          ["1. revolve the body", "2. shell it"]))
+# `fillet`, `radius`, `profile` and `taper` are NOT curve words, and that is
+# what makes this topic worth having rather than a no-op: a taper is drawn
+# with straight lines, and nearly every vessel plan in the record says all
+# four. Reading any of them as curvature keeps the block for every plan.
+for _word in ("fillet the rim", "a 2 mm radius", "the tapered profile",
+              "revolve the outline"):
+    check(f"'{_word}' alone does not keep the curve block",
+          "MIXING ARCS INTO A CLOSED LOOP" not in _sheet_for(
+              _STRAIGHT + [f"5. {_word}"]), _word)
 
 # materialsAgent has no catalog in its prompt; the substitution must no-op
 # rather than mangle it.
@@ -1330,6 +1378,23 @@ check("  ...and the next prompt names each element's position in the batch",
 check("  ...and never mentions the element that was not attempted",
       "[action 3 of 3" not in _next_prompt,
       "element 3 never ran, so claiming it did would be worse than silence")
+
+# ADOPTION is counted off the steps, and it is what the ledger reads: how much
+# of a build went through the catalog rather than through hand-written Fusion
+# code, and whether the builder batched at all. Both savings this system has
+# arrive only with marked plans, so the record has to be able to say whether
+# that happened — and `_record_outcome` is the only place that can count it.
+_adopt, _as, _ap = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                           {"tool": "run_action", **_A1},
+                           {"tool": "run_script",
+                            "script": "root.sketches.add(root.xYConstructionPlane)"},
+                           _DONE])
+check("every executed action is counted, batched or not",
+      _adopt.actions_run == 4, f"{_adopt.actions_run} of 4")
+check("  ...while a hand-written script is not",
+      _adopt.scripts_run == 5, f"{_adopt.scripts_run} scripts for 4 actions + 1")
+check("  ...and a batch counts as ONE turn, not one per element",
+      _adopt.batched_turns == 1, f"{_adopt.batched_turns}")
 
 # THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
 # diagnosed from exactly two things: what the agent was trying to do and what
@@ -4540,4 +4605,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=411))
+raise SystemExit(report(min_checks=417))

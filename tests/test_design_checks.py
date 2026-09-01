@@ -563,6 +563,57 @@ check("  ...and stays silent when the bridge reports no timeline at all",
       "D1" not in blocking(check_geometry(plan(), {
           "bodies": [{"name": "B", "volume_cm3": 1.0}]})))
 
+# ROLLED BACK IS NOT BUILT. Fusion applies a feature only while the timeline
+# marker sits past it, so an entry behind the marker is listed and touches no
+# body — and every timeline reader here asked only "is there a fillet
+# anywhere in this timeline". A rolled-back fillet therefore made the
+# BLOCKING D1 go quiet on a part that is genuinely sharp on every edge: a
+# false negative, which is the quiet direction and still a check reading its
+# evidence wrongly. Nothing in this system moves the marker, so this speaks
+# only for a document the user had rolled back — which
+# AI_CAD_FRESH_DOCUMENT=0 allows a run to build into.
+check("a rolled-back fillet is not a finishing pass",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": True}]}) is False)
+check("  ...and check_geometry blocks D1 on that part, as it should",
+      "D1" in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": True}]})))
+check("  ...while a fillet that IS applied still clears it",
+      "D1" not in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": False}]})))
+# ONLY AN EXPLICIT True COUNTS. An add-in too old to export the flag sends it
+# absent, and reading absent as rolled back reports every part built through
+# an older bridge as unfinished — the direction that actually costs a correct
+# build, and the one this file guards hardest against.
+for _missing in ({}, {"is_rolled_back": None}):
+    check("a feature that cannot say is treated as applied",
+          design_checks._finishing_ran({"timeline": [
+              {"entity_type": "FilletFeature", **_missing}]}) is True,
+          str(_missing))
+# A NON-BOOL TRUTHY IS TREATED AS APPLIED, which is the safe direction and
+# the one that distinguishes `is not True` from a plain `not`. The add-in
+# wraps this in bool() now — as `_joint_info` already did and this did not —
+# so Fusion cannot produce the case; what the check pins is which way an
+# unrecognised value falls, since reporting a fault on one is how a correct
+# build gets blocked. Without this the two spellings are equivalent mutants.
+check("an unrecognised flag value does not make a part unfinished",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": "yes"}]}) is True)
+# The hollow test reads the timeline the same way and had the same hole: a
+# rolled-back shell is not a cavity, and `_hollowed` gates the cavity checks.
+check("a rolled-back shell does not count as hollowed",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature", "is_rolled_back": True}]}) is False)
+check("  ...while an applied one does",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature"}]}) is True)
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("D9 — a plan that contradicts the SPEC it was given")
@@ -2205,7 +2256,8 @@ GOOD_JOINTS = [{"name": "LidHinge", "motion": "revolute",
 #: that loose reported `bbox_fill` prose as an assembly defect and made the
 #: silence cases unfalsifiable.
 _ASM_MARKS = ("one undivided lump", "nothing says how these parts move",
-              "hold no geometry", "floats: nothing fixes")
+              "hold no geometry", "floats: nothing fixes",
+              "is SUPPRESSED")
 
 
 def _is_asm(finding):
@@ -2228,11 +2280,77 @@ check("a part that holds no geometry is reported",
       any("hold no geometry" in f.text for f in check_geometry(
           ASM_PLAN, asm_state([{"component_name": "LidUnit", "body_count": 0}]
                               + GOOD_PARTS, GOOD_JOINTS))))
+# NAMED THE WAY THE STATE TEXT NAMES IT. The finding read `component_name`
+# while format_state_for_prompt prints the OCCURRENCE, so it said "LidUnit"
+# about a line reading "LidUnit:2" — and a component instanced twice has one
+# empty instance the component name cannot point at. The fixture above sets
+# no `name` at all, so it passes whichever field is read and cannot see this.
+_TWO_INSTANCES = [{"name": "LidUnit:1", "component_name": "LidUnit",
+                   "body_count": 1, "is_grounded": True},
+                  {"name": "LidUnit:2", "component_name": "LidUnit",
+                   "body_count": 0, "is_grounded": False}]
+_empty_text = " ".join(f.text for f in check_geometry(
+    ASM_PLAN, asm_state(_TWO_INSTANCES, GOOD_JOINTS)) if "hold no geometry" in f.text)
+check("  ...by the occurrence the state prints, not by its component",
+      "LidUnit:2" in _empty_text, _empty_text[:120])
+check("  ...so the instance that is fine is not named",
+      "LidUnit:1" not in _empty_text, _empty_text[:120])
 check("an assembly with nothing grounded is reported",
       any("floats" in f.text for f in check_geometry(
           ASM_PLAN,
           asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
                     GOOD_JOINTS))))
+# A SUPPRESSED JOINT COUNTS AS A JOINT to every test above it: the design
+# holds one, so the "built none" branch is silent, and the mechanism is
+# frozen. The add-in has exported `is_suppressed` since assemblies landed
+# and nothing read it — the `top_opening_mm2` shape on the one field that
+# decides whether an assembly is an assembly.
+check("an assembly whose only joint is suppressed is reported",
+      any("is SUPPRESSED" in f.text for f in check_geometry(
+          ASM_PLAN, asm_state(GOOD_PARTS,
+                              [{**GOOD_JOINTS[0], "is_suppressed": True}]))))
+check("  ...naming the joint, since a design may hold several",
+      any("LidHinge" in f.text and "SUPPRESSED" in f.text
+          for f in check_geometry(
+              ASM_PLAN, asm_state(GOOD_PARTS,
+                                  [{**GOOD_JOINTS[0], "is_suppressed": True}]))))
+# THE FALSE-POSITIVE DIRECTION, which is the one that matters. A mechanism
+# may legitimately carry a switched-off joint beside working ones — an
+# alternate constraint, a joint kept for a variant — and reporting that is a
+# fault found in an assembly that moves perfectly well.
+check("one suppressed joint beside a live one is NOT reported",
+      not any("SUPPRESSED" in f.text for f in check_geometry(
+          ASM_PLAN, asm_state(GOOD_PARTS, [
+              {**GOOD_JOINTS[0], "is_suppressed": True},
+              {"name": "SlideRail", "motion": "slider",
+               "occurrence_one": "BoxUnit", "occurrence_two": "LidUnit"}]))))
+# NONE IS NOT TRUE. An add-in that cannot report suppression sends the field
+# absent or None, and reading either as "suppressed" would report every
+# assembly built through an older bridge as frozen — a warning about nothing,
+# which is the D0 distinction this file keeps.
+for _missing in ({}, {"is_suppressed": None}):
+    check("a joint that cannot say whether it is suppressed is silent",
+          not any("SUPPRESSED" in f.text for f in check_geometry(
+              ASM_PLAN, asm_state(GOOD_PARTS,
+                                  [{**GOOD_JOINTS[0], **_missing}]))),
+          str(_missing))
+
+# TWO PARTS AT THE SAME ORIGIN IS WHAT A CORRECT BUILD LOOKS LIKE HERE, and
+# the add-in's own comment used to call it "the signature of an assembly that
+# was created and never positioned". It is backwards for this system: eleven
+# catalog actions place their geometry by a z coordinate, and
+# `make_component`'s offset call is guarded by `dx or dy or dz` because
+# Fusion's parametric mode can refuse it — so the ordinary path files parts
+# already in the right place and leaves every occurrence at the identity.
+# A check on that signature reports a fault in every correct assembly this
+# system can make, which is the failure this module guards hardest against.
+check("every part sitting at the origin is NOT a defect",
+      not asm_only(check_geometry(ASM_PLAN, asm_state(
+          [{**c, "origin_mm": [0.0, 0.0, 0.0]} for c in GOOD_PARTS],
+          GOOD_JOINTS))),
+      "the geometry is placed by the body-makers, not by the occurrence "
+      "transform — see _component_info's comment")
+
 check("a correctly built assembly is SILENT",
       not asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS))),
       str(asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS)))))
@@ -2279,7 +2397,8 @@ _ASM_CASES = [
               GOOD_JOINTS),                                   # an empty part
     asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
               GOOD_JOINTS),                                   # nothing grounded
-]
+    asm_state(GOOD_PARTS, [{**GOOD_JOINTS[0], "is_suppressed": True}]),
+]                                                             # frozen joint
 check("nothing here blocks — the tier is for defects with a run behind them",
       not [f for case in _ASM_CASES
            for f in check_geometry(ASM_PLAN, case)
@@ -2438,4 +2557,4 @@ check("  ...and it is not blocking there either",
       not [f for f in _wired if f.blocking and "loose ends" in f.text])
 
 
-raise SystemExit(report(min_checks=416))
+raise SystemExit(report(min_checks=440))

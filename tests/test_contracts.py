@@ -21,7 +21,10 @@ import re
 from _harness import ROOT, check, report, section
 
 import agents
+import budget
 import design_checks
+import ledger
+import lessons
 import llm
 import pipeline
 
@@ -106,16 +109,184 @@ if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
           all(f'RENDER_VIEW_PATHS["{k}"]' in ADDIN_SRC or "RENDER_VIEW_PATHS[name]" in ADDIN_SRC
               for k in ("front", "right", "top")))
 
-section("state fields the prompts promise are the ones the add-in writes")
-body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
-body_info = body_info[:body_info.index("\ndef ")]
-for field in ("bbox_fill", "base_footprint_mm2", "base_span_mm",
-              "bounding_box_mm", "volume_cm3",
-              "through_holes", "max_overhang_deg"):
-    check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
-    check("  ...and format_state_for_prompt or a prompt references it",
-          field in (ROOT / "llm.py").read_text()
-          or any(field in m.INSTRUCTIONS for m in agents.AGENTS.values()))
+section("every body field the add-in measures reaches the prompt")
+
+# THE LIST USED TO BE HAND-WRITTEN, and it covered 7 of the 13 fields
+# `_body_info` actually emits. That is the shape CLAUDE.md records going
+# stale twice for the action-id list, and the failure it lets through is
+# `top_opening_mm2`'s exactly: the add-in measured it, design_checks read
+# it, and format_state_for_prompt never printed it — so the builder got
+# the state back straight after sealing a vessel with no sign that it had,
+# at the one moment the fix is a single line.
+#
+# So the KEYS are derived from the add-in and only the RENDERING is
+# written out. A field added to `_body_info` fails this until somebody
+# decides what it looks like in the prompt, which is the decision that
+# was skipped.
+_DC_SRC = (ROOT / "design_checks.py").read_text()
+_body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
+_body_info = _body_info[:_body_info.index("\ndef ")]
+_emitted = set(re.findall(r'"([a-z0-9_]+)"\s*:', _body_info))
+# `min`/`max` are the two sub-keys of bounding_box_mm, not fields of their
+# own, and `component` is written by the occurrence walk rather than here.
+_emitted -= {"min", "max"}
+check("_body_info still emits a full set of fields",
+      len(_emitted) >= 12, sorted(_emitted))
+
+# One body carrying every field, each with a value distinctive enough that
+# finding it in the render cannot be a coincidence.
+_full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+         "bounding_box_mm": {"min": [-1.0, -2.0, 0.0],
+                             "max": [41.0, 42.0, 95.0]},
+         "face_count": 7, "edge_count": 19, "bbox_fill": 0.4321,
+         "base_footprint_mm2": 1018.7, "base_span_mm": 84.3,
+         "top_opening_mm2": 2463.01, "through_holes": 1,
+         "max_overhang_deg": 52.5, "disjoint_lumps": 2}
+_shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
+          "bounding_box_mm": "42.0", "face_count": "7 faces",
+          "edge_count": "19 edges", "bbox_fill": "43.2%",
+          "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
+          "top_opening_mm2": "2463", "through_holes": "1 hole",
+          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED"}
+check("the rendering table covers exactly what the add-in emits",
+      set(_shown) == _emitted,
+      f"only in add-in {sorted(_emitted - set(_shown))}, "
+      f"only in table {sorted(set(_shown) - _emitted)}")
+# TWO TIERS, and the split is the point rather than an exemption. Every
+# field below the first line is a MEASUREMENT some check or rubric acts on,
+# and one nothing reads is the top_opening_mm2 gap again. The rest is
+# DESCRIPTION — what the body is, how big, how detailed — which earns its
+# place by orienting whoever reads the state and needs no actor. Naming
+# them separately is what stops "nothing reads this" being answered by
+# quietly widening the disjunction until it always passes.
+_DESCRIPTIVE = {"name", "volume_cm3", "is_solid", "bounding_box_mm",
+                "edge_count"}
+check("the descriptive set is a strict subset of what is emitted",
+      _DESCRIPTIVE < _emitted, sorted(_DESCRIPTIVE - _emitted))
+_body_line = llm.format_state_for_prompt({"bodies": [_full]})
+for _field, _want in sorted(_shown.items()):
+    check(f"`{_field}` is printed", _want in _body_line, _body_line[:400])
+    check(f"  ...and something downstream is told to read `{_field}`",
+          _field in _DESCRIPTIVE
+          or any(_field in m.INSTRUCTIONS for m in agents.AGENTS.values())
+          or _field in _DC_SRC)
+
+# NONE IS NOT ZERO, per field. An older add-in sends none of the newer ones
+# and the line must read as it always did rather than reporting a part with
+# no base, no opening and no holes — the D0 rule, applied to the formatter.
+_old_body = llm.format_state_for_prompt({"bodies": [{
+    "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+    "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
+    "face_count": 7, "edge_count": 19}]})
+for _field, _phrase in (("base_footprint_mm2", "base "),
+                        ("top_opening_mm2", "opening"),
+                        ("through_holes", "hole"),
+                        ("disjoint_lumps", "DISCONNECTED"),
+                        ("max_overhang_deg", "overhang"),
+                        ("bbox_fill", "fills")):
+    check(f"an absent `{_field}` says nothing at all",
+          _phrase not in _old_body, _old_body[:300])
+    check(f"  ...and so does a could-not-measure `{_field}`",
+          _phrase not in llm.format_state_for_prompt({"bodies": [{
+              "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+              "bounding_box_mm": {"min": [0, 0, 0],
+                                  "max": [41.0, 42.0, 95.0]},
+              "face_count": 7, "edge_count": 19, _field: None}]}))
+
+# THE SAME SWEEP OVER THE OTHER THREE COLLECTIONS, because `_body_info` is
+# not where the next gap turned up. `_joint_info` has exported
+# `is_suppressed` since assemblies landed and nothing read it — a design
+# whose only joint is switched off held a joint by every test in
+# `_assembly_findings` and could not move. One collection swept and three
+# not is the hand-written list again, one level up.
+#
+# These build their dicts by assignment (`info["name"] = ...`) rather than
+# as literals, so the key scan has to read both forms; a scan that read only
+# the literal form comes back EMPTY here and every check below it passes
+# vacuously, which is the shape this suite exists to catch.
+_COLLECTIONS = {
+    "_sketch_info": ("sketches", {
+        "name": "BaseProfile", "plane": "XZ", "profile_count": 1,
+        "curve_count": 4, "is_visible": False,
+        "curves": {"lines": 3, "arcs": 1}, "open_ends": 2,
+        "profile_areas_mm2": [1686.44]}, {
+        "name": "BaseProfile", "plane": "XZ", "profile_count": "1 profile",
+        "curve_count": "4 curves", "is_visible": "(hidden)",
+        "curves": "3 lines", "open_ends": "2 LOOSE END",
+        "profile_areas_mm2": "1686.44"}),
+    # `component_name` is deliberately NOT in the rendering table: the parts
+    # list is labelled by the OCCURRENCE, because that is the name a joint
+    # states its ends with and a component instanced twice would otherwise
+    # print the same label for two different parts. It is exported so a
+    # reader can tell which component an occurrence is an instance of.
+    "_component_info": ("components", {
+        "name": "LidUnit:1", "component_name": "LidUnit", "body_count": 2,
+        "origin_mm": [0.0, 0.0, 88.5], "is_grounded": True}, {
+        "name": "LidUnit:1", "body_count": "2 bodies", "origin_mm": "88.5",
+        "is_grounded": "GROUNDED"}),
+    "_joint_info": ("joints", {
+        "name": "LidHinge", "motion": "revolute",
+        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
+        "is_suppressed": True}, {
+        "name": "LidHinge", "motion": "revolute",
+        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
+        "is_suppressed": "SUPPRESSED"}),
+}
+#: The one field emitted and deliberately not printed, with its reason.
+#: Kept as a named set rather than by loosening the comparison, so adding to
+#: it is a decision somebody makes rather than a check quietly going quiet.
+_DESCRIBED_ELSEWHERE = {"component_name"}
+
+for _fn, (_key, _sample, _want) in sorted(_COLLECTIONS.items()):
+    _src = ADDIN_SRC[ADDIN_SRC.index(f"def {_fn}"):]
+    _src = _src[:_src.index("\ndef ")]
+    # THREE forms, because these build their dicts three ways: a literal,
+    # an `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs.
+    # A scan that read only the first comes back EMPTY here and every check
+    # below passes vacuously; one that read only the first two silently
+    # dropped `occurrence_one`/`occurrence_two`, which is half of what a
+    # joint IS.
+    _keys = (set(re.findall(r'"([a-z0-9_]+)"\s*:', _src))
+             | set(re.findall(r'info\["([a-z0-9_]+)"\]', _src))
+             | set(re.findall(r'\(\s*"([a-z0-9_]+)"\s*,\s*"[A-Za-z]', _src)))
+    check(f"{_fn} still emits a full set of fields",
+          len(_keys) >= 5, sorted(_keys))
+    check("  ...and the rendering table covers exactly them",
+          set(_want) <= _keys and _keys - set(_want) <= _DESCRIBED_ELSEWHERE,
+          f"only in add-in {sorted(_keys - set(_want))}, "
+          f"only in table {sorted(set(_want) - _keys)}")
+    _line = llm.format_state_for_prompt({_key: [_sample]})
+    for _field, _phrase in sorted(_want.items()):
+        check(f"`{_field}` is printed", _phrase in _line, _line[:400])
+    # And a collection the add-in cannot report must render as it always
+    # did rather than as an empty one — `absent` is not `[]`, the D0 rule.
+    check(f"an absent `{_key}` prints nothing at all",
+          _key.rstrip("es").capitalize() not in llm.format_state_for_prompt(
+              {"bodies": []}) or _key == "sketches")
+
+# The timeline entry is the fourth collection and the last unswept one.
+# `is_rolled_back` was exported from the day the timeline was and printed
+# nowhere: Fusion applies a feature only while the marker sits past it, so
+# an entry behind the marker is listed and touches no body, and the state
+# said "Fillet1(FilletFeature)" about a part that is sharp on every edge.
+_TL = {"index": 3, "name": "Fillet1", "entity_type": "FilletFeature",
+       "is_rolled_back": True}
+_tl_src = ADDIN_SRC[ADDIN_SRC.index("def _timeline_info"):]
+_tl_src = _tl_src[:_tl_src.index("\ndef ")]
+check("the timeline entry's fields are the ones rendered",
+      set(re.findall(r'"([a-z0-9_]+)":', _tl_src)) == set(_TL),
+      sorted(set(re.findall(r'"([a-z0-9_]+)":', _tl_src))))
+_tl_line = llm.format_state_for_prompt({"timeline": [_TL]})
+check("a rolled-back feature says so", "ROLLED BACK" in _tl_line, _tl_line)
+check("  ...and names what that means, not just the flag",
+      "not applied" in _tl_line, _tl_line)
+check("an applied feature is printed exactly as it always was",
+      "ROLLED BACK" not in llm.format_state_for_prompt(
+          {"timeline": [{**_TL, "is_rolled_back": False}]}))
+check("  ...and so is one from a bridge that cannot say",
+      "ROLLED BACK" not in llm.format_state_for_prompt(
+          {"timeline": [{k: v for k, v in _TL.items()
+                         if k != "is_rolled_back"}]}))
 
 # Not a body field — fillets are features, so this one is exported alongside
 # the timeline. Same contract though: an add-in that stops writing it makes
@@ -1108,6 +1279,44 @@ _unused = sorted(set(pipeline._TOPICS) - set(_SENTINELS))
 check("  ...and every table entry is a topic some prompt uses",
       not _unused, f"dead entries in pipeline._TOPICS: {_unused}")
 
+# `Action.tags` classifies every action by kind and, until this, had NO READER
+# anywhere in the repo — 29 actions carrying metadata that looked meaningful
+# and did nothing. It says the same thing the trigger sets say, arrived at
+# separately and years apart, which makes it the second statement this drift
+# most needs: a new cutting action tagged `cut` and forgotten in `_TOPICS`, or
+# an action renamed in one place and not the other, both show up here.
+#
+# CONTAINMENT, not equality, and one-directional on purpose: the trigger sets
+# are deliberately WIDER than the tags because both topic tests err toward
+# KEEPING a section. `cutting` holds `shell_body` and `emboss_text`, which are
+# tagged `hollow` and `finish` but remove material all the same. What must
+# never happen is the reverse — an action the catalog itself calls a cut that
+# the cutting topic does not know about, because then the section is dropped
+# from a plan that cuts.
+_TAG_IMPLIES_TOPIC = {
+    "cut": "cutting",
+    "assembly": "assembly",
+    "mechanism": "assembly",
+    "join": "attachment",
+    "handle": "attachment",
+    "boolean": "attachment",
+}
+_tagged: dict[str, set[str]] = {}
+for _action in _catalog.ACTIONS:
+    for _tag in (_action.tags or ()):
+        _tagged.setdefault(_tag, set()).add(_action.id)
+
+check("the catalog still carries tags, or every check below is vacuous",
+      len(_tagged) >= 6, f"{sorted(_tagged)}")
+for _tag, _topic in sorted(_TAG_IMPLIES_TOPIC.items()):
+    _want = _tagged.get(_tag, set())
+    _have = pipeline._TOPICS.get(_topic, (frozenset(), ()))[0]
+    check(f"every `{_tag}` action is in the {_topic} topic",
+          _want and _want <= _have,
+          f"{sorted(_want - _have)} are tagged {_tag!r} and would not keep the "
+          f"{_topic} section for a plan that uses them"
+          if _want else f"no action is tagged {_tag!r} any more")
+
 # The unsafe direction. A renamed or deleted action silently leaves the trigger
 # set, and the section it was keeping starts being dropped from the plans that
 # name it — invisible, because dropping is what this mechanism does.
@@ -1303,4 +1512,198 @@ check("  ...and the builder really has a tool that does that",
 check("  ...and it is offered to the agent that plans for, not just described",
       "run_actions" in agents.geometryAgent.INSTRUCTIONS)
 
-raise SystemExit(report(min_checks=344))
+
+section("no test writes into the repository's own run logs")
+
+import os as _os  # noqa: E402
+from pathlib import Path as _Path2  # noqa: E402
+
+# `self_correction_logs/` is not scratch space. `lessons.py` mines it for
+# standing instructions that enter EVERY future run's prompt once a signature
+# appears in two runs, and `ledger.py` groups it into the rows meant to settle
+# the model question. Several test modules exercise code that creates a run
+# directory, and before `_harness` redirected them they wrote into that tree —
+# latent rather than live, since those fixtures write no step subdirectories,
+# which is exactly the kind of accident worth closing before a test that logs
+# steps makes it real.
+#
+# Asserted on `llm.LOG_DIR` itself rather than on the env var, because that is
+# what every writer actually reads: a module importing llm before `_harness`,
+# or a `setdefault` that stopped firing, both show up here and only here.
+check("the suite's log directory is outside the repository",
+      ROOT not in _Path2(llm.LOG_DIR).resolve().parents,
+      f"{llm.LOG_DIR} is inside {ROOT} — a fixture's run would land in the "
+      f"record that lessons.py and ledger.py read")
+check("  ...and it is the one the harness set",
+      str(_Path2(llm.LOG_DIR).resolve())
+      == str(_Path2(_os.environ["AI_CAD_LOG_DIR"]).resolve()),
+      f"{llm.LOG_DIR} vs {_os.environ.get('AI_CAD_LOG_DIR')}")
+# The default has to stay the real tree: a run started by a person must write
+# where CLAUDE.md says its trail is, and an override that leaked into normal
+# use would make every run's log vanish into a temporary directory.
+check("  ...while the DEFAULT is still the repository's own tree",
+      "self_correction_logs" in (ROOT / "llm.py").read_text(),
+      "the fallback path is what a real run uses")
+
+
+section("a vacuity sweep and a test run cannot share the working tree")
+
+# THE SWEEP EDITS SOURCE FILES IN PLACE. A suite running beside one reads a
+# neutered check and reports a regression that is not there — observed
+# exactly that: test_budget and test_lessons on one pass, test_preflight on
+# the next, tree clean and every module green on its own. A DIFFERENT module
+# each time, which is what makes it read as flakiness rather than a race.
+# The other direction is worse: a suite that goes GREEN against a mutated
+# file says a check is fine when the sweep has just switched it off.
+#
+# DRIVEN, NOT GREPPED, and that distinction was live: the first version of
+# this section asserted the lock name, the exclusive create and the exit
+# code all by reading the source, and every one of them passed with the
+# `_take_lock()` CALL SITE disabled — the miss this file records for the
+# settled-row chip at `_settle`. Both programs are run for real, with the
+# lock already held, and have to refuse.
+import subprocess as _sp  # noqa: E402
+
+_LOCK = ROOT / ".vacuity-sweep-running"
+_PRE_HELD = _LOCK.exists()          # a real sweep running right now
+if _PRE_HELD:
+    check("SKIPPED — a sweep holds the lock, so this cannot test it", True)
+else:
+    _LOCK.write_text("999999\n")
+    try:
+        _sweep = _sp.run([_sys.executable, "-B", "tests/vacuity_sweep.py",
+                          "--only", "_nothing_matches_this"],
+                         cwd=ROOT, capture_output=True, text=True, timeout=120)
+        check("a second sweep refuses while the lock is held",
+              _sweep.returncode == 2,
+              f"exit {_sweep.returncode}: {_sweep.stdout[:200]}")
+        check("  ...and says who has it, so a stale lock can be cleared",
+              "999999" in _sweep.stdout, _sweep.stdout[:200])
+        # `installer`, deliberately NOT `contracts`: if the lock gate ever
+        # stopped firing, asking for this module would have it re-enter
+        # itself and spawn another, without end. The cheapest module in the
+        # suite makes the failure mode a passing 21-assertion run instead.
+        _run = _sp.run([_sys.executable, "-B", "tests/run_tests.py", "installer"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+        # EXIT 2, like the missing-dependency gate and for its reason: one
+        # means the code is wrong, two means the machine is busy, and the
+        # two want opposite responses from whoever reads the output.
+        check("the suite refuses rather than reporting phantom failures",
+              _run.returncode == 2,
+              f"exit {_run.returncode} — 1 would read as a regression, which "
+              f"is the whole confusion this exists to stop")
+        check("  ...and no module was executed",
+              "assertions" not in _run.stdout, _run.stdout[:300])
+    finally:
+        _LOCK.unlink(missing_ok=True)
+    # AND IT REALLY IS RELEASED. A sweep that dies holding the lock would
+    # lock the suite out of a tree that is already restored, so the release
+    # is in a finally — asserted by running a sweep and looking afterwards.
+    _done = _sp.run([_sys.executable, "-B", "tests/vacuity_sweep.py",
+                     "--only", "_nothing_matches_this"],
+                    cwd=ROOT, capture_output=True, text=True, timeout=300)
+    check("a finished sweep leaves no lock behind",
+          not _LOCK.exists() and _done.returncode == 0,
+          f"exit {_done.returncode}, lock present {_LOCK.exists()}")
+
+check("the lock is gitignored",
+      ".vacuity-sweep-running" in (ROOT / ".gitignore").read_text(),
+      "a killed sweep would otherwise offer its lock file for commit")
+
+
+section("the budget constants CLAUDE.md states are the ones the code has")
+
+# THE SAME LESSON ON THE NUMBERS BESIDE THE PROMPT SIZES, and it was live:
+# CLAUDE.md said "`MAX_PHASE_BUILDER_STEPS` is 60, the builder loop caps at
+# 40" while the code held 90 and 60. Both went stale at the 2026-08-19 raise
+# — which the file records elsewhere in the same breath — so one section
+# argued from 60 steps and another tabulated 90, and the arithmetic that
+# decides how the run budget is spent was drawn from whichever the reader
+# happened to open. Pinned by nothing until now.
+#
+# Derived, not listed: every ALL-CAPS name the file writes in backticks that
+# resolves to a NUMBER on one of these modules is checked against every
+# figure the file states for it. A constant added later is covered the day
+# CLAUDE.md first mentions it, which is the property the hand-written lists
+# in this suite kept failing to have.
+_CLAUDE_DOC = (ROOT / "CLAUDE.md").read_text()
+_CONST_MODULES = (pipeline, llm, design_checks, budget, lessons, research,
+                  ledger, _catalog)
+_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
+_resolved = {}
+for _n in sorted(_named):
+    for _mod in _CONST_MODULES:
+        _v = getattr(_mod, _n, None)
+        if isinstance(_v, (int, float)) and not isinstance(_v, bool):
+            _resolved[_n] = (_mod.__name__, _v)
+            break
+check("CLAUDE.md still names constants this can resolve",
+      len(_resolved) >= 10,
+      f"{len(_resolved)} of {len(_named)} — an extractor that finds nothing "
+      f"asserts nothing")
+# Two claim shapes, and only these two: "`NAME` is 5" and "`NAME` (5)".
+# Deliberately NOT a scan for any number near the name — the file is full of
+# derived arithmetic ("90 x 50.8 = 4572"), and matching those would report a
+# correct calculation as a stale constant.
+_CLAIMS = 0
+for _n, (_where, _v) in sorted(_resolved.items()):
+    for _pat in (rf"`{_n}`\s+is\s+\*?\*?(\d+(?:\.\d+)?)",
+                 rf"`{_n}`\s*\((\d+(?:\.\d+)?)\)"):
+        for _said in re.findall(_pat, _CLAUDE_DOC):
+            _CLAIMS += 1
+            check(f"CLAUDE.md's figure for {_n} is the code's",
+                  float(_said) == float(_v),
+                  f"the file says {_said}, {_where} has {_v}")
+check("the file really does state figures for them",
+      _CLAIMS >= 8, f"{_CLAIMS} claims matched — no claims, no check")
+
+
+section("the prompt sizes CLAUDE.md states are measurements, not memories")
+
+# This is the file's own lesson applied to the file's own numbers. The section
+# those figures live in exists BECAUSE they went stale: the cheatsheet grew by
+# half again while the prose still quoted 42,405, so the trimmable share fell
+# from two thirds to under a third and the saving the mechanism was built for
+# quietly shrank with nothing to say so. The action-id list is pinned for the
+# same reason after going stale twice; these numbers were pinned by nothing.
+#
+# Bounded rather than exact, at 5%. Exact would turn every paragraph added to
+# a prompt into a red suite, which taxes the ordinary edit to catch the rare
+# drift; 5% tolerates rewording and still catches the 50% growth that actually
+# happened. The failure message carries the new figure, so refreshing the file
+# is a copy-paste rather than an investigation.
+_CLAUDE = (ROOT / "CLAUDE.md").read_text()
+
+
+def _plan_prompt(steps):
+    ctx = pipeline.PipelineContext(brief="x")
+    ctx.plan = {"steps": steps}
+    return len(pipeline._builder_instructions("geometryAgent", ctx))
+
+
+_STATED = {
+    "the cheatsheet":
+        (r"\| the cheatsheet \| [\d,]+ \| \*\*([\d,]+)\*\* \|",
+         len(pipeline._instructions("geometryAgent"))),
+    "the prose builder prompt":
+        (r"\| the whole builder prompt, prose plan \| [\d,]+ \| \*\*([\d,]+)\*\*",
+         _plan_prompt(["1. Revolve the body", "2. Shell it", "3. Fillet the rim"])),
+    "the fully-marked builder prompt":
+        (r"\| fully marked \| [\d,]+ \([^)]*\) \| ([\d,]+) ",
+         _plan_prompt([f"{i}. [{a}] x"
+                       for i, a in enumerate(_catalog.ids(), 1)])),
+}
+for _label, (_pattern, _actual) in _STATED.items():
+    _found = re.search(_pattern, _CLAUDE)
+    check(f"CLAUDE.md states a figure for {_label}", _found is not None,
+          "pattern no longer matches — the table was reworded, so nothing "
+          "below can check it")
+    if not _found:
+        continue
+    _said = int(_found.group(1).replace(",", ""))
+    check(f"  ...and it is what the code produces ({_actual:,})",
+          abs(_said - _actual) <= 0.05 * _actual,
+          f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
+          f"re-measure and update the table")
+
+raise SystemExit(report(min_checks=440))

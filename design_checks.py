@@ -2717,7 +2717,12 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
             "pieces. Check the make_component steps actually ran.",
             blocking=False))
     elif components:
-        empty = [c.get("component_name") or c.get("name") or "?"
+        # NAMED BY THE OCCURRENCE, matching the state text. This read the
+        # component name while `format_state_for_prompt` prints the
+        # occurrence, so a finding said "LidUnit" about a line reading
+        # "LidUnit:1" — and where a component is instanced twice, only one
+        # of the two is empty and the component name cannot say which.
+        empty = [c.get("name") or c.get("component_name") or "?"
                  for c in components if c.get("body_count") == 0]
         if empty:
             findings.append(Finding(
@@ -2747,6 +2752,36 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
             "merely touch are two parts that touch — the motion is the one "
             "thing no measurement of the geometry can recover.",
             blocking=False))
+    elif "joint" in wanted and joints:
+        # A SUPPRESSED JOINT COUNTS AS A JOINT to every test above, and a
+        # design whose only joint is switched off is a mechanism that does
+        # not move while reporting that it does. The add-in has exported
+        # `is_suppressed` since assemblies landed and nothing read it — the
+        # `top_opening_mm2` shape, on the one field that decides whether an
+        # assembly is an assembly.
+        #
+        # Certain rather than heuristic: Fusion states it outright, so there
+        # is no threshold and no inference. What keeps it ADVISORY is the
+        # record, not the confidence — no logged run has built an assembly at
+        # all, which is this file's own tiering rule.
+        #
+        # Named ONLY when every joint is suppressed. A mechanism may
+        # legitimately carry one switched-off joint beside working ones
+        # (an alternate constraint, a joint kept for a variant), and
+        # reporting that would be a fault found in a working assembly.
+        live = [j for j in joints if not j.get("is_suppressed")]
+        if not live:
+            which = ", ".join(j.get("name") or "?" for j in joints)
+            findings.append(Finding(
+                "D9",
+                f"every joint in this design is SUPPRESSED ({which}), so the "
+                f"assembly is frozen: the parts are filed, the joint exists, "
+                f"and nothing may actually move. The plan asked for motion "
+                f"with [joint], and a suppressed joint holds no degrees of "
+                f"freedom — every other measurement here passes it, because "
+                f"the bodies are exactly the shapes they were asked to be. "
+                f"Unsuppress it, or remake the joint.",
+                blocking=False))
     return findings
 
 
@@ -2792,7 +2827,7 @@ def _fillet_findings(plan, intent: dict, state: dict) -> list[Finding]:
         # timeline whose radius we should have been able to read.
         timeline = (state or {}).get("timeline")
         if isinstance(timeline, list) and any(
-                isinstance(e, dict) and _FINISHING.search(
+                isinstance(e, dict) and _applied(e) and _FINISHING.search(
                     f"{e.get('entity_type', '')} {e.get('name', '')}")
                 for e in timeline):
             return [Finding(
@@ -2991,6 +3026,27 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
         blocking=False)]
 
 
+def _applied(entry: dict) -> bool:
+    """Is this timeline feature actually ON the part?
+
+    ROLLED BACK IS NOT BUILT. Fusion applies a feature only while the timeline
+    marker sits past it; an entry behind the marker is listed and has no
+    effect on any body. Every timeline reader here asks "is there a fillet
+    anywhere in this timeline" and took the entry as proof the part was
+    finished — so a rolled-back fillet made the blocking D1 go quiet on a part
+    that is genuinely sharp on every edge. A false NEGATIVE on a blocking
+    check, which is the quiet direction rather than the loud one, and still
+    a check reading its evidence wrongly.
+
+    Only an explicit True counts. An add-in too old to export the flag sends
+    it absent, and reading absent as rolled back would report every part built
+    through an older bridge as unfinished — the D0 distinction, and the
+    direction that actually costs a correct build. Nothing in this system
+    moves the marker, so this is silent on every run it drives itself.
+    """
+    return entry.get("is_rolled_back") is not True
+
+
 def _finishing_ran(state: dict) -> bool | None:
     """Has the finishing pass happened? None when the bridge cannot say.
 
@@ -3004,7 +3060,7 @@ def _finishing_ran(state: dict) -> bool | None:
         return None
     return any(
         _FINISHING.search(f"{e.get('entity_type', '')} {e.get('name', '')}")
-        for e in timeline if isinstance(e, dict))
+        for e in timeline if isinstance(e, dict) and _applied(e))
 
 
 def _finishing_findings(state: dict) -> list[Finding]:
@@ -3096,7 +3152,7 @@ def _hollowed(body, state) -> bool:
         return True
     timeline = (state or {}).get("timeline")
     return isinstance(timeline, list) and any(
-        isinstance(e, dict)
+        isinstance(e, dict) and _applied(e)
         and _HOLLOW.search(f"{e.get('entity_type', '')} {e.get('name', '')}")
         for e in timeline)
 

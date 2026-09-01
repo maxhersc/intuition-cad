@@ -467,8 +467,41 @@ with tempfile.TemporaryDirectory() as tmp:
     out = io.StringIO()
     with redirect_stdout(out):
         ledger.main(["--log-dir", tmp, "--rows"])
-    check("--rows prints one line per run",
-          len([line for line in out.getvalue().splitlines() if line.strip()]) == 4)
+    _row_lines = [line for line in out.getvalue().splitlines() if line.strip()]
+    check("--rows prints a header and one line per run",
+          len(_row_lines) == 5, str(len(_row_lines)))
+    check("  ...and the header names the adoption columns",
+          all(name in _row_lines[0] for name in ("marked", "acts", "batch")),
+          _row_lines[0])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("adoption is an OUTCOME, so it must not split a configuration")
+
+# The natural mistake is to file `marked` / `actions` / `batches` under
+# `config`, since they describe how a run was built. They describe what it DID,
+# and `config_key` is the whole config dict — so one field there would put a
+# marked run and a prose run of the SAME models in different groups, halve the
+# evidence on both sides, and defeat the comparison the file exists for. The
+# floor for ranking anything is 2, so splitting a pair is the difference
+# between a ranked row and an unranked one.
+# Built THROUGH `ledger.row`, not by setting fields on a finished Row: the
+# config is stamped inside that call, so a mutation that files adoption under
+# it is invisible to any fixture assembled afterwards. That mutation was MISSED
+# until these two went through the real constructor.
+_marked = ledger.row("m", ended="completed", stage="finished",
+                     marked=9, plan_steps=9, actions=17, batches=4,
+                     usage={"a": {"tokens": 1, "calls": 1}})
+_prose = ledger.row("p", ended="completed", stage="finished",
+                    marked=0, plan_steps=9, actions=0, batches=0,
+                    usage={"a": {"tokens": 1, "calls": 1}})
+_groups = ledger.compare([_marked, _prose])
+check("two runs differing only in adoption stay one configuration",
+      len(_groups) == 1, f"{len(_groups)} group(s) — adoption reached config")
+check("  ...and that group counts both runs",
+      _groups[0].runs == 2 if _groups else False,
+      str(_groups[0].runs if _groups else "-"))
+check("  ...so it is comparable, which one run each would not be",
+      _groups[0].comparable if _groups else False)
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("the CALL SITE: _write_outcome appends a row, on every exit")
@@ -482,12 +515,17 @@ with tempfile.TemporaryDirectory() as tmp:
     ctx = pipeline.PipelineContext(brief="a standard coffee mug")
     ctx.stage = "geometry"
     ctx.state = {"bodies": [{"name": "MugBody"}, {"name": "Handle"}]}
+    ctx.plan = {"steps": ["1. [revolve_profile] the body",
+                          "2. [shell_body] hollow it",
+                          "3. Fillet the rim by hand"]}
     ctx.attempts = [
         pipeline.BuildOutcome(phase="geometry", ended="stalled", steps_used=19,
-                              scripts_run=14, failures=8,
+                              scripts_run=14, failures=8, actions_run=6,
+                              batched_turns=2,
                               stall_reason="5 consecutive failures"),
         pipeline.BuildOutcome(phase="geometry", ended="cap", steps_used=40,
-                              scripts_run=30, failures=2),
+                              scripts_run=30, failures=2, actions_run=11,
+                              batched_turns=3),
     ]
 
     for run_id, ended in (("20260101_000001", "completed"),
@@ -515,6 +553,29 @@ with tempfile.TemporaryDirectory() as tmp:
           (rows[0].steps, rows[0].scripts, rows[0].failures) == (59, 44, 10),
           str((rows[0].steps, rows[0].scripts, rows[0].failures)))
     check("bodies at exit are recorded", rows[0].bodies == 2)
+
+    # ADOPTION, which nothing could answer before. Both savings this system has
+    # arrive only with marked plans, and CLAUDE.md asks for "a second marked
+    # run" in several places while having no column to read one from.
+    check("the planner's half is read off the plan the run held",
+          (rows[0].marked, rows[0].plan_steps) == (2, 3),
+          str((rows[0].marked, rows[0].plan_steps)))
+    check("  ...and the builder's half is summed over every attempt",
+          (rows[0].actions, rows[0].batches) == (17, 5),
+          str((rows[0].actions, rows[0].batches)))
+    # Driven, not asserted: a run that died before the planner has no plan at
+    # all, and `_write_outcome` fires on that exit like any other.
+    _noplan = pipeline.PipelineContext(brief="a mug")
+    _noplan.stage = "requirements"
+    _noplan.attempts = []
+    _noplan_dir = logs / "20260101_000008"
+    _noplan_dir.mkdir()
+    pipeline._write_outcome(_noplan_dir, _noplan, "failed (PipelineError)")
+    _last = ledger.read(logs)[-1]
+    check("  ...and a run that never planned records 0 of 0, not a crash",
+          (_last.marked, _last.plan_steps, _last.actions, _last.batches)
+          == (0, 0, 0, 0),
+          str((_last.marked, _last.plan_steps, _last.actions, _last.batches)))
     check("the brief is carried", rows[0].brief == "a standard coffee mug")
     check("the config is stamped on the row",
           rows[0].config.get("model") == ledger.config_now()["model"])
@@ -555,4 +616,4 @@ with tempfile.TemporaryDirectory() as tmp:
 # 6 leader, 10 spread, 12 labels, 5 ordinal, 5 flag, 6 CLI, 15 call site —
 # counted against the source, not estimated down from a tripped floor. If this
 # trips, find what stopped running.
-raise SystemExit(report(min_checks=90))
+raise SystemExit(report(min_checks=99))
