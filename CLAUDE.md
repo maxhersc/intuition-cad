@@ -2756,7 +2756,10 @@ removes the empty part as a tidy-up whose failure is a NOTE **on purpose**,
 because by then the bodies are already where the caller needed them and
 raising would turn a completed repair into a dead build. The exemption is
 pinned so it cannot start covering a real gap — deleting that action's actual
-outcome guard fails the suite. All seven mutations of this work fail it.
+outcome guard fails the suite. All six mutations of this work fail it —
+`chamfer_edges`' two guards, `combine`'s count comparison, `loft`'s volume
+assertion, `user_parameters`' read-back, and `unfile_component`'s own outcome
+guard, which the exemption must not excuse.
 
 **Neither self-test group needed changing, and one of them gets stronger.**
 The `loft` group builds a Ø60→Ø30 neck from z=0 and a 70×70×8 base from z=0, so
@@ -2848,8 +2851,12 @@ whatever it builds; it is a fundamental for a class of build this one is not.
 opposite of a recipe's**, which is why the two cannot share a sentinel: a
 recipe goes when EVERY action it duplicates is marked (the catalog now does
 that work), a topic goes when NONE of its actions is marked (the plan does no
-work of that kind). Six things are load-bearing, and all 10 mutations of them
-fail `tests/test_actions.py` and `tests/test_contracts.py`:
+work of that kind). Six things are load-bearing, and all 9 mutations of them
+fail `tests/test_actions.py` and `tests/test_contracts.py` — each of the three
+drop conditions removed in turn, an unknown topic deleted rather than kept, the
+call site dropping the prose argument, the markers left in `_plan_prose`, the
+topic regions never substituted at all, a sentinel removed from the sheet, and
+a trigger action renamed out from under its topic:
 
 - **A topic needs THREE conditions before it is dropped**, and each closes a
   different way of being wrong. The plan must carry markers at all — with an
