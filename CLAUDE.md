@@ -2792,7 +2792,14 @@ region on purpose**, by the rule three bullets down. So the trimmable share
 fell from about two thirds to under a third while the total rose, and the
 saving the mechanism was built for quietly shrank. That is the same silent
 staleness the action-id list hit twice; the difference is that the id list is
-pinned by `test_contracts` and this was pinned by nothing.
+pinned by `test_contracts` and this was pinned by nothing. **It is pinned
+now**: that module re-measures the three figures in the table above and fails
+when the file is more than 5% out, carrying the new number in the message so
+refreshing it is a copy-paste. Bounded rather than exact on purpose — exact
+would turn every paragraph added to a prompt into a red suite, taxing the
+ordinary edit to catch the rare drift, while 5% still catches the 50% growth
+that actually happened. The pattern match is asserted separately, because a
+reworded table would otherwise make all three checks vacuous rather than red.
 
 It was also, when it landed, doing **100%** of the work: no plan had ever
 carried a marker and no builder had ever called `run_action`, so every real

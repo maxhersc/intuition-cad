@@ -1336,4 +1336,53 @@ check("  ...while the DEFAULT is still the repository's own tree",
       "self_correction_logs" in (ROOT / "llm.py").read_text(),
       "the fallback path is what a real run uses")
 
-raise SystemExit(report(min_checks=347))
+
+section("the prompt sizes CLAUDE.md states are measurements, not memories")
+
+# This is the file's own lesson applied to the file's own numbers. The section
+# those figures live in exists BECAUSE they went stale: the cheatsheet grew by
+# half again while the prose still quoted 42,405, so the trimmable share fell
+# from two thirds to under a third and the saving the mechanism was built for
+# quietly shrank with nothing to say so. The action-id list is pinned for the
+# same reason after going stale twice; these numbers were pinned by nothing.
+#
+# Bounded rather than exact, at 5%. Exact would turn every paragraph added to
+# a prompt into a red suite, which taxes the ordinary edit to catch the rare
+# drift; 5% tolerates rewording and still catches the 50% growth that actually
+# happened. The failure message carries the new figure, so refreshing the file
+# is a copy-paste rather than an investigation.
+_CLAUDE = (ROOT / "CLAUDE.md").read_text()
+
+
+def _plan_prompt(steps):
+    ctx = pipeline.PipelineContext(brief="x")
+    ctx.plan = {"steps": steps}
+    return len(pipeline._builder_instructions("geometryAgent", ctx))
+
+
+_STATED = {
+    "the cheatsheet":
+        (r"\| the cheatsheet \| [\d,]+ \| \*\*([\d,]+)\*\* \|",
+         len(pipeline._instructions("geometryAgent"))),
+    "the prose builder prompt":
+        (r"\| the whole builder prompt, prose plan \| [\d,]+ \| \*\*([\d,]+)\*\*",
+         _plan_prompt(["1. Revolve the body", "2. Shell it", "3. Fillet the rim"])),
+    "the fully-marked builder prompt":
+        (r"\| fully marked \| [\d,]+ \([^)]*\) \| ([\d,]+) ",
+         _plan_prompt([f"{i}. [{a}] x"
+                       for i, a in enumerate(_catalog.ids(), 1)])),
+}
+for _label, (_pattern, _actual) in _STATED.items():
+    _found = re.search(_pattern, _CLAUDE)
+    check(f"CLAUDE.md states a figure for {_label}", _found is not None,
+          f"pattern no longer matches — the table was reworded, so nothing "
+          f"below can check it")
+    if not _found:
+        continue
+    _said = int(_found.group(1).replace(",", ""))
+    check(f"  ...and it is what the code produces ({_actual:,})",
+          abs(_said - _actual) <= 0.05 * _actual,
+          f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
+          f"re-measure and update the table")
+
+raise SystemExit(report(min_checks=353))
