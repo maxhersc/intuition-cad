@@ -2018,6 +2018,21 @@ if removed < 0.6 * expected:
                  "the body tapers, waists or flares — omit it only for a "
                  "straight side, where the widest section is the right one",
                  required=False, default=None),
+            # ...AND ONE DIAMETER IS STILL ONE DIAMETER. A ring is narrow but
+            # not flat, and on a shoulder sloping at 45 degrees a 6 mm ring
+            # crosses 6 mm of radius: a 2 mm cut then bites 5 mm at one edge
+            # and misses at the other, cleanly, reporting success. Stating both
+            # EDGES makes the cutter a cone that follows the surface.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at the ring's LOWER edge. State "
+                 "it together with surface_dia_top_mm where the diameter "
+                 "changes across the ring itself — on a shoulder or a heel — "
+                 "instead of surface_dia_mm",
+                 required=False, default=None),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at the ring's UPPER edge, with "
+                 "surface_dia_bottom_mm",
+                 required=False, default=None),
         ),
         template='''\
 op = {operation}
@@ -2052,12 +2067,34 @@ r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
 #     raise a band on any tapered body — which is every vessel here, since a
 #     straight-sided revolve is blocked at the gate.
 # So the radius at THIS height is a slot, exactly as it is for `sweep_handle`.
-r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
-if r_surface > r_widest + 0.05:
+# TWO EDGES, OR ONE CENTRE, NEVER A MIX. A ring on a sloping surface has a
+# different radius at each of its own edges, and a cutter built from one of
+# them is wrong at the other — deeper on one side, clear of the material on
+# the other, and the volume moves either way so nothing downstream sees it.
+_edge_lo, _edge_hi = {surface_dia_bottom_mm}, {surface_dia_top_mm}
+if (_edge_lo is None) != (_edge_hi is None):
     raise ValueError(
-        f"you gave {body_name} Ø{{2 * r_surface:.1f}} at z={center_z_mm} where "
-        f"it is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
-        f"the state at the height the ring actually lands")
+        "surface_dia_bottom_mm and surface_dia_top_mm state the diameter at "
+        "the ring's two edges and only mean anything together — give both, or "
+        "give surface_dia_mm alone for a surface that does not change across "
+        "the ring")
+if _edge_lo is not None and {surface_dia_mm}:
+    raise ValueError(
+        f"surface_dia_mm Ø{surface_dia_mm} says the surface is one diameter "
+        f"across the ring and the edge pair Ø{{_edge_lo}}/Ø{{_edge_hi}} says "
+        f"it is not. State one or the other")
+if _edge_lo is not None:
+    r_lo_surface, r_hi_surface = _edge_lo / 2.0, _edge_hi / 2.0
+else:
+    r_lo_surface = r_hi_surface = (
+        ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest)
+r_surface = (r_lo_surface + r_hi_surface) / 2.0
+for _which, _r in (("lower edge", r_lo_surface), ("upper edge", r_hi_surface)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at its {{_which}} where it "
+            f"is never wider than Ø{{2 * r_widest:.1f}} — read the diameter "
+            f"off the state at the height the ring actually lands")
 # One thing still follows from reading the bounding box when no diameter is
 # given: a body that already carries a raised band reads THAT band's radius.
 # Cut the grooves before raising the lips, not after.
@@ -2074,19 +2111,33 @@ if hi_mm <= bb.minPoint.z * 10.0 or lo_mm >= bb.maxPoint.z * 10.0:
 # FROM the surface in the direction the operation acts, so a 2 mm cut sinks
 # 2 mm and a 2 mm raise stands 2 mm proud — a fixed 1 mm on both sides would
 # build a 1 mm lip whatever the plan asked for, which is a silent wrong size.
-inner = (r_surface - {depth_mm}) if op == "cut" else (r_surface - 1.0)
-outer = (r_surface + 1.0) if op == "cut" else (r_surface + {depth_mm})
+def _ring_edge(_r):
+    _in = (_r - {depth_mm}) if op == "cut" else (_r - 1.0)
+    _out = (_r + 1.0) if op == "cut" else (_r + {depth_mm})
+    return _in, _out
+
+
+inner_lo, outer_lo = _ring_edge(r_lo_surface)
+inner_hi, outer_hi = _ring_edge(r_hi_surface)
+inner = min(inner_lo, inner_hi)
 if inner <= 0.0:
     raise ValueError(
         f"depth {depth_mm} mm is not less than the radius of {body_name} "
-        f"({{r_surface:.1f}} mm), so the profile would cross the axis it is "
-        f"revolved about and there would be nothing left to turn")
+        f"({{min(r_lo_surface, r_hi_surface):.1f}} mm), so the profile would "
+        f"cross the axis it is revolved about and there would be nothing left "
+        f"to turn")
 sk = root.sketches.add(root.xZConstructionPlane)
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
 # MINUS z. Getting this backwards is what hung every revolve_profile body below
 # the origin for two months. poly() chains and CLOSES the loop — an open one
 # leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
-poly(sk, [(inner, -lo_mm), (outer, -lo_mm), (outer, -hi_mm), (inner, -hi_mm)])
+# A TRAPEZOID, not a rectangle, whenever the two edges differ: the ring's
+# profile follows the surface instead of cutting a cylinder into a cone. With
+# one diameter the four corners collapse back onto the rectangle this action
+# has always drawn, so the path that has executed against real Fusion is not
+# rerouted for the benefit of a slope it does not have.
+poly(sk, [(inner_lo, -lo_mm), (outer_lo, -lo_mm),
+          (outer_hi, -hi_mm), (inner_hi, -hi_mm)])
 revs = root.features.revolveFeatures
 inp = revs.createInput(
     profile_of(sk), root.zConstructionAxis,
@@ -2137,7 +2188,14 @@ if op == "raise" and after <= before:
                      "flutes about 1.5 deep is the band the knowledge "
                      "describes; a knurl is more of them, shallower. Keep the "
                      "depth well under the wall thickness on a hollow vessel — "
-                     "a flute through the wall opens the cavity.",
+                     "a flute through the wall opens the cavity. A BAND IS "
+                     "LONG, so where the body's diameter changes across it — "
+                     "a waist, a shoulder, a contour bottle — state the "
+                     "diameter at BOTH ends with surface_dia_bottom_mm and "
+                     "surface_dia_top_mm rather than one across the whole "
+                     "band, and every flute stays the depth you asked for "
+                     "from end to end instead of fading off the surface at "
+                     "one and reaching through the wall at the other.",
         expect="the body count and the number of holes through the part are "
                "both unchanged; the volume drops for a cut and rises for a "
                "raise",
@@ -2163,6 +2221,20 @@ if op == "raise" and after <= before:
                  "the body's OUTER diameter across the band. State it whenever "
                  "the body tapers, waists or flares — omit it only for a "
                  "straight side, where the widest section is the right one",
+                 required=False, default=None),
+            # ...AND A BAND IS LONG. `groove`'s ring is a few mm tall and one
+            # diameter is nearly right; a grip band or a run of vertical flutes
+            # crosses a real change of diameter, and a cutter built at one
+            # radius is at the stated depth in exactly one place along it.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at from_z_mm. State it together "
+                 "with surface_dia_top_mm where the diameter changes across "
+                 "the band — a shoulder, a waist, a contour bottle — instead "
+                 "of surface_dia_mm, and the flutes follow the surface",
+                 required=False, default=None),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at to_z_mm, with "
+                 "surface_dia_bottom_mm",
                  required=False, default=None),
             Slot("operation", "enum", "sink the flutes in, or stand them out",
                  choices=("cut", "raise"), required=False, default="cut"),
@@ -2208,27 +2280,51 @@ if hi_mm <= body_lo or lo_mm >= body_hi:
 # raise lands clear of the material and leaves floating ribs.
 r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
                abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
-r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
-if r_surface > r_widest + 0.05:
+# TWO ENDS, OR ONE DIAMETER, NEVER A MIX — the rule `groove` carries, and it
+# matters more here because a band is long: over a contour bottle's fluted
+# height the radius moves by more than twice a 1.5 mm flute's depth.
+_end_lo, _end_hi = {surface_dia_bottom_mm}, {surface_dia_top_mm}
+if (_end_lo is None) != (_end_hi is None):
     raise ValueError(
-        f"you gave {body_name} Ø{{2 * r_surface:.1f}} across the band where it "
-        f"is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
-        f"the state at the height the band actually lands")
+        "surface_dia_bottom_mm and surface_dia_top_mm state the diameter at "
+        "the band's two ends and only mean anything together — give both, or "
+        "give surface_dia_mm alone for a surface that does not change across "
+        "the band")
+if _end_lo is not None and {surface_dia_mm}:
+    raise ValueError(
+        f"surface_dia_mm Ø{surface_dia_mm} says the surface is one diameter "
+        f"across the band and the pair Ø{{_end_lo}}/Ø{{_end_hi}} says it is "
+        f"not. State one or the other")
+if _end_lo is not None:
+    r_lo_surface, r_hi_surface = _end_lo / 2.0, _end_hi / 2.0
+else:
+    r_lo_surface = r_hi_surface = (
+        ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest)
+r_surface = (r_lo_surface + r_hi_surface) / 2.0
+for _which, _r in (("from_z_mm", r_lo_surface), ("to_z_mm", r_hi_surface)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at {{_which}} where it is "
+            f"never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+            f"the state at the height the band actually lands")
 fr = {flute_dia_mm} / 2.0
 # WHERE THE CUTTER AXIS SITS is the whole of this action's arithmetic, and it
 # differs by operation because depth is measured from the SURFACE in the
 # direction the operation acts — the same rule `groove` follows.
 #   cut:   the cutter's inner edge must reach r_surface - depth
 #   raise: the rib's outer edge must reach r_surface + depth
+def _flute_axis(_r):
+    return (_r - {depth_mm} + fr) if op == "cut" else (_r + {depth_mm} - fr)
+
+
 if op == "cut":
-    r_axis = r_surface - {depth_mm} + fr
-    if r_surface - {depth_mm} <= 0.0:
+    if min(r_lo_surface, r_hi_surface) - {depth_mm} <= 0.0:
         raise ValueError(
             f"depth {depth_mm} mm is not less than the radius of {body_name} "
-            f"({{r_surface:.1f}} mm), so the flutes would meet at the axis and "
-            f"there would be nothing left in the middle")
+            f"({{min(r_lo_surface, r_hi_surface):.1f}} mm), so the flutes "
+            f"would meet at the axis and there would be nothing left in the "
+            f"middle")
 else:
-    r_axis = r_surface + {depth_mm} - fr
     # A RIB STANDING PROUD HAS TO STILL BE TOUCHING. Its inner edge sits at
     # r_axis - fr = r_surface + depth - 2*fr, so once the depth reaches the
     # flute's full diameter the rib has left the surface behind — and a
@@ -2241,46 +2337,102 @@ else:
             f"proud — its inner edge would sit clear of the surface and the "
             f"ribs would be loose bodies. Make flute_dia_mm larger than "
             f"depth_mm, or cut the band instead of raising it")
-# EVERY FLUTE ON ONE SKETCH AND ONE EXTRUDE, rather than a circular pattern.
-# That is not a shortcut: `pattern_rectangular` records Fusion's own pattern
-# computation returning 6 elements for a 2x1 request on this installation,
-# reproduced with no project code in the way. A loop that places each circle
-# itself cannot be off by a factor nobody controls, and the profile count
-# below is a stronger check than a pattern element count.
-pin = root.constructionPlanes.createInput()
-pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm))
-sk = root.sketches.add(root.constructionPlanes.add(pin))
-for i in range(n):
-    a = 2.0 * math.pi * i / n
-    # mm() converts ONCE, here. p3d() takes mm and converts itself, so the
-    # centre goes in as millimetres and the radius through mm() — nesting the
-    # two is the double conversion that built an 8.7 mm mug.
-    sk.sketchCurves.sketchCircles.addByCenterRadius(
-        p3d(r_axis * math.cos(a), r_axis * math.sin(a)), mm(fr))
-# OVERLAPPING FLUTES MERGE INTO FEWER PROFILES, and nothing downstream can see
-# it: the volume still moves, the body count still holds, and the part comes
-# out with six flutes where twelve were asked for. Fusion answers that question
-# exactly, so it is asked before anything is built.
-if sk.profiles.count != n:
-    raise ValueError(
-        f"{{n}} flutes of Ø{flute_dia_mm} mm at r={{r_axis:.1f}} mm overlap "
-        f"each other — they formed {{sk.profiles.count}} profile(s), not "
-        f"{{n}}. Centre-to-centre spacing there is "
-        f"{{2 * math.pi * r_axis / n:.1f}} mm, so reduce flute_dia_mm below "
-        f"that or ask for fewer flutes")
-profiles = adsk.core.ObjectCollection.create()
-for p in sk.profiles:
-    profiles.add(p)
+r_axis_lo, r_axis_hi = _flute_axis(r_lo_surface), _flute_axis(r_hi_surface)
 before = body.physicalProperties.volume * 1000
 bodies_before = root.bRepBodies.count
 genus_before = _genus_of(body)
-ext = root.features.extrudeFeatures
-inp = ext.createInput(
-    profiles,
-    adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
-    else adsk.fusion.FeatureOperations.JoinFeatureOperation)
-inp.setDistanceExtent(False, val_mm(hi_mm - lo_mm))
-ext.add(inp)
+if abs(r_axis_hi - r_axis_lo) < 1e-9:
+    r_axis = r_axis_lo
+    # EVERY FLUTE ON ONE SKETCH AND ONE EXTRUDE, rather than a circular
+    # pattern. That is not a shortcut: `pattern_rectangular` records Fusion's
+    # own pattern computation returning 6 elements for a 2x1 request on this
+    # installation, reproduced with no project code in the way. A loop that
+    # places each circle itself cannot be off by a factor nobody controls, and
+    # the profile count below is a stronger check than a pattern element count.
+    pin = root.constructionPlanes.createInput()
+    pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm))
+    sk = root.sketches.add(root.constructionPlanes.add(pin))
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        # mm() converts ONCE, here. p3d() takes mm and converts itself, so the
+        # centre goes in as millimetres and the radius through mm() — nesting
+        # the two is the double conversion that built an 8.7 mm mug.
+        sk.sketchCurves.sketchCircles.addByCenterRadius(
+            p3d(r_axis * math.cos(a), r_axis * math.sin(a)), mm(fr))
+    # OVERLAPPING FLUTES MERGE INTO FEWER PROFILES, and nothing downstream can
+    # see it: the volume still moves, the body count still holds, and the part
+    # comes out with six flutes where twelve were asked for. Fusion answers
+    # that question exactly, so it is asked before anything is built.
+    if sk.profiles.count != n:
+        raise ValueError(
+            f"{{n}} flutes of Ø{flute_dia_mm} mm at r={{r_axis:.1f}} mm "
+            f"overlap each other — they formed {{sk.profiles.count}} "
+            f"profile(s), not {{n}}. Centre-to-centre spacing there is "
+            f"{{2 * math.pi * r_axis / n:.1f}} mm, so reduce flute_dia_mm "
+            f"below that or ask for fewer flutes")
+    profiles = adsk.core.ObjectCollection.create()
+    for p in sk.profiles:
+        profiles.add(p)
+    ext = root.features.extrudeFeatures
+    inp = ext.createInput(
+        profiles,
+        adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+        else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+    inp.setDistanceExtent(False, val_mm(hi_mm - lo_mm))
+    ext.add(inp)
+else:
+    # THE SURFACE MOVES ACROSS THE BAND, SO THE CUTTER HAS TO MOVE WITH IT.
+    # A straight extrude makes each flute a CYLINDER at one radius, and on a
+    # body whose diameter changes over the band that flute is at the stated
+    # depth in exactly one place: shallower or clean off the surface at one
+    # end, deeper or through the wall at the other. The volume moves either
+    # way, the body count holds, and the part comes out with flutes that fade
+    # out half way up — the silent-wrong-success shape this catalog exists to
+    # remove. On a Coca-Cola style contour bottle the radius changes by more
+    # than twice a 1.5 mm flute's depth over the fluted height.
+    #
+    # An OBLIQUE cylinder is the right cutter for a conical surface, and a loft
+    # between two equal circles at different radii is exactly that. It is one
+    # loft per flute because a loft pairs sections, and each end is its own
+    # single-circle sketch so the pairing cannot be got wrong — `sk.profiles`
+    # is not ordered by the order the circles were drawn, and pairing profile i
+    # of one sketch with profile i of another would cross the lofts silently.
+    #
+    # OVERLAP IS ANSWERED BY ARITHMETIC HERE rather than by a profile count,
+    # because with one circle per sketch every count is 1 and Fusion has
+    # nothing to say about whether two flutes meet. It is exact rather than a
+    # heuristic: n equal circles centred on a circle of radius r are spaced
+    # 2*r*sin(pi/n) apart along the chord, the nearest pair is always adjacent,
+    # and they overlap exactly when that is under the flute diameter.
+    r_tight = min(r_axis_lo, r_axis_hi)
+    spacing = 2.0 * r_tight * math.sin(math.pi / n)
+    if spacing <= {flute_dia_mm}:
+        raise ValueError(
+            f"{{n}} flutes of Ø{flute_dia_mm} mm would overlap each other on "
+            f"a taper: at r={{r_tight:.1f}} mm the centre-to-centre spacing is "
+            f"{{spacing:.1f}} mm, so reduce flute_dia_mm below that or ask for "
+            f"fewer flutes")
+    lofts = root.features.loftFeatures
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        ends = []
+        for _r_axis, _z in ((r_axis_lo, lo_mm), (r_axis_hi, hi_mm)):
+            _pin = root.constructionPlanes.createInput()
+            _pin.setByOffset(root.xYConstructionPlane, val_mm(_z))
+            _sk = root.sketches.add(root.constructionPlanes.add(_pin))
+            _sk.sketchCurves.sketchCircles.addByCenterRadius(
+                p3d(_r_axis * math.cos(a), _r_axis * math.sin(a)), mm(fr))
+            ends.append(_sk)
+        linp = lofts.createInput(
+            adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+            else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+        # profile_of() refuses a sketch that closed into more than one region,
+        # so a circle that somehow did not close is caught here rather than
+        # lofting whichever piece Fusion happened to order first.
+        linp.loftSections.add(profile_of(ends[0]))
+        linp.loftSections.add(profile_of(ends[1]))
+        linp.isSolid = True
+        lofts.add(linp)
 after_body = root.bRepBodies.itemByName({body_name})
 bodies_after = root.bRepBodies.count
 print(f"{{op}} {{n}} flutes Ø{flute_dia_mm} mm on {body_name}: "

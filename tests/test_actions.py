@@ -2006,9 +2006,28 @@ _plain_tree, _height_tree = ast.parse(_ring_plain), ast.parse(_ring_at_height)
 
 
 def _surface_expr(tree):
-    return next((ast.unparse(n.value) for n in ast.walk(tree)
-                 if isinstance(n, ast.Assign)
-                 and getattr(n.targets[0], "id", "") == "r_surface"), "")
+    """Every assignment that decides where the ring's surface is.
+
+    Read off the ASSIGNMENTS rather than the source, because the stated
+    diameter also appears in this template's own error messages — so a
+    substring test over the rendering passes with the slot ignored entirely.
+    Both targets are collected: the two edges are assigned as a tuple when the
+    pair is given and as a chain when one diameter is.
+    """
+    wanted = {"r_lo_surface", "r_hi_surface", "_edge_lo", "_edge_hi"}
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        names = set()
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                names.add(target.id)
+            elif isinstance(target, ast.Tuple):
+                names |= {e.id for e in target.elts if isinstance(e, ast.Name)}
+        if names & wanted:
+            out.append(ast.unparse(node.value))
+    return " ; ".join(out)
 
 
 check("groove takes the body's diameter AT THE RING'S OWN HEIGHT",
@@ -2021,6 +2040,149 @@ check("  ...and falls back to the widest section when it is not stated",
       "a straight side must behave exactly as it always did")
 check("  ...refusing a diameter the body was never as wide as",
       "never wider than" in _ring_at_height)
+
+def _safe_render_args(action_id, args):
+    return fusion_actions.render(fusion_actions.get(action_id), args)
+
+
+class _Bodies(list):
+    """`root.bRepBodies` — iterable, counted, and lookup-by-name."""
+
+    @property
+    def count(self):
+        return len(self)
+
+    def itemByName(self, name):
+        return next((b for b in self if b.name == name), None)
+
+
+def _groove_root(r_widest_mm=42.5, z_lo_mm=0.0, z_hi_mm=95.0,
+                 volumes=(100000.0, 98000.0)):
+    class P:
+        def __init__(self, x, y, z):
+            self.x, self.y, self.z = x, y, z
+
+    vols = iter(list(volumes) + [volumes[-1]] * 4)
+
+    class Body:
+        name = SAMPLE["groove"]["body_name"]
+
+        @property
+        def physicalProperties(self):
+            prop = _Stub()
+            prop.volume = next(vols) / 1000.0
+            return prop
+
+    body = Body()
+    body.boundingBox = _Stub()
+    body.boundingBox.minPoint = P(-r_widest_mm / 10.0, -r_widest_mm / 10.0,
+                                  z_lo_mm / 10.0)
+    body.boundingBox.maxPoint = P(r_widest_mm / 10.0, r_widest_mm / 10.0,
+                                  z_hi_mm / 10.0)
+    root = _Stub()
+    root.bRepBodies = _Bodies([body])
+    return root
+
+
+def _run_groove(args):
+    """Execute a groove; return (the profile it drew, what stopped it).
+
+    Driven rather than grepped, and the PROFILE rather than the source: every
+    source check here passes with a guard turned off, and reading variable
+    NAMES out of the rendering is worse still — a template that computed both
+    edges and then collapsed them to their mean renders identical names and
+    draws a rectangle, which is exactly the mutation that got through first
+    time. A refusal asserted only as "something was raised" is the same
+    vacuity one level down, so each caller names the message.
+    """
+    rendered = _safe_render_args("groove", args)
+    drawn = []
+    env = {"root": _groove_root(), "adsk": _Stub(), "math": math,
+           "poly": lambda _sk, pts, **k: drawn.extend(tuple(p) for p in pts),
+           "profile_of": lambda *a: _Stub(),
+           "val_deg": lambda v: v, "val_mm": lambda v: v,
+           "mm": lambda v: v / 10.0, "p3d": lambda *a: _Stub(),
+           "print": lambda *a, **k: None}
+    try:
+        exec(compile(rendered, "<groove>", "exec"), env)         # noqa: S102
+    except Exception as exc:                                     # noqa: BLE001
+        return drawn, exc
+    return drawn, None
+
+
+def _run_groove_guard(args):
+    return _run_groove(args)[1]
+
+
+# ── A RING IS NARROW BUT NOT FLAT ───────────────────────────────────────────
+# One diameter is one diameter, and on a shoulder sloping at 45 degrees a 6 mm
+# ring crosses 6 mm of radius: a 2 mm cut bites 5 mm at one edge and misses at
+# the other, cleanly, with the volume moving either way so nothing downstream
+# sees it. The two-edge form makes the cutter follow the surface.
+_sloped_pts, _sloped_err = _run_groove(
+    {**SAMPLE["groove"], "surface_dia_mm": None,
+     "surface_dia_bottom_mm": 56, "surface_dia_top_mm": 62})
+# Ø56 at the lower edge and Ø62 at the upper, cut 2 mm deep: the profile's
+# inner corners sit at 28-2 and 31-2 and its outer ones 1 mm proud of each
+# surface. THE NUMBERS, because a template that computed both edges and then
+# collapsed them to their mean draws a rectangle out of identically named
+# variables — which is the mutation that got through a source-level check.
+def _by_height(points):
+    """The profile's x values grouped by the height they sit at."""
+    out = {}
+    for x, y in points:
+        out.setdefault(round(y, 4), set()).add(round(x, 4))
+    return {y: sorted(xs) for y, xs in out.items()}
+
+
+# The ring runs z 57..63, so its two edges are at sketch-y -57 and -63.
+_sloped_by_z = _by_height(_sloped_pts)
+check("stating both EDGES puts two different radii into the profile",
+      _sloped_err is None and _sloped_by_z.get(-57.0) == [26.0, 29.0],
+      f"lower edge at {_sloped_by_z.get(-57.0)}, wanted [26.0, 29.0] — "
+      f"Ø56 cut 2 mm deep, 1 mm proud")
+check("  ...and the ring's own profile is a TRAPEZOID, not a rectangle",
+      _sloped_err is None and _sloped_by_z.get(-63.0) == [29.0, 32.0],
+      f"upper edge at {_sloped_by_z.get(-63.0)}, wanted [29.0, 32.0] — "
+      f"Ø62 cut 2 mm deep. Collapsing the two edges to their mean draws the "
+      f"same corners at both heights out of identically named variables")
+# One diameter must still draw the rectangle it always drew: two distinct
+# radii, one inner and one outer, at both heights.
+_flat_pts, _flat_err = _run_groove({**SAMPLE["groove"],
+                                    "surface_dia_mm": 66.0})
+_flat_by_z = _by_height(_flat_pts)
+check("  ...and with one diameter its four corners are the old rectangle",
+      _flat_err is None and _flat_by_z.get(-57.0) == [31.0, 34.0]
+      and _flat_by_z.get(-63.0) == [31.0, 34.0],
+      f"{_flat_by_z} — wanted the same two corners at both heights, from Ø66 "
+      f"cut 2 mm deep")
+# The widest-section guard has to cover BOTH edges, or a plan can state a
+# diameter the body was never as wide as at one of them and be believed.
+for _edge, _over in (("lower", {"surface_dia_bottom_mm": 200,
+                                "surface_dia_top_mm": 62}),
+                     ("upper", {"surface_dia_bottom_mm": 56,
+                                "surface_dia_top_mm": 200})):
+    _err = _run_groove_guard({**SAMPLE["groove"], "surface_dia_mm": None,
+                              **_over})
+    check(f"a diameter the body was never as wide as is refused at the "
+          f"{_edge} edge",
+          _err is not None and f"{_edge} edge" in str(_err)
+          and "never wider" in str(_err), f"{_err}")
+for _name, _over, _want in (
+        ("only the bottom edge", {"surface_dia_bottom_mm": 56},
+         "only mean anything together"),
+        ("only the top edge", {"surface_dia_top_mm": 62},
+         "only mean anything together"),
+        # BOTH FORMS AT ONCE is a plan contradicting itself: one says the
+        # surface does not change across the ring and the other says it does.
+        # Picking either silently would build the ring the plan did not mean.
+        ("both edges AND a centre diameter",
+         {"surface_dia_bottom_mm": 56, "surface_dia_top_mm": 62,
+          "surface_dia_mm": 60},
+         "State one or the other")):
+    _err = _run_groove_guard({**SAMPLE["groove"], **_over})
+    check(f"a ring given {_name} is refused",
+          _err is not None and _want in str(_err), f"{_err}")
 
 
 # ── the shape that reads as a gap, and the one that does not ───────────────
@@ -2742,6 +2904,9 @@ def _run_flutes(bodies=(1, 1), volumes=(120000.0, 118000.0), genus=(0, 0),
     """Execute the rendered template against a stub Fusion. Returns the circles."""
     args = {**SAMPLE["flute_band"], **over}
     circles, printed = [], []
+    sections, lofted, extruded = [], [], []
+    _how = {"sections": sections, "lofted": lofted, "extruded": extruded}
+    _run_flutes.last = _how
     n_wanted = int(args["count"]) if profiles is None else profiles
 
     class Box:
@@ -2835,14 +3000,38 @@ def _run_flutes(bodies=(1, 1), volumes=(120000.0, 118000.0), genus=(0, 0),
         def add(self, _plane):
             return Sketch()
 
+    class LoftInput:
+        def __init__(self):
+            self.loftSections = _Stub()
+            self.loftSections.add = lambda p: sections.append(p)
+
+    class Lofts:
+        def createInput(self, _op):
+            return LoftInput()
+
+        def add(self, _inp):
+            lofted.append(len(sections))
+            return _Stub()
+
+    class Extrudes:
+        def createInput(self, _profiles, _op):
+            return _Stub()
+
+        def add(self, _inp):
+            extruded.append(True)
+            return _Stub()
+
     root = _Stub()
     root.bRepBodies = Bodies()
     root.sketches = Sketches()
+    root.features.loftFeatures = Lofts()
+    root.features.extrudeFeatures = Extrudes()
     env = {
         "root": root, "adsk": _Stub(),
         "p3d": lambda x, y: (x, y),
         "mm": lambda v: v / 10.0,
         "val_mm": lambda v: v,
+        "profile_of": lambda sk, *a: sk,
         "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
     }
     code = fusion_actions.render(fusion_actions.get("flute_band"), args)
@@ -2951,6 +3140,93 @@ check("the planner view names the move the knowledge asks for",
 from agents.design_knowledge import SIGNATURE_MOVES as _SM  # noqa: E402
 check("...and the knowledge that asks for it is still asking",
       "flute" in _SM.lower())
+
+# ── THE SURFACE MOVES ACROSS THE BAND ───────────────────────────────────────
+# A band is long. `groove`'s ring is a few mm tall and one diameter is nearly
+# right for it; a grip band or a run of vertical flutes crosses a real change
+# of diameter, and a cylinder cut at one radius is at the stated depth in
+# exactly one place along it — fading off the surface at one end and reaching
+# through the wall at the other, with the volume moving either way so nothing
+# downstream can see it. On a Coca-Cola style contour bottle the radius moves
+# by more than twice a 1.5 mm flute's depth over the fluted height.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, r_actual_mm=42.5)
+_how = _run_flutes.last
+check("a band whose two ends differ builds", _err is None, f"{_err}")
+check("  ...as one loft per flute, never one straight extrude",
+      _err is None and len(_how["lofted"]) == 10 and not _how["extruded"],
+      f"{len(_how['lofted'])} loft(s), {len(_how['extruded'])} extrude(s)")
+check("  ...each pairing exactly two sections",
+      _err is None and len(_how["sections"]) == 20,
+      f"{len(_how['sections'])} section(s) across {len(_how['lofted'])} loft(s)")
+# THE DEPTH IS THE POINT. A loft that placed both ends at the same radius
+# would build cleanly, report success and leave the flutes fading out — so
+# the two circles must sit at the two radii the ends of the band actually
+# have, each one depth in from its own surface.
+_radii = sorted({round(math.hypot(*c[0]), 4) for c in _c})
+check("  ...and the two ends sit at the radius THEIR OWN end of the band has",
+      _err is None and _radii == [round(28.0 - 1.5 + 3.0, 4),
+                                  round(31.5 - 1.5 + 3.0, 4)],
+      f"{_radii} — wanted the cutter axis one depth in from Ø56 and from Ø63")
+check("  ...so every flute is the stated depth at BOTH ends",
+      _err is None
+      and abs((min(_radii) - 3.0) - (28.0 - 1.5)) < 1e-9
+      and abs((max(_radii) - 3.0) - (31.5 - 1.5)) < 1e-9,
+      f"inner edges at {[round(r - 3.0, 4) for r in _radii]}, "
+      f"surfaces at {[28.0, 31.5]}")
+# A RAISED BAND FOLLOWS THE SURFACE THE OTHER WAY, and getting the sign wrong
+# here sinks the ribs into the body at one end instead of standing them proud.
+_c, _l, _err = _run_flutes(volumes=(120000.0, 121500.0), operation="raise",
+                           surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, flute_dia_mm=6, depth_mm=1.5)
+_rr = sorted({round(math.hypot(*c[0]), 4) for c in _c})
+check("a raised band on a taper stands proud of BOTH ends",
+      _err is None and _rr == [round(28.0 + 1.5 - 3.0, 4),
+                               round(31.5 + 1.5 - 3.0, 4)], f"{_rr}")
+
+# The straight path must be untouched: it is the one that has a chance of
+# having executed, and rerouting it for the benefit of a taper it does not
+# have is the change `extrude_rectangle`'s base_z_mm was careful not to make.
+_c, _l, _err = _run_flutes()
+_how = _run_flutes.last
+check("a band with one diameter still goes through ONE straight extrude",
+      _err is None and len(_how["extruded"]) == 1 and not _how["lofted"],
+      f"{len(_how['extruded'])} extrude(s), {len(_how['lofted'])} loft(s)")
+check("  ...drawing its flutes once, not once per end",
+      _err is None and len(_c) == 10, f"{len(_c)} circles")
+
+# OVERLAP IS ANSWERED BY ARITHMETIC ON THE TAPERED PATH, because with one
+# circle per sketch every profile count is 1 and Fusion has nothing to say
+# about whether two flutes meet. Exact rather than heuristic: n equal circles
+# centred on a circle of radius r are 2*r*sin(pi/n) apart along the chord and
+# the nearest pair is always adjacent.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, count=24, flute_dia_mm=9)
+check("flutes that would overlap on a taper are refused before anything builds",
+      _err is not None and "overlap each other on a taper" in str(_err),
+      f"{_err}")
+check("  ...naming the spacing there actually is",
+      _err is not None and "centre-to-centre spacing" in str(_err), f"{_err}")
+
+for _name, _over, _want in (
+        ("only the bottom end", {"surface_dia_bottom_mm": 56},
+         "only mean anything together"),
+        ("only the top end", {"surface_dia_top_mm": 63},
+         "only mean anything together"),
+        ("both ends AND one diameter",
+         {"surface_dia_bottom_mm": 56, "surface_dia_top_mm": 63,
+          "surface_dia_mm": 60}, "State one or the other")):
+    _c, _l, _err = _run_flutes(**_over)
+    check(f"a band given {_name} is refused",
+          _err is not None and _want in str(_err), f"{_err}")
+# The widest-section guard has to cover BOTH ends, or a plan can state a
+# diameter the body was never as wide as at one of them and be believed.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=200)
+check("a diameter the body was never as wide as is refused at either end",
+      _err is not None and "to_z_mm" in str(_err) and "never wider" in str(_err),
+      f"{_err}")
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════

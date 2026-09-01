@@ -488,6 +488,33 @@ CATALOG_GROUPS = [
                              "stations_mm": "27,0; 31,18,2.5; 30,60,-3.5; "
                                             "32,120,4; 13,168; 13,193"}),
     ]),
+    # ONE. A fluted band on a body whose diameter CHANGES across it, which is
+    # every contour vessel and was until now built with a cylindrical cutter at
+    # one radius: at the stated depth in exactly one place, fading off the
+    # surface at one end and reaching through the wall at the other, with the
+    # volume moving either way so nothing downstream could see it. The cutter
+    # is a loft per flute here rather than one straight extrude, so this group
+    # is asking Fusion whether an oblique cylinder cuts what the arithmetic
+    # says it does. TWO would mean a flute severed the body or a rib came away.
+    ("a fluted band following a taper", 1, [
+        ("revolve_outline", {"body_name": "Waisted",
+                             "stations_mm": "28,0; 28,20; 31.5,80; 31.5,100"}),
+        ("flute_band", {"body_name": "Waisted", "count": 10,
+                        "flute_dia_mm": 6, "depth_mm": 1.5,
+                        "from_z_mm": 20, "to_z_mm": 80,
+                        "surface_dia_bottom_mm": 56,
+                        "surface_dia_top_mm": 63}),
+    ]),
+    # ONE. A ring on a SLOPE, where one diameter is wrong at both of its own
+    # edges: the trapezoid profile is what makes the cut follow the surface.
+    ("a groove turned on a sloping shoulder", 1, [
+        ("revolve_outline", {"body_name": "Shoulder",
+                             "stations_mm": "30,0; 30,40; 18,70; 18,90"}),
+        ("groove", {"body_name": "Shoulder", "center_z_mm": 55,
+                    "width_mm": 6, "depth_mm": 1.5,
+                    "surface_dia_bottom_mm": 55.2,
+                    "surface_dia_top_mm": 50.4}),
+    ]),
     # ONE. The other half of a silhouette that flows: corners rounded INTO the
     # profile rather than chased with a finishing fillet afterwards. The two
     # corners on the AXIS must come back square — a single shared radius could
