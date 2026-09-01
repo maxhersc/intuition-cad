@@ -537,6 +537,54 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
     check(f"  demo exercises `{kind}`", kind in demo_kinds)
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
+
+# One tool call, SEVERAL scripts — the shape `run_actions` puts on screen. Every
+# other turn in the demo is one tool event followed by one script and one
+# result, so a renderer that quietly assumed that pairing would look perfectly
+# healthy under --demo and break the moment a real marked plan batched its
+# steps. `--demo` is the documented way to verify the GUI, and a shape it
+# cannot draw is a shape nobody checks.
+# DRIVEN, not grepped. The batch emits its three scripts from a `for` loop, so
+# a source scan counts ONE `script_result` literal and reports the un-batched
+# shape — which is the same mistake as counting a check that runs zero times.
+# `run_demo` takes its sink as an argument, so the real sequence is available
+# for the asking; `time.sleep` is the only thing between here and it.
+import time as _time  # noqa: E402
+import types as _types  # noqa: E402
+
+_events: list[dict] = []
+_slept = _time.sleep
+_time.sleep = lambda *_a, **_k: None
+try:
+    import tui as _tui
+    _tui.time.sleep = lambda *_a, **_k: None
+    _tui.run_demo("a demo bracket", _events.append,
+                  _types.SimpleNamespace(
+                      ask_user=lambda q: "yes",
+                      STALL_CONSECUTIVE_FAILURES=pipeline.STALL_CONSECUTIVE_FAILURES,
+                      _credit_pause=lambda *_a, **_k: None))
+finally:
+    _time.sleep = _slept
+
+check("  the demo really runs, or every check below it is vacuous",
+      len(_events) > 40, f"{len(_events)} event(s)")
+_tool_at = [i for i, e in enumerate(_events) if e.get("kind") == "tool"]
+_batched = [i for i in _tool_at if _events[i].get("tool") == "run_actions"]
+check("  demo exercises a batched `run_actions` turn",
+      bool(_batched),
+      f"tools raised: {sorted({_events[i].get('tool') for i in _tool_at})}")
+if _batched:
+    _start = _batched[0]
+    _stop = next((i for i in _tool_at if i > _start), len(_events))
+    _results = sum(1 for e in _events[_start:_stop]
+                   if e.get("kind") == "script_result")
+    check("  ...that really carries several scripts under the one call",
+          _results >= 3,
+          f"{_results} result(s) between that tool event and the next — one is "
+          f"the un-batched shape the rest of the demo already shows")
+    check("  ...and moves the timeline on each of them, or the counter is untested",
+          sum(1 for e in _events[_start:_stop] if e.get("kind") == "state") >= 3)
+
 # Every label the demo raises must also be named, or the demo teaches a view
 # the real pipeline would not produce.
 demo_labels = set(re.findall(r'"label":\s*"([^"]+)"', demo_src))
@@ -1209,4 +1257,4 @@ check("the missing-dependency probe finds nothing here, since the suite ran",
       _runner.missing_dependencies() == [],
       str(_runner.missing_dependencies()))
 
-raise SystemExit(report(min_checks=333))
+raise SystemExit(report(min_checks=337))

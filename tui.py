@@ -1189,6 +1189,35 @@ def run_demo(text: str, sink, pipeline) -> None:
     step(0.2, {"kind": "state", "state": state2, "state_text": ""})
     step(0.2, {"kind": "render"})
 
+    # ONE tool call, THREE scripts — the shape `run_actions` puts on screen and
+    # the one the transcript had never been asked to draw. Every other turn in
+    # this demo is one tool event followed by one script and one result, so a
+    # renderer that quietly assumed that pairing would look perfectly healthy
+    # here and break the moment a real marked plan batched its steps. The step
+    # number stays 2 across all three on purpose: it is the MODEL CALL that is
+    # numbered, which is the whole point of the tool.
+    step(0.4, {"kind": "tool", "agent": "geometryAgent",
+               "tool": "run_actions", "step": 2})
+    step(0.3, {"kind": "thought",
+               "text": "The plan marks the next three steps, so run them together."})
+    for _code, _out, _built in (
+        ("run_action user_parameters "
+         "{'names': 'length, width, thick', 'values_mm': '40, 20, 5'}",
+         "length = 40 mm (reads back 40)", ("Base", "Extrude1", "Params")),
+        ("run_action chamfer_edges "
+         "{'body_name': 'Bracket', 'distance_mm': 1, 'where': 'bottom'}",
+         "chamfered 4 edges at 1 mm; faces 14 -> 18",
+         ("Base", "Extrude1", "Params", "Chamfer1")),
+        ("run_action fillet_edges "
+         "{'body_name': 'Bracket', 'radius_mm': 2, 'where': 'top'}",
+         "filleted 4 edges at 2.0 mm; faces 18 -> 22",
+         ("Base", "Extrude1", "Params", "Chamfer1", "Fillet1"))):
+        step(0.15, {"kind": "script", "agent": "geometryAgent", "code": _code})
+        step(0.35, {"kind": "script_result", "ok": True, "stdout": _out,
+                    "error": None})
+        step(0.15, {"kind": "state", "state": timeline(*_built),
+                    "state_text": ""})
+
     # The builder then guesses at the hole cut and gets nowhere, until the
     # harness stops it. This is the other UI surface --demo could not reach,
     # and it is why the inspector below finds only one hole — before it, the
@@ -1209,9 +1238,9 @@ def run_demo(text: str, sink, pipeline) -> None:
     # is the only thing that produces a red row, so the demo has to contain one
     # — otherwise the removal half of the UI can be broken without --demo
     # showing it.
-    rolled = {2: ("Base", "Extrude1", "HoleSketch"),
-              3: ("Base", "Extrude1")}
-    for i, err in enumerate(hole_errors, start=2):
+    _built = ("Base", "Extrude1", "Params", "Chamfer1", "Fillet1")
+    rolled = {3: _built + ("HoleSketch",), 4: _built}
+    for i, err in enumerate(hole_errors, start=3):
         step(0.25, {"kind": "tool", "agent": "geometryAgent",
                     "tool": "run_script", "step": i})
         step(0.15, {"kind": "script", "agent": "geometryAgent",

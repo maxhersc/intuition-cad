@@ -6162,6 +6162,15 @@ this test once, from a different cause.
   reach, so a regression there was invisible to the documented way of
   checking the GUI. It goes through the real `pipeline.ask_user`, not faked
   events, so the whole path runs. Cancel unblocks it.
+  **It now also drives one BATCHED turn** — a single `run_actions` tool event
+  followed by three scripts — because every other turn in the demo is one tool
+  event, one script and one result, so a renderer that quietly assumed that
+  pairing looked perfectly healthy under `--demo` and would break the moment a
+  real marked plan batched its steps. `test_contracts` pins it by **driving
+  `run_demo` with a collecting sink** rather than by grepping the source: the
+  batch emits its three scripts from a `for` loop, so a source scan counts ONE
+  `script_result` literal and reports the un-batched shape — the same mistake
+  as counting a check that runs zero times.
   **It also has to MOVE THE TIMELINE, because the timeline's length is what
   drives the `+N −M` counter and the colour of every settled row.** It emitted
   exactly two `state` events — an empty one before the run and one during the
