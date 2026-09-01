@@ -1062,6 +1062,30 @@ minutes for research, requirements, planning, the design gate, both reviewers
 and the whole materials phase. A single-pass run commits 180 builder steps
 against a clock that affords roughly 100.
 
+**`run_actions` changes that arithmetic more than any threshold could, and it
+is the third answer this section did not have.** The paragraph below says the
+fix is not another raise and that what is wrong is the ORDER of spending; a
+budget spent per SCRIPT while the clock is spent per CALL admits a third
+move — the same work for fewer calls. Same 90-step cap, same 50.8 s a call:
+
+| actions per call | calls | minutes | share of the run budget |
+|---|---|---|---|
+| 1 (before) | 90 | 76 | **85%** |
+| 2 | 45 | 38 | 42% |
+| 3 | 30 | 25 | 28% |
+| 5 (`MAX_ACTIONS_PER_TURN`) | 18 | 15 | **17%** |
+
+Read it with the same caution the section below sets. **It buys nothing for a
+prose plan**, whose steps are `run_script` and go one at a time exactly as
+before, so the 85% row is still what an unmarked plan commits — and every plan
+in the logged record before `20260813_233134` was unmarked. What it does is
+make the reserve, the step cap and the clock stop contradicting each other for
+a plan that IS marked, which is the same condition the recipe trim waits on and
+the same one mandatory markers wait on. Nothing here has been measured on a
+real run; the table is the two constants and the record's own pace, and a run
+that fails four actions out of five in a batch spends five steps and one call
+like any other.
+
 So the wall clock always fires first, and — this is the part that matters — it
 fires **inside `run_builder`**. `_check_budget` raises `BudgetExhausted` before
 the next agent call wherever the run happens to be, and where it happens to be
