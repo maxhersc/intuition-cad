@@ -505,10 +505,22 @@ version ship looking correct), but `exec`-ing the rendered code with no
 and a different-name call must reach the first live reference and fail
 there instead.
 
-Any other object-identity comparison between two live Fusion objects in this
-codebase carries the same risk and has not all been individually verified
-against real Fusion — grep for ` is ` comparisons that are not `is None`
-before trusting one.
+**The rest of the codebase has now been swept, and it is clean.** That note
+used to end "has not all been individually verified — grep for ` is `
+comparisons that are not `is None` before trusting one", which is a job
+nobody was going to do twice. It is a check instead: `test_contracts` walks
+the AST of every module, of the add-in, and of **all 29 catalog templates
+rendered with the self-test's own slot values** — the templates being the
+only place the real bug ever lived, and the one place a module-level AST walk
+cannot see, since they are Python inside strings. The sweep finds **zero**.
+One comparison is allowlisted by exact text (`expected is not bool`, a type
+object, a true CPython singleton with nothing to do with Fusion); a new one
+has to be added deliberately. The scanner is itself proved against `combine`'s
+own bug put back, because a sweep that cannot find the defect it exists for is
+the vacuity this file keeps recording.
+
+Compare by NAME, or by a value Fusion computes ON the object in hand
+(`doc.isActive`) — never by identity.
 
 ## The parametric fast path — the one edit shortcut a text editor cannot have
 
@@ -2528,6 +2540,80 @@ Fusion before they can be trusted. Get a second marked run, and get
 `fusion_selftest.py` executing every action's *outcome* rather than only its
 syntax, before blocking a plan for lacking one.
 
+## The builder spent one model call per Fusion operation, and that is what ends these runs
+
+Every other budget in this file bounds WORK — steps, replans, review rounds,
+research turns. The thing that actually runs out is **agent calls**, and
+`run_builder` was structurally committed to the worst possible exchange rate:
+
+| | |
+|---|---|
+| builder calls in `20260813_233134` | **40 of the run's 48** |
+| measured seconds per builder call | **50.8** |
+| calls `DEFAULT_RUN_SECONDS` affords, whole run | **~106** |
+| a Fusion bridge round trip (`POLL_SECONDS`) | **0.5 s — under 2% of a call** |
+
+So the loop was paying a 50.8-second model call to be told the next step of a
+sequence **the plan had already decided**, and then spending half a second
+performing it. The catalog made each of those steps a named operation with
+typed slots and a template that verifies its own outcome; nothing made them
+cheaper to ask for.
+
+`run_actions` takes a LIST. One model call, several catalog actions, run in the
+order given. Seven things are load-bearing, and all 7 mutations of them fail
+`tests/test_actions.py`:
+
+- **The phase budget is spent per SCRIPT, never per turn.** `run_builder`'s
+  loop counted iterations, and leaving it that way would silently multiply
+  `MAX_PHASE_BUILDER_STEPS` by `MAX_ACTIONS_PER_TURN` — five times the Fusion
+  work the phase was ever allowed, bought by a change that was supposed to buy
+  model calls. `spent` counts scripts sent, so batching changes what a call
+  gets you and never what the phase may do.
+- **ACTIONS only, never `run_script`.** A raw script carries no outcome guard,
+  so a batch mixing the two would have no honest place to stop — the harness
+  cannot tell a script that built the wrong thing from one that worked. Every
+  template checks its own result and raises, which is the entire reason a
+  batch can be stopped at the right element.
+- **It stops at the first action that did not do what it said, and keeps
+  everything before it.** Each action is a separate bridge request rather than
+  one concatenated script, and that is deliberate: the add-in rolls back a
+  failed script WHOLE (`_rollback_script_changes`), so a concatenated batch
+  would discard the good work ahead of the failure and re-do it next call.
+- **Every action is rendered before any is run.** Rendering is pure templating
+  over the slots and cannot depend on an earlier action having run, so a bad
+  slot in element 3 is caught with Fusion untouched — the preflight bargain
+  `check_script` already makes. It also keeps the record in order: recording
+  "action 3 was wrong" after 1 and 2 had executed reads backwards to every
+  guard downstream.
+- **A batch too long for the remaining budget is REFUSED, not truncated.**
+  Running the first two of a three-action batch and saying nothing builds a
+  part the agent never asked for — the silent-wrong-success shape this file
+  keeps paying for, from `shell_body`'s thirteen cheerful failures to
+  `pattern_rectangular`'s 6-for-2.
+- **`MAX_ACTIONS_PER_TURN` is 5 and has no run behind it.** Stated plainly
+  because this file's own rule is that an unmeasured threshold is a
+  hypothesis: what bounds the risk here is not the number but the templates'
+  outcome guards, and **setting it to 1 reproduces the previous behaviour
+  exactly**. Read it as a ceiling on how far ahead of the state the builder
+  may run, not as a claim about the right amount.
+- **Every executed action appends its own ordinary `run_script` step.** That
+  is what keeps `_retry_block`, `_stall_reason`, `_no_progress_scripts` and
+  `_state_block` reading exactly what they read before — one entry per script
+  sent, batched or not. A failing batch costs one step and one failure, the
+  same as a failing single action, so no streak counter moves differently.
+
+The execute path was lifted into a closure (`_execute`) **unchanged** before
+any of this was added, and the whole suite was run on that refactor alone
+before the batch branch existed — the one way to know a behaviour-preserving
+refactor preserved behaviour.
+
+**What this does not do.** It does not make a call cheaper, and it does not
+help a plan written in prose: a prose plan has no markers, so its steps are
+`run_script` and go one at a time exactly as before. The saving arrives with
+marker adoption, the same condition the recipe trim is on — which is now
+worth having twice over, since a marked plan buys both a smaller prompt and
+fewer calls. `materialsAgent` does not have the tool: it has no catalog.
+
 ## The cheatsheet is most of the builder's prompt, and only a third of it could be cut
 
 `geometryAgent`'s system prompt is the biggest recurring cost in the system —
@@ -2539,9 +2625,9 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | measured 2026-09-01 |
 |---|---|---|
-| the cheatsheet | 42,405 | **63,465** |
-| the whole builder prompt, prose plan | 42,405 | **82,164** |
-| fully marked | 27,879 (**34%** off) | 61,844 (25% off) |
+| the cheatsheet | 42,405 | **64,828** |
+| the whole builder prompt, prose plan | 42,405 | **83,436** |
+| fully marked | 27,879 (**34%** off) | 63,116 (24% off) |
 | the share no rule could cut | about a third | **68%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
@@ -2644,14 +2730,14 @@ fail `tests/test_actions.py` and `tests/test_contracts.py`:
   makes the section droppable for exactly the plans that need it, silently,
   because dropping is what this mechanism does.
 - **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
-  60% of the sheet sits in no region at all — 55.2% today. That is the check
+  60% of the sheet sits in no region at all — 56.1% today. That is the check
   that was missing while the number went from a third to 68%, and it is what
   forces the next fundamentals section to be a decision: wrap it in a topic, or
   raise the bound on purpose and say why.
 
-Measured end to end, same three-action mug plan: **60,917 → 54,298 characters,
-10.9%**, and the un-cuttable share **68.0% → 55.2%**. A prose plan is unchanged
-at 82,164 and a fully-marked one at 61,844, because a plan that marks every
+Measured end to end, same three-action mug plan: **62,189 → 55,570 characters,
+10.6%**, and the un-cuttable share **68.0% → 56.1%**. A prose plan is unchanged
+at 83,436 and a fully-marked one at 63,116, because a plan that marks every
 action in the catalog genuinely does need all three sections. The saving is
 biggest exactly where it should be — a simple part, marked — and it compounds:
 6,619 characters across a 90-step phase is about 160,000 tokens a run.

@@ -35,6 +35,17 @@ No markdown fences, no prose before or after. "thought" is always required.
     {"thought": "...", "tool": "run_action", "action": "shell_body",
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
 
+  BEST — several catalogued actions in ONE call, run in the order given.
+  Each one checks its own outcome and the run stops at the first that did
+  not do what it says, so everything before it is kept and you are told
+  exactly which one failed and why. Use this wherever the plan's next few
+  steps all carry markers: it is the same work in a fraction of the time.
+    {"thought": "...", "tool": "run_actions", "actions": [
+       {"action": "revolve_profile", "args": {"body_name": "MugBody",
+        "rim_dia_mm": 85, "foot_dia_mm": 72, "height_mm": 95}},
+       {"action": "shell_body", "args": {"body_name": "MugBody",
+        "wall_mm": 3.5, "open_face": "top"}}]}
+
   Say the plan needs an OPERATION this system cannot perform at all — not
   merely one the catalog has no action for, which you write a script for like
   any other step. This ends the build and sends the plan back to the planner,
@@ -61,6 +72,15 @@ No markdown fences, no prose before or after. "thought" is always required.
   Pause to ask the user (your question is shown to them VERBATIM — write
   it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
+
+BATCH THE MARKED STEPS. Every tool call costs the run a model call, and that
+is what these builds run out of — not Fusion time. So where the plan's next
+steps carry markers, send them together with `run_actions` rather than one at
+a time. Reading the state between two actions that both verify their own
+outcome buys nothing; reading it after the batch, or after a failure, is when
+it says something new. `run_actions` takes CATALOG ACTIONS only — a
+hand-written `run_script` checks nothing about what it built, so it goes on
+its own, and a batch mixing the two would have no honest place to stop.
 
 USE run_action WHERE THE STEP NAMES ONE, and write the script yourself where it
 does not. A plan step names its action in square brackets — `2. [shell_body]

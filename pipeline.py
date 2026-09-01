@@ -201,6 +201,28 @@ MAX_API_LOOKUPS        = 8
 # 60-1000 s a call.
 MAX_ACTION_BOUNCES     = 2
 
+# Catalog actions one `run_actions` call may execute in a row.
+#
+# THIS IS THE ONE BUDGET IN THIS FILE AIMED AT AGENT CALLS RATHER THAN AT
+# WORK. `run_builder` made exactly one model call per Fusion operation, and
+# that is what ends these runs: 40 of the 48 calls in `20260813_233134` were
+# the builder, at a measured 50.8 s each, against a wall clock that affords
+# about 106 calls for the WHOLE run. A bridge round trip is `POLL_SECONDS`
+# (0.5) plus the script — under 2% of a model call — so executing four actions
+# in one turn costs about one call instead of four.
+#
+# 5 has no run behind it and is deliberately modest. What bounds the risk is
+# not this number but the actions themselves: every template verifies its own
+# outcome and raises, so a batch stops at the first thing that did not do what
+# it said. Setting it to 1 reproduces the previous behaviour exactly, which is
+# the honest way to read it — a ceiling on how far ahead of the state the
+# builder may run, not a claim about the right amount.
+#
+# Only ACTIONS batch. A `run_script` carries no outcome guard, so batching raw
+# code would remove the one thing that makes stopping at the right element
+# possible.
+MAX_ACTIONS_PER_TURN   = 5
+
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
 #
 # The TYPE half is the point, and it used to be missing. This table checked
@@ -264,6 +286,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     },
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
+        "run_actions":    {"actions": list},
         "run_script":     {"script": str},
         "get_state":      {},
         "lookup_api":     {"query": str},
@@ -3207,7 +3230,156 @@ def run_builder(
     # off rather than guessing.
     baseline = llm.timeline_len(ctx.state)
 
-    for step_num in range(1, max_steps + 1):
+    def _render_action(action_id: str, args, thought: str,
+                       where: str = "") -> str | None:
+        """Render one catalog action, or record why it could not be.
+
+        None means a step has already been appended saying what was wrong, so
+        the caller only decides whether to carry on. *where* names the action's
+        position inside a `run_actions` batch, because "there is no action
+        `shell`" is not actionable when four were sent.
+        """
+        action = fusion_actions.get(action_id)
+        if action is None:
+            # A mistyped id is the builder's own error and is answered here
+            # rather than bounced: the planner is not involved in a typo,
+            # and `unknown_action` is the deliberate way to escalate.
+            close = fusion_actions.suggest(action_id)
+            hint = f" Did you mean `{close[0]}`?" if close else ""
+            message = (
+                f"{where}There is no action `{action_id}`.{hint} The actions are: "
+                + ", ".join(fusion_actions.ids())
+                + ". If the plan genuinely needs an operation none of these "
+                + "perform, call unknown_action so the planner can revise it.")
+            steps.append({"tool": "run_action", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True})
+            emit("note", detail=True, text=f"no such action: {action_id}")
+            log(agent_name, {"tool": "run_action", "action": action_id},
+                {"status": "failure", "error": message})
+            return None
+        try:
+            return fusion_actions.render(action, args)
+        except fusion_actions.ActionError as exc:
+            # Recorded with preflight=True so the override that stops a
+            # heuristic blocking a build forever counts these too: slot
+            # validation is a heuristic about the agent's arguments in
+            # exactly the way check_script is a heuristic about its code.
+            steps.append({"tool": "run_action", "thought": thought,
+                          "status": "failure",
+                          "error": f"{llm.PREFLIGHT_BULLET}{where}{exc}",
+                          "preflight": True})
+            emit("note", detail=True, text=f"{action_id}: {exc}")
+            log(agent_name, {"tool": "run_action", "action": action_id},
+                {"status": "failure", "error": str(exc)})
+            return None
+
+    def _execute(script: str, decision: dict, thought: str) -> bool:
+        """Send one script to Fusion and record it. True when it succeeded.
+
+        Lifted out of the loop unchanged so that `run_actions` can drive it
+        several times in one turn. Everything it touches beyond its arguments
+        — `steps`, `ctx`, `stale_reported`, the emits and the log — is the
+        same state the single-script path always mutated, which is what keeps
+        every guard that reads `steps` (`_retry_block`, `_stall_reason`,
+        `_no_progress_scripts`, `_state_block`) reading exactly what it read
+        before: one entry per script sent, batched or not.
+        """
+        emit("script", agent=agent_name, code=script)
+
+        # A Fusion round-trip is the slowest thing in this loop; spending one
+        # to learn the script had a typo is pure waste. Fail it here instead,
+        # with a precise correction and without touching the design.
+        preflight = llm.check_script(script)
+        # ...but check_script is a heuristic and Fusion is the ground truth.
+        # If the agent cannot get past this check, let the script through: a
+        # false positive that cannot be overridden would burn the whole step
+        # cap without the script ever running, which is far worse than the
+        # round-trip this check exists to save.
+        #
+        # Counted per OBJECTION across every rejected script, not per script.
+        # The rejection tells the agent to "fix these and resend", so it sends
+        # different code each time and a same-script counter stays at zero —
+        # which made this override unreachable in exactly the case it exists
+        # for. Per objection it also stays narrow: a builder making a genuinely
+        # different mistake each step never trips it, because nothing repeats.
+        # And an objection already raised twice does not stop counting when a
+        # SECOND one is fixed alongside it, which keying on the whole message
+        # would have done.
+        raised = [objection for s in steps if s.get("preflight")
+                  for objection in llm.preflight_objections(s.get("error"))]
+        if preflight and any(
+            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
+            for objection in llm.preflight_objections(preflight)
+        ):
+            emit("note", detail=True, text="pre-flight still objects; sending to Fusion anyway")
+            emit("note", text="Pre-flight override — letting Fusion judge the script")
+            preflight = None
+
+        if preflight:
+            emit("note", detail=True, text="rejected before Fusion")
+            for line in preflight.splitlines()[1:]:
+                if line.strip():
+                    emit("note", detail=True, text=line.strip())
+            emit("script_result", ok=False, stdout="", error=preflight)
+            steps.append({
+                "tool": "run_script", "thought": thought, "script": script,
+                "status": "failure", "stdout": "", "error": preflight,
+                "state_text": ctx.state_text, "rollback": None,
+                "state_digest": llm.state_digest(ctx.state),
+                "timeline_len": llm.timeline_len(ctx.state),
+                "preflight": True,
+            })
+            log(agent_name, decision, {"status": "preflight_rejected",
+                                       "error": preflight})
+            return False
+
+        response = run_script_in_fusion(script)
+        status      = response.get("status", "failure")
+        stdout_text = response.get("stdout", "")
+        error_text  = response.get("error")
+        ctx.state      = response.get("state", {})
+        ctx.state_text = format_state_for_prompt(ctx.state)
+
+        if status != "success":
+            # Surfaced once per build: this one is the user's to fix, and no
+            # amount of retrying by the agent will get past it.
+            stale = llm.missing_injected_helper(error_text or "")
+            if stale and stale not in stale_reported:
+                stale_reported.add(stale)
+                note = llm.stale_addin_note(stale)
+                emit("note", text=note)
+
+        emit("script_result", ok=status == "success",
+             stdout=stdout_text, error=error_text)
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
+
+        steps.append({
+            "tool": "run_script", "thought": thought, "script": script,
+            "status": status, "stdout": stdout_text, "error": error_text,
+            "state_text": ctx.state_text, "rollback": response.get("rollback"),
+            "state_digest": llm.state_digest(ctx.state),
+            # Recorded per step because the no-progress test compares each
+            # script against the one before it, and `ctx.state` only ever holds
+            # the latest. None when Fusion could not export a timeline, which
+            # makes that test silent rather than wrong.
+            "timeline_len": llm.timeline_len(ctx.state),
+        })
+        log(agent_name, decision, response)
+        return status == "success"
+
+    # Counted in SCRIPTS SENT, not in turns, because `run_actions` breaks the
+    # one-to-one between them. A turn that executes four actions spends four,
+    # so the phase budget bounds the same amount of Fusion work it always did
+    # and batching buys agent calls rather than a bigger cap. Reading it as
+    # turns is the mutation that quietly multiplies `MAX_PHASE_BUILDER_STEPS`
+    # by `MAX_ACTIONS_PER_TURN`.
+    spent = 0
+    while spent < max_steps:
+        step_num = spent + 1
+        spent += 1
         raise_if_cancelled()
 
         # Checked BEFORE the call, not after the step, because the agent call
@@ -3369,41 +3541,96 @@ def run_builder(
             outcome.missing_action_why = why
             return outcome
 
-        if tool == "run_action":
-            action_id = str(decision.get("action") or "").strip()
-            action = fusion_actions.get(action_id)
-            if action is None:
-                # A mistyped id is the builder's own error and is answered here
-                # rather than bounced: the planner is not involved in a typo,
-                # and `unknown_action` is the deliberate way to escalate.
-                close = fusion_actions.suggest(action_id)
-                hint = f" Did you mean `{close[0]}`?" if close else ""
-                message = (
-                    f"There is no action `{action_id}`.{hint} The actions are: "
-                    + ", ".join(fusion_actions.ids())
-                    + ". If the plan genuinely needs an operation none of these "
-                    + "perform, call unknown_action so the planner can revise it.")
-                steps.append({"tool": "run_action", "thought": thought,
+        if tool == "run_actions":
+            # SEVERAL CATALOG ACTIONS IN ONE MODEL CALL. The plan already
+            # decided the sequence; spending a 50.8 s call to be told the next
+            # step of it is the cost this exists to remove.
+            raw = decision.get("actions") or []
+            batch: list[tuple[str, dict]] = []
+            problem = ""
+            if not raw:
+                problem = ("`actions` was empty. Send the actions to run, in "
+                           "order, or call `done` if the build is finished.")
+            elif len(raw) > MAX_ACTIONS_PER_TURN:
+                problem = (f"{len(raw)} actions is more than the "
+                           f"{MAX_ACTIONS_PER_TURN} one call may run. Send the "
+                           f"first {MAX_ACTIONS_PER_TURN} and the rest next.")
+            elif len(raw) > max_steps - spent + 1:
+                # REFUSED RATHER THAN TRUNCATED. Running the first three of a
+                # four-action batch and saying nothing builds a part the agent
+                # never asked for, which is the silent-wrong-success shape this
+                # codebase keeps paying for.
+                problem = (f"only {max_steps - spent + 1} build step(s) remain "
+                           f"in this phase and the batch asks for {len(raw)}. "
+                           f"Send the ones that matter most, or call `done` "
+                           f"naming what is unbuilt.")
+            for index, item in enumerate(raw, 1):
+                if problem:
+                    break
+                if not isinstance(item, dict):
+                    problem = (f"action {index} is a "
+                               f"{_json_type_name(item)}; every entry is "
+                               f'{{"action": "<id>", "args": {{...}}}}.')
+                    break
+                action_id = str(item.get("action") or "").strip()
+                args = item.get("args")
+                if not action_id:
+                    problem = f"action {index} names no `action`."
+                elif args is not None and not isinstance(args, dict):
+                    problem = (f"action {index} (`{action_id}`) has `args` as a "
+                               f"{_json_type_name(args)}; it is an object of "
+                               f"slot names.")
+                if problem:
+                    break
+                batch.append((action_id, args or {}))
+            if problem:
+                message = f"{llm.PREFLIGHT_BULLET}run_actions: {problem}"
+                steps.append({"tool": "run_actions", "thought": thought,
                               "status": "failure", "error": message,
                               "preflight": True})
-                emit("note", detail=True, text=f"no such action: {action_id}")
+                emit("note", detail=True, text=f"run_actions: {problem}")
                 log(agent_name, decision, {"status": "failure", "error": message})
                 continue
-            try:
-                script = fusion_actions.render(action, decision.get("args"))
-            except fusion_actions.ActionError as exc:
-                # Recorded with preflight=True so the override that stops a
-                # heuristic blocking a build forever counts these too: slot
-                # validation is a heuristic about the agent's arguments in
-                # exactly the way check_script is a heuristic about its code.
-                steps.append({"tool": "run_action", "thought": thought,
-                              "status": "failure",
-                              "error": f"{llm.PREFLIGHT_BULLET}{exc}",
-                              "preflight": True})
-                emit("note", detail=True, text=f"{action_id}: {exc}")
-                log(agent_name, decision, {"status": "failure", "error": str(exc)})
+
+            # EVERY ACTION IS RENDERED BEFORE ANY IS RUN, and one that will not
+            # render stops the whole batch before Fusion is touched. Rendering
+            # is pure templating over the slots, so it cannot depend on an
+            # earlier action having run — and recording "action 3 was wrong"
+            # after actions 1 and 2 had already executed would put the steps in
+            # an order that reads backwards to everything downstream.
+            scripts = []
+            for index, (action_id, args) in enumerate(batch, 1):
+                script = _render_action(action_id, args, thought,
+                                        where=f"action {index} of "
+                                              f"{len(batch)} (`{action_id}`): ")
+                if script is None:
+                    scripts = None
+                    break
+                scripts.append((action_id, script))
+            if scripts is None:
                 continue
-            emit("note", detail=True, text=f"action {action_id}")
+
+            emit("note", detail=True,
+                 text="actions " + ", ".join(a for a, _ in scripts))
+            attempted = 0
+            for action_id, script in scripts:
+                attempted += 1
+                if not _execute(script, {**decision, "action": action_id,
+                                         "script": script}, thought):
+                    break                       # keep what worked, report why
+            # The turn already spent one. Every FURTHER script this turn sent
+            # comes out of the same phase budget, so batching buys model calls
+            # and never a bigger cap.
+            spent += max(0, attempted - 1)
+            continue
+
+        if tool == "run_action":
+            script = _render_action(str(decision.get("action") or "").strip(),
+                                    decision.get("args"), thought)
+            if script is None:
+                continue
+            emit("note", detail=True, text="action "
+                 + str(decision.get("action") or "").strip())
             # From here it is an ordinary script: rendered from a template the
             # test suite drives through check_script, so the preflight below is
             # a formality for it — and must stay, because a template referring
@@ -3411,90 +3638,7 @@ def run_builder(
             decision = {**decision, "script": script}
 
         # tool == "run_script"
-        script = decision["script"]
-        emit("script", agent=agent_name, code=script)
-
-        # A Fusion round-trip is the slowest thing in this loop; spending one
-        # to learn the script had a typo is pure waste. Fail it here instead,
-        # with a precise correction and without touching the design.
-        preflight = llm.check_script(script)
-        # ...but check_script is a heuristic and Fusion is the ground truth.
-        # If the agent cannot get past this check, let the script through: a
-        # false positive that cannot be overridden would burn the whole step
-        # cap without the script ever running, which is far worse than the
-        # round-trip this check exists to save.
-        #
-        # Counted per OBJECTION across every rejected script, not per script.
-        # The rejection tells the agent to "fix these and resend", so it sends
-        # different code each time and a same-script counter stays at zero —
-        # which made this override unreachable in exactly the case it exists
-        # for. Per objection it also stays narrow: a builder making a genuinely
-        # different mistake each step never trips it, because nothing repeats.
-        # And an objection already raised twice does not stop counting when a
-        # SECOND one is fixed alongside it, which keying on the whole message
-        # would have done.
-        raised = [objection for s in steps if s.get("preflight")
-                  for objection in llm.preflight_objections(s.get("error"))]
-        if preflight and any(
-            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
-            for objection in llm.preflight_objections(preflight)
-        ):
-            emit("note", detail=True, text="pre-flight still objects; sending to Fusion anyway")
-            emit("note", text="Pre-flight override — letting Fusion judge the script")
-            preflight = None
-
-        if preflight:
-            emit("note", detail=True, text="rejected before Fusion")
-            for line in preflight.splitlines()[1:]:
-                if line.strip():
-                    emit("note", detail=True, text=line.strip())
-            emit("script_result", ok=False, stdout="", error=preflight)
-            steps.append({
-                "tool": "run_script", "thought": thought, "script": script,
-                "status": "failure", "stdout": "", "error": preflight,
-                "state_text": ctx.state_text, "rollback": None,
-                "state_digest": llm.state_digest(ctx.state),
-                "timeline_len": llm.timeline_len(ctx.state),
-                "preflight": True,
-            })
-            log(agent_name, decision, {"status": "preflight_rejected",
-                                       "error": preflight})
-            continue
-
-        response = run_script_in_fusion(script)
-        status      = response.get("status", "failure")
-        stdout_text = response.get("stdout", "")
-        error_text  = response.get("error")
-        ctx.state      = response.get("state", {})
-        ctx.state_text = format_state_for_prompt(ctx.state)
-
-        if status != "success":
-            # Surfaced once per build: this one is the user's to fix, and no
-            # amount of retrying by the agent will get past it.
-            stale = llm.missing_injected_helper(error_text or "")
-            if stale and stale not in stale_reported:
-                stale_reported.add(stale)
-                note = llm.stale_addin_note(stale)
-                emit("note", text=note)
-
-        emit("script_result", ok=status == "success",
-             stdout=stdout_text, error=error_text)
-        emit("state", state=ctx.state, state_text=ctx.state_text)
-        if response.get("render_updated"):
-            emit("render")
-
-        steps.append({
-            "tool": "run_script", "thought": thought, "script": script,
-            "status": status, "stdout": stdout_text, "error": error_text,
-            "state_text": ctx.state_text, "rollback": response.get("rollback"),
-            "state_digest": llm.state_digest(ctx.state),
-            # Recorded per step because the no-progress test compares each
-            # script against the one before it, and `ctx.state` only ever holds
-            # the latest. None when Fusion could not export a timeline, which
-            # makes that test silent rather than wrong.
-            "timeline_len": llm.timeline_len(ctx.state),
-        })
-        log(agent_name, decision, response)
+        _execute(decision["script"], decision, thought)
 
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")

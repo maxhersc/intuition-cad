@@ -1175,6 +1175,142 @@ check("  ...and the marked plan's recipes were really trimmed there",
 check("  ...while the fundamentals still reached it",
       SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
 
+# ── run_actions: several catalog actions per MODEL call ─────────────────────
+section("run_actions batches the plan's marked steps into one model call")
+
+# `run_builder` made exactly one model call per Fusion operation, and that is
+# what ends these runs: 40 of the 48 calls in `20260813_233134` were the
+# builder at a measured 50.8 s each, against a clock affording ~106 for the
+# whole run. A bridge round trip is under 2% of a model call. These drive the
+# REAL builder loop — the call-site trap this file already records twice — and
+# assert on the scripts that actually reached Fusion.
+
+_A1 = {"action": "fillet_edges", "args": {"body_name": "Cup", "radius_mm": 2}}
+_A2 = {"action": "chamfer_edges", "args": {"body_name": "Cup",
+                                           "distance_mm": 1.5}}
+_A3 = {"action": "hole", "args": {"body_name": "Cup", "center_x_mm": 10,
+                                  "center_y_mm": 0, "dia_mm": 6}}
+_DONE = {"thought": "t", "tool": "done", "summary": "built"}
+
+
+def _drive(decisions, max_steps=8, fail_marker=None):
+    """Run the real builder over a scripted list of tool calls.
+
+    Returns (outcome, scripts actually sent to Fusion, model prompts).
+    """
+    prompts, scripts = [], []
+    state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+             "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
+    at = {"i": 0}
+
+    def vision(prompt, image_path=None, text_model=None):
+        prompts.append(prompt)
+        i = min(at["i"], len(decisions) - 1)
+        at["i"] += 1
+        return json.dumps({"thought": "t", **decisions[i]})
+
+    def run(script):
+        scripts.append(script)
+        if fail_marker and fail_marker in script:
+            return {"status": "failure", "error": "boom", "stdout": "",
+                    "state": state, "render_updated": False}
+        state["timeline"] = state["timeline"] + [
+            {"index": len(state["timeline"]), "name": "F",
+             "entity_type": "ExtrudeFeature"}]
+        return {"status": "success", "stdout": "ok", "state": state,
+                "render_updated": False}
+
+    old_v, old_s, old_g = (pipeline.call_vision_model,
+                           pipeline.run_script_in_fusion,
+                           pipeline.get_fusion_state)
+    pipeline.call_vision_model = vision
+    pipeline.run_script_in_fusion = run
+    pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
+    try:
+        ctx = pipeline.PipelineContext(brief="a mug")
+        ctx.requirements = {"part": "mug", "process": "3d_print"}
+        ctx.plan = {"parameters": [], "design_intent": {"archetype": "Mug"},
+                    "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
+                              "3. [hole] z"]}
+        ctx.refresh_state()
+        out = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
+                                   lambda *a, **k: None, max_steps=max_steps)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state) = old_v, old_s, old_g
+    return out, scripts, prompts
+
+
+_batched, _bs, _bp = _drive([{"tool": "run_actions",
+                              "actions": [_A1, _A2, _A3]}, _DONE])
+check("a three-action batch really ran three scripts",
+      _batched.ended == "done" and len(_bs) == 3,
+      f"ended={_batched.ended}, {len(_bs)} script(s)")
+check("  ...in ORDER", len(_bs) == 3 and "filletFeatures" in _bs[0]
+      and "chamferFeatures" in _bs[1])
+
+_one, _os, _op = _drive([{"tool": "run_action", **_A1},
+                         {"tool": "run_action", **_A2},
+                         {"tool": "run_action", **_A3}, _DONE])
+check("one at a time sends the same three scripts",
+      _one.ended == "done" and len(_os) == 3, f"{len(_os)} script(s)")
+check("  ...and THAT is the saving: fewer model calls for the same work",
+      len(_bp) < len(_op), f"batched {len(_bp)} calls vs {len(_op)}")
+
+# THE BUDGET. Counting turns instead of scripts silently multiplies
+# MAX_PHASE_BUILDER_STEPS by MAX_ACTIONS_PER_TURN — a batching builder would
+# get five times the Fusion work the phase was ever allowed.
+_cap, _cs, _cp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                         {"tool": "run_actions", "actions": [_A1]}, _DONE],
+                        max_steps=3)
+check("a batch spends the phase budget per SCRIPT, not per turn",
+      len(_cs) == 3 and _cap.ended == "cap",
+      f"{len(_cs)} script(s), ended={_cap.ended}")
+check("  ...so the batching builder gets no more Fusion work than before",
+      len(_cp) == 1, f"{len(_cp)} model call(s) — the cap should end the loop")
+
+# Stopping. Every template checks its own outcome and raises, so the batch has
+# an honest place to stop; what must not happen is the rest running anyway.
+_fail, _fs, _fp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                          _DONE], fail_marker="chamferFeatures")
+check("a batch stops at the first action that failed",
+      len(_fs) == 2, f"{len(_fs)} script(s) — the third must not run")
+check("  ...and keeps the work that already succeeded",
+      len(_fs) >= 1 and "filletFeatures" in _fs[0])
+
+# Rendering is pure templating over the slots, so it cannot depend on an
+# earlier action having run — which means a bad slot can be caught before
+# Fusion is touched at all. Recording "action 3 was wrong" AFTER 1 and 2 had
+# executed would also put the steps in an order that reads backwards.
+_bad, _ds, _dp = _drive([{"tool": "run_actions", "actions": [
+    _A1, {"action": "fillet_edges", "args": {"body_name": "Cup",
+                                             "radius_mm": -5}}]}, _DONE])
+check("one un-renderable action runs NOTHING in the batch",
+      len(_ds) == 0, f"{len(_ds)} script(s) reached Fusion")
+
+_ghost, _gs, _gp = _drive([{"tool": "run_actions", "actions": [
+    _A1, {"action": "nosuchaction", "args": {}}]}, _DONE])
+check("  ...and so does an action id that does not exist", len(_gs) == 0)
+
+for _label, _actions in (
+        ("an empty list", []),
+        ("more than the cap", [_A1] * (pipeline.MAX_ACTIONS_PER_TURN + 1)),
+        ("an entry that is not an object", [_A1, "fillet_edges"]),
+        ("an entry naming no action", [{"args": {}}]),
+        ("args that are not an object", [{"action": "fillet_edges",
+                                          "args": [1, 2]}])):
+    _o, _s, _p = _drive([{"tool": "run_actions", "actions": _actions}, _DONE])
+    check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
+          f"{len(_s)} script(s) reached Fusion")
+
+# REFUSED RATHER THAN TRUNCATED. Running the first two of a three-action batch
+# and saying nothing builds a part the agent never asked for, which is the
+# silent-wrong-success shape this codebase keeps paying for.
+_short, _ss, _sp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                           _DONE], max_steps=2)
+check("a batch longer than the remaining budget is refused, not truncated",
+      len(_ss) == 0, f"{len(_ss)} script(s) — a partial batch is a wrong part")
+
 section("groove turns a RING, and must never divide the body")
 
 _groove_cut = _safe_render("groove")
@@ -4211,4 +4347,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=376))
+raise SystemExit(report(min_checks=392))
