@@ -4857,9 +4857,15 @@ running the self-test with Fusion open is what settles it. All sixteen groups
 agree today. Every action is classified explicitly and the classification is
 asserted COMPLETE, because the dangerous direction is an unclassified one: it
 would count as neutral, and a new body-maker modelled that way could make a
-wrong declaration agree. Both mutations fail the suite — a group's count
-changed, and an action moved out of the body-makers as if its template had
-switched to a join.
+wrong declaration agree. **The ASSEMBLY expectation is derived the same way**
+— components, joints and filed bodies follow from the `make_component`,
+`unfile_component` and `joint` steps — and that half checks the fifteen SILENT
+groups as well as the one that speaks, since an absent key defaults to zero
+and a stray `make_component` would otherwise hide there. All four mutations
+fail the suite: a group's body count changed, an action moved out of the
+body-makers as if its template had switched to a join, the assembly group's
+component count changed, and a group quietly given a `make_component` while
+still declaring no assembly.
 
 `tests/test_selftest.py` proves it against the fake in both directions — a
 `split` flavour where every action reports success and the count is wrong, and

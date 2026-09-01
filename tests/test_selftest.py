@@ -1062,6 +1062,40 @@ check("the model would SEE a wrong declaration",
       _loose_bodies([("extrude_rectangle", {}), ("combine", {})]) == 0,
       "a body made and a body consumed is zero, not one")
 
+def _assembly(steps) -> dict:
+    """Components, joints and filed bodies these steps imply.
+
+    The same derivation one level up. Every group that declares no assembly is
+    asserting it makes NONE — an absent key defaults to 0 in the self-test
+    itself — so this checks the fifteen silent groups as well as the one that
+    speaks, which is where a stray `make_component` would hide.
+    """
+    components = joints = bodies = 0
+    filed: dict[str, int] = {}
+    for action_id, args in steps:
+        if action_id == "make_component":
+            moved = len([b for b in str(args.get("body_names", "")).split(",")
+                         if b.strip()])
+            filed[str(args.get("component_name") or "")] = moved
+            components += 1
+            bodies += moved
+        elif action_id == "unfile_component":
+            # The part is DELETED once its bodies are back, so it stops being
+            # a component — which is why the group that files and unfiles
+            # declares no assembly at all rather than one with zero bodies.
+            components -= 1
+            bodies -= filed.get(str(args.get("component_name") or ""), 0)
+        elif action_id == "joint":
+            joints += 1
+    return {"components": components, "joints": joints,
+            "component_bodies": bodies}
+
+
+check("the assembly model would SEE a stray part",
+      _assembly([("make_component", {"component_name": "P",
+                                     "body_names": "A, B"})])
+      == {"components": 1, "joints": 0, "component_bodies": 2})
+
 _disagree = []
 for _group in _st.CATALOG_GROUPS:
     _label, _declared, _steps = _group[0], _group[1], _group[2]
@@ -1069,10 +1103,16 @@ for _group in _st.CATALOG_GROUPS:
     if _modelled != _declared:
         _disagree.append(f"{_label[:40]}: declares {_declared}, "
                          f"the actions imply {_modelled}")
+    _asm_model = _assembly(_steps)
+    _asm_said = {k: (_group[3] if len(_group) > 3 else {}).get(k, 0)
+                 for k in _asm_model}
+    if _asm_model != _asm_said:
+        _disagree.append(f"{_label[:40]}: declares assembly {_asm_said}, "
+                         f"the actions imply {_asm_model}")
 check(f"all {len(_st.CATALOG_GROUPS)} groups declare what their actions imply",
       not _disagree,
       "; ".join(_disagree) + " — one of the two is wrong, and running "
       "fusion_selftest.py with Fusion open is what says which")
 
 
-raise SystemExit(report(min_checks=106))
+raise SystemExit(report(min_checks=107))
