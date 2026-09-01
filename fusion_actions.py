@@ -300,12 +300,25 @@ def planner_view() -> str:
              # code for anything the catalog lacks — `run_script` is the
              # ordinary path. A planner told otherwise refuses to plan
              # operations this system can in fact make.
-             "Marking a step is worth doing twice over: the design gate "
-             "checks the action exists before anything is built, and the "
-             "builder is sent the full slot detail for the actions you name "
-             "and a single line for the rest — so a marked plan spends its "
-             "attention on the operation in hand rather than on a dozen it "
-             "will not use.",
+             # Every clause below is a mechanism that exists, and each was
+             # added after this paragraph was first written — the gate check,
+             # then the recipe/topic trim, then `run_actions`. A planner told
+             # marking is worth doing has to be told what it is worth, or the
+             # instruction is an exhortation and reads like one.
+             "MARKING A STEP IS WORTH DOING THREE TIMES OVER, and the third "
+             "is the one that decides whether the run finishes at all. The "
+             "design gate checks the action exists before anything is built, "
+             "so a step that cannot be performed is caught without spending a "
+             "build step on it. The builder is sent the full slot detail for "
+             "the actions you name and a single line for the rest, and the "
+             "worked recipes for operations it will no longer hand-write are "
+             "dropped — a fully marked plan is about a quarter smaller than "
+             "the same plan in prose. And CONSECUTIVE marked steps are run "
+             "TOGETHER in one model call instead of one call each; a model "
+             "call is the slowest thing in this system by two orders of "
+             "magnitude, and it is what these runs actually run out of. So "
+             "mark every step the catalog covers, and keep marked steps that "
+             "belong together next to each other in the plan.",
              "An operation that is NOT on this list can still be built — the "
              "builder writes the Fusion code itself. Do not invent an action "
              "name for it; write the step in plain prose and leave the "

@@ -1257,4 +1257,50 @@ check("the missing-dependency probe finds nothing here, since the suite ran",
       _runner.missing_dependencies() == [],
       str(_runner.missing_dependencies()))
 
-raise SystemExit(report(min_checks=337))
+
+section("what the planner is PROMISED a marker buys, against what it buys")
+
+# The planner's own view now states three reasons to mark a step, and each is
+# a mechanism rather than an exhortation — added at three different times, and
+# the paragraph had been left describing only the first two. A prompt that
+# promises a benefit the harness does not deliver is the exact shape this
+# module exists to catch, and it is worse here than usual: markers are the
+# condition BOTH the prompt trim and the call batching wait on, so a planner
+# talked into them on a false promise is the one reader who cannot be let down.
+_PLANNER_VIEW = _catalog.planner_view()
+
+check("the planner is told a marker is checked at the gate",
+      "design gate checks the action exists" in _PLANNER_VIEW)
+check("  ...and design_checks really blocks an action that does not exist",
+      any(f.code and f.blocking for f in design_checks.check_plan(
+          {"steps": ["1. [nosuchaction] do a thing"],
+           "parameters": [], "design_intent": {}},
+          {"part": "mug"})
+          if "nosuchaction" in f.text),
+      "the gate would let the step through and the builder would bounce it")
+
+check("the planner is told a marked plan is smaller",
+      "quarter smaller" in _PLANNER_VIEW)
+_ctx_prose = pipeline.PipelineContext(brief="x")
+_ctx_prose.plan = {"steps": ["1. Revolve the body", "2. Shell it"]}
+_ctx_marked = pipeline.PipelineContext(brief="x")
+_ctx_marked.plan = {"steps": [f"{i}. [{a}] x"
+                              for i, a in enumerate(_catalog.ids(), 1)]}
+_prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
+_marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))
+check("  ...and it really is, by about that much",
+      0.15 <= 1 - _marked_len / _prose_len <= 0.45,
+      f"{_prose_len:,} -> {_marked_len:,} "
+      f"({100 * (1 - _marked_len / _prose_len):.0f}% off) — the prompt says a "
+      f"quarter, so a saving far from it makes the claim false")
+
+check("the planner is told consecutive marked steps share one model call",
+      "TOGETHER in one model call" in _PLANNER_VIEW)
+check("  ...and the builder really has a tool that does that",
+      "run_actions" in pipeline.AGENT_TOOL_SPECS["geometryAgent"]
+      and pipeline.MAX_ACTIONS_PER_TURN > 1,
+      f"MAX_ACTIONS_PER_TURN={pipeline.MAX_ACTIONS_PER_TURN}")
+check("  ...and it is offered to the agent that plans for, not just described",
+      "run_actions" in agents.geometryAgent.INSTRUCTIONS)
+
+raise SystemExit(report(min_checks=344))
