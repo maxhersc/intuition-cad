@@ -5323,6 +5323,19 @@ inspector at all. Two guards, both with tests:
   already builds a four-cell contact sheet. And its HTTP/MCP transport would be
   a second bridge racing `fusion_request.json`. The introspection is the part
   worth having, and it needed none of the rest.
+- **`python fusion_selftest.py --coverage` answers, with no Fusion at all,
+  what a real run WOULD check** — every group, its declared body count and
+  assembly expectation, the actions it drives, and any catalog action no group
+  covers (today: none, 29 of 29). Every claim in this file about which actions
+  have executed against real Fusion is written by hand, and a hand-written
+  list of what the catalog holds has already gone stale twice; this is the
+  half the code can answer on its own. **It is deliberately reachable before
+  `ensure_fusion_ready()`**, because the person deciding whether it is worth
+  opening Fusion is exactly the person who cannot run the rest yet. The report
+  says in its own last line that coverage is NOT verification and that whether
+  any of it has been run is history rather than code — a reader who takes "29
+  of 29 covered" for "29 of 29 verified" has been told the opposite of what
+  this record says, and `test_selftest` pins that sentence for that reason.
 - **`fusion_selftest.py`** is the answer to "the add-in can't be tested here."
   It drives the real bridge and asserts what the prompts promise — helpers
   injected, `poly()` closing a profile, a cylinder reporting a real base and a

@@ -965,4 +965,30 @@ check("  ...while ArcLoop's own curve count still reads healthy",
 check("looseends: a rounding that came up short is caught by its curve count",
       "FAIL" in _gap_out.split("from 8 curves")[0][-160:], _gap_out[-700:])
 
-raise SystemExit(report(min_checks=96))
+
+section("the coverage report answers without Fusion, or it answers nobody")
+
+# Every claim in CLAUDE.md about which actions have run against real Fusion is
+# written by hand, and a hand-written list of what the catalog holds has gone
+# stale twice already. `--coverage` is the half the code can answer on its own.
+# It must be reachable WITHOUT a bridge: the person deciding whether it is
+# worth opening Fusion is exactly the person who cannot run the rest yet.
+_cov = _st.coverage_report()
+check("every catalog action is covered by some group",
+      "NOT COVERED" not in _cov,
+      "\n".join(ln for ln in _cov.splitlines() if "NOT COVERED" in ln))
+check("  ...and it says so with the real counts",
+      f"{len(_fa.ids())} of {len(_fa.ids())} catalog"
+      in _cov, _cov.splitlines()[-5:])
+check("  ...naming every group's own expectation",
+      all(g[0] in _cov for g in _st.CATALOG_GROUPS))
+check("  ...and every action id, so a gap is visible rather than implied",
+      all(a in _cov for a in _fa.ids()))
+# The distinction the whole report rests on. Coverage is not verification, and
+# a reader who takes "29 of 29 covered" for "29 of 29 verified" has been told
+# the opposite of what this project's record says.
+check("  ...while refusing to be read as verification",
+      "Coverage is not verification" in _cov and "history, not code" in _cov)
+
+
+raise SystemExit(report(min_checks=101))
