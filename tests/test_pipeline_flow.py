@@ -1562,4 +1562,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=227))
+raise SystemExit(report(min_checks=234))

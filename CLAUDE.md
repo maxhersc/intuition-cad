@@ -5912,6 +5912,28 @@ EXACTLY THESE" heading, which a presence check alone would let through), the
 Q&A through a real `run_stage_with_pause` round that pauses, is answered, and
 must carry both the question and the answer into the next prompt.
 
+**`llm.py`: 10 of 11 `check_script` objections caught, and the miss had NEVER
+BEEN EXECUTED.** `_literal_in_typed_slot` — the check for a bare number in a
+slot the API itself calls a radius, which is the silent 10x error this file
+calls the most expensive bug in the system, arriving by a route
+`_double_conversions` and `_raw_dimension_values` do not cover — needs a typed
+API table to decide anything at all. Its section tore down the synthetic table
+the section above it builds, on the line before it started, and then skipped
+itself whenever the GENERATED `fusion_api_surface.json` was absent. That file
+is gitignored and made per machine, so it is absent on every fresh clone and
+in CI: the positive cases never ran, and had they run, the "says nothing"
+cases would have passed vacuously against a checker that cannot speak at all.
+The fixture already carried both slots the cases need — a `radius: float` and
+a `distance: ValueInput` — so it is simply kept until the section is done, and
+the skip is gone, because a branch no test can fail on is worse than no
+branch. The module's assertion floor moved 161 → 169 on a machine with no
+table; the old 161 is exactly what let eight checks disappear without anything
+noticing.
+
+The third target is selected by SIGNATURE rather than by a list of names —
+private, and returning `list[str]` — so a preflight check added later is swept
+the day it lands, which is the only version of this that stays true.
+
 ## The two cheatsheets had drifted, and every "both cheatsheets now..." was unchecked
 
 `instructions.py` drives the single-agent loop and `agents/geometryAgent.py`

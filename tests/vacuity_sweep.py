@@ -17,6 +17,7 @@ know which checks they are.
 
     python tests/vacuity_sweep.py                 # design_checks' findings
     python tests/vacuity_sweep.py --blocks        # pipeline's prompt blocks
+    python tests/vacuity_sweep.py --preflight     # llm.py's check_script objections
     python tests/vacuity_sweep.py --all
     python tests/vacuity_sweep.py --only _member_findings
 
@@ -48,13 +49,26 @@ HERE = Path(__file__).resolve().parent
 #: and every check would look covered. `*_findings` returns a list of findings;
 #: `_*_block` returns the prompt text a stage splices in, whose empty case is
 #: already a supported one ("silent when there is nothing to say").
+def _returns(node: ast.FunctionDef, annotation: str) -> bool:
+    return node.returns is not None and ast.unparse(node.returns) == annotation
+
+
 TARGETS = {
-    "findings": ("design_checks.py",
-                 lambda n: n.endswith("_findings"),
-                 "[]"),
-    "blocks":   ("pipeline.py",
-                 lambda n: n.startswith("_") and n.endswith("_block"),
-                 '""'),
+    "findings":  ("design_checks.py",
+                  lambda fn: fn.name.endswith("_findings"),
+                  "[]"),
+    "blocks":    ("pipeline.py",
+                  lambda fn: fn.name.startswith("_") and fn.name.endswith("_block"),
+                  '""'),
+    # Every objection `check_script` can raise. Selected by SIGNATURE rather
+    # than by a list of names — private, and returning the objection list — so
+    # a preflight check added later is swept the day it lands, which is the
+    # only version of this that stays true. It is also exactly what makes `[]`
+    # the right neutral value for them.
+    "preflight": ("llm.py",
+                  lambda fn: (fn.name.startswith("_")
+                              and _returns(fn, "list[str]")),
+                  "[]"),
 }
 
 #: Tried in this order, and the sweep stops at the first module that goes red.
@@ -114,7 +128,7 @@ def sweep(target: str, only: str | None) -> list[tuple[str, str]]:
     original = path.read_text()
     module_name = path.stem
     fns = [n for n in ast.walk(ast.parse(original))
-           if isinstance(n, ast.FunctionDef) and wanted(n.name)
+           if isinstance(n, ast.FunctionDef) and wanted(n)
            and (only is None or n.name == only)]
     if not fns:
         print(f"  no functions matched in {filename}"
@@ -149,12 +163,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blocks", action="store_true",
                     help="sweep pipeline.py's prompt blocks instead")
+    ap.add_argument("--preflight", action="store_true",
+                    help="sweep llm.py's check_script objections instead")
     ap.add_argument("--all", action="store_true", help="sweep every target")
     ap.add_argument("--only", metavar="NAME", help="sweep one function by name")
     args = ap.parse_args()
 
     targets = (list(TARGETS) if args.all
-               else ["blocks"] if args.blocks else ["findings"])
+               else ["blocks"] if args.blocks
+               else ["preflight"] if args.preflight else ["findings"])
     missed = []
     for target in targets:
         missed += sweep(target, args.only)
