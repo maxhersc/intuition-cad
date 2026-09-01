@@ -309,6 +309,17 @@ Two gotchas that bite constantly:
 - `self_correction_logs/{timestamp}/` — per-run logs (spec, plan, design verdict,
   scripts, responses, renders). These are the primary debugging tool: a build
   that goes wrong is almost always readable straight off this trail.
+  **`AI_CAD_LOG_DIR` relocates them, and the TEST SUITE sets it itself.** This
+  tree is not scratch space: `lessons.py` mines it for standing instructions
+  that enter every future run's prompt once a signature appears in two runs,
+  and `ledger.py` groups it into the rows meant to settle the model question.
+  Several test modules exercise code that writes a run directory and were
+  writing into the real record — latent rather than live, since those fixtures
+  write no step subdirectories and so taught nothing, which is exactly the kind
+  of accident worth closing before a test that logs steps makes it real.
+  `tests/_harness.py` points it at a temporary directory before any module
+  imports `llm`, and `test_contracts` asserts on `llm.LOG_DIR` itself rather
+  than on the variable, because that is what every writer actually reads.
   **`summary.txt` is written on every exit, and used not to be** — which is
   why this file could say in one breath that the logs are the primary debugging
   tool and that *no run has ever written a `summary.txt`*. Both were true and

@@ -1303,4 +1303,37 @@ check("  ...and the builder really has a tool that does that",
 check("  ...and it is offered to the agent that plans for, not just described",
       "run_actions" in agents.geometryAgent.INSTRUCTIONS)
 
-raise SystemExit(report(min_checks=344))
+
+section("no test writes into the repository's own run logs")
+
+import os as _os  # noqa: E402
+from pathlib import Path as _Path2  # noqa: E402
+
+# `self_correction_logs/` is not scratch space. `lessons.py` mines it for
+# standing instructions that enter EVERY future run's prompt once a signature
+# appears in two runs, and `ledger.py` groups it into the rows meant to settle
+# the model question. Several test modules exercise code that creates a run
+# directory, and before `_harness` redirected them they wrote into that tree —
+# latent rather than live, since those fixtures write no step subdirectories,
+# which is exactly the kind of accident worth closing before a test that logs
+# steps makes it real.
+#
+# Asserted on `llm.LOG_DIR` itself rather than on the env var, because that is
+# what every writer actually reads: a module importing llm before `_harness`,
+# or a `setdefault` that stopped firing, both show up here and only here.
+check("the suite's log directory is outside the repository",
+      ROOT not in _Path2(llm.LOG_DIR).resolve().parents,
+      f"{llm.LOG_DIR} is inside {ROOT} — a fixture's run would land in the "
+      f"record that lessons.py and ledger.py read")
+check("  ...and it is the one the harness set",
+      str(_Path2(llm.LOG_DIR).resolve())
+      == str(_Path2(_os.environ["AI_CAD_LOG_DIR"]).resolve()),
+      f"{llm.LOG_DIR} vs {_os.environ.get('AI_CAD_LOG_DIR')}")
+# The default has to stay the real tree: a run started by a person must write
+# where CLAUDE.md says its trail is, and an override that leaked into normal
+# use would make every run's log vanish into a temporary directory.
+check("  ...while the DEFAULT is still the repository's own tree",
+      "self_correction_logs" in (ROOT / "llm.py").read_text(),
+      "the fallback path is what a real run uses")
+
+raise SystemExit(report(min_checks=347))

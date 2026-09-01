@@ -75,7 +75,17 @@ REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
 #: REFERENCE_PATH so a fetched picture can never overwrite the one the user
 #: attached — the two mean different things (see pipeline.PipelineContext).
 RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
-LOG_DIR       = Path(__file__).with_name("self_correction_logs")
+#: Where per-run logs go. `AI_CAD_LOG_DIR` relocates them, which is a small
+#: convenience for a developer and a real one for the TEST SUITE: several
+#: modules exercise code that writes a run directory, and without this they
+#: wrote into the repository's own log tree — the one `lessons.py` mines for
+#: standing instructions and `ledger.py` groups into configuration rows. The
+#: leak was latent rather than live (those fixtures write no step directories,
+#: so nothing was ever taught), which is exactly the kind of accident worth
+#: closing before a test that logs steps makes it real: a lesson mined from a
+#: fixture would enter EVERY future run's prompt with two fake runs behind it.
+LOG_DIR       = Path(os.environ.get("AI_CAD_LOG_DIR")
+                     or Path(__file__).with_name("self_correction_logs"))
 
 # Orthographic companions to RENDER_PATH, written by the same save_render() in
 # the add-in. Order is the reading order of the contact sheet built from them.

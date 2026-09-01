@@ -4,13 +4,33 @@ Each test module is a standalone script: it calls check() a number of times and
 ends with `raise SystemExit(report())`. run_tests.py drives them as subprocesses.
 """
 
+import atexit
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 #: Repo root, so tests can import llm/pipeline/agents wherever they are run from.
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# NO TEST WRITES INTO THE REPOSITORY'S OWN RUN LOGS. Several modules exercise
+# code that creates a run directory, and `self_correction_logs/` is not scratch
+# space: `lessons.py` mines it for standing instructions that enter every
+# future run's prompt, and `ledger.py` groups it into the rows that settle the
+# model question. A fixture's run sitting in there is a fixture's run in the
+# evidence.
+#
+# `setdefault`, so a developer who set it themselves keeps their choice, and
+# BEFORE any test module imports llm — which every one of them does after this
+# line, since `from _harness import ...` comes first in all of them. Reading it
+# at llm import time rather than per call is what makes that ordering enough.
+if not os.environ.get("AI_CAD_LOG_DIR"):
+    _log_dir = tempfile.mkdtemp(prefix="nurbs-test-logs-")
+    os.environ["AI_CAD_LOG_DIR"] = _log_dir
+    atexit.register(shutil.rmtree, _log_dir, ignore_errors=True)
 
 _failures: list[str] = []
 _total = 0
