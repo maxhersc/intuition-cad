@@ -16,6 +16,7 @@ production if it drifts, which is the worst kind:
 """
 
 import ast
+import inspect
 import re
 
 from _harness import ROOT, check, report, section
@@ -593,6 +594,32 @@ for label, position in zip(order, positions):
 # compressed to a text spec and dropped — so nothing compared the built part to
 # the picture on a "make me this" request. It is now a sheet cell, and the
 # inspector has to know that cell is the goal, not one of its own renders.
+# THE OUTLINE CELL IS THE SAME CONTRACT, and the one most easily misread: it
+# is the front view with the shading taken away, so a reviewer that took it for
+# a separate angle would report a part with no fillets and no label on it. The
+# cell carries no surface detail at all by construction.
+check("the inspector is told what the OUTLINE cell is",
+      "OUTLINE" in inspector)
+check("  ...that it is the front view with the shading removed",
+      "silhouette" in inspector.lower() and "front view" in inspector)
+check("  ...to judge the PROFILE there and nowhere else",
+      "Judge the PROFILE there" in inspector)
+check("  ...and never to read a missing detail off it",
+      "never read a missing fillet" in inspector)
+check("  ...and that it can be absent without that being a fault",
+      "not a fault" in inspector)
+# It has to be a cell the sheet can actually produce, or the prompt describes
+# something that never arrives — the drift this section exists for.
+# ON THE FUNCTION THAT MAKES THE CELLS, not on a source-wide grep: the label
+# the inspector is told to look for has to be one `_sheet_cells` actually
+# emits, or the prompt describes a cell that never arrives — which is this
+# section's whole subject.
+_cell_src = inspect.getsource(llm._sheet_cells)
+check("  ...and the sheet really does build a cell by that name",
+      '"OUTLINE"' in _cell_src, _cell_src[-400:])
+check("  ...taken off the FRONT view, which is what makes it a profile",
+      '"FRONT"' in _cell_src, _cell_src[-400:])
+
 check("the inspector is told what the WANTED cell is",
       "WANTED" in inspector)
 check("  ...and that it is not a render of the part",
