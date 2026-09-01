@@ -2023,6 +2023,30 @@ what it was load-bearing for.
   The state now prints `top opening N mm²` or `TOP SEALED`, `None` stays
   silent (could-not-measure is not measured-and-sealed; D0 says so separately),
   and both builder and inspector state-field lists name it.
+  **And the check that was supposed to stop this recurring was a
+  HAND-WRITTEN list of seven field names, against the thirteen `_body_info`
+  actually emits** — so `top_opening_mm2`, `disjoint_lumps`, `is_solid`,
+  `face_count` and `edge_count` were all outside it, and the very field this
+  paragraph is about would have gone unnoticed a second time. That is the
+  action-id list going stale, in the one place where staleness costs a
+  measurement rather than a paragraph. The keys are DERIVED from the add-in
+  now and only the RENDERING is written out, so a field added to `_body_info`
+  fails `test_contracts` until somebody decides what it looks like in the
+  prompt — which is exactly the decision that was skipped.
+  Two tiers, and the split is the point rather than an exemption.
+  A MEASUREMENT is a field some check or rubric acts on, and one nothing
+  reads is this gap again; DESCRIPTION (`name`, `volume_cm3`, `is_solid`,
+  `bounding_box_mm`, `edge_count`) earns its place by orienting whoever reads
+  the state and needs no actor. `edge_count` is the honest case that forced
+  the distinction — it is exported, printed, and read by nobody downstream,
+  since `_genus` counts the edges itself. Naming the two sets separately is
+  what stops "nothing reads this" being answered by widening a disjunction
+  until it always passes, and the mutation proving that is the one worth
+  keeping: putting `top_opening_mm2` into the descriptive set STILL fails,
+  because whether a field is printed is asserted independently of whether
+  anything acts on it. The absent/`None` half is swept per field too, so a
+  formatter that starts reading a missing base as 0 mm² is caught the same
+  way — the D0 rule applied to the formatter rather than to a check.
 - **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
   cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
   revolved a triangle" and "this was never hollowed"; footprint catches "it

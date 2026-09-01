@@ -106,16 +106,89 @@ if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
           all(f'RENDER_VIEW_PATHS["{k}"]' in ADDIN_SRC or "RENDER_VIEW_PATHS[name]" in ADDIN_SRC
               for k in ("front", "right", "top")))
 
-section("state fields the prompts promise are the ones the add-in writes")
-body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
-body_info = body_info[:body_info.index("\ndef ")]
-for field in ("bbox_fill", "base_footprint_mm2", "base_span_mm",
-              "bounding_box_mm", "volume_cm3",
-              "through_holes", "max_overhang_deg"):
-    check(f"_body_info emits `{field}`", f'"{field}"' in body_info)
-    check("  ...and format_state_for_prompt or a prompt references it",
-          field in (ROOT / "llm.py").read_text()
-          or any(field in m.INSTRUCTIONS for m in agents.AGENTS.values()))
+section("every body field the add-in measures reaches the prompt")
+
+# THE LIST USED TO BE HAND-WRITTEN, and it covered 7 of the 13 fields
+# `_body_info` actually emits. That is the shape CLAUDE.md records going
+# stale twice for the action-id list, and the failure it lets through is
+# `top_opening_mm2`'s exactly: the add-in measured it, design_checks read
+# it, and format_state_for_prompt never printed it — so the builder got
+# the state back straight after sealing a vessel with no sign that it had,
+# at the one moment the fix is a single line.
+#
+# So the KEYS are derived from the add-in and only the RENDERING is
+# written out. A field added to `_body_info` fails this until somebody
+# decides what it looks like in the prompt, which is the decision that
+# was skipped.
+_DC_SRC = (ROOT / "design_checks.py").read_text()
+_body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
+_body_info = _body_info[:_body_info.index("\ndef ")]
+_emitted = set(re.findall(r'"([a-z0-9_]+)"\s*:', _body_info))
+# `min`/`max` are the two sub-keys of bounding_box_mm, not fields of their
+# own, and `component` is written by the occurrence walk rather than here.
+_emitted -= {"min", "max"}
+check("_body_info still emits a full set of fields",
+      len(_emitted) >= 12, sorted(_emitted))
+
+# One body carrying every field, each with a value distinctive enough that
+# finding it in the render cannot be a coincidence.
+_full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+         "bounding_box_mm": {"min": [-1.0, -2.0, 0.0],
+                             "max": [41.0, 42.0, 95.0]},
+         "face_count": 7, "edge_count": 19, "bbox_fill": 0.4321,
+         "base_footprint_mm2": 1018.7, "base_span_mm": 84.3,
+         "top_opening_mm2": 2463.01, "through_holes": 1,
+         "max_overhang_deg": 52.5, "disjoint_lumps": 2}
+_shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
+          "bounding_box_mm": "42.0", "face_count": "7 faces",
+          "edge_count": "19 edges", "bbox_fill": "43.2%",
+          "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
+          "top_opening_mm2": "2463", "through_holes": "1 hole",
+          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED"}
+check("the rendering table covers exactly what the add-in emits",
+      set(_shown) == _emitted,
+      f"only in add-in {sorted(_emitted - set(_shown))}, "
+      f"only in table {sorted(set(_shown) - _emitted)}")
+# TWO TIERS, and the split is the point rather than an exemption. Every
+# field below the first line is a MEASUREMENT some check or rubric acts on,
+# and one nothing reads is the top_opening_mm2 gap again. The rest is
+# DESCRIPTION — what the body is, how big, how detailed — which earns its
+# place by orienting whoever reads the state and needs no actor. Naming
+# them separately is what stops "nothing reads this" being answered by
+# quietly widening the disjunction until it always passes.
+_DESCRIPTIVE = {"name", "volume_cm3", "is_solid", "bounding_box_mm",
+                "edge_count"}
+check("the descriptive set is a strict subset of what is emitted",
+      _DESCRIPTIVE < _emitted, sorted(_DESCRIPTIVE - _emitted))
+_body_line = llm.format_state_for_prompt({"bodies": [_full]})
+for _field, _want in sorted(_shown.items()):
+    check(f"`{_field}` is printed", _want in _body_line, _body_line[:400])
+    check(f"  ...and something downstream is told to read `{_field}`",
+          _field in _DESCRIPTIVE
+          or any(_field in m.INSTRUCTIONS for m in agents.AGENTS.values())
+          or _field in _DC_SRC)
+
+# NONE IS NOT ZERO, per field. An older add-in sends none of the newer ones
+# and the line must read as it always did rather than reporting a part with
+# no base, no opening and no holes — the D0 rule, applied to the formatter.
+_old_body = llm.format_state_for_prompt({"bodies": [{
+    "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+    "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
+    "face_count": 7, "edge_count": 19}]})
+for _field, _phrase in (("base_footprint_mm2", "base "),
+                        ("top_opening_mm2", "opening"),
+                        ("through_holes", "hole"),
+                        ("disjoint_lumps", "DISCONNECTED"),
+                        ("max_overhang_deg", "overhang"),
+                        ("bbox_fill", "fills")):
+    check(f"an absent `{_field}` says nothing at all",
+          _phrase not in _old_body, _old_body[:300])
+    check(f"  ...and so does a could-not-measure `{_field}`",
+          _phrase not in llm.format_state_for_prompt({"bodies": [{
+              "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+              "bounding_box_mm": {"min": [0, 0, 0],
+                                  "max": [41.0, 42.0, 95.0]},
+              "face_count": 7, "edge_count": 19, _field: None}]}))
 
 # Not a body field — fillets are features, so this one is exported alongside
 # the timeline. Same contract though: an add-in that stops writing it makes
@@ -1413,8 +1486,8 @@ _STATED = {
 for _label, (_pattern, _actual) in _STATED.items():
     _found = re.search(_pattern, _CLAUDE)
     check(f"CLAUDE.md states a figure for {_label}", _found is not None,
-          f"pattern no longer matches — the table was reworded, so nothing "
-          f"below can check it")
+          "pattern no longer matches — the table was reworded, so nothing "
+          "below can check it")
     if not _found:
         continue
     _said = int(_found.group(1).replace(",", ""))
@@ -1423,4 +1496,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=360))
+raise SystemExit(report(min_checks=390))
