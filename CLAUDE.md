@@ -2684,7 +2684,21 @@ guard from a weak one — the four checks beside it do that for the four above �
 but it catches the shape that has now cost this project four separate silent
 successes, and it is proved against a synthetic guardless template, because a
 sweep that cannot find the defect it exists for is the vacuity this file keeps
-recording. All six mutations of this work fail the suite.
+recording.
+
+**Its mutator set is deliberately WIDE, and widening it is what found the one
+exemption.** A narrow set is how this check would quietly tune itself to pass:
+any real mutation it does not know about moves the "last work" line earlier,
+and a guard sitting ABOVE the real work then counts as sitting below it. Taken
+from four names to ten — the sketch constructors, `addNewComponent`,
+`copyToComponent`, `deleteMe` — it reports `unfile_component`, whose last call
+is a `deleteMe`. That one is correct and the exemption is stated with its
+reason: it DOES raise when the bodies did not come back to the root, and then
+removes the empty part as a tidy-up whose failure is a NOTE **on purpose**,
+because by then the bodies are already where the caller needed them and
+raising would turn a completed repair into a dead build. The exemption is
+pinned so it cannot start covering a real gap — deleting that action's actual
+outcome guard fails the suite. All seven mutations of this work fail it.
 
 **Neither self-test group needed changing, and one of them gets stronger.**
 The `loft` group builds a Ø60→Ø30 neck from z=0 and a 70×70×8 base from z=0, so

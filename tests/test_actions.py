@@ -2365,7 +2365,23 @@ section("no action reports success without reading something back")
 # four just written — but it does catch the shape that has now cost this
 # project four separate silent successes, and it catches it for an action
 # added next year without anyone remembering to look.
-_MUTATORS = {"add", "addSimple", "addByCenterRadius", "moveToComponent"}
+# Deliberately WIDE. A narrow set is how this check would quietly tune itself
+# to pass: any real mutation it does not know about moves the "last work" line
+# earlier, and a guard sitting above the real work then counts as sitting
+# below it. Widening it from four names to these ten is what surfaced the one
+# exemption below, which a narrow set had hidden by accident rather than by
+# decision.
+_MUTATORS = {"add", "addSimple", "addByCenterRadius", "addByTwoPoints",
+             "addByThreePoints", "addFillet", "addNewComponent",
+             "moveToComponent", "copyToComponent", "deleteMe"}
+
+#: Actions whose LAST mutating call is deliberately unguarded, by id and with
+#: the reason. `unfile_component` does check its outcome — it raises when the
+#: bodies did not come back to the root — and then removes the empty part as a
+#: tidy-up, whose failure is reported as a NOTE on purpose: by then the bodies
+#: are already where the caller needed them, so raising would turn a completed
+#: repair into a dead build. Adding to this needs the same kind of argument.
+_UNGUARDED_TAIL_OK = {"unfile_component"}
 
 
 def _guards_after_work(code: str) -> bool:
@@ -2389,11 +2405,27 @@ check("  ...and would pass one that reads back",
                          "    raise ValueError('nothing rounded')\n"))
 
 _unguarded = sorted(a for a in fusion_actions.ids()
-                    if not _guards_after_work(_safe_render(a)))
+                    if a not in _UNGUARDED_TAIL_OK
+                    and not _guards_after_work(_safe_render(a)))
 check(f"all {len(fusion_actions.ids())} actions raise after doing the work",
       not _unguarded,
       f"{_unguarded} report success without reading anything back — which is "
       f"the one thing `run_actions` assumes when it stops a batch")
+
+# The exemption must stay an exemption for the stated reason, not a habit: the
+# one action on it still has to check that its real work landed, just not that
+# its tidy-up did.
+_unfile = _safe_render("unfile_component")
+check("the exempted action still raises on the work that MATTERS",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"after", "before"} <= {d.id for d in ast.walk(n.test)
+                                      if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_unfile))),
+      "unfile_component is exempt for its TIDY-UP, not for its outcome")
+check("  ...and only its tidy-up is allowed to be a note",
+      "NOTE:" in _unfile.split("occ.deleteMe()")[1],
+      "the delete is reported, never raised — the bodies are already back")
 
 # ── and the four just written, each asserted on what it actually compares ───
 
@@ -4460,4 +4492,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=404))
+raise SystemExit(report(min_checks=406))
