@@ -522,7 +522,11 @@ def format_table(groups: list[Group]) -> list[str]:
     shown = labels(groups)
     lines = [f"  {'configuration':<42} {'runs':>4} {'reached':<30} "
              f"{'completed':>9}  working time"]
-    for group, label in zip(groups, shown):
+    # strict: `labels()` returns one label per group by construction, and a
+    # silent truncation here would DROP configurations from the comparison —
+    # the one table meant to settle the model question, quietly showing fewer
+    # rows than the record holds. Loud beats short.
+    for group, label in zip(groups, shown, strict=True):
         median_reached, low, high = group.reached
         span = (f" ({group.stage_named(low)}–{group.stage_named(high)})"
                 if low != high else "")
@@ -543,7 +547,8 @@ def format_table(groups: list[Group]) -> list[str]:
     # The leader is stated only when at least two configurations have cleared
     # the floor, and stated as what it is. Every other number in this project's
     # record has been read as more than it was at least once.
-    ranked = [(g, label) for g, label in zip(groups, shown) if g.comparable]
+    ranked = [(g, label) for g, label in zip(groups, shown, strict=True)
+              if g.comparable]
     if len(ranked) >= 2:
         best, label = ranked[0]
         lines.append(f"  furthest on median: {label} "
