@@ -20,6 +20,13 @@ except ImportError:
 
 ALL_PATHS = [llm.RENDER_PATH, *llm.RENDER_VIEW_PATHS.values(), llm.REVIEW_SHEET_PATH]
 PREEXISTING = {p: p.read_bytes() for p in ALL_PATHS if p.exists()}
+#: Scratch renders the silhouette cases write. Removed in `cleanup()` as well
+#: as in their own `finally`, because a case that dies part way through would
+#: otherwise leave a stray PNG in the project root — and unlike everything in
+#: ALL_PATHS these names are not gitignored, so it would show up as an untracked
+#: file in somebody's next commit.
+SCRATCH = [llm.REFERENCE_PATH.with_name(n) for n in
+           ("empty-view.png", "gradient-view.png", "flat-view.png")]
 
 
 def stub(path, label):
@@ -31,7 +38,7 @@ def stub(path, label):
 
 
 def cleanup():
-    for path in ALL_PATHS:
+    for path in ALL_PATHS + SCRATCH:
         path.unlink(missing_ok=True)
     for path, data in PREEXISTING.items():
         path.write_bytes(data)
