@@ -1321,6 +1321,39 @@ file records for the settled-row chip at `_settle` and `format_history` at
 behind, including that build attempts are summed across *every* attempt rather
 than read off the latest.
 
+**The row also carries ADOPTION now, and nothing could answer that before.**
+Both savings this system has — the recipe/topic trim and `run_actions` —
+arrive only with marked plans, and this file asks for "a second marked run" in
+several places while having no column to read one from. Four integers:
+`marked` and `plan_steps` are the planner's half (how much of the plan named
+an action), `actions` and `batches` the builder's (catalog actions executed,
+and turns that ran more than one). `python ledger.py --rows` prints them; a
+prose run reads `0/8  0  0` and a marked one `9/9  17  4`.
+
+Three things about it are load-bearing:
+
+- **They are OUTCOME, never configuration**, and `config_key` is the whole
+  config dict — so one of them filed there would put a marked run and a prose
+  run of the SAME models in different groups, halve the evidence on both sides
+  and defeat the comparison. That mutation was MISSED by a fixture that set
+  the fields on a finished `Row`, because the config is stamped inside
+  `row()`; the check builds both rows through the real constructor now.
+- **They are absent from the grouped table on purpose.** That table compares
+  configurations, and how much of a plan carried markers is a property of the
+  run rather than of the models it used — a column there would average two
+  different questions together.
+- **A batch counts as ONE turn, counted on its first element.** Every element
+  of a batch carries the same `batch_size`, so counting `> 1` counts scripts
+  instead of turns and reports a three-action batch as three. That mutation
+  fails the suite, as does dropping the counting from `_record_outcome` and
+  dropping the wiring from `_write_outcome`.
+
+The planner's half is read off the plan the run ENDED with, which is a stated
+limit rather than an oversight: a run that replanned records the last plan's
+markers, not each attempt's. A per-plan column is not something a table across
+runs could group, and the question these exist to answer — is the planner
+marking at all — is answered either way.
+
 `AI_CAD_LEDGER=0` turns it off.
 
 ## The benchmark had no held-out set, and everything had been tuned against it

@@ -833,13 +833,34 @@ that paper is named after is deliberately not built here.
    ```bash
    python tests/run_tests.py
    ```
+   Needs step 3 first — it refuses to start without the required packages
+   and says which, rather than running everything and reporting two dozen
+   import failures that look like real ones. Pillow and prompt_toolkit are
+   enhancements; the two modules that use them skip instead.
+
+   When you ADD a check, break it on purpose and make sure something goes red:
+   ```bash
+   python tests/vacuity_sweep.py --all
+   ```
+   It makes each check return nothing in turn and reports the ones the suite
+   does not notice. Slow — it runs the modules once per check — so it is a
+   tool for the moment you write a check, not a gate.
 5. After installing the Fusion add-in, check it actually works:
    ```bash
    python fusion_selftest.py
    ```
-   Builds two throwaway bodies in the active design and verifies the
-   injected helpers and the state fields the review agents rely on,
-   then removes them. Run it on a scratch design.
+   Builds throwaway bodies in the active design, executes every catalog
+   action against real Fusion, and verifies the injected helpers and the
+   state fields the review agents rely on, then removes them. Run it on a
+   scratch design.
+
+   To see what that would check before opening Fusion at all:
+   ```bash
+   python fusion_selftest.py --coverage
+   ```
+   Every group, what it expects, and any action no group covers. Coverage is
+   not verification — whether an action has actually been RUN against real
+   Fusion is history, and CLAUDE.md is where that is written down.
 
 ---
 

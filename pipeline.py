@@ -377,6 +377,14 @@ class BuildOutcome:
     steps_used: int = 0
     scripts_run: int = 0
     failures: int = 0
+    #: Catalog actions executed, and the turns that ran more than one. These
+    #: are the ADOPTION facts — how much of a build went through the catalog
+    #: rather than through hand-written Fusion code, and whether the builder
+    #: batched at all. Both savings this system now has (the recipe/topic trim
+    #: and `run_actions`) wait on marker adoption, and until these were
+    #: recorded the record could not say whether it had happened.
+    actions_run: int = 0
+    batched_turns: int = 0
     #: (condensed error, times seen) for signatures seen more than once, worst
     #: first. Deliberately "recurred", not "unresolved": a repeat that was later
     #: fixed is indistinguishable from one that was not without tracking which
@@ -3064,6 +3072,13 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
     outcome = BuildOutcome(
         phase=phase, ended=ended, summary=summary, stall_reason=stall_reason,
         steps_used=len(steps), scripts_run=len(scripts), failures=len(failures),
+        actions_run=sum(1 for s in scripts if s.get("action")),
+        # Counted on the FIRST element of each batch, which is the only way to
+        # count turns from a list of steps: every element carries the same
+        # size, so counting `batch_size > 1` would count the scripts instead.
+        batched_turns=sum(1 for s in scripts
+                          if s.get("batch_index") == 1
+                          and (s.get("batch_size") or 1) > 1),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
     # Appended as well as stored: `build_outcome` is the LAST attempt, which is
@@ -3281,8 +3296,16 @@ def run_builder(
             log(agent_name, logged, {"status": "failure", "error": str(exc)})
             return None
 
-    def _execute(script: str, decision: dict, thought: str) -> bool:
+    def _execute(script: str, decision: dict, thought: str,
+                 extra: dict | None = None) -> bool:
         """Send one script to Fusion and record it. True when it succeeded.
+
+        *extra* is merged into both recorded steps — the preflight rejection
+        and the executed one — and carries only bookkeeping no guard reads:
+        which catalog action this was, and where in a batch. `_scripts()`
+        filters on `tool`, and `_format_step_for_history` renders named fields,
+        so an extra key is inert to everything except `_record_outcome`, which
+        is what counts adoption for the ledger.
 
         Lifted out of the loop unchanged so that `run_actions` can drive it
         several times in one turn. Everything it touches beyond its arguments
@@ -3335,7 +3358,7 @@ def run_builder(
                 "state_text": ctx.state_text, "rollback": None,
                 "state_digest": llm.state_digest(ctx.state),
                 "timeline_len": llm.timeline_len(ctx.state),
-                "preflight": True,
+                "preflight": True, **(extra or {}),
             })
             log(agent_name, decision, {"status": "preflight_rejected",
                                        "error": preflight})
@@ -3373,6 +3396,7 @@ def run_builder(
             # the latest. None when Fusion could not export a timeline, which
             # makes that test silent rather than wrong.
             "timeline_len": llm.timeline_len(ctx.state),
+            **(extra or {}),
         })
         log(agent_name, decision, response)
         return status == "success"
@@ -3635,7 +3659,9 @@ def run_builder(
                 # time the same failure recurs.
                 where = f"[action {attempted} of {len(scripts)}: {action_id}] "
                 if not _execute(script, {**decision, "action": action_id,
-                                         "script": script}, where + thought):
+                                         "script": script}, where + thought,
+                                {"action": action_id, "batch_index": attempted,
+                                 "batch_size": len(scripts)}):
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
@@ -3655,6 +3681,10 @@ def run_builder(
             # a formality for it — and must stay, because a template referring
             # to a body that does not exist is still a real failure.
             decision = {**decision, "script": script}
+            _execute(script, decision, thought,
+                     {"action": str(decision.get("action") or "").strip(),
+                      "batch_index": 1, "batch_size": 1})
+            continue
 
         # tool == "run_script"
         _execute(decision["script"], decision, thought)
@@ -4157,6 +4187,15 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
     # than at the four call sites because this function is already the funnel
     # every exit passes through, and it is written after the summary so a
     # failure to write one cannot cost the other.
+    # Adoption is summed over every attempt like the rest, and the PLANNER's
+    # half is read off the last plan this run held. That is a limit worth
+    # stating: a run that replanned records the marker count of the plan it
+    # ended with, not of each one it tried. The alternative is a per-plan
+    # column nothing across runs could group, and the question these two
+    # numbers exist to answer — is the planner marking at all — is answered
+    # either way.
+    plan_steps = [s for s in ((ctx.plan or {}).get("steps") or [])
+                  if isinstance(s, str)]
     ledger.record(ledger.row(
         run_dir.name,
         brief=ctx.brief,
@@ -4166,6 +4205,10 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         scripts=sum(a.scripts_run for a in ctx.attempts),
         failures=sum(a.failures for a in ctx.attempts),
         bodies=bodies,
+        marked=sum(1 for s in plan_steps if fusion_actions.actions_named(s)),
+        plan_steps=len(plan_steps),
+        actions=sum(a.actions_run for a in ctx.attempts),
+        batches=sum(a.batched_turns for a in ctx.attempts),
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
     ), log_dir=run_dir.parent)
 

@@ -1331,6 +1331,23 @@ check("  ...and never mentions the element that was not attempted",
       "[action 3 of 3" not in _next_prompt,
       "element 3 never ran, so claiming it did would be worse than silence")
 
+# ADOPTION is counted off the steps, and it is what the ledger reads: how much
+# of a build went through the catalog rather than through hand-written Fusion
+# code, and whether the builder batched at all. Both savings this system has
+# arrive only with marked plans, so the record has to be able to say whether
+# that happened — and `_record_outcome` is the only place that can count it.
+_adopt, _as, _ap = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                           {"tool": "run_action", **_A1},
+                           {"tool": "run_script",
+                            "script": "root.sketches.add(root.xYConstructionPlane)"},
+                           _DONE])
+check("every executed action is counted, batched or not",
+      _adopt.actions_run == 4, f"{_adopt.actions_run} of 4")
+check("  ...while a hand-written script is not",
+      _adopt.scripts_run == 5, f"{_adopt.scripts_run} scripts for 4 actions + 1")
+check("  ...and a batch counts as ONE turn, not one per element",
+      _adopt.batched_turns == 1, f"{_adopt.batched_turns}")
+
 # THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
 # diagnosed from exactly two things: what the agent was trying to do and what
 # it actually sent. Lifting the render out of the loop dropped both — the
@@ -4540,4 +4557,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=411))
+raise SystemExit(report(min_checks=417))
