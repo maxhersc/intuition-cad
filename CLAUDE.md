@@ -2906,7 +2906,11 @@ says which:
 
 Both cheatsheets carry it as a fundamentals section (`JOINING ONE FORM TO
 ANOTHER`), outside any `<<recipe:>>` region, because `run_script` is the
-ordinary path.
+ordinary path. **That was written before it was true of both**: for a long
+time the section existed only in `geometryAgent`, and the single-agent sheet
+had the arithmetic folded inside its SWEEP recipe, where a build attaching a
+lug or a boss never read it. It is in both now and `test_cheatsheet` pins it —
+see **The two cheatsheets had drifted** below.
 
 ### Two more things the live run taught
 
@@ -5841,6 +5845,103 @@ routinely is) through to a clean build — the failure mode this file keeps
 recording for a geometric guard is a false positive on ordinary correct work,
 and a concave polygon is the ordinary case an orientation-based crossing test
 could get wrong if it were not checked.
+
+## A check that can be deleted with the suite still green is not a check
+
+CLAUDE.md records the same discovery on nearly every page: something written,
+reviewed and shipped whose test passed **with the mechanism deleted**. The
+settled-row chip at `_settle`. `format_history` at `run_builder`.
+`_drop_settled` and `_gate_history_block` at `stage_design_gate`. The
+stiffener exception in `_member_findings`, silent because those names carry no
+member noun. `ledger.record` in `_write_outcome`. The abdication branch in
+`_signature_findings`. Every one was found by breaking the code on purpose,
+and **every one was found by hand, one at a time, by whoever happened to
+think of it.**
+
+`tests/vacuity_sweep.py` is that, mechanically. It makes each check in turn
+return nothing at all, runs the test modules, and reports the ones where
+nothing goes red. It is **not** part of `run_tests.py` and the name keeps it
+out of that glob: it runs the suite once per check, which is minutes rather
+than seconds, and it is a tool for the moment you ADD a check rather than a
+regression gate.
+
+    python tests/vacuity_sweep.py            # design_checks' findings
+    python tests/vacuity_sweep.py --blocks   # pipeline's prompt blocks
+    python tests/vacuity_sweep.py --all
+
+Four things are load-bearing:
+
+- **It rewrites a source file, so the restore is in a `finally` and then
+  VERIFIED.** A sweep that dies half way and leaves `design_checks.py`
+  neutered is far worse than the vacuity it went looking for; if the bytes do
+  not come back it says so in capitals and exits 2.
+- **The neutral value has to match what the function returns**, or the sweep
+  measures a `TypeError` rather than the absence of a finding — every module
+  would go red and every check would look covered. `*_findings` returns `[]`;
+  `_*_block` returns `""`, whose empty case is already supported ("silent when
+  there is nothing to say").
+- **A mutation that breaks the IMPORT is reported separately, never as
+  caught.** That failure makes every module go red, which reads exactly like a
+  well-covered check.
+- **`-B`**, because two edits of the same length within one second leave
+  CPython serving the first one's `.pyc` — the trap this file already records
+  for mutation-testing `design_checks`.
+
+### What the first run found
+
+**`design_checks.py`: all 32 findings caught.** 31 by `test_design_checks`,
+and `_action_findings` by `test_actions` — which is why the sweep runs every
+module rather than the obvious one.
+
+**`pipeline.py`: 18 of 20 prompt blocks caught, and the two misses were real.**
+
+- **`_critique_block` — the review loop's whole payload.** `critiqueAgent`'s
+  proposals reaching the builder they are written FOR was never asserted, so
+  the entire analyse → critique → rebuild loop could have been decorative and
+  the suite would not have said so. This file already spends a section on
+  `_approved_plan_block`, because the critic was writing instructions blind to
+  the plan; nothing checked that its instructions arrived either.
+- **`_qa_block` — the user's own answers.** A clarifying question is the one
+  thing this system asks a person for, and an answer reaching no later prompt
+  is worse than not asking: the run proceeds as though they had said nothing,
+  having made them stop and type.
+
+Both are now driven through their real call sites — the critique through a
+real `run_builder` rebuild (and a first build asserted NOT to carry the "FIX
+EXACTLY THESE" heading, which a presence check alone would let through), the
+Q&A through a real `run_stage_with_pause` round that pauses, is answered, and
+must carry both the question and the answer into the next prompt.
+
+## The two cheatsheets had drifted, and every "both cheatsheets now..." was unchecked
+
+`instructions.py` drives the single-agent loop and `agents/geometryAgent.py`
+the pipeline. Perhaps fifteen fixes in this file begin "Both cheatsheets
+now..." — each a claim about the pair, and **nothing checked one.** One had
+drifted, and it is the worst one to lose.
+
+**`JOINING ONE FORM TO ANOTHER` existed only in `geometryAgent`.** This file
+states plainly that *"Both cheatsheets carry it as a fundamentals section"*;
+that was not true when it was written. The single-agent sheet had the
+arithmetic — the embed bounded by the wall, `r(z)` per height, the span that
+follows the depth — folded **inside its SWEEP recipe**, so a build attaching a
+lug, a boss, a rib or a spout with an extrude-join never read any of it. That
+is the reported defect exactly: *"it's not just an issue with mug handles,
+it's more global"*, three separate times.
+
+The general section is now in both, and `test_cheatsheet` pins eighteen
+concepts — each with a logged run behind it — as present in both sheets. Two
+things about it. The probes are **strings only present where the concept is
+taught**, never paraphrases, because a loose match goes green on prose that
+merely mentions the subject. And both sheets are asserted non-trivial first,
+so an extractor that stopped finding either cannot make all eighteen vacuous.
+
+One trap fixed on the way past, and it is the same shape as the section this
+file already records for `sweep_recipe`. That extractor scoped to the first
+line CONTAINING the word `SWEEP`, and the new section legitimately refers to
+"the SWEEP recipe below" — so every check in that section silently rescoped to
+a paragraph of prose, and six of them failed. It is anchored at the START of a
+heading line now. A scope that loose was already recorded as having misled
+this test once, from a different cause.
 
 ## Conventions & workflow
 

@@ -517,6 +517,51 @@ points.add(p3d(30, 10))
 points.add(p3d(40, 30))
 sketch.sketchCurves.sketchFittedSplines.add(points)
 
+─── JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH ───────────────────────
+
+# THIS IS EVERY ATTACHMENT, NOT JUST A HANDLE: a lug, a boss, a rib, a spout,
+# a foot, a bracket arm. Two solids that merely TOUCH share a surface, a line
+# or a point, and Fusion fuses nothing across it. The feature reports success,
+# the body count reads 1, and the part comes out in pieces. Reported three
+# separate times as "the handle doesn't meet the body", and it was never about
+# handles. So the arriving form must run INTO the body, and how far is a
+# number: overlap 0.4 to 0.6 of the WALL it lands in — never the whole wall,
+# and never measured off the arriving piece, since half a Ø12 bar is 6 mm and
+# a mug wall is 3.5. The SWEEP recipe below works the arithmetic through for a
+# swept arc (r(z) per height, the tilted end cap, the span that follows the
+# depth); the rule above it is the same for a boss on a flat face.
+#
+# TWO WAYS TO BUILD IT, AND BOTH ARE CORRECT — say which you are doing.
+# A. LAND ON THE SURFACE. Compute the body's radius at the attachment's own
+#    height, sink the end 0.4-0.6 of a wall inside it, and aim it along the
+#    wall rather than straight in (a leaning wall means dx = embed/cos(alpha)).
+#    Exact, one operation, and it needs a surface you can write down.
+# B. OVERLAP AND TRIM. Run the piece deliberately TOO FAR IN, join it, then
+#    RE-CUT the space that had to stay clear. For a vessel that is one
+#    revolve-cut of the cavity profile, and on a piece that landed correctly it
+#    removes NOTHING — so it is safe to run either way. Use it whenever the
+#    surface is curved, splined, already filleted, or simply not worth
+#    deriving: it turns a two-sided precision problem ("must not miss, must not
+#    break through") into a one-sided robust one.
+# A SHELL OFFSETS ALONG THE SURFACE NORMAL, so on a tapered wall the interior
+# is r(z) - wall/cos(alpha), NOT r(z) - wall. On a Ø85->Ø72 mug that is 3.5082
+# rather than 3.5, and cutting at the naive figure shaved 168.77 mm3 off the
+# wall and called it an intrusion -- measured.
+sk = root.sketches.add(root.xZConstructionPlane)
+poly(sk, [(0, -3.5), (32.73, -3.5), (39.06, -96), (0, -96)])   # THE CAVITY
+ri = root.features.revolveFeatures.createInput(
+         profile_of(sk), root.zConstructionAxis,
+         adsk.fusion.FeatureOperations.CutFeatureOperation)
+ri.setAngleExtent(False, val_deg(360))
+root.features.revolveFeatures.add(ri)
+# CHECK IT, DO NOT ASSUME IT. A join that failed and a join that worked look
+# identical from the outside, so print both numbers after any join:
+print('bodies', root.bRepBodies.count)                   # 1 = joined
+print('lumps', root.bRepBodies.item(0).lumps.count)      # 1 = attached
+# The second is the load-bearing one. A body count of 1 is what a join between
+# two solids that never overlap ALSO produces. The state reports the same
+# number as `disjoint_lumps`.
+
 ─── SEVERAL PARTS ARE SEVERAL PARTS ──────────────────────────────────────────
 
 # A box with a lid, a hinged case, a knob on a shaft: pieces MADE separately
