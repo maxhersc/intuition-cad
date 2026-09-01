@@ -1546,6 +1546,71 @@ check("  ...while the DEFAULT is still the repository's own tree",
       "the fallback path is what a real run uses")
 
 
+section("a vacuity sweep and a test run cannot share the working tree")
+
+# THE SWEEP EDITS SOURCE FILES IN PLACE. A suite running beside one reads a
+# neutered check and reports a regression that is not there — observed
+# exactly that: test_budget and test_lessons on one pass, test_preflight on
+# the next, tree clean and every module green on its own. A DIFFERENT module
+# each time, which is what makes it read as flakiness rather than a race.
+# The other direction is worse: a suite that goes GREEN against a mutated
+# file says a check is fine when the sweep has just switched it off.
+#
+# DRIVEN, NOT GREPPED, and that distinction was live: the first version of
+# this section asserted the lock name, the exclusive create and the exit
+# code all by reading the source, and every one of them passed with the
+# `_take_lock()` CALL SITE disabled — the miss this file records for the
+# settled-row chip at `_settle`. Both programs are run for real, with the
+# lock already held, and have to refuse.
+import subprocess as _sp  # noqa: E402
+
+_LOCK = ROOT / ".vacuity-sweep-running"
+_PRE_HELD = _LOCK.exists()          # a real sweep running right now
+if _PRE_HELD:
+    check("SKIPPED — a sweep holds the lock, so this cannot test it", True)
+else:
+    _LOCK.write_text("999999\n")
+    try:
+        _sweep = _sp.run([_sys.executable, "-B", "tests/vacuity_sweep.py",
+                          "--only", "_nothing_matches_this"],
+                         cwd=ROOT, capture_output=True, text=True, timeout=120)
+        check("a second sweep refuses while the lock is held",
+              _sweep.returncode == 2,
+              f"exit {_sweep.returncode}: {_sweep.stdout[:200]}")
+        check("  ...and says who has it, so a stale lock can be cleared",
+              "999999" in _sweep.stdout, _sweep.stdout[:200])
+        # `installer`, deliberately NOT `contracts`: if the lock gate ever
+        # stopped firing, asking for this module would have it re-enter
+        # itself and spawn another, without end. The cheapest module in the
+        # suite makes the failure mode a passing 21-assertion run instead.
+        _run = _sp.run([_sys.executable, "-B", "tests/run_tests.py", "installer"],
+                       cwd=ROOT, capture_output=True, text=True, timeout=120)
+        # EXIT 2, like the missing-dependency gate and for its reason: one
+        # means the code is wrong, two means the machine is busy, and the
+        # two want opposite responses from whoever reads the output.
+        check("the suite refuses rather than reporting phantom failures",
+              _run.returncode == 2,
+              f"exit {_run.returncode} — 1 would read as a regression, which "
+              f"is the whole confusion this exists to stop")
+        check("  ...and no module was executed",
+              "assertions" not in _run.stdout, _run.stdout[:300])
+    finally:
+        _LOCK.unlink(missing_ok=True)
+    # AND IT REALLY IS RELEASED. A sweep that dies holding the lock would
+    # lock the suite out of a tree that is already restored, so the release
+    # is in a finally — asserted by running a sweep and looking afterwards.
+    _done = _sp.run([_sys.executable, "-B", "tests/vacuity_sweep.py",
+                     "--only", "_nothing_matches_this"],
+                    cwd=ROOT, capture_output=True, text=True, timeout=300)
+    check("a finished sweep leaves no lock behind",
+          not _LOCK.exists() and _done.returncode == 0,
+          f"exit {_done.returncode}, lock present {_LOCK.exists()}")
+
+check("the lock is gitignored",
+      ".vacuity-sweep-running" in (ROOT / ".gitignore").read_text(),
+      "a killed sweep would otherwise offer its lock file for commit")
+
+
 section("the budget constants CLAUDE.md states are the ones the code has")
 
 # THE SAME LESSON ON THE NUMBERS BESIDE THE PROMPT SIZES, and it was live:
@@ -1641,4 +1706,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=430))
+raise SystemExit(report(min_checks=440))

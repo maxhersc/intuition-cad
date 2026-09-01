@@ -1055,6 +1055,39 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
          "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
          "notch", "channel", "relief", "counterbore", "chamfer")),
+    # MIXING ARCS INTO A CLOSED LOOP, and the three loop helpers under it.
+    #
+    # The whole block is about drawing a CURVED outline by hand, and a mug
+    # that revolves a straight frustum, shells it and breaks its edges never
+    # touches one — `poly()` draws straight-sided loops and is taught in the
+    # CLOSED PROFILES section, which is a fundamental and stays.
+    #
+    # `fillet` and `radius` are deliberately ABSENT from the vocabulary, and
+    # that is what makes this topic worth having rather than a no-op. A plan
+    # saying "fillet the rim" means the `fillet_edges` FEATURE, which is
+    # EDGE_TREATMENT and needs none of this — the section itself says to draw
+    # curvature into the profile rather than fillet it on afterwards, so
+    # reading those two words as curve words would keep the block for
+    # essentially every plan ever written. `profile` and `outline` are out
+    # for the same reason: every vessel plan says both, and almost all of
+    # them mean a straight-sided one.
+    #
+    # `taper` is out for the sharpest version of that argument: a taper is
+    # drawn with STRAIGHT lines, `poly()` builds it, and it appears in very
+    # nearly every vessel plan in the record. Reading it as a curve word
+    # would keep this block on the exact plans it was written to spare.
+    #
+    # What IS in are words that can only mean curvature. `round` stays in,
+    # since `round_poly` is exactly what "rounded corners" wants.
+    "curves": (
+        frozenset({"revolve_curved_profile", "extrude_outline",
+                   "revolve_outline", "extrude_ellipse", "loft", "flute_band",
+                   "face_pocket", "slot_cut", "emboss_text", "sweep_handle",
+                   "extrude_rectangle"}),
+        ("curve", "curved", "arc", "bulge", "bow", "waist", "swell",
+         "shoulder", "spline", "ogee", "concave", "convex", "scallop",
+         "flute", "knurl", "ellip", "oval", "round", "mirror", "symmetr",
+         "sagitta", "obround", "stadium", "bead")),
 }
 
 

@@ -36,6 +36,7 @@ exits non-zero.
 
 import argparse
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -180,6 +181,39 @@ def sweep(target: str, only: str | None) -> list[tuple[str, str]]:
     return missed
 
 
+#: Held for as long as a sweep is rewriting the working tree.
+#:
+#: THE SWEEP EDITS SOURCE FILES IN PLACE, and anything that reads them while
+#: it does gets a neutered check and reports a phantom regression. That is not
+#: hypothetical: a full suite run alongside a sweep failed `test_budget` and
+#: `test_lessons` on one pass and `test_preflight` on the next, with the tree
+#: clean and every module green on its own — a DIFFERENT module each time,
+#: which is the signature and also the reason it reads as flakiness rather
+#: than as a race. The dangerous direction is the other one: a suite that
+#: goes green against a mutated file says a check is fine when it is not.
+#:
+#: So the lock is not politeness. `run_tests.py` refuses to start while it is
+#: held, and says which of the two is wrong — the D0 rule the runner already
+#: applies to missing dependencies.
+LOCK = ROOT / ".vacuity-sweep-running"
+
+
+def _take_lock() -> bool:
+    """Claim the tree, or report who has it. Exclusive create, never a check
+    followed by a write — two sweeps started together would both pass that."""
+    try:
+        with open(LOCK, "x") as fh:
+            fh.write(f"{os.getpid()}\n")
+        return True
+    except FileExistsError:
+        held = LOCK.read_text().strip() or "?"
+        print(f"A vacuity sweep is already running (pid {held}).\n"
+              f"Two sweeps rewriting the same files would restore each "
+              f"other's mutations.\nIf no such process exists, remove "
+              f"{LOCK.name} and try again.")
+        return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--blocks", action="store_true",
@@ -192,13 +226,21 @@ def main() -> int:
     ap.add_argument("--only", metavar="NAME", help="sweep one function by name")
     args = ap.parse_args()
 
+    if not _take_lock():
+        return 2
+
     targets = (list(TARGETS) if args.all
                else ["blocks"] if args.blocks
                else ["preflight"] if args.preflight
                else ["predicates"] if args.predicates else ["findings"])
     missed = []
-    for target in targets:
-        missed += sweep(target, args.only)
+    try:
+        for target in targets:
+            missed += sweep(target, args.only)
+    finally:
+        # In a `finally` for the reason the byte restore is: a sweep that dies
+        # holding the lock locks the suite out of a tree that is already fine.
+        LOCK.unlink(missing_ok=True)
 
     print("\n" + "=" * 62)
     if not missed:

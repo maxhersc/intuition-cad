@@ -6290,6 +6290,29 @@ regression gate.
     python tests/vacuity_sweep.py --predicates # bool rules, BOTH directions
     python tests/vacuity_sweep.py --all
 
+**IT REWRITES SOURCE FILES, SO NOTHING ELSE MAY RUN WHILE IT DOES.** That is
+not a caution, it is a measured failure: a full suite run started alongside a
+sweep reported `test_budget` and `test_lessons` red on one pass and
+`test_preflight` on the next, with the tree clean and every one of them green
+on its own. A **different** module each time, which is exactly why it reads as
+flakiness rather than as a race — and the other direction is worse, because a
+suite that goes GREEN against a mutated file says a check is fine at the
+moment the sweep has switched it off. `.vacuity-sweep-running` is an exclusive
+lock: a second sweep refuses, `run_tests.py` refuses with **exit 2** (the
+machine is busy, not the code is wrong — the D0 split it already makes for a
+missing dependency), and the release is in a `finally` for the reason the byte
+restore is.
+
+The trap, and it was live: the first version of that check asserted the lock
+name, the exclusive create and the exit code **by reading the source**, and
+every one passed with `_take_lock()`'s CALL SITE disabled — the miss this file
+records for the settled-row chip at `_settle`. Both programs are run for real
+now, with the lock held, and have to refuse. The suite run it spawns asks for
+`installer` rather than `contracts` deliberately: if the gate ever stopped
+firing, asking for its own module would have it re-enter itself without end,
+and the cheapest module in the suite makes that failure a passing 21-assertion
+run instead.
+
 Four things are load-bearing:
 
 - **It rewrites a source file, so the restore is in a `finally` and then

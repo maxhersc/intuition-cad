@@ -25,3 +25,7 @@ chats.demo.json
 # it describes one machine's build, and a stale copy committed by one person
 # would silently become everyone else's ground truth for what the API contains.
 fusion_api_surface.json
+
+# Held while tests/vacuity_sweep.py is rewriting source files in place.
+# Removed in a finally; a leftover one means a sweep was killed.
+.vacuity-sweep-running

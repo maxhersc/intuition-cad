@@ -374,6 +374,7 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
       sketch.profiles.count and pass the index you actually mean:
       profile_of(sk, 1).
 
+<<topic:curves>>
   MIXING ARCS INTO A CLOSED LOOP IS arc_poly(), NOT A CHAIN OF CALLS. A point
   written (x, y, BULGE) curves the edge LEAVING it: the bulge is the sagitta in
   mm — how far the middle of that edge stands out from the straight chord —
@@ -467,6 +468,7 @@ CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
   # through the corner, which is the defect this rule exists to stop.
   # If outer <= wall there is no inner radius to draw; a square inner corner
   # is correct there, not an omission.
+<</topic>>
 
 <<recipe:revolve_profile>>
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
