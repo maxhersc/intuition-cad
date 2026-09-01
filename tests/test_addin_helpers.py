@@ -111,6 +111,7 @@ exec(extract(r"(def _is_planar\(face\):.*?)(?=\ndef _base_footprint_mm2)"), ns)
 exec(extract(r"(def _base_footprint_mm2\(body\):.*?)(?=\ndef _body_info)"), ns)
 poly, profile_of = ns["_poly"], ns["_profile_of"]
 arc_poly, round_poly = ns["_arc_poly"], ns["_round_poly"]
+round_loop = ns["_round_loop"]
 mirror_poly = ns["_mirror_poly"]
 curve_breakdown, open_ends = ns["_curve_breakdown"], ns["_open_ends"]
 profile_areas = ns["_profile_areas_mm2"]
@@ -327,6 +328,64 @@ try:
 except ValueError as exc:
     check("refuses a per-point bulge — that is arc_poly()'s job",
           "arc_poly()" in str(exc), str(exc))
+
+# A SINGLE RADIUS CANNOT LEAVE A CORNER ALONE, and that is what a revolved
+# half-profile needs: its loop closes by returning down the axis, so two of its
+# corners are the return path rather than the silhouette. Rounding those draws
+# a shape the plan never asked for, and at r=0 the arc can cross the axis and
+# revolve into a solid that self-intersects.
+s = Sketch()
+round_poly(s, [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 5, 5, 0])
+check("a per-corner list rounds only the corners it names",
+      len(s.arcs) == 2, f"{len(s.arcs)} arcs, {len(s.lines)} lines")
+_sq = [(round(pt.x, 5), round(pt.y, 5))
+       for seg in s.lines for pt in seg]
+check("  ...and the corners given 0 stay square, on the outline's own points",
+      (0.0, 0.0) in _sq and (0.0, 2.0) in _sq,
+      f"{sorted(set(_sq))}")
+# Radii differ per corner, so the trims differ too — one number cannot state a
+# heel R3 under a shoulder R8.
+s = Sketch()
+round_poly(s, [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 2, 8, 0])
+_mids = sorted((round(a[1].x, 4), round(a[1].y, 4)) for a in s.arcs)
+# R2 at (20, 0) trims 2 either side, so its arc mid lands at (19.414, 0.586)
+# mm; R8 at (20, 20) trims 8 and lands at (17.657, 17.657). A shared radius
+# would put both the same distance from their corner.
+check("  ...each corner rounded to ITS OWN radius, not a shared one",
+      len(s.arcs) == 2
+      and abs(_mids[0][0] - 1.7657) < 1e-3 and abs(_mids[0][1] - 1.7657) < 1e-3
+      and abs(_mids[1][0] - 1.9414) < 1e-3 and abs(_mids[1][1] - 0.0586) < 1e-3,
+      f"{_mids}")
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [5, 5, 5])
+    check("refuses a per-corner list of the wrong length", False)
+except ValueError as exc:
+    check("refuses a per-corner list of the wrong length",
+          "3 radii" in str(exc) and "4 points" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [5, -1, 5, 0])
+    check("refuses a negative radius in the list", False)
+except ValueError as exc:
+    # ON THE MESSAGE, not merely on something being raised. Without the guard
+    # a negative radius trims the corner BACKWARDS, the outline crosses itself
+    # and arc_poly refuses it two steps later with a message that also happens
+    # to name point 1 — so a check for "point 1" alone passes with the guard
+    # deleted outright. That mutation was MISSED until this said "is negative".
+    check("refuses a negative radius in the list",
+          "is negative" in str(exc) and "point 1" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 0, 0, 0])
+    check("refuses a list that rounds nothing at all", False)
+except ValueError as exc:
+    check("refuses a list that rounds nothing at all",
+          "use poly()" in str(exc), str(exc))
+try:
+    round_poly(Sketch(), [(0, 0), (20, 0), (20, 20), (0, 20)], [0, 18, 18, 0])
+    check("refuses a per-corner pair two corners cannot share", False)
+except ValueError as exc:
+    check("refuses a per-corner pair two corners cannot share", True)
+    check("  names BOTH radii and the pair that would fit",
+          "R18" in str(exc) and "R10.00" in str(exc), str(exc))
 
 section("mirror_poly() states a symmetric outline once")
 s = Sketch()
@@ -889,4 +948,80 @@ finally:
     _dir.cleanup()
 
 
-raise SystemExit(report(min_checks=131))
+
+section("_tangent_edges — the one number that tells a blend from a crease")
+# A shoulder that flows into a neck and one that meets it in a hard ring have
+# the same face count, the same edge count, the same bounding box, the same
+# bbox_fill and the same genus. Fusion states tangency outright per edge, so
+# this is a fact rather than an inference from surface normals.
+tangent_edges = ns["_tangent_edges"]
+
+
+class _Edge:
+    def __init__(self, flag, spelling="isTangentiallyConnected"):
+        if flag is not None:
+            setattr(self, spelling, flag)
+
+
+class _Edges(list):
+    @property
+    def count(self):
+        return len(self)
+
+
+class _EdgeBody:
+    def __init__(self, edges):
+        self.edges = _Edges(edges)
+
+
+check("it counts the edges whose faces meet tangentially",
+      tangent_edges(_EdgeBody([_Edge(True), _Edge(False), _Edge(True),
+                               _Edge(True)])) == 3,
+      str(tangent_edges(_EdgeBody([_Edge(True), _Edge(False), _Edge(True),
+                                   _Edge(True)]))))
+check("  ...and a part where nothing blends reads 0, not None",
+      tangent_edges(_EdgeBody([_Edge(False), _Edge(False)])) == 0,
+      str(tangent_edges(_EdgeBody([_Edge(False), _Edge(False)]))))
+# Both spellings, read with getattr rather than assumed: this add-in's own log
+# carries 99 failures of `adsk` members that were also documented.
+check("it reads the other spelling of the flag too",
+      tangent_edges(_EdgeBody([_Edge(True, "isTangentToAdjacentFaces"),
+                               _Edge(False, "isTangentToAdjacentFaces")])) == 1,
+      str(tangent_edges(_EdgeBody([_Edge(True, "isTangentToAdjacentFaces")]))))
+# NONE IS NOT ZERO. A Fusion that exposes neither spelling must report that it
+# could not tell — reading it as 0 says every part built through that build has
+# no blend anywhere on it, which is the false-alarm direction this file has
+# already been burned by over document identity.
+check("a Fusion exposing neither spelling answers None, never 0",
+      tangent_edges(_EdgeBody([_Edge(None), _Edge(None)])) is None,
+      str(tangent_edges(_EdgeBody([_Edge(None)]))))
+check("  ...and so does one where only SOME edges answer",
+      tangent_edges(_EdgeBody([_Edge(True), _Edge(None)])) is None,
+      str(tangent_edges(_EdgeBody([_Edge(True), _Edge(None)]))))
+
+
+class _Raises:
+    @property
+    def isTangentiallyConnected(self):
+        raise RuntimeError("3 : not available on this build")
+
+
+check("  ...and so does one whose property RAISES rather than being absent",
+      tangent_edges(_EdgeBody([_Raises()])) is None,
+      str(tangent_edges(_EdgeBody([_Raises()]))))
+check("a body with no edges at all answers None",
+      tangent_edges(_EdgeBody([])) is None,
+      str(tangent_edges(_EdgeBody([]))))
+check("a body whose edges cannot be read answers None",
+      tangent_edges(object()) is None, str(tangent_edges(object())))
+# A non-bool must not be read as an answer either — the trap `_timeline_info`
+# and `_joint_info` disagreed over: every reader here tests identity against
+# True/False, so a truthy SWIG value that is not a bool has to fall through to
+# the other spelling rather than being counted.
+check("a truthy value that is not a bool is not read as tangency",
+      tangent_edges(_EdgeBody([type("E", (), {
+          "isTangentiallyConnected": 1})()])) is None,
+      "only a real bool is an answer")
+
+
+raise SystemExit(report(min_checks=148))

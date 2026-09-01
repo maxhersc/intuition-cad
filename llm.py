@@ -735,6 +735,116 @@ def _fresh_views() -> dict[str, Path]:
     return fresh
 
 
+#: How wide a strip at each side of a render is taken to be background. Fusion
+#: fits the part to the viewport with a margin, so the outermost columns are
+#: sky on every healthy render; wider than this and a part that sits low in the
+#: frame starts contaminating its own background estimate.
+_SILHOUETTE_BORDER = 8
+
+#: How far a pixel must be from its row's background, summed over R+G+B, to
+#: count as part. Deliberately generous: what this has to separate is a shaded
+#: grey solid from a pale sky, which is tens of levels apart, and a tight
+#: threshold would eat the part's own darkest shading.
+_SILHOUETTE_TOLERANCE = 28
+
+#: The band of frame coverage a silhouette has to land in to be shown at all.
+#: Outside it the extraction did not work — nothing found means the part is off
+#: frame or the same colour as the sky, and almost everything found means the
+#: background model failed and the cell is a black rectangle. A black rectangle
+#: presented to a reviewer as the part's outline is worse than no cell, so the
+#: cell is DROPPED rather than shown, which is the D0 rule ("a check that could
+#: not run is reported, never passed off as one that did") applied to a
+#: picture. Wide on purpose: a fitted render lands between about a tenth and
+#: two thirds, so this only ever rejects the plainly broken.
+_SILHOUETTE_COVERAGE = (0.005, 0.80)
+
+
+def _silhouette(path: Path, size: tuple[int, int]):
+    """The part as a black shape on white, or None if that could not be read.
+
+    WHY A SHEET OF SHADED RENDERS NEEDS THIS. Every cell of the review sheet is
+    a shaded viewport capture, and shading is exactly what hides an outline: a
+    grey cylinder against a grey sky, lit from one side, reads as a soft blob,
+    and the judgement this project cannot make — is the silhouette the one the
+    plan committed to — is a judgement about that outline. A vision model given
+    a flat black shape on white is being asked a far easier question than one
+    given the same shape shaded.
+
+    THE BACKGROUND IS MODELLED PER ROW, which is what makes Fusion's default
+    gradient sky come out as background rather than as part of the object. A
+    single sampled colour works on a flat background and turns the bottom half
+    of a graduated one into solid black. The estimate is the mean of the two
+    border strips on that row, computed by squashing each strip to one column
+    and stretching it back — Pillow's own resampling, rather than a per-pixel
+    loop over a quarter of a million pixels.
+
+    Its limit, stated rather than hidden: a part that runs off the side of the
+    frame contaminates its own background estimate on those rows. Fusion fits
+    the view with a margin so that is rare, and when it does happen the
+    coverage guard is what catches it.
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as opened:
+            img = opened.convert("RGB").resize(size, Image.LANCZOS)
+        width, height = img.size
+        strip = min(_SILHOUETTE_BORDER, max(1, width // 8))
+        left = img.crop((0, 0, strip, height)).resize((1, height), Image.BOX)
+        right = img.crop((width - strip, 0, width, height)).resize((1, height),
+                                                                   Image.BOX)
+        row_bg = ImageChops.blend(left, right, 0.5).resize((width, height),
+                                                           Image.NEAREST)
+        diff = ImageChops.difference(img, row_bg).convert("L")
+        # convert("L") is a luminance-weighted mix, so a difference that sits
+        # in the blue channel alone is under-counted; the tolerance is scaled
+        # to what that mix actually produces rather than to a raw R+G+B sum.
+        mask = diff.point(lambda v: 255 if v * 3 > _SILHOUETTE_TOLERANCE else 0)
+        filled = sum(mask.histogram()[255:])
+        coverage = filled / float(width * height)
+        low, high = _SILHOUETTE_COVERAGE
+        if not low <= coverage <= high:
+            return None
+        # PURE black on pure white, not a dark grey: the whole value of this
+        # cell is maximum contrast at the outline, and a near-black ink also
+        # reads as "shaded" to anything measuring whether the extraction
+        # worked.
+        out = Image.new("RGB", (width, height), (255, 255, 255))
+        out.paste((0, 0, 0), (0, 0), mask)
+        return out
+    except Exception:  # noqa: BLE001 — a review image is never worth aborting for
+        return None
+
+
+def _sheet_cells(views: dict, reference: Path | None = None) -> list:
+    """The review sheet's cells in order, as (label, path-or-image) pairs.
+
+    Split out from the compositing so a test can read the LABELS rather than
+    infer them from the sheet's pixel height. That inference is what the
+    reference-photo check used to rest on — "the sheet grew a row, so the cell
+    must be in it" — which stops being true the moment the row happens to have
+    space, and said nothing about which cell had been added either way.
+    """
+    cells: list = [("ISO", RENDER_PATH)]
+    cells += [(k, views[k]) for k in RENDER_VIEW_PATHS if k in views]
+    # THE OUTLINE, WHICH IS THE ONE CELL THE OTHERS CANNOT BE. Every view above
+    # is a shaded capture, and shading is what hides an outline — a grey solid
+    # on a grey sky reads as a soft blob. The judgement this project keeps
+    # failing to make is about the SILHOUETTE, so it gets a cell in which the
+    # silhouette is the only thing there is. Taken off the FRONT view when
+    # there is one, since that is the profile, and off the ISO otherwise, which
+    # is worth less and is still an outline. Silent when it cannot be read:
+    # `_silhouette` returns None and the sheet is the sheet it always was.
+    outline = _silhouette(views.get("FRONT", RENDER_PATH), _SHEET_CELL)
+    if outline is not None:
+        cells.append(("OUTLINE", outline))
+    if reference is not None and Path(reference).exists():
+        cells.append(("WANTED", Path(reference)))
+    return cells
+
+
 def build_review_sheet(reference: Path | None = None) -> Path | None:
     """Composite the renders — and the user's reference photo — into one image.
 
@@ -763,10 +873,7 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
         return None
 
     try:
-        cells = [("ISO", RENDER_PATH)] + [(k, views[k]) for k in RENDER_VIEW_PATHS
-                                          if k in views]
-        if reference is not None and Path(reference).exists():
-            cells.append(("WANTED", Path(reference)))
+        cells = _sheet_cells(views, reference)
         cw, ch = _SHEET_CELL
         gutter = 4
         rows = (len(cells) + 1) // 2
@@ -778,9 +885,12 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
         except TypeError:      # Pillow < 10.1 — no scalable default font
             font = ImageFont.load_default()
 
-        for i, (label, path) in enumerate(cells):
-            with Image.open(path) as img:
-                tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
+        for i, (label, source) in enumerate(cells):
+            if isinstance(source, Image.Image):
+                tile = source.convert("RGB").resize((cw, ch), Image.LANCZOS)
+            else:
+                with Image.open(source) as img:
+                    tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
             draw = ImageDraw.Draw(tile)
             try:
                 text_w = draw.textlength(label, font=font)
@@ -788,6 +898,11 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
                 text_w = 13 * len(label)
             draw.rectangle((0, 0, text_w + 20, 34), fill=(20, 22, 26))
             draw.text((10, 5), label, fill=(255, 255, 255), font=font)
+            # The OUTLINE cell is white to its edges, so it needs a border or
+            # it bleeds into the sheet's own light gutter and stops reading as
+            # a cell at all.
+            if label == "OUTLINE":
+                draw.rectangle((0, 0, cw - 1, ch - 1), outline=(90, 94, 102))
             sheet.paste(tile, ((i % 2) * (cw + gutter), (i // 2) * (ch + gutter)))
 
         sheet.save(REVIEW_SHEET_PATH)
@@ -929,6 +1044,23 @@ def format_state_for_prompt(state: dict | None) -> str:
                 else:
                     extra += ("  TOP SEALED (no opening — shelled with the top "
                               "face left on)")
+            # DOES THE FORM FLOW, OR IS IT STACKED PIECES? A crease and a
+            # blend are the same edge to every other number on this line —
+            # same face count, same edge count, same box, same fill, same
+            # genus — so a plan that asked for a shoulder radius and got a
+            # sharp step reads here exactly like one that got the radius.
+            # Fusion states tangency outright per edge, so this is the one
+            # number that can tell them apart. `None` stays silent: an add-in
+            # that could not read the flag must not report a part as having no
+            # blends anywhere, which is the D0 rule the base and the opening
+            # already follow.
+            tangent = b.get("tangent_edges")
+            if isinstance(tangent, int) and not isinstance(tangent, bool):
+                if tangent > 0:
+                    extra += f"  {tangent} tangent edge(s)"
+                else:
+                    extra += ("  NO TANGENT EDGES (every junction on it is a "
+                              "hard crease — nothing blends into anything)")
             # Topology and manufacturability. A field the reviewers are told to
             # read and the state never prints is a measurement that reaches
             # nobody — which is what happened here to `bbox_fill`'s precision,
@@ -1134,15 +1266,16 @@ def format_state_for_prompt(state: dict | None) -> str:
 FUSION_SCRIPT_GLOBALS = frozenset({
     "adsk", "app", "ui", "design", "root",
     "mm", "p3d", "val_mm", "val_deg",
-    "poly", "arc_poly", "round_poly", "mirror_poly", "profile_of",
+    "poly", "arc_poly", "round_poly", "round_loop", "mirror_poly",
+    "profile_of",
 })
 
 #: Helpers that are bare names, never attributes. Reaching for
 #: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
 #: that cost three round-trips in a single observed run.
 _BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly",
-                           "arc_poly", "round_poly", "mirror_poly",
-                           "profile_of"})
+                           "arc_poly", "round_poly", "round_loop",
+                           "mirror_poly", "profile_of"})
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
 

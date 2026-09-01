@@ -442,6 +442,30 @@ class PipelineContext:
             return Path(self.reference_image)
         return None
 
+    def has_reference_evidence(self) -> bool:
+        """Has anything in this run actually LOOKED at the object being copied?
+
+        What `design_intent.fidelity: replica` is allowed to outrank — the
+        family proportion bands — it may outrank only on evidence, never on the
+        word. A plan can assert it is reproducing a real object; nothing about
+        the assertion makes it true, and a mode a plan could simply declare
+        would be a free escape from every proportion rule in `design_checks`.
+
+        So this reports what the HARNESS holds rather than what the plan says:
+        a research fact checked against the page text the harness fetched
+        itself, a claim read off a photograph it downloaded and decoded in this
+        run, or an image the user attached. That is `research.py`'s discipline
+        one tier up — VERIFIED and OBSERVED are the two statuses the harness
+        can stand behind, and RECALLED is deliberately not among them, because
+        a remembered number carrying a URL is worse than an admitted guess.
+        """
+        if self.ref_photo() is not None:
+            return True
+        found = self.research
+        if found is None:
+            return False
+        return bool(found.verified() or found.observed())
+
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
         response = get_fusion_state()
@@ -2099,6 +2123,12 @@ def _plan_substance(plan: dict | None) -> str:
     right — reporting a fault in a correct fix, which this codebase treats as
     the failure that matters most. The churn it re-opens is bounded by
     MAX_DESIGN_REVISIONS, which is where it was before this key existed.
+
+    `fidelity` is here for the same reason and it is the sharper case: it does
+    not merely add a finding, it decides WHICH RULES the plan is judged by. A
+    plan whose only change is original -> replica is judged against a different
+    set of proportion bands, so a further round genuinely can do what the last
+    one could not — and excluding it would stop the gate on exactly that round.
     """
     plan = plan or {}
     intent = plan.get("design_intent")
@@ -2106,7 +2136,8 @@ def _plan_substance(plan: dict | None) -> str:
     return json.dumps({"parameters": plan.get("parameters"),
                        "steps": plan.get("steps"),
                        "envelope_mm": intent.get("envelope_mm"),
-                       "signature": intent.get("signature")},
+                       "signature": intent.get("signature"),
+                       "fidelity": intent.get("fidelity")},
                       sort_keys=True, default=str)
 
 
@@ -2141,7 +2172,9 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # The arithmetic runs first and independently of the reviewer. This is
         # the only stage that can still change the part's form, and until now
         # it judged a plan's numbers entirely by reading them.
-        findings = design_checks.check_plan(ctx.plan, ctx.requirements)
+        findings = design_checks.check_plan(
+            ctx.plan, ctx.requirements,
+            evidenced=ctx.has_reference_evidence())
         measured = design_checks.blocking_texts(findings)
         # A measurement that no longer fires is not a lapsed opinion, it is a
         # fixed defect. Nothing used to say so, so the reviewer's own copy of it

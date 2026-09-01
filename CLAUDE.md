@@ -2882,12 +2882,12 @@ model, which is the stated goal. **The numbers this section used to open with
 are stale and are recorded here rather than overwritten**, because the way they
 went stale is the point:
 
-| | when `_trim_recipes` landed | measured 2026-09-01 |
+| | when `_trim_recipes` landed | measured 2026-09-02 |
 |---|---|---|
-| the cheatsheet | 42,405 | **64,828** |
-| the whole builder prompt, prose plan | 42,405 | **83,436** |
-| fully marked | 27,879 (**34%** off) | 63,116 (24% off) |
-| the share no rule could cut | about a third | **68%** |
+| the cheatsheet | 42,405 | **66,657** |
+| the whole builder prompt, prose plan | 42,405 | **86,326** |
+| fully marked | 27,879 (**34%** off) | 66,006 (23% off) |
+| the share no rule could cut | about a third | **47.9%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
 again — ATTACHMENT, the filing one-way door, the sketch loop helpers, face
@@ -3010,15 +3010,17 @@ a trigger action renamed out from under its topic:
   and `finish`, which remove material all the same. What must never happen is
   the reverse.
 - **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
-  60% of the sheet sits in no region at all — 56.1% today. That is the check
+  52% of the sheet sits in no region at all — 47.9% today. That is the check
   that was missing while the number went from a third to 68%, and it is what
   forces the next fundamentals section to be a decision: wrap it in a topic, or
   raise the bound on purpose and say why.
 
 Measured end to end, same three-action mug plan: **62,189 → 55,570 characters,
-10.6%**, and the un-cuttable share **68.0% → 56.1%**. A prose plan is unchanged
-at 83,436 and a fully-marked one at 63,116, because a plan that marks every
-action in the catalog genuinely does need all three sections. The saving is
+10.6%**, and the un-cuttable share **68.0% → 56.1%** (both figures as measured
+that day; the sheet has grown since and the table above carries the current
+ones). A prose plan is unchanged at 86,326 and a fully-marked one at 66,006,
+because a plan that marks every action in the catalog genuinely does need all
+three sections. The saving is
 biggest exactly where it should be — a simple part, marked — and it compounds:
 6,619 characters across a 90-step phase is about 160,000 tokens a run.
 
@@ -4242,6 +4244,380 @@ centre. A planar face has zero extent along its own normal and all six
 directions are world axes, so its min, max and centre agree there. The centre
 form is written because it stays correct if a face at an angle is ever allowed,
 not because any case can tell the three apart.
+
+## A specific object could not be built here, and six mechanisms each held one end of that
+
+Asked how to make "a realistic glass Coke bottle with all the details and
+curves", the honest answer was that the catalog splits in two and a contour
+bottle falls in the gap. **Everything that made a SHAPE was limited to one
+curve, and everything that made a DETAIL assumed a flat face or a constant
+diameter.** Mapping the real object's features against the catalog: three were
+inexpressible (the contour silhouette, the side logo, a tangent shoulder
+blend), two were approximate (the flutes, the lip bead), three worked.
+
+Two further things were not about the catalog at all. Every rule in
+`design_knowledge` is written to design an ORIGINAL member of a family, so the
+knowledge argued the planner out of the very features a replica is about. And
+`research.py` — the one stage that exists to describe a specific real object —
+could report the object's height and never its shape.
+
+The six sections below are those six ends. They are in the order the work went
+in, which is also the order of leverage.
+
+### `revolve_outline` refused a bulge in its own first line
+
+`revolve_profile` is one straight frustum, `revolve_curved_profile` is one
+single curve from foot to rim, and `loft` is two circles with a ruled side. So
+the buildable silhouette vocabulary was: straight, ONE curve, or a faceted
+polyline. **A silhouette that is both stepped AND curved — heel, swelling
+belly, waist, shoulder, straight neck, lip — was not expressible at all**,
+which is most real vessels and is exactly what a contour bottle is.
+
+The galling part was that `arc_poly` and `round_poly` were already injected
+helpers, already tested, and `extrude_outline` already used both. The EXTRUSION
+side got arbitrary curved outlines; the REVOLVE side, which is what a vessel
+is, never did.
+
+**That refusal was never a fact about what Fusion can revolve.** It was that a
+frustum sum says nothing about an arc, so a curved silhouette could not be
+CHECKED — and this catalog does not ship a body-maker that cannot assert its
+own outcome, because a revolve that came out mirrored, collapsed to its chord
+or drawn at a tenth scale builds cleanly and reports success.
+
+**Green's theorem closes it.** The first moment of the enclosed area about the
+axis is the contour integral of x²/2 dy, so V = π·|∮ x² dy| — and that integral
+is elementary for both edge kinds `arc_poly` draws:
+
+    straight   (y₁-y₀)(x₀² + x₀x₁ + x₁²)/3        — the frustum formula, unchanged
+    arc        R[cx² sin t + cx·R(t + sin2t/2) + R²(sin t − sin³t/3)]
+
+`REVOLVE_VOLUME_FN` is that, verified against a cylinder, a cone, a frustum, a
+sphere and a torus to 1e-6 relative — the torus being the one that checks the
+arc term ON ITS OWN, since Pappus gives its volume independently of all of this
+— and against a dense numerical integration of a real contour-bottle profile
+that shares none of its arithmetic.
+
+Five things are load-bearing, and all 18 mutations of them fail the suite:
+
+- **The bulge is signed OUTWARD and passes to `arc_poly` UNTOUCHED**, which
+  looks like a bug and is the fix. `arc_poly`'s bulge is signed to the LEFT of
+  travel and this template mirrors the height axis; travelling toward a higher
+  station means travelling in −y, whose left normal is +x — straight out from
+  the axis. "Left of travel" and "outward" are the same direction for every run
+  this action draws, so negating the bulge to correct for the mirror is what
+  would put every curve on the wrong side. Same word and same sign as
+  `revolve_curved_profile`, deliberately.
+- **Three refusals for cases the plan's own numbers cannot show.** A bulge on a
+  horizontal step, where the run is purely radial and there is no outward for
+  the sign to mean. A bulge on the LAST station, where what leaves is the axis
+  return rather than any silhouette. And a bulge swinging the curve PAST the
+  axis between two perfectly good stations — measured on the LOOP by
+  `_loop_min_x`, because no station is where that happens: x = cx + R·cos t is
+  smallest at t = π, so the arc dips below its own endpoints only when the
+  sweep actually crosses that angle.
+- **`corner_r_mm` is the other half of a form that flows**, and it is a radius
+  drawn INTO the profile where it survives every later operation, rather than
+  chased with a finishing fillet on a body that by then has a shell and a
+  cavity in it — `SKETCH_CRAFT`'s own rule, applied to a solid of revolution.
+- **It CANNOT be a single shared radius, and that is why `round_poly` grew a
+  per-corner form.** The loop closes by returning down the axis, so two of its
+  corners are the return path rather than any part of the silhouette: rounding
+  them draws a shape the plan never asked for, and an arc at r=0 crosses the
+  axis and revolves into a solid that passes through itself. The per-corner
+  form is worth having anyway — one number cannot state a heel R3 under a
+  shoulder R8.
+- **`round_loop` is the geometry and `round_poly` is now the drawing of it.**
+  That split is what keeps the volume an IDENTITY rather than a band: the
+  template measures the rounded loop that actually gets drawn. `extrude_outline`
+  takes the other bargain (exact when sharp, bounded when rounded) because it
+  cannot see the rounded loop, and there was no reason to inherit that here.
+
+Corner radii and per-run bulges together are REFUSED, the rule
+`extrude_outline` already sets: a corner radius is a tangent arc computed from
+the two STRAIGHT edges meeting at the corner, so there is no defined answer for
+a corner where one of those edges is itself an arc.
+
+**One mutation was MISSED and is worth recording**: the negative-per-corner-
+radius case asserted only that a ValueError naming "point 1" came out, and
+without the guard a negative radius trims the corner backwards until the
+outline crosses itself, so `arc_poly` refuses it two steps later with a message
+that ALSO names point 1. It passed with the guard deleted outright until it
+asserted on "is negative".
+
+**Not executed against real Fusion.** Two self-test groups carry it — a contour
+bottle whose silhouette is stepped and curved, and a revolve whose corners are
+rounded — both declaring one body. The failure to watch for is a curve that
+came out as its own CHORD: it builds cleanly, stands the right height, has a
+plausible bounding box, and only the volume tells the two apart.
+
+### A band cutter at one radius is the right depth in exactly one place
+
+`groove` and `flute_band` each took a single `surface_dia_mm` and built a
+CYLINDRICAL cutter from it. On a straight side that is right. On anything that
+tapers, waists or flares it is right at one height and wrong everywhere else,
+and **both directions of wrong are silent**: a cut fades off the surface at one
+end and reaches through the wall at the other, a raise lands clear of the
+material and leaves a floating band. The volume moves either way and the body
+count holds.
+
+`groove` already had half of this in its own comment — reading the diameter off
+the bounding box cost a self-test failure the first time it ran against real
+Fusion, because the widest section is not the section the ring lands on. The
+slot it grew then fixed the ring's CENTRE. **A ring is narrow but not flat**: on
+a shoulder sloping at 45° a 6 mm ring crosses 6 mm of radius, so one diameter
+is still one diameter. A BAND is worse again — over a contour bottle's fluted
+height the radius moves by more than twice a 1.5 mm flute's depth.
+
+Both actions take `surface_dia_bottom_mm` and `surface_dia_top_mm`, the
+diameters at the band's two ends. Giving one without the other is refused, and
+so is giving them alongside `surface_dia_mm` — a plan saying in one breath that
+the surface does change across the band and that it does not.
+
+- **`groove` draws a TRAPEZOID.** With one diameter its four corners collapse
+  back onto the rectangle this action has always drawn, so the path that has
+  executed against real Fusion is not rerouted for a slope it does not have —
+  the bargain `extrude_rectangle`'s `base_z_mm` already makes.
+- **`flute_band` needs a cutter that MOVES**, which a straight extrude cannot
+  give it, so the tapered path lofts an OBLIQUE CYLINDER per flute. One loft
+  per flute because a loft pairs sections, and each end is its own
+  single-circle sketch because `sk.profiles` is not ordered by the order the
+  circles were drawn — pairing profile i of one sketch with profile i of
+  another would cross the lofts silently. The one-diameter path still goes
+  through the single straight extrude, unchanged.
+- **Overlap is answered by ARITHMETIC on the tapered path**, since with one
+  circle per sketch every profile count is 1 and Fusion has nothing to say. It
+  is exact rather than heuristic: n equal circles centred on a circle of radius
+  r sit 2r·sin(π/n) apart along the chord, the nearest pair is always adjacent,
+  and they overlap exactly when that falls under the flute diameter. The
+  straight branch keeps Fusion's own `sk.profiles.count`, which is the stronger
+  check where it is available.
+
+All 14 mutations fail the suite. **Two were MISSED first time and both were the
+CHECK being vacuous rather than the code being wrong**: "stating both edges puts
+two different radii into the profile" read variable NAMES out of the rendering,
+so a template that computed both edges and then collapsed them to their mean
+passed it — identical names, rectangle drawn. Both groove checks execute the
+template and read the profile's own corner coordinates now.
+
+**Neither tapered path has been executed against real Fusion.** Two self-test
+groups carry them: a fluted band following a taper, and a groove turned on a
+sloping shoulder.
+
+### A crease and a blend were the same edge to every number this system had
+
+A shoulder that flows into a neck and one that meets it in a hard ring have the
+**same face count, the same edge count, the same bounding box, the same
+`bbox_fill` and the same genus**. So a plan that stated a blended silhouette and
+got a sharp step passed every measured check there was, and the only reader who
+could have caught it is a vision review this project has reached twice in its
+whole logged history.
+
+Fusion states tangency outright, per edge, so this needs no inference from
+surface normals. `_tangent_edges` counts the edges whose two faces meet
+tangentially, read with `getattr` over both spellings and answering **None**
+when neither is there — the D0 rule, because a property that silently failed
+must not report a part as having no blends anywhere. The state prints it, and
+both builder cheatsheets and the inspector's field table name it: a field the
+reviewers are told to read and the state never prints is the `top_opening_mm2`
+gap, and a field the state prints and no prompt explains is the same gap from
+the other side.
+
+`_continuity_findings` reports a part whose plan promised a blend and which has
+NO tangent edge anywhere on it — every junction a hard ring, which is what a
+form assembled out of stacked pieces is.
+
+**The trigger vocabulary is deliberately much narrower than
+`_SHAPED_SILHOUETTE`'s, and getting that wrong would have reported a fault in
+correct work.** A taper is not a promise of tangency: a straight frustum has no
+tangent edge on it and is exactly right. Worse, the logged phrase is *"the taper
+runs unbroken from rim to foot"*, which three vessel plans used and which means
+the taper is not INTERRUPTED — nothing whatever about the rim being tangent to
+the top face. Reading either "taper" or "unbroken" as a promise here fires on
+every one of them, and both are pinned as cases that must stay silent.
+
+**A face count gates it**, the line `_articulation_findings` already draws: a
+bare primitive has nothing to blend, so a base solid at step 2 is skipped and
+the check cannot report a blend a later step has not reached yet. That is the
+mid-build false positive that would matter most, since a builder reads these
+while the part is half made.
+
+**Advisory**, per this file's tiering rule: no logged run has ever built a
+blended silhouette, because until `revolve_outline` grew corner radii nothing
+could.
+
+13 mutations fail the suite. Two were MISSED. The could-not-measure case
+rendered as `NO TANGENT EDGES` and the shared None-sweep's phrase was
+lowercase, so a None printing as a claim about the part went unnoticed — this
+field has TWO renderings and that sweep can only name one phrase per field, so
+it has its own check. And "a base solid is silent" was written as "no D2 here",
+which `_articulation_findings` also files: it passed or failed on a check that
+was not the one under test.
+
+### `fidelity` — every rule in the knowledge is written for an ORIGINAL object
+
+`PROPORTION_LIBRARY`'s bands, the derivations, EARN EVERY FEATURE, and
+SIGNATURE_MOVES' *"ONE SIGNATURE, NOT FIVE"* are all right for "design a good
+mug" and all wrong for "make me a Coca-Cola bottle". **That is not a design
+decision at any point**: it is a specific artifact whose proportions are facts
+about it rather than choices the planner gets to make, and whose details are
+numerous on purpose. A contour bottle has a heel, a belly, a waist, a shoulder,
+a neck, a lip bead and ten flutes; a plan that drops nine of them to leave one
+considered detail has not built the object that was asked for. **Asked for a
+replica, the knowledge argued the planner out of the very features the request
+was about.**
+
+`design_intent.fidelity` is one of two words. `original` is everything this
+system has ever done and is what a MISSING field means — reading an absent
+value as `replica` would switch the family bands off for the whole logged
+record at once. `replica` reproduces the reference's features, as many as it
+takes, and takes its dimensions from the reference rather than from the table.
+
+**THE SOFTENING IS EVIDENCED, NOT DECLARED, and that is the whole of the
+design.** `replica` relaxes the family proportion bands, so a mode a plan could
+simply assert would be a free escape from every proportion rule in
+`design_checks` — declare it and a 400 mm mug stops being a finding. Nothing
+about the WORD is evidence. What is evidence is that the harness fetched
+something: a research fact it checked against the page text itself, a
+photograph it downloaded and decoded in this run, or an image the user
+attached. `ctx.has_reference_evidence()` reports what the RUN holds and
+`check_plan` takes it as `evidenced`, so a plan declaring `replica` into an
+empty run buys nothing — **which means there is no incentive to declare it
+falsely and no need to block it.** That is `research.py`'s discipline one tier
+up, and it is why RECALLED is deliberately not among the statuses that count: a
+remembered number wearing a URL is worse than an admitted guess, and counting
+it would make the escape purchasable with a sentence.
+
+An unrecognised value BLOCKS, on instruction-following grounds rather than
+judgement — the footing `_signature_findings` already stands on. Downstream
+cannot tell which set of rules to judge the plan by, and guessing is how a plan
+ends up measured against rules nobody chose.
+
+**`fidelity` joins `_plan_substance`'s key, and it is the sharpest case for
+that key yet.** It does not merely add a finding, it decides WHICH RULES the
+plan is judged by, so a replan whose only change is original → replica
+genuinely can do what the last round could not. Excluding it would stop the
+gate on exactly the round the planner got it right.
+
+12 mutations fail the suite. Two were MISSED — nothing checked that `fidelity`
+was in the substance key, and nothing checked that the knowledge states the
+exception where the REVIEWER reads it rather than only in the planner's prompt.
+A third turned out to be an EQUIVALENT mutation and is recorded so nobody
+re-tests it: the knowledge names `original` twice, so removing one occurrence
+changes nothing and the check is right to pass.
+
+### Research could say how tall an object is, never what shape it is
+
+Every fact this module could carry was a SCALAR — `value_mm`, one number. So
+the one stage that exists to describe a specific real object could answer "how
+tall is that bottle" and never "what SHAPE is it", which for a contour bottle,
+a curved vase or a shaped handle is most of what the object actually is. The
+stages downstream got a height and a diameter and no description of the form,
+and then designed the form from the family table like any other run.
+
+`Fact.profile_mm` is the silhouette as (radius, height) stations in mm, shaped
+exactly like `revolve_outline`'s own `stations_mm` slot — a profile that
+reaches the planner in a form it cannot pass on reaches nobody.
+
+**WHAT IS CHECKED IS THE SCALE, AND SAYING SO IS HALF THE WORK.** Checking every
+station against the quote was written first and is not a bar any real profile
+can clear, for a reason that has nothing to do with honesty: a page states an
+object's height and its widest diameter and never the height its belly happens
+to sit at. Demanding all of them files every profile ever read as UNSUPPORTED —
+a check that is broken rather than strict. So the two ends are checked, which
+are also the half that MATTERS: a silhouette at the wrong scale is this
+project's most expensive shape, and those two numbers are exactly what catch
+it. The shape between them is the researcher's reading of a drawing, and
+`_profile_line` says so **in the same string as the stations**, so a VERIFIED
+profile cannot be read as a checked silhouette and the caveat cannot be
+separated from the numbers it applies to.
+
+**THE WIDTH IS READ AS A DIAMETER AND ONLY AS A DIAMETER.** Accepting a bare
+radius match as well was written first and is wrong in the one direction that
+costs: a profile that put the page's stated DIAMETER in as a radius — the
+ordinary way to misread "63.5 mm across the belly" — then verifies against the
+very number it misread and builds a bottle twice as wide, cleanly. That is the
+silent factor of two this project has already paid for twice. A page that
+genuinely states a radius is the cost, and it is the SAFE cost: UNSUPPORTED,
+travelling on as a guess rather than as a false verification.
+
+A profile sourced to a PHOTOGRAPH is rejected for the reason a `value_mm` off
+one already is — a picture has no scale in it, and a table of numbers taken
+from one is a table of guesses wearing the authority of a fetched image. A
+shape described in WORDS off the same photo is still OBSERVED, which is the
+distinction that had to survive: the photo is fetched precisely so the form can
+be described.
+
+A malformed profile is REPORTED rather than dropped — it is the researcher
+having tried to answer the most valuable question there is and got the shape
+wrong, and discarding it silently looks exactly like never having been asked.
+An unverified one still travels, under the heading that says in capitals it is
+a guess: it is the only description of the object's form anyone has. Bounded at
+`PROFILE_MAX_STATIONS` (12), like everything else that reaches a prompt here.
+
+13 mutations fail the suite.
+
+### Shading is exactly what hides an outline
+
+Every cell of the review sheet is a shaded viewport capture, and the judgement
+this project keeps failing to make — is the silhouette the one the plan
+committed to — is a judgement about that OUTLINE. A grey solid on a grey sky,
+lit from one side, reads as a soft blob. A vision model handed a flat black
+shape on white is being asked a far easier question than one handed the same
+shape shaded, and this is the review path that has run twice in the whole
+logged history.
+
+So one cell has the silhouette in it and nothing else. `_silhouette` flattens
+the FRONT view — the profile — to black on white, and `_sheet_cells` puts an
+`OUTLINE` cell after the four shaded views and before `WANTED`.
+
+**THE BACKGROUND IS MODELLED PER ROW**, which is what makes Fusion's default
+gradient sky come out as background rather than as part of the object. A single
+sampled colour works on a flat background and turns the bottom half of a
+graduated one into solid black: **measured, it calls 83% of a gradient frame
+"part"**, against 0.05% of the frame differing between a gradient and a flat sky
+under the per-row model. The estimate squashes each border strip to one column
+and stretches it back — Pillow's own resampling rather than a per-pixel loop
+over a quarter of a million pixels. Its limit is stated rather than hidden: a
+part running off the side of the frame contaminates its own background estimate
+on those rows, which is what the coverage guard is for.
+
+**That guard is the D0 rule applied to a picture.** Outside
+`_SILHOUETTE_COVERAGE` the extraction did not work — nothing found means the
+part is off frame or the same colour as the sky, almost everything found means
+the background model failed — and a black rectangle presented to a reviewer as
+the part's outline is worse than no cell, so the cell is DROPPED. Wide on
+purpose: it only ever rejects the plainly broken.
+
+The inspector is told what the cell is, and the half that matters is what it is
+NOT: **it carries no surface detail at all by construction**, so a reviewer
+reading a missing fillet or a missing label off it would report a defect in a
+correct part.
+
+`_sheet_cells` is split out so the tests read the cell LABELS. The existing
+reference-photo check rested on "the sheet grew a row, so the cell must be in
+it", which stopped being true the moment the row had space — exactly what
+happened when OUTLINE landed — and never said WHICH cell had been added either
+way.
+
+10 mutations fail the suite. One was MISSED: both degenerate frames in the
+guard's own test come out at ZERO coverage, so a band that had lost its upper
+bound still caught them. There is a 94%-coverage case now.
+
+### What this does NOT reach, and should not be claimed to
+
+- **Real helical threads** are still out, for the reason `design_knowledge`
+  already gives. A crown-cap bead is a `groove` raise; a screw finish is not.
+- **Text on a curved surface.** `emboss_text` sketches on an XY-offset plane
+  and cuts down, so it is a TOP-FACE label. A logo on the side of a bottle
+  needs a wrap, and `sketchTexts` is already the most version-sensitive surface
+  in the catalog — probe it against a live Fusion before writing that.
+- **`face_pocket` still cannot touch a revolved side**, because its faces are
+  the six axis-aligned planar ones and a solid of revolution has none there.
+- **Glass** is an appearance. This system builds solids.
+- **Nothing in these six has been executed against real Fusion**, and the
+  self-test groups that would prove the buildable half have not been run. Run
+  `python fusion_selftest.py` with Fusion open before citing any of it as
+  working.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 

@@ -896,4 +896,124 @@ research.IMAGES = _saved_images
 pipeline.get_agent_decision = _saved_decision
 research.fetch = _saved_fetch
 
+section("a silhouette is the one thing research could not carry")
+# Every fact this module could report was a SCALAR, so research could answer
+# "how tall is that bottle" and never "what SHAPE is it" — which for a contour
+# bottle, a curved vase or a shaped handle is most of what the object is. The
+# stages downstream then had the object's height and its diameter and no
+# description of its form at all.
+
+_PAGE = ("The contour bottle stands 193 mm tall and 63.5 mm across the belly, "
+         "waisting to 56 mm above it.")
+_SPEC = [research.Source(url="https://x/spec", final_url="https://x/spec", text=_PAGE)]
+_QUOTE = "stands 193 mm tall and 63.5 mm across the belly"
+
+
+def _profile_fact(profile, quote=_QUOTE, source="https://x/spec"):
+    return research.verify([{"field": "silhouette", "value": "the contour",
+                             "source": source, "quote": quote,
+                             "profile_mm": profile}], _SPEC)[0]
+
+
+_good = _profile_fact("27,0; 31.75,60; 28,110; 13,193")
+check("a silhouette whose scale the page carries is VERIFIED",
+      _good.status == research.VERIFIED, f"{_good.status}: {_good.note}")
+check("  ...and the stations survive as numbers, not as prose",
+      _good.profile_mm == [(27.0, 0.0), (31.75, 60.0), (28.0, 110.0),
+                           (13.0, 193.0)], f"{_good.profile_mm}")
+# THE SCALE IS THE HALF THAT MATTERS AND THE HALF THAT IS CHECKABLE. A page
+# gives an object's height and widest diameter and never the height its belly
+# happens to sit at, so demanding every station would file every profile ever
+# read as UNSUPPORTED — a check that is broken rather than strict.
+_tenth = _profile_fact("2.7,0; 3.175,6; 2.8,11; 1.3,19.3")
+check("the same silhouette at a TENTH scale is refused",
+      _tenth.status == research.UNSUPPORTED
+      and "overall height" in _tenth.note, f"{_tenth.status}: {_tenth.note}")
+_wide = _profile_fact("27,0; 45,60; 28,110; 13,193")
+check("a silhouette the page never says is that wide is refused",
+      _wide.status == research.UNSUPPORTED
+      and "widest diameter" in _wide.note, f"{_wide.status}: {_wide.note}")
+# THE FACTOR OF TWO, which is the whole reason the width is read as a DIAMETER
+# and only as a diameter. "63.5 mm across the belly" is a RADIUS of 31.75, and
+# a profile that puts 63.5 in as a radius verifies against the very number it
+# misread — building a bottle twice as wide, cleanly, reporting success. That
+# is the silent factor-of-two this project has paid for twice.
+_doubled = _profile_fact("54,0; 63.5,60; 56,110; 26,193")
+check("a page's DIAMETER put in as a radius is refused, not confirmed by it",
+      _doubled.status == research.UNSUPPORTED
+      and "widest diameter" in _doubled.note,
+      f"{_doubled.status}: {_doubled.note}")
+check("  ...and the note says which reading the page actually supports",
+      "supports a radius of 63.5, not 127" in _doubled.note, _doubled.note)
+
+# A PROFILE OFF A PHOTOGRAPH IS REFUSED for the reason a `value_mm` off one is:
+# a picture has no scale in it, and a table of numbers taken from one is a
+# table of guesses wearing the authority of a fetched image.
+_photo = research.Photo(url="https://x/pic.jpg", path="/tmp/pic.jpg")
+_from_photo = research.verify(
+    [{"field": "silhouette", "value": "the contour",
+      "source": "https://x/pic.jpg", "profile_mm": "27,0; 31.75,60; 13,193"}],
+    _SPEC, photos=[_photo])[0]
+check("a silhouette sourced to a PHOTOGRAPH is refused",
+      _from_photo.status == research.UNSUPPORTED
+      and "no scale" in _from_photo.note,
+      f"{_from_photo.status}: {_from_photo.note}")
+# ...while a shape claim with no numbers on it is still OBSERVED, which is the
+# distinction that must survive: the photo is fetched precisely so the form can
+# be described, and filing that with the guesses would tell every later stage
+# to discount the object's actual shape.
+_seen = research.verify(
+    [{"field": "silhouette", "value": "belly low, long shoulder into the neck",
+      "source": "https://x/pic.jpg"}], _SPEC, photos=[_photo])[0]
+check("  ...while a shape described in WORDS off the same photo is OBSERVED",
+      _seen.status == research.OBSERVED, f"{_seen.status}: {_seen.note}")
+
+# A MALFORMED PROFILE IS REPORTED, never dropped: it is the researcher having
+# tried to answer the most valuable question there is and got the shape wrong,
+# and discarding it silently looks exactly like never having been asked.
+for _label, _profile, _why in (
+        ("two stations — a straight taper", "27,0; 13,193", "at least 3"),
+        ("stations running back down the part", "13,193; 28,110; 27,0",
+         "from the foot upward"),
+        ("a negative radius", "27,0; -5,60; 13,193", "OUT from the axis"),
+        ("a station of one number", "27,0; nonsense; 13,193",
+         "not a (radius, height) pair"),
+        ("a station whose numbers are words", "27,0; wide,tall; 13,193",
+         "not two numbers"),
+        ("a flat line", "27,7; 20,7; 13,7", "same height"),
+        ("everything on the axis", "0,0; 0,60; 0,193", "on the axis"),
+        ("not a list at all", 42, "not a list of stations")):
+    _bad = _profile_fact(_profile)
+    check(f"{_label} is refused, and says why",
+          _bad.status == research.UNSUPPORTED and _why in _bad.note,
+          f"{_bad.status}: {_bad.note}")
+
+# BOUNDED, like everything else that reaches a prompt here.
+_long = _profile_fact("; ".join(f"{20 + i},{i * 5}" for i in range(40)),
+                      quote=_QUOTE)
+check("a silhouette of forty stations is cut to the cap",
+      _long.profile_mm is not None
+      and len(_long.profile_mm) == research.PROFILE_MAX_STATIONS,
+      f"{len(_long.profile_mm or [])} stations")
+
+# ── it has to REACH the planner, in the form the builder can pass on ────────
+_block = research.render(research.Research(
+    subject="Coca-Cola contour bottle", facts=[_good], sources=_SPEC))
+check("the block carries the stations as numbers the catalog takes",
+      "27,0; 31.75,60; 28,110; 13,193" in _block, _block)
+# THE CAVEAT TRAVELS WITH THE TABLE. What was checked is the scale and not the
+# shape, and printing the stations under a VERIFIED heading without saying so
+# is the overclaim this module exists to prevent.
+check("  ...and says, beside them, that only the SCALE was checked",
+      "SCALE" in _block and "no quote can confirm it" in _block, _block)
+# An unverified profile still travels: it is the only description of the
+# object's form anyone has, and it arrives under a heading that says in
+# capitals that it is a guess.
+_bad_block = research.render(research.Research(
+    subject="x", facts=[_wide], sources=_SPEC))
+check("an unverified silhouette is still carried, under the guess heading",
+      "27,0; 45,60" in _bad_block and "treat as a guess" in _bad_block,
+      _bad_block)
+
+
 raise SystemExit(report(min_checks=120))

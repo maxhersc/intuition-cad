@@ -2557,4 +2557,164 @@ check("  ...and it is not blocking there either",
       not [f for f in _wired if f.blocking and "loose ends" in f.text])
 
 
+section("D2 built — a form that was meant to flow and came out stacked")
+# The defect no other number in this system can see. A shoulder that flows into
+# a neck and one that meets it in a hard ring have the SAME face count, the
+# same edge count, the same bounding box, the same bbox_fill and the same
+# genus — so a plan that stated a blend and got a sharp step passed every
+# measured check there was, and the only reader who could have caught it is a
+# vision review this project has reached twice in its whole logged history.
+BLENDED = plan(steps=["1. parameters",
+                      "2. [revolve_outline] revolve the contour, corner_r_mm 6 "
+                      "so the shoulder blends into the neck",
+                      "3. shell it, top face removed",
+                      "4. fillet the rim R2 and chamfer the base"])
+def _crease(findings):
+    """This finding, by its own words.
+
+    Scoped to the text rather than to the code, because D2 is a whole rubric
+    entry: `_articulation_findings` also files an advisory D2, and on a bare
+    primitive it legitimately fires — so a case written as "no D2 here" passes
+    or fails on a check that is not the one under test.
+    """
+    return [f for f in findings if "tangent edges" in f.text]
+
+
+_creased = check_geometry(BLENDED, state({"face_count": 9, "tangent_edges": 0}))
+check("a blended form with no tangent edge anywhere is reported",
+      len(_crease(_creased)) == 1 and _crease(_creased)[0].code == "D2",
+      str([f"{f.code}{'!' if f.blocking else ''}: {f.text[:40]}"
+           for f in _creased]))
+_d2 = " ".join(f.text for f in _creased if f.code == "D2")
+check("  ...saying every junction on it is a crease", "hard crease" in _d2, _d2)
+check("  ...and naming the lever, which is the profile and not a fillet pass",
+      "corner_r_mm" in _d2, _d2)
+# ADVISORY, and by this file's tiering rule it has to be: no logged run has
+# ever built a blended silhouette, because until revolve_outline grew corner
+# radii nothing could.
+check("  ...and it does not block a build on a defect with no run behind it",
+      not [f for f in _crease(_creased) if f.blocking],
+      str([f.text[:50] for f in _crease(_creased) if f.blocking]))
+
+# ── the false-positive half, which is the half that matters ─────────────────
+check("the same plan with its blends BUILT is silent",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 9, "tangent_edges": 4}))))
+# A BARE PRIMITIVE HAS NOTHING TO BLEND. These checks are read MID-BUILD, and a
+# base solid at step 2 is supposed to be three faces with no blend on it — the
+# gate `_articulation_findings` already draws, for the same reason.
+check("a base solid the blend step has not reached yet is silent",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 3, "tangent_edges": 0}))))
+# THE LOGGED PHRASE. Three vessel plans said "the taper runs unbroken from rim
+# to foot", which means the taper is not INTERRUPTED and says nothing about the
+# rim being tangent to the top face. A straight frustum has no tangent edge
+# anywhere on it and is exactly right, so reading either "unbroken" or "taper"
+# as a promise of tangency would report a fault in every one of them.
+for _phrase in ("the taper runs unbroken from rim to foot",
+                "one revolved taper from rim to foot",
+                "tapering to a narrow foot, flaring at the rim"):
+    check(f"a plan whose only claim is {_phrase[:32]!r}... is silent",
+          not _crease(check_geometry(
+              plan(key_move=_phrase),
+              state({"face_count": 9, "tangent_edges": 0}))))
+# D0's rule: could-not-measure is not measured-and-creased. An add-in too old
+# to export the flag, or a Fusion whose property failed, must not report every
+# part built through it as having no blends anywhere.
+check("an add-in too old to export it is silent, not a report of a creased part",
+      not _crease(check_geometry(BLENDED, state({"face_count": 9}))))
+check("  ...and so is a Fusion that could not read it",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 9, "tangent_edges": None}))))
+
+# THE CALL SITE, which every check above passes without — the miss this file
+# records for the settled-row chip at `_settle`.
+check("check_geometry actually runs it", bool(_crease(_creased)),
+      str([f.text[:50] for f in _creased]))
+
+
+section("a plan reproducing a real object, and what that is allowed to outrank")
+# Every mechanism in this file is built to design an ORIGINAL member of a
+# family: the proportion bands, the derivations, EARN EVERY FEATURE, ONE
+# SIGNATURE. None of it fits "make me a Coca-Cola bottle", which is not a
+# design decision at any point — it is a specific artifact whose proportions
+# are facts and whose details are numerous on purpose. Asked for that, the
+# knowledge argued the planner OUT of the features the request was about.
+
+
+def _fid(fidelity=None, archetype="vase", envelope=(60, 60, 300)):
+    """A plan whose H/Ø is outside its family's band on purpose.
+
+    A Vase is 2.00–2.86 and this is 5.0, so the ratio band BLOCKS unless
+    something outranks it. That is the lever under test — the height and
+    diameter notes are advisory whatever happens, so a fixture built on those
+    would pass with the whole mechanism deleted.
+    """
+    return plan(archetype=archetype, envelope=envelope,
+                **({"fidelity": fidelity} if fidelity is not None else {}))
+
+
+def _ratio(findings):
+    return [f for f in findings if "H/Ø" in f.text]
+
+
+check("a plan with no fidelity at all is judged exactly as it always was",
+      _ratio(check_plan(_fid()))
+      and _ratio(check_plan(_fid()))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid()))]))
+# DECLARING IT BUYS NOTHING, which is the whole design. A mode a plan could
+# simply assert would be a free escape from every proportion rule in the file.
+check("declaring `replica` into a run that looked at nothing changes nothing",
+      _ratio(check_plan(_fid("replica")))
+      and _ratio(check_plan(_fid("replica")))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("replica")))]))
+check("  ...and it is REPORTED as unevidenced rather than passing quietly",
+      any(f.code == "D0" and "REPLICA" in f.text
+          for f in check_plan(_fid("replica"))),
+      str([(f.code, f.text[:50]) for f in check_plan(_fid("replica"))]))
+check("  ...as a note, not a block: an unevidenced replica is still buildable",
+      not [f for f in check_plan(_fid("replica"))
+           if f.blocking and "REPLICA" in f.text])
+# EVIDENCE is what outranks the table, and only evidence.
+_ev = check_plan(_fid("replica"), evidenced=True)
+check("a replica the run holds evidence for softens the band to a note",
+      _ratio(_ev) and not _ratio(_ev)[0].blocking,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...saying WHY, so the reader can disagree with the reason",
+      _ratio(_ev) and "outranks the family table" in _ratio(_ev)[0].text,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...and the unevidenced note is gone once there is evidence",
+      not [f for f in _ev if f.code == "D0" and "REPLICA" in f.text])
+# Evidence alone is not the lever either — an ORIGINAL plan in a run with a
+# reference photo is still designing from the knowledge, and the bands still
+# hold. Without this the check would pass on the evidence flag alone.
+check("evidence without the mode changes nothing",
+      _ratio(check_plan(_fid("original"), evidenced=True))
+      and _ratio(check_plan(_fid("original"), evidenced=True))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("original"),
+                                                   evidenced=True))]))
+check("  ...and neither does no mode at all",
+      _ratio(check_plan(_fid(), evidenced=True))
+      and _ratio(check_plan(_fid(), evidenced=True))[0].blocking)
+# A VALUE NOBODY CAN READ blocks, on instruction-following grounds — the
+# footing `_signature_findings` stands on. Downstream cannot tell which set of
+# rules to judge the plan by, and guessing is how a plan is measured against
+# rules nobody chose.
+for _bad in ("faithful-ish", "REPLICA-ish", "", 3, ["replica"]):
+    _found = [f for f in check_plan(_fid(_bad)) if "fidelity" in f.text]
+    check(f"a fidelity of {_bad!r} is refused, naming the two words",
+          len(_found) == 1 and _found[0].blocking
+          and "original, replica" in _found[0].text,
+          str([(f.code, f.blocking, f.text[:60]) for f in _found]))
+check("  ...and an unreadable one does not ALSO soften the band it cannot read",
+      _ratio(check_plan(_fid("faithful-ish"), evidenced=True))
+      and _ratio(check_plan(_fid("faithful-ish"), evidenced=True))[0].blocking)
+# Case and whitespace are the planner's, not the protocol's.
+for _ok in ("replica", "Replica", "  REPLICA  "):
+    check(f"{_ok!r} is read as the mode it plainly is",
+          not _ratio(check_plan(_fid(_ok), evidenced=True))[0].blocking
+          and not [f for f in check_plan(_fid(_ok)) if "fidelity is" in f.text],
+          str([(f.code, f.text[:50]) for f in check_plan(_fid(_ok))]))
+
+
 raise SystemExit(report(min_checks=440))

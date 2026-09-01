@@ -469,6 +469,63 @@ CATALOG_GROUPS = [
         ("revolve_outline", {"body_name": "Bottle",
                              "stations_mm": "30,0; 30,120; 14,150; 14,180"}),
     ]),
+    # ONE, and this is the group that puts the CONTOUR BOTTLE in front of real
+    # Fusion — a silhouette that is both stepped AND curved, which neither
+    # revolve_profile (one frustum) nor revolve_curved_profile (one curve from
+    # foot to rim) can state and which this action refused outright until the
+    # station list grew a bulge.
+    #
+    # Three of its six runs curve: the heel swells out, the belly waists in,
+    # the shoulder swells again into a straight neck. The template asserts its
+    # own volume against the closed form for a loop of lines and arcs, so what
+    # this group is really asking Fusion is whether the arcs it drew are the
+    # arcs the arithmetic measured. A curve that came out as its own CHORD is
+    # the failure to watch for: it builds cleanly, stands the right height and
+    # has a perfectly plausible bounding box — the shape this file keeps
+    # meeting — and only the volume tells the two apart.
+    ("a contour bottle: a silhouette that is stepped AND curved", 1, [
+        ("revolve_outline", {"body_name": "Contour",
+                             "stations_mm": "27,0; 31,18,2.5; 30,60,-3.5; "
+                                            "32,120,4; 13,168; 13,193"}),
+    ]),
+    # ONE. A fluted band on a body whose diameter CHANGES across it, which is
+    # every contour vessel and was until now built with a cylindrical cutter at
+    # one radius: at the stated depth in exactly one place, fading off the
+    # surface at one end and reaching through the wall at the other, with the
+    # volume moving either way so nothing downstream could see it. The cutter
+    # is a loft per flute here rather than one straight extrude, so this group
+    # is asking Fusion whether an oblique cylinder cuts what the arithmetic
+    # says it does. TWO would mean a flute severed the body or a rib came away.
+    ("a fluted band following a taper", 1, [
+        ("revolve_outline", {"body_name": "Waisted",
+                             "stations_mm": "28,0; 28,20; 31.5,80; 31.5,100"}),
+        ("flute_band", {"body_name": "Waisted", "count": 10,
+                        "flute_dia_mm": 6, "depth_mm": 1.5,
+                        "from_z_mm": 20, "to_z_mm": 80,
+                        "surface_dia_bottom_mm": 56,
+                        "surface_dia_top_mm": 63}),
+    ]),
+    # ONE. A ring on a SLOPE, where one diameter is wrong at both of its own
+    # edges: the trapezoid profile is what makes the cut follow the surface.
+    ("a groove turned on a sloping shoulder", 1, [
+        ("revolve_outline", {"body_name": "Shoulder",
+                             "stations_mm": "30,0; 30,40; 18,70; 18,90"}),
+        ("groove", {"body_name": "Shoulder", "center_z_mm": 55,
+                    "width_mm": 6, "depth_mm": 1.5,
+                    "surface_dia_bottom_mm": 55.2,
+                    "surface_dia_top_mm": 50.4}),
+    ]),
+    # ONE. The other half of a silhouette that flows: corners rounded INTO the
+    # profile rather than chased with a finishing fillet afterwards. The two
+    # corners on the AXIS must come back square — a single shared radius could
+    # not leave them alone, and an arc at r=0 revolves into a solid that passes
+    # through itself, so this group is what proves the per-corner form reaches
+    # Fusion the way the template intends.
+    ("a rounded silhouette: corners drawn into a revolve", 1, [
+        ("revolve_outline", {"body_name": "Rounded",
+                             "stations_mm": "30,0; 30,100; 12,120; 12,150",
+                             "corner_r_mm": 6}),
+    ]),
     # ONE. An ellipse is three points and only one order of them is right:
     # putting the third at the major's distance builds a CIRCLE, which has a
     # sensible bounding box and passes every measured check downstream. pi/4 x

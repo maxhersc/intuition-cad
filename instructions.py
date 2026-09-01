@@ -69,7 +69,12 @@ redefine them:
                                       (mm). close=False leaves it open.
   arc_poly(sketch, [(x,y), ...])      the same loop, where a point written
                                       (x, y, bulge) CURVES the edge leaving it
-  round_poly(sketch, [(x,y),...], r)  the same loop with every corner rounded
+  round_poly(sketch, [(x,y),...], r)  the same loop with its corners rounded.
+                                      r is ONE radius, or one PER POINT where
+                                      0 leaves that corner square
+  round_loop([(x,y),...], r)          the same rounded outline as POINTS, and
+                                      nothing drawn — for measuring a profile
+                                      before committing to it
   mirror_poly(sketch, [(x,y),...])    half a symmetric outline, drawn whole
   profile_of(sketch)                  that sketch's ONE profile — it refuses
                                       rather than guess if there are several
@@ -255,6 +260,16 @@ arc_poly(sketch, [(0, 0), (30, 0, 4), (24, -100), (0, -100)])   # flank bowed ou
 # height and no finishing pass has to find four tall edges later. It refuses a
 # radius two neighbouring corners cannot share, naming the largest that fits.
 round_poly(sketch, [(-40, -30), (40, -30), (40, 30), (-40, 30)], 6)
+# ONE RADIUS PER POINT where the corners differ, and 0 LEAVES ONE ALONE. That
+# form is what a revolved half-profile needs: its loop closes by returning down
+# the axis, so the corners at r=0 are the return path rather than part of the
+# silhouette — rounding them draws a shape you did not ask for, and an arc at
+# r=0 crosses the axis and revolves into a solid that passes through itself.
+round_poly(sketch, [(0, 0), (30, 0), (30, 90), (12, 110), (0, 110)], [0, 3, 8, 4, 0])
+# round_loop() is the same computation returning the POINTS rather than drawing
+# them, for when the outline has to be measured before it is committed to:
+#   loop = round_loop([(0, 0), (30, 0), (30, 90), (0, 90)], [0, 3, 3, 0])
+#   arc_poly(sketch, loop)
 # mirror_poly states half a symmetric outline and draws the whole loop. BOTH
 # ENDS of the half must sit ON the mirror line; axis='y' (default) mirrors
 # x -> -x, axis='x' mirrors y -> -y. A symmetric part stated twice is a part
@@ -770,6 +785,10 @@ can share an envelope:
   base_footprint_mm2   flat area on the bottom. Near 0 means the part
                        balances on a point or an edge. If the field is ABSENT
                        it could not be measured; do not read that as zero.
+  tangent_edges        how many edges the faces meet TANGENTIALLY across.
+                       0 on a part whose plan promised a blend means every
+                       junction is a hard ring. Draw the radius INTO the
+                       profile rather than chasing it with a fillet later.
   base_span_mm         how far apart the feet are — THIS is "can it stand up",
                        not the area above. A recessed foot ring rests on a
                        rim, so its area is a fraction of a flat base (a 4 mm

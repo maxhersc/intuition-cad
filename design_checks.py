@@ -240,6 +240,21 @@ _SHAPED_SILHOUETTE = re.compile(
     r"taper(?:s|ed|ing)?|draft(?:ed)?|flar(?:e|es|ed|ing)|waist(?:ed)?"
     r"|barrel(?:led)?|narrow(?:s|ing)\s+(?:to|toward)",
     re.I)
+#: A plan promising that two runs of the silhouette meet TANGENTIALLY rather
+#: than in a hard ring. Deliberately much narrower than `_SHAPED_SILHOUETTE`:
+#: a taper is not a promise of tangency, and "the taper runs unbroken from rim
+#: to foot" — the phrase three logged vessel plans actually used — says the
+#: taper is not interrupted, not that the rim is tangent to anything. A
+#: straight frustum has no tangent edge on it and is exactly right, so reading
+#: either as a promise here would report a fault in correct work. These can
+#: only be about a junction.
+_BLENDED_FORM = re.compile(
+    r"\bblend(?:s|ed|ing)?\b|\btangent(?:ial|ially)?\b"
+    r"|\bfair(?:s|ed|ing)?\s+into\b|\bflow(?:s|ing)?\s+into\b"
+    r"|\bcorner[_\s]?r(?:adius|_mm)?\b"
+    r"|\b(?:shoulder|heel|foot|rim|neck)\s+radius\b",
+    re.I)
+
 #: Intent text that says the part is meant to sit on a surface.
 _STANDS = re.compile(r"\bstand|\bupright\b|sits?\s+on|\bfoot\b|\bbase\b", re.I)
 
@@ -482,6 +497,89 @@ def _dims_pinned(requirements) -> bool:
         if any(_number(v) for v in values):
             return True
     return False
+
+
+#: The two design modes a plan can be in. ORIGINAL is everything this system
+#: has ever done: design the best member of a family, from the knowledge's own
+#: proportion bands and derivations. REPLICA is reproducing a SPECIFIC object
+#: that already exists, where the proportions are facts about that object and
+#: not choices the planner gets to make.
+FIDELITIES = ("original", "replica")
+
+
+def _fidelity(intent) -> str:
+    """Which mode this plan says it is in. Absent means `original`.
+
+    DEFAULTING TO ORIGINAL IS WHAT MAKES THIS SAFE TO ADD. Every plan in the
+    logged record predates the field, and reading a missing value as `replica`
+    would switch the family bands off for the entire history at once.
+    """
+    if not isinstance(intent, dict):
+        return FIDELITIES[0]
+    value = intent.get("fidelity")
+    if not isinstance(value, str):
+        return FIDELITIES[0]
+    return value.strip().lower()
+
+
+def _fidelity_findings(intent: dict, evidenced: bool) -> list[Finding]:
+    """Is this plan reproducing something, and does the run hold the evidence?
+
+    WHY THE MODE EXISTS AT ALL. Every mechanism in this file is built to design
+    an ORIGINAL object: `PROPORTION_LIBRARY`'s bands, the derivations, EARN
+    EVERY FEATURE, and SIGNATURE_MOVES' "one signature, not five". They are all
+    right for "design a good mug" and all wrong for "make me a Coca-Cola
+    bottle", which is not a design decision at any point — it is a specific
+    artifact with a published specification, whose proportions are facts and
+    whose details are numerous on purpose. Asked for that, the knowledge argued
+    the planner OUT of the very features the request was about.
+
+    WHY THE SOFTENING IS EVIDENCED RATHER THAN DECLARED, which is the whole of
+    the design here. `replica` relaxes the family bands, so a mode a plan could
+    simply assert would be a free escape from every proportion rule in the
+    system — declare it, and a 400 mm mug stops being a finding. Nothing about
+    the WORD is evidence. What is evidence is that the harness fetched
+    something: a research fact it checked against the page text itself, a
+    photograph it downloaded and decoded in this run, or an image the user
+    attached. So the softening is gated on the RUN holding one of those, and a
+    plan declaring `replica` into an empty run buys nothing at all — which
+    means there is no incentive to declare it falsely and no need to block it.
+    That is `research.py`'s own discipline one tier up: the harness does the
+    checking and the claim is worth what the evidence behind it is worth.
+
+    An unrecognised value BLOCKS, on instruction-following grounds rather than
+    judgement — the same footing `_signature_findings` stands on. Downstream
+    cannot tell which mode "faithful-ish" means, and guessing at it is how a
+    plan ends up judged by rules nobody chose.
+    """
+    findings: list[Finding] = []
+    raw = intent.get("fidelity")
+    if raw is None:
+        return findings
+    if not isinstance(raw, str) or _fidelity(intent) not in FIDELITIES:
+        findings.append(Finding(
+            "D9",
+            f"design_intent.fidelity is {raw!r}. It is one of "
+            f"{', '.join(FIDELITIES)} — `original` designs the best member of "
+            f"the family from the knowledge's own proportions, `replica` "
+            f"reproduces a specific object that already exists. Nothing "
+            f"downstream can tell which set of rules to judge this plan by "
+            f"until it says.",
+            blocking=True))
+        return findings
+    if _fidelity(intent) == "replica" and not evidenced:
+        findings.append(Finding(
+            "D0",
+            "This plan says it is a REPLICA of a specific object and nothing "
+            "in this run has looked at one — no checked research fact, no "
+            "fetched or attached photograph. The family proportion bands "
+            "therefore still apply to it, because the only thing that can "
+            "outrank them is evidence about the object itself. Give the brief "
+            "a link or a product name so the research stage has something to "
+            "fetch, attach a photograph with /image, or plan this as "
+            "`original` and design it from the knowledge.",
+            blocking=False))
+    return findings
 
 
 def _prose_key(text) -> str:
@@ -755,7 +853,8 @@ def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
 # check_plan — before the build, where form can still change
 # ═══════════════════════════════════════════════════════════════════════════
 
-def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Finding]:
+def check_plan(plan: dict | None, requirements: dict | None = None,
+               *, evidenced: bool = False) -> list[Finding]:
     """Measure a plan against the design knowledge. Needs no Fusion, no render.
 
     This is the check the design gate never had. The gate is the only review
@@ -803,7 +902,20 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
-    pinned = _dims_pinned(requirements)
+    if well_formed:
+        findings += _fidelity_findings(intent, evidenced)
+    # WHAT OUTRANKS THE FAMILY TABLE, and the clause that says so. Two things
+    # can: a size the user gave, and a real object the harness has actually
+    # looked at. Nothing else — a plan simply DECLARING itself a replica
+    # changes nothing here, which is what stops the mode being a free escape
+    # from every proportion rule in the file.
+    authority = ""
+    if _dims_pinned(requirements):
+        authority = "the brief pins the size, so this is the user's call"
+    elif _fidelity(intent) == "replica" and evidenced:
+        authority = ("this plan is a REPLICA and the run holds evidence about "
+                     "the object itself, which outranks the family table")
+    pinned = bool(authority)
 
     envelope = _envelope(intent)
     if envelope is None:
@@ -816,7 +928,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
                 "the orientation the part actually stands in.",
                 blocking=True))
     else:
-        findings += _envelope_findings(envelope, fam_name, fam, pinned, intent)
+        findings += _envelope_findings(envelope, fam_name, fam, pinned, intent,
+                                       authority)
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameters_shape_findings(plan)
@@ -2118,7 +2231,7 @@ def _attachment_findings(plan, intent: dict, envelope,
 
 
 def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
-                       intent: dict) -> list[Finding]:
+                       intent: dict, authority: str = "") -> list[Finding]:
     findings: list[Finding] = []
     width, depth, height = envelope["width"], envelope["depth"], envelope["height"]
     # A handle, spout or lug widens ONE axis, so the smaller of width/depth is
@@ -2148,7 +2261,7 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
                     f"Envelope gives H/Ø = {ratio:.2f} ({height:g} tall over "
                     f"{across:g} across). The {fam_name} entry allows "
                     f"{band[0]:.2f}–{band[1]:.2f}"
-                    + (", and the brief pins the size, so this is the user's call."
+                    + (f", and {authority}."
                        if pinned else
                        ". Nothing in the brief asks for that, so it is D9."),
                     blocking=not pinned))
@@ -2650,6 +2763,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     findings += _neck_orientation_findings(bodies, plan, intent, fam)
     findings += _form_findings(bodies, plan, intent)
     findings += _articulation_findings(bodies, intent, state or {})
+    findings += _continuity_findings(bodies, plan, intent)
     findings += _connected_findings(bodies)
     findings += _loop_findings(bodies, plan, intent)
     findings += _overhang_findings(bodies, plan, requirements)
@@ -3358,6 +3472,74 @@ def _connected_findings(bodies) -> list[Finding]:
             f"interior afterwards to take the overshoot back out.",
             blocking=True))
     return findings
+
+
+def _continuity_findings(bodies, plan, intent: dict) -> list[Finding]:
+    """The plan promised a form that FLOWS. Does anything on it blend?
+
+    Every other number this system exports is blind to the difference. A
+    shoulder that flows into a neck and a shoulder that meets it in a hard ring
+    have the same face count, the same edge count, the same bounding box, the
+    same `bbox_fill` and the same genus — so a plan that stated a blend and got
+    a sharp step passed every measured check there was, and the only reader who
+    could have caught it was a vision review this project has reached twice in
+    its whole logged history.
+
+    Fusion states tangency outright, per edge, so `tangent_edges` is a fact
+    rather than an inference from surface normals: a part with NONE of them has
+    a crease at every junction on it. That is what a form assembled out of
+    stacked pieces is, and it is what `revolve_outline`'s corner radii exist to
+    prevent.
+
+    WHY THE VOCABULARY IS THIS NARROW, AND WHY "UNBROKEN" IS NOT IN IT
+    `_SHAPED_SILHOUETTE` is the wrong trigger here and would make this fire on
+    correct work. A tapered mug promises a taper, not a tangent rim, and a
+    straight frustum has no tangent edge anywhere on it and is exactly right.
+    The logged phrase is worse than that: three vessel plans said "the taper
+    runs unbroken from rim to foot", which means the taper is not INTERRUPTED —
+    nothing at all about the rim being tangent to the top face. Reading it as a
+    promise of tangency would report a fault in every one of them. So the words
+    here are only the ones that can be about a junction: a blend, a tangency, a
+    radius named for the corner it softens, one form flowing into another.
+
+    WHY A FACE COUNT GATES IT
+    A bare primitive has nothing to blend — `PRIMITIVE_FACES` is the same line
+    `_articulation_findings` draws — so a base solid at step 2 is skipped and
+    the check cannot report a blend that a later step has not reached yet. That
+    is the mid-build false positive this would otherwise have, and it is the
+    one that matters: a builder reads these while the part is half made.
+
+    ADVISORY, and by this file's own tiering rule it has to be. No logged run
+    has ever built a blended silhouette, because until `revolve_outline` grew
+    corner radii nothing could; the blocking tier is for defects with a run
+    behind them. Silent when `tangent_edges` is absent or None, the D0 rule —
+    an add-in that could not read the flag must not report a part as having no
+    blends anywhere.
+    """
+    declared = " ".join([_steps_text(plan),
+                         json.dumps(intent or {}, default=str)])
+    if not _BLENDED_FORM.search(declared):
+        return []
+
+    body = _largest(bodies)
+    if not body:
+        return []
+    tangent = body.get("tangent_edges")
+    if not isinstance(tangent, int) or isinstance(tangent, bool) or tangent > 0:
+        return []
+    faces = body.get("face_count")
+    if not isinstance(faces, int) or isinstance(faces, bool) \
+            or faces <= PRIMITIVE_FACES:
+        return []
+    return [Finding(
+        "D2",
+        f"The plan states a blended form and '{body.get('name')}' has no "
+        f"tangent edges at all — every one of its {faces} faces meets its "
+        f"neighbour in a hard crease. A blend is drawn INTO the profile: give "
+        f"revolve_outline a corner_r_mm, or state the run's bulge so it "
+        f"arrives at the next station along the same direction. A shoulder "
+        f"added as a separate stacked piece cannot blend into anything.",
+        blocking=False)]
 
 
 def _articulation_findings(bodies, intent: dict, state: dict) -> list[Finding]:

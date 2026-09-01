@@ -16,6 +16,7 @@ production if it drifts, which is the worst kind:
 """
 
 import ast
+import inspect
 import re
 
 from _harness import ROOT, check, report, section
@@ -141,13 +142,15 @@ _full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
          "face_count": 7, "edge_count": 19, "bbox_fill": 0.4321,
          "base_footprint_mm2": 1018.7, "base_span_mm": 84.3,
          "top_opening_mm2": 2463.01, "through_holes": 1,
-         "max_overhang_deg": 52.5, "disjoint_lumps": 2}
+         "max_overhang_deg": 52.5, "disjoint_lumps": 2,
+         "tangent_edges": 6}
 _shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
           "bounding_box_mm": "42.0", "face_count": "7 faces",
           "edge_count": "19 edges", "bbox_fill": "43.2%",
           "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
           "top_opening_mm2": "2463", "through_holes": "1 hole",
-          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED"}
+          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED",
+          "tangent_edges": "6 tangent edge"}
 check("the rendering table covers exactly what the add-in emits",
       set(_shown) == _emitted,
       f"only in add-in {sorted(_emitted - set(_shown))}, "
@@ -192,6 +195,21 @@ for _field, _phrase in (("base_footprint_mm2", "base "),
               "bounding_box_mm": {"min": [0, 0, 0],
                                   "max": [41.0, 42.0, 95.0]},
               "face_count": 7, "edge_count": 19, _field: None}]}))
+
+# `tangent_edges` HAS TWO RENDERINGS and the sweep above can only name one
+# phrase per field: "N tangent edge(s)" when some edge blends, and the
+# uppercase "NO TANGENT EDGES" when none does. A could-not-measure must print
+# NEITHER — and a check naming only the lowercase form passed with None
+# rendering as the uppercase one, which is this field's own D0 rule ("nothing
+# blends here" is a claim; "could not read the flag" is not) failing silently.
+for _label, _extra in (("absent", {}), ("could-not-measure",
+                                        {"tangent_edges": None})):
+    _line = llm.format_state_for_prompt({"bodies": [dict(
+        {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
+         "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
+         "face_count": 7, "edge_count": 19}, **_extra)]})
+    check(f"a {_label} `tangent_edges` prints neither of its two forms",
+          "tangent" not in _line.lower(), _line[:300])
 
 # THE SAME SWEEP OVER THE OTHER THREE COLLECTIONS, because `_body_info` is
 # not where the next gap turned up. `_joint_info` has exported
@@ -576,6 +594,32 @@ for label, position in zip(order, positions):
 # compressed to a text spec and dropped — so nothing compared the built part to
 # the picture on a "make me this" request. It is now a sheet cell, and the
 # inspector has to know that cell is the goal, not one of its own renders.
+# THE OUTLINE CELL IS THE SAME CONTRACT, and the one most easily misread: it
+# is the front view with the shading taken away, so a reviewer that took it for
+# a separate angle would report a part with no fillets and no label on it. The
+# cell carries no surface detail at all by construction.
+check("the inspector is told what the OUTLINE cell is",
+      "OUTLINE" in inspector)
+check("  ...that it is the front view with the shading removed",
+      "silhouette" in inspector.lower() and "front view" in inspector)
+check("  ...to judge the PROFILE there and nowhere else",
+      "Judge the PROFILE there" in inspector)
+check("  ...and never to read a missing detail off it",
+      "never read a missing fillet" in inspector)
+check("  ...and that it can be absent without that being a fault",
+      "not a fault" in inspector)
+# It has to be a cell the sheet can actually produce, or the prompt describes
+# something that never arrives — the drift this section exists for.
+# ON THE FUNCTION THAT MAKES THE CELLS, not on a source-wide grep: the label
+# the inspector is told to look for has to be one `_sheet_cells` actually
+# emits, or the prompt describes a cell that never arrives — which is this
+# section's whole subject.
+_cell_src = inspect.getsource(llm._sheet_cells)
+check("  ...and the sheet really does build a cell by that name",
+      '"OUTLINE"' in _cell_src, _cell_src[-400:])
+check("  ...taken off the FRONT view, which is what makes it a profile",
+      '"FRONT"' in _cell_src, _cell_src[-400:])
+
 check("the inspector is told what the WANTED cell is",
       "WANTED" in inspector)
 check("  ...and that it is not a render of the part",
