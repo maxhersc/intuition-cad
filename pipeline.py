@@ -3622,8 +3622,20 @@ def run_builder(
             attempted = 0
             for action_id, script in scripts:
                 attempted += 1
+                # EACH STEP SAYS WHERE IN THE BATCH IT WAS. The prompt promises
+                # the builder it will be told "exactly which one failed", and
+                # without this it is not: every element records an ordinary
+                # `run_script` step carrying the TURN's thought, so a batch that
+                # stopped at element 2 of 4 is indistinguishable in the history
+                # from one that ran all four and had the last one fail. The
+                # position goes in the thought because that is a field
+                # `_format_step_for_history` already renders for every step —
+                # not in the error, which is also `_condense_error`'s repeat
+                # signature and must not pick up a counter that changes each
+                # time the same failure recurs.
+                where = f"[action {attempted} of {len(scripts)}: {action_id}] "
                 if not _execute(script, {**decision, "action": action_id,
-                                         "script": script}, thought):
+                                         "script": script}, where + thought):
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls

@@ -1310,6 +1310,27 @@ for _label, _actions in (
     check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
           f"{len(_s)} script(s) reached Fusion")
 
+# "you are told exactly which one failed" is a PROMISE the geometryAgent prompt
+# makes about this tool, and without a position on each step it is not kept:
+# every element records an ordinary `run_script` step carrying the TURN's
+# thought, so a batch that stopped at element 2 of 3 reads in the history
+# exactly like one that ran all three and had the last one fail.
+# Read off the prompt the NEXT call actually receives, which is the only place
+# it has to be true — the step dicts alone would pass with the history renderer
+# never showing a thought at all.
+_pos, _ps, _pp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                         {"tool": "get_state"}, _DONE],
+                        fail_marker="chamferFeatures")
+check("a batch that stopped really stopped", len(_ps) == 2, f"{len(_ps)}")
+_next_prompt = _pp[1] if len(_pp) > 1 else ""
+check("  ...and the next prompt names each element's position in the batch",
+      "[action 1 of 3: fillet_edges]" in _next_prompt
+      and "[action 2 of 3: chamfer_edges]" in _next_prompt,
+      "the builder cannot tell a stopped batch from a completed one")
+check("  ...and never mentions the element that was not attempted",
+      "[action 3 of 3" not in _next_prompt,
+      "element 3 never ran, so claiming it did would be worse than silence")
+
 # THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
 # diagnosed from exactly two things: what the agent was trying to do and what
 # it actually sent. Lifting the render out of the loop dropped both — the
@@ -4519,4 +4540,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=408))
+raise SystemExit(report(min_checks=411))

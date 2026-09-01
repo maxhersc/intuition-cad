@@ -2625,6 +2625,19 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   `_state_block` reading exactly what they read before — one entry per script
   sent, batched or not. A failing batch costs one step and one failure, the
   same as a failing single action, so no streak counter moves differently.
+- **Each of those steps says WHERE IN THE BATCH it was**, and without it the
+  prompt's promise that the builder is *"told exactly which one failed"* was
+  not kept. Every element records an ordinary `run_script` step carrying the
+  TURN's thought, so a batch that stopped at element 2 of 4 read in the history
+  exactly like one that ran all four and had the last one fail — and the
+  builder would then reason about three operations it had not performed. The
+  position goes in the THOUGHT, because that is a field
+  `_format_step_for_history` already renders for every step; it must not go in
+  the error, which is also `_condense_error`'s repeat signature and would then
+  pick up a counter that changes each time the same failure recurs, defeating
+  the repeat detection. Asserted on the prompt the NEXT call receives — the
+  step dicts alone would pass with the history renderer never showing a thought
+  at all — including that the element which never ran is never mentioned.
 
 The execute path was lifted into a closure (`_execute`) **unchanged** before
 any of this was added, and the whole suite was run on that refactor alone
