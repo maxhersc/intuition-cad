@@ -2528,20 +2528,38 @@ Fusion before they can be trusted. Get a second marked run, and get
 `fusion_selftest.py` executing every action's *outcome* rather than only its
 syntax, before blocking a plan for lacking one.
 
-## The cheatsheet is 92% of the builder's prompt, and the cut is self-activating
+## The cheatsheet is most of the builder's prompt, and only a third of it could be cut
 
-`geometryAgent`'s system prompt is **42,405 characters, resent on every one of
-10–40 calls**, and the whole action catalog is 7.7% of it. The other 92.3% is
-the hand-written Fusion cheatsheet — and it is the single biggest obstacle to
-running this on a small local model, which is the stated goal.
+`geometryAgent`'s system prompt is the biggest recurring cost in the system —
+the whole of it is resent on every one of up to `MAX_PHASE_BUILDER_STEPS`
+calls — and it is the single biggest obstacle to running this on a small local
+model, which is the stated goal. **The numbers this section used to open with
+are stale and are recorded here rather than overwritten**, because the way they
+went stale is the point:
 
-It is also, today, doing **100%** of the work: no plan has ever carried a marker
-and no builder has ever called `run_action`, so every real build writes raw
-scripts out of those recipes. Deleting them outright would remove the only
-guidance the path every logged build actually takes has, on the strength of a
-mechanism no run has exercised — the "spend the budget on a hypothesis" failure
-this file records against `STALL_NO_PROGRESS_SCRIPTS` and against mandatory
-markers.
+| | when `_trim_recipes` landed | measured 2026-09-01 |
+|---|---|---|
+| the cheatsheet | 42,405 | **63,465** |
+| the whole builder prompt, prose plan | 42,405 | **82,164** |
+| fully marked | 27,879 (**34%** off) | 61,844 (25% off) |
+| the share no rule could cut | about a third | **68%** |
+
+Nothing regressed and nothing was mismeasured. The sheet simply grew by half
+again — ATTACHMENT, the filing one-way door, the sketch loop helpers, face
+picking — and **every one of those sections was placed outside a `<<recipe:>>`
+region on purpose**, by the rule three bullets down. So the trimmable share
+fell from about two thirds to under a third while the total rose, and the
+saving the mechanism was built for quietly shrank. That is the same silent
+staleness the action-id list hit twice; the difference is that the id list is
+pinned by `test_contracts` and this was pinned by nothing.
+
+It was also, when it landed, doing **100%** of the work: no plan had ever
+carried a marker and no builder had ever called `run_action`, so every real
+build wrote raw scripts out of those recipes. Deleting them outright would
+have removed the only guidance the path every logged build actually takes has,
+on the strength of a mechanism no run had exercised — the "spend the budget on
+a hypothesis" failure this file records against `STALL_NO_PROGRESS_SCRIPTS` and
+against mandatory markers.
 
 So `_trim_recipes` drops a worked recipe **only when every action it duplicates
 is one this plan named**. Four things are load-bearing:
@@ -2553,19 +2571,96 @@ is one this plan named**. Four things are load-bearing:
   `combine` alone must not delete the EXTRUDE recipe sharing its region — the
   builder is still about to hand-write that one. `any` instead of `all` was
   MISSED by every test until a plan marking exactly one of a pair was written.
-- **The fundamentals are never inside a region**: units and the injected
-  helpers, SKETCHES, CLOSED PROFILES, PICKING A FACE BY WHICH WAY IT LOOKS,
-  REFERENCE / INSPECT, the threads advice, DESIGN STATE, STRATEGY. `run_script`
-  remains the ordinary path and those are what it needs whatever it builds.
-- **The sentinels never reach the model.** `<<recipe:ids>>` / `<</recipe>>` are
-  prompt-source bookkeeping, stripped whether or not the region is dropped, and
-  `INSTRUCTIONS` still contains everything so `test_cheatsheet`'s 252
-  assertions read the full sheet unchanged.
+- **The fundamentals are never inside a RECIPE region**: units and the injected
+  helpers, SKETCHES, 2-D GEOMETRY, CLOSED PROFILES, PICKING A FACE BY WHICH WAY
+  IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN STATE, STRATEGY.
+  `run_script` remains the ordinary path and those are what it needs whatever
+  it builds. Read that as *whatever it builds* — a section needed only by
+  builds of one KIND is a `<<topic:>>` region instead, and applying this rule
+  to those is what took the un-cuttable share to 68%. See below.
+- **The sentinels never reach the model.** `<<recipe:ids>>` / `<</recipe>>` and
+  `<<topic:name>>` / `<</topic>>` are prompt-source bookkeeping, stripped
+  whether or not the region is dropped, and `INSTRUCTIONS` still contains
+  everything so `test_cheatsheet`'s assertions read the full sheet unchanged.
 
-Measured end to end: 42,405 characters for a prose plan, 36,343 with one action
-marked, 30,679 with five, **27,879 fully marked — 34%**. Not the 90% a naive
-reading of "the cheatsheet is 92%" suggests, because a third of the sheet is
-fundamentals that are never cut.
+Measured end to end when it landed: 42,405 characters for a prose plan, 36,343
+with one action marked, 30,679 with five, **27,879 fully marked — 34%**. Not
+the 90% a naive reading of "the cheatsheet is 92%" suggests, because a third of
+the sheet was fundamentals that are never cut. That third is now 68%, which is
+what the next section is about.
+
+### The fundamentals rule was right and became the whole cost
+
+**"Fundamentals are never inside a region" is a rule about `run_script`, and it
+was applied to sections that are not fundamentals for every build.** Three of
+them, 8,152 characters, in every builder call ever made:
+
+| | | about |
+|---|---|---|
+| JOINING ONE FORM TO ANOTHER | 3,451 | attachments |
+| SEVERAL PARTS ARE SEVERAL PARTS | 3,168 | assemblies |
+| A CUT HAS TO LEAVE SOMETHING BEHIND | 1,533 | cuts |
+
+A mug that is revolved, shelled and filleted **never files a part**, and 3,168
+characters on components, joints, participant bodies and clearance ladders
+reached its builder on all forty calls. That is not a fundamental it might need
+whatever it builds; it is a fundamental for a class of build this one is not.
+
+`<<topic:name>>` is the second region kind, and **the quantifier is the
+opposite of a recipe's**, which is why the two cannot share a sentinel: a
+recipe goes when EVERY action it duplicates is marked (the catalog now does
+that work), a topic goes when NONE of its actions is marked (the plan does no
+work of that kind). Six things are load-bearing, and all 10 mutations of them
+fail `tests/test_actions.py` and `tests/test_contracts.py`:
+
+- **A topic needs THREE conditions before it is dropped**, and each closes a
+  different way of being wrong. The plan must carry markers at all — with an
+  empty focus the whole sheet is rendered, exactly as before, which is the
+  invariant the recipe half already rests on. No marked action may belong to
+  the topic. And no step's PROSE may name the operation either.
+- **The prose test is what makes this safe at PARTIAL adoption**, and it is
+  the one with a run behind it. A plan that marks its revolve and then says
+  "sweep the handle onto the body" in words is about to hand-write an
+  attachment, and dropping JOINING there would remove the fix for **the
+  most-reported defect in this project's history** — three separate user
+  reports of the handle not meeting the body. The markers alone say that plan
+  attaches nothing.
+- **Both tests err toward KEEPING, so the vocabularies are deliberately
+  loose.** A match on either one keeps the section, so `hole` matching inside
+  `whole` costs nothing and the word nobody thought of costs the section.
+  Widen them, never prune them.
+- **`_plan_prose` STRIPS the `[action]` markers, or the two tests are one
+  test.** `2. [sweep_handle] x` contains the string "handle", so leaving the
+  markers in makes the prose test fire wherever the marker test already does —
+  and the marker test can then be deleted outright with everything still
+  green. That mutation was MISSED until the markers were stripped, and the two
+  behaviour cases that were supposed to catch it had to stop describing what
+  they build and use neutral step text. No behaviour check can see this on its
+  own, since the bug only ever keeps MORE, so it is asserted on the helper.
+- **An unknown topic name KEEPS its section.** A sentinel added to a prompt
+  with no entry in `_TOPICS` must fail loud in `test_contracts`, never quietly
+  delete a section nobody meant to make conditional. The reverse drift is the
+  dangerous one and is pinned too: an action renamed out of a trigger set
+  makes the section droppable for exactly the plans that need it, silently,
+  because dropping is what this mechanism does.
+- **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
+  60% of the sheet sits in no region at all — 55.2% today. That is the check
+  that was missing while the number went from a third to 68%, and it is what
+  forces the next fundamentals section to be a decision: wrap it in a topic, or
+  raise the bound on purpose and say why.
+
+Measured end to end, same three-action mug plan: **60,917 → 54,298 characters,
+10.9%**, and the un-cuttable share **68.0% → 55.2%**. A prose plan is unchanged
+at 82,164 and a fully-marked one at 61,844, because a plan that marks every
+action in the catalog genuinely does need all three sections. The saving is
+biggest exactly where it should be — a simple part, marked — and it compounds:
+6,619 characters across a 90-step phase is about 160,000 tokens a run.
+
+**What this does NOT do.** It cuts the prompt, not the number of calls, and the
+number of calls is what ends these runs — `run_builder` still makes exactly one
+model call per Fusion operation. `instructions.py`, the single-agent
+cheatsheet, carries **no regions at all** and is not trimmed, correctly: that
+loop has no plan and so no focus to trim against.
 
 **The trap here is the call site, again.** Every check written against
 `_builder_instructions`, `builder_view` and `focus_from_plan` passes with

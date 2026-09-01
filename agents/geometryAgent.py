@@ -564,6 +564,7 @@ SHELL (hollow the body, open the top face)
   a list IS correct is ObjectCollection.createWithArray([...]).)
 
 <</recipe>>
+<<topic:attachment>>
 JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   This applies to every attachment there is, not just handles: a lug, a boss,
   a rib, a spout, a foot, a bracket arm. Two solids that merely TOUCH share a
@@ -623,6 +624,8 @@ JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   The second is the load-bearing one. A body count of 1 is what a join between
   two solids that never overlap ALSO produces.
 
+<</topic>>
+<<topic:assembly>>
 SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
   Everything above this line builds ONE solid. A box with a lid, a hinged
   case, a knob on a shaft: each is two or more pieces that are MADE separately
@@ -678,6 +681,8 @@ SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
   0.1 press, 0.2 slip, 0.35 free. `run_action pin_socket` does the pair with
   the clearance and the guards attached.
 
+<</topic>>
+<<topic:cutting>>
 A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
   Every cut is easy to check one way and almost never checked the other: did
   it remove material? Both of the failures below cleared that bar and every
@@ -704,6 +709,7 @@ A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
   under it — one wall thickness up from the base for a shelled vessel — never
   at z=0.
 
+<</topic>>
 PICKING A FACE BY WHICH WAY IT LOOKS
   Three separate steps of one logged run were lost here, so use these exactly.
 
