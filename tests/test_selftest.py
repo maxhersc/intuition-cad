@@ -991,4 +991,88 @@ check("  ...while refusing to be read as verification",
       "Coverage is not verification" in _cov and "history, not code" in _cov)
 
 
-raise SystemExit(report(min_checks=101))
+section("the declared body counts agree with what the actions actually do")
+
+# `fusion_selftest.py` asserts a body count per group, and those numbers are
+# the whole reason the self-test means anything — CLAUDE.md's argument for them
+# is that a count is CERTAIN where a volume would be a guess. But they are
+# hand-written, and until Fusion is open nothing checks them: a group that
+# declares the wrong number either fails on correct code or passes on broken
+# code, and both cost the person who finally runs it.
+#
+# A count is also DERIVABLE, because what each action does to the number of
+# loose bodies in the root follows from the feature operation it performs. So
+# this is `test_knowledge_consistency`'s idiom one file over — a second,
+# independent statement of the same fact, where a disagreement says one of the
+# two is wrong WITHOUT saying which. Today they agree on all sixteen groups.
+#
+# Every action is classified explicitly and the classification is asserted
+# COMPLETE, because the dangerous direction is an unclassified one: it would
+# contribute 0, and a new body-maker modelled as neutral could make a wrong
+# declaration agree. A new action has to be a decision here.
+_MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
+                 "extrude_rectangle", "extrude_polygon", "extrude_ellipse",
+                 "extrude_outline", "revolve_outline", "loft"}
+#: A boolean consumes its tool whichever operation it performs.
+_CONSUMES_ONE = {"combine"}
+_PATTERNS = {"pattern_rectangular", "pattern_circular"}
+_FILES = {"make_component"}
+_UNFILES = {"unfile_component"}
+#: Everything else evolves a body in place — every cut, every finish, the swept
+#: handle (which joins into its target) and the two that state rather than
+#: build: `joint` and `user_parameters`.
+_NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
+            - _FILES - _UNFILES)
+
+check("every catalog action is classified by the model",
+      (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES | _UNFILES
+       | _NEUTRAL) == set(_fa.ids()),
+      "an unclassified action counts as neutral, which would let a wrong "
+      "declared count agree with the model")
+check("  ...and the model names no action the catalog lacks",
+      not (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
+           | _UNFILES) - set(_fa.ids()),
+      str(sorted((_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
+                  | _UNFILES) - set(_fa.ids()))))
+
+
+def _loose_bodies(steps) -> int:
+    """Bodies left in the ROOT after these steps, from the operations alone."""
+    total, filed = 0, {}
+    for action_id, args in steps:
+        if action_id in _MAKES_A_BODY:
+            total += 1
+        elif action_id in _CONSUMES_ONE:
+            total -= 1
+        elif action_id in _PATTERNS:
+            total += (int(args.get("count_x", 1)) * int(args.get("count_y", 1))
+                      if action_id == "pattern_rectangular"
+                      else int(args.get("count", 1))) - 1
+        elif action_id in _FILES:
+            moved = [b for b in str(args.get("body_names", "")).split(",")
+                     if b.strip()]
+            filed[str(args.get("component_name") or "")] = len(moved)
+            total -= len(moved)
+        elif action_id in _UNFILES:
+            total += filed.get(str(args.get("component_name") or ""), 0)
+    return total
+
+
+check("the model would SEE a wrong declaration",
+      _loose_bodies([("extrude_rectangle", {}), ("combine", {})]) == 0,
+      "a body made and a body consumed is zero, not one")
+
+_disagree = []
+for _group in _st.CATALOG_GROUPS:
+    _label, _declared, _steps = _group[0], _group[1], _group[2]
+    _modelled = _loose_bodies(_steps)
+    if _modelled != _declared:
+        _disagree.append(f"{_label[:40]}: declares {_declared}, "
+                         f"the actions imply {_modelled}")
+check(f"all {len(_st.CATALOG_GROUPS)} groups declare what their actions imply",
+      not _disagree,
+      "; ".join(_disagree) + " — one of the two is wrong, and running "
+      "fusion_selftest.py with Fusion open is what says which")
+
+
+raise SystemExit(report(min_checks=106))

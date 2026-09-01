@@ -4844,6 +4844,23 @@ guessed from here and then reported as defects on a real machine, which is the
 false-alarm direction this file has already been burned by three times over
 document identity. A count is structural.
 
+**And the declared counts are now cross-checked without Fusion.** They are
+hand-written, and until Fusion is open nothing checked them: a group that
+declares the wrong number either fails on correct code or passes on broken
+code, and both cost the person who finally runs it. A count is also
+DERIVABLE, because what each action does to the number of loose bodies in the
+root follows from the feature operation it performs — so `test_selftest` walks
+every group and compares. That is `test_knowledge_consistency`'s idiom one
+file over: a second, independent statement of the same fact, where a
+disagreement says one of the two is wrong **without saying which**, and
+running the self-test with Fusion open is what settles it. All sixteen groups
+agree today. Every action is classified explicitly and the classification is
+asserted COMPLETE, because the dangerous direction is an unclassified one: it
+would count as neutral, and a new body-maker modelled that way could make a
+wrong declaration agree. Both mutations fail the suite — a group's count
+changed, and an action moved out of the body-makers as if its template had
+switched to a join.
+
 `tests/test_selftest.py` proves it against the fake in both directions — a
 `split` flavour where every action reports success and the count is wrong, and
 a `nocount` flavour where the measurement never arrives and must be REPORTED
