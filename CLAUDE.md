@@ -2033,6 +2033,17 @@ what it was load-bearing for.
   now and only the RENDERING is written out, so a field added to `_body_info`
   fails `test_contracts` until somebody decides what it looks like in the
   prompt — which is exactly the decision that was skipped.
+  **Extended to the other three collections**, because `_body_info` is not
+  where the next gap turned up: `_joint_info` had exported `is_suppressed`
+  since assemblies landed with nothing reading it (see **A suppressed joint
+  is a joint to every check** below). One collection swept and three not is
+  the hand-written list again, one level up. The key scan reads **three**
+  forms, because these build their dicts three ways — a literal, an
+  `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs. A scan
+  reading only the first comes back EMPTY for all three and every check below
+  it passes vacuously; one reading only the first two silently drops
+  `occurrence_one` and `occurrence_two`, which is half of what a joint IS.
+  Both are mutations that fail.
   Two tiers, and the split is the point rather than an exemption.
   A MEASUREMENT is a field some check or rubric acts on, and one nothing
   reads is this gap again; DESCRIPTION (`name`, `volume_cm3`, `is_solid`,
@@ -3457,6 +3468,73 @@ replan on a hypothesis — the argument `_spec_conflict_findings` and
   POSITIVE numbers, correct for every other caller and fatal here, since zero
   is precisely the value being caught. Going through it made the check silent
   on the exact defect it was written for.
+
+### A suppressed joint is a joint to every check, and the assembly is frozen
+
+Sweeping the state export for fields nothing reads — the `top_opening_mm2`
+shape — turned up three in the assembly half, and they are three different
+answers.
+
+**`is_suppressed` was the gap.** `_assembly_findings` reports a plan that
+names `[joint]` and built none; a design holding ONE joint with Fusion's
+suppression flag set passes that branch, and every other measurement here
+passes it too, because the bodies are exactly the shapes they were asked to
+be. The parts are filed, the joint exists, and nothing may move. It is the
+one field that decides whether an assembly is an assembly, and it had been
+exported and printed since assemblies landed with no check reading it.
+
+Certain rather than heuristic — Fusion states suppression outright, so there
+is no threshold and no inference — and **advisory anyway**, because the tier
+is set by the record and no logged run has ever built an assembly. Named
+only when EVERY joint is suppressed: a mechanism may legitimately carry a
+switched-off joint beside working ones (an alternate constraint, a joint kept
+for a variant), and reporting that is a fault found in an assembly that moves
+perfectly well. All five mutations fail `tests/test_design_checks.py`,
+including the one that matters most — firing when ANY joint is suppressed —
+and the two that read an absent or `None` flag as suppressed, which would
+report every assembly built through an older bridge as frozen.
+
+**`origin_mm` is the opposite finding, and the comment was the defect.**
+`_component_info` said in its own words that *"two components both reporting
+the origin is the signature of an assembly that was created and never
+positioned"*. That is backwards for the way this system builds: **eleven
+catalog actions place their own geometry by a z coordinate**, and
+`make_component`'s offset call is guarded by `dx or dy or dz` because
+Fusion's parametric mode can refuse it outright — so the ORDINARY, CORRECT
+path files parts that are already in the right place and leaves every
+occurrence transform at the identity. A check written on that signature
+reports a fault in every correct assembly this system can make, which is the
+failure this file guards hardest against. The comment is corrected and a
+false-positive case pins it, so the check it invited cannot be added by
+someone reading the old sentence.
+
+**`edge_count` is the third, and it is genuinely description.** Exported,
+printed, read by nobody, because `_genus` counts the edges itself. That is
+what forced the measurement/description split below.
+
+### The two lists named the same part differently
+
+Found in the same sweep, in `format_state_for_prompt` rather than in a check.
+The Parts list was labelled by `component_name` and the Joints list states
+its ends as `occurrence_one`/`occurrence_two`, which are occurrence names —
+so two adjacent lists named the same part `LidUnit` and `LidUnit:1`, and a
+reader could not match a joint's end to the part it moves. Worse for the case
+the export is explicit about: **a component instanced twice is two physical
+parts** and printed the SAME label twice, while the joints told them apart.
+Both the state text and `_assembly_findings`' empty-part sentence now name
+the occurrence.
+
+The fixture is why this survived. `GOOD_PARTS` carries no `name` key at all,
+so the fallback fires and the check passes whichever field is read — the
+vacuity this file keeps recording. The case that catches it is a component
+instanced twice with one instance empty, where naming the component cannot
+say which.
+
+**And the Joints list was nested inside `if components:`**, so a state
+carrying joints and no components dropped every one of them in silence. The
+joints are the half of an assembly no measurement of the bodies can recover,
+which is the entire argument for exporting them; five checks fail when it is
+re-nested.
 
 ### What is NOT true of this yet
 

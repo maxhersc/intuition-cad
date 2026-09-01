@@ -190,6 +190,77 @@ for _field, _phrase in (("base_footprint_mm2", "base "),
                                   "max": [41.0, 42.0, 95.0]},
               "face_count": 7, "edge_count": 19, _field: None}]}))
 
+# THE SAME SWEEP OVER THE OTHER THREE COLLECTIONS, because `_body_info` is
+# not where the next gap turned up. `_joint_info` has exported
+# `is_suppressed` since assemblies landed and nothing read it — a design
+# whose only joint is switched off held a joint by every test in
+# `_assembly_findings` and could not move. One collection swept and three
+# not is the hand-written list again, one level up.
+#
+# These build their dicts by assignment (`info["name"] = ...`) rather than
+# as literals, so the key scan has to read both forms; a scan that read only
+# the literal form comes back EMPTY here and every check below it passes
+# vacuously, which is the shape this suite exists to catch.
+_COLLECTIONS = {
+    "_sketch_info": ("sketches", {
+        "name": "BaseProfile", "plane": "XZ", "profile_count": 1,
+        "curve_count": 4, "is_visible": False,
+        "curves": {"lines": 3, "arcs": 1}, "open_ends": 2,
+        "profile_areas_mm2": [1686.44]}, {
+        "name": "BaseProfile", "plane": "XZ", "profile_count": "1 profile",
+        "curve_count": "4 curves", "is_visible": "(hidden)",
+        "curves": "3 lines", "open_ends": "2 LOOSE END",
+        "profile_areas_mm2": "1686.44"}),
+    # `component_name` is deliberately NOT in the rendering table: the parts
+    # list is labelled by the OCCURRENCE, because that is the name a joint
+    # states its ends with and a component instanced twice would otherwise
+    # print the same label for two different parts. It is exported so a
+    # reader can tell which component an occurrence is an instance of.
+    "_component_info": ("components", {
+        "name": "LidUnit:1", "component_name": "LidUnit", "body_count": 2,
+        "origin_mm": [0.0, 0.0, 88.5], "is_grounded": True}, {
+        "name": "LidUnit:1", "body_count": "2 bodies", "origin_mm": "88.5",
+        "is_grounded": "GROUNDED"}),
+    "_joint_info": ("joints", {
+        "name": "LidHinge", "motion": "revolute",
+        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
+        "is_suppressed": True}, {
+        "name": "LidHinge", "motion": "revolute",
+        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
+        "is_suppressed": "SUPPRESSED"}),
+}
+#: The one field emitted and deliberately not printed, with its reason.
+#: Kept as a named set rather than by loosening the comparison, so adding to
+#: it is a decision somebody makes rather than a check quietly going quiet.
+_DESCRIBED_ELSEWHERE = {"component_name"}
+
+for _fn, (_key, _sample, _want) in sorted(_COLLECTIONS.items()):
+    _src = ADDIN_SRC[ADDIN_SRC.index(f"def {_fn}"):]
+    _src = _src[:_src.index("\ndef ")]
+    # THREE forms, because these build their dicts three ways: a literal,
+    # an `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs.
+    # A scan that read only the first comes back EMPTY here and every check
+    # below passes vacuously; one that read only the first two silently
+    # dropped `occurrence_one`/`occurrence_two`, which is half of what a
+    # joint IS.
+    _keys = (set(re.findall(r'"([a-z0-9_]+)"\s*:', _src))
+             | set(re.findall(r'info\["([a-z0-9_]+)"\]', _src))
+             | set(re.findall(r'\(\s*"([a-z0-9_]+)"\s*,\s*"[A-Za-z]', _src)))
+    check(f"{_fn} still emits a full set of fields",
+          len(_keys) >= 5, sorted(_keys))
+    check("  ...and the rendering table covers exactly them",
+          set(_want) <= _keys and _keys - set(_want) <= _DESCRIBED_ELSEWHERE,
+          f"only in add-in {sorted(_keys - set(_want))}, "
+          f"only in table {sorted(set(_want) - _keys)}")
+    _line = llm.format_state_for_prompt({_key: [_sample]})
+    for _field, _phrase in sorted(_want.items()):
+        check(f"`{_field}` is printed", _phrase in _line, _line[:400])
+    # And a collection the add-in cannot report must render as it always
+    # did rather than as an empty one — `absent` is not `[]`, the D0 rule.
+    check(f"an absent `{_key}` prints nothing at all",
+          _key.rstrip("es").capitalize() not in llm.format_state_for_prompt(
+              {"bodies": []}) or _key == "sketches")
+
 # Not a body field — fillets are features, so this one is exported alongside
 # the timeline. Same contract though: an add-in that stops writing it makes
 # design_checks' D7 comparison inert, and nothing else would say so.
@@ -1496,4 +1567,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=390))
+raise SystemExit(report(min_checks=405))

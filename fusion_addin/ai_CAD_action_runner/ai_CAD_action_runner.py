@@ -693,9 +693,20 @@ def _component_info(occurrence):
         info["body_count"] = len(_occurrence_bodies(occurrence))
     except Exception:
         info["body_count"] = None
-    # Where the part sits in the assembly. A mechanism is parts in DIFFERENT
-    # places; two components both reporting the origin is the signature of an
-    # assembly that was created and never positioned.
+    # Where the part sits in the assembly.
+    #
+    # DO NOT READ TWO PARTS AT THE ORIGIN AS A DEFECT. This comment used to
+    # call that "the signature of an assembly that was created and never
+    # positioned", which is exactly backwards for the way this system builds:
+    # eleven catalog actions place their own geometry by a z coordinate, and
+    # `make_component`'s offset call is guarded by `dx or dy or dz` because
+    # Fusion's parametric mode can refuse it outright — so the ORDINARY,
+    # CORRECT path files parts that are already in the right place and leaves
+    # every occurrence transform at the identity. A check written on that
+    # signature would report a fault in every correct assembly this system
+    # can make. It is exported as description: it says where a part sits,
+    # which is worth telling whoever reads the state, and it is not evidence
+    # of anything on its own.
     try:
         t = occurrence.transform.translation
         info["origin_mm"] = [round(t.x * 10, 3), round(t.y * 10, 3),

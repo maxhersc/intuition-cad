@@ -991,17 +991,18 @@ def format_state_for_prompt(state: dict | None) -> str:
                 bits.append("GROUNDED")
             if c.get("body_count") == 0:
                 bits.append("— EMPTY, no geometry in this part")
-            lines.append(f"  • {c.get('component_name', c.get('name', '?'))}: "
-                         + ", ".join(bits))
-        if joints:
-            lines.append(f"Joints ({len(joints)}):")
-            for j in joints:
-                motion = j.get("motion") or "?"
-                lines.append(
-                    f"  • {j.get('name', '?')}: {j.get('occurrence_one', '?')} "
-                    f"<-{motion}-> {j.get('occurrence_two', '?')}"
-                    + ("  (SUPPRESSED)" if j.get("is_suppressed") else ""))
-        else:
+            # LABELLED BY THE OCCURRENCE, never by the component. A joint
+            # states its ends as occurrence names (`LidUnit:1`), and this
+            # list printed component names (`LidUnit`) — two adjacent lists
+            # naming the same part differently, so a reader cannot match a
+            # joint's end to the part it moves. Worse for the case the
+            # export is explicit about: a component instanced twice is two
+            # physical parts and printed the SAME label twice, while the
+            # joints told them apart. The occurrence name is the identifier
+            # everything else in this section already uses.
+            label = c.get("name") or c.get("component_name") or "?"
+            lines.append(f"  • {label}: " + ", ".join(bits))
+        if not joints:
             # The case worth naming: parts exist and nothing says how they
             # relate, which is an assembly that has been modelled and not
             # designed. Said only when there is more than one part, since a
@@ -1010,6 +1011,21 @@ def format_state_for_prompt(state: dict | None) -> str:
                 lines.append(
                     "Joints: none — the parts have no stated relationship, so "
                     "nothing says which of them moves or how")
+
+    # OUTSIDE the parts block. This used to be nested under it, so a state
+    # carrying joints and no components dropped every one of them in
+    # silence — and the joints are the half of an assembly no measurement of
+    # the bodies can recover, which is the whole argument for exporting them.
+    if joints:
+        lines.append(f"Joints ({len(joints)}):")
+        for j in joints:
+            motion = j.get("motion") or "?"
+            lines.append(
+                f"  • {j.get('name', '?')}: {j.get('occurrence_one', '?')} "
+                f"<-{motion}-> {j.get('occurrence_two', '?')}"
+                + ("  (SUPPRESSED — this joint holds no degrees of freedom, "
+                   "so these parts do not actually move)"
+                   if j.get("is_suppressed") else ""))
 
     sketches = state.get("sketches", [])
     if sketches:

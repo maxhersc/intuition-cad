@@ -2717,7 +2717,12 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
             "pieces. Check the make_component steps actually ran.",
             blocking=False))
     elif components:
-        empty = [c.get("component_name") or c.get("name") or "?"
+        # NAMED BY THE OCCURRENCE, matching the state text. This read the
+        # component name while `format_state_for_prompt` prints the
+        # occurrence, so a finding said "LidUnit" about a line reading
+        # "LidUnit:1" — and where a component is instanced twice, only one
+        # of the two is empty and the component name cannot say which.
+        empty = [c.get("name") or c.get("component_name") or "?"
                  for c in components if c.get("body_count") == 0]
         if empty:
             findings.append(Finding(
@@ -2747,6 +2752,36 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
             "merely touch are two parts that touch — the motion is the one "
             "thing no measurement of the geometry can recover.",
             blocking=False))
+    elif "joint" in wanted and joints:
+        # A SUPPRESSED JOINT COUNTS AS A JOINT to every test above, and a
+        # design whose only joint is switched off is a mechanism that does
+        # not move while reporting that it does. The add-in has exported
+        # `is_suppressed` since assemblies landed and nothing read it — the
+        # `top_opening_mm2` shape, on the one field that decides whether an
+        # assembly is an assembly.
+        #
+        # Certain rather than heuristic: Fusion states it outright, so there
+        # is no threshold and no inference. What keeps it ADVISORY is the
+        # record, not the confidence — no logged run has built an assembly at
+        # all, which is this file's own tiering rule.
+        #
+        # Named ONLY when every joint is suppressed. A mechanism may
+        # legitimately carry one switched-off joint beside working ones
+        # (an alternate constraint, a joint kept for a variant), and
+        # reporting that would be a fault found in a working assembly.
+        live = [j for j in joints if not j.get("is_suppressed")]
+        if not live:
+            which = ", ".join(j.get("name") or "?" for j in joints)
+            findings.append(Finding(
+                "D9",
+                f"every joint in this design is SUPPRESSED ({which}), so the "
+                f"assembly is frozen: the parts are filed, the joint exists, "
+                f"and nothing may actually move. The plan asked for motion "
+                f"with [joint], and a suppressed joint holds no degrees of "
+                f"freedom — every other measurement here passes it, because "
+                f"the bodies are exactly the shapes they were asked to be. "
+                f"Unsuppress it, or remake the joint.",
+                blocking=False))
     return findings
 
 
