@@ -674,7 +674,7 @@ shown, most of them stale. That run went from about a minute per call at step 5
 to **twelve minutes at step 19**, and was abandoned there. History now carries
 `llm.state_digest()` — a line of body names, volumes and counts, which is what
 "what changed" actually needs — and every step's entry is roughly **half** the
-size, ~25 000 characters saved at the 40-step cap. Steps recorded without a
+size, ~25 000 characters saved over 40 steps. Steps recorded without a
 digest, and the `pause` step whose `state_text` is the user's *answer* rather
 than a state, still render in full.
 
@@ -694,7 +694,7 @@ attempt's dead ends — **the last `HISTORY_FULL_STEPS` (8) keep theirs whatever
 their status**, and an older step that *succeeded* keeps its thought, result,
 output and digest and loses only the source. What a superseded success has to
 carry is that it happened and what it left behind; the digest is that. Worth
-**10 136 characters at the 40-step cap, 14% of the whole prompt** and 29% of
+**10 136 characters at step 40, 14% of the whole prompt** and 29% of
 the history.
 That window is set from what reads it, not chosen: `_retry_block` escalates at
 `STUCK_AFTER_FAILURES` (3) and `_stall_reason` stops at 5, so 8 is past both.
@@ -717,8 +717,12 @@ that module.
 builds ended on 5+ consecutive failed scripts, one spending 19 steps on a
 single fillet, and a rebuild then started a fresh 40-step builder regardless —
 a worst case of 240 agent calls for one phase. See **Builder reliability**
-below: `_stall_reason` and `MAX_PHASE_BUILDER_STEPS` cut that to 60, and a
-build that has proved it cannot execute now stops instead of buying more.
+below: `_stall_reason` and `MAX_PHASE_BUILDER_STEPS` bound the whole phase
+rather than each attempt, and a build that has proved it cannot execute now
+stops instead of buying more. (Both figures in that sentence used to be
+written out and both went stale at the 2026-08-19 raise; the constants are
+pinned against the code by `test_contracts` now, for the reason the section
+on prompt sizes gives.)
 
 **The two interlock, and the same run shows both.** The dead tail is what
 carried `20260728_224517` out to step 19 at all; the bloat is what made step 19
@@ -993,7 +997,7 @@ account that will use it.
 
 ## The run stops itself — every other budget in this system counts steps
 
-**`MAX_PHASE_BUILDER_STEPS` is 60, the builder loop caps at 40, and
+**`MAX_PHASE_BUILDER_STEPS` is 90, the builder loop caps at 60, and
 `MAX_DESIGN_REVISIONS`, `MAX_REVIEW_ITERATIONS`, `MAX_ACTION_BOUNCES` and
 `MAX_RESEARCH_STEPS` all count rounds. Not one of them counts a second**, and
 the section above this one is entirely about seconds being what ends these
@@ -1355,6 +1359,38 @@ runs could group, and the question these exist to answer — is the planner
 marking at all — is answered either way.
 
 `AI_CAD_LEDGER=0` turns it off.
+
+### The numbers this file states about itself are pinned now
+
+Two of them were wrong. This section opened by giving the phase cap as 60 and
+the builder loop as 40 while the code held **90** and **60** — both
+stale since the 2026-08-19 raise, which this file records **elsewhere in the
+same breath**. So one section argued its arithmetic from 60 steps and another
+tabulated 90, and which figure a reader took depended on where they opened it.
+The prompt sizes were pinned after going stale the same way; the constants
+were pinned by nothing.
+
+`test_contracts` derives the list rather than holding one: every ALL-CAPS name
+this file writes in backticks that resolves to a NUMBER on one of the eight
+modules is checked against every figure stated for it — **14 claims across 12
+constants** today. A constant added later is covered the day it is first
+mentioned here, which is the property the hand-written lists in this suite
+kept failing to have.
+
+Only two claim shapes are matched, `` `NAME` is 5 `` and `` `NAME` (5) ``, and
+that narrowness is deliberate: this file is full of derived arithmetic
+(*"90 × 50.8 = 4572"*), and a scan for any number near a name would report a
+correct calculation as a stale constant. Both directions are mutations that
+fail — the original drift put back, and the code moving while the prose does
+not.
+
+Historical figures are left alone and should be. *"ran the full 40-step cap"*
+describes a run that happened under a 40-step cap and is still true; what was
+wrong was the present tense. The check cannot tell those apart — it caught
+this section's own QUOTATION of the stale sentence, which is why the wrong
+figures are described here rather than quoted with the name in backticks.
+Read that as the tolerance it is: a claim written in the pinned shape is
+asserted to be current, so a historical one has to be written some other way.
 
 ## The benchmark had no held-out set, and everything had been tuned against it
 

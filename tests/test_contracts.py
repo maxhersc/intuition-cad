@@ -21,7 +21,10 @@ import re
 from _harness import ROOT, check, report, section
 
 import agents
+import budget
 import design_checks
+import ledger
+import lessons
 import llm
 import pipeline
 
@@ -1543,6 +1546,53 @@ check("  ...while the DEFAULT is still the repository's own tree",
       "the fallback path is what a real run uses")
 
 
+section("the budget constants CLAUDE.md states are the ones the code has")
+
+# THE SAME LESSON ON THE NUMBERS BESIDE THE PROMPT SIZES, and it was live:
+# CLAUDE.md said "`MAX_PHASE_BUILDER_STEPS` is 60, the builder loop caps at
+# 40" while the code held 90 and 60. Both went stale at the 2026-08-19 raise
+# — which the file records elsewhere in the same breath — so one section
+# argued from 60 steps and another tabulated 90, and the arithmetic that
+# decides how the run budget is spent was drawn from whichever the reader
+# happened to open. Pinned by nothing until now.
+#
+# Derived, not listed: every ALL-CAPS name the file writes in backticks that
+# resolves to a NUMBER on one of these modules is checked against every
+# figure the file states for it. A constant added later is covered the day
+# CLAUDE.md first mentions it, which is the property the hand-written lists
+# in this suite kept failing to have.
+_CLAUDE_DOC = (ROOT / "CLAUDE.md").read_text()
+_CONST_MODULES = (pipeline, llm, design_checks, budget, lessons, research,
+                  ledger, _catalog)
+_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
+_resolved = {}
+for _n in sorted(_named):
+    for _mod in _CONST_MODULES:
+        _v = getattr(_mod, _n, None)
+        if isinstance(_v, (int, float)) and not isinstance(_v, bool):
+            _resolved[_n] = (_mod.__name__, _v)
+            break
+check("CLAUDE.md still names constants this can resolve",
+      len(_resolved) >= 10,
+      f"{len(_resolved)} of {len(_named)} — an extractor that finds nothing "
+      f"asserts nothing")
+# Two claim shapes, and only these two: "`NAME` is 5" and "`NAME` (5)".
+# Deliberately NOT a scan for any number near the name — the file is full of
+# derived arithmetic ("90 x 50.8 = 4572"), and matching those would report a
+# correct calculation as a stale constant.
+_CLAIMS = 0
+for _n, (_where, _v) in sorted(_resolved.items()):
+    for _pat in (rf"`{_n}`\s+is\s+\*?\*?(\d+(?:\.\d+)?)",
+                 rf"`{_n}`\s*\((\d+(?:\.\d+)?)\)"):
+        for _said in re.findall(_pat, _CLAUDE_DOC):
+            _CLAIMS += 1
+            check(f"CLAUDE.md's figure for {_n} is the code's",
+                  float(_said) == float(_v),
+                  f"the file says {_said}, {_where} has {_v}")
+check("the file really does state figures for them",
+      _CLAIMS >= 8, f"{_CLAIMS} claims matched — no claims, no check")
+
+
 section("the prompt sizes CLAUDE.md states are measurements, not memories")
 
 # This is the file's own lesson applied to the file's own numbers. The section
@@ -1591,4 +1641,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=415))
+raise SystemExit(report(min_checks=430))
