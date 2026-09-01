@@ -499,6 +499,89 @@ def _dims_pinned(requirements) -> bool:
     return False
 
 
+#: The two design modes a plan can be in. ORIGINAL is everything this system
+#: has ever done: design the best member of a family, from the knowledge's own
+#: proportion bands and derivations. REPLICA is reproducing a SPECIFIC object
+#: that already exists, where the proportions are facts about that object and
+#: not choices the planner gets to make.
+FIDELITIES = ("original", "replica")
+
+
+def _fidelity(intent) -> str:
+    """Which mode this plan says it is in. Absent means `original`.
+
+    DEFAULTING TO ORIGINAL IS WHAT MAKES THIS SAFE TO ADD. Every plan in the
+    logged record predates the field, and reading a missing value as `replica`
+    would switch the family bands off for the entire history at once.
+    """
+    if not isinstance(intent, dict):
+        return FIDELITIES[0]
+    value = intent.get("fidelity")
+    if not isinstance(value, str):
+        return FIDELITIES[0]
+    return value.strip().lower()
+
+
+def _fidelity_findings(intent: dict, evidenced: bool) -> list[Finding]:
+    """Is this plan reproducing something, and does the run hold the evidence?
+
+    WHY THE MODE EXISTS AT ALL. Every mechanism in this file is built to design
+    an ORIGINAL object: `PROPORTION_LIBRARY`'s bands, the derivations, EARN
+    EVERY FEATURE, and SIGNATURE_MOVES' "one signature, not five". They are all
+    right for "design a good mug" and all wrong for "make me a Coca-Cola
+    bottle", which is not a design decision at any point — it is a specific
+    artifact with a published specification, whose proportions are facts and
+    whose details are numerous on purpose. Asked for that, the knowledge argued
+    the planner OUT of the very features the request was about.
+
+    WHY THE SOFTENING IS EVIDENCED RATHER THAN DECLARED, which is the whole of
+    the design here. `replica` relaxes the family bands, so a mode a plan could
+    simply assert would be a free escape from every proportion rule in the
+    system — declare it, and a 400 mm mug stops being a finding. Nothing about
+    the WORD is evidence. What is evidence is that the harness fetched
+    something: a research fact it checked against the page text itself, a
+    photograph it downloaded and decoded in this run, or an image the user
+    attached. So the softening is gated on the RUN holding one of those, and a
+    plan declaring `replica` into an empty run buys nothing at all — which
+    means there is no incentive to declare it falsely and no need to block it.
+    That is `research.py`'s own discipline one tier up: the harness does the
+    checking and the claim is worth what the evidence behind it is worth.
+
+    An unrecognised value BLOCKS, on instruction-following grounds rather than
+    judgement — the same footing `_signature_findings` stands on. Downstream
+    cannot tell which mode "faithful-ish" means, and guessing at it is how a
+    plan ends up judged by rules nobody chose.
+    """
+    findings: list[Finding] = []
+    raw = intent.get("fidelity")
+    if raw is None:
+        return findings
+    if not isinstance(raw, str) or _fidelity(intent) not in FIDELITIES:
+        findings.append(Finding(
+            "D9",
+            f"design_intent.fidelity is {raw!r}. It is one of "
+            f"{', '.join(FIDELITIES)} — `original` designs the best member of "
+            f"the family from the knowledge's own proportions, `replica` "
+            f"reproduces a specific object that already exists. Nothing "
+            f"downstream can tell which set of rules to judge this plan by "
+            f"until it says.",
+            blocking=True))
+        return findings
+    if _fidelity(intent) == "replica" and not evidenced:
+        findings.append(Finding(
+            "D0",
+            "This plan says it is a REPLICA of a specific object and nothing "
+            "in this run has looked at one — no checked research fact, no "
+            "fetched or attached photograph. The family proportion bands "
+            "therefore still apply to it, because the only thing that can "
+            "outrank them is evidence about the object itself. Give the brief "
+            "a link or a product name so the research stage has something to "
+            "fetch, attach a photograph with /image, or plan this as "
+            "`original` and design it from the knowledge.",
+            blocking=False))
+    return findings
+
+
 def _prose_key(text) -> str:
     """Normalise an intent sentence down to the words the planner chose.
 
@@ -770,7 +853,8 @@ def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
 # check_plan — before the build, where form can still change
 # ═══════════════════════════════════════════════════════════════════════════
 
-def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Finding]:
+def check_plan(plan: dict | None, requirements: dict | None = None,
+               *, evidenced: bool = False) -> list[Finding]:
     """Measure a plan against the design knowledge. Needs no Fusion, no render.
 
     This is the check the design gate never had. The gate is the only review
@@ -818,7 +902,20 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
-    pinned = _dims_pinned(requirements)
+    if well_formed:
+        findings += _fidelity_findings(intent, evidenced)
+    # WHAT OUTRANKS THE FAMILY TABLE, and the clause that says so. Two things
+    # can: a size the user gave, and a real object the harness has actually
+    # looked at. Nothing else — a plan simply DECLARING itself a replica
+    # changes nothing here, which is what stops the mode being a free escape
+    # from every proportion rule in the file.
+    authority = ""
+    if _dims_pinned(requirements):
+        authority = "the brief pins the size, so this is the user's call"
+    elif _fidelity(intent) == "replica" and evidenced:
+        authority = ("this plan is a REPLICA and the run holds evidence about "
+                     "the object itself, which outranks the family table")
+    pinned = bool(authority)
 
     envelope = _envelope(intent)
     if envelope is None:
@@ -831,7 +928,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
                 "the orientation the part actually stands in.",
                 blocking=True))
     else:
-        findings += _envelope_findings(envelope, fam_name, fam, pinned, intent)
+        findings += _envelope_findings(envelope, fam_name, fam, pinned, intent,
+                                       authority)
 
     findings += _step_findings(_steps_text(plan), fam_name, fam)
     findings += _parameters_shape_findings(plan)
@@ -2133,7 +2231,7 @@ def _attachment_findings(plan, intent: dict, envelope,
 
 
 def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
-                       intent: dict) -> list[Finding]:
+                       intent: dict, authority: str = "") -> list[Finding]:
     findings: list[Finding] = []
     width, depth, height = envelope["width"], envelope["depth"], envelope["height"]
     # A handle, spout or lug widens ONE axis, so the smaller of width/depth is
@@ -2163,7 +2261,7 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
                     f"Envelope gives H/Ø = {ratio:.2f} ({height:g} tall over "
                     f"{across:g} across). The {fam_name} entry allows "
                     f"{band[0]:.2f}–{band[1]:.2f}"
-                    + (", and the brief pins the size, so this is the user's call."
+                    + (f", and {authority}."
                        if pinned else
                        ". Nothing in the brief asks for that, so it is D9."),
                     blocking=not pinned))

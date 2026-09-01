@@ -2633,4 +2633,88 @@ check("check_geometry actually runs it", bool(_crease(_creased)),
       str([f.text[:50] for f in _creased]))
 
 
+section("a plan reproducing a real object, and what that is allowed to outrank")
+# Every mechanism in this file is built to design an ORIGINAL member of a
+# family: the proportion bands, the derivations, EARN EVERY FEATURE, ONE
+# SIGNATURE. None of it fits "make me a Coca-Cola bottle", which is not a
+# design decision at any point — it is a specific artifact whose proportions
+# are facts and whose details are numerous on purpose. Asked for that, the
+# knowledge argued the planner OUT of the features the request was about.
+
+
+def _fid(fidelity=None, archetype="vase", envelope=(60, 60, 300)):
+    """A plan whose H/Ø is outside its family's band on purpose.
+
+    A Vase is 2.00–2.86 and this is 5.0, so the ratio band BLOCKS unless
+    something outranks it. That is the lever under test — the height and
+    diameter notes are advisory whatever happens, so a fixture built on those
+    would pass with the whole mechanism deleted.
+    """
+    return plan(archetype=archetype, envelope=envelope,
+                **({"fidelity": fidelity} if fidelity is not None else {}))
+
+
+def _ratio(findings):
+    return [f for f in findings if "H/Ø" in f.text]
+
+
+check("a plan with no fidelity at all is judged exactly as it always was",
+      _ratio(check_plan(_fid()))
+      and _ratio(check_plan(_fid()))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid()))]))
+# DECLARING IT BUYS NOTHING, which is the whole design. A mode a plan could
+# simply assert would be a free escape from every proportion rule in the file.
+check("declaring `replica` into a run that looked at nothing changes nothing",
+      _ratio(check_plan(_fid("replica")))
+      and _ratio(check_plan(_fid("replica")))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("replica")))]))
+check("  ...and it is REPORTED as unevidenced rather than passing quietly",
+      any(f.code == "D0" and "REPLICA" in f.text
+          for f in check_plan(_fid("replica"))),
+      str([(f.code, f.text[:50]) for f in check_plan(_fid("replica"))]))
+check("  ...as a note, not a block: an unevidenced replica is still buildable",
+      not [f for f in check_plan(_fid("replica"))
+           if f.blocking and "REPLICA" in f.text])
+# EVIDENCE is what outranks the table, and only evidence.
+_ev = check_plan(_fid("replica"), evidenced=True)
+check("a replica the run holds evidence for softens the band to a note",
+      _ratio(_ev) and not _ratio(_ev)[0].blocking,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...saying WHY, so the reader can disagree with the reason",
+      _ratio(_ev) and "outranks the family table" in _ratio(_ev)[0].text,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...and the unevidenced note is gone once there is evidence",
+      not [f for f in _ev if f.code == "D0" and "REPLICA" in f.text])
+# Evidence alone is not the lever either — an ORIGINAL plan in a run with a
+# reference photo is still designing from the knowledge, and the bands still
+# hold. Without this the check would pass on the evidence flag alone.
+check("evidence without the mode changes nothing",
+      _ratio(check_plan(_fid("original"), evidenced=True))
+      and _ratio(check_plan(_fid("original"), evidenced=True))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("original"),
+                                                   evidenced=True))]))
+check("  ...and neither does no mode at all",
+      _ratio(check_plan(_fid(), evidenced=True))
+      and _ratio(check_plan(_fid(), evidenced=True))[0].blocking)
+# A VALUE NOBODY CAN READ blocks, on instruction-following grounds — the
+# footing `_signature_findings` stands on. Downstream cannot tell which set of
+# rules to judge the plan by, and guessing is how a plan is measured against
+# rules nobody chose.
+for _bad in ("faithful-ish", "REPLICA-ish", "", 3, ["replica"]):
+    _found = [f for f in check_plan(_fid(_bad)) if "fidelity" in f.text]
+    check(f"a fidelity of {_bad!r} is refused, naming the two words",
+          len(_found) == 1 and _found[0].blocking
+          and "original, replica" in _found[0].text,
+          str([(f.code, f.blocking, f.text[:60]) for f in _found]))
+check("  ...and an unreadable one does not ALSO soften the band it cannot read",
+      _ratio(check_plan(_fid("faithful-ish"), evidenced=True))
+      and _ratio(check_plan(_fid("faithful-ish"), evidenced=True))[0].blocking)
+# Case and whitespace are the planner's, not the protocol's.
+for _ok in ("replica", "Replica", "  REPLICA  "):
+    check(f"{_ok!r} is read as the mode it plainly is",
+          not _ratio(check_plan(_fid(_ok), evidenced=True))[0].blocking
+          and not [f for f in check_plan(_fid(_ok)) if "fidelity is" in f.text],
+          str([(f.code, f.text[:50]) for f in check_plan(_fid(_ok))]))
+
+
 raise SystemExit(report(min_checks=440))

@@ -16,12 +16,13 @@ Also covers the state formatting that makes a cone distinguishable from a mug.
 
 import json
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import agents.designPlannerAgent
 import design_checks
 import llm
 import pipeline
+import research
 
 
 def _raises(call) -> bool:
@@ -468,5 +469,128 @@ check("bodies with neither field still format",
       "MainBody" in llm.format_state_for_prompt({
           "bodies": [{"name": "MainBody", "volume_cm3": 1.0, "is_solid": True,
                       "bounding_box_mm": {"min": [0, 0, 0], "max": [1, 1, 1]}}]}))
+
+section("a replica's evidence comes from the RUN, not from the plan saying so")
+# THE CALL SITE, which every check in test_design_checks passes without: they
+# all pass `evidenced=` themselves, so reverting `stage_design_gate` to the
+# default False leaves the whole module green while the mechanism is dead.
+# This drives the real gate and reads the finding it actually produced.
+#
+# A Vase whose H/Ø is 5.0 against a 2.00–2.86 band, so the ratio check BLOCKS
+# unless something outranks it — the height and diameter notes are advisory
+# whatever happens, so a fixture built on those would prove nothing.
+REPLICA_PLAN = json.loads(json.dumps(PLAN))
+REPLICA_PLAN["design_intent"].update({
+    "archetype": "A Coca-Cola contour bottle, reproduced",
+    "fidelity": "replica",
+    "envelope_mm": {"width": 60, "depth": 60, "height": 300}})
+
+
+def _gate_findings(*, photo=None, research=None, fidelity="replica"):
+    """Run the real gate once and return what the arithmetic said."""
+    seen = []
+    real_check = design_checks.check_plan
+
+    def spy(plan, requirements=None, **kw):
+        out = real_check(plan, requirements, **kw)
+        seen.append((kw.get("evidenced"), out))
+        return out
+
+    started = json.loads(json.dumps(REPLICA_PLAN))
+    if fidelity is None:
+        started["design_intent"].pop("fidelity", None)
+    else:
+        started["design_intent"]["fidelity"] = fidelity
+    local = pipeline.PipelineContext(brief="make me a Coca-Cola bottle")
+    local.requirements = {"part": "bottle"}
+    local.plan = started
+    local.reference_image = photo
+    local.research = research
+    design_checks.check_plan = spy
+    try:
+        SCRIPT["designReviewAgent"] = [{"thought": "t", "tool": "verdict",
+                                        "pass": True, "issues": []}]
+        SCRIPT["designPlannerAgent"] = [started, started]
+        pipeline.stage_design_gate(local, lambda *a, **k: None)
+    finally:
+        design_checks.check_plan = real_check
+    return seen[0] if seen else (None, [])
+
+
+_flag, _found = _gate_findings()
+check("the gate tells check_plan what the run actually holds",
+      _flag is False, f"evidenced={_flag!r} — the parameter must be passed, "
+                      f"and for an empty run it is False")
+check("  ...so an unevidenced replica still meets the family band",
+      any("H/Ø" in f.text and f.blocking for f in _found),
+      str([f.text[:50] for f in _found]))
+
+# A PHOTOGRAPH THE HARNESS HOLDS is evidence. Pointed at a file that exists,
+# because `ref_photo` checks — a path to a file that has since gone must not
+# count, which is the same care `_attach_researched_photo` already takes.
+_here = ROOT / "requirements.txt"
+_flag, _found = _gate_findings(photo=_here)
+check("an attached reference photograph is evidence",
+      _flag is True, f"evidenced={_flag!r}")
+check("  ...and it softens the band, naming the reason",
+      any("H/Ø" in f.text and not f.blocking
+          and "outranks the family table" in f.text for f in _found),
+      str([f.text[-60:] for f in _found]))
+_flag, _found = _gate_findings(photo=ROOT / "no-such-photo.png")
+check("a photo path pointing at nothing is not evidence",
+      _flag is False, f"evidenced={_flag!r}")
+
+# A RESEARCH FACT is evidence only in the two statuses the harness can stand
+# behind. RECALLED is a model answering from memory, which `research.py` says
+# outright is worse than an admitted guess — counting it here would make the
+# escape from the family bands purchasable with a sentence.
+for _status, _want, _why in ((research.VERIFIED, True, "checked against the page"),
+                             (research.OBSERVED, True, "read off a fetched photo"),
+                             (research.RECALLED, False, "answered from memory"),
+                             (research.MISQUOTED, False, "quote did not check out"),
+                             (research.UNSUPPORTED, False, "nothing supports it")):
+    _res = research.Research(subject="Coca-Cola contour bottle", facts=[
+        research.Fact(field="height_mm", value="193", value_mm=193.0,
+                      status=_status)])
+    _flag, _ = _gate_findings(research=_res)
+    check(f"a {_status} fact is {'evidence' if _want else 'NOT evidence'} "
+          f"({_why})", _flag is _want, f"evidenced={_flag!r}")
+check("a run whose research stage never ran is not evidence",
+      _gate_findings(research=None)[0] is False)
+
+# FIDELITY IS PART OF THE PLAN'S SUBSTANCE, and it is the sharpest case for
+# that key. `_plan_substance` stops the gate paying for a replan that changed
+# nothing, on the argument that a further round cannot do what the last one
+# failed to do — the same arithmetic on the same numbers. Fidelity breaks that
+# argument outright: it does not add a finding, it decides WHICH RULES the plan
+# is judged by, so a replan whose only change is original -> replica genuinely
+# is a different plan. Leaving it out stops the gate on exactly the round the
+# planner got it right.
+_as_original = json.loads(json.dumps(REPLICA_PLAN))
+_as_original["design_intent"]["fidelity"] = "original"
+check("a replan that changes only the fidelity is not 'the same plan again'",
+      pipeline._plan_substance(REPLICA_PLAN)
+      != pipeline._plan_substance(_as_original),
+      "the identical-replan guard would stop the gate on the round the "
+      "planner switched modes")
+_reworded = json.loads(json.dumps(REPLICA_PLAN))
+_reworded["design_intent"]["stance"] = "a completely different sentence"
+check("  ...while rewriting the prose alone still is",
+      pipeline._plan_substance(REPLICA_PLAN)
+      == pipeline._plan_substance(_reworded),
+      "rewriting prose is what a planner does INSTEAD of redesigning, and "
+      "seeing through that is the whole point of the key")
+
+# ...and the mode is still half of it. Evidence alone must not soften the band,
+# or the check would be reading the flag and ignoring the plan.
+_flag, _found = _gate_findings(photo=_here, fidelity="original")
+check("an ORIGINAL plan in a run with a photo is still judged by the table",
+      _flag is True and any("H/Ø" in f.text and f.blocking for f in _found),
+      str([f.text[:60] for f in _found]))
+_flag, _found = _gate_findings(photo=_here, fidelity=None)
+check("  ...and so is a plan that names no mode at all",
+      any("H/Ø" in f.text and f.blocking for f in _found),
+      str([f.text[:60] for f in _found]))
+
 
 raise SystemExit(report(min_checks=67))

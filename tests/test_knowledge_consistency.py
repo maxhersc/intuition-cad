@@ -596,4 +596,36 @@ check("  ...and given the four cases, so it is not a vague exhortation",
       and "changes direction" in _planner.INSTRUCTIONS)
 
 
+import agents.design_knowledge as design_knowledge  # noqa: E402
+import design_checks  # noqa: E402
+
+section("the knowledge says which job a plan is doing")
+# Everything in SIGNATURE_MOVES is written for designing an ORIGINAL member of
+# a family, and "ONE SIGNATURE, NOT FIVE" is exactly wrong for reproducing a
+# specific object — a contour bottle has a heel, a belly, a waist, a shoulder,
+# a neck, a lip bead and ten flutes, and dropping nine of them to leave one
+# considered detail is not the object that was asked for. The exception has to
+# be stated where the reviewer reads it, not only in the planner's prompt.
+_moves = design_knowledge.SIGNATURE_MOVES
+check("SIGNATURE_MOVES states the replica exception to its own rule",
+      "ONE SIGNATURE, NOT FIVE" in _moves
+      and "EXCEPTION IS A REPLICA" in _moves, _moves[-400:])
+check("  ...naming the field a plan says it in",
+      "fidelity" in _moves, _moves[-400:])
+# ...and that the softening is EVIDENCED, which is what stops the mode being a
+# free escape from every proportion band in design_checks.
+check("  ...and that evidence, not the word, is what outranks the table",
+      "evidence" in _moves and "never on the word alone" in _moves,
+      _moves[-400:])
+# The two words have to agree with the code, or a plan following the knowledge
+# is refused by the checker for using a value it was told to use.
+# BACKTICKED, which is how this file writes a literal field value everywhere
+# else. The looser "the word appears somewhere" form passed with the mode
+# names taken out, because the surrounding prose says "the best ORIGINAL
+# member of a family" for entirely different reasons.
+for _mode in design_checks.FIDELITIES:
+    check(f"  ...and names {_mode!r} as one of the two values",
+          f"`{_mode}`" in _moves, _moves[-500:])
+
+
 raise SystemExit(report(min_checks=139))

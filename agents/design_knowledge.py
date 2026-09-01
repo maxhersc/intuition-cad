@@ -793,6 +793,23 @@ ONE SIGNATURE, NOT FIVE. A part with five clever features has none — it reads
 as a parts bin, which is D2 arriving from the opposite direction. Choose the
 one that serves the brief and let everything else be plain. EARN EVERY FEATURE
 above is the same rule stated from the other side.
+
+THE ONE EXCEPTION IS A REPLICA, and it is worth stating because everything on
+this page is written for the other job. Every rule here — the proportion bands,
+the derivations, EARN EVERY FEATURE, ONE SIGNATURE — is built to design the
+best ORIGINAL member of a family. None of it fits "make me a Coca-Cola bottle",
+which is not a design decision at any point: it is a specific artifact whose
+proportions are facts about it and whose details are numerous on purpose. A
+contour bottle has a heel, a belly, a waist, a shoulder, a neck, a lip bead and
+ten flutes, and a plan that drops nine of them to leave one considered detail
+has not built the object that was asked for. A plan says which job it is doing
+in `design_intent.fidelity`, which is one of two words. `original` is this
+whole page as written, and is the ordinary case — designing the best member of
+the family, from the proportions above. `replica` reproduces the reference's
+features, as many as it takes, and takes its dimensions from the reference
+rather than from the table above. A plan that omits the field is `original`. It is not a way round the bands: those soften only when the
+run actually holds evidence about the object — a checked research fact, a
+fetched photograph, or one the user attached — never on the word alone.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
