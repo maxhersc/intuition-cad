@@ -3238,7 +3238,16 @@ def run_builder(
         the caller only decides whether to carry on. *where* names the action's
         position inside a `run_actions` batch, because "there is no action
         `shell`" is not actionable when four were sent.
+
+        The run log gets the THOUGHT and the ARGS, not just the id. Those are
+        the two things a slot failure is diagnosed from — what the agent was
+        trying to do and what it actually sent — and `self_correction_logs/` is
+        this project's primary debugging tool. Logging the id alone was a
+        regression introduced by lifting this out of the loop; the single-action
+        path used to log its whole decision.
         """
+        logged = {"tool": "run_action", "thought": thought,
+                  "action": action_id, "args": args}
         action = fusion_actions.get(action_id)
         if action is None:
             # A mistyped id is the builder's own error and is answered here
@@ -3255,8 +3264,7 @@ def run_builder(
                           "status": "failure", "error": message,
                           "preflight": True})
             emit("note", detail=True, text=f"no such action: {action_id}")
-            log(agent_name, {"tool": "run_action", "action": action_id},
-                {"status": "failure", "error": message})
+            log(agent_name, logged, {"status": "failure", "error": message})
             return None
         try:
             return fusion_actions.render(action, args)
@@ -3270,8 +3278,7 @@ def run_builder(
                           "error": f"{llm.PREFLIGHT_BULLET}{where}{exc}",
                           "preflight": True})
             emit("note", detail=True, text=f"{action_id}: {exc}")
-            log(agent_name, {"tool": "run_action", "action": action_id},
-                {"status": "failure", "error": str(exc)})
+            log(agent_name, logged, {"status": "failure", "error": str(exc)})
             return None
 
     def _execute(script: str, decision: dict, thought: str) -> bool:

@@ -2631,6 +2631,16 @@ any of this was added, and the whole suite was run on that refactor alone
 before the batch branch existed — the one way to know a behaviour-preserving
 refactor preserved behaviour.
 
+**One thing the refactor did NOT preserve, found by re-reading it rather than
+by a test.** Lifting the render out of the loop into `_render_action` left it
+logging `{"tool", "action"}` where the single-action path had logged its whole
+decision — so a rejected slot wrote a run-log entry naming the action and
+nothing about the arguments that were wrong. `self_correction_logs/` is this
+project's primary debugging tool and a slot failure is diagnosed from exactly
+two things: what the agent was trying to do, and what it actually sent. Both
+are back, and pinned by driving the real builder and reading the log calls,
+which is also the first time the log's own content has been asserted at all.
+
 **What this does not do.** It does not make a call cheaper, and it does not
 help a plan written in prose: a prose plan has no markers, so its steps are
 `run_script` and go one at a time exactly as before. The saving arrives with

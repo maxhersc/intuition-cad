@@ -1193,11 +1193,17 @@ _A3 = {"action": "hole", "args": {"body_name": "Cup", "center_x_mm": 10,
 _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 
 
+LOGGED: list[tuple] = []
+
+
 def _drive(decisions, max_steps=8, fail_marker=None):
     """Run the real builder over a scripted list of tool calls.
 
-    Returns (outcome, scripts actually sent to Fusion, model prompts).
+    Returns (outcome, scripts actually sent to Fusion, model prompts). Every
+    run-log write lands in LOGGED, which is how the log's own fidelity is
+    checked below.
     """
+    LOGGED.clear()
     prompts, scripts = [], []
     state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
@@ -1233,8 +1239,9 @@ def _drive(decisions, max_steps=8, fail_marker=None):
                     "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
                               "3. [hole] z"]}
         ctx.refresh_state()
-        out = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                   lambda *a, **k: None, max_steps=max_steps)
+        out = pipeline.run_builder(
+            "geometryAgent", ctx, "geometry", None,
+            lambda *a: LOGGED.append(a), max_steps=max_steps)
     finally:
         (pipeline.call_vision_model, pipeline.run_script_in_fusion,
          pipeline.get_fusion_state) = old_v, old_s, old_g
@@ -1302,6 +1309,26 @@ for _label, _actions in (
     _o, _s, _p = _drive([{"tool": "run_actions", "actions": _actions}, _DONE])
     check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
           f"{len(_s)} script(s) reached Fusion")
+
+# THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
+# diagnosed from exactly two things: what the agent was trying to do and what
+# it actually sent. Lifting the render out of the loop dropped both — the
+# single-action path used to log its whole decision and the helper logged only
+# the id — so a rejected batch left a log entry naming an action and nothing
+# about the arguments that were wrong.
+_bad2, _bs2, _bp2 = _drive([{"tool": "run_actions", "actions": [
+    {"action": "fillet_edges",
+     "args": {"body_name": "Cup", "radius_mm": -5}}]}, _DONE])
+_render_log = [entry for entry in LOGGED
+               if isinstance(entry[1], dict)
+               and entry[1].get("action") == "fillet_edges"]
+check("a rejected action is logged with the ARGS that were rejected",
+      bool(_render_log) and _render_log[0][1].get("args") == {
+          "body_name": "Cup", "radius_mm": -5},
+      f"{[e[1] for e in _render_log][:1]}")
+check("  ...and with the thought that asked for it",
+      bool(_render_log) and _render_log[0][1].get("thought") == "t",
+      "the log entry cannot say what the agent was trying to do")
 
 # REFUSED RATHER THAN TRUNCATED. Running the first two of a three-action batch
 # and saying nothing builds a part the agent never asked for, which is the
@@ -4492,4 +4519,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=406))
+raise SystemExit(report(min_checks=408))
