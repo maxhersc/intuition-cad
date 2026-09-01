@@ -1157,4 +1157,56 @@ check("  ...and the sweep would SEE it — the original bug is detected",
       "the scanner cannot find the defect it exists for")
 
 
-raise SystemExit(report(min_checks=327))
+
+section("every dependency is classified, or a fresh clone reads as 24 regressions")
+
+# `run_tests.py` refuses to start when a REQUIRED package is missing, because
+# without that a fresh clone reported 24 of 29 modules FAILED with a
+# ModuleNotFoundError apiece — the D0 rule (a check that could not run is
+# reported as such, never as one that failed) applied to the runner itself. It
+# must NOT refuse over an optional one: Pillow and prompt_toolkit are
+# enhancements the code degrades without, and two modules SKIP on their
+# absence, which is a result rather than a problem.
+#
+# The drift that matters is a package added to requirements.txt and classified
+# in neither set: it is then not pre-checked, and the 24-red-modules failure
+# comes straight back. So every requirement has to be one or the other.
+import importlib.util as _ilu  # noqa: E402
+_runner_spec = _ilu.spec_from_file_location(
+    "_run_tests_module", ROOT / "tests" / "run_tests.py")
+_runner = _ilu.module_from_spec(_runner_spec)
+_runner_spec.loader.exec_module(_runner)
+
+_REQ_LINES = [ln.split("#")[0].strip()
+              for ln in (ROOT / "requirements.txt").read_text().splitlines()]
+_REQUIREMENTS = {re.split(r"[><=!~\[]", ln)[0].strip().lower()
+                 for ln in _REQ_LINES if ln}
+check("requirements.txt still lists dependencies",
+      len(_REQUIREMENTS) >= 3, f"parsed {_REQUIREMENTS}")
+
+_CLASSIFIED = {d.lower() for d in _runner.REQUIRED_IMPORTS.values()} | {
+    d.lower() for d in _runner.OPTIONAL_IMPORTS.values()}
+_unclassified = sorted(_REQUIREMENTS - _CLASSIFIED)
+check("every requirement is classified required or optional",
+      not _unclassified,
+      f"{_unclassified} appear in requirements.txt and in neither set in "
+      f"run_tests.py, so a fresh clone is not warned about them")
+_phantom = sorted(_CLASSIFIED - _REQUIREMENTS)
+check("  ...and nothing is classified that is not a requirement",
+      not _phantom, f"{_phantom} are classified but not required")
+
+# The direction that would break a working configuration: an enhancement
+# promoted to required stops the suite on a machine that is fine.
+_promoted = sorted({"pillow", "prompt_toolkit"}
+                   & {d.lower() for d in _runner.REQUIRED_IMPORTS.values()})
+check("no enhancement is treated as required",
+      not _promoted,
+      f"{_promoted} would refuse to run the suite on a working setup — "
+      f"test_review_sheet and test_tui_shell exist to SKIP instead")
+
+# The probe has to actually answer, or the pre-check is decoration.
+check("the missing-dependency probe finds nothing here, since the suite ran",
+      _runner.missing_dependencies() == [],
+      str(_runner.missing_dependencies()))
+
+raise SystemExit(report(min_checks=333))

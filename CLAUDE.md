@@ -5973,7 +5973,21 @@ this test once, from a different cause.
   (the add-in `import adsk`, which only exists inside Fusion, so it can't be
   imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).
 - **Tests:** `python tests/run_tests.py` (or `... run_tests.py preflight` to
-  filter). Plain scripts, no pytest — the project has no test deps and these
+  filter). **A fresh clone must `pip install -r requirements.txt` first, and
+  the runner now says so instead of failing 24 modules.** It refuses to start
+  when `openai`, `python-dotenv` or `rich` is missing and exits **2** — one
+  means the code is wrong, two means the machine is not set up, and the two
+  want completely different responses. Before this it ran all 29 modules and
+  reported 24 FAILED with a `ModuleNotFoundError` apiece, which at a glance is
+  indistinguishable from 24 regressions; that is this project's own D0 rule (a
+  check that COULD NOT RUN is reported as such, never as one that failed)
+  applied to its own runner. It must never refuse over **Pillow or
+  prompt_toolkit**: both are enhancements the code degrades without, and
+  `test_review_sheet` and `test_tui_shell` SKIP on their absence, which is a
+  result rather than a problem. `test_contracts` pins that every line of
+  `requirements.txt` is classified as one or the other, because a package in
+  neither set is not pre-checked and brings the 24-red-modules failure
+  straight back. Plain scripts, no pytest — the project has no test deps and these
   need none. They mock the LLM/Fusion layers at `get_agent_decision` /
   `get_fusion_state` / `run_script_in_fusion`, and every case in them is a
   regression that actually happened; read the module docstring before changing
