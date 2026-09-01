@@ -1108,6 +1108,44 @@ _unused = sorted(set(pipeline._TOPICS) - set(_SENTINELS))
 check("  ...and every table entry is a topic some prompt uses",
       not _unused, f"dead entries in pipeline._TOPICS: {_unused}")
 
+# `Action.tags` classifies every action by kind and, until this, had NO READER
+# anywhere in the repo — 29 actions carrying metadata that looked meaningful
+# and did nothing. It says the same thing the trigger sets say, arrived at
+# separately and years apart, which makes it the second statement this drift
+# most needs: a new cutting action tagged `cut` and forgotten in `_TOPICS`, or
+# an action renamed in one place and not the other, both show up here.
+#
+# CONTAINMENT, not equality, and one-directional on purpose: the trigger sets
+# are deliberately WIDER than the tags because both topic tests err toward
+# KEEPING a section. `cutting` holds `shell_body` and `emboss_text`, which are
+# tagged `hollow` and `finish` but remove material all the same. What must
+# never happen is the reverse — an action the catalog itself calls a cut that
+# the cutting topic does not know about, because then the section is dropped
+# from a plan that cuts.
+_TAG_IMPLIES_TOPIC = {
+    "cut": "cutting",
+    "assembly": "assembly",
+    "mechanism": "assembly",
+    "join": "attachment",
+    "handle": "attachment",
+    "boolean": "attachment",
+}
+_tagged: dict[str, set[str]] = {}
+for _action in _catalog.ACTIONS:
+    for _tag in (_action.tags or ()):
+        _tagged.setdefault(_tag, set()).add(_action.id)
+
+check("the catalog still carries tags, or every check below is vacuous",
+      len(_tagged) >= 6, f"{sorted(_tagged)}")
+for _tag, _topic in sorted(_TAG_IMPLIES_TOPIC.items()):
+    _want = _tagged.get(_tag, set())
+    _have = pipeline._TOPICS.get(_topic, (frozenset(), ()))[0]
+    check(f"every `{_tag}` action is in the {_topic} topic",
+          _want and _want <= _have,
+          f"{sorted(_want - _have)} are tagged {_tag!r} and would not keep the "
+          f"{_topic} section for a plan that uses them"
+          if _want else f"no action is tagged {_tag!r} any more")
+
 # The unsafe direction. A renamed or deleted action silently leaves the trigger
 # set, and the section it was keeping starts being dropped from the plans that
 # name it — invisible, because dropping is what this mechanism does.
@@ -1385,4 +1423,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=353))
+raise SystemExit(report(min_checks=360))

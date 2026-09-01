@@ -2928,6 +2928,16 @@ a trigger action renamed out from under its topic:
   dangerous one and is pinned too: an action renamed out of a trigger set
   makes the section droppable for exactly the plans that need it, silently,
   because dropping is what this mechanism does.
+  **`Action.tags` is the second statement of that, and until it was used for
+  this it had NO READER anywhere** — 29 actions carrying a classification that
+  looked meaningful and did nothing. It says what the trigger sets say,
+  arrived at separately, so a new cutting action tagged `cut` and forgotten in
+  `_TOPICS`, or an action renamed in one place and not the other, both fail
+  the suite. CONTAINMENT rather than equality, and one-directional on purpose:
+  the trigger sets are deliberately WIDER, because both topic tests err toward
+  keeping — `cutting` holds `shell_body` and `emboss_text`, tagged `hollow`
+  and `finish`, which remove material all the same. What must never happen is
+  the reverse.
 - **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
   60% of the sheet sits in no region at all — 56.1% today. That is the check
   that was missing while the number went from a third to 68%, and it is what
