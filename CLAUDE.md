@@ -2614,6 +2614,86 @@ marker adoption, the same condition the recipe trim is on — which is now
 worth having twice over, since a marked plan buys both a smaller prompt and
 fewer calls. `materialsAgent` does not have the tool: it has no catalog.
 
+## Four actions reported success without reading anything back
+
+`run_actions` stops a batch at the first action that "did not do what it
+said", and that guarantee is worth exactly as much as the templates' own
+guards. So the first thing to do after shipping it was to check the claim, and
+it was false for four of the twenty-nine. Each is the shape this file calls
+the most expensive in the system — **a step that reports success having done
+nothing** — and each had a fix already written for a sibling that never
+reached it:
+
+| | what it printed | what it never checked |
+|---|---|---|
+| `chamfer_edges` | `chamfered N edges at D mm` | that N was not **zero**, and that anything was cut |
+| `combine` | `join done: bodies now N` | that N went **down** |
+| `loft` | `Neck volume 65973.4 mm3` | anything at all — 0 raises in the whole template |
+| `user_parameters` | `wall = 3.5 mm` | that the write **took** |
+
+- **`chamfer_edges` is the one that matters most, because it is the more
+  requested of a pair whose other half was fixed.** `fillet_edges` carries an
+  empty-selection guard and a face-count guard, both added because *"a reported
+  mug came back with square corners"* — and the logged record holds **32
+  chamfer steps against 29 fillets**. Worse, `where` defaults to `"bottom"`
+  here rather than `"all"`, so an empty selection is the LIKELY case rather
+  than the unlucky one: a body whose lowest edges do not match picks nothing,
+  chamfers nothing, and prints a cheerful count of zero. The volume cannot be
+  the test — a chamfer removes material on a convex edge and adds it on a
+  concave one — and the face count can, exactly as for the fillet.
+- **`combine` printed the body count and compared it with nothing**, which is
+  precisely the measurement that decides whether a boolean worked. A join
+  between two solids that do not share a volume leaves BOTH bodies and the
+  target's volume unmoved; this file already states that outright (*"`combine`
+  on two disjoint solids leaves two bodies as well"*), and the template
+  reported it as a successful join. `after == before - 1` is exact for a join,
+  since the tool is consumed. A cut or an intersect consumes the tool either
+  way, so the count says nothing there and the target's own VOLUME is the
+  test — re-looked-up **by name**, because a cut can sever the target and the
+  handle taken before it stops naming the thing that was measured, which is the
+  ordering `groove` already learned the hard way. The message names the cause
+  and says outright that re-running will not help: a boolean cannot fuse what
+  does not overlap, which is the wrong advice `_body_count_findings` used to
+  give for the same defect.
+- **`loft` was the only template in the catalog with no `raise` anywhere.** Two
+  circles on parallel planes are a CONICAL FRUSTUM, so what it must weigh is
+  closed-form from the three numbers already in hand — the same assertion
+  `extrude_outline` and `revolve_outline` already make. Its own first comment
+  warns that *"both on one plane lofts to nothing"* and nothing checked.
+  **The tolerance is 5%, not the 1% `extrude_outline` uses**, and the asymmetry
+  is deliberate: that identity is exact by construction, while this one assumes
+  Fusion's two-profile loft is RULED — almost certainly true and **not executed
+  from here**. Every failure it catches is off by tens of percent or by orders
+  of magnitude, so a wide band loses nothing and cannot stop a correct build.
+  If a live run reports a near-miss, the loft is not ruled and that NUMBER is
+  what to revisit, not the check.
+- **`user_parameters` printed the plan's number whether or not it landed**, and
+  `20260728_224517` is the run where exactly that happened: every add was
+  skipped by an `if itemByName(...) is None` guard and the state went on
+  reporting the previous design's values — the table every reviewer downstream
+  reads. Assigning rather than adding fixed that half; nothing checked that the
+  assignment took. A parameter that is driven by an expression, locked, or
+  written in a unit Fusion rejects keeps its old value and raises nothing. It
+  reads every value back and compares.
+
+**The standing check is catalog-wide**, because the next action is the one
+nobody will remember to look at. `test_actions` renders all 29 with the
+self-test's own slot values and requires a `raise` below the last mutating
+call. It is a LINE-ORDER heuristic and is written as one: it cannot tell a good
+guard from a weak one — the four checks beside it do that for the four above —
+but it catches the shape that has now cost this project four separate silent
+successes, and it is proved against a synthetic guardless template, because a
+sweep that cannot find the defect it exists for is the vacuity this file keeps
+recording. All six mutations of this work fail the suite.
+
+**Neither self-test group needed changing, and one of them gets stronger.**
+The `loft` group builds a Ø60→Ø30 neck from z=0 and a 70×70×8 base from z=0, so
+they genuinely overlap; the stacked-vessel group starts its neck at 195 on a
+body ending at 199.3 for the same reason, which this file already explains as
+`ATTACHMENT`'s own rule. Both previously rested on the group's final body
+count. The join now catches a disjoint pair **in the action**, naming the
+cause, rather than leaving it to a count at the end of the group.
+
 ## The cheatsheet is most of the builder's prompt, and only a third of it could be cut
 
 `geometryAgent`'s system prompt is the biggest recurring cost in the system —

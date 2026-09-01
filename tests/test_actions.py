@@ -2335,6 +2335,119 @@ check("  ...and asserts the fillet actually rounded something",
           for n in ast.walk(_ftree)),
       "a fillet that took always widens the face count")
 
+# ── EVERY action must check its own outcome, which is what run_actions rests on
+section("no action reports success without reading something back")
+
+# `run_actions` stops a batch at the first action that "did not do what it
+# said", and that guarantee is worth exactly as much as the templates' own
+# guards. Auditing them found FOUR with nothing after the feature was created:
+#
+#   chamfer_edges    no empty-selection guard and no outcome guard, while its
+#                    sibling fillet_edges has both — added because a reported
+#                    mug came back with square corners. The fix never reached
+#                    the MORE requested of the pair (32 chamfer steps in the
+#                    logged record against 29 fillets).
+#   combine          printed `bodies now N` and compared it with nothing. A
+#                    join between two solids that do not share a volume leaves
+#                    BOTH bodies and the target's volume unmoved — the defect
+#                    reported three times as "the handle doesn't meet the body".
+#   loft             the only template in the catalog that printed a number and
+#                    asserted none, while its own first comment warns that two
+#                    sections on one plane loft to nothing.
+#   user_parameters  printed `name = value mm` whether the write took or not.
+#                    `20260728_224517` is the run where the plan's numbers never
+#                    landed and every reviewer downstream read the previous
+#                    design's table.
+#
+# A LINE-ORDER heuristic, and stated as one: a raise below the last mutating
+# call is a guard that can only have run after Fusion did the work. It cannot
+# tell a good guard from a weak one — the four checks below do that for the
+# four just written — but it does catch the shape that has now cost this
+# project four separate silent successes, and it catches it for an action
+# added next year without anyone remembering to look.
+_MUTATORS = {"add", "addSimple", "addByCenterRadius", "moveToComponent"}
+
+
+def _guards_after_work(code: str) -> bool:
+    tree = ast.parse(code)
+    last = max((n.lineno for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in _MUTATORS), default=0)
+    return any(n.lineno > last for n in ast.walk(tree)
+               if isinstance(n, ast.Raise))
+
+
+check("the scanner would SEE a guardless template",
+      not _guards_after_work("body = root.bRepBodies.item(0)\n"
+                             "if body is None:\n    raise ValueError('x')\n"
+                             "root.features.filletFeatures.add(inp)\n"
+                             "print('done')\n"),
+      "a check that cannot find the defect it exists for is worth nothing")
+check("  ...and would pass one that reads back",
+      _guards_after_work("root.features.filletFeatures.add(inp)\n"
+                         "if body.faces.count <= before:\n"
+                         "    raise ValueError('nothing rounded')\n"))
+
+_unguarded = sorted(a for a in fusion_actions.ids()
+                    if not _guards_after_work(_safe_render(a)))
+check(f"all {len(fusion_actions.ids())} actions raise after doing the work",
+      not _unguarded,
+      f"{_unguarded} report success without reading anything back — which is "
+      f"the one thing `run_actions` assumes when it stops a batch")
+
+# ── and the four just written, each asserted on what it actually compares ───
+
+_cham = ast.parse(_safe_render("chamfer_edges"))
+check("chamfer_edges refuses an empty edge selection",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "picked" in {d.id for d in ast.walk(n.test)
+                           if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "`where` defaults to bottom here, so picking nothing is the LIKELY case")
+check("  ...and asserts the chamfer actually cut something",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"faces_after", "faces_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "the same guard fillet_edges carries, on the more-requested action")
+
+_comb = _safe_render("combine")
+_ctree2 = ast.parse(_comb)
+check("combine compares the body count against what it was BEFORE",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"bodies_after", "bodies_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ctree2)),
+      "a join that fused nothing leaves both bodies and the same count")
+check("  ...and names the cause a boolean cannot fix by retrying",
+      "do not SHARE A VOLUME" in _comb and "will not help" in _comb)
+check("  ...and re-looks the target up by NAME after a cut",
+      "itemByName" in _comb.split("comb.add(inp)")[1],
+      "a cut can sever the target, and the old handle stops naming it")
+
+_loft = _safe_render("loft")
+check("loft asserts the closed-form frustum volume",
+      "expected" in _loft and "math.pi" in _loft
+      and any(isinstance(n, ast.Raise) for n in ast.walk(ast.parse(_loft))),
+      "two circles on parallel planes ARE a frustum — the volume is exact")
+check("  ...and names the two sections landing on one plane",
+      "SAME plane" in _loft,
+      "the template's own first comment warns about it and nothing checked")
+
+_params = _safe_render("user_parameters")
+check("user_parameters reads every value back after writing it",
+      "landed" in _params and "itemByName" in _params.split("existing.expression")[1],
+      "assigning rather than adding fixed half of 20260728_224517; nothing "
+      "checked that the assignment took")
+check("  ...and compares it with what the plan asked for",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "got" in {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_params))))
+
 # cut_pocket checked only that it removed SOMETHING. A 60x60 rectangle on a
 # 85 mm rim reaches 42.4 mm at its corners and 30 mm at its edges, so it missed
 # the rim everywhere except four corners and bit four notches out of it.
@@ -4347,4 +4460,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=392))
+raise SystemExit(report(min_checks=404))

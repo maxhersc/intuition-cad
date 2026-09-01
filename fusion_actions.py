@@ -506,7 +506,27 @@ for name, value in zip(wanted, values):
         # ASSIGN rather than add: `param name is not valid` is what Fusion says
         # when the name is already taken, and it is 74 of 217 logged failures.
         existing.expression = f"{{value}} mm"
-    print(f"{{name}} = {{value}} mm")
+    # READ IT BACK. `20260728_224517` is the run where the plan's numbers never
+    # landed: every add was skipped by an `if itemByName(...) is None` guard and
+    # the state went on reporting the PREVIOUS design's values, which is the
+    # table every reviewer downstream then read. Assigning rather than adding
+    # fixed that half; nothing checked that the assignment took. A parameter
+    # that is driven by an expression, locked, or written in a unit Fusion
+    # rejects leaves the old value in place and raises nothing.
+    landed = design.userParameters.itemByName(name)
+    if landed is None:
+        raise ValueError(
+            f"parameter {{name}} does not exist after writing it — the add "
+            f"silently did nothing, so every later step reading {{name}} will "
+            f"read whatever the document already held")
+    got = landed.value * 10.0            # internal cm -> mm
+    print(f"{{name}} = {{value}} mm (reads back {{got:.4g}})")
+    if abs(got - float(value)) > 1e-6:
+        raise ValueError(
+            f"parameter {{name}} was set to {{value}} mm and reads back "
+            f"{{got:.4g}} mm. It did not take — the parameter is probably "
+            f"driven by an expression or locked, so the plan's number is NOT "
+            f"what this design is built from")
 ''',
     ),
     Action(
@@ -1432,6 +1452,15 @@ for e in body.edges:
     if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
             or ({where} == "bottom" and z <= lo + 1e-6):
         picked.append(e)
+# AN EMPTY SELECTION IS NOT A FINISHING PASS — the same guard fillet_edges
+# carries, and this action is the one MORE likely to hit it: `where` defaults
+# to "bottom" here, so a body whose lowest edges do not match leaves `picked`
+# empty, chamfers nothing, and prints a cheerful count of zero.
+if not picked:
+    raise ValueError(
+        f"no edges matched where={where} on {body_name} — nothing was "
+        f"chamfered. The body has {{len(list(body.edges))}} edges in total")
+faces_before = body.faces.count
 edges = adsk.core.ObjectCollection.createWithArray(picked)
 # createInput takes the edges and a tangent-chain flag, then ONE call to say
 # how big it is. setToEqualDistance is the 45 degree case PROCESS_RULES asks
@@ -1439,7 +1468,23 @@ edges = adsk.core.ObjectCollection.createWithArray(picked)
 inp = root.features.chamferFeatures.createInput(edges, True)
 inp.setToEqualDistance(val_mm({distance_mm}))
 root.features.chamferFeatures.add(inp)
-print(f"chamfered {{len(picked)}} edges at {distance_mm} mm")
+# THE SAME OUTCOME GUARD fillet_edges CARRIES, AND FOR THE SAME REASON. That
+# one was added because a reported mug came back with square corners; the fix
+# never reached this action, which is the MORE requested of the pair — 32
+# chamfer steps in the logged record against 29 fillets. Volume cannot be the
+# test (a chamfer removes material on a convex edge and adds it on a concave
+# one, so the sign is meaningless on a part with both) and faces can: every
+# edge that actually cuts becomes a new face, so a chamfer that took always
+# widens the count and one that silently did nothing never does.
+faces_after = body.faces.count
+print(f"chamfered {{len(picked)}} edges at {distance_mm} mm; "
+      f"faces {{faces_before}} -> {{faces_after}}")
+if faces_after <= faces_before:
+    raise ValueError(
+        f"the chamfer added no faces, so nothing was cut: {{len(picked)}} "
+        f"edges were selected at {distance_mm} mm and the count stayed at "
+        f"{{faces_before}}. The distance is probably larger than an adjacent "
+        f"face — reduce it, or narrow `where`")
 ''',
     ),
     Action(
@@ -2423,8 +2468,43 @@ inp.operation = {{
     "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
 }}[op]
 inp.isKeepToolBodies = False
+bodies_before = root.bRepBodies.count
+target_volume_before = target.physicalProperties.volume
 comb.add(inp)
-print(f"{{op}} done: bodies now {{root.bRepBodies.count}}")
+# THE COUNT WAS PRINTED AND COMPARED WITH NOTHING. A combine that fused
+# nothing is the defect reported three times as "the handle doesn't meet the
+# body", and it is invisible from outside: two solids that merely touch, or do
+# not meet at all, leave the target's volume unmoved and BOTH bodies in place
+# — which the old `bodies now N` line reported as a successful join.
+bodies_after = root.bRepBodies.count
+if op == "join" and bodies_after != bodies_before - 1:
+    raise ValueError(
+        f"the join did not fuse anything: {{bodies_before}} bodies before and "
+        f"{{bodies_after}} after, where a join consumes the tool and leaves "
+        f"one fewer. {target_body} and {tool_body} do not SHARE A VOLUME — "
+        f"two solids that merely touch along a face, an edge or a point are "
+        f"still two solids. Move the tool so it runs INTO the target (see "
+        f"JOINING ONE FORM TO ANOTHER) and combine again; a boolean cannot "
+        f"fuse what does not overlap, so re-running this will not help")
+# A cut or an intersect consumes the tool either way, so the count says
+# nothing about whether either did any work. The target's own volume does.
+if op in ("cut", "intersect"):
+    # Re-looked-up by NAME: a cut can sever the target, and after that the
+    # handle above no longer names the thing that was measured — the ordering
+    # `groove` already learned the hard way.
+    target_after = root.bRepBodies.itemByName({target_body})
+    if target_after is None:
+        raise ValueError(
+            f"the {{op}} consumed {target_body} entirely — nothing is left of "
+            f"the target. {tool_body} covered all of it, so this removed the "
+            f"part rather than shaping it")
+    target_volume_after = target_after.physicalProperties.volume
+    if target_volume_after >= target_volume_before - 1e-9:
+        raise ValueError(
+            f"the {{op}} removed nothing: {target_body} weighs "
+            f"{{target_volume_after * 1000:.1f}} mm3, unchanged. {tool_body} "
+            f"does not overlap it, so there was nothing to {{op}} away")
+print(f"{{op}} done: bodies {{bodies_before}} -> {{bodies_after}}")
 ''',
     ),
     Action(
@@ -2518,6 +2598,7 @@ if after != expected:
                  required=False, default=0.0),
         ),
         template='''\
+import math
 # Each section is a circle on its OWN plane. Both on one plane lofts to nothing.
 pin_lo = root.constructionPlanes.createInput()
 pin_lo.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
@@ -2538,7 +2619,37 @@ inp.isSolid = True
 feat = lofts.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
+# THIS ACTION ASSERTED NOTHING AT ALL — the only one in the catalog that
+# printed a number and compared it with none. A loft between two circles on
+# parallel planes is a CONICAL FRUSTUM, so what it must weigh is closed-form
+# from the three numbers already in hand:  V = pi/3 * h * (r1^2 + r1*r2 + r2^2).
+# The same assertion `extrude_outline` and `revolve_outline` already make, and
+# for the same reason: a section drawn at the wrong scale, a height read in
+# centimetres, or the two profiles landing on ONE plane — which this template's
+# own first comment warns about and nothing checked — all build cleanly and
+# report success.
+_r_lo = {bottom_dia_mm} / 2.0
+_r_hi = {top_dia_mm} / 2.0
+expected = (math.pi / 3.0) * {height_mm} * (_r_lo * _r_lo + _r_lo * _r_hi
+                                            + _r_hi * _r_hi)
+built = body.physicalProperties.volume * 1000
+print(f"{{body.name}} volume {{built:.1f}} mm3 (frustum expects {{expected:.1f}})")
+# 5%, not the 1% `extrude_outline` uses, and the asymmetry is deliberate. That
+# one's identity is exact by construction — a prism weighs its area times its
+# height whatever Fusion does. This one assumes Fusion's two-profile loft is
+# RULED, which is almost certainly true and has NOT been executed against real
+# Fusion from here. Every failure this catches is off by tens of percent or by
+# orders of magnitude — a same-plane loft is degenerate, a scale error is 1000x,
+# a centimetre height is 10x — so a wide band loses nothing and cannot stop a
+# correct build. If a live run ever reports a near-miss, the loft is not ruled
+# and this NUMBER is what to revisit, not the check.
+if abs(built - expected) > 0.05 * expected:
+    raise ValueError(
+        f"the loft weighs {{built:.1f}} mm3 where the frustum between "
+        f"{bottom_dia_mm} and {top_dia_mm} over {height_mm} mm is "
+        f"{{expected:.1f}} — it is not the shape those numbers describe. A "
+        f"loft whose two sections ended up on the SAME plane, or a height in "
+        f"the wrong unit, both build and report success")
 ''',
     ),
 
