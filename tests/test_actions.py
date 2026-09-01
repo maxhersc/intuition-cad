@@ -1017,6 +1017,96 @@ for keep in ("CLOSED PROFILES", "PICKING A FACE BY WHICH WAY IT LOOKS",
              "SKETCHES", "REFERENCE / INSPECT", "DESIGN STATE", "STRATEGY"):
     check(f"{keep!r} survives even a fully-marked plan", keep in MARKED)
 
+# ── the TOPIC half: fundamentals for one kind of operation only ─────────────
+# A mug that is revolved, shelled and filleted never files a part, so the
+# assembly section is pure prompt for it. The quantifier is the opposite of a
+# recipe's: a topic goes when NONE of its actions is marked, which is why the
+# two cannot share a sentinel.
+_JOIN, _ASM, _CUT = ("JOINING ONE FORM", "SEVERAL PARTS ARE", "A CUT HAS TO LEAVE")
+
+# The invariant the whole trim rests on, now asserted for the topic half too:
+# with no markers anywhere, the sheet is byte-for-byte what it always was.
+for _topic, keep in (("attachment", _JOIN), ("assembly", _ASM), ("cutting", _CUT)):
+    check(f"a plain-prose plan keeps the {_topic} topic", keep in PROSE)
+
+MUG = _prompt_for({"steps": ["1. [revolve_profile] the body",
+                             "2. [shell_body] hollow it",
+                             "3. [fillet_edges] round the rim"]})
+check("a marked plan that joins nothing drops the joining topic",
+      _JOIN not in MUG)
+check("  ...and drops the assembly topic too", _ASM not in MUG)
+check("  ...but KEEPS cutting, because shelling is one", _CUT in MUG)
+check("  ...and that is a real saving",
+      len(MUG) < len(_prompt_for({"steps": ["1. Revolve", "2. Shell", "3. Fillet"]})) * 0.75,
+      f"{len(MUG):,}")
+
+# Deliberately NEUTRAL step text: the marker alone must be enough. Wording that
+# also carries the topic's vocabulary makes these pass on the prose test and
+# the marker test can then be deleted outright — which is what happened, and
+# the mutation was MISSED until `_plan_prose` stripped the markers and these
+# two cases stopped describing what they build.
+check("a marked topic action keeps its section on the MARKER alone",
+      _JOIN in _prompt_for({"steps": ["1. [revolve_profile] step one",
+                                      "2. [sweep_handle] step two"]}),
+      "sweep_handle is an attachment; the overlap rule must stay")
+check("  ...and an assembly action keeps the assembly section",
+      _ASM in _prompt_for({"steps": ["1. [extrude_rectangle] step one",
+                                     "2. [make_component] step two"]}))
+
+# ...and the reason those two cases can be trusted at all: the marker text is
+# NOT part of the prose. `[sweep_handle]` contains "handle", so leaving the
+# markers in makes the prose test fire wherever the marker test already does,
+# and the marker test can then be deleted with everything still green. No
+# behaviour check can see this — it only ever keeps MORE — so it is asserted
+# on the helper directly.
+check("_plan_prose strips the markers, or the two topic tests are one test",
+      "handle" not in pipeline._plan_prose(
+          {"steps": ["1. [sweep_handle] step one"]}),
+      "the action id is leaking into the prose the topic trim reads")
+check("  ...while keeping the words the planner actually wrote",
+      "handle" in pipeline._plan_prose(
+          {"steps": ["1. [revolve_profile] sweep the handle on"]}))
+
+# THE ONE THAT MAKES PARTIAL ADOPTION SAFE. A plan that marks its revolve and
+# then says "sweep the handle on" in words is about to HAND-WRITE an
+# attachment, and dropping JOINING there removes the fix for the most-reported
+# defect in this project's history. Without the prose test this is a silent
+# regression: the markers alone say the plan attaches nothing.
+PROSE_JOIN = _prompt_for({"steps": ["1. [revolve_profile] the body",
+                                    "2. [shell_body] hollow it",
+                                    "3. Sweep the handle onto the body by hand"]})
+check("prose naming the operation keeps the topic the markers do not",
+      _JOIN in PROSE_JOIN,
+      "the builder is about to hand-write a join with no overlap rule")
+check("  ...and the same plan still drops the topic nothing mentions",
+      _ASM not in PROSE_JOIN)
+
+# A sentinel with no table entry must keep its section. Deleting a section
+# nobody meant to make conditional is the failure that would be invisible.
+check("an unknown topic name keeps its section",
+      "MYSTERY" in pipeline._trim_recipes(
+          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
+check("  ...and still strips the sentinel",
+      "<<topic:" not in pipeline._trim_recipes(
+          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
+
+# THE SHARE THAT CANNOT BE CUT AT ALL, which is what went stale before: the
+# sheet grew 42,405 -> 63,465 characters while `_trim_recipes` still only knew
+# about recipes, so the un-cuttable share went from about a third to 68%. Every
+# fundamentals section added since was permanently in all 40-90 builder calls.
+# This bound is what forces the next one to be a decision — wrap it in a topic,
+# or raise this deliberately and say why.
+_SHEET = pipeline._instructions("geometryAgent")
+_cut = 0
+for _pat in (r"^<<recipe:[^>]*>>\n(.*?)^<</recipe>>\n",
+             r"^<<topic:[^>]*>>\n(.*?)^<</topic>>\n"):
+    _cut += sum(len(b) for b in re.findall(_pat, _SHEET, re.S | re.M))
+_fixed = (len(_SHEET) - _cut) / len(_SHEET)
+check("the un-cuttable share of the cheatsheet is under 60%",
+      _fixed < 0.60,
+      f"{_fixed:.1%} of {len(_SHEET):,} chars is in no region — wrap the new "
+      f"section in <<topic:>> or raise this bound on purpose")
+
 # materialsAgent has no catalog in its prompt; the substitution must no-op
 # rather than mangle it.
 mat_ctx = pipeline.PipelineContext(brief="x")
@@ -4121,4 +4211,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=360))
+raise SystemExit(report(min_checks=376))

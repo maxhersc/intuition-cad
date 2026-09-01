@@ -1030,4 +1030,47 @@ check("agents/CLAUDE.md carries no live catalog count of its own",
       f"states 'catalog holds {_stale_counts}' while the catalog holds "
       f"{len(_CATALOG_IDS)} — argue from the root file, which is pinned")
 
-raise SystemExit(report(min_checks=309))
+
+section("every conditional-fundamentals region is a decision the code knows about")
+
+# `<<topic:name>>` marks a section that is fundamentals for ONE kind of
+# operation. The name in the prompt and the trigger table in pipeline.py are
+# two halves of one fact, and either half can drift on its own: a sentinel with
+# no entry silently never drops (the safe direction, but the saving is
+# imaginary), and an entry naming an action that has since been renamed makes
+# the section droppable for the very plans that need it (the unsafe one).
+_SENTINELS: dict[str, set[str]] = {}
+for _name, _agent in agents.AGENTS.items():
+    for _t in re.findall(r"^<<topic:([a-z0-9_]+)>>$",
+                         getattr(_agent, "INSTRUCTIONS", ""), re.M):
+        _SENTINELS.setdefault(_t, set()).add(_name)
+
+check("the prompts do carry topic regions at all",
+      bool(_SENTINELS),
+      "no <<topic:>> sentinel found — the extractor stopped finding them, "
+      "which makes every check below vacuous")
+
+_untabled = sorted(set(_SENTINELS) - set(pipeline._TOPICS))
+check("every topic the prompts name has a trigger table",
+      not _untabled,
+      f"{_untabled} appear as sentinels with no pipeline._TOPICS entry, so "
+      f"those sections can never be dropped")
+
+_unused = sorted(set(pipeline._TOPICS) - set(_SENTINELS))
+check("  ...and every table entry is a topic some prompt uses",
+      not _unused, f"dead entries in pipeline._TOPICS: {_unused}")
+
+# The unsafe direction. A renamed or deleted action silently leaves the trigger
+# set, and the section it was keeping starts being dropped from the plans that
+# name it — invisible, because dropping is what this mechanism does.
+for _topic, (_actions, _words) in sorted(pipeline._TOPICS.items()):
+    _ghost = sorted(a for a in _actions if a not in _CATALOG_IDS)
+    check(f"topic {_topic!r} triggers only on actions the catalog has",
+          not _ghost,
+          f"{_ghost} no longer exist, so {_topic!r} is dropped for plans "
+          f"that use them")
+    check(f"  ...and topic {_topic!r} has prose triggers as well",
+          bool(_words),
+          "the prose test is what keeps a partially-marked plan safe")
+
+raise SystemExit(report(min_checks=320))

@@ -977,7 +977,7 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     focus = fusion_actions.focus_from_plan(ctx.plan)
     text = text.replace(fusion_actions.CATALOG_MARK,
                         fusion_actions.builder_view(focus or None))
-    return _trim_recipes(text, focus)
+    return _trim_recipes(text, focus, _plan_prose(ctx.plan))
 
 
 #: A worked `run_script` recipe in the cheatsheet, and the catalog actions that
@@ -986,54 +986,147 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
 _RECIPE_REGION = re.compile(
     r"^<<recipe:([a-z0-9_,]+)>>\n(.*?)^<</recipe>>\n", re.S | re.M)
 
+#: A section that is FUNDAMENTALS for one kind of operation and dead weight for
+#: every other. Same bookkeeping, opposite quantifier — see `_trim_recipes`.
+_TOPIC_REGION = re.compile(
+    r"^<<topic:([a-z0-9_]+)>>\n(.*?)^<</topic>>\n", re.S | re.M)
 
-def _trim_recipes(text: str, focus: set[str]) -> str:
-    """Drop the worked recipes whose operation is now a catalog action.
+#: topic -> (the catalog actions it is about, the prose that also keeps it).
+#:
+#: BOTH TESTS ERR TOWARD KEEPING, and that is the whole safety argument: a
+#: match on either one keeps the section, so an over-broad word list is free
+#: and a narrow one is what costs. `hole` matching inside `whole` keeps a
+#: section that was already going to be kept; the failure that matters is the
+#: word nobody thought of, so the vocabularies below are deliberately loose and
+#: should be widened, never pruned, whenever a plan is seen phrasing one of
+#: these operations in some other way.
+_TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    # JOINING ONE FORM TO ANOTHER. Three separate user reports of the handle
+    # not meeting the body are what this section exists for, so the bar for
+    # dropping it is correspondingly high.
+    "attachment": (
+        frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
+                   "pin_socket", "flute_band", "make_component", "joint"}),
+        ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
+         "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
+         "overlap", "sweep", "loft", "graft", "mount")),
+    # SEVERAL PARTS ARE SEVERAL PARTS.
+    "assembly": (
+        frozenset({"make_component", "joint", "pin_socket", "unfile_component"}),
+        ("assembl", "component", "part", "piece", "lid", "cap", "hing",
+         "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
+         "press", "slip", "shaft", "knob", "screw", "thread")),
+    # A CUT HAS TO LEAVE SOMETHING BEHIND.
+    "cutting": (
+        frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
+                   "face_pocket", "slot_cut", "groove", "flute_band",
+                   "emboss_text", "shell_body", "pin_socket"}),
+        ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
+         "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
+         "notch", "channel", "relief", "counterbore", "chamfer")),
+}
 
-    THE CHEATSHEET IS 92% OF THIS AGENT'S SYSTEM PROMPT — 37,631 characters
-    against the whole catalog's 3,135 — and it is resent on every one of 10-40
-    calls. It is also the single biggest obstacle to running this on a small
-    local model. So it is the right thing to cut, and cutting it outright would
-    be the wrong way to do it: a plan written in plain prose still hand-writes
-    every operation, and these recipes are the only guidance that path has.
-    When this landed no logged plan had ever carried a marker (0 of 32) and no
-    builder had ever called `run_action` (0 of 261 tool calls) — figures that
-    measured a gap in the record rather than a behaviour, since no build on
-    record post-dated the catalog. `20260813_233134` was the first that did,
-    and it marked every step of all three plans and called `run_action` 17
-    times in 40 steps; the trim fired and sent 31,963 characters instead of
-    42,866. The mechanism works. The recipes stay because a prose plan is
-    still a plan this system must build.
 
-    So the cut is SELF-ACTIVATING rather than a one-time deletion: a region is
-    dropped only when every action it duplicates is one this plan named. A plan
-    written in plain prose keeps the whole sheet and is exactly as well served
-    as before; a plan that marks its steps stops carrying instructions for
-    writing code it is not going to write. The saving arrives with adoption,
-    which is the same condition CLAUDE.md sets for making markers mandatory.
+def _plan_prose(plan: dict | None) -> str:
+    """Every step's WORDS, lowercased and with its `[action]` markers removed.
 
-    What is NEVER inside a region, and so is never cut: units and the injected
-    helpers, SKETCHES, CLOSED PROFILES, CURVES IN A SKETCH, PICKING A FACE BY
-    WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN STATE
-    and STRATEGY. Those are the fundamentals a raw script needs whatever it is
-    building, and `run_script` remains the ordinary path.
+    THE MARKERS HAVE TO GO, or the two halves of the topic test stop being
+    independent: `2. [sweep_handle] x` contains the string "handle", so the
+    prose test would keep the attachment topic for exactly the plans the
+    marker test already keeps it for, and a mutation deleting the marker test
+    passes every check written against it. That is the vacuity this codebase
+    keeps recording, and it was live here — the mutation was MISSED until the
+    markers were stripped.
 
-    CURVES was the exception that proved the rule, and it was live: the whole
+    Degrades to `""` on any shape the planner has ever emitted for `steps` —
+    a prose block, a non-list, a missing field. `""` matches no vocabulary
+    word, so a malformed plan drops nothing, which is the safe direction.
+    """
+    raw = (plan or {}).get("steps")
+    steps = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
+    text = "\n".join(s for s in steps if isinstance(s, str))
+    return fusion_actions.STEP_ACTION.sub(" ", text).lower()
+
+
+def _trim_recipes(text: str, focus: set[str], prose: str = "") -> str:
+    """Drop the parts of the cheatsheet this plan has no use for.
+
+    THE CHEATSHEET IS THE BULK OF THIS AGENT'S SYSTEM PROMPT — 63,465
+    characters of 82,164 (77%), resent on every one of up to
+    MAX_PHASE_BUILDER_STEPS calls — and it is the single biggest obstacle to
+    running this on a small local model. So it is the right thing to cut, and
+    cutting it outright would be the wrong way to do it: a plan written in
+    plain prose still hand-writes every operation, and this is the only
+    guidance that path has. `20260813_233134` was the first logged build with
+    a catalog present; it marked every step of all three plans and called
+    `run_action` 17 times in 40 steps. The mechanism works. The text stays
+    because a prose plan is still a plan this system must build.
+
+    So the cut is SELF-ACTIVATING rather than a one-time deletion, in two
+    shapes with OPPOSITE quantifiers:
+
+    `<<recipe:a,b>>` is a worked snippet the catalog has since made redundant,
+    and it goes when EVERY action it duplicates is marked. Partial adoption
+    must not over-cut: a plan that marks its revolve and hand-writes its sweep
+    keeps the SWEEP recipe, or the trim has deleted the guidance for the code
+    the builder is about to write.
+
+    `<<topic:name>>` is a section that is fundamentals for ONE KIND of
+    operation — joining, assemblies, cutting — and dead weight for every
+    other. A mug that is revolved, shelled and filleted never files a part, so
+    the 2.4 KB on components, joints and participant bodies is pure prompt.
+    It goes when NONE of the topic's actions is marked, which is why the two
+    quantifiers cannot share a sentinel.
+
+    A topic needs THREE conditions before it is dropped, and each closes a
+    different way of being wrong:
+
+    * the plan carries markers at all. With an empty focus the whole sheet is
+      rendered, exactly as before any of this existed — the invariant the
+      recipe half already rests on, and the ordinary case for every plan in
+      the record before `20260813_233134`.
+    * no marked action belongs to the topic.
+    * no step's PROSE names the operation either. This is the one that makes
+      the topic half safe at partial adoption. A plan that marks its revolve
+      and then says "sweep the handle onto the body" in words is about to
+      hand-write an attachment, and dropping JOINING there would remove the
+      fix for the most-reported defect in this project's whole history.
+
+    What is never inside EITHER region, and so is never cut: units and the
+    injected helpers, SKETCHES, 2-D GEOMETRY, CLOSED PROFILES, PICKING A FACE
+    BY WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN
+    STATE and STRATEGY. Those are what a raw script needs whatever it builds,
+    and `run_script` remains the ordinary path.
+
+    CURVES was the exception that proved that rule, and it was live: the whole
     2-D vocabulary beyond a circle, a rectangle and a line — arcs, sketch
     fillets, splines — sat inside
     `<<recipe:revolve_curved_profile,extrude_rectangle>>`, so a plan that
     marked both DELETED every curve the builder knew how to draw. A plan
     marking a curved revolve is the plan most likely to need them. It is
     fundamentals now, as this docstring always claimed sketch fundamentals
-    were.
+    were — and the topic half exists so that the next section like it has
+    somewhere to go that is neither "always sent" nor "tied to one recipe".
     """
-    def _one(match: re.Match) -> str:
+    def _recipe(match: re.Match) -> str:
         covers = {a for a in match.group(1).split(",") if a}
         # Every action the region teaches must be in focus. A plan that marks a
         # revolve but hand-writes its sweep keeps the SWEEP recipe.
         return "" if covers and covers <= focus else match.group(2)
 
-    return _RECIPE_REGION.sub(_one, text)
+    def _topic(match: re.Match) -> str:
+        actions, words = _TOPICS.get(match.group(1), (frozenset(), ()))
+        # An unknown topic name keeps its section: a sentinel added to the
+        # prompt with no table entry here must fail loud in `test_contracts`,
+        # never quietly delete a section nobody meant to make conditional.
+        if not actions:
+            return match.group(2)
+        drop = (focus                                   # the plan is marked
+                and not (focus & actions)               # and not for this
+                and not any(w in prose for w in words))  # nor in its own words
+        return "" if drop else match.group(2)
+
+    return _TOPIC_REGION.sub(_topic, _RECIPE_REGION.sub(_recipe, text))
 
 
 def _brief_block(ctx: PipelineContext) -> str:
