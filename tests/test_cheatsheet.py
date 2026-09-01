@@ -486,7 +486,12 @@ def sweep_recipe(sheet):
     evidence from the revolve recipe instead.
     """
     prompt = prompt_for(sheet)
-    head = re.search(r"^.*\bSWEEP\b.*$", prompt, re.M)
+    # Anchored at the START of a heading line, not merely on a line CONTAINING
+    # the word. Prose elsewhere in the sheet legitimately refers to "the SWEEP
+    # recipe below", and the loose form then scoped every check in this section
+    # to that paragraph — which is the same failure this docstring already
+    # records one level up, from a different cause.
+    head = re.search(r"^[\u2500\s#]*SWEEP\b.*$", prompt, re.M)
     if head is None:
         return None
     rest = prompt[head.end():]
@@ -843,4 +848,53 @@ check("the assembly rules survive a fully-marked plan's trim",
       "a fundamentals section inside a recipe region disappears for the "
       "builds most likely to need it")
 
-raise SystemExit(report(min_checks=245))
+section("both cheatsheets teach the same doctrine, or one runtime keeps a fixed bug")
+
+# `instructions.py` drives the single-agent loop and `geometryAgent` the
+# pipeline, and every fix in CLAUDE.md that begins "Both cheatsheets now..."
+# is a claim about the pair. Nothing checked it, and one had already drifted:
+# JOINING ONE FORM TO ANOTHER — the general statement of the defect reported
+# three separate times as "the handle doesn't meet the body", and correctly as
+# "it's not just an issue with mug handles, it's more global" — existed only in
+# geometryAgent. The single-agent sheet had the arithmetic folded inside its
+# SWEEP recipe, so a build attaching a lug or a boss never read it, which is
+# the more-global half of the report exactly.
+#
+# Each entry is a concept with a logged run behind it and a string that is only
+# present where that concept is taught. Probes, not paraphrases: a check that
+# matched loosely would go green on prose that merely mentions the subject.
+_PARITY = [
+    ("a face is picked by which way it LOOKS", "normal.z"),
+    ("  ...and the bounding-box pick is named as WRONG", "max(body.faces"),
+    ("an attachment OVERLAPS, it does not touch", "JOINING ONE FORM"),
+    ("  ...and the embed is bounded by the WALL", "min(5.5"),
+    ("  ...and a failed join is caught by the LUMP count", "lumps.count"),
+    ("several parts are several parts", "SEVERAL PARTS ARE"),
+    ("  ...and filing one is a one-way door", "ONE-WAY DOOR"),
+    ("a cut has to leave something behind", "A CUT HAS TO LEAVE"),
+    ("  ...judged on topology, not on volume", "through_holes"),
+    ("a sealed vessel is reported", "top_opening_mm2"),
+    ("a foot ring is not an unstable base", "base_span_mm"),
+    ("the taper signature is 78.5%", "78.5"),
+    ("a stacked piece continues the same sketch-Y", "body_height + neck_height"),
+    ("createByReal takes internal centimetres", "createByReal"),
+    ("a loop may carry arcs", "arc_poly"),
+    ("  ...and corners", "round_poly"),
+    ("  ...and be stated once and mirrored", "mirror_poly"),
+    ("an open sketch is measured, not guessed at", "open_ends"),
+]
+_GEO = agents.geometryAgent.INSTRUCTIONS
+_SINGLE = SINGLE_AGENT
+check("both sheets are non-trivial, or every probe below is vacuous",
+      len(_GEO) > 20000 and len(_SINGLE) > 20000,
+      f"{len(_GEO):,} / {len(_SINGLE):,} chars")
+for _label, _probe in _PARITY:
+    _in_geo, _in_single = _probe in _GEO, _probe in _SINGLE
+    check(f"{_label}", _in_geo and _in_single,
+          "missing from " + ", ".join(
+              n for n, present in (("geometryAgent", _in_geo),
+                                   ("instructions.py", _in_single))
+              if not present) + f" (probe {_probe!r})")
+
+
+raise SystemExit(report(min_checks=263))

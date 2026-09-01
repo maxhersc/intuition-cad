@@ -537,6 +537,54 @@ for kind in ("pipeline_start", "stage", "thought", "plan", "design_verdict",
     check(f"  demo exercises `{kind}`", kind in demo_kinds)
 check("  demo drives the real ask_user, so the answer path runs too",
       "pipeline.ask_user" in demo_src)
+
+# One tool call, SEVERAL scripts — the shape `run_actions` puts on screen. Every
+# other turn in the demo is one tool event followed by one script and one
+# result, so a renderer that quietly assumed that pairing would look perfectly
+# healthy under --demo and break the moment a real marked plan batched its
+# steps. `--demo` is the documented way to verify the GUI, and a shape it
+# cannot draw is a shape nobody checks.
+# DRIVEN, not grepped. The batch emits its three scripts from a `for` loop, so
+# a source scan counts ONE `script_result` literal and reports the un-batched
+# shape — which is the same mistake as counting a check that runs zero times.
+# `run_demo` takes its sink as an argument, so the real sequence is available
+# for the asking; `time.sleep` is the only thing between here and it.
+import time as _time  # noqa: E402
+import types as _types  # noqa: E402
+
+_events: list[dict] = []
+_slept = _time.sleep
+_time.sleep = lambda *_a, **_k: None
+try:
+    import tui as _tui
+    _tui.time.sleep = lambda *_a, **_k: None
+    _tui.run_demo("a demo bracket", _events.append,
+                  _types.SimpleNamespace(
+                      ask_user=lambda q: "yes",
+                      STALL_CONSECUTIVE_FAILURES=pipeline.STALL_CONSECUTIVE_FAILURES,
+                      _credit_pause=lambda *_a, **_k: None))
+finally:
+    _time.sleep = _slept
+
+check("  the demo really runs, or every check below it is vacuous",
+      len(_events) > 40, f"{len(_events)} event(s)")
+_tool_at = [i for i, e in enumerate(_events) if e.get("kind") == "tool"]
+_batched = [i for i in _tool_at if _events[i].get("tool") == "run_actions"]
+check("  demo exercises a batched `run_actions` turn",
+      bool(_batched),
+      f"tools raised: {sorted({_events[i].get('tool') for i in _tool_at})}")
+if _batched:
+    _start = _batched[0]
+    _stop = next((i for i in _tool_at if i > _start), len(_events))
+    _results = sum(1 for e in _events[_start:_stop]
+                   if e.get("kind") == "script_result")
+    check("  ...that really carries several scripts under the one call",
+          _results >= 3,
+          f"{_results} result(s) between that tool event and the next — one is "
+          f"the un-batched shape the rest of the demo already shows")
+    check("  ...and moves the timeline on each of them, or the counter is untested",
+          sum(1 for e in _events[_start:_stop] if e.get("kind") == "state") >= 3)
+
 # Every label the demo raises must also be named, or the demo teaches a view
 # the real pipeline would not produce.
 demo_labels = set(re.findall(r'"label":\s*"([^"]+)"', demo_src))
@@ -1157,4 +1205,102 @@ check("  ...and the sweep would SEE it — the original bug is detected",
       "the scanner cannot find the defect it exists for")
 
 
-raise SystemExit(report(min_checks=327))
+
+section("every dependency is classified, or a fresh clone reads as 24 regressions")
+
+# `run_tests.py` refuses to start when a REQUIRED package is missing, because
+# without that a fresh clone reported 24 of 29 modules FAILED with a
+# ModuleNotFoundError apiece — the D0 rule (a check that could not run is
+# reported as such, never as one that failed) applied to the runner itself. It
+# must NOT refuse over an optional one: Pillow and prompt_toolkit are
+# enhancements the code degrades without, and two modules SKIP on their
+# absence, which is a result rather than a problem.
+#
+# The drift that matters is a package added to requirements.txt and classified
+# in neither set: it is then not pre-checked, and the 24-red-modules failure
+# comes straight back. So every requirement has to be one or the other.
+import importlib.util as _ilu  # noqa: E402
+_runner_spec = _ilu.spec_from_file_location(
+    "_run_tests_module", ROOT / "tests" / "run_tests.py")
+_runner = _ilu.module_from_spec(_runner_spec)
+_runner_spec.loader.exec_module(_runner)
+
+_REQ_LINES = [ln.split("#")[0].strip()
+              for ln in (ROOT / "requirements.txt").read_text().splitlines()]
+_REQUIREMENTS = {re.split(r"[><=!~\[]", ln)[0].strip().lower()
+                 for ln in _REQ_LINES if ln}
+check("requirements.txt still lists dependencies",
+      len(_REQUIREMENTS) >= 3, f"parsed {_REQUIREMENTS}")
+
+_CLASSIFIED = {d.lower() for d in _runner.REQUIRED_IMPORTS.values()} | {
+    d.lower() for d in _runner.OPTIONAL_IMPORTS.values()}
+_unclassified = sorted(_REQUIREMENTS - _CLASSIFIED)
+check("every requirement is classified required or optional",
+      not _unclassified,
+      f"{_unclassified} appear in requirements.txt and in neither set in "
+      f"run_tests.py, so a fresh clone is not warned about them")
+_phantom = sorted(_CLASSIFIED - _REQUIREMENTS)
+check("  ...and nothing is classified that is not a requirement",
+      not _phantom, f"{_phantom} are classified but not required")
+
+# The direction that would break a working configuration: an enhancement
+# promoted to required stops the suite on a machine that is fine.
+_promoted = sorted({"pillow", "prompt_toolkit"}
+                   & {d.lower() for d in _runner.REQUIRED_IMPORTS.values()})
+check("no enhancement is treated as required",
+      not _promoted,
+      f"{_promoted} would refuse to run the suite on a working setup — "
+      f"test_review_sheet and test_tui_shell exist to SKIP instead")
+
+# The probe has to actually answer, or the pre-check is decoration.
+check("the missing-dependency probe finds nothing here, since the suite ran",
+      _runner.missing_dependencies() == [],
+      str(_runner.missing_dependencies()))
+
+
+section("what the planner is PROMISED a marker buys, against what it buys")
+
+# The planner's own view now states three reasons to mark a step, and each is
+# a mechanism rather than an exhortation — added at three different times, and
+# the paragraph had been left describing only the first two. A prompt that
+# promises a benefit the harness does not deliver is the exact shape this
+# module exists to catch, and it is worse here than usual: markers are the
+# condition BOTH the prompt trim and the call batching wait on, so a planner
+# talked into them on a false promise is the one reader who cannot be let down.
+_PLANNER_VIEW = _catalog.planner_view()
+
+check("the planner is told a marker is checked at the gate",
+      "design gate checks the action exists" in _PLANNER_VIEW)
+check("  ...and design_checks really blocks an action that does not exist",
+      any(f.code and f.blocking for f in design_checks.check_plan(
+          {"steps": ["1. [nosuchaction] do a thing"],
+           "parameters": [], "design_intent": {}},
+          {"part": "mug"})
+          if "nosuchaction" in f.text),
+      "the gate would let the step through and the builder would bounce it")
+
+check("the planner is told a marked plan is smaller",
+      "quarter smaller" in _PLANNER_VIEW)
+_ctx_prose = pipeline.PipelineContext(brief="x")
+_ctx_prose.plan = {"steps": ["1. Revolve the body", "2. Shell it"]}
+_ctx_marked = pipeline.PipelineContext(brief="x")
+_ctx_marked.plan = {"steps": [f"{i}. [{a}] x"
+                              for i, a in enumerate(_catalog.ids(), 1)]}
+_prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
+_marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))
+check("  ...and it really is, by about that much",
+      0.15 <= 1 - _marked_len / _prose_len <= 0.45,
+      f"{_prose_len:,} -> {_marked_len:,} "
+      f"({100 * (1 - _marked_len / _prose_len):.0f}% off) — the prompt says a "
+      f"quarter, so a saving far from it makes the claim false")
+
+check("the planner is told consecutive marked steps share one model call",
+      "TOGETHER in one model call" in _PLANNER_VIEW)
+check("  ...and the builder really has a tool that does that",
+      "run_actions" in pipeline.AGENT_TOOL_SPECS["geometryAgent"]
+      and pipeline.MAX_ACTIONS_PER_TURN > 1,
+      f"MAX_ACTIONS_PER_TURN={pipeline.MAX_ACTIONS_PER_TURN}")
+check("  ...and it is offered to the agent that plans for, not just described",
+      "run_actions" in agents.geometryAgent.INSTRUCTIONS)
+
+raise SystemExit(report(min_checks=344))

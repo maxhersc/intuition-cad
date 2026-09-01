@@ -784,8 +784,56 @@ def check_provider(lister=None) -> None:
                                 "https://build.nvidia.com")
 
 
+def coverage_report() -> str:
+    """What running this WOULD check, without needing Fusion at all.
+
+    Every claim in CLAUDE.md about which actions have been executed against
+    real Fusion is written by hand, and a hand-written list of what the
+    catalog holds has already gone stale twice. This is the half of that
+    question the code can answer on its own: which actions a group covers,
+    and what each group asserts about the result. The other half — whether
+    anyone has actually RUN it — is history and stays prose.
+
+    Deliberately reachable without `ensure_fusion_ready()`, because the person
+    deciding whether it is worth opening Fusion is exactly the person who
+    cannot run it yet.
+    """
+    by_action: dict[str, list[str]] = {}
+    lines = ["Fusion self-test coverage — what a real run would check", ""]
+    for group in CATALOG_GROUPS:
+        label, expect_bodies, steps = group[0], group[1], group[2]
+        expect_asm = group[3] if len(group) > 3 else {}
+        ids = [step[0] for step in steps]
+        for action_id in ids:
+            by_action.setdefault(action_id, []).append(label)
+        extra = f", {expect_asm}" if expect_asm else ""
+        lines.append(f"  {label}")
+        lines.append(f"      expects {expect_bodies} loose body/bodies{extra}")
+        lines.append(f"      {' -> '.join(ids)}")
+    missing = sorted(set(fusion_actions.ids()) - set(by_action))
+    lines += ["", f"{len(by_action)} of {len(fusion_actions.ids())} catalog "
+                  f"actions are covered by a group."]
+    if missing:
+        lines.append(f"  NOT COVERED, so a real run would say nothing about "
+                     f"them: {missing}")
+    lines += ["",
+              "Coverage is not verification. Whether any of this has been RUN "
+              "against real",
+              "Fusion is history, not code — see CLAUDE.md. Open Fusion and "
+              "run this without",
+              "--coverage to find out."]
+    return "\n".join(lines)
+
+
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coverage", action="store_true",
+                        help="print what a real run would check, and exit — "
+                             "needs no Fusion")
+    args = parser.parse_args()
+    if args.coverage:
+        print(coverage_report())
+        return 0
 
     llm.console.print("\n[bold]Nurbs Fusion self-test[/]")
     llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "

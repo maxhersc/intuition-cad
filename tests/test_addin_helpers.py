@@ -814,4 +814,79 @@ check("a Fusion that cannot measure an area answers None, never a zero area",
       is None)
 
 
-raise SystemExit(report(min_checks=125))
+section("the bridge's own file I/O — the one mechanism every run depends on")
+
+# `write_json_atomic` and `read_json_safe` are the whole bridge. Every request
+# and every response crosses between two processes through them, and neither
+# was named by any test or by fusion_selftest — the least-covered code in the
+# system, at the point where a failure looks like the gateway outage the top of
+# CLAUDE.md says not to treat as a bug.
+#
+# What is asserted is the PROPERTY, not the implementation: a reader polling
+# the path while it is being rewritten sees the old document or the new one and
+# never half of either. `os.replace` is what delivers that, and a future edit
+# to "just write the file" would keep every unit check about content green
+# while breaking exactly this.
+import json as _json                                              # noqa: E402
+import os as _os                                                  # noqa: E402
+import tempfile as _tempfile                                      # noqa: E402
+import threading as _threading                                    # noqa: E402
+from pathlib import Path as _Path                                 # noqa: E402
+
+_ipc = {"json": _json, "os": _os}
+exec(extract(r"(def write_json_atomic\(.*?)(?=\ndef read_json_safe)"), _ipc)
+exec(extract(r"(def read_json_safe\(.*?)(?=\ndef )"), _ipc)
+_write, _read = _ipc["write_json_atomic"], _ipc["read_json_safe"]
+
+_dir = _tempfile.TemporaryDirectory()
+_path = _Path(_dir.name) / "fusion_response.json"
+_tmp = _Path(_dir.name) / "fusion_response.json.tmp"
+try:
+    _write(_path, _tmp, {"status": "success", "stdout": "ok"})
+    check("a written payload reads back",
+          _read(_path) == {"status": "success", "stdout": "ok"},
+          str(_read(_path)))
+    check("  ...and the temporary file does not survive the write",
+          not _tmp.exists(),
+          "a leftover .tmp is what a non-atomic write leaves behind")
+
+    # A response carrying a whole Fusion state is tens of kilobytes, which is
+    # several write() calls under the hood — so a reader CAN catch a plain
+    # write mid-flight. Big enough here that the window is real.
+    _big = {"status": "success", "state": {"bodies": [
+        {"name": f"Body{i}", "volume_cm3": i * 1.5} for i in range(4000)]}}
+    _torn: list[str] = []
+    _stop = _threading.Event()
+
+    def _poller():
+        while not _stop.is_set():
+            got = _read(_path)
+            if got is None:
+                _torn.append("unparseable")
+            elif got.get("status") not in ("success", "failure"):
+                _torn.append(f"partial: {sorted(got)[:3]}")
+
+    _watch = _threading.Thread(target=_poller, daemon=True)
+    _watch.start()
+    for _ in range(30):
+        _write(_path, _tmp, {"status": "failure", "error": "small"})
+        _write(_path, _tmp, _big)
+    _stop.set()
+    _watch.join(timeout=5)
+
+    check("a concurrent reader never sees a half-written response",
+          not _torn, f"{len(_torn)} torn read(s): {_torn[:3]}")
+
+    # The other half, and the reason `read_json_safe` swallows everything: the
+    # add-in polls a path the client may not have created yet, and a bridge
+    # that raised there would die on its first tick.
+    check("a missing file reads as None, not an exception",
+          _read(_Path(_dir.name) / "nothing.json") is None)
+    (_Path(_dir.name) / "junk.json").write_text("{not json", encoding="utf-8")
+    check("  ...and so does a file that is not JSON at all",
+          _read(_Path(_dir.name) / "junk.json") is None)
+finally:
+    _dir.cleanup()
+
+
+raise SystemExit(report(min_checks=131))

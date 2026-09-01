@@ -1193,11 +1193,17 @@ _A3 = {"action": "hole", "args": {"body_name": "Cup", "center_x_mm": 10,
 _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 
 
+LOGGED: list[tuple] = []
+
+
 def _drive(decisions, max_steps=8, fail_marker=None):
     """Run the real builder over a scripted list of tool calls.
 
-    Returns (outcome, scripts actually sent to Fusion, model prompts).
+    Returns (outcome, scripts actually sent to Fusion, model prompts). Every
+    run-log write lands in LOGGED, which is how the log's own fidelity is
+    checked below.
     """
+    LOGGED.clear()
     prompts, scripts = [], []
     state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
@@ -1233,8 +1239,9 @@ def _drive(decisions, max_steps=8, fail_marker=None):
                     "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
                               "3. [hole] z"]}
         ctx.refresh_state()
-        out = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                   lambda *a, **k: None, max_steps=max_steps)
+        out = pipeline.run_builder(
+            "geometryAgent", ctx, "geometry", None,
+            lambda *a: LOGGED.append(a), max_steps=max_steps)
     finally:
         (pipeline.call_vision_model, pipeline.run_script_in_fusion,
          pipeline.get_fusion_state) = old_v, old_s, old_g
@@ -1302,6 +1309,47 @@ for _label, _actions in (
     _o, _s, _p = _drive([{"tool": "run_actions", "actions": _actions}, _DONE])
     check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
           f"{len(_s)} script(s) reached Fusion")
+
+# "you are told exactly which one failed" is a PROMISE the geometryAgent prompt
+# makes about this tool, and without a position on each step it is not kept:
+# every element records an ordinary `run_script` step carrying the TURN's
+# thought, so a batch that stopped at element 2 of 3 reads in the history
+# exactly like one that ran all three and had the last one fail.
+# Read off the prompt the NEXT call actually receives, which is the only place
+# it has to be true — the step dicts alone would pass with the history renderer
+# never showing a thought at all.
+_pos, _ps, _pp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                         {"tool": "get_state"}, _DONE],
+                        fail_marker="chamferFeatures")
+check("a batch that stopped really stopped", len(_ps) == 2, f"{len(_ps)}")
+_next_prompt = _pp[1] if len(_pp) > 1 else ""
+check("  ...and the next prompt names each element's position in the batch",
+      "[action 1 of 3: fillet_edges]" in _next_prompt
+      and "[action 2 of 3: chamfer_edges]" in _next_prompt,
+      "the builder cannot tell a stopped batch from a completed one")
+check("  ...and never mentions the element that was not attempted",
+      "[action 3 of 3" not in _next_prompt,
+      "element 3 never ran, so claiming it did would be worse than silence")
+
+# THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
+# diagnosed from exactly two things: what the agent was trying to do and what
+# it actually sent. Lifting the render out of the loop dropped both — the
+# single-action path used to log its whole decision and the helper logged only
+# the id — so a rejected batch left a log entry naming an action and nothing
+# about the arguments that were wrong.
+_bad2, _bs2, _bp2 = _drive([{"tool": "run_actions", "actions": [
+    {"action": "fillet_edges",
+     "args": {"body_name": "Cup", "radius_mm": -5}}]}, _DONE])
+_render_log = [entry for entry in LOGGED
+               if isinstance(entry[1], dict)
+               and entry[1].get("action") == "fillet_edges"]
+check("a rejected action is logged with the ARGS that were rejected",
+      bool(_render_log) and _render_log[0][1].get("args") == {
+          "body_name": "Cup", "radius_mm": -5},
+      f"{[e[1] for e in _render_log][:1]}")
+check("  ...and with the thought that asked for it",
+      bool(_render_log) and _render_log[0][1].get("thought") == "t",
+      "the log entry cannot say what the agent was trying to do")
 
 # REFUSED RATHER THAN TRUNCATED. Running the first two of a three-action batch
 # and saying nothing builds a part the agent never asked for, which is the
@@ -2334,6 +2382,151 @@ check("  ...and asserts the fillet actually rounded something",
           {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
           for n in ast.walk(_ftree)),
       "a fillet that took always widens the face count")
+
+# ── EVERY action must check its own outcome, which is what run_actions rests on
+section("no action reports success without reading something back")
+
+# `run_actions` stops a batch at the first action that "did not do what it
+# said", and that guarantee is worth exactly as much as the templates' own
+# guards. Auditing them found FOUR with nothing after the feature was created:
+#
+#   chamfer_edges    no empty-selection guard and no outcome guard, while its
+#                    sibling fillet_edges has both — added because a reported
+#                    mug came back with square corners. The fix never reached
+#                    the MORE requested of the pair (32 chamfer steps in the
+#                    logged record against 29 fillets).
+#   combine          printed `bodies now N` and compared it with nothing. A
+#                    join between two solids that do not share a volume leaves
+#                    BOTH bodies and the target's volume unmoved — the defect
+#                    reported three times as "the handle doesn't meet the body".
+#   loft             the only template in the catalog that printed a number and
+#                    asserted none, while its own first comment warns that two
+#                    sections on one plane loft to nothing.
+#   user_parameters  printed `name = value mm` whether the write took or not.
+#                    `20260728_224517` is the run where the plan's numbers never
+#                    landed and every reviewer downstream read the previous
+#                    design's table.
+#
+# A LINE-ORDER heuristic, and stated as one: a raise below the last mutating
+# call is a guard that can only have run after Fusion did the work. It cannot
+# tell a good guard from a weak one — the four checks below do that for the
+# four just written — but it does catch the shape that has now cost this
+# project four separate silent successes, and it catches it for an action
+# added next year without anyone remembering to look.
+# Deliberately WIDE. A narrow set is how this check would quietly tune itself
+# to pass: any real mutation it does not know about moves the "last work" line
+# earlier, and a guard sitting above the real work then counts as sitting
+# below it. Widening it from four names to these ten is what surfaced the one
+# exemption below, which a narrow set had hidden by accident rather than by
+# decision.
+_MUTATORS = {"add", "addSimple", "addByCenterRadius", "addByTwoPoints",
+             "addByThreePoints", "addFillet", "addNewComponent",
+             "moveToComponent", "copyToComponent", "deleteMe"}
+
+#: Actions whose LAST mutating call is deliberately unguarded, by id and with
+#: the reason. `unfile_component` does check its outcome — it raises when the
+#: bodies did not come back to the root — and then removes the empty part as a
+#: tidy-up, whose failure is reported as a NOTE on purpose: by then the bodies
+#: are already where the caller needed them, so raising would turn a completed
+#: repair into a dead build. Adding to this needs the same kind of argument.
+_UNGUARDED_TAIL_OK = {"unfile_component"}
+
+
+def _guards_after_work(code: str) -> bool:
+    tree = ast.parse(code)
+    last = max((n.lineno for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in _MUTATORS), default=0)
+    return any(n.lineno > last for n in ast.walk(tree)
+               if isinstance(n, ast.Raise))
+
+
+check("the scanner would SEE a guardless template",
+      not _guards_after_work("body = root.bRepBodies.item(0)\n"
+                             "if body is None:\n    raise ValueError('x')\n"
+                             "root.features.filletFeatures.add(inp)\n"
+                             "print('done')\n"),
+      "a check that cannot find the defect it exists for is worth nothing")
+check("  ...and would pass one that reads back",
+      _guards_after_work("root.features.filletFeatures.add(inp)\n"
+                         "if body.faces.count <= before:\n"
+                         "    raise ValueError('nothing rounded')\n"))
+
+_unguarded = sorted(a for a in fusion_actions.ids()
+                    if a not in _UNGUARDED_TAIL_OK
+                    and not _guards_after_work(_safe_render(a)))
+check(f"all {len(fusion_actions.ids())} actions raise after doing the work",
+      not _unguarded,
+      f"{_unguarded} report success without reading anything back — which is "
+      f"the one thing `run_actions` assumes when it stops a batch")
+
+# The exemption must stay an exemption for the stated reason, not a habit: the
+# one action on it still has to check that its real work landed, just not that
+# its tidy-up did.
+_unfile = _safe_render("unfile_component")
+check("the exempted action still raises on the work that MATTERS",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"after", "before"} <= {d.id for d in ast.walk(n.test)
+                                      if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_unfile))),
+      "unfile_component is exempt for its TIDY-UP, not for its outcome")
+check("  ...and only its tidy-up is allowed to be a note",
+      "NOTE:" in _unfile.split("occ.deleteMe()")[1],
+      "the delete is reported, never raised — the bodies are already back")
+
+# ── and the four just written, each asserted on what it actually compares ───
+
+_cham = ast.parse(_safe_render("chamfer_edges"))
+check("chamfer_edges refuses an empty edge selection",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "picked" in {d.id for d in ast.walk(n.test)
+                           if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "`where` defaults to bottom here, so picking nothing is the LIKELY case")
+check("  ...and asserts the chamfer actually cut something",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"faces_after", "faces_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "the same guard fillet_edges carries, on the more-requested action")
+
+_comb = _safe_render("combine")
+_ctree2 = ast.parse(_comb)
+check("combine compares the body count against what it was BEFORE",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"bodies_after", "bodies_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ctree2)),
+      "a join that fused nothing leaves both bodies and the same count")
+check("  ...and names the cause a boolean cannot fix by retrying",
+      "do not SHARE A VOLUME" in _comb and "will not help" in _comb)
+check("  ...and re-looks the target up by NAME after a cut",
+      "itemByName" in _comb.split("comb.add(inp)")[1],
+      "a cut can sever the target, and the old handle stops naming it")
+
+_loft = _safe_render("loft")
+check("loft asserts the closed-form frustum volume",
+      "expected" in _loft and "math.pi" in _loft
+      and any(isinstance(n, ast.Raise) for n in ast.walk(ast.parse(_loft))),
+      "two circles on parallel planes ARE a frustum — the volume is exact")
+check("  ...and names the two sections landing on one plane",
+      "SAME plane" in _loft,
+      "the template's own first comment warns about it and nothing checked")
+
+_params = _safe_render("user_parameters")
+check("user_parameters reads every value back after writing it",
+      "landed" in _params and "itemByName" in _params.split("existing.expression")[1],
+      "assigning rather than adding fixed half of 20260728_224517; nothing "
+      "checked that the assignment took")
+check("  ...and compares it with what the plan asked for",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "got" in {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_params))))
 
 # cut_pocket checked only that it removed SOMETHING. A 60x60 rectangle on a
 # 85 mm rim reaches 42.4 mm at its corners and 30 mm at its edges, so it missed
@@ -4347,4 +4540,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=392))
+raise SystemExit(report(min_checks=411))

@@ -460,6 +460,76 @@ check("  ...and the fresh outcome replaces the old one when it ends",
       capped.build_outcome.ended == "done"
       and capped.build_outcome.summary == "rebuilt")
 
+# THE CRITIQUE ITSELF, which is the review loop's whole payload and which
+# nothing asserted: `_critique_block` could be made to return "" with the
+# entire suite still green, so critiqueAgent's proposals reaching the builder
+# they are written FOR was never checked. Found by `tests/vacuity_sweep.py`
+# rather than by reading, which is the point of that tool.
+check("a REBUILD is handed the critique it is answering",
+      "fix the fillet" in rebuild_prompts[0]
+      and "FIX EXACTLY THESE" in rebuild_prompts[0],
+      "the proposals stopped at the review loop")
+
+first_prompts: list[str] = []
+
+
+def _capture_first(agent, prompt, image_path=None, status=None):
+    first_prompts.append(prompt)
+    return pipeline.parse_agent_output(
+        json.dumps({"thought": "t", "tool": "done", "summary": "built"}), agent)
+
+
+pipeline.get_agent_decision = _capture_first
+pipeline.run_builder("geometryAgent", capped, "geometry", None,
+                     lambda *a, **k: None)
+pipeline.get_agent_decision = _saved
+
+# The other half, and the one a presence check alone would let through: a
+# FIRST build has no critique, and a heading telling it to "fix exactly these"
+# with nothing under it is an instruction it cannot follow.
+check("  ...and a first build is not told to fix a critique it never got",
+      "FIX EXACTLY THESE" not in first_prompts[0])
+
+
+section("the user's answers reach the prompts that follow them")
+
+# `_qa_block` could also be emptied with the suite green. A clarifying question
+# is the one thing this system asks a person for, and an answer that reaches no
+# later prompt is worse than not asking: the run proceeds as though the user
+# had said nothing, having made them stop and type.
+qa_prompts: list[str] = []
+_asked: list[str] = []
+
+
+def _pause_once(agent, prompt, image_path=None, status=None):
+    qa_prompts.append(prompt)
+    reply = ({"thought": "t", "tool": "pause",
+              "question": "How many cups should it hold?"}
+             if len(qa_prompts) == 1 else
+             {"thought": "t", "tool": "requirements", "spec": {"part": "mug"}})
+    return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+
+_saved_ask = pipeline.ask_user
+pipeline.get_agent_decision = _pause_once
+pipeline.ask_user = lambda q: (_asked.append(q), "two, about 400 ml")[1]
+try:
+    _decided = pipeline.run_stage_with_pause(
+        "requirementsAgent", lambda qa: "SPEC THIS\n" + pipeline._qa_block(qa))
+finally:
+    pipeline.get_agent_decision = _saved
+    pipeline.ask_user = _saved_ask
+
+check("the loop really paused and came back with a decision",
+      _asked == ["How many cups should it hold?"]
+      and _decided["tool"] == "requirements", f"{_asked}, {_decided['tool']}")
+check("the first prompt carries no clarifications, because none exist yet",
+      "CLARIFICATIONS" not in qa_prompts[0])
+check("the next prompt carries the QUESTION the user was asked",
+      "How many cups should it hold?" in qa_prompts[1])
+check("  ...and the ANSWER they gave", "two, about 400 ml" in qa_prompts[1],
+      "the run would proceed as though they had said nothing")
+
 section("a build that cannot execute is stopped, not run to the cap")
 # The complaint this section exists for: "it just keeps adding more geometry
 # agents and after a while they all just hit errors." Two multipliers produced
@@ -1492,4 +1562,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=227))
+raise SystemExit(report(min_checks=234))

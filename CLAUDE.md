@@ -1062,6 +1062,30 @@ minutes for research, requirements, planning, the design gate, both reviewers
 and the whole materials phase. A single-pass run commits 180 builder steps
 against a clock that affords roughly 100.
 
+**`run_actions` changes that arithmetic more than any threshold could, and it
+is the third answer this section did not have.** The paragraph below says the
+fix is not another raise and that what is wrong is the ORDER of spending; a
+budget spent per SCRIPT while the clock is spent per CALL admits a third
+move — the same work for fewer calls. Same 90-step cap, same 50.8 s a call:
+
+| actions per call | calls | minutes | share of the run budget |
+|---|---|---|---|
+| 1 (before) | 90 | 76 | **85%** |
+| 2 | 45 | 38 | 42% |
+| 3 | 30 | 25 | 28% |
+| 5 (`MAX_ACTIONS_PER_TURN`) | 18 | 15 | **17%** |
+
+Read it with the same caution the section below sets. **It buys nothing for a
+prose plan**, whose steps are `run_script` and go one at a time exactly as
+before, so the 85% row is still what an unmarked plan commits — and every plan
+in the logged record before `20260813_233134` was unmarked. What it does is
+make the reserve, the step cap and the clock stop contradicting each other for
+a plan that IS marked, which is the same condition the recipe trim waits on and
+the same one mandatory markers wait on. Nothing here has been measured on a
+real run; the table is the two constants and the record's own pace, and a run
+that fails four actions out of five in a batch spends five steps and one call
+like any other.
+
 So the wall clock always fires first, and — this is the part that matters — it
 fires **inside `run_builder`**. `_check_budget` raises `BudgetExhausted` before
 the next agent call wherever the run happens to be, and where it happens to be
@@ -2601,11 +2625,34 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   `_state_block` reading exactly what they read before — one entry per script
   sent, batched or not. A failing batch costs one step and one failure, the
   same as a failing single action, so no streak counter moves differently.
+- **Each of those steps says WHERE IN THE BATCH it was**, and without it the
+  prompt's promise that the builder is *"told exactly which one failed"* was
+  not kept. Every element records an ordinary `run_script` step carrying the
+  TURN's thought, so a batch that stopped at element 2 of 4 read in the history
+  exactly like one that ran all four and had the last one fail — and the
+  builder would then reason about three operations it had not performed. The
+  position goes in the THOUGHT, because that is a field
+  `_format_step_for_history` already renders for every step; it must not go in
+  the error, which is also `_condense_error`'s repeat signature and would then
+  pick up a counter that changes each time the same failure recurs, defeating
+  the repeat detection. Asserted on the prompt the NEXT call receives — the
+  step dicts alone would pass with the history renderer never showing a thought
+  at all — including that the element which never ran is never mentioned.
 
 The execute path was lifted into a closure (`_execute`) **unchanged** before
 any of this was added, and the whole suite was run on that refactor alone
 before the batch branch existed — the one way to know a behaviour-preserving
 refactor preserved behaviour.
+
+**One thing the refactor did NOT preserve, found by re-reading it rather than
+by a test.** Lifting the render out of the loop into `_render_action` left it
+logging `{"tool", "action"}` where the single-action path had logged its whole
+decision — so a rejected slot wrote a run-log entry naming the action and
+nothing about the arguments that were wrong. `self_correction_logs/` is this
+project's primary debugging tool and a slot failure is diagnosed from exactly
+two things: what the agent was trying to do, and what it actually sent. Both
+are back, and pinned by driving the real builder and reading the log calls,
+which is also the first time the log's own content has been asserted at all.
 
 **What this does not do.** It does not make a call cheaper, and it does not
 help a plan written in prose: a prose plan has no markers, so its steps are
@@ -2613,6 +2660,100 @@ help a plan written in prose: a prose plan has no markers, so its steps are
 marker adoption, the same condition the recipe trim is on — which is now
 worth having twice over, since a marked plan buys both a smaller prompt and
 fewer calls. `materialsAgent` does not have the tool: it has no catalog.
+
+## Four actions reported success without reading anything back
+
+`run_actions` stops a batch at the first action that "did not do what it
+said", and that guarantee is worth exactly as much as the templates' own
+guards. So the first thing to do after shipping it was to check the claim, and
+it was false for four of the twenty-nine. Each is the shape this file calls
+the most expensive in the system — **a step that reports success having done
+nothing** — and each had a fix already written for a sibling that never
+reached it:
+
+| | what it printed | what it never checked |
+|---|---|---|
+| `chamfer_edges` | `chamfered N edges at D mm` | that N was not **zero**, and that anything was cut |
+| `combine` | `join done: bodies now N` | that N went **down** |
+| `loft` | `Neck volume 65973.4 mm3` | anything at all — 0 raises in the whole template |
+| `user_parameters` | `wall = 3.5 mm` | that the write **took** |
+
+- **`chamfer_edges` is the one that matters most, because it is the more
+  requested of a pair whose other half was fixed.** `fillet_edges` carries an
+  empty-selection guard and a face-count guard, both added because *"a reported
+  mug came back with square corners"* — and the logged record holds **32
+  chamfer steps against 29 fillets**. Worse, `where` defaults to `"bottom"`
+  here rather than `"all"`, so an empty selection is the LIKELY case rather
+  than the unlucky one: a body whose lowest edges do not match picks nothing,
+  chamfers nothing, and prints a cheerful count of zero. The volume cannot be
+  the test — a chamfer removes material on a convex edge and adds it on a
+  concave one — and the face count can, exactly as for the fillet.
+- **`combine` printed the body count and compared it with nothing**, which is
+  precisely the measurement that decides whether a boolean worked. A join
+  between two solids that do not share a volume leaves BOTH bodies and the
+  target's volume unmoved; this file already states that outright (*"`combine`
+  on two disjoint solids leaves two bodies as well"*), and the template
+  reported it as a successful join. `after == before - 1` is exact for a join,
+  since the tool is consumed. A cut or an intersect consumes the tool either
+  way, so the count says nothing there and the target's own VOLUME is the
+  test — re-looked-up **by name**, because a cut can sever the target and the
+  handle taken before it stops naming the thing that was measured, which is the
+  ordering `groove` already learned the hard way. The message names the cause
+  and says outright that re-running will not help: a boolean cannot fuse what
+  does not overlap, which is the wrong advice `_body_count_findings` used to
+  give for the same defect.
+- **`loft` was the only template in the catalog with no `raise` anywhere.** Two
+  circles on parallel planes are a CONICAL FRUSTUM, so what it must weigh is
+  closed-form from the three numbers already in hand — the same assertion
+  `extrude_outline` and `revolve_outline` already make. Its own first comment
+  warns that *"both on one plane lofts to nothing"* and nothing checked.
+  **The tolerance is 5%, not the 1% `extrude_outline` uses**, and the asymmetry
+  is deliberate: that identity is exact by construction, while this one assumes
+  Fusion's two-profile loft is RULED — almost certainly true and **not executed
+  from here**. Every failure it catches is off by tens of percent or by orders
+  of magnitude, so a wide band loses nothing and cannot stop a correct build.
+  If a live run reports a near-miss, the loft is not ruled and that NUMBER is
+  what to revisit, not the check.
+- **`user_parameters` printed the plan's number whether or not it landed**, and
+  `20260728_224517` is the run where exactly that happened: every add was
+  skipped by an `if itemByName(...) is None` guard and the state went on
+  reporting the previous design's values — the table every reviewer downstream
+  reads. Assigning rather than adding fixed that half; nothing checked that the
+  assignment took. A parameter that is driven by an expression, locked, or
+  written in a unit Fusion rejects keeps its old value and raises nothing. It
+  reads every value back and compares.
+
+**The standing check is catalog-wide**, because the next action is the one
+nobody will remember to look at. `test_actions` renders all 29 with the
+self-test's own slot values and requires a `raise` below the last mutating
+call. It is a LINE-ORDER heuristic and is written as one: it cannot tell a good
+guard from a weak one — the four checks beside it do that for the four above —
+but it catches the shape that has now cost this project four separate silent
+successes, and it is proved against a synthetic guardless template, because a
+sweep that cannot find the defect it exists for is the vacuity this file keeps
+recording.
+
+**Its mutator set is deliberately WIDE, and widening it is what found the one
+exemption.** A narrow set is how this check would quietly tune itself to pass:
+any real mutation it does not know about moves the "last work" line earlier,
+and a guard sitting ABOVE the real work then counts as sitting below it. Taken
+from four names to ten — the sketch constructors, `addNewComponent`,
+`copyToComponent`, `deleteMe` — it reports `unfile_component`, whose last call
+is a `deleteMe`. That one is correct and the exemption is stated with its
+reason: it DOES raise when the bodies did not come back to the root, and then
+removes the empty part as a tidy-up whose failure is a NOTE **on purpose**,
+because by then the bodies are already where the caller needed them and
+raising would turn a completed repair into a dead build. The exemption is
+pinned so it cannot start covering a real gap — deleting that action's actual
+outcome guard fails the suite. All seven mutations of this work fail it.
+
+**Neither self-test group needed changing, and one of them gets stronger.**
+The `loft` group builds a Ø60→Ø30 neck from z=0 and a 70×70×8 base from z=0, so
+they genuinely overlap; the stacked-vessel group starts its neck at 195 on a
+body ending at 199.3 for the same reason, which this file already explains as
+`ATTACHMENT`'s own rule. Both previously rested on the group's final body
+count. The join now catches a disjoint pair **in the action**, naming the
+cause, rather than leaving it to a count at the end of the group.
 
 ## The cheatsheet is most of the builder's prompt, and only a third of it could be cut
 
@@ -2906,7 +3047,11 @@ says which:
 
 Both cheatsheets carry it as a fundamentals section (`JOINING ONE FORM TO
 ANOTHER`), outside any `<<recipe:>>` region, because `run_script` is the
-ordinary path.
+ordinary path. **That was written before it was true of both**: for a long
+time the section existed only in `geometryAgent`, and the single-agent sheet
+had the arithmetic folded inside its SWEEP recipe, where a build attaching a
+lug or a boss never read it. It is in both now and `test_cheatsheet` pins it —
+see **The two cheatsheets had drifted** below.
 
 ### Two more things the live run taught
 
@@ -5201,6 +5346,19 @@ inspector at all. Two guards, both with tests:
   already builds a four-cell contact sheet. And its HTTP/MCP transport would be
   a second bridge racing `fusion_request.json`. The introspection is the part
   worth having, and it needed none of the rest.
+- **`python fusion_selftest.py --coverage` answers, with no Fusion at all,
+  what a real run WOULD check** — every group, its declared body count and
+  assembly expectation, the actions it drives, and any catalog action no group
+  covers (today: none, 29 of 29). Every claim in this file about which actions
+  have executed against real Fusion is written by hand, and a hand-written
+  list of what the catalog holds has already gone stale twice; this is the
+  half the code can answer on its own. **It is deliberately reachable before
+  `ensure_fusion_ready()`**, because the person deciding whether it is worth
+  opening Fusion is exactly the person who cannot run the rest yet. The report
+  says in its own last line that coverage is NOT verification and that whether
+  any of it has been run is history rather than code — a reader who takes "29
+  of 29 covered" for "29 of 29 verified" has been told the opposite of what
+  this record says, and `test_selftest` pins that sentence for that reason.
 - **`fusion_selftest.py`** is the answer to "the add-in can't be tested here."
   It drives the real bridge and asserts what the prompts promise — helpers
   injected, `poly()` closing a profile, a cylinder reporting a real base and a
@@ -5842,6 +6000,141 @@ recording for a geometric guard is a false positive on ordinary correct work,
 and a concave polygon is the ordinary case an orientation-based crossing test
 could get wrong if it were not checked.
 
+## A check that can be deleted with the suite still green is not a check
+
+CLAUDE.md records the same discovery on nearly every page: something written,
+reviewed and shipped whose test passed **with the mechanism deleted**. The
+settled-row chip at `_settle`. `format_history` at `run_builder`.
+`_drop_settled` and `_gate_history_block` at `stage_design_gate`. The
+stiffener exception in `_member_findings`, silent because those names carry no
+member noun. `ledger.record` in `_write_outcome`. The abdication branch in
+`_signature_findings`. Every one was found by breaking the code on purpose,
+and **every one was found by hand, one at a time, by whoever happened to
+think of it.**
+
+`tests/vacuity_sweep.py` is that, mechanically. It makes each check in turn
+return nothing at all, runs the test modules, and reports the ones where
+nothing goes red. It is **not** part of `run_tests.py` and the name keeps it
+out of that glob: it runs the suite once per check, which is minutes rather
+than seconds, and it is a tool for the moment you ADD a check rather than a
+regression gate.
+
+    python tests/vacuity_sweep.py              # design_checks' findings
+    python tests/vacuity_sweep.py --blocks     # pipeline's prompt blocks
+    python tests/vacuity_sweep.py --preflight  # check_script's objections
+    python tests/vacuity_sweep.py --predicates # bool rules, BOTH directions
+    python tests/vacuity_sweep.py --all
+
+Four things are load-bearing:
+
+- **It rewrites a source file, so the restore is in a `finally` and then
+  VERIFIED.** A sweep that dies half way and leaves `design_checks.py`
+  neutered is far worse than the vacuity it went looking for; if the bytes do
+  not come back it says so in capitals and exits 2.
+- **The neutral value has to match what the function returns**, or the sweep
+  measures a `TypeError` rather than the absence of a finding — every module
+  would go red and every check would look covered. `*_findings` returns `[]`;
+  `_*_block` returns `""`, whose empty case is already supported ("silent when
+  there is nothing to say").
+- **A mutation that breaks the IMPORT is reported separately, never as
+  caught.** That failure makes every module go red, which reads exactly like a
+  well-covered check.
+- **`-B`**, because two edits of the same length within one second leave
+  CPython serving the first one's `.pyc` — the trap this file already records
+  for mutation-testing `design_checks`.
+- **A boolean rule is swept BOTH WAYS, because one value proves half of it.** A
+  predicate neutered to `False` that nothing notices might still be well
+  covered in the other direction, and this codebase has broken these both ways
+  — `_shares_a_word` was too narrow (`fluted` and `flutes` are the same word
+  and neither is a prefix of the other), the `_SIGNATURE_STOP` list too short.
+  So the neutral value may be a tuple, and for a `-> bool` it has to be.
+
+### What the first run found
+
+**`design_checks.py`: all 32 findings caught.** 31 by `test_design_checks`,
+and `_action_findings` by `test_actions` — which is why the sweep runs every
+module rather than the obvious one.
+
+**`pipeline.py`: 18 of 20 prompt blocks caught, and the two misses were real.**
+
+- **`_critique_block` — the review loop's whole payload.** `critiqueAgent`'s
+  proposals reaching the builder they are written FOR was never asserted, so
+  the entire analyse → critique → rebuild loop could have been decorative and
+  the suite would not have said so. This file already spends a section on
+  `_approved_plan_block`, because the critic was writing instructions blind to
+  the plan; nothing checked that its instructions arrived either.
+- **`_qa_block` — the user's own answers.** A clarifying question is the one
+  thing this system asks a person for, and an answer reaching no later prompt
+  is worse than not asking: the run proceeds as though they had said nothing,
+  having made them stop and type.
+
+Both are now driven through their real call sites — the critique through a
+real `run_builder` rebuild (and a first build asserted NOT to carry the "FIX
+EXACTLY THESE" heading, which a presence check alone would let through), the
+Q&A through a real `run_stage_with_pause` round that pauses, is answered, and
+must carry both the question and the answer into the next prompt.
+
+**`llm.py`: 10 of 11 `check_script` objections caught, and the miss had NEVER
+BEEN EXECUTED.** `_literal_in_typed_slot` — the check for a bare number in a
+slot the API itself calls a radius, which is the silent 10x error this file
+calls the most expensive bug in the system, arriving by a route
+`_double_conversions` and `_raw_dimension_values` do not cover — needs a typed
+API table to decide anything at all. Its section tore down the synthetic table
+the section above it builds, on the line before it started, and then skipped
+itself whenever the GENERATED `fusion_api_surface.json` was absent. That file
+is gitignored and made per machine, so it is absent on every fresh clone and
+in CI: the positive cases never ran, and had they run, the "says nothing"
+cases would have passed vacuously against a checker that cannot speak at all.
+The fixture already carried both slots the cases need — a `radius: float` and
+a `distance: ValueInput` — so it is simply kept until the section is done, and
+the skip is gone, because a branch no test can fail on is worse than no
+branch. The module's assertion floor moved 161 → 169 on a machine with no
+table; the old 161 is exactly what let eight checks disappear without anything
+noticing.
+
+The third and fourth targets are selected by SIGNATURE rather than by a list
+of names — private and returning `list[str]`, private and returning `bool` —
+so a check added later is swept the day it lands, which is the only version of
+this that stays true.
+
+**The `bool` sweep came back clean, and it is worth recording as a result**:
+all four rules in `design_checks` — `_dims_pinned`, `_shares_a_word`,
+`_meant_to_stand`, `_hollowed` — are noticed in BOTH directions. So are the
+same-shaped rules in `research.py` (`_name_like`,
+`_capitals_mean_something`, `_quote_supports`) and `revise.py` (`_literal`),
+driven the same way. Sixteen mutations, sixteen caught.
+
+## The two cheatsheets had drifted, and every "both cheatsheets now..." was unchecked
+
+`instructions.py` drives the single-agent loop and `agents/geometryAgent.py`
+the pipeline. Perhaps fifteen fixes in this file begin "Both cheatsheets
+now..." — each a claim about the pair, and **nothing checked one.** One had
+drifted, and it is the worst one to lose.
+
+**`JOINING ONE FORM TO ANOTHER` existed only in `geometryAgent`.** This file
+states plainly that *"Both cheatsheets carry it as a fundamentals section"*;
+that was not true when it was written. The single-agent sheet had the
+arithmetic — the embed bounded by the wall, `r(z)` per height, the span that
+follows the depth — folded **inside its SWEEP recipe**, so a build attaching a
+lug, a boss, a rib or a spout with an extrude-join never read any of it. That
+is the reported defect exactly: *"it's not just an issue with mug handles,
+it's more global"*, three separate times.
+
+The general section is now in both, and `test_cheatsheet` pins eighteen
+concepts — each with a logged run behind it — as present in both sheets. Two
+things about it. The probes are **strings only present where the concept is
+taught**, never paraphrases, because a loose match goes green on prose that
+merely mentions the subject. And both sheets are asserted non-trivial first,
+so an extractor that stopped finding either cannot make all eighteen vacuous.
+
+One trap fixed on the way past, and it is the same shape as the section this
+file already records for `sweep_recipe`. That extractor scoped to the first
+line CONTAINING the word `SWEEP`, and the new section legitimately refers to
+"the SWEEP recipe below" — so every check in that section silently rescoped to
+a paragraph of prose, and six of them failed. It is anchored at the START of a
+heading line now. A scope that loose was already recorded as having misled
+this test once, from a different cause.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
@@ -5850,7 +6143,21 @@ could get wrong if it were not checked.
   (the add-in `import adsk`, which only exists inside Fusion, so it can't be
   imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).
 - **Tests:** `python tests/run_tests.py` (or `... run_tests.py preflight` to
-  filter). Plain scripts, no pytest — the project has no test deps and these
+  filter). **A fresh clone must `pip install -r requirements.txt` first, and
+  the runner now says so instead of failing 24 modules.** It refuses to start
+  when `openai`, `python-dotenv` or `rich` is missing and exits **2** — one
+  means the code is wrong, two means the machine is not set up, and the two
+  want completely different responses. Before this it ran all 29 modules and
+  reported 24 FAILED with a `ModuleNotFoundError` apiece, which at a glance is
+  indistinguishable from 24 regressions; that is this project's own D0 rule (a
+  check that COULD NOT RUN is reported as such, never as one that failed)
+  applied to its own runner. It must never refuse over **Pillow or
+  prompt_toolkit**: both are enhancements the code degrades without, and
+  `test_review_sheet` and `test_tui_shell` SKIP on their absence, which is a
+  result rather than a problem. `test_contracts` pins that every line of
+  `requirements.txt` is classified as one or the other, because a package in
+  neither set is not pre-checked and brings the 24-red-modules failure
+  straight back. Plain scripts, no pytest — the project has no test deps and these
   need none. They mock the LLM/Fusion layers at `get_agent_decision` /
   `get_fusion_state` / `run_script_in_fusion`, and every case in them is a
   regression that actually happened; read the module docstring before changing
@@ -5931,6 +6238,15 @@ could get wrong if it were not checked.
   reach, so a regression there was invisible to the documented way of
   checking the GUI. It goes through the real `pipeline.ask_user`, not faked
   events, so the whole path runs. Cancel unblocks it.
+  **It now also drives one BATCHED turn** — a single `run_actions` tool event
+  followed by three scripts — because every other turn in the demo is one tool
+  event, one script and one result, so a renderer that quietly assumed that
+  pairing looked perfectly healthy under `--demo` and would break the moment a
+  real marked plan batched its steps. `test_contracts` pins it by **driving
+  `run_demo` with a collecting sink** rather than by grepping the source: the
+  batch emits its three scripts from a `for` loop, so a source scan counts ONE
+  `script_result` literal and reports the un-batched shape — the same mistake
+  as counting a check that runs zero times.
   **It also has to MOVE THE TIMELINE, because the timeline's length is what
   drives the `+N −M` counter and the colour of every settled row.** It emitted
   exactly two `state` events — an empty one before the run and one during the

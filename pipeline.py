@@ -3238,7 +3238,16 @@ def run_builder(
         the caller only decides whether to carry on. *where* names the action's
         position inside a `run_actions` batch, because "there is no action
         `shell`" is not actionable when four were sent.
+
+        The run log gets the THOUGHT and the ARGS, not just the id. Those are
+        the two things a slot failure is diagnosed from — what the agent was
+        trying to do and what it actually sent — and `self_correction_logs/` is
+        this project's primary debugging tool. Logging the id alone was a
+        regression introduced by lifting this out of the loop; the single-action
+        path used to log its whole decision.
         """
+        logged = {"tool": "run_action", "thought": thought,
+                  "action": action_id, "args": args}
         action = fusion_actions.get(action_id)
         if action is None:
             # A mistyped id is the builder's own error and is answered here
@@ -3255,8 +3264,7 @@ def run_builder(
                           "status": "failure", "error": message,
                           "preflight": True})
             emit("note", detail=True, text=f"no such action: {action_id}")
-            log(agent_name, {"tool": "run_action", "action": action_id},
-                {"status": "failure", "error": message})
+            log(agent_name, logged, {"status": "failure", "error": message})
             return None
         try:
             return fusion_actions.render(action, args)
@@ -3270,8 +3278,7 @@ def run_builder(
                           "error": f"{llm.PREFLIGHT_BULLET}{where}{exc}",
                           "preflight": True})
             emit("note", detail=True, text=f"{action_id}: {exc}")
-            log(agent_name, {"tool": "run_action", "action": action_id},
-                {"status": "failure", "error": str(exc)})
+            log(agent_name, logged, {"status": "failure", "error": str(exc)})
             return None
 
     def _execute(script: str, decision: dict, thought: str) -> bool:
@@ -3615,8 +3622,20 @@ def run_builder(
             attempted = 0
             for action_id, script in scripts:
                 attempted += 1
+                # EACH STEP SAYS WHERE IN THE BATCH IT WAS. The prompt promises
+                # the builder it will be told "exactly which one failed", and
+                # without this it is not: every element records an ordinary
+                # `run_script` step carrying the TURN's thought, so a batch that
+                # stopped at element 2 of 4 is indistinguishable in the history
+                # from one that ran all four and had the last one fail. The
+                # position goes in the thought because that is a field
+                # `_format_step_for_history` already renders for every step —
+                # not in the error, which is also `_condense_error`'s repeat
+                # signature and must not pick up a counter that changes each
+                # time the same failure recurs.
+                where = f"[action {attempted} of {len(scripts)}: {action_id}] "
                 if not _execute(script, {**decision, "action": action_id,
-                                         "script": script}, thought):
+                                         "script": script}, where + thought):
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
