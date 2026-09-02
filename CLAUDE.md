@@ -2371,6 +2371,76 @@ stance, and the genus differs only when the missing feature happens to be a
 hole. The check has to be on the plan, at the gate, which is also where it costs
 no agent call and no build step.
 
+## The knowledge demonstrated the thing it blocks a plan for
+
+`SIGNATURE_MOVES` says in capitals that **A SIGNATURE IS A FEATURE WITH NUMBERS
+ON IT, not an adjective**, and `_signature_findings` **blocks** a signature with
+no digit in it. Directly under that sentence sat the worked list, thirty-one
+moves across ten families — and **22 of the 31 carried no dimension at all**:
+
+    a recessed foot ring so it sits on a rim, not a full face
+    a flattened thumb rest on the top of the handle
+    a pouring lip cut into one side
+    a dished top face for the thumb
+    a patterned vent field on one face
+
+Every one of those is a signature this system would reject before the build
+starts, and the rejection costs a full design-gate round at the 138–700 s a
+planner call this file measures. It is the `EXAMPLE_PLAN` failure again — the
+artifact the planner copies failing the checker that judges its output — and it
+matters for the same measured reason: **6 of 12 logged plans returned
+`EXAMPLE_PLAN`'s prose verbatim.** A menu of undimensioned phrases beside a
+blocking rule teaches the rejection, whatever the sentence above it says.
+
+All 31 carry a size now, and **eleven of them state it as a FRACTION of a
+dimension the planner has not chosen yet** — `Ø0.65 x body`, `R0.25 x width`,
+`0.7 x height`, `0.4 x the bore`. That is the resolution of the tension the
+change creates: dimensioning the examples makes them more pasteable, and the
+section's own first line is *"the KIND of move, never a menu to copy"*. A
+relative figure clears the block and still cannot be pasted, because it has to
+be resolved against the part actually being designed — which is what
+`DESIGN_DERIVATION` asks of every other number in a plan.
+
+**The test that was there asserted the RULE and never the demonstration.**
+`test_knowledge_consistency` checked `"FEATURE WITH NUMBERS ON IT" in
+SIGNATURE_MOVES` — true the whole time. Every worked move is now extracted and
+driven through the harness's own `_HAS_NUMBER` and `_ABDICATION` screens rather
+than a regex written in the test, so the list and the checker cannot drift the
+way `EXAMPLE_PLAN` and its checker are deliberately kept as one object. The
+extractor asserts it found at least 28 moves across the ten families, since an
+extractor that stops finding them asserts nothing.
+
+### Two of them could not be built either
+
+Auditing the same 31 against `fusion_actions.planner_view()` found the defect
+this section already records once — CLAUDE.md's own words: *"SIGNATURE_MOVES had
+exactly that problem — it used a fluted grip band as its worked example of a
+good signature while the catalog's only pattern was rectangular"*, and
+*"knowledge that asks a planner for something nothing can make is worse than
+silence"*.
+
+- **Vase, "one asymmetric swell ... on one side only".** Every body-maker that
+  can make a vase is a solid of REVOLUTION and therefore symmetric by
+  construction, and `loft` blends two ROUND sections, so nothing in the catalog
+  can put a bulge on one side of one. Now a single flute run alone, which
+  `flute_band` builds at `count` 1 and which serves the same idea — the
+  silhouette changing as you walk past.
+- **Pen cup, "a top face angled 10 deg".** No action cuts on a slant, and the
+  only construction plane either cheatsheet teaches is `setByOffset`, so an
+  inclined cut is reachable by neither an action nor a taught recipe. Now a
+  flared rim, which `revolve_outline` states as stations.
+
+The rest were checked and stand: the mug's thumb rest is a `cut_pocket` from
+above, its foot recess a round `face_pocket` on the bottom face, the bowl's
+pouring lip a notch cut down through the rim, the coaster's radial flutes a
+`slot_cut` under `pattern_circular`, the knob's collar step a raised `groove` —
+which the catalog's `groove` entry names in those words.
+
+The phrase-to-action mapping is pinned in the test, following the precedent of
+the profile-first section rather than trying to be exhaustive: an exhaustive
+clause-by-clause table would be a hand-maintained judgement, which is the kind
+that goes stale silently.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing

@@ -797,33 +797,48 @@ never the bare fact that the part exists.
 EXAMPLES BY FAMILY — the KIND of move, never a menu to copy. Every one below
 refines the base form; none of them adds a second part. Pick one that
 suits this brief or invent a better one, then dimension it for THIS part.
-  Coffee mug     a recessed foot ring so it sits on a rim, not a full face; a
-                 flattened thumb rest on the top of the handle; a rim that
-                 thickens over the last 8-10 so the lip is comfortable; a foot
-                 recess matching the rim Ø so they stack
+
+EVERY ONE OF THEM CARRIES A SIZE, because a signature without one is rejected
+before the build starts — and most of the sizes are stated as a FRACTION of a
+dimension you have not chosen yet ("Ø0.65 x body", "R0.25 x width", "0.7 x
+height"). That is deliberate and it is what stops this being a menu: a
+relative figure cannot be pasted into a plan, it has to be resolved against
+the part you are actually designing, which is the same rule DERIVE EVERY
+DIMENSION states for every other number you write.
+  Coffee mug     a foot ring recessed 1.5 deep at Ø0.65 x body, so it sits on
+                 a rim and not a full face; a 12 x 20 flattened thumb rest on
+                 the top of the handle; a rim that thickens over the last 8-10
+                 so the lip is comfortable; a foot recess 2 deep matching the
+                 rim Ø so they stack
   Tumbler / cup  a fluted or knurled grip band round the middle (8-12 flutes,
-                 ~1.5 deep); a waist that narrows to hand width and flares
-                 again; a soft-square section so it does not roll off a desk
+                 ~1.5 deep); a waist narrowing to Ø0.85 x body over the middle
+                 40 and flaring back at the rim; a soft-square section, corners
+                 R0.25 x width, so it does not roll off a desk
   Bowl           a foot ring at Ø0.5 x body standing 3 clear of the surface; a
-                 rim rolled outward R3 for grip; a pouring lip cut into one side
-  Vase           a defined shoulder where the widest point steps in to the
-                 neck; vertical flutes running the full height; one asymmetric
-                 swell so it reads differently from each side
+                 rim rolled outward R3 for grip; a pouring lip 25 wide cut 6
+                 down into one side
+  Vase           a shoulder at 0.7 x height where the widest Ø steps in to the
+                 neck over 20; 12 vertical flutes 2 deep running the full
+                 height; ONE flute 10 wide and 3 deep run alone, so the
+                 silhouette changes as you walk past
   Bottle         a waisted grip zone at mid-height, Ø reduced ~8% over 60; one
-                 continuous shoulder radius from body to neck; a faceted base
-                 band that stops it rolling
-  Pen cup        an internal divider splitting long pens from short; a front
-                 wall cut down 20 so the short ones are reachable; a top face
-                 angled 10 deg
-  Coaster        a finger notch cut into the side so it lifts off a wet table;
-                 a 1 deep recessed well with a ledge for a cork insert; radial
-                 drainage flutes across the top face
-  Knob           6-12 flutes for grip; a dished top face for the thumb; a
-                 collar step at the base
-  Enclosure      a lip-and-groove joint so the lid self-locates; a patterned
-                 vent field on one face; a chamfered lead-in on the lid
-  Phone stand    a cable pass-through at the base of the cradle; a recessed pad
-                 in the cradle floor; an undercut ledge so the phone leans back
+                 continuous shoulder radius R0.5 x body from body to neck; a
+                 faceted base band, 12 flats 15 tall, that stops it rolling
+  Pen cup        an internal divider 2 thick at 0.4 x the bore, splitting long
+                 pens from short; a front wall cut down 20 so the short ones
+                 are reachable; a rim flaring out 6 over the top 15, so a
+                 pen drops in without being aimed
+  Coaster        a finger notch R8 cut into the side so it lifts off a wet
+                 table; a 1 deep recessed well with a ledge for a cork insert;
+                 8 radial drainage flutes 1 wide across the top face
+  Knob           6-12 flutes for grip; a top face dished R1.5 x knob Ø for the
+                 thumb; a collar step Ø +4 and 2 tall at the base
+  Enclosure      a lip-and-groove joint 1.5 deep with 0.2 clearance per side so
+                 the lid self-locates; a vent field of Ø3 holes on a 6 pitch
+                 across one face; a 45 deg x 1 chamfered lead-in on the lid
+  Phone stand    a 12 wide cable pass-through at the base of the cradle; a pad
+                 recessed 1 in the cradle floor; an undercut ledge with the
+                 front lip leaning 5 deg back, so the phone stays put
 
 For an object not listed, the move comes from what the object is FOR: what does
 the hand do with it, what does it stand on, what goes into it, and which single
