@@ -193,6 +193,49 @@ def _base_footprint_mm2(body):
         return None
 
 
+def _tangent_edges(body):
+    """How many of the body's edges its two faces meet TANGENTIALLY across.
+
+    A crease and a blend are the same edge to every other number this file
+    exports. `face_count`, `edge_count`, the bounding box, `bbox_fill` and the
+    genus are identical for a form that flows and one assembled from stacked
+    pieces with a hard ring at every junction — so a plan that asked for a
+    shoulder radius and got a sharp step passed every measured check there was.
+
+    This is the one fact that separates them, and Fusion states it outright
+    rather than leaving it to be inferred from surface normals: an edge is
+    tangentially connected or it is not. Zero of them on a part whose plan
+    promised a blend is that blend not having been built.
+
+    Read with getattr over both spellings, and answering None when neither is
+    there. This add-in's own log carries 99 failures of `adsk` members that
+    were also documented, and a member missing on some build must cost this
+    one number rather than the whole state — which is also why None is
+    "could not tell" and never 0, the rule `_base_footprint_mm2` follows: a
+    property that silently failed must not read as a part with no blends
+    anywhere on it.
+    """
+    try:
+        edges = body.edges
+        if edges.count == 0:
+            return None
+        seen = 0
+        for edge in edges:
+            flag = None
+            for name in ("isTangentiallyConnected", "isTangentToAdjacentFaces"):
+                value = getattr(edge, name, None)
+                if isinstance(value, bool):
+                    flag = value
+                    break
+            if flag is None:
+                return None
+            if flag:
+                seen += 1
+        return seen
+    except Exception:
+        return None
+
+
 def _base_span_mm(body):
     """How far apart the feet are (mm), or None if unknown.
 
@@ -338,6 +381,12 @@ def _body_info(body):
         # disc's area and stands better — so this is the number that decides
         # stance. Full-width span with a small area is a rim, not a defect.
         "base_span_mm":       _base_span_mm(body),
+        # How many edges the faces meet TANGENTIALLY across. A crease and a
+        # blend are the same edge to every other number here — same face
+        # count, same edge count, same box, same genus — so this is the only
+        # one that can tell a form that flows from one assembled out of
+        # stacked pieces.
+        "tangent_edges":      _tangent_edges(body),
         "top_opening_mm2":    _top_opening_mm2(body),
         # Holes THROUGH the solid: 0 means a handle came out a plate, not a
         # loop you can get fingers through.
@@ -693,9 +742,20 @@ def _component_info(occurrence):
         info["body_count"] = len(_occurrence_bodies(occurrence))
     except Exception:
         info["body_count"] = None
-    # Where the part sits in the assembly. A mechanism is parts in DIFFERENT
-    # places; two components both reporting the origin is the signature of an
-    # assembly that was created and never positioned.
+    # Where the part sits in the assembly.
+    #
+    # DO NOT READ TWO PARTS AT THE ORIGIN AS A DEFECT. This comment used to
+    # call that "the signature of an assembly that was created and never
+    # positioned", which is exactly backwards for the way this system builds:
+    # eleven catalog actions place their own geometry by a z coordinate, and
+    # `make_component`'s offset call is guarded by `dx or dy or dz` because
+    # Fusion's parametric mode can refuse it outright — so the ORDINARY,
+    # CORRECT path files parts that are already in the right place and leaves
+    # every occurrence transform at the identity. A check written on that
+    # signature would report a fault in every correct assembly this system
+    # can make. It is exported as description: it says where a part sits,
+    # which is worth telling whoever reads the state, and it is not evidence
+    # of anything on its own.
     try:
         t = occurrence.transform.translation
         info["origin_mm"] = [round(t.x * 10, 3), round(t.y * 10, 3),
@@ -755,7 +815,11 @@ def _timeline_info(item, index):
         "index":          index,
         "name":           item.name,
         "entity_type":    entity_type,
-        "is_rolled_back": item.isRolledBack,
+        # bool() for `_joint_info`'s reason, and it was missing here: SWIG
+        # hands back whatever the binding produces, and the readers of this
+        # flag test it by IDENTITY against True — so a truthy non-bool would
+        # be read as applied by one caller and as rolled back by another.
+        "is_rolled_back": bool(item.isRolledBack),
     }
 
 
@@ -1381,7 +1445,16 @@ def execute_user_script(script_str, design):
         return sketch
 
     def _round_poly(sketch, points, radius, close=True):
-        """A closed outline whose every corner is rounded to *radius* mm.
+        """Draw the outline `round_loop()` computes, with its corners rounded.
+
+        The geometry is `round_loop()`'s; this is the drawing of it, so the two
+        cannot disagree about where a rounded corner goes.
+        """
+        return _arc_poly(sketch, _round_loop(points, radius, close=close),
+                         close=close)
+
+    def _round_loop(points, radius, close=True):
+        """A closed outline whose corners are rounded to *radius* mm.
 
         EDGE_TREATMENT asks for the outside corners of a part to be rounded,
         and rounding the OUTLINE is not the same job as filleting the solid:
@@ -1400,23 +1473,54 @@ def execute_user_script(script_str, design):
         rounding there is smaller than the tolerance it would be drawn with —
         and a radius that will not fit between two corners is REFUSED, naming
         the largest one that does.
+
+        *radius* is ONE number for every corner, or a SEQUENCE of one radius
+        per point where 0 leaves that corner square. A single number cannot
+        state a heel R3 under a shoulder R8, and — the case that forced this —
+        it cannot leave a corner ALONE. A revolved half-profile closes its loop
+        by returning down the axis, so two of its corners are the return path
+        rather than part of the silhouette; rounding those draws a shape the
+        plan never asked for, and at r=0 the arc can cross the axis outright
+        and revolve into a solid that self-intersects.
         """
-        radius = float(radius)
-        if radius <= 0:
-            raise ValueError(
-                f"round_poly() radius {radius:g} mm must be positive — for "
-                "square corners use poly().")
         raw = []
         for i, point in enumerate(points):
             item = tuple(point)
             if len(item) != 2:
                 raise ValueError(
-                    f"round_poly() point {i} is {point!r}: every point is a "
+                    f"round_loop() point {i} is {point!r}: every point is a "
                     "plain (x, y) pair in mm. A corner radius and a per-edge "
                     "bulge are two different shapes — use arc_poly() to state "
                     "the curves yourself.")
             raw.append((float(item[0]), float(item[1])))
-        problem = _loop_points_problem(raw, close, "round_poly()")
+        # AFTER the points, because the per-corner form is length-checked
+        # against them and because a malformed point is the more useful thing
+        # to be told about first.
+        if isinstance(radius, (int, float)):
+            radii = [float(radius)] * len(raw)
+        else:
+            try:
+                radii = [float(r) for r in radius]
+            except TypeError:
+                raise ValueError(
+                    f"round_loop() radius {radius!r} is neither a number nor "
+                    "a sequence of one radius per point.") from None
+            if len(radii) != len(raw):
+                raise ValueError(
+                    f"round_loop() was given {len(radii)} radii for "
+                    f"{len(raw)} points. A per-corner radius list carries one "
+                    "entry per point, in the same order; use 0 to leave a "
+                    "corner square.")
+        for _i, _r in enumerate(radii):
+            if _r < 0:
+                raise ValueError(
+                    f"round_loop() radius {_r:g} mm at point {_i} is "
+                    "negative. A corner rounds inward or not at all.")
+        if not any(radii):
+            raise ValueError(
+                "round_loop() was given no radius at all — for square corners "
+                "use poly().")
+        problem = _loop_points_problem(raw, close, "round_loop()")
         if problem:
             raise ValueError(problem)
 
@@ -1425,6 +1529,9 @@ def execute_user_script(script_str, design):
         trims = [0.0] * count
         sagittas = [0.0] * count
         for index in range(first, last):
+            radius = radii[index]
+            if not radius:
+                continue                      # asked for square; leave it
             before = raw[(index - 1) % count]
             here = raw[index]
             after = raw[(index + 1) % count]
@@ -1437,7 +1544,7 @@ def execute_user_script(script_str, design):
                 continue                      # already straight; nothing to round
             if interior < 1e-3:
                 raise ValueError(
-                    f"round_poly() point {index} at "
+                    f"round_loop() point {index} at "
                     f"({here[0]:g}, {here[1]:g}) mm doubles back on itself — "
                     "its two edges point the same way, so there is no corner "
                     "to round. Check the point order.")
@@ -1459,14 +1566,15 @@ def execute_user_script(script_str, design):
             span = math.hypot(there[0] - here[0], there[1] - here[1])
             used = trims[index] + trims[nxt]
             if used > span + 1e-9:
-                fits = radius * span / used
+                scale = span / used
                 raise ValueError(
-                    f"round_poly() cannot round to R{radius:g} mm: the corners "
-                    f"at point {index} and point {nxt} would each eat into the "
-                    f"{span:.2f} mm edge between them and meet "
-                    f"({used:.2f} mm of trim for {span:.2f} mm of edge). The "
-                    f"largest radius that fits this outline everywhere is "
-                    f"about R{fits:.2f} mm.")
+                    f"round_loop() cannot round point {index} to "
+                    f"R{radii[index]:g} mm and point {nxt} to R{radii[nxt]:g} "
+                    f"mm: the corners would each eat into the {span:.2f} mm "
+                    f"edge between them and meet ({used:.2f} mm of trim for "
+                    f"{span:.2f} mm of edge). Scaled back to fit, that pair is "
+                    f"about R{radii[index] * scale:.2f} mm and "
+                    f"R{radii[nxt] * scale:.2f} mm.")
 
         built = []
         for index in range(count):
@@ -1483,7 +1591,7 @@ def execute_user_script(script_str, design):
             built.append((here[0] + ux / un * trim, here[1] + uy / un * trim,
                           sagittas[index]))
             built.append((here[0] + vx / vn * trim, here[1] + vy / vn * trim))
-        return _arc_poly(sketch, built, close=close)
+        return built
 
     def _mirror_poly(sketch, points, axis="y"):
         """One HALF of a symmetric outline, drawn as the whole closed loop.
@@ -1614,6 +1722,7 @@ def execute_user_script(script_str, design):
         "poly":        _poly,
         "arc_poly":    _arc_poly,
         "round_poly":  _round_poly,
+        "round_loop":  _round_loop,
         "mirror_poly": _mirror_poly,
         "profile_of":  _profile_of,
     }

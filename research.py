@@ -1032,6 +1032,13 @@ class Fact:
     source: str = ""
     quote: str = ""
     value_mm: float | None = None
+    #: The object's SILHOUETTE, as (radius, height) stations in mm — the one
+    #: thing this module could not carry. Every other fact here is a scalar, so
+    #: research could answer "how tall is that bottle" and never "what SHAPE is
+    #: it", which is most of what a specific object actually is. Shaped exactly
+    #: like `revolve_outline`'s own `stations_mm` slot, because a profile that
+    #: reaches the planner in a form it cannot pass on reaches nobody.
+    profile_mm: list[tuple[float, float]] | None = None
     status: str = RECALLED
     note: str = ""
 
@@ -1081,6 +1088,114 @@ def _quote_supports(value_mm: float, quote: str) -> bool:
     return False
 
 
+#: The fewest stations a silhouette can be stated in and still BE one. Two
+#: points are a straight taper — `revolve_profile`'s job, and something the
+#: knowledge's own family table already gives you — so a profile arriving with
+#: two says nothing that a rim and a foot diameter did not already say. The
+#: same floor `revolve_outline`'s own `points` slot enforces.
+PROFILE_MIN_STATIONS = 3
+
+#: How many stations survive into a prompt. A silhouette read off a drawing can
+#: run to dozens, and this block sits in every later stage — the growth this
+#: project measures as one of the two causes of runs failing to finish. Twelve
+#: is past a contour bottle's own count (heel, belly, waist, shoulder, neck,
+#: lip) with room over.
+PROFILE_MAX_STATIONS = 12
+
+
+def _profile_stations(raw):
+    """The stations in a claimed profile, or (None, why it is not one).
+
+    Accepts what a model actually emits: `[[r, z], ...]`, `[{"radius_mm": r,
+    "height_mm": z}, ...]`, or the `r,z; r,z` string `revolve_outline` takes.
+    Shaped exactly like that slot on purpose — a profile that reaches the
+    planner in a form it cannot pass on is a measurement that reaches nobody.
+    """
+    if isinstance(raw, str):
+        groups = [g.strip() for g in raw.replace("\n", ";").split(";") if g.strip()]
+        raw = [[n.strip() for n in g.split(",")] for g in groups]
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return None, "not a list of stations"
+    out: list[tuple[float, float]] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, dict):
+            pair = (item.get("radius_mm", item.get("r")),
+                    item.get("height_mm", item.get("z", item.get("h"))))
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            pair = (item[0], item[1])
+        else:
+            return None, f"station {index} is not a (radius, height) pair"
+        try:
+            radius, height = float(pair[0]), float(pair[1])
+        except (TypeError, ValueError):
+            return None, f"station {index} is not two numbers"
+        if radius != radius or height != height:
+            return None, f"station {index} is not finite"
+        if radius < 0:
+            return None, (f"station {index} has radius {radius:g} mm — a "
+                          f"half-profile is measured OUT from the axis")
+        out.append((radius, height))
+    if len(out) < PROFILE_MIN_STATIONS:
+        return None, (f"{len(out)} station(s); a silhouette needs at least "
+                      f"{PROFILE_MIN_STATIONS} to say more than a straight "
+                      f"taper already does")
+    for index in range(len(out) - 1):
+        if out[index + 1][1] < out[index][1] - 1e-9:
+            return None, (f"station {index + 1} sits below station {index} — "
+                          f"state the silhouette from the foot upward")
+    if max(r for r, _z in out) <= 0:
+        return None, "every station is on the axis"
+    if max(z for _r, z in out) - min(z for _r, z in out) <= 0:
+        return None, "every station is at the same height"
+    return out[:PROFILE_MAX_STATIONS], ""
+
+
+def _profile_scale_problem(stations, quote: str) -> str:
+    """Why the quote does not support this silhouette's SCALE, or "".
+
+    WHAT IS CHECKED IS THE SCALE, AND ONLY THE SCALE — the overall height and
+    the widest diameter. Checking every station was written first and is not a
+    bar any real profile can clear, for a reason that has nothing to do with
+    honesty: a page states an object's height and its widest diameter, and
+    never the height at which the belly happens to sit. Demanding all of them
+    would file every profile ever read as UNSUPPORTED, which is not a strict
+    check but a broken one.
+
+    The two ends are also the half that MATTERS. A silhouette at the wrong
+    scale is this project's most expensive shape — the 8.7 mm mug, the 200 mm
+    "20 mm cube" — and it is exactly what these two numbers catch. The shape
+    BETWEEN them is the researcher's reading of a drawing or a photograph, and
+    no prose quote can confirm it; `_profile_line` says so wherever a profile
+    is printed, so a VERIFIED profile cannot be read as a checked silhouette.
+
+    THE WIDTH IS CHECKED AS A DIAMETER, and ONLY as a diameter. A half-profile
+    is stated in radii because that is what a revolve takes, and every
+    published specification states diameters, so the number to look for is 2r.
+    Accepting a bare radius match as well was written first and is wrong in the
+    one direction that costs: a profile that put the page's stated DIAMETER in
+    as a radius — the ordinary way to misread "63.5 mm across the belly" —
+    then verifies against the very number it misread, and builds a bottle twice
+    as wide. That is the silent factor-of-two this project has already paid for
+    twice (the 8.7 mm mug, the 200 mm "20 mm cube"), so the fallback is gone.
+
+    A page that genuinely states a RADIUS is the cost of that, and it is the
+    safe cost: its profile comes back UNSUPPORTED and travels on as a guess
+    rather than as a false verification.
+    """
+    heights = [z for _r, z in stations]
+    radius = max(r for r, _z in stations)
+    span = max(heights) - min(heights)
+    if not _quote_supports(span, quote):
+        return (f"the quote does not carry this silhouette's overall height "
+                f"({span:g} mm)")
+    if not _quote_supports(radius * 2.0, quote):
+        return (f"the quote does not carry this silhouette's widest diameter "
+                f"(Ø{radius * 2:g} mm). Stations are RADII — a page saying "
+                f"\"{radius * 2:g} mm across\" supports a radius of "
+                f"{radius:g}, not {radius * 2:g}")
+    return ""
+
+
 def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
 
@@ -1124,12 +1239,25 @@ def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
             quote=str(raw.get("quote", "") or "")[:400],
             value_mm=float(value_mm) if value_mm is not None else None,
         )
+        raw_profile = raw.get("profile_mm")
+        profile_problem = ""
+        if raw_profile is not None:
+            fact.profile_mm, profile_problem = _profile_stations(raw_profile)
+            if profile_problem:
+                # REPORTED, not dropped: a malformed profile is the researcher
+                # having tried to answer the most valuable question there is
+                # and got the shape wrong, and silently discarding it looks
+                # exactly like never having been asked.
+                fact.status = UNSUPPORTED
+                fact.note = f"profile_mm is not a silhouette: {profile_problem}"
+                graded.append(fact)
+                continue
         # Checked BEFORE the quote rules, because an image claim has no quote
         # to give and would otherwise be filed as RECALLED — which would be
         # untrue in the one way that matters: the harness really did fetch that
         # picture in this run, and it can prove which page it came off.
         if _normalise(fact.source) in photo_urls:
-            if fact.value_mm is not None:
+            if fact.value_mm is not None or fact.profile_mm is not None:
                 fact.status = UNSUPPORTED
                 fact.note = ("a photograph has no scale in it, so it cannot "
                              "support a measurement — quote the page text for "
@@ -1171,7 +1299,21 @@ def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
             fact.status = UNSUPPORTED
             fact.note = f"the quote does not contain {fact.value_mm:g} mm"
         else:
-            fact.status = VERIFIED
+            # EVERY NUMBER IN THE TABLE, by the same matcher one number goes
+            # through. A silhouette is a dozen numbers and a quote is a
+            # sentence, so this is a strict bar that most profiles will not
+            # clear — which is the honest outcome rather than a shortcoming.
+            # An unsupported profile travels on as a guess in those words, like
+            # every other unverified fact here, and the alternative is a shape
+            # nobody checked arriving with a URL attached, which this module
+            # exists to prevent.
+            scale = (_profile_scale_problem(fact.profile_mm, fact.quote)
+                     if fact.profile_mm else "")
+            if scale:
+                fact.status = UNSUPPORTED
+                fact.note = scale
+            else:
+                fact.status = VERIFIED
         graded.append(fact)
     return graded
 
@@ -1262,6 +1404,28 @@ UNTRUSTED_FRAME = (
 )
 
 
+def _profile_line(fact) -> str:
+    """One station table, in the form `revolve_outline` takes it.
+
+    `r,z; r,z; ...` rather than prose, because the point of carrying a
+    silhouette at all is that the planner can put it in a step and the builder
+    can pass it to a slot. Rendered as a sentence it would be a description of
+    a shape nobody can build, which is the state this module was in.
+
+    THE CAVEAT TRAVELS WITH THE TABLE, in the same string, so the two cannot be
+    separated. What `verify` checks for a profile is its SCALE and not its
+    shape; printing the stations under a VERIFIED heading with that unsaid
+    would be exactly the overclaim this module exists to prevent, and a note
+    kept somewhere else is one nobody reads next to the numbers.
+    """
+    return ("      stations (radius,height mm, foot upward): "
+            + "; ".join(f"{r:g},{z:g}" for r, z in fact.profile_mm)
+            + "\n      [the page was checked for this silhouette's overall "
+              "height and widest diameter — its SCALE. The shape between "
+              "those is the researcher's reading of a drawing or a photo and "
+              "no quote can confirm it.]")
+
+
 def render(result: Research | None, audience: str = "maker") -> str:
     """The research block for a downstream prompt. Empty when there is nothing.
 
@@ -1287,6 +1451,8 @@ def render(result: Research | None, audience: str = "maker") -> str:
         lines.append("\nVERIFIED — quoted from a page the harness read and checked:")
         for fact in good:
             lines.append(f"  • {fact.field}: {fact.value}")
+            if fact.profile_mm:
+                lines.append(_profile_line(fact))
             lines.append(f"      “{fact.quote.strip()}”  — {fact.source}")
         lines.append("\n" + _RANK)
     elif not seen:
@@ -1304,6 +1470,8 @@ def render(result: Research | None, audience: str = "maker") -> str:
         lines.append(_SEEN)
         for fact in seen:
             lines.append(f"  • {fact.field}: {fact.value}")
+            if fact.profile_mm:
+                lines.append(_profile_line(fact))
 
     if bad:
         # The caveat goes ABOVE the list it applies to. Below it, "the lines
@@ -1315,6 +1483,13 @@ def render(result: Research | None, audience: str = "maker") -> str:
         for fact in bad:
             lines.append(f"  • [{fact.status}] {fact.field}: {fact.value}"
                          + (f"  ({fact.note})" if fact.note else ""))
+            # The stations go through even unverified. A shape nobody could
+            # check is still the only description of this object's form anyone
+            # has, and it arrives under a heading that says in capitals it is a
+            # guess — which is the bargain every other unverified number here
+            # already travels under.
+            if fact.profile_mm:
+                lines.append(_profile_line(fact))
 
     read = result.read()
     if read:

@@ -9,6 +9,7 @@ as subprocesses so one crash cannot take the rest down. No pytest — the
 project has no test dependencies and these need none.
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -18,6 +19,28 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+
+#: import name -> distribution name, for the packages the suite cannot run
+#: without. A fresh clone has none of them, and without this the runner
+#: reported 24 of 29 modules FAILED with a ModuleNotFoundError apiece —
+#: indistinguishable, at a glance, from 24 real regressions. That is this
+#: project's own D0 rule applied to its test runner: a check that COULD NOT
+#: RUN must be reported as such, never as a check that failed.
+REQUIRED_IMPORTS = {"openai": "openai", "dotenv": "python-dotenv", "rich": "rich"}
+
+#: The other half of requirements.txt, and it must NEVER join the set above.
+#: CLAUDE.md is explicit that both are enhancements the code degrades without
+#: — Pillow costs the contact sheet, prompt_toolkit the pinned input box — and
+#: `test_review_sheet` and `test_tui_shell` SKIP when they are absent, which is
+#: a result rather than a problem. A runner that refused to start over either
+#: would assert the opposite of what those two modules exist to prove.
+OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit"}
+
+
+def missing_dependencies() -> list[str]:
+    """Distribution names of the required packages this interpreter lacks."""
+    return sorted(dist for module, dist in REQUIRED_IMPORTS.items()
+                  if importlib.util.find_spec(module) is None)
 
 
 def _drop_stale_bytecode() -> None:
@@ -44,6 +67,43 @@ def main(argv: list[str]) -> int:
         if not modules:
             print(f"no test modules match {argv}")
             return 1
+
+    absent = missing_dependencies()
+    if absent:
+        # Exit 2, not 1. One means the code is wrong; this means the machine
+        # is not set up, and the two want completely different responses.
+        print(f"{'━' * 70}\nSETUP — the suite did not run\n{'━' * 70}")
+        print("\nMissing required package(s): " + ", ".join(absent))
+        print("\n    pip install -r requirements.txt\n")
+        print("Nothing below this line was executed. Every module imports the\n"
+              "project, so all of them would have failed on the same import\n"
+              "and none of the results would have meant anything.")
+        return 2
+
+    # A VACUITY SWEEP REWRITES SOURCE FILES IN PLACE, so a suite running
+    # beside one reads a neutered check and reports a regression that is not
+    # there. Observed exactly that: `test_budget` and `test_lessons` on one
+    # pass, `test_preflight` on the next, tree clean and every module green
+    # on its own — a different module each time, which reads as flakiness
+    # rather than as a race and is what makes it worth refusing outright.
+    #
+    # The other direction is worse and is the real reason for this: a suite
+    # that goes GREEN against a mutated file says a check is fine when the
+    # sweep has just switched it off.
+    #
+    # Exit 2, like the missing-dependency case above, and for its reason —
+    # the code is not wrong, the machine is busy.
+    sweep_lock = HERE.parent / ".vacuity-sweep-running"
+    if sweep_lock.exists():
+        print(f"{'━' * 70}\nSETUP — the suite did not run\n{'━' * 70}")
+        print(f"\nA vacuity sweep is rewriting the working tree "
+              f"(pid {sweep_lock.read_text().strip() or '?'}).")
+        print("\nIt neuters one check at a time and restores it afterwards, so\n"
+              "anything reading the source meanwhile sees a defect that is not\n"
+              "there — or worse, passes against a check that is switched off.\n"
+              "Wait for it to finish. If no such process exists, remove\n"
+              f"{sweep_lock.name} and try again.")
+        return 2
 
     _drop_stale_bytecode()
     # -B on the children so a run never leaves a cache behind for the next one.

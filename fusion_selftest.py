@@ -469,6 +469,63 @@ CATALOG_GROUPS = [
         ("revolve_outline", {"body_name": "Bottle",
                              "stations_mm": "30,0; 30,120; 14,150; 14,180"}),
     ]),
+    # ONE, and this is the group that puts the CONTOUR BOTTLE in front of real
+    # Fusion — a silhouette that is both stepped AND curved, which neither
+    # revolve_profile (one frustum) nor revolve_curved_profile (one curve from
+    # foot to rim) can state and which this action refused outright until the
+    # station list grew a bulge.
+    #
+    # Three of its six runs curve: the heel swells out, the belly waists in,
+    # the shoulder swells again into a straight neck. The template asserts its
+    # own volume against the closed form for a loop of lines and arcs, so what
+    # this group is really asking Fusion is whether the arcs it drew are the
+    # arcs the arithmetic measured. A curve that came out as its own CHORD is
+    # the failure to watch for: it builds cleanly, stands the right height and
+    # has a perfectly plausible bounding box — the shape this file keeps
+    # meeting — and only the volume tells the two apart.
+    ("a contour bottle: a silhouette that is stepped AND curved", 1, [
+        ("revolve_outline", {"body_name": "Contour",
+                             "stations_mm": "27,0; 31,18,2.5; 30,60,-3.5; "
+                                            "32,120,4; 13,168; 13,193"}),
+    ]),
+    # ONE. A fluted band on a body whose diameter CHANGES across it, which is
+    # every contour vessel and was until now built with a cylindrical cutter at
+    # one radius: at the stated depth in exactly one place, fading off the
+    # surface at one end and reaching through the wall at the other, with the
+    # volume moving either way so nothing downstream could see it. The cutter
+    # is a loft per flute here rather than one straight extrude, so this group
+    # is asking Fusion whether an oblique cylinder cuts what the arithmetic
+    # says it does. TWO would mean a flute severed the body or a rib came away.
+    ("a fluted band following a taper", 1, [
+        ("revolve_outline", {"body_name": "Waisted",
+                             "stations_mm": "28,0; 28,20; 31.5,80; 31.5,100"}),
+        ("flute_band", {"body_name": "Waisted", "count": 10,
+                        "flute_dia_mm": 6, "depth_mm": 1.5,
+                        "from_z_mm": 20, "to_z_mm": 80,
+                        "surface_dia_bottom_mm": 56,
+                        "surface_dia_top_mm": 63}),
+    ]),
+    # ONE. A ring on a SLOPE, where one diameter is wrong at both of its own
+    # edges: the trapezoid profile is what makes the cut follow the surface.
+    ("a groove turned on a sloping shoulder", 1, [
+        ("revolve_outline", {"body_name": "Shoulder",
+                             "stations_mm": "30,0; 30,40; 18,70; 18,90"}),
+        ("groove", {"body_name": "Shoulder", "center_z_mm": 55,
+                    "width_mm": 6, "depth_mm": 1.5,
+                    "surface_dia_bottom_mm": 55.2,
+                    "surface_dia_top_mm": 50.4}),
+    ]),
+    # ONE. The other half of a silhouette that flows: corners rounded INTO the
+    # profile rather than chased with a finishing fillet afterwards. The two
+    # corners on the AXIS must come back square — a single shared radius could
+    # not leave them alone, and an arc at r=0 revolves into a solid that passes
+    # through itself, so this group is what proves the per-corner form reaches
+    # Fusion the way the template intends.
+    ("a rounded silhouette: corners drawn into a revolve", 1, [
+        ("revolve_outline", {"body_name": "Rounded",
+                             "stations_mm": "30,0; 30,100; 12,120; 12,150",
+                             "corner_r_mm": 6}),
+    ]),
     # ONE. An ellipse is three points and only one order of them is right:
     # putting the third at the major's distance builds a CIRCLE, which has a
     # sensible bounding box and passes every measured check downstream. pi/4 x
@@ -784,8 +841,56 @@ def check_provider(lister=None) -> None:
                                 "https://build.nvidia.com")
 
 
+def coverage_report() -> str:
+    """What running this WOULD check, without needing Fusion at all.
+
+    Every claim in CLAUDE.md about which actions have been executed against
+    real Fusion is written by hand, and a hand-written list of what the
+    catalog holds has already gone stale twice. This is the half of that
+    question the code can answer on its own: which actions a group covers,
+    and what each group asserts about the result. The other half — whether
+    anyone has actually RUN it — is history and stays prose.
+
+    Deliberately reachable without `ensure_fusion_ready()`, because the person
+    deciding whether it is worth opening Fusion is exactly the person who
+    cannot run it yet.
+    """
+    by_action: dict[str, list[str]] = {}
+    lines = ["Fusion self-test coverage — what a real run would check", ""]
+    for group in CATALOG_GROUPS:
+        label, expect_bodies, steps = group[0], group[1], group[2]
+        expect_asm = group[3] if len(group) > 3 else {}
+        ids = [step[0] for step in steps]
+        for action_id in ids:
+            by_action.setdefault(action_id, []).append(label)
+        extra = f", {expect_asm}" if expect_asm else ""
+        lines.append(f"  {label}")
+        lines.append(f"      expects {expect_bodies} loose body/bodies{extra}")
+        lines.append(f"      {' -> '.join(ids)}")
+    missing = sorted(set(fusion_actions.ids()) - set(by_action))
+    lines += ["", f"{len(by_action)} of {len(fusion_actions.ids())} catalog "
+                  f"actions are covered by a group."]
+    if missing:
+        lines.append(f"  NOT COVERED, so a real run would say nothing about "
+                     f"them: {missing}")
+    lines += ["",
+              "Coverage is not verification. Whether any of this has been RUN "
+              "against real",
+              "Fusion is history, not code — see CLAUDE.md. Open Fusion and "
+              "run this without",
+              "--coverage to find out."]
+    return "\n".join(lines)
+
+
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--coverage", action="store_true",
+                        help="print what a real run would check, and exit — "
+                             "needs no Fusion")
+    args = parser.parse_args()
+    if args.coverage:
+        print(coverage_report())
+        return 0
 
     llm.console.print("\n[bold]Nurbs Fusion self-test[/]")
     llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "

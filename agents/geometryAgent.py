@@ -35,6 +35,17 @@ No markdown fences, no prose before or after. "thought" is always required.
     {"thought": "...", "tool": "run_action", "action": "shell_body",
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
 
+  BEST — several catalogued actions in ONE call, run in the order given.
+  Each one checks its own outcome and the run stops at the first that did
+  not do what it says, so everything before it is kept and you are told
+  exactly which one failed and why. Use this wherever the plan's next few
+  steps all carry markers: it is the same work in a fraction of the time.
+    {"thought": "...", "tool": "run_actions", "actions": [
+       {"action": "revolve_profile", "args": {"body_name": "MugBody",
+        "rim_dia_mm": 85, "foot_dia_mm": 72, "height_mm": 95}},
+       {"action": "shell_body", "args": {"body_name": "MugBody",
+        "wall_mm": 3.5, "open_face": "top"}}]}
+
   Say the plan needs an OPERATION this system cannot perform at all — not
   merely one the catalog has no action for, which you write a script for like
   any other step. This ends the build and sends the plan back to the planner,
@@ -61,6 +72,15 @@ No markdown fences, no prose before or after. "thought" is always required.
   Pause to ask the user (your question is shown to them VERBATIM — write
   it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "..."}
+
+BATCH THE MARKED STEPS. Every tool call costs the run a model call, and that
+is what these builds run out of — not Fusion time. So where the plan's next
+steps carry markers, send them together with `run_actions` rather than one at
+a time. Reading the state between two actions that both verify their own
+outcome buys nothing; reading it after the batch, or after a failure, is when
+it says something new. `run_actions` takes CATALOG ACTIONS only — a
+hand-written `run_script` checks nothing about what it built, so it goes on
+its own, and a batch mixing the two would have no honest place to stop.
 
 USE run_action WHERE THE STEP NAMES ONE, and write the script yourself where it
 does not. A plan step names its action in square brackets — `2. [shell_body]
@@ -150,7 +170,12 @@ PRE-INJECTED EXECUTION CONTEXT  (already defined — never import or redefine)
                                       (mm). close=False leaves it open.
   arc_poly(sketch, [(x,y), ...])      the same loop, where a point written
                                       (x, y, bulge) CURVES the edge leaving it
-  round_poly(sketch, [(x,y),...], r)  the same loop with every corner rounded
+  round_poly(sketch, [(x,y),...], r)  the same loop with its corners rounded.
+                                      r is ONE radius, or one PER POINT where
+                                      0 leaves that corner square
+  round_loop([(x,y),...], r)          the same rounded outline as POINTS, and
+                                      nothing drawn — for measuring a profile
+                                      before committing to it
   mirror_poly(sketch, [(x,y),...])    half a symmetric outline, drawn whole
   profile_of(sketch)                  that sketch's ONE profile — it refuses
                                       rather than guess if there are several
@@ -354,6 +379,7 @@ CLOSED PROFILES — READ THIS BEFORE ANY EXTRUDE OR REVOLVE
       sketch.profiles.count and pass the index you actually mean:
       profile_of(sk, 1).
 
+<<topic:curves>>
   MIXING ARCS INTO A CLOSED LOOP IS arc_poly(), NOT A CHAIN OF CALLS. A point
   written (x, y, BULGE) curves the edge LEAVING it: the bulge is the sagitta in
   mm — how far the middle of that edge stands out from the straight chord —
@@ -390,6 +416,17 @@ CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
   # It REFUSES a radius two neighbouring corners cannot share and names the
   # largest that fits, so a corner that will not fit is not one that quietly
   # comes out square. A vertex whose edges are already in line is left alone.
+  # ONE RADIUS PER POINT where the corners differ, and 0 LEAVES ONE ALONE:
+  round_poly(s, [(0, 0), (30, 0), (30, 90), (12, 110), (0, 110)], [0, 3, 8, 4, 0])
+  # That last form is what a revolved half-profile needs. Its loop closes by
+  # returning down the axis, so the corners at r=0 are the return path rather
+  # than any part of the silhouette: rounding them draws a shape you did not
+  # ask for, and an arc at r=0 crosses the axis and revolves into a solid that
+  # passes through itself.
+  # round_loop() is the same computation returning the POINTS instead of
+  # drawing them, for when you want to measure the outline first:
+  #   loop = round_loop([(0,0), (30,0), (30,90), (0,90)], [0, 3, 3, 0])
+  #   arc_poly(s, loop)
 
   ── mirror_poly: half a symmetric outline, drawn whole ──
   # BOTH ENDS of the half must sit ON the mirror line — they are where the
@@ -447,6 +484,7 @@ CURVES IN A SKETCH (draw the shape's curvature; do NOT fillet it on afterwards)
   # through the corner, which is the defect this rule exists to stop.
   # If outer <= wall there is no inner radius to draw; a square inner corner
   # is correct there, not an omission.
+<</topic>>
 
 <<recipe:revolve_profile>>
 REVOLVE (mugs, vases, bottles, shafts — half-profile with the axis at x=0)
@@ -564,6 +602,7 @@ SHELL (hollow the body, open the top face)
   a list IS correct is ObjectCollection.createWithArray([...]).)
 
 <</recipe>>
+<<topic:attachment>>
 JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   This applies to every attachment there is, not just handles: a lug, a boss,
   a rib, a spout, a foot, a bracket arm. Two solids that merely TOUCH share a
@@ -623,6 +662,8 @@ JOINING ONE FORM TO ANOTHER — OVERLAP, NEVER TOUCH
   The second is the load-bearing one. A body count of 1 is what a join between
   two solids that never overlap ALSO produces.
 
+<</topic>>
+<<topic:assembly>>
 SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
   Everything above this line builds ONE solid. A box with a lid, a hinged
   case, a knob on a shaft: each is two or more pieces that are MADE separately
@@ -678,6 +719,8 @@ SEVERAL PARTS ARE SEVERAL PARTS — DO NOT BUILD AN ASSEMBLY AS ONE BODY
   0.1 press, 0.2 slip, 0.35 free. `run_action pin_socket` does the pair with
   the clearance and the guards attached.
 
+<</topic>>
+<<topic:cutting>>
 A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
   Every cut is easy to check one way and almost never checked the other: did
   it remove material? Both of the failures below cleared that bar and every
@@ -704,6 +747,7 @@ A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
   under it — one wall thickness up from the base for a shelled vessel — never
   at z=0.
 
+<</topic>>
 PICKING A FACE BY WHICH WAY IT LOOKS
   Three separate steps of one logged run were lost here, so use these exactly.
 
@@ -937,6 +981,16 @@ cone can share an envelope:
   base_footprint_mm2   flat area on the bottom. Near 0 means the part
                        balances on a point or an edge — for anything meant to
                        sit on a surface, that is broken.
+  tangent_edges        how many edges your faces meet TANGENTIALLY across.
+                       If the plan asked for a blended shoulder, a rounded
+                       heel or a corner radius in the silhouette and this
+                       reads 0, the blend is not there — every junction on
+                       the part is a hard ring. Fix it in the PROFILE
+                       (revolve_outline's corner_r_mm, or a bulge that
+                       arrives along the same direction), not with a
+                       finishing fillet: a fillet chased afterwards has to
+                       find those edges again on a body that by then has a
+                       shell and a cavity in it.
   base_span_mm         how far apart the feet are, and THIS is "can it stand
                        up" — not the area above. If the plan asks for a
                        recessed foot ring the part rests on a RIM, so the area

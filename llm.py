@@ -75,7 +75,17 @@ REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
 #: REFERENCE_PATH so a fetched picture can never overwrite the one the user
 #: attached — the two mean different things (see pipeline.PipelineContext).
 RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
-LOG_DIR       = Path(__file__).with_name("self_correction_logs")
+#: Where per-run logs go. `AI_CAD_LOG_DIR` relocates them, which is a small
+#: convenience for a developer and a real one for the TEST SUITE: several
+#: modules exercise code that writes a run directory, and without this they
+#: wrote into the repository's own log tree — the one `lessons.py` mines for
+#: standing instructions and `ledger.py` groups into configuration rows. The
+#: leak was latent rather than live (those fixtures write no step directories,
+#: so nothing was ever taught), which is exactly the kind of accident worth
+#: closing before a test that logs steps makes it real: a lesson mined from a
+#: fixture would enter EVERY future run's prompt with two fake runs behind it.
+LOG_DIR       = Path(os.environ.get("AI_CAD_LOG_DIR")
+                     or Path(__file__).with_name("self_correction_logs"))
 
 # Orthographic companions to RENDER_PATH, written by the same save_render() in
 # the add-in. Order is the reading order of the contact sheet built from them.
@@ -725,6 +735,116 @@ def _fresh_views() -> dict[str, Path]:
     return fresh
 
 
+#: How wide a strip at each side of a render is taken to be background. Fusion
+#: fits the part to the viewport with a margin, so the outermost columns are
+#: sky on every healthy render; wider than this and a part that sits low in the
+#: frame starts contaminating its own background estimate.
+_SILHOUETTE_BORDER = 8
+
+#: How far a pixel must be from its row's background, summed over R+G+B, to
+#: count as part. Deliberately generous: what this has to separate is a shaded
+#: grey solid from a pale sky, which is tens of levels apart, and a tight
+#: threshold would eat the part's own darkest shading.
+_SILHOUETTE_TOLERANCE = 28
+
+#: The band of frame coverage a silhouette has to land in to be shown at all.
+#: Outside it the extraction did not work — nothing found means the part is off
+#: frame or the same colour as the sky, and almost everything found means the
+#: background model failed and the cell is a black rectangle. A black rectangle
+#: presented to a reviewer as the part's outline is worse than no cell, so the
+#: cell is DROPPED rather than shown, which is the D0 rule ("a check that could
+#: not run is reported, never passed off as one that did") applied to a
+#: picture. Wide on purpose: a fitted render lands between about a tenth and
+#: two thirds, so this only ever rejects the plainly broken.
+_SILHOUETTE_COVERAGE = (0.005, 0.80)
+
+
+def _silhouette(path: Path, size: tuple[int, int]):
+    """The part as a black shape on white, or None if that could not be read.
+
+    WHY A SHEET OF SHADED RENDERS NEEDS THIS. Every cell of the review sheet is
+    a shaded viewport capture, and shading is exactly what hides an outline: a
+    grey cylinder against a grey sky, lit from one side, reads as a soft blob,
+    and the judgement this project cannot make — is the silhouette the one the
+    plan committed to — is a judgement about that outline. A vision model given
+    a flat black shape on white is being asked a far easier question than one
+    given the same shape shaded.
+
+    THE BACKGROUND IS MODELLED PER ROW, which is what makes Fusion's default
+    gradient sky come out as background rather than as part of the object. A
+    single sampled colour works on a flat background and turns the bottom half
+    of a graduated one into solid black. The estimate is the mean of the two
+    border strips on that row, computed by squashing each strip to one column
+    and stretching it back — Pillow's own resampling, rather than a per-pixel
+    loop over a quarter of a million pixels.
+
+    Its limit, stated rather than hidden: a part that runs off the side of the
+    frame contaminates its own background estimate on those rows. Fusion fits
+    the view with a margin so that is rare, and when it does happen the
+    coverage guard is what catches it.
+    """
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as opened:
+            img = opened.convert("RGB").resize(size, Image.LANCZOS)
+        width, height = img.size
+        strip = min(_SILHOUETTE_BORDER, max(1, width // 8))
+        left = img.crop((0, 0, strip, height)).resize((1, height), Image.BOX)
+        right = img.crop((width - strip, 0, width, height)).resize((1, height),
+                                                                   Image.BOX)
+        row_bg = ImageChops.blend(left, right, 0.5).resize((width, height),
+                                                           Image.NEAREST)
+        diff = ImageChops.difference(img, row_bg).convert("L")
+        # convert("L") is a luminance-weighted mix, so a difference that sits
+        # in the blue channel alone is under-counted; the tolerance is scaled
+        # to what that mix actually produces rather than to a raw R+G+B sum.
+        mask = diff.point(lambda v: 255 if v * 3 > _SILHOUETTE_TOLERANCE else 0)
+        filled = sum(mask.histogram()[255:])
+        coverage = filled / float(width * height)
+        low, high = _SILHOUETTE_COVERAGE
+        if not low <= coverage <= high:
+            return None
+        # PURE black on pure white, not a dark grey: the whole value of this
+        # cell is maximum contrast at the outline, and a near-black ink also
+        # reads as "shaded" to anything measuring whether the extraction
+        # worked.
+        out = Image.new("RGB", (width, height), (255, 255, 255))
+        out.paste((0, 0, 0), (0, 0), mask)
+        return out
+    except Exception:  # noqa: BLE001 — a review image is never worth aborting for
+        return None
+
+
+def _sheet_cells(views: dict, reference: Path | None = None) -> list:
+    """The review sheet's cells in order, as (label, path-or-image) pairs.
+
+    Split out from the compositing so a test can read the LABELS rather than
+    infer them from the sheet's pixel height. That inference is what the
+    reference-photo check used to rest on — "the sheet grew a row, so the cell
+    must be in it" — which stops being true the moment the row happens to have
+    space, and said nothing about which cell had been added either way.
+    """
+    cells: list = [("ISO", RENDER_PATH)]
+    cells += [(k, views[k]) for k in RENDER_VIEW_PATHS if k in views]
+    # THE OUTLINE, WHICH IS THE ONE CELL THE OTHERS CANNOT BE. Every view above
+    # is a shaded capture, and shading is what hides an outline — a grey solid
+    # on a grey sky reads as a soft blob. The judgement this project keeps
+    # failing to make is about the SILHOUETTE, so it gets a cell in which the
+    # silhouette is the only thing there is. Taken off the FRONT view when
+    # there is one, since that is the profile, and off the ISO otherwise, which
+    # is worth less and is still an outline. Silent when it cannot be read:
+    # `_silhouette` returns None and the sheet is the sheet it always was.
+    outline = _silhouette(views.get("FRONT", RENDER_PATH), _SHEET_CELL)
+    if outline is not None:
+        cells.append(("OUTLINE", outline))
+    if reference is not None and Path(reference).exists():
+        cells.append(("WANTED", Path(reference)))
+    return cells
+
+
 def build_review_sheet(reference: Path | None = None) -> Path | None:
     """Composite the renders — and the user's reference photo — into one image.
 
@@ -753,10 +873,7 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
         return None
 
     try:
-        cells = [("ISO", RENDER_PATH)] + [(k, views[k]) for k in RENDER_VIEW_PATHS
-                                          if k in views]
-        if reference is not None and Path(reference).exists():
-            cells.append(("WANTED", Path(reference)))
+        cells = _sheet_cells(views, reference)
         cw, ch = _SHEET_CELL
         gutter = 4
         rows = (len(cells) + 1) // 2
@@ -768,9 +885,12 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
         except TypeError:      # Pillow < 10.1 — no scalable default font
             font = ImageFont.load_default()
 
-        for i, (label, path) in enumerate(cells):
-            with Image.open(path) as img:
-                tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
+        for i, (label, source) in enumerate(cells):
+            if isinstance(source, Image.Image):
+                tile = source.convert("RGB").resize((cw, ch), Image.LANCZOS)
+            else:
+                with Image.open(source) as img:
+                    tile = img.convert("RGB").resize((cw, ch), Image.LANCZOS)
             draw = ImageDraw.Draw(tile)
             try:
                 text_w = draw.textlength(label, font=font)
@@ -778,6 +898,11 @@ def build_review_sheet(reference: Path | None = None) -> Path | None:
                 text_w = 13 * len(label)
             draw.rectangle((0, 0, text_w + 20, 34), fill=(20, 22, 26))
             draw.text((10, 5), label, fill=(255, 255, 255), font=font)
+            # The OUTLINE cell is white to its edges, so it needs a border or
+            # it bleeds into the sheet's own light gutter and stops reading as
+            # a cell at all.
+            if label == "OUTLINE":
+                draw.rectangle((0, 0, cw - 1, ch - 1), outline=(90, 94, 102))
             sheet.paste(tile, ((i % 2) * (cw + gutter), (i // 2) * (ch + gutter)))
 
         sheet.save(REVIEW_SHEET_PATH)
@@ -919,6 +1044,23 @@ def format_state_for_prompt(state: dict | None) -> str:
                 else:
                     extra += ("  TOP SEALED (no opening — shelled with the top "
                               "face left on)")
+            # DOES THE FORM FLOW, OR IS IT STACKED PIECES? A crease and a
+            # blend are the same edge to every other number on this line —
+            # same face count, same edge count, same box, same fill, same
+            # genus — so a plan that asked for a shoulder radius and got a
+            # sharp step reads here exactly like one that got the radius.
+            # Fusion states tangency outright per edge, so this is the one
+            # number that can tell them apart. `None` stays silent: an add-in
+            # that could not read the flag must not report a part as having no
+            # blends anywhere, which is the D0 rule the base and the opening
+            # already follow.
+            tangent = b.get("tangent_edges")
+            if isinstance(tangent, int) and not isinstance(tangent, bool):
+                if tangent > 0:
+                    extra += f"  {tangent} tangent edge(s)"
+                else:
+                    extra += ("  NO TANGENT EDGES (every junction on it is a "
+                              "hard crease — nothing blends into anything)")
             # Topology and manufacturability. A field the reviewers are told to
             # read and the state never prints is a measurement that reaches
             # nobody — which is what happened here to `bbox_fill`'s precision,
@@ -981,17 +1123,18 @@ def format_state_for_prompt(state: dict | None) -> str:
                 bits.append("GROUNDED")
             if c.get("body_count") == 0:
                 bits.append("— EMPTY, no geometry in this part")
-            lines.append(f"  • {c.get('component_name', c.get('name', '?'))}: "
-                         + ", ".join(bits))
-        if joints:
-            lines.append(f"Joints ({len(joints)}):")
-            for j in joints:
-                motion = j.get("motion") or "?"
-                lines.append(
-                    f"  • {j.get('name', '?')}: {j.get('occurrence_one', '?')} "
-                    f"<-{motion}-> {j.get('occurrence_two', '?')}"
-                    + ("  (SUPPRESSED)" if j.get("is_suppressed") else ""))
-        else:
+            # LABELLED BY THE OCCURRENCE, never by the component. A joint
+            # states its ends as occurrence names (`LidUnit:1`), and this
+            # list printed component names (`LidUnit`) — two adjacent lists
+            # naming the same part differently, so a reader cannot match a
+            # joint's end to the part it moves. Worse for the case the
+            # export is explicit about: a component instanced twice is two
+            # physical parts and printed the SAME label twice, while the
+            # joints told them apart. The occurrence name is the identifier
+            # everything else in this section already uses.
+            label = c.get("name") or c.get("component_name") or "?"
+            lines.append(f"  • {label}: " + ", ".join(bits))
+        if not joints:
             # The case worth naming: parts exist and nothing says how they
             # relate, which is an assembly that has been modelled and not
             # designed. Said only when there is more than one part, since a
@@ -1000,6 +1143,21 @@ def format_state_for_prompt(state: dict | None) -> str:
                 lines.append(
                     "Joints: none — the parts have no stated relationship, so "
                     "nothing says which of them moves or how")
+
+    # OUTSIDE the parts block. This used to be nested under it, so a state
+    # carrying joints and no components dropped every one of them in
+    # silence — and the joints are the half of an assembly no measurement of
+    # the bodies can recover, which is the whole argument for exporting them.
+    if joints:
+        lines.append(f"Joints ({len(joints)}):")
+        for j in joints:
+            motion = j.get("motion") or "?"
+            lines.append(
+                f"  • {j.get('name', '?')}: {j.get('occurrence_one', '?')} "
+                f"<-{motion}-> {j.get('occurrence_two', '?')}"
+                + ("  (SUPPRESSED — this joint holds no degrees of freedom, "
+                   "so these parts do not actually move)"
+                   if j.get("is_suppressed") else ""))
 
     sketches = state.get("sketches", [])
     if sketches:
@@ -1063,7 +1221,18 @@ def format_state_for_prompt(state: dict | None) -> str:
     timeline = state.get("timeline", [])
     if timeline:
         def _entry(t):
-            return f"{t.get('name', '?')}({t.get('entity_type', '?')})"
+            # ROLLED BACK IS NOT BUILT. Fusion applies a feature only when the
+            # timeline marker is past it, so an entry behind the marker is
+            # listed and has no effect on any body — and printing it like the
+            # rest tells the reader the part was filleted when it is sharp on
+            # every edge. The add-in has exported this since the timeline did
+            # and the state never said it, which is the `top_opening_mm2`
+            # shape. Nothing here moves the marker, so this is silent on
+            # every run the system drives itself; it speaks for a document
+            # the user had rolled back, which AI_CAD_FRESH_DOCUMENT=0 allows.
+            mark = ", ROLLED BACK — not applied to any body" \
+                if t.get("is_rolled_back") is True else ""
+            return f"{t.get('name', '?')}({t.get('entity_type', '?')}{mark})"
 
         # Elide the MIDDLE, never the end. Truncating the tail — which is what
         # timeline[:12] did — systematically hid the finishing features, because
@@ -1097,15 +1266,16 @@ def format_state_for_prompt(state: dict | None) -> str:
 FUSION_SCRIPT_GLOBALS = frozenset({
     "adsk", "app", "ui", "design", "root",
     "mm", "p3d", "val_mm", "val_deg",
-    "poly", "arc_poly", "round_poly", "mirror_poly", "profile_of",
+    "poly", "arc_poly", "round_poly", "round_loop", "mirror_poly",
+    "profile_of",
 })
 
 #: Helpers that are bare names, never attributes. Reaching for
 #: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
 #: that cost three round-trips in a single observed run.
 _BARE_HELPERS = frozenset({"mm", "p3d", "val_mm", "val_deg", "poly",
-                           "arc_poly", "round_poly", "mirror_poly",
-                           "profile_of"})
+                           "arc_poly", "round_poly", "round_loop",
+                           "mirror_poly", "profile_of"})
 _ANGLE_TYPOS = {"degrees": "val_deg", "radians": "val_deg",
                 "createByRealAngle": "val_deg"}
 

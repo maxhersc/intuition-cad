@@ -300,12 +300,25 @@ def planner_view() -> str:
              # code for anything the catalog lacks — `run_script` is the
              # ordinary path. A planner told otherwise refuses to plan
              # operations this system can in fact make.
-             "Marking a step is worth doing twice over: the design gate "
-             "checks the action exists before anything is built, and the "
-             "builder is sent the full slot detail for the actions you name "
-             "and a single line for the rest — so a marked plan spends its "
-             "attention on the operation in hand rather than on a dozen it "
-             "will not use.",
+             # Every clause below is a mechanism that exists, and each was
+             # added after this paragraph was first written — the gate check,
+             # then the recipe/topic trim, then `run_actions`. A planner told
+             # marking is worth doing has to be told what it is worth, or the
+             # instruction is an exhortation and reads like one.
+             "MARKING A STEP IS WORTH DOING THREE TIMES OVER, and the third "
+             "is the one that decides whether the run finishes at all. The "
+             "design gate checks the action exists before anything is built, "
+             "so a step that cannot be performed is caught without spending a "
+             "build step on it. The builder is sent the full slot detail for "
+             "the actions you name and a single line for the rest, and the "
+             "worked recipes for operations it will no longer hand-write are "
+             "dropped — a fully marked plan is about a quarter smaller than "
+             "the same plan in prose. And CONSECUTIVE marked steps are run "
+             "TOGETHER in one model call instead of one call each; a model "
+             "call is the slowest thing in this system by two orders of "
+             "magnitude, and it is what these runs actually run out of. So "
+             "mark every step the catalog covers, and keep marked steps that "
+             "belong together next to each other in the plan.",
              "An operation that is NOT on this list can still be built — the "
              "builder writes the Fusion code itself. Do not invent an action "
              "name for it; write the step in plain prose and leave the "
@@ -472,6 +485,131 @@ def _genus_of(_b):
         return None
 """
 
+#: The add-in's own arc arithmetic, inlined because a template is standalone
+#: and has nowhere to import from — the bargain `GENUS_FN` already makes. A
+#: template that computed an arc differently from the helper DRAWING that arc
+#: would assert against a shape nobody built, so `test_actions` compares the
+#: two as ASTs.
+ARC_GEOMETRY_FN = """\
+def _arc_geometry(a, b, bulge):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    chord = math.hypot(dx, dy)
+    ux, uy = dx / chord, dy / chord
+    nx, ny = -uy, ux                       # left normal
+    mid = ((a[0] + b[0]) / 2.0 + nx * bulge,
+           (a[1] + b[1]) / 2.0 + ny * bulge)
+    half = chord / 2.0
+    radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+    offset = (bulge * bulge - half * half) / (2.0 * bulge)
+    centre = ((a[0] + b[0]) / 2.0 + nx * offset,
+              (a[1] + b[1]) / 2.0 + ny * offset)
+    return mid, centre, radius
+"""
+
+#: The EXACT volume of a closed sketch loop revolved about the sketch's y axis.
+#:
+#: Every revolve template in this catalog asserts its own outcome against a
+#: closed-form volume, because a revolve that came out mirrored, collapsed to
+#: its chord or drawn at a tenth scale BUILDS CLEANLY and reports success —
+#: this file's most expensive shape. `revolve_profile` and the old
+#: `revolve_outline` could do that by summing conical frustums, which is exact
+#: for straight segments and says nothing about an arc. So a curved silhouette
+#: could not be checked at all, and that was the reason `revolve_outline`
+#: refused a bulge outright rather than a fact about what Fusion can revolve.
+#:
+#: Green's theorem closes it. The first moment of the enclosed area about the
+#: axis is the contour integral of x^2/2 dy, so V = pi * |contour of x^2 dy| —
+#: and that integral is elementary for BOTH edge kinds arc_poly can draw:
+#:
+#:   straight  (y1 - y0) * (x0^2 + x0*x1 + x1^2) / 3    (the frustum formula)
+#:   arc       R * [cx^2 sin t + cx R (t + sin 2t / 2)
+#:                  + R^2 (sin t - sin^3 t / 3)]  over the swept angle
+#:
+#: Verified against a cylinder, a cone, a frustum, a sphere and a torus, all to
+#: within 1e-6 relative — the torus being the one that checks the arc term on
+#: its own, since Pappus gives its volume independently.
+#:
+#: It takes the loop in SKETCH coordinates rather than in (radius, height)
+#: stations, deliberately: the bulge sign is defined relative to the direction
+#: of travel, and mirroring the height axis flips handedness. Measuring the
+#: loop that is actually DRAWN means the arithmetic and the drawing cannot
+#: disagree about which way a curve bows.
+REVOLVE_VOLUME_FN = ARC_GEOMETRY_FN + """\
+def _arc_sweep(a, b, bulge):
+    # Centre, radius, start angle and SIGNED sweep of the arc as drawn. The
+    # arc is the way round that PASSES THROUGH the midpoint — the add-in's own
+    # rule, because a bulge past a semicircle sweeps the long way and reading
+    # it as the short way describes a curve on the wrong side of the chord.
+    mid, centre, radius = _arc_geometry(a, b, bulge)
+    cx, cy = centre
+
+    def _ang(p):
+        return math.atan2(p[1] - cy, p[0] - cx)
+
+    def _wrap(t):
+        return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+    start = _ang(a)
+    to_end = _wrap(_ang(b) - start)
+    to_mid = _wrap(_ang(mid) - start)
+    if to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0) \
+            or abs(to_mid) > abs(to_end):
+        to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+    return centre, radius, start, to_end
+
+
+def _revolved_volume(loop):
+    total = 0.0
+    n = len(loop)
+    for _i in range(n):
+        a, b = loop[_i], loop[(_i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        x0, y0, x1, y1 = a[0], a[1], b[0], b[1]
+        if not bulge:
+            total += (y1 - y0) * (x0 * x0 + x0 * x1 + x1 * x1) / 3.0
+            continue
+        centre, radius, start, to_end = _arc_sweep((x0, y0), (x1, y1), bulge)
+        cx = centre[0]
+
+        def _F(t, _cx=cx, _r=radius):
+            return _r * (_cx * _cx * math.sin(t)
+                         + _cx * _r * (t + math.sin(2.0 * t) / 2.0)
+                         + _r * _r * (math.sin(t) - math.sin(t) ** 3 / 3.0))
+
+        total += _F(start + to_end) - _F(start)
+    return abs(math.pi * total)
+
+
+def _loop_min_x(loop):
+    # (smallest x anywhere on the loop, the edge it happens on). A silhouette
+    # is measured OUT from the axis, so a loop reaching x < 0 revolves into a
+    # solid that passes through itself — which Fusion may well build. The
+    # STATIONS are checked one by one before this; what this adds is the arc
+    # BETWEEN two perfectly good stations, whose deepest point is nowhere in
+    # the numbers the plan stated.
+    best, where = None, 0
+    n = len(loop)
+    for _i in range(n):
+        a, b = loop[_i], loop[(_i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        candidates = [a[0], b[0]]
+        if bulge:
+            centre, radius, start, to_end = _arc_sweep(
+                (a[0], a[1]), (b[0], b[1]), bulge)
+            # x = cx + R cos t is smallest at t = pi, so the arc dips below its
+            # own endpoints only when the sweep actually crosses that angle.
+            lo = min(start, start + to_end)
+            hi = max(start, start + to_end)
+            k = math.ceil((lo - math.pi) / (2.0 * math.pi))
+            if lo <= math.pi + 2.0 * math.pi * k <= hi:
+                candidates.append(centre[0] - radius)
+        here = min(candidates)
+        if best is None or here < best:
+            best, where = here, _i
+    return best, where
+"""
+
+
 # ── the catalog ──────────────────────────────────────────────────────────────
 #
 # Seeded from the operations the logged builds actually attempted, and no
@@ -506,7 +644,27 @@ for name, value in zip(wanted, values):
         # ASSIGN rather than add: `param name is not valid` is what Fusion says
         # when the name is already taken, and it is 74 of 217 logged failures.
         existing.expression = f"{{value}} mm"
-    print(f"{{name}} = {{value}} mm")
+    # READ IT BACK. `20260728_224517` is the run where the plan's numbers never
+    # landed: every add was skipped by an `if itemByName(...) is None` guard and
+    # the state went on reporting the PREVIOUS design's values, which is the
+    # table every reviewer downstream then read. Assigning rather than adding
+    # fixed that half; nothing checked that the assignment took. A parameter
+    # that is driven by an expression, locked, or written in a unit Fusion
+    # rejects leaves the old value in place and raises nothing.
+    landed = design.userParameters.itemByName(name)
+    if landed is None:
+        raise ValueError(
+            f"parameter {{name}} does not exist after writing it — the add "
+            f"silently did nothing, so every later step reading {{name}} will "
+            f"read whatever the document already held")
+    got = landed.value * 10.0            # internal cm -> mm
+    print(f"{{name}} = {{value}} mm (reads back {{got:.4g}})")
+    if abs(got - float(value)) > 1e-6:
+        raise ValueError(
+            f"parameter {{name}} was set to {{value}} mm and reads back "
+            f"{{got:.4g}} mm. It did not take — the parameter is probably "
+            f"driven by an expression or locked, so the plan's number is NOT "
+            f"what this design is built from")
 ''',
     ),
     Action(
@@ -1432,6 +1590,15 @@ for e in body.edges:
     if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
             or ({where} == "bottom" and z <= lo + 1e-6):
         picked.append(e)
+# AN EMPTY SELECTION IS NOT A FINISHING PASS — the same guard fillet_edges
+# carries, and this action is the one MORE likely to hit it: `where` defaults
+# to "bottom" here, so a body whose lowest edges do not match leaves `picked`
+# empty, chamfers nothing, and prints a cheerful count of zero.
+if not picked:
+    raise ValueError(
+        f"no edges matched where={where} on {body_name} — nothing was "
+        f"chamfered. The body has {{len(list(body.edges))}} edges in total")
+faces_before = body.faces.count
 edges = adsk.core.ObjectCollection.createWithArray(picked)
 # createInput takes the edges and a tangent-chain flag, then ONE call to say
 # how big it is. setToEqualDistance is the 45 degree case PROCESS_RULES asks
@@ -1439,7 +1606,23 @@ edges = adsk.core.ObjectCollection.createWithArray(picked)
 inp = root.features.chamferFeatures.createInput(edges, True)
 inp.setToEqualDistance(val_mm({distance_mm}))
 root.features.chamferFeatures.add(inp)
-print(f"chamfered {{len(picked)}} edges at {distance_mm} mm")
+# THE SAME OUTCOME GUARD fillet_edges CARRIES, AND FOR THE SAME REASON. That
+# one was added because a reported mug came back with square corners; the fix
+# never reached this action, which is the MORE requested of the pair — 32
+# chamfer steps in the logged record against 29 fillets. Volume cannot be the
+# test (a chamfer removes material on a convex edge and adds it on a concave
+# one, so the sign is meaningless on a part with both) and faces can: every
+# edge that actually cuts becomes a new face, so a chamfer that took always
+# widens the count and one that silently did nothing never does.
+faces_after = body.faces.count
+print(f"chamfered {{len(picked)}} edges at {distance_mm} mm; "
+      f"faces {{faces_before}} -> {{faces_after}}")
+if faces_after <= faces_before:
+    raise ValueError(
+        f"the chamfer added no faces, so nothing was cut: {{len(picked)}} "
+        f"edges were selected at {distance_mm} mm and the count stayed at "
+        f"{{faces_before}}. The distance is probably larger than an adjacent "
+        f"face — reduce it, or narrow `where`")
 ''',
     ),
     Action(
@@ -1835,6 +2018,21 @@ if removed < 0.6 * expected:
                  "the body tapers, waists or flares — omit it only for a "
                  "straight side, where the widest section is the right one",
                  required=False, default=None),
+            # ...AND ONE DIAMETER IS STILL ONE DIAMETER. A ring is narrow but
+            # not flat, and on a shoulder sloping at 45 degrees a 6 mm ring
+            # crosses 6 mm of radius: a 2 mm cut then bites 5 mm at one edge
+            # and misses at the other, cleanly, reporting success. Stating both
+            # EDGES makes the cutter a cone that follows the surface.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at the ring's LOWER edge. State "
+                 "it together with surface_dia_top_mm where the diameter "
+                 "changes across the ring itself — on a shoulder or a heel — "
+                 "instead of surface_dia_mm",
+                 required=False, default=None),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at the ring's UPPER edge, with "
+                 "surface_dia_bottom_mm",
+                 required=False, default=None),
         ),
         template='''\
 op = {operation}
@@ -1869,12 +2067,34 @@ r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
 #     raise a band on any tapered body — which is every vessel here, since a
 #     straight-sided revolve is blocked at the gate.
 # So the radius at THIS height is a slot, exactly as it is for `sweep_handle`.
-r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
-if r_surface > r_widest + 0.05:
+# TWO EDGES, OR ONE CENTRE, NEVER A MIX. A ring on a sloping surface has a
+# different radius at each of its own edges, and a cutter built from one of
+# them is wrong at the other — deeper on one side, clear of the material on
+# the other, and the volume moves either way so nothing downstream sees it.
+_edge_lo, _edge_hi = {surface_dia_bottom_mm}, {surface_dia_top_mm}
+if (_edge_lo is None) != (_edge_hi is None):
     raise ValueError(
-        f"you gave {body_name} Ø{{2 * r_surface:.1f}} at z={center_z_mm} where "
-        f"it is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
-        f"the state at the height the ring actually lands")
+        "surface_dia_bottom_mm and surface_dia_top_mm state the diameter at "
+        "the ring's two edges and only mean anything together — give both, or "
+        "give surface_dia_mm alone for a surface that does not change across "
+        "the ring")
+if _edge_lo is not None and {surface_dia_mm}:
+    raise ValueError(
+        f"surface_dia_mm Ø{surface_dia_mm} says the surface is one diameter "
+        f"across the ring and the edge pair Ø{{_edge_lo}}/Ø{{_edge_hi}} says "
+        f"it is not. State one or the other")
+if _edge_lo is not None:
+    r_lo_surface, r_hi_surface = _edge_lo / 2.0, _edge_hi / 2.0
+else:
+    r_lo_surface = r_hi_surface = (
+        ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest)
+r_surface = (r_lo_surface + r_hi_surface) / 2.0
+for _which, _r in (("lower edge", r_lo_surface), ("upper edge", r_hi_surface)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at its {{_which}} where it "
+            f"is never wider than Ø{{2 * r_widest:.1f}} — read the diameter "
+            f"off the state at the height the ring actually lands")
 # One thing still follows from reading the bounding box when no diameter is
 # given: a body that already carries a raised band reads THAT band's radius.
 # Cut the grooves before raising the lips, not after.
@@ -1891,19 +2111,33 @@ if hi_mm <= bb.minPoint.z * 10.0 or lo_mm >= bb.maxPoint.z * 10.0:
 # FROM the surface in the direction the operation acts, so a 2 mm cut sinks
 # 2 mm and a 2 mm raise stands 2 mm proud — a fixed 1 mm on both sides would
 # build a 1 mm lip whatever the plan asked for, which is a silent wrong size.
-inner = (r_surface - {depth_mm}) if op == "cut" else (r_surface - 1.0)
-outer = (r_surface + 1.0) if op == "cut" else (r_surface + {depth_mm})
+def _ring_edge(_r):
+    _in = (_r - {depth_mm}) if op == "cut" else (_r - 1.0)
+    _out = (_r + 1.0) if op == "cut" else (_r + {depth_mm})
+    return _in, _out
+
+
+inner_lo, outer_lo = _ring_edge(r_lo_surface)
+inner_hi, outer_hi = _ring_edge(r_hi_surface)
+inner = min(inner_lo, inner_hi)
 if inner <= 0.0:
     raise ValueError(
         f"depth {depth_mm} mm is not less than the radius of {body_name} "
-        f"({{r_surface:.1f}} mm), so the profile would cross the axis it is "
-        f"revolved about and there would be nothing left to turn")
+        f"({{min(r_lo_surface, r_hi_surface):.1f}} mm), so the profile would "
+        f"cross the axis it is revolved about and there would be nothing left "
+        f"to turn")
 sk = root.sketches.add(root.xZConstructionPlane)
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
 # MINUS z. Getting this backwards is what hung every revolve_profile body below
 # the origin for two months. poly() chains and CLOSES the loop — an open one
 # leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
-poly(sk, [(inner, -lo_mm), (outer, -lo_mm), (outer, -hi_mm), (inner, -hi_mm)])
+# A TRAPEZOID, not a rectangle, whenever the two edges differ: the ring's
+# profile follows the surface instead of cutting a cylinder into a cone. With
+# one diameter the four corners collapse back onto the rectangle this action
+# has always drawn, so the path that has executed against real Fusion is not
+# rerouted for the benefit of a slope it does not have.
+poly(sk, [(inner_lo, -lo_mm), (outer_lo, -lo_mm),
+          (outer_hi, -hi_mm), (inner_hi, -hi_mm)])
 revs = root.features.revolveFeatures
 inp = revs.createInput(
     profile_of(sk), root.zConstructionAxis,
@@ -1954,7 +2188,14 @@ if op == "raise" and after <= before:
                      "flutes about 1.5 deep is the band the knowledge "
                      "describes; a knurl is more of them, shallower. Keep the "
                      "depth well under the wall thickness on a hollow vessel — "
-                     "a flute through the wall opens the cavity.",
+                     "a flute through the wall opens the cavity. A BAND IS "
+                     "LONG, so where the body's diameter changes across it — "
+                     "a waist, a shoulder, a contour bottle — state the "
+                     "diameter at BOTH ends with surface_dia_bottom_mm and "
+                     "surface_dia_top_mm rather than one across the whole "
+                     "band, and every flute stays the depth you asked for "
+                     "from end to end instead of fading off the surface at "
+                     "one and reaching through the wall at the other.",
         expect="the body count and the number of holes through the part are "
                "both unchanged; the volume drops for a cut and rises for a "
                "raise",
@@ -1980,6 +2221,20 @@ if op == "raise" and after <= before:
                  "the body's OUTER diameter across the band. State it whenever "
                  "the body tapers, waists or flares — omit it only for a "
                  "straight side, where the widest section is the right one",
+                 required=False, default=None),
+            # ...AND A BAND IS LONG. `groove`'s ring is a few mm tall and one
+            # diameter is nearly right; a grip band or a run of vertical flutes
+            # crosses a real change of diameter, and a cutter built at one
+            # radius is at the stated depth in exactly one place along it.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at from_z_mm. State it together "
+                 "with surface_dia_top_mm where the diameter changes across "
+                 "the band — a shoulder, a waist, a contour bottle — instead "
+                 "of surface_dia_mm, and the flutes follow the surface",
+                 required=False, default=None),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at to_z_mm, with "
+                 "surface_dia_bottom_mm",
                  required=False, default=None),
             Slot("operation", "enum", "sink the flutes in, or stand them out",
                  choices=("cut", "raise"), required=False, default="cut"),
@@ -2025,27 +2280,51 @@ if hi_mm <= body_lo or lo_mm >= body_hi:
 # raise lands clear of the material and leaves floating ribs.
 r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
                abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
-r_surface = ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest
-if r_surface > r_widest + 0.05:
+# TWO ENDS, OR ONE DIAMETER, NEVER A MIX — the rule `groove` carries, and it
+# matters more here because a band is long: over a contour bottle's fluted
+# height the radius moves by more than twice a 1.5 mm flute's depth.
+_end_lo, _end_hi = {surface_dia_bottom_mm}, {surface_dia_top_mm}
+if (_end_lo is None) != (_end_hi is None):
     raise ValueError(
-        f"you gave {body_name} Ø{{2 * r_surface:.1f}} across the band where it "
-        f"is never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
-        f"the state at the height the band actually lands")
+        "surface_dia_bottom_mm and surface_dia_top_mm state the diameter at "
+        "the band's two ends and only mean anything together — give both, or "
+        "give surface_dia_mm alone for a surface that does not change across "
+        "the band")
+if _end_lo is not None and {surface_dia_mm}:
+    raise ValueError(
+        f"surface_dia_mm Ø{surface_dia_mm} says the surface is one diameter "
+        f"across the band and the pair Ø{{_end_lo}}/Ø{{_end_hi}} says it is "
+        f"not. State one or the other")
+if _end_lo is not None:
+    r_lo_surface, r_hi_surface = _end_lo / 2.0, _end_hi / 2.0
+else:
+    r_lo_surface = r_hi_surface = (
+        ({surface_dia_mm} / 2.0) if {surface_dia_mm} else r_widest)
+r_surface = (r_lo_surface + r_hi_surface) / 2.0
+for _which, _r in (("from_z_mm", r_lo_surface), ("to_z_mm", r_hi_surface)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at {{_which}} where it is "
+            f"never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+            f"the state at the height the band actually lands")
 fr = {flute_dia_mm} / 2.0
 # WHERE THE CUTTER AXIS SITS is the whole of this action's arithmetic, and it
 # differs by operation because depth is measured from the SURFACE in the
 # direction the operation acts — the same rule `groove` follows.
 #   cut:   the cutter's inner edge must reach r_surface - depth
 #   raise: the rib's outer edge must reach r_surface + depth
+def _flute_axis(_r):
+    return (_r - {depth_mm} + fr) if op == "cut" else (_r + {depth_mm} - fr)
+
+
 if op == "cut":
-    r_axis = r_surface - {depth_mm} + fr
-    if r_surface - {depth_mm} <= 0.0:
+    if min(r_lo_surface, r_hi_surface) - {depth_mm} <= 0.0:
         raise ValueError(
             f"depth {depth_mm} mm is not less than the radius of {body_name} "
-            f"({{r_surface:.1f}} mm), so the flutes would meet at the axis and "
-            f"there would be nothing left in the middle")
+            f"({{min(r_lo_surface, r_hi_surface):.1f}} mm), so the flutes "
+            f"would meet at the axis and there would be nothing left in the "
+            f"middle")
 else:
-    r_axis = r_surface + {depth_mm} - fr
     # A RIB STANDING PROUD HAS TO STILL BE TOUCHING. Its inner edge sits at
     # r_axis - fr = r_surface + depth - 2*fr, so once the depth reaches the
     # flute's full diameter the rib has left the surface behind — and a
@@ -2058,46 +2337,102 @@ else:
             f"proud — its inner edge would sit clear of the surface and the "
             f"ribs would be loose bodies. Make flute_dia_mm larger than "
             f"depth_mm, or cut the band instead of raising it")
-# EVERY FLUTE ON ONE SKETCH AND ONE EXTRUDE, rather than a circular pattern.
-# That is not a shortcut: `pattern_rectangular` records Fusion's own pattern
-# computation returning 6 elements for a 2x1 request on this installation,
-# reproduced with no project code in the way. A loop that places each circle
-# itself cannot be off by a factor nobody controls, and the profile count
-# below is a stronger check than a pattern element count.
-pin = root.constructionPlanes.createInput()
-pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm))
-sk = root.sketches.add(root.constructionPlanes.add(pin))
-for i in range(n):
-    a = 2.0 * math.pi * i / n
-    # mm() converts ONCE, here. p3d() takes mm and converts itself, so the
-    # centre goes in as millimetres and the radius through mm() — nesting the
-    # two is the double conversion that built an 8.7 mm mug.
-    sk.sketchCurves.sketchCircles.addByCenterRadius(
-        p3d(r_axis * math.cos(a), r_axis * math.sin(a)), mm(fr))
-# OVERLAPPING FLUTES MERGE INTO FEWER PROFILES, and nothing downstream can see
-# it: the volume still moves, the body count still holds, and the part comes
-# out with six flutes where twelve were asked for. Fusion answers that question
-# exactly, so it is asked before anything is built.
-if sk.profiles.count != n:
-    raise ValueError(
-        f"{{n}} flutes of Ø{flute_dia_mm} mm at r={{r_axis:.1f}} mm overlap "
-        f"each other — they formed {{sk.profiles.count}} profile(s), not "
-        f"{{n}}. Centre-to-centre spacing there is "
-        f"{{2 * math.pi * r_axis / n:.1f}} mm, so reduce flute_dia_mm below "
-        f"that or ask for fewer flutes")
-profiles = adsk.core.ObjectCollection.create()
-for p in sk.profiles:
-    profiles.add(p)
+r_axis_lo, r_axis_hi = _flute_axis(r_lo_surface), _flute_axis(r_hi_surface)
 before = body.physicalProperties.volume * 1000
 bodies_before = root.bRepBodies.count
 genus_before = _genus_of(body)
-ext = root.features.extrudeFeatures
-inp = ext.createInput(
-    profiles,
-    adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
-    else adsk.fusion.FeatureOperations.JoinFeatureOperation)
-inp.setDistanceExtent(False, val_mm(hi_mm - lo_mm))
-ext.add(inp)
+if abs(r_axis_hi - r_axis_lo) < 1e-9:
+    r_axis = r_axis_lo
+    # EVERY FLUTE ON ONE SKETCH AND ONE EXTRUDE, rather than a circular
+    # pattern. That is not a shortcut: `pattern_rectangular` records Fusion's
+    # own pattern computation returning 6 elements for a 2x1 request on this
+    # installation, reproduced with no project code in the way. A loop that
+    # places each circle itself cannot be off by a factor nobody controls, and
+    # the profile count below is a stronger check than a pattern element count.
+    pin = root.constructionPlanes.createInput()
+    pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm))
+    sk = root.sketches.add(root.constructionPlanes.add(pin))
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        # mm() converts ONCE, here. p3d() takes mm and converts itself, so the
+        # centre goes in as millimetres and the radius through mm() — nesting
+        # the two is the double conversion that built an 8.7 mm mug.
+        sk.sketchCurves.sketchCircles.addByCenterRadius(
+            p3d(r_axis * math.cos(a), r_axis * math.sin(a)), mm(fr))
+    # OVERLAPPING FLUTES MERGE INTO FEWER PROFILES, and nothing downstream can
+    # see it: the volume still moves, the body count still holds, and the part
+    # comes out with six flutes where twelve were asked for. Fusion answers
+    # that question exactly, so it is asked before anything is built.
+    if sk.profiles.count != n:
+        raise ValueError(
+            f"{{n}} flutes of Ø{flute_dia_mm} mm at r={{r_axis:.1f}} mm "
+            f"overlap each other — they formed {{sk.profiles.count}} "
+            f"profile(s), not {{n}}. Centre-to-centre spacing there is "
+            f"{{2 * math.pi * r_axis / n:.1f}} mm, so reduce flute_dia_mm "
+            f"below that or ask for fewer flutes")
+    profiles = adsk.core.ObjectCollection.create()
+    for p in sk.profiles:
+        profiles.add(p)
+    ext = root.features.extrudeFeatures
+    inp = ext.createInput(
+        profiles,
+        adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+        else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+    inp.setDistanceExtent(False, val_mm(hi_mm - lo_mm))
+    ext.add(inp)
+else:
+    # THE SURFACE MOVES ACROSS THE BAND, SO THE CUTTER HAS TO MOVE WITH IT.
+    # A straight extrude makes each flute a CYLINDER at one radius, and on a
+    # body whose diameter changes over the band that flute is at the stated
+    # depth in exactly one place: shallower or clean off the surface at one
+    # end, deeper or through the wall at the other. The volume moves either
+    # way, the body count holds, and the part comes out with flutes that fade
+    # out half way up — the silent-wrong-success shape this catalog exists to
+    # remove. On a Coca-Cola style contour bottle the radius changes by more
+    # than twice a 1.5 mm flute's depth over the fluted height.
+    #
+    # An OBLIQUE cylinder is the right cutter for a conical surface, and a loft
+    # between two equal circles at different radii is exactly that. It is one
+    # loft per flute because a loft pairs sections, and each end is its own
+    # single-circle sketch so the pairing cannot be got wrong — `sk.profiles`
+    # is not ordered by the order the circles were drawn, and pairing profile i
+    # of one sketch with profile i of another would cross the lofts silently.
+    #
+    # OVERLAP IS ANSWERED BY ARITHMETIC HERE rather than by a profile count,
+    # because with one circle per sketch every count is 1 and Fusion has
+    # nothing to say about whether two flutes meet. It is exact rather than a
+    # heuristic: n equal circles centred on a circle of radius r are spaced
+    # 2*r*sin(pi/n) apart along the chord, the nearest pair is always adjacent,
+    # and they overlap exactly when that is under the flute diameter.
+    r_tight = min(r_axis_lo, r_axis_hi)
+    spacing = 2.0 * r_tight * math.sin(math.pi / n)
+    if spacing <= {flute_dia_mm}:
+        raise ValueError(
+            f"{{n}} flutes of Ø{flute_dia_mm} mm would overlap each other on "
+            f"a taper: at r={{r_tight:.1f}} mm the centre-to-centre spacing is "
+            f"{{spacing:.1f}} mm, so reduce flute_dia_mm below that or ask for "
+            f"fewer flutes")
+    lofts = root.features.loftFeatures
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        ends = []
+        for _r_axis, _z in ((r_axis_lo, lo_mm), (r_axis_hi, hi_mm)):
+            _pin = root.constructionPlanes.createInput()
+            _pin.setByOffset(root.xYConstructionPlane, val_mm(_z))
+            _sk = root.sketches.add(root.constructionPlanes.add(_pin))
+            _sk.sketchCurves.sketchCircles.addByCenterRadius(
+                p3d(_r_axis * math.cos(a), _r_axis * math.sin(a)), mm(fr))
+            ends.append(_sk)
+        linp = lofts.createInput(
+            adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
+            else adsk.fusion.FeatureOperations.JoinFeatureOperation)
+        # profile_of() refuses a sketch that closed into more than one region,
+        # so a circle that somehow did not close is caught here rather than
+        # lofting whichever piece Fusion happened to order first.
+        linp.loftSections.add(profile_of(ends[0]))
+        linp.loftSections.add(profile_of(ends[1]))
+        linp.isSolid = True
+        lofts.add(linp)
 after_body = root.bRepBodies.itemByName({body_name})
 bodies_after = root.bRepBodies.count
 print(f"{{op}} {{n}} flutes Ø{flute_dia_mm} mm on {body_name}: "
@@ -2423,8 +2758,43 @@ inp.operation = {{
     "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
 }}[op]
 inp.isKeepToolBodies = False
+bodies_before = root.bRepBodies.count
+target_volume_before = target.physicalProperties.volume
 comb.add(inp)
-print(f"{{op}} done: bodies now {{root.bRepBodies.count}}")
+# THE COUNT WAS PRINTED AND COMPARED WITH NOTHING. A combine that fused
+# nothing is the defect reported three times as "the handle doesn't meet the
+# body", and it is invisible from outside: two solids that merely touch, or do
+# not meet at all, leave the target's volume unmoved and BOTH bodies in place
+# — which the old `bodies now N` line reported as a successful join.
+bodies_after = root.bRepBodies.count
+if op == "join" and bodies_after != bodies_before - 1:
+    raise ValueError(
+        f"the join did not fuse anything: {{bodies_before}} bodies before and "
+        f"{{bodies_after}} after, where a join consumes the tool and leaves "
+        f"one fewer. {target_body} and {tool_body} do not SHARE A VOLUME — "
+        f"two solids that merely touch along a face, an edge or a point are "
+        f"still two solids. Move the tool so it runs INTO the target (see "
+        f"JOINING ONE FORM TO ANOTHER) and combine again; a boolean cannot "
+        f"fuse what does not overlap, so re-running this will not help")
+# A cut or an intersect consumes the tool either way, so the count says
+# nothing about whether either did any work. The target's own volume does.
+if op in ("cut", "intersect"):
+    # Re-looked-up by NAME: a cut can sever the target, and after that the
+    # handle above no longer names the thing that was measured — the ordering
+    # `groove` already learned the hard way.
+    target_after = root.bRepBodies.itemByName({target_body})
+    if target_after is None:
+        raise ValueError(
+            f"the {{op}} consumed {target_body} entirely — nothing is left of "
+            f"the target. {tool_body} covered all of it, so this removed the "
+            f"part rather than shaping it")
+    target_volume_after = target_after.physicalProperties.volume
+    if target_volume_after >= target_volume_before - 1e-9:
+        raise ValueError(
+            f"the {{op}} removed nothing: {target_body} weighs "
+            f"{{target_volume_after * 1000:.1f}} mm3, unchanged. {tool_body} "
+            f"does not overlap it, so there was nothing to {{op}} away")
+print(f"{{op}} done: bodies {{bodies_before}} -> {{bodies_after}}")
 ''',
     ),
     Action(
@@ -2518,6 +2888,7 @@ if after != expected:
                  required=False, default=0.0),
         ),
         template='''\
+import math
 # Each section is a circle on its OWN plane. Both on one plane lofts to nothing.
 pin_lo = root.constructionPlanes.createInput()
 pin_lo.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
@@ -2538,7 +2909,37 @@ inp.isSolid = True
 feat = lofts.add(inp)
 body = feat.bodies.item(0)
 body.name = {body_name}
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3")
+# THIS ACTION ASSERTED NOTHING AT ALL — the only one in the catalog that
+# printed a number and compared it with none. A loft between two circles on
+# parallel planes is a CONICAL FRUSTUM, so what it must weigh is closed-form
+# from the three numbers already in hand:  V = pi/3 * h * (r1^2 + r1*r2 + r2^2).
+# The same assertion `extrude_outline` and `revolve_outline` already make, and
+# for the same reason: a section drawn at the wrong scale, a height read in
+# centimetres, or the two profiles landing on ONE plane — which this template's
+# own first comment warns about and nothing checked — all build cleanly and
+# report success.
+_r_lo = {bottom_dia_mm} / 2.0
+_r_hi = {top_dia_mm} / 2.0
+expected = (math.pi / 3.0) * {height_mm} * (_r_lo * _r_lo + _r_lo * _r_hi
+                                            + _r_hi * _r_hi)
+built = body.physicalProperties.volume * 1000
+print(f"{{body.name}} volume {{built:.1f}} mm3 (frustum expects {{expected:.1f}})")
+# 5%, not the 1% `extrude_outline` uses, and the asymmetry is deliberate. That
+# one's identity is exact by construction — a prism weighs its area times its
+# height whatever Fusion does. This one assumes Fusion's two-profile loft is
+# RULED, which is almost certainly true and has NOT been executed against real
+# Fusion from here. Every failure this catches is off by tens of percent or by
+# orders of magnitude — a same-plane loft is degenerate, a scale error is 1000x,
+# a centimetre height is 10x — so a wide band loses nothing and cannot stop a
+# correct build. If a live run ever reports a near-miss, the loft is not ruled
+# and this NUMBER is what to revisit, not the check.
+if abs(built - expected) > 0.05 * expected:
+    raise ValueError(
+        f"the loft weighs {{built:.1f}} mm3 where the frustum between "
+        f"{bottom_dia_mm} and {top_dia_mm} over {height_mm} mm is "
+        f"{{expected:.1f}} — it is not the shape those numbers describe. A "
+        f"loft whose two sections ended up on the SAME plane, or a height in "
+        f"the wrong unit, both build and report success")
 ''',
     ),
 
@@ -3286,19 +3687,30 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
     Action(
         id="revolve_outline",
         purpose="Revolve an arbitrary half-profile — any number of (radius, "
-                "height) stations — into a solid of revolution.",
-        planner_note="`revolve_profile` is a straight frustum and "
-                     "`revolve_curved_profile` is one continuous curve; "
-                     "neither can build a silhouette with STEPS in it — a "
-                     "bottle with a shoulder and a neck, a knob with a "
-                     "collar, a stepped shaft, a foot ring. State the "
-                     "stations as `radius,height; radius,height; ...` in mm, "
-                     "from the FOOT upward, with the height as the real "
-                     "height above the table: the action puts them the right "
-                     "way up, which is the sign convention that built a water "
-                     "bottle inside out. Give the foot a real radius — a "
-                     "profile taken to r=0 at the bottom is a cone standing "
-                     "on its point.",
+                "height) stations, straight or CURVED between them — into a "
+                "solid of revolution.",
+        planner_note="THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED AND "
+                     "CURVED, which is most real vessels and was until now "
+                     "not expressible at all: `revolve_profile` is one "
+                     "straight frustum and `revolve_curved_profile` is a "
+                     "single curve from foot to rim, so a contour bottle — "
+                     "heel, swelling belly, waist, shoulder, neck, lip — fell "
+                     "between the two. State the stations as "
+                     "`radius,height; radius,height; ...` in mm, from the "
+                     "FOOT upward, with the height as the real height above "
+                     "the table: the action puts them the right way up, which "
+                     "is the sign convention that built a water bottle inside "
+                     "out. Put a THIRD number on a station to CURVE the run "
+                     "between it and the next one — that number is the bulge "
+                     "in mm, how far the middle of the run stands off the "
+                     "straight line joining the two, POSITIVE swelling "
+                     "outward and NEGATIVE waisting in, the same word and the "
+                     "same sign `revolve_curved_profile` uses. State "
+                     "corner_r_mm instead to round every corner of the "
+                     "silhouette by one radius — a heel that is not a sharp "
+                     "ring, a shoulder that flows into the neck. Give the "
+                     "foot a real radius: a profile taken to r=0 at the "
+                     "bottom is a cone standing on its point.",
         expect="one new solid body standing on the lowest station and "
                "reaching the highest, whose volume is exactly the solid the "
                "stations describe",
@@ -3307,72 +3719,131 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
             Slot("body_name", "name", "name to give the new body"),
             Slot("stations_mm", "points",
                  "the silhouette as `radius,height; radius,height; ...` in "
-                 "mm, from the foot upward"),
+                 "mm, from the foot upward; a third number on a station is "
+                 "the outward bulge of the run leaving it"),
+            Slot("corner_r_mm", "coord",
+                 "round every corner of the silhouette to this radius; omit "
+                 "for sharp corners. Not usable together with per-station "
+                 "bulges — state one or the other",
+                 required=False, default=0.0),
         ),
         template='''\
 import math
+''' + REVOLVE_VOLUME_FN + '''\
 stations = [tuple(p) for p in {stations_mm}]
-if any(len(p) > 2 and p[2] for p in stations):
+corner_r = float({corner_r_mm})
+prof = [(float(p[0]), float(p[1]), (float(p[2]) if len(p) > 2 else 0.0))
+        for p in stations]
+if corner_r < 0:
     raise ValueError(
-        "revolve_outline joins its stations with STRAIGHT segments, so a "
-        "bulge on one means nothing here. For a silhouette that curves "
-        "between two diameters use revolve_curved_profile; for one that "
-        "steps, give it more stations")
-prof_pts = [(float(p[0]), float(p[1])) for p in stations]
-for _i, (_r, _z) in enumerate(prof_pts):
+        f"corner_r_mm {corner_r_mm} cannot be negative — a corner rounds "
+        f"inward or not at all")
+# ONE OR THE OTHER, the rule `extrude_outline` already sets. A corner radius is
+# a tangent arc computed from the two STRAIGHT edges meeting at the corner, so
+# there is no defined answer for a corner where one of those edges is itself an
+# arc. Say which shape you meant.
+if corner_r and any(_b for _r, _z, _b in prof):
+    raise ValueError(
+        f"corner_r_mm {corner_r_mm} rounds every corner of a straight-sided "
+        f"silhouette, and these stations already carry bulges "
+        f"({{[_b for _r, _z, _b in prof if _b]}}). State one or the other: "
+        f"put the curve in as bulges if the runs differ, or drop the bulges "
+        f"and round the corners")
+for _i, (_r, _z, _b) in enumerate(prof):
     if _r < 0:
         raise ValueError(
             f"station {{_i}} has radius {{_r}} mm. A half-profile is measured "
             f"OUT from the axis, so every radius is zero or more — a negative "
             f"one is the profile written on the wrong side of the axis")
-for _i in range(len(prof_pts) - 1):
-    if prof_pts[_i + 1][1] < prof_pts[_i][1] - 1e-9:
+for _i in range(len(prof) - 1):
+    if prof[_i + 1][1] < prof[_i][1] - 1e-9:
         raise ValueError(
-            f"station {{_i + 1}} sits at height {{prof_pts[_i + 1][1]}} mm, "
-            f"BELOW station {{_i}} at {{prof_pts[_i][1]}} mm. State the "
+            f"station {{_i + 1}} sits at height {{prof[_i + 1][1]}} mm, "
+            f"BELOW station {{_i}} at {{prof[_i][1]}} mm. State the "
             f"silhouette from the foot upward; two stations at the same "
             f"height are a horizontal step and are fine")
-if max(_r for _r, _z in prof_pts) <= 0:
+# A BULGE IS SIGNED OUTWARD, and "outward" is only defined while the run is
+# going somewhere in height. On a horizontal step the run is purely radial, its
+# two sides are up and down rather than in and out, and a plan asking to curve
+# one has almost certainly meant to round the corner instead.
+for _i in range(len(prof) - 1):
+    if prof[_i][2] and abs(prof[_i + 1][1] - prof[_i][1]) < 1e-9:
+        raise ValueError(
+            f"station {{_i}} bulges {{prof[_i][2]}} mm into a run that ends at "
+            f"the same height {{prof[_i][1]}} mm. That step is a flat ring, so "
+            f"there is no outward for the bulge to mean — round the corner "
+            f"with corner_r_mm, or give the two stations different heights")
+# The last station's bulge would belong to the run LEAVING it, and what leaves
+# the last station is the return down the axis rather than any silhouette.
+if prof[-1][2]:
+    raise ValueError(
+        f"the last station carries a bulge of {{prof[-1][2]}} mm, but nothing "
+        f"leaves it — a bulge curves the run from its own station to the NEXT "
+        f"one. Put it on the station below, or add the station it was meant "
+        f"to curve towards")
+if max(_r for _r, _z, _b in prof) <= 0:
     raise ValueError("every station is on the axis — there is nothing to turn")
-z_lo = min(_z for _r, _z in prof_pts)
-z_hi = max(_z for _r, _z in prof_pts)
+z_lo = min(_z for _r, _z, _b in prof)
+z_hi = max(_z for _r, _z, _b in prof)
 if z_hi - z_lo <= 0:
     raise ValueError(
         f"every station is at height {{z_lo}} mm, so the profile is a flat "
         f"line and revolving it makes a disc with no thickness")
-# EXACT, because a revolved straight segment is a conical frustum and its
-# volume is closed-form. Summing the signed frustum between consecutive
-# stations gives the solid the silhouette describes, and the axis return
-# contributes nothing because its radius is zero.
-expected = 0.0
-for _i in range(len(prof_pts) - 1):
-    _r0, _z0 = prof_pts[_i]
-    _r1, _z1 = prof_pts[_i + 1]
-    expected += (math.pi / 3.0 * (_z1 - _z0)
-                 * (_r0 * _r0 + _r0 * _r1 + _r1 * _r1))
-expected = abs(expected)
-if expected <= 0:
-    raise ValueError(
-        "the stations enclose no volume once revolved — check the radii")
-sk = root.sketches.add(root.xZConstructionPlane)
 # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height above the table is a
 # NEGATIVE sketch-Y. Getting this backwards hangs the body below the origin,
 # which is invisible on a single untapered piece and destructive the moment a
 # second one stacks on it — it is what built a water bottle with its neck at
 # the bottom, and every measured check passed that part.
-loop = [(_r, -_z) for _r, _z in prof_pts]
+#
+# THE MIRROR IS ALSO WHY THE BULGE PASSES THROUGH UNTOUCHED. arc_poly's bulge
+# is signed to the LEFT of travel; travelling from a station to a higher one
+# means travelling in -y here, whose left normal is +x — straight out from the
+# axis. So "left of travel" and "outward" are the same direction for every run
+# this action draws, and negating the bulge to "correct" for the mirror is what
+# would put the curve on the wrong side.
+loop = [(_r, -_z, _b) for _r, _z, _b in prof]
 # Return down the axis. A station already ON the axis must not be repeated:
 # poly() refuses a zero-length segment, correctly, and that would refuse a
 # perfectly good profile whose top or bottom closes at r=0.
-for _corner in ((0.0, -z_hi), (0.0, -z_lo)):
+for _corner in ((0.0, -z_hi, 0.0), (0.0, -z_lo, 0.0)):
     if abs(loop[-1][0] - _corner[0]) > 1e-9 or abs(loop[-1][1] - _corner[1]) > 1e-9:
         loop.append(_corner)
 if abs(loop[-1][0] - loop[0][0]) < 1e-9 and abs(loop[-1][1] - loop[0][1]) < 1e-9:
     loop.pop()
-poly(sk, loop)
-prof = profile_of(sk)
+if corner_r:
+    # PER CORNER, and every corner ON THE AXIS gets ZERO. A single radius
+    # rounds the whole loop, and the two corners closing it are the return path
+    # rather than any part of the silhouette: rounding them draws a shape the
+    # plan never asked for, and at r=0 the arc crosses the axis outright and
+    # revolves into a solid that passes through itself.
+    radii = [corner_r if abs(_pt[0]) > 1e-9 else 0.0 for _pt in loop]
+    if not any(radii):
+        raise ValueError(
+            f"corner_r_mm {corner_r_mm} has no corner to round — every "
+            f"station sits on the axis")
+    loop = round_loop([(_x, _y) for _x, _y, _b in loop], radii)
+else:
+    loop = [(_x, _y, _b) if _b else (_x, _y) for _x, _y, _b in loop]
+# EXACT for both edge kinds — see REVOLVE_VOLUME_FN. Measured on the loop that
+# is about to be DRAWN rather than on the stations, so a rounded corner is
+# inside the number too and this stays an identity rather than becoming a band.
+expected = _revolved_volume(loop)
+if expected <= 0:
+    raise ValueError(
+        "the stations enclose no volume once revolved — check the radii")
+_min_x, _edge = _loop_min_x(loop)
+if _min_x < -1e-6:
+    raise ValueError(
+        f"the silhouette reaches {{_min_x:.2f}} mm on the run leaving point "
+        f"{{_edge}} — that is PAST the axis it is revolved about, so the solid "
+        f"would pass through itself. Every station is on or outside the axis, "
+        f"so it is a bulge that swings across: reduce it, or widen the "
+        f"stations it runs between")
+sk = root.sketches.add(root.xZConstructionPlane)
+arc_poly(sk, loop)
+prof_region = profile_of(sk)
 inp = root.features.revolveFeatures.createInput(
-    prof, root.zConstructionAxis,
+    prof_region, root.zConstructionAxis,
     adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 inp.setAngleExtent(False, val_deg(360))
 feat = root.features.revolveFeatures.add(inp)
@@ -3381,12 +3852,13 @@ body.name = {body_name}
 bb = body.boundingBox
 built = body.physicalProperties.volume * 1000
 _z0, _z1 = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+_curves = sum(1 for _pt in loop if len(_pt) > 2 and _pt[2])
 print(f"{{body.name}} volume {{built:.1f}} mm3 of an expected "
-      f"{{expected:.1f}} mm3 over {{len(prof_pts)}} stations, "
-      f"z {{_z0:.1f}}..{{_z1:.1f}} mm")
+      f"{{expected:.1f}} mm3 over {{len(prof)}} stations "
+      f"({{_curves}} curved), z {{_z0:.1f}}..{{_z1:.1f}} mm")
 if abs(built - expected) > 0.01 * expected:
     raise ValueError(
-        f"the body came out {{built:.1f}} mm3 where the stations describe "
+        f"the body came out {{built:.1f}} mm3 where the outline describes "
         f"{{expected:.1f}} mm3 ({{100 * built / expected:.0f}}%). The profile "
         f"that got revolved is not the one stated")
 # CHECKED, not merely printed. A revolve is exact, so a piece that came back

@@ -23,6 +23,7 @@ from _harness import ROOT, check, report, section
 import ast
 import math
 import re
+import types as _types
 import types
 
 import design_checks
@@ -1017,6 +1018,143 @@ for keep in ("CLOSED PROFILES", "PICKING A FACE BY WHICH WAY IT LOOKS",
              "SKETCHES", "REFERENCE / INSPECT", "DESIGN STATE", "STRATEGY"):
     check(f"{keep!r} survives even a fully-marked plan", keep in MARKED)
 
+# ── the TOPIC half: fundamentals for one kind of operation only ─────────────
+# A mug that is revolved, shelled and filleted never files a part, so the
+# assembly section is pure prompt for it. The quantifier is the opposite of a
+# recipe's: a topic goes when NONE of its actions is marked, which is why the
+# two cannot share a sentinel.
+_JOIN, _ASM, _CUT = ("JOINING ONE FORM", "SEVERAL PARTS ARE", "A CUT HAS TO LEAVE")
+
+# The invariant the whole trim rests on, now asserted for the topic half too:
+# with no markers anywhere, the sheet is byte-for-byte what it always was.
+for _topic, keep in (("attachment", _JOIN), ("assembly", _ASM), ("cutting", _CUT)):
+    check(f"a plain-prose plan keeps the {_topic} topic", keep in PROSE)
+
+MUG = _prompt_for({"steps": ["1. [revolve_profile] the body",
+                             "2. [shell_body] hollow it",
+                             "3. [fillet_edges] round the rim"]})
+check("a marked plan that joins nothing drops the joining topic",
+      _JOIN not in MUG)
+check("  ...and drops the assembly topic too", _ASM not in MUG)
+check("  ...but KEEPS cutting, because shelling is one", _CUT in MUG)
+check("  ...and that is a real saving",
+      len(MUG) < len(_prompt_for({"steps": ["1. Revolve", "2. Shell", "3. Fillet"]})) * 0.75,
+      f"{len(MUG):,}")
+
+# Deliberately NEUTRAL step text: the marker alone must be enough. Wording that
+# also carries the topic's vocabulary makes these pass on the prose test and
+# the marker test can then be deleted outright — which is what happened, and
+# the mutation was MISSED until `_plan_prose` stripped the markers and these
+# two cases stopped describing what they build.
+check("a marked topic action keeps its section on the MARKER alone",
+      _JOIN in _prompt_for({"steps": ["1. [revolve_profile] step one",
+                                      "2. [sweep_handle] step two"]}),
+      "sweep_handle is an attachment; the overlap rule must stay")
+check("  ...and an assembly action keeps the assembly section",
+      _ASM in _prompt_for({"steps": ["1. [extrude_rectangle] step one",
+                                     "2. [make_component] step two"]}))
+
+# ...and the reason those two cases can be trusted at all: the marker text is
+# NOT part of the prose. `[sweep_handle]` contains "handle", so leaving the
+# markers in makes the prose test fire wherever the marker test already does,
+# and the marker test can then be deleted with everything still green. No
+# behaviour check can see this — it only ever keeps MORE — so it is asserted
+# on the helper directly.
+check("_plan_prose strips the markers, or the two topic tests are one test",
+      "handle" not in pipeline._plan_prose(
+          {"steps": ["1. [sweep_handle] step one"]}),
+      "the action id is leaking into the prose the topic trim reads")
+check("  ...while keeping the words the planner actually wrote",
+      "handle" in pipeline._plan_prose(
+          {"steps": ["1. [revolve_profile] sweep the handle on"]}))
+
+# THE ONE THAT MAKES PARTIAL ADOPTION SAFE. A plan that marks its revolve and
+# then says "sweep the handle on" in words is about to HAND-WRITE an
+# attachment, and dropping JOINING there removes the fix for the most-reported
+# defect in this project's history. Without the prose test this is a silent
+# regression: the markers alone say the plan attaches nothing.
+PROSE_JOIN = _prompt_for({"steps": ["1. [revolve_profile] the body",
+                                    "2. [shell_body] hollow it",
+                                    "3. Sweep the handle onto the body by hand"]})
+check("prose naming the operation keeps the topic the markers do not",
+      _JOIN in PROSE_JOIN,
+      "the builder is about to hand-write a join with no overlap rule")
+check("  ...and the same plan still drops the topic nothing mentions",
+      _ASM not in PROSE_JOIN)
+
+# A sentinel with no table entry must keep its section. Deleting a section
+# nobody meant to make conditional is the failure that would be invisible.
+check("an unknown topic name keeps its section",
+      "MYSTERY" in pipeline._trim_recipes(
+          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
+check("  ...and still strips the sentinel",
+      "<<topic:" not in pipeline._trim_recipes(
+          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
+
+# THE SHARE THAT CANNOT BE CUT AT ALL, which is what went stale before: the
+# sheet grew 42,405 -> 63,465 characters while `_trim_recipes` still only knew
+# about recipes, so the un-cuttable share went from about a third to 68%. Every
+# fundamentals section added since was permanently in all 40-90 builder calls.
+# This bound is what forces the next one to be a decision — wrap it in a topic,
+# or raise this deliberately and say why.
+_SHEET = pipeline._instructions("geometryAgent")
+_cut = 0
+for _pat in (r"^<<recipe:[^>]*>>\n(.*?)^<</recipe>>\n",
+             r"^<<topic:[^>]*>>\n(.*?)^<</topic>>\n"):
+    _cut += sum(len(b) for b in re.findall(_pat, _SHEET, re.S | re.M))
+_fixed = (len(_SHEET) - _cut) / len(_SHEET)
+check("the un-cuttable share of the cheatsheet is under 52%",
+      _fixed < 0.52,
+      f"{_fixed:.1%} of {len(_SHEET):,} chars is in no region — wrap the new "
+      f"section in <<topic:>> or raise this bound on purpose")
+
+# THE CURVE BLOCK, 5,554 characters on every builder call. Everything in it
+# is about drawing a CURVED outline by hand, and a mug that revolves a
+# straight frustum, shells it and breaks its edges never touches one —
+# `poly()` draws straight-sided loops and is taught in CLOSED PROFILES,
+# which is a fundamental and stays.
+def _sheet_for(steps):
+    return pipeline._builder_instructions(
+        "geometryAgent", _types.SimpleNamespace(plan={"steps": steps}))
+
+
+_STRAIGHT = ["1. [revolve_profile] revolve the body",
+             "2. [shell_body] shell it to 3.5 wall",
+             "3. [fillet_edges] R2 on the rim",
+             "4. [chamfer_edges] break the base edge"]
+_straight = _sheet_for(_STRAIGHT)
+check("a marked plan that draws no curve loses the curve block",
+      "MIXING ARCS INTO A CLOSED LOOP" not in _straight)
+check("  ...and keeps the straight-loop fundamental it does need",
+      "CLOSED PROFILES" in _straight and "poly(" in _straight)
+check("  ...and it is worth having", len(_straight) < 52_000,
+      f"{len(_straight):,}")
+# BOTH HALVES KEEP IT, and each catches what the other misses.
+check("a plan MARKING a curved action keeps it",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          ["1. [revolve_curved_profile] revolve it", "2. [shell_body] shell"]))
+check("a plan whose PROSE says curve keeps it, unmarked",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          _STRAIGHT[:1] + ["2. narrow the waist with a bowed flank"]
+          + _STRAIGHT[1:]))
+check("  ...and 'rounded corners' does too, since round_poly is the answer",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          _STRAIGHT + ["5. the corners are rounded into the outline"]))
+# A PROSE PLAN IS UNCHANGED. That is the ordinary case, not a fallback, and
+# the invariant the whole topic mechanism rests on.
+check("a plan with no markers at all keeps the whole sheet",
+      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
+          ["1. revolve the body", "2. shell it"]))
+# `fillet`, `radius`, `profile` and `taper` are NOT curve words, and that is
+# what makes this topic worth having rather than a no-op: a taper is drawn
+# with straight lines, and nearly every vessel plan in the record says all
+# four. Reading any of them as curvature keeps the block for every plan.
+for _word in ("fillet the rim", "a 2 mm radius", "the tapered profile",
+              "revolve the outline"):
+    check(f"'{_word}' alone does not keep the curve block",
+          "MIXING ARCS INTO A CLOSED LOOP" not in _sheet_for(
+              _STRAIGHT + [f"5. {_word}"]), _word)
+
 # materialsAgent has no catalog in its prompt; the substitution must no-op
 # rather than mangle it.
 mat_ctx = pipeline.PipelineContext(brief="x")
@@ -1084,6 +1222,207 @@ check("  ...and the marked plan's recipes were really trimmed there",
       "run_builder is sending the untrimmed sheet")
 check("  ...while the fundamentals still reached it",
       SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
+
+# ── run_actions: several catalog actions per MODEL call ─────────────────────
+section("run_actions batches the plan's marked steps into one model call")
+
+# `run_builder` made exactly one model call per Fusion operation, and that is
+# what ends these runs: 40 of the 48 calls in `20260813_233134` were the
+# builder at a measured 50.8 s each, against a clock affording ~106 for the
+# whole run. A bridge round trip is under 2% of a model call. These drive the
+# REAL builder loop — the call-site trap this file already records twice — and
+# assert on the scripts that actually reached Fusion.
+
+_A1 = {"action": "fillet_edges", "args": {"body_name": "Cup", "radius_mm": 2}}
+_A2 = {"action": "chamfer_edges", "args": {"body_name": "Cup",
+                                           "distance_mm": 1.5}}
+_A3 = {"action": "hole", "args": {"body_name": "Cup", "center_x_mm": 10,
+                                  "center_y_mm": 0, "dia_mm": 6}}
+_DONE = {"thought": "t", "tool": "done", "summary": "built"}
+
+
+LOGGED: list[tuple] = []
+
+
+def _drive(decisions, max_steps=8, fail_marker=None):
+    """Run the real builder over a scripted list of tool calls.
+
+    Returns (outcome, scripts actually sent to Fusion, model prompts). Every
+    run-log write lands in LOGGED, which is how the log's own fidelity is
+    checked below.
+    """
+    LOGGED.clear()
+    prompts, scripts = [], []
+    state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+             "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
+    at = {"i": 0}
+
+    def vision(prompt, image_path=None, text_model=None):
+        prompts.append(prompt)
+        i = min(at["i"], len(decisions) - 1)
+        at["i"] += 1
+        return json.dumps({"thought": "t", **decisions[i]})
+
+    def run(script):
+        scripts.append(script)
+        if fail_marker and fail_marker in script:
+            return {"status": "failure", "error": "boom", "stdout": "",
+                    "state": state, "render_updated": False}
+        state["timeline"] = state["timeline"] + [
+            {"index": len(state["timeline"]), "name": "F",
+             "entity_type": "ExtrudeFeature"}]
+        return {"status": "success", "stdout": "ok", "state": state,
+                "render_updated": False}
+
+    old_v, old_s, old_g = (pipeline.call_vision_model,
+                           pipeline.run_script_in_fusion,
+                           pipeline.get_fusion_state)
+    pipeline.call_vision_model = vision
+    pipeline.run_script_in_fusion = run
+    pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
+    try:
+        ctx = pipeline.PipelineContext(brief="a mug")
+        ctx.requirements = {"part": "mug", "process": "3d_print"}
+        ctx.plan = {"parameters": [], "design_intent": {"archetype": "Mug"},
+                    "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
+                              "3. [hole] z"]}
+        ctx.refresh_state()
+        out = pipeline.run_builder(
+            "geometryAgent", ctx, "geometry", None,
+            lambda *a: LOGGED.append(a), max_steps=max_steps)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state) = old_v, old_s, old_g
+    return out, scripts, prompts
+
+
+_batched, _bs, _bp = _drive([{"tool": "run_actions",
+                              "actions": [_A1, _A2, _A3]}, _DONE])
+check("a three-action batch really ran three scripts",
+      _batched.ended == "done" and len(_bs) == 3,
+      f"ended={_batched.ended}, {len(_bs)} script(s)")
+check("  ...in ORDER", len(_bs) == 3 and "filletFeatures" in _bs[0]
+      and "chamferFeatures" in _bs[1])
+
+_one, _os, _op = _drive([{"tool": "run_action", **_A1},
+                         {"tool": "run_action", **_A2},
+                         {"tool": "run_action", **_A3}, _DONE])
+check("one at a time sends the same three scripts",
+      _one.ended == "done" and len(_os) == 3, f"{len(_os)} script(s)")
+check("  ...and THAT is the saving: fewer model calls for the same work",
+      len(_bp) < len(_op), f"batched {len(_bp)} calls vs {len(_op)}")
+
+# THE BUDGET. Counting turns instead of scripts silently multiplies
+# MAX_PHASE_BUILDER_STEPS by MAX_ACTIONS_PER_TURN — a batching builder would
+# get five times the Fusion work the phase was ever allowed.
+_cap, _cs, _cp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                         {"tool": "run_actions", "actions": [_A1]}, _DONE],
+                        max_steps=3)
+check("a batch spends the phase budget per SCRIPT, not per turn",
+      len(_cs) == 3 and _cap.ended == "cap",
+      f"{len(_cs)} script(s), ended={_cap.ended}")
+check("  ...so the batching builder gets no more Fusion work than before",
+      len(_cp) == 1, f"{len(_cp)} model call(s) — the cap should end the loop")
+
+# Stopping. Every template checks its own outcome and raises, so the batch has
+# an honest place to stop; what must not happen is the rest running anyway.
+_fail, _fs, _fp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                          _DONE], fail_marker="chamferFeatures")
+check("a batch stops at the first action that failed",
+      len(_fs) == 2, f"{len(_fs)} script(s) — the third must not run")
+check("  ...and keeps the work that already succeeded",
+      len(_fs) >= 1 and "filletFeatures" in _fs[0])
+
+# Rendering is pure templating over the slots, so it cannot depend on an
+# earlier action having run — which means a bad slot can be caught before
+# Fusion is touched at all. Recording "action 3 was wrong" AFTER 1 and 2 had
+# executed would also put the steps in an order that reads backwards.
+_bad, _ds, _dp = _drive([{"tool": "run_actions", "actions": [
+    _A1, {"action": "fillet_edges", "args": {"body_name": "Cup",
+                                             "radius_mm": -5}}]}, _DONE])
+check("one un-renderable action runs NOTHING in the batch",
+      len(_ds) == 0, f"{len(_ds)} script(s) reached Fusion")
+
+_ghost, _gs, _gp = _drive([{"tool": "run_actions", "actions": [
+    _A1, {"action": "nosuchaction", "args": {}}]}, _DONE])
+check("  ...and so does an action id that does not exist", len(_gs) == 0)
+
+for _label, _actions in (
+        ("an empty list", []),
+        ("more than the cap", [_A1] * (pipeline.MAX_ACTIONS_PER_TURN + 1)),
+        ("an entry that is not an object", [_A1, "fillet_edges"]),
+        ("an entry naming no action", [{"args": {}}]),
+        ("args that are not an object", [{"action": "fillet_edges",
+                                          "args": [1, 2]}])):
+    _o, _s, _p = _drive([{"tool": "run_actions", "actions": _actions}, _DONE])
+    check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
+          f"{len(_s)} script(s) reached Fusion")
+
+# "you are told exactly which one failed" is a PROMISE the geometryAgent prompt
+# makes about this tool, and without a position on each step it is not kept:
+# every element records an ordinary `run_script` step carrying the TURN's
+# thought, so a batch that stopped at element 2 of 3 reads in the history
+# exactly like one that ran all three and had the last one fail.
+# Read off the prompt the NEXT call actually receives, which is the only place
+# it has to be true — the step dicts alone would pass with the history renderer
+# never showing a thought at all.
+_pos, _ps, _pp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                         {"tool": "get_state"}, _DONE],
+                        fail_marker="chamferFeatures")
+check("a batch that stopped really stopped", len(_ps) == 2, f"{len(_ps)}")
+_next_prompt = _pp[1] if len(_pp) > 1 else ""
+check("  ...and the next prompt names each element's position in the batch",
+      "[action 1 of 3: fillet_edges]" in _next_prompt
+      and "[action 2 of 3: chamfer_edges]" in _next_prompt,
+      "the builder cannot tell a stopped batch from a completed one")
+check("  ...and never mentions the element that was not attempted",
+      "[action 3 of 3" not in _next_prompt,
+      "element 3 never ran, so claiming it did would be worse than silence")
+
+# ADOPTION is counted off the steps, and it is what the ledger reads: how much
+# of a build went through the catalog rather than through hand-written Fusion
+# code, and whether the builder batched at all. Both savings this system has
+# arrive only with marked plans, so the record has to be able to say whether
+# that happened — and `_record_outcome` is the only place that can count it.
+_adopt, _as, _ap = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                           {"tool": "run_action", **_A1},
+                           {"tool": "run_script",
+                            "script": "root.sketches.add(root.xYConstructionPlane)"},
+                           _DONE])
+check("every executed action is counted, batched or not",
+      _adopt.actions_run == 4, f"{_adopt.actions_run} of 4")
+check("  ...while a hand-written script is not",
+      _adopt.scripts_run == 5, f"{_adopt.scripts_run} scripts for 4 actions + 1")
+check("  ...and a batch counts as ONE turn, not one per element",
+      _adopt.batched_turns == 1, f"{_adopt.batched_turns}")
+
+# THE RUN LOG IS THIS PROJECT'S PRIMARY DEBUGGING TOOL, and a slot failure is
+# diagnosed from exactly two things: what the agent was trying to do and what
+# it actually sent. Lifting the render out of the loop dropped both — the
+# single-action path used to log its whole decision and the helper logged only
+# the id — so a rejected batch left a log entry naming an action and nothing
+# about the arguments that were wrong.
+_bad2, _bs2, _bp2 = _drive([{"tool": "run_actions", "actions": [
+    {"action": "fillet_edges",
+     "args": {"body_name": "Cup", "radius_mm": -5}}]}, _DONE])
+_render_log = [entry for entry in LOGGED
+               if isinstance(entry[1], dict)
+               and entry[1].get("action") == "fillet_edges"]
+check("a rejected action is logged with the ARGS that were rejected",
+      bool(_render_log) and _render_log[0][1].get("args") == {
+          "body_name": "Cup", "radius_mm": -5},
+      f"{[e[1] for e in _render_log][:1]}")
+check("  ...and with the thought that asked for it",
+      bool(_render_log) and _render_log[0][1].get("thought") == "t",
+      "the log entry cannot say what the agent was trying to do")
+
+# REFUSED RATHER THAN TRUNCATED. Running the first two of a three-action batch
+# and saying nothing builds a part the agent never asked for, which is the
+# silent-wrong-success shape this codebase keeps paying for.
+_short, _ss, _sp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                           _DONE], max_steps=2)
+check("a batch longer than the remaining budget is refused, not truncated",
+      len(_ss) == 0, f"{len(_ss)} script(s) — a partial batch is a wrong part")
 
 section("groove turns a RING, and must never divide the body")
 
@@ -1667,9 +2006,28 @@ _plain_tree, _height_tree = ast.parse(_ring_plain), ast.parse(_ring_at_height)
 
 
 def _surface_expr(tree):
-    return next((ast.unparse(n.value) for n in ast.walk(tree)
-                 if isinstance(n, ast.Assign)
-                 and getattr(n.targets[0], "id", "") == "r_surface"), "")
+    """Every assignment that decides where the ring's surface is.
+
+    Read off the ASSIGNMENTS rather than the source, because the stated
+    diameter also appears in this template's own error messages — so a
+    substring test over the rendering passes with the slot ignored entirely.
+    Both targets are collected: the two edges are assigned as a tuple when the
+    pair is given and as a chain when one diameter is.
+    """
+    wanted = {"r_lo_surface", "r_hi_surface", "_edge_lo", "_edge_hi"}
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        names = set()
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                names.add(target.id)
+            elif isinstance(target, ast.Tuple):
+                names |= {e.id for e in target.elts if isinstance(e, ast.Name)}
+        if names & wanted:
+            out.append(ast.unparse(node.value))
+    return " ; ".join(out)
 
 
 check("groove takes the body's diameter AT THE RING'S OWN HEIGHT",
@@ -1682,6 +2040,149 @@ check("  ...and falls back to the widest section when it is not stated",
       "a straight side must behave exactly as it always did")
 check("  ...refusing a diameter the body was never as wide as",
       "never wider than" in _ring_at_height)
+
+def _safe_render_args(action_id, args):
+    return fusion_actions.render(fusion_actions.get(action_id), args)
+
+
+class _Bodies(list):
+    """`root.bRepBodies` — iterable, counted, and lookup-by-name."""
+
+    @property
+    def count(self):
+        return len(self)
+
+    def itemByName(self, name):
+        return next((b for b in self if b.name == name), None)
+
+
+def _groove_root(r_widest_mm=42.5, z_lo_mm=0.0, z_hi_mm=95.0,
+                 volumes=(100000.0, 98000.0)):
+    class P:
+        def __init__(self, x, y, z):
+            self.x, self.y, self.z = x, y, z
+
+    vols = iter(list(volumes) + [volumes[-1]] * 4)
+
+    class Body:
+        name = SAMPLE["groove"]["body_name"]
+
+        @property
+        def physicalProperties(self):
+            prop = _Stub()
+            prop.volume = next(vols) / 1000.0
+            return prop
+
+    body = Body()
+    body.boundingBox = _Stub()
+    body.boundingBox.minPoint = P(-r_widest_mm / 10.0, -r_widest_mm / 10.0,
+                                  z_lo_mm / 10.0)
+    body.boundingBox.maxPoint = P(r_widest_mm / 10.0, r_widest_mm / 10.0,
+                                  z_hi_mm / 10.0)
+    root = _Stub()
+    root.bRepBodies = _Bodies([body])
+    return root
+
+
+def _run_groove(args):
+    """Execute a groove; return (the profile it drew, what stopped it).
+
+    Driven rather than grepped, and the PROFILE rather than the source: every
+    source check here passes with a guard turned off, and reading variable
+    NAMES out of the rendering is worse still — a template that computed both
+    edges and then collapsed them to their mean renders identical names and
+    draws a rectangle, which is exactly the mutation that got through first
+    time. A refusal asserted only as "something was raised" is the same
+    vacuity one level down, so each caller names the message.
+    """
+    rendered = _safe_render_args("groove", args)
+    drawn = []
+    env = {"root": _groove_root(), "adsk": _Stub(), "math": math,
+           "poly": lambda _sk, pts, **k: drawn.extend(tuple(p) for p in pts),
+           "profile_of": lambda *a: _Stub(),
+           "val_deg": lambda v: v, "val_mm": lambda v: v,
+           "mm": lambda v: v / 10.0, "p3d": lambda *a: _Stub(),
+           "print": lambda *a, **k: None}
+    try:
+        exec(compile(rendered, "<groove>", "exec"), env)         # noqa: S102
+    except Exception as exc:                                     # noqa: BLE001
+        return drawn, exc
+    return drawn, None
+
+
+def _run_groove_guard(args):
+    return _run_groove(args)[1]
+
+
+# ── A RING IS NARROW BUT NOT FLAT ───────────────────────────────────────────
+# One diameter is one diameter, and on a shoulder sloping at 45 degrees a 6 mm
+# ring crosses 6 mm of radius: a 2 mm cut bites 5 mm at one edge and misses at
+# the other, cleanly, with the volume moving either way so nothing downstream
+# sees it. The two-edge form makes the cutter follow the surface.
+_sloped_pts, _sloped_err = _run_groove(
+    {**SAMPLE["groove"], "surface_dia_mm": None,
+     "surface_dia_bottom_mm": 56, "surface_dia_top_mm": 62})
+# Ø56 at the lower edge and Ø62 at the upper, cut 2 mm deep: the profile's
+# inner corners sit at 28-2 and 31-2 and its outer ones 1 mm proud of each
+# surface. THE NUMBERS, because a template that computed both edges and then
+# collapsed them to their mean draws a rectangle out of identically named
+# variables — which is the mutation that got through a source-level check.
+def _by_height(points):
+    """The profile's x values grouped by the height they sit at."""
+    out = {}
+    for x, y in points:
+        out.setdefault(round(y, 4), set()).add(round(x, 4))
+    return {y: sorted(xs) for y, xs in out.items()}
+
+
+# The ring runs z 57..63, so its two edges are at sketch-y -57 and -63.
+_sloped_by_z = _by_height(_sloped_pts)
+check("stating both EDGES puts two different radii into the profile",
+      _sloped_err is None and _sloped_by_z.get(-57.0) == [26.0, 29.0],
+      f"lower edge at {_sloped_by_z.get(-57.0)}, wanted [26.0, 29.0] — "
+      f"Ø56 cut 2 mm deep, 1 mm proud")
+check("  ...and the ring's own profile is a TRAPEZOID, not a rectangle",
+      _sloped_err is None and _sloped_by_z.get(-63.0) == [29.0, 32.0],
+      f"upper edge at {_sloped_by_z.get(-63.0)}, wanted [29.0, 32.0] — "
+      f"Ø62 cut 2 mm deep. Collapsing the two edges to their mean draws the "
+      f"same corners at both heights out of identically named variables")
+# One diameter must still draw the rectangle it always drew: two distinct
+# radii, one inner and one outer, at both heights.
+_flat_pts, _flat_err = _run_groove({**SAMPLE["groove"],
+                                    "surface_dia_mm": 66.0})
+_flat_by_z = _by_height(_flat_pts)
+check("  ...and with one diameter its four corners are the old rectangle",
+      _flat_err is None and _flat_by_z.get(-57.0) == [31.0, 34.0]
+      and _flat_by_z.get(-63.0) == [31.0, 34.0],
+      f"{_flat_by_z} — wanted the same two corners at both heights, from Ø66 "
+      f"cut 2 mm deep")
+# The widest-section guard has to cover BOTH edges, or a plan can state a
+# diameter the body was never as wide as at one of them and be believed.
+for _edge, _over in (("lower", {"surface_dia_bottom_mm": 200,
+                                "surface_dia_top_mm": 62}),
+                     ("upper", {"surface_dia_bottom_mm": 56,
+                                "surface_dia_top_mm": 200})):
+    _err = _run_groove_guard({**SAMPLE["groove"], "surface_dia_mm": None,
+                              **_over})
+    check(f"a diameter the body was never as wide as is refused at the "
+          f"{_edge} edge",
+          _err is not None and f"{_edge} edge" in str(_err)
+          and "never wider" in str(_err), f"{_err}")
+for _name, _over, _want in (
+        ("only the bottom edge", {"surface_dia_bottom_mm": 56},
+         "only mean anything together"),
+        ("only the top edge", {"surface_dia_top_mm": 62},
+         "only mean anything together"),
+        # BOTH FORMS AT ONCE is a plan contradicting itself: one says the
+        # surface does not change across the ring and the other says it does.
+        # Picking either silently would build the ring the plan did not mean.
+        ("both edges AND a centre diameter",
+         {"surface_dia_bottom_mm": 56, "surface_dia_top_mm": 62,
+          "surface_dia_mm": 60},
+         "State one or the other")):
+    _err = _run_groove_guard({**SAMPLE["groove"], **_over})
+    check(f"a ring given {_name} is refused",
+          _err is not None and _want in str(_err), f"{_err}")
 
 
 # ── the shape that reads as a gap, and the one that does not ───────────────
@@ -1897,6 +2398,20 @@ check("every cut counts the holes through the part, before and after",
 # FORMULA does.
 _addin = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
           / "ai_CAD_action_runner.py").read_text()
+
+
+def _extract_addin(pattern, dedent=4):
+    """One nested helper lifted out of the add-in source, ready to exec.
+
+    The add-in cannot be imported outside Fusion, so its helpers are read as
+    text — the idiom `tests/test_addin_helpers.py` already uses. Reading the
+    REAL one matters here: a template that asserts a volume against a fake
+    rounding proves nothing about the rounding that ships.
+    """
+    body = re.search(pattern, _addin, re.S).group(1)
+    return "\n".join(line[dedent:] if line.startswith(" " * dedent) else line
+                      for line in body.splitlines())
+
 _addin_genus = next(n for n in ast.walk(ast.parse(_addin))
                     if isinstance(n, ast.FunctionDef) and n.name == "_genus")
 _tmpl_genus = next(n for n in ast.walk(ast.parse(fusion_actions.GENUS_FN))
@@ -2109,6 +2624,151 @@ check("  ...and asserts the fillet actually rounded something",
           for n in ast.walk(_ftree)),
       "a fillet that took always widens the face count")
 
+# ── EVERY action must check its own outcome, which is what run_actions rests on
+section("no action reports success without reading something back")
+
+# `run_actions` stops a batch at the first action that "did not do what it
+# said", and that guarantee is worth exactly as much as the templates' own
+# guards. Auditing them found FOUR with nothing after the feature was created:
+#
+#   chamfer_edges    no empty-selection guard and no outcome guard, while its
+#                    sibling fillet_edges has both — added because a reported
+#                    mug came back with square corners. The fix never reached
+#                    the MORE requested of the pair (32 chamfer steps in the
+#                    logged record against 29 fillets).
+#   combine          printed `bodies now N` and compared it with nothing. A
+#                    join between two solids that do not share a volume leaves
+#                    BOTH bodies and the target's volume unmoved — the defect
+#                    reported three times as "the handle doesn't meet the body".
+#   loft             the only template in the catalog that printed a number and
+#                    asserted none, while its own first comment warns that two
+#                    sections on one plane loft to nothing.
+#   user_parameters  printed `name = value mm` whether the write took or not.
+#                    `20260728_224517` is the run where the plan's numbers never
+#                    landed and every reviewer downstream read the previous
+#                    design's table.
+#
+# A LINE-ORDER heuristic, and stated as one: a raise below the last mutating
+# call is a guard that can only have run after Fusion did the work. It cannot
+# tell a good guard from a weak one — the four checks below do that for the
+# four just written — but it does catch the shape that has now cost this
+# project four separate silent successes, and it catches it for an action
+# added next year without anyone remembering to look.
+# Deliberately WIDE. A narrow set is how this check would quietly tune itself
+# to pass: any real mutation it does not know about moves the "last work" line
+# earlier, and a guard sitting above the real work then counts as sitting
+# below it. Widening it from four names to these ten is what surfaced the one
+# exemption below, which a narrow set had hidden by accident rather than by
+# decision.
+_MUTATORS = {"add", "addSimple", "addByCenterRadius", "addByTwoPoints",
+             "addByThreePoints", "addFillet", "addNewComponent",
+             "moveToComponent", "copyToComponent", "deleteMe"}
+
+#: Actions whose LAST mutating call is deliberately unguarded, by id and with
+#: the reason. `unfile_component` does check its outcome — it raises when the
+#: bodies did not come back to the root — and then removes the empty part as a
+#: tidy-up, whose failure is reported as a NOTE on purpose: by then the bodies
+#: are already where the caller needed them, so raising would turn a completed
+#: repair into a dead build. Adding to this needs the same kind of argument.
+_UNGUARDED_TAIL_OK = {"unfile_component"}
+
+
+def _guards_after_work(code: str) -> bool:
+    tree = ast.parse(code)
+    last = max((n.lineno for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in _MUTATORS), default=0)
+    return any(n.lineno > last for n in ast.walk(tree)
+               if isinstance(n, ast.Raise))
+
+
+check("the scanner would SEE a guardless template",
+      not _guards_after_work("body = root.bRepBodies.item(0)\n"
+                             "if body is None:\n    raise ValueError('x')\n"
+                             "root.features.filletFeatures.add(inp)\n"
+                             "print('done')\n"),
+      "a check that cannot find the defect it exists for is worth nothing")
+check("  ...and would pass one that reads back",
+      _guards_after_work("root.features.filletFeatures.add(inp)\n"
+                         "if body.faces.count <= before:\n"
+                         "    raise ValueError('nothing rounded')\n"))
+
+_unguarded = sorted(a for a in fusion_actions.ids()
+                    if a not in _UNGUARDED_TAIL_OK
+                    and not _guards_after_work(_safe_render(a)))
+check(f"all {len(fusion_actions.ids())} actions raise after doing the work",
+      not _unguarded,
+      f"{_unguarded} report success without reading anything back — which is "
+      f"the one thing `run_actions` assumes when it stops a batch")
+
+# The exemption must stay an exemption for the stated reason, not a habit: the
+# one action on it still has to check that its real work landed, just not that
+# its tidy-up did.
+_unfile = _safe_render("unfile_component")
+check("the exempted action still raises on the work that MATTERS",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"after", "before"} <= {d.id for d in ast.walk(n.test)
+                                      if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_unfile))),
+      "unfile_component is exempt for its TIDY-UP, not for its outcome")
+check("  ...and only its tidy-up is allowed to be a note",
+      "NOTE:" in _unfile.split("occ.deleteMe()")[1],
+      "the delete is reported, never raised — the bodies are already back")
+
+# ── and the four just written, each asserted on what it actually compares ───
+
+_cham = ast.parse(_safe_render("chamfer_edges"))
+check("chamfer_edges refuses an empty edge selection",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "picked" in {d.id for d in ast.walk(n.test)
+                           if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "`where` defaults to bottom here, so picking nothing is the LIKELY case")
+check("  ...and asserts the chamfer actually cut something",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"faces_after", "faces_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_cham)),
+      "the same guard fillet_edges carries, on the more-requested action")
+
+_comb = _safe_render("combine")
+_ctree2 = ast.parse(_comb)
+check("combine compares the body count against what it was BEFORE",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and {"bodies_after", "bodies_before"} <=
+          {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(_ctree2)),
+      "a join that fused nothing leaves both bodies and the same count")
+check("  ...and names the cause a boolean cannot fix by retrying",
+      "do not SHARE A VOLUME" in _comb and "will not help" in _comb)
+check("  ...and re-looks the target up by NAME after a cut",
+      "itemByName" in _comb.split("comb.add(inp)")[1],
+      "a cut can sever the target, and the old handle stops naming it")
+
+_loft = _safe_render("loft")
+check("loft asserts the closed-form frustum volume",
+      "expected" in _loft and "math.pi" in _loft
+      and any(isinstance(n, ast.Raise) for n in ast.walk(ast.parse(_loft))),
+      "two circles on parallel planes ARE a frustum — the volume is exact")
+check("  ...and names the two sections landing on one plane",
+      "SAME plane" in _loft,
+      "the template's own first comment warns about it and nothing checked")
+
+_params = _safe_render("user_parameters")
+check("user_parameters reads every value back after writing it",
+      "landed" in _params and "itemByName" in _params.split("existing.expression")[1],
+      "assigning rather than adding fixed half of 20260728_224517; nothing "
+      "checked that the assignment took")
+check("  ...and compares it with what the plan asked for",
+      any(isinstance(n, ast.If) and any(isinstance(r, ast.Raise)
+                                        for r in ast.walk(n))
+          and "got" in {d.id for d in ast.walk(n.test) if isinstance(d, ast.Name)}
+          for n in ast.walk(ast.parse(_params))))
+
 # cut_pocket checked only that it removed SOMETHING. A 60x60 rectangle on a
 # 85 mm rim reaches 42.4 mm at its corners and 30 mm at its edges, so it missed
 # the rim everywhere except four corners and bit four notches out of it.
@@ -2244,6 +2904,9 @@ def _run_flutes(bodies=(1, 1), volumes=(120000.0, 118000.0), genus=(0, 0),
     """Execute the rendered template against a stub Fusion. Returns the circles."""
     args = {**SAMPLE["flute_band"], **over}
     circles, printed = [], []
+    sections, lofted, extruded = [], [], []
+    _how = {"sections": sections, "lofted": lofted, "extruded": extruded}
+    _run_flutes.last = _how
     n_wanted = int(args["count"]) if profiles is None else profiles
 
     class Box:
@@ -2337,14 +3000,38 @@ def _run_flutes(bodies=(1, 1), volumes=(120000.0, 118000.0), genus=(0, 0),
         def add(self, _plane):
             return Sketch()
 
+    class LoftInput:
+        def __init__(self):
+            self.loftSections = _Stub()
+            self.loftSections.add = lambda p: sections.append(p)
+
+    class Lofts:
+        def createInput(self, _op):
+            return LoftInput()
+
+        def add(self, _inp):
+            lofted.append(len(sections))
+            return _Stub()
+
+    class Extrudes:
+        def createInput(self, _profiles, _op):
+            return _Stub()
+
+        def add(self, _inp):
+            extruded.append(True)
+            return _Stub()
+
     root = _Stub()
     root.bRepBodies = Bodies()
     root.sketches = Sketches()
+    root.features.loftFeatures = Lofts()
+    root.features.extrudeFeatures = Extrudes()
     env = {
         "root": root, "adsk": _Stub(),
         "p3d": lambda x, y: (x, y),
         "mm": lambda v: v / 10.0,
         "val_mm": lambda v: v,
+        "profile_of": lambda sk, *a: sk,
         "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
     }
     code = fusion_actions.render(fusion_actions.get("flute_band"), args)
@@ -2453,6 +3140,93 @@ check("the planner view names the move the knowledge asks for",
 from agents.design_knowledge import SIGNATURE_MOVES as _SM  # noqa: E402
 check("...and the knowledge that asks for it is still asking",
       "flute" in _SM.lower())
+
+# ── THE SURFACE MOVES ACROSS THE BAND ───────────────────────────────────────
+# A band is long. `groove`'s ring is a few mm tall and one diameter is nearly
+# right for it; a grip band or a run of vertical flutes crosses a real change
+# of diameter, and a cylinder cut at one radius is at the stated depth in
+# exactly one place along it — fading off the surface at one end and reaching
+# through the wall at the other, with the volume moving either way so nothing
+# downstream can see it. On a Coca-Cola style contour bottle the radius moves
+# by more than twice a 1.5 mm flute's depth over the fluted height.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, r_actual_mm=42.5)
+_how = _run_flutes.last
+check("a band whose two ends differ builds", _err is None, f"{_err}")
+check("  ...as one loft per flute, never one straight extrude",
+      _err is None and len(_how["lofted"]) == 10 and not _how["extruded"],
+      f"{len(_how['lofted'])} loft(s), {len(_how['extruded'])} extrude(s)")
+check("  ...each pairing exactly two sections",
+      _err is None and len(_how["sections"]) == 20,
+      f"{len(_how['sections'])} section(s) across {len(_how['lofted'])} loft(s)")
+# THE DEPTH IS THE POINT. A loft that placed both ends at the same radius
+# would build cleanly, report success and leave the flutes fading out — so
+# the two circles must sit at the two radii the ends of the band actually
+# have, each one depth in from its own surface.
+_radii = sorted({round(math.hypot(*c[0]), 4) for c in _c})
+check("  ...and the two ends sit at the radius THEIR OWN end of the band has",
+      _err is None and _radii == [round(28.0 - 1.5 + 3.0, 4),
+                                  round(31.5 - 1.5 + 3.0, 4)],
+      f"{_radii} — wanted the cutter axis one depth in from Ø56 and from Ø63")
+check("  ...so every flute is the stated depth at BOTH ends",
+      _err is None
+      and abs((min(_radii) - 3.0) - (28.0 - 1.5)) < 1e-9
+      and abs((max(_radii) - 3.0) - (31.5 - 1.5)) < 1e-9,
+      f"inner edges at {[round(r - 3.0, 4) for r in _radii]}, "
+      f"surfaces at {[28.0, 31.5]}")
+# A RAISED BAND FOLLOWS THE SURFACE THE OTHER WAY, and getting the sign wrong
+# here sinks the ribs into the body at one end instead of standing them proud.
+_c, _l, _err = _run_flutes(volumes=(120000.0, 121500.0), operation="raise",
+                           surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, flute_dia_mm=6, depth_mm=1.5)
+_rr = sorted({round(math.hypot(*c[0]), 4) for c in _c})
+check("a raised band on a taper stands proud of BOTH ends",
+      _err is None and _rr == [round(28.0 + 1.5 - 3.0, 4),
+                               round(31.5 + 1.5 - 3.0, 4)], f"{_rr}")
+
+# The straight path must be untouched: it is the one that has a chance of
+# having executed, and rerouting it for the benefit of a taper it does not
+# have is the change `extrude_rectangle`'s base_z_mm was careful not to make.
+_c, _l, _err = _run_flutes()
+_how = _run_flutes.last
+check("a band with one diameter still goes through ONE straight extrude",
+      _err is None and len(_how["extruded"]) == 1 and not _how["lofted"],
+      f"{len(_how['extruded'])} extrude(s), {len(_how['lofted'])} loft(s)")
+check("  ...drawing its flutes once, not once per end",
+      _err is None and len(_c) == 10, f"{len(_c)} circles")
+
+# OVERLAP IS ANSWERED BY ARITHMETIC ON THE TAPERED PATH, because with one
+# circle per sketch every profile count is 1 and Fusion has nothing to say
+# about whether two flutes meet. Exact rather than heuristic: n equal circles
+# centred on a circle of radius r are 2*r*sin(pi/n) apart along the chord and
+# the nearest pair is always adjacent.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=63, count=24, flute_dia_mm=9)
+check("flutes that would overlap on a taper are refused before anything builds",
+      _err is not None and "overlap each other on a taper" in str(_err),
+      f"{_err}")
+check("  ...naming the spacing there actually is",
+      _err is not None and "centre-to-centre spacing" in str(_err), f"{_err}")
+
+for _name, _over, _want in (
+        ("only the bottom end", {"surface_dia_bottom_mm": 56},
+         "only mean anything together"),
+        ("only the top end", {"surface_dia_top_mm": 63},
+         "only mean anything together"),
+        ("both ends AND one diameter",
+         {"surface_dia_bottom_mm": 56, "surface_dia_top_mm": 63,
+          "surface_dia_mm": 60}, "State one or the other")):
+    _c, _l, _err = _run_flutes(**_over)
+    check(f"a band given {_name} is refused",
+          _err is not None and _want in str(_err), f"{_err}")
+# The widest-section guard has to cover BOTH ends, or a plan can state a
+# diameter the body was never as wide as at one of them and be believed.
+_c, _l, _err = _run_flutes(surface_dia_mm=None, surface_dia_bottom_mm=56,
+                           surface_dia_top_mm=200)
+check("a diameter the body was never as wide as is refused at either end",
+      _err is not None and "to_z_mm" in str(_err) and "never wider" in str(_err),
+      f"{_err}")
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -3485,46 +4259,177 @@ except fusion_actions.ActionError as exc:
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("revolve_outline turns a silhouette nothing else could state")
-# revolve_profile is ONE frustum and revolve_curved_profile is ONE curve, so a
-# silhouette with steps in it — a bottle with a shoulder and a neck, a stepped
-# shaft, a knob with a collar — was not expressible. A revolved straight
-# segment is a conical frustum with a closed-form volume, so the whole
-# silhouette's volume is exact and the check can be an equality.
+# revolve_profile is ONE frustum and revolve_curved_profile is ONE curve from
+# foot to rim, so a silhouette that is BOTH stepped AND curved — a contour
+# bottle's heel, belly, waist, shoulder, neck and lip — was not expressible at
+# all. The station list now carries a per-run bulge, and the reason it could
+# not before was never Fusion: it was that a frustum sum says nothing about an
+# arc, so a curved silhouette could not be CHECKED, and this catalog does not
+# ship a body-maker that cannot assert its own outcome.
+
+# ── the closed form, executed rather than read ──────────────────────────────
+# Green's theorem gives V = pi * |contour of x^2 dy| over the drawn loop. These
+# are the textbook solids: the sphere exercises an arc through a half turn and
+# the torus is the one that checks the arc term ON ITS OWN, since Pappus gives
+# its volume without any of this arithmetic.
+_vol_ns = {"math": math}
+exec(fusion_actions.REVOLVE_VOLUME_FN, _vol_ns)                  # noqa: S102
+_revolved_volume = _vol_ns["_revolved_volume"]
+_loop_min_x = _vol_ns["_loop_min_x"]
+for _name, _loop, _want in (
+        ("cylinder R20 H50", [(0, 0), (20.0, 0), (20.0, 50.0), (0, 50.0)],
+         math.pi * 400 * 50),
+        ("cone R20 H50", [(0, 0), (20.0, 0), (0, 50.0)],
+         math.pi * 400 * 50 / 3),
+        ("frustum R20->R10", [(0, 0), (20.0, 0), (10.0, 50.0), (0, 50.0)],
+         math.pi * 50 / 3 * (400 + 200 + 100)),
+        ("sphere R15 (one arc, half a turn)",
+         [(0.0, 0.0), (0.0, 30.0, 15.0)], 4.0 / 3.0 * math.pi * 15 ** 3),
+        ("torus r5 about R30 (Pappus, independent of all of this)",
+         [(30.0, -5.0, 5.0), (30.0, 5.0, 5.0)],
+         2 * math.pi * 30 * math.pi * 25)):
+    _got = _revolved_volume(_loop)
+    check(f"the shipped closed form is exact for a {_name}",
+          abs(_got - _want) < 1e-6 * _want, f"{_got:.6f} vs {_want:.6f}")
+
+# The arc arithmetic has to be the ADD-IN'S OWN, or the template asserts
+# against a shape nobody drew — the drift `GENUS_FN` is compared for.
+_addin_arc = next(n for n in ast.walk(ast.parse(_addin))
+                  if isinstance(n, ast.FunctionDef) and n.name == "_arc_geometry")
+_tmpl_arc = next(n for n in ast.walk(ast.parse(fusion_actions.ARC_GEOMETRY_FN))
+                 if isinstance(n, ast.FunctionDef) and n.name == "_arc_geometry")
+
+
+def _no_docstring(fn):
+    """The function's statements with a leading docstring dropped."""
+    body = list(fn.body)
+    if body and isinstance(body[0], ast.Expr) \
+            and isinstance(body[0].value, ast.Constant) \
+            and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return "\n".join(ast.unparse(stmt) for stmt in body)
+
+
+check("  ...and its arc geometry is the add-in's, not a second copy of it",
+      _no_docstring(_tmpl_arc) == _no_docstring(_addin_arc),
+      f"template:\n{_no_docstring(_tmpl_arc)}\n\nadd-in:\n{_no_docstring(_addin_arc)}")
+
+# A bulge that swings the silhouette across the axis revolves into a solid
+# passing through itself. Every STATION can be on or outside the axis and the
+# arc between two of them still dip past it, which is why this is measured on
+# the loop rather than on the numbers the plan stated.
+check("an arc dipping past the axis between two good stations is found",
+      _loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -14.0), (0, 40.0)])[0] < -1e-6,
+      f"{_loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -14.0), (0, 40.0)])}")
+check("  ...and a waist that stays clear of it is not",
+      _loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -4.0), (0, 40.0)])[0] >= -1e-9,
+      f"{_loop_min_x([(0, 0), (10.0, 0), (10.0, 40.0, -4.0), (0, 40.0)])}")
+
+# ── the real loop helpers, so the volume is measured on the real rounding ───
+_helper_ns = {"math": math}
+exec(_extract_addin(r"(    _ARC_MIN_BULGE_MM = .*?)(?=\n    def _round_poly)"),
+     _helper_ns)                                                 # noqa: S102
+exec(_extract_addin(r"(    def _round_poly\(.*?)(?=\n    def _mirror_poly)"),
+     _helper_ns)                                                 # noqa: S102
+exec(_extract_addin(r"(    def _loop_points_problem\(.*?)(?=\n    def _profile_of)"),
+     _helper_ns)                                                 # noqa: S102
+_round_loop = _helper_ns["_round_loop"]
+
+
+def _numeric_loop_volume(loop, per_arc=4000):
+    """The same volume by a route that shares no arithmetic with the shipped
+    one: sample every edge into a dense polyline and integrate pi x^2 dy.
+
+    A second, independent statement of the same fact — the idiom
+    `test_knowledge_consistency` uses on the family table. If the two disagree
+    it says one of them is wrong without saying which, and the textbook solids
+    above are what settle it.
+
+    It reads the loop the template actually DREW rather than the stations it
+    was given, which is what lets it check the rounded case too: a corner
+    radius changes the solid, and a stub feeding back the volume of the
+    unrounded stations would fail a correct rounding and pass a broken one.
+    """
+    pts = [(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0)
+           for p in loop]
+    dense = []
+    for i in range(len(pts)):
+        a3, b3 = pts[i], pts[(i + 1) % len(pts)]
+        bulge = a3[2]
+        if not bulge:
+            dense.append((a3[0], a3[1]))
+            continue
+        a, b = (a3[0], a3[1]), (b3[0], b3[1])
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        chord = math.hypot(dx, dy)
+        ux, uy = dx / chord, dy / chord
+        nx, ny = -uy, ux
+        half = chord / 2.0
+        radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+        offset = (bulge * bulge - half * half) / (2.0 * bulge)
+        cx = (a[0] + b[0]) / 2.0 + nx * offset
+        cy = (a[1] + b[1]) / 2.0 + ny * offset
+        mid = ((a[0] + b[0]) / 2.0 + nx * bulge, (a[1] + b[1]) / 2.0 + ny * bulge)
+
+        def _ang(p, _cx=cx, _cy=cy):
+            return math.atan2(p[1] - _cy, p[0] - _cx)
+
+        def _wrap(t):
+            return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+        start = _ang(a)
+        to_end = _wrap(_ang(b) - start)
+        to_mid = _wrap(_ang(mid) - start)
+        if to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0) \
+                or abs(to_mid) > abs(to_end):
+            to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+        for k in range(per_arc):
+            t = start + to_end * k / per_arc
+            dense.append((cx + radius * math.cos(t), cy + radius * math.sin(t)))
+    dense.append(dense[0])
+    return abs(sum(
+        math.pi / 3.0 * (dense[i + 1][1] - dense[i][1])
+        * (dense[i][0] ** 2 + dense[i][0] * dense[i + 1][0] + dense[i + 1][0] ** 2)
+        for i in range(len(dense) - 1)))
 
 
 def _run_revolve_outline(volume=None, landed=None, **over):
     args = {**SAMPLE["revolve_outline"], **over}
-    pts, printed = [], []
+    loop, printed = [], []
     rendered = fusion_actions.render(fusion_actions.get("revolve_outline"), args)
     stations = (args["stations_mm"] if not isinstance(args["stations_mm"], str)
                 else [tuple(float(n) for n in g.split(","))
                       for g in args["stations_mm"].split(";")])
-    honest = abs(sum(
-        math.pi / 3.0 * (stations[i + 1][1] - stations[i][1])
-        * (stations[i][0] ** 2 + stations[i][0] * stations[i + 1][0]
-           + stations[i + 1][0] ** 2)
-        for i in range(len(stations) - 1)))
     zs = [s[1] for s in stations]
     lo, hi = landed if landed else (min(zs), max(zs))
 
     body = _Stub()
     body.name = ""
     body.boundingBox.minPoint.z, body.boundingBox.maxPoint.z = lo / 10.0, hi / 10.0
-    body.physicalProperties.volume = (
-        (volume if volume is not None else honest) / 1000.0)
     feat = _Stub()
     feat.bodies.item = lambda _i: body
     root = _Stub()
     root.features.revolveFeatures.add = lambda _inp: feat
+
+    def _drew(_sk, points, **_kw):
+        # The body Fusion "built" is the loop that was actually drawn, measured
+        # by the independent integrator. A stub that answered with the
+        # template's own `expected` would make the volume assertion circular.
+        loop.extend(tuple(x) for x in points)
+        body.physicalProperties.volume = (
+            (volume if volume is not None else _numeric_loop_volume(loop))
+            / 1000.0)
+
     env = {"root": root, "adsk": _Stub(), "math": math,
-           "poly": lambda _sk, p: pts.extend(p),
+           "arc_poly": _drew,
+           "round_loop": _round_loop,
            "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
            "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
     try:
-        exec(compile(rendered, "<revolve_outline>", "exec"), env)
+        exec(compile(rendered, "<revolve_outline>", "exec"), env)  # noqa: S102
     except Exception as exc:                                     # noqa: BLE001
-        return pts, printed, exc
-    return pts, printed, None
+        return loop, printed, exc
+    return loop, printed, None
 
 
 _pts, _l, _err = _run_revolve_outline()
@@ -3533,10 +4438,11 @@ check("a four-station bottle silhouette builds", _err is None, f"{_err}")
 # sketch-Y. This is the sign that hung every revolve_profile body below the
 # origin for months and built a water bottle with its neck at the bottom.
 check("  ...with every stated height sketched at NEGATIVE sketch-y",
-      _err is None and [y for _x, y in _pts][:4] == [0.0, -120.0, -150.0, -180.0],
+      _err is None and [p[1] for p in _pts][:4] == [0.0, -120.0, -150.0, -180.0],
       f"{_pts}")
 check("  ...and the axis return closing the loop at r=0",
-      _err is None and _pts[-2:] == [(0.0, -180.0), (0.0, 0.0)], f"{_pts[-2:]}")
+      _err is None and [tuple(p) for p in _pts[-2:]] == [(0.0, -180.0), (0.0, 0.0)],
+      f"{_pts[-2:]}")
 check("  ...reporting the exact volume the stations describe",
       _err is None and any("of an expected" in ln for ln in _l), f"{_l}")
 _d, _l, _err = _run_revolve_outline(volume=100.0)
@@ -3557,15 +4463,91 @@ check("a silhouette lying entirely on the axis is refused",
 _d, _l, _err = _run_revolve_outline(stations_mm="30,50; 24,50; 10,50")
 check("a silhouette with no height is refused",
       _err is not None and "no thickness" in str(_err), f"{_err}")
-_d, _l, _err = _run_revolve_outline(stations_mm="30,0; 30,120,6; 14,150")
-check("a BULGE is refused here, and points at the action that takes one",
-      _err is not None and "revolve_curved_profile" in str(_err), f"{_err}")
 # A profile that closes ON the axis must not be refused for repeating a point:
 # poly() rejects a zero-length segment, correctly, and a cone's apex sits at
 # exactly the corner the axis return would add.
 _pts, _l, _err = _run_revolve_outline(stations_mm="30,0; 20,60; 0,90")
 check("a silhouette that closes at r=0 does not repeat the axis point",
-      _err is None and len(_pts) == len(set(_pts)), f"{_pts}")
+      _err is None and len({tuple(p) for p in _pts}) == len(_pts), f"{_pts}")
+
+# ── THE CONTOUR BOTTLE, which is the whole reason any of this changed ───────
+# Heel, swelling belly, waist, shoulder, neck, lip: three curved runs and three
+# straight ones in one silhouette. Neither of the other two revolve actions can
+# state it, and before the bulge landed this action REFUSED it outright.
+_COKE = "27,0; 31,18,2.5; 30,60,-3.5; 32,120,4; 13,168; 13,193"
+_pts, _l, _err = _run_revolve_outline(stations_mm=_COKE)
+check("a silhouette that is BOTH stepped and curved builds", _err is None,
+      f"{_err}")
+check("  ...drawing one arc per bulged run and lines for the rest",
+      _err is None and sum(1 for p in _pts if len(p) > 2 and p[2]) == 3,
+      f"{[p for p in _pts if len(p) > 2 and p[2]]}")
+# The volume the template computed had to survive being compared against a
+# dense numerical integration that shares none of its arithmetic — a frustum
+# sum would be out by the whole of the curve.
+_stations = [tuple(float(n) for n in g.split(",")) for g in _COKE.split(";")]
+_numeric = _numeric_loop_volume(_pts)
+_frustum = abs(sum(
+    math.pi / 3.0 * (_stations[i + 1][1] - _stations[i][1])
+    * (_stations[i][0] ** 2 + _stations[i][0] * _stations[i + 1][0]
+       + _stations[i + 1][0] ** 2)
+    for i in range(len(_stations) - 1)))
+check("  ...and it is checked against a volume that includes the curves",
+      _err is None and abs(_numeric - _frustum) > 0.005 * _numeric,
+      f"curved {_numeric:.1f} vs chord-only {_frustum:.1f} — if these agreed, "
+      f"the old frustum sum would have been check enough and the tolerance "
+      f"would be doing the work instead of the arithmetic")
+# THE SIGN IS THE WHOLE THING, exactly as it is for revolve_curved_profile.
+# arc_poly's bulge is signed to the LEFT of travel and this template mirrors
+# the height axis, so a template that "corrected" for the mirror would bow
+# every curve the wrong way — building a waist where a belly was asked for,
+# cleanly, with a plausible bounding box.
+_belly = _run_revolve_outline(stations_mm="20,0; 20,100,6; 20,200")[1]
+_waist = _run_revolve_outline(stations_mm="20,0; 20,100,-6; 20,200")[1]
+_straight = math.pi * 20.0 ** 2 * 200.0
+check("a POSITIVE bulge swells the body outward, a negative one waists it in",
+      float(_belly[0].split()[2]) > _straight > float(_waist[0].split()[2]),
+      f"belly {_belly[0]} / straight {_straight:.1f} / waist {_waist[0]}")
+
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0,3; 30,0; 30,50")
+check("a bulge on a horizontal STEP is refused — there is no outward there",
+      _err is not None and "flat ring" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 25,20; 30,50,3")
+check("a bulge on the LAST station is refused — no run leaves it",
+      _err is not None and "nothing leaves it" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="10,0; 10,40,-14; 10,80")
+check("a bulge swinging the silhouette across the axis is refused",
+      _err is not None and "PAST the axis" in str(_err), f"{_err}")
+
+# ── corner radii, which is the other half of a silhouette that flows ────────
+_sharp = _run_revolve_outline(stations_mm="30,0; 30,100; 12,120; 12,150")
+_round = _run_revolve_outline(stations_mm="30,0; 30,100; 12,120; 12,150",
+                              corner_r_mm=6)
+check("corner_r_mm rounds the silhouette's corners into the profile",
+      _round[2] is None
+      and sum(1 for p in _round[0] if len(p) > 2 and p[2]) == 4,
+      f"{_round[2] or _round[0]}")
+# THE AXIS CORNERS MUST STAY SQUARE. They are the loop's return path rather
+# than any part of the silhouette; rounding them draws a shape the plan never
+# asked for, and at r=0 the arc crosses the axis and revolves into a solid that
+# passes through itself. A single shared radius could not have left them alone,
+# which is why round_loop grew a per-corner form.
+_axis_pts = [p for p in _round[0] if abs(p[0]) < 1e-9]
+check("  ...and leaves every corner ON THE AXIS square",
+      _round[2] is None and len(_axis_pts) == 2
+      and all(len(p) == 2 or not p[2] for p in _axis_pts), f"{_axis_pts}")
+check("  ...taking real material off, and not much of it",
+      _round[2] is None and _sharp[2] is None
+      and 0 < (float(_sharp[1][0].split()[2]) - float(_round[1][0].split()[2]))
+      < 0.05 * float(_sharp[1][0].split()[2]),
+      f"sharp {_sharp[1][0]} / rounded {_round[1][0]}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 25,40,3; 25,80",
+                                    corner_r_mm=4)
+check("a corner radius and per-run bulges together are refused",
+      _err is not None and "State one or the other" in str(_err), f"{_err}")
+_d, _l, _err = _run_revolve_outline(stations_mm="20,0; 22,20; 20,40",
+                                    corner_r_mm=-2)
+check("a negative corner radius is refused",
+      _err is not None and "cannot be negative" in str(_err), f"{_err}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -4121,4 +5103,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=360))
+raise SystemExit(report(min_checks=417))

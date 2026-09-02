@@ -927,6 +927,23 @@ ONE SIGNATURE, NOT FIVE. A part with five clever features has none — it reads
 as a parts bin, which is D2 arriving from the opposite direction. Choose the
 one that serves the brief and let everything else be plain. EARN EVERY FEATURE
 above is the same rule stated from the other side.
+
+THE ONE EXCEPTION IS A REPLICA, and it is worth stating because everything on
+this page is written for the other job. Every rule here — the proportion bands,
+the derivations, EARN EVERY FEATURE, ONE SIGNATURE — is built to design the
+best ORIGINAL member of a family. None of it fits "make me a Coca-Cola bottle",
+which is not a design decision at any point: it is a specific artifact whose
+proportions are facts about it and whose details are numerous on purpose. A
+contour bottle has a heel, a belly, a waist, a shoulder, a neck, a lip bead and
+ten flutes, and a plan that drops nine of them to leave one considered detail
+has not built the object that was asked for. A plan says which job it is doing
+in `design_intent.fidelity`, which is one of two words. `original` is this
+whole page as written, and is the ordinary case — designing the best member of
+the family, from the proportions above. `replica` reproduces the reference's
+features, as many as it takes, and takes its dimensions from the reference
+rather than from the table above. A plan that omits the field is `original`. It is not a way round the bands: those soften only when the
+run actually holds evidence about the object — a checked research fact, a
+fetched photograph, or one the user attached — never on the word alone.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -954,8 +971,20 @@ THE PROFILE IS THE DESIGN — everything else is how far it travels
 - A SILHOUETTE WITH STEPS IN IT IS A LIST OF STATIONS, not a description. A
   bottle with a shoulder and a neck, a knob with a collar, a stepped shaft:
   give the radius and the height at every point where the outline changes
-  direction, from the foot upward. Two stations are a straight taper; a curve
-  between two of them is a different thing and has to be said so.
+  direction, from the foot upward. Two stations are a straight taper.
+- AND A RUN BETWEEN TWO STATIONS MAY ITSELF CURVE, which is what lets a
+  silhouette be stepped and curved at once. Say how far the middle of that run
+  stands off the straight line joining its two ends — outward for a swell,
+  inward for a waist — and say it for each run separately. A contour bottle is
+  exactly this and nothing else: a heel that swells, a belly, a waist, a
+  shoulder that swells again, then a straight neck and a lip. Describing that
+  as "an elegant curved profile" leaves the whole form to whoever writes the
+  code, and the arithmetic downstream has nothing to check it against.
+- WHERE TWO RUNS MEET AT AN ANGLE THEY MAKE A HARD RING, and a form that is
+  meant to flow says the radius that softens it. State one radius per corner
+  of the silhouette; a corner deliberately left sharp is a decision worth
+  stating too. This is the same rule as the one above about a radius belonging
+  in the profile, applied to a solid of revolution.
 - AN OUTLINE THAT IS NOT A RECTANGLE, A CIRCLE OR A REGULAR POLYGON IS STILL
   BUILDABLE. Give its corners in order and say which edges bow, and by how
   far out of the straight line between their ends. A shape is not out of reach

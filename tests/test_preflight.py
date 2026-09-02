@@ -838,10 +838,6 @@ check("a SHADOWED helper says nothing",
       (check_script("def mm(v):\n    return v\next = 1\n"
                     "ext.setDistanceExtent(False, mm(20))") or "")[:110])
 
-_typed.cleanup()
-fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
-fusion_api_surface.clear_cache()
-
 # ── a bare NUMBER where the table says a number cannot go ───────────────────
 # The ValueInput half is a hard TypeError. The length half is the silent 10x
 # error this project calls its most expensive bug, arriving by a third route:
@@ -854,46 +850,51 @@ fusion_api_surface.clear_cache()
 # appear in a failure log by construction, the claim is certain rather than
 # heuristic, and the false-positive rate is what this file actually guards —
 # measured at 0 across 414 known-good scripts.
-# EVERY CHECK BELOW NEEDS THE GENERATED TABLE, and the negative half is why
-# the guard covers the whole section rather than just the four that go red.
-# `fusion_api_surface.json` is gitignored and generated per machine, so it is
-# ABSENT on any fresh clone. Without it `_typed_slots` yields nothing, so the
-# four positive checks fail — and the "says nothing" checks pass VACUOUSLY,
-# asserting an empty objection list against a checker that cannot speak at
-# all. A check that cannot fail is worse than one that is skipped, which is
-# the vacuity this suite keeps finding, so neither half runs without a table.
-if fusion_api_surface.load() is None:
-    print("      _literal_in_typed_slot: no fusion_api_surface.json — "
-          "section skipped (run `python fusion_api_probe.py` inside Fusion)")
-else:
-    check("a bare number in a ValueInput slot is rejected",
-          "Use `val_mm(20)`" in (check_script(
-              _TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or ""),
-          (check_script(_TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or "")[:130])
-    _silent = check_script(_TYPE_DEFS + "s.sketchCurves.sketchCircles."
-                           "addByCenterRadius(p3d(0, 0), 30)")
-    check("a bare number in a slot the API calls a `radius` is rejected",
-          "mm(30)" in (_silent or ""), (_silent or "")[:150])
-    check("  ...saying what it would actually have built",
-          "300 mm" in (_silent or ""), (_silent or "")[:150])
-    check("  ...and that nothing downstream would have caught it",
-          "reports success" in (_silent or ""), (_silent or "")[:150])
+# EVERY CHECK BELOW NEEDS A TYPED TABLE, and it uses the SYNTHETIC one the
+# section above builds rather than the generated one. It used to tear that
+# fixture down on the line before this comment and then skip itself whenever
+# `fusion_api_surface.json` was absent — which is on every fresh clone, since
+# that file is gitignored and made per machine. So on the machine that wrote
+# this check and on CI, `_literal_in_typed_slot` had NEVER BEEN EXECUTED: the
+# positive cases were skipped and, had they run, the "says nothing" cases
+# would have passed vacuously against a checker that cannot speak at all.
+# `tests/vacuity_sweep.py` found it — neutering the function changed nothing
+# anywhere. `_TYPED_DETAIL` already carries both slots these cases need (a
+# `radius: float` and a `distance: ValueInput`), so the fixture is simply kept
+# until the section is done, and the skip is gone: a branch no test can fail
+# on is worse than no branch.
+check("a bare number in a ValueInput slot is rejected",
+      "Use `val_mm(20)`" in (check_script(
+          _TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or ""),
+      (check_script(_TYPE_DEFS + "ext.setDistanceExtent(False, 20)") or "")[:130])
+_silent = check_script(_TYPE_DEFS + "s.sketchCurves.sketchCircles."
+                       "addByCenterRadius(p3d(0, 0), 30)")
+check("a bare number in a slot the API calls a `radius` is rejected",
+      "mm(30)" in (_silent or ""), (_silent or "")[:150])
+check("  ...saying what it would actually have built",
+      "300 mm" in (_silent or ""), (_silent or "")[:150])
+check("  ...and that nothing downstream would have caught it",
+      "reports success" in (_silent or ""), (_silent or "")[:150])
 
-    # LITERALS only. A variable or a computed value might legitimately already be
-    # in centimetres, and rejecting those blocks valid scripts.
-    check("a variable in the same slot says nothing",
-          _mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)") == [],
-          str(_mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)")))
-    check("  ...and so does a computed one",
-          _mismatch_lit("x.addByCenterRadius(p3d(0, 0), body.volume / 2)") == [])
-    # A slot whose name is not a length takes bare numbers perfectly ordinarily —
-    # a count, a ratio, a tolerance — which is why the scope is the NAME and not
-    # the type.
-    check("a numeric slot that is not a length says nothing",
-          _mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)") == [],
-          str(_mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)")))
-    check("a bool is not read as a number",
-          _mismatch_lit("ext.setDistanceExtent(False, val_mm(3))") == [])
+# LITERALS only. A variable or a computed value might legitimately already be
+# in centimetres, and rejecting those blocks valid scripts.
+check("a variable in the same slot says nothing",
+      _mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)") == [],
+      str(_mismatch_lit("r = 3.0\nx.addByCenterRadius(p3d(0, 0), r)")))
+check("  ...and so does a computed one",
+      _mismatch_lit("x.addByCenterRadius(p3d(0, 0), body.volume / 2)") == [])
+# A slot whose name is not a length takes bare numbers perfectly ordinarily —
+# a count, a ratio, a tolerance — which is why the scope is the NAME and not
+# the type.
+check("a numeric slot that is not a length says nothing",
+      _mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)") == [],
+      str(_mismatch_lit("x.addByTwoPoints(p3d(0, 0), 3)")))
+check("a bool is not read as a number",
+      _mismatch_lit("ext.setDistanceExtent(False, val_mm(3))") == [])
+
+_typed.cleanup()
+fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
+fusion_api_surface.clear_cache()
 
 # The width budget on the PUSH path. This objection's own comment has always
 # said several can land in one message and the agent has to read it in full —
@@ -1149,10 +1150,12 @@ check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks"
       not _false, f"{_false[:4]}")
 
 
-# Conditional, the way test_image_attach keys its floor on Pillow: the eight
-# `_literal_in_typed_slot` checks cannot run without the generated table, and
-# a floor that ignored that turns an ABSENT optional artifact into a red
-# suite on every fresh clone. Both numbers are exact — lower either one and
-# a check that stopped running stops being noticed.
+# Still conditional, but for a much smaller reason than it used to be. The
+# `_literal_in_typed_slot` section no longer needs the GENERATED table — it
+# runs on the synthetic one built above, on every machine — so only the two
+# objection-width checks, which read a real member list, are keyed on it. The
+# old split was 169/161, and the 161 branch is what let those eight checks
+# vanish on every fresh clone without the floor noticing. Both numbers are
+# exact: lower either one and a check that stopped running stops being seen.
 raise SystemExit(report(
-    min_checks=169 if fusion_api_surface.load() is not None else 161))
+    min_checks=171 if fusion_api_surface.load() is not None else 169))

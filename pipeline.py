@@ -201,6 +201,28 @@ MAX_API_LOOKUPS        = 8
 # 60-1000 s a call.
 MAX_ACTION_BOUNCES     = 2
 
+# Catalog actions one `run_actions` call may execute in a row.
+#
+# THIS IS THE ONE BUDGET IN THIS FILE AIMED AT AGENT CALLS RATHER THAN AT
+# WORK. `run_builder` made exactly one model call per Fusion operation, and
+# that is what ends these runs: 40 of the 48 calls in `20260813_233134` were
+# the builder, at a measured 50.8 s each, against a wall clock that affords
+# about 106 calls for the WHOLE run. A bridge round trip is `POLL_SECONDS`
+# (0.5) plus the script — under 2% of a model call — so executing four actions
+# in one turn costs about one call instead of four.
+#
+# 5 has no run behind it and is deliberately modest. What bounds the risk is
+# not this number but the actions themselves: every template verifies its own
+# outcome and raises, so a batch stops at the first thing that did not do what
+# it said. Setting it to 1 reproduces the previous behaviour exactly, which is
+# the honest way to read it — a ceiling on how far ahead of the state the
+# builder may run, not a claim about the right amount.
+#
+# Only ACTIONS batch. A `run_script` carries no outcome guard, so batching raw
+# code would remove the one thing that makes stopping at the right element
+# possible.
+MAX_ACTIONS_PER_TURN   = 5
+
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
 #
 # The TYPE half is the point, and it used to be missing. This table checked
@@ -264,6 +286,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     },
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
+        "run_actions":    {"actions": list},
         "run_script":     {"script": str},
         "get_state":      {},
         "lookup_api":     {"query": str},
@@ -354,6 +377,14 @@ class BuildOutcome:
     steps_used: int = 0
     scripts_run: int = 0
     failures: int = 0
+    #: Catalog actions executed, and the turns that ran more than one. These
+    #: are the ADOPTION facts — how much of a build went through the catalog
+    #: rather than through hand-written Fusion code, and whether the builder
+    #: batched at all. Both savings this system now has (the recipe/topic trim
+    #: and `run_actions`) wait on marker adoption, and until these were
+    #: recorded the record could not say whether it had happened.
+    actions_run: int = 0
+    batched_turns: int = 0
     #: (condensed error, times seen) for signatures seen more than once, worst
     #: first. Deliberately "recurred", not "unresolved": a repeat that was later
     #: fixed is indistinguishable from one that was not without tracking which
@@ -410,6 +441,30 @@ class PipelineContext:
         if self.reference_image and Path(self.reference_image).exists():
             return Path(self.reference_image)
         return None
+
+    def has_reference_evidence(self) -> bool:
+        """Has anything in this run actually LOOKED at the object being copied?
+
+        What `design_intent.fidelity: replica` is allowed to outrank — the
+        family proportion bands — it may outrank only on evidence, never on the
+        word. A plan can assert it is reproducing a real object; nothing about
+        the assertion makes it true, and a mode a plan could simply declare
+        would be a free escape from every proportion rule in `design_checks`.
+
+        So this reports what the HARNESS holds rather than what the plan says:
+        a research fact checked against the page text the harness fetched
+        itself, a claim read off a photograph it downloaded and decoded in this
+        run, or an image the user attached. That is `research.py`'s discipline
+        one tier up — VERIFIED and OBSERVED are the two statuses the harness
+        can stand behind, and RECALLED is deliberately not among them, because
+        a remembered number carrying a URL is worse than an admitted guess.
+        """
+        if self.ref_photo() is not None:
+            return True
+        found = self.research
+        if found is None:
+            return False
+        return bool(found.verified() or found.observed())
 
     def refresh_state(self):
         """Pull the current Fusion design state into the context."""
@@ -977,7 +1032,7 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     focus = fusion_actions.focus_from_plan(ctx.plan)
     text = text.replace(fusion_actions.CATALOG_MARK,
                         fusion_actions.builder_view(focus or None))
-    return _trim_recipes(text, focus)
+    return _trim_recipes(text, focus, _plan_prose(ctx.plan))
 
 
 #: A worked `run_script` recipe in the cheatsheet, and the catalog actions that
@@ -986,54 +1041,180 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
 _RECIPE_REGION = re.compile(
     r"^<<recipe:([a-z0-9_,]+)>>\n(.*?)^<</recipe>>\n", re.S | re.M)
 
+#: A section that is FUNDAMENTALS for one kind of operation and dead weight for
+#: every other. Same bookkeeping, opposite quantifier — see `_trim_recipes`.
+_TOPIC_REGION = re.compile(
+    r"^<<topic:([a-z0-9_]+)>>\n(.*?)^<</topic>>\n", re.S | re.M)
 
-def _trim_recipes(text: str, focus: set[str]) -> str:
-    """Drop the worked recipes whose operation is now a catalog action.
+#: topic -> (the catalog actions it is about, the prose that also keeps it).
+#:
+#: BOTH TESTS ERR TOWARD KEEPING, and that is the whole safety argument: a
+#: match on either one keeps the section, so an over-broad word list is free
+#: and a narrow one is what costs. `hole` matching inside `whole` keeps a
+#: section that was already going to be kept; the failure that matters is the
+#: word nobody thought of, so the vocabularies below are deliberately loose and
+#: should be widened, never pruned, whenever a plan is seen phrasing one of
+#: these operations in some other way.
+_TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    # JOINING ONE FORM TO ANOTHER. Three separate user reports of the handle
+    # not meeting the body are what this section exists for, so the bar for
+    # dropping it is correspondingly high.
+    "attachment": (
+        frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
+                   "pin_socket", "flute_band", "make_component", "joint"}),
+        ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
+         "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
+         "overlap", "sweep", "loft", "graft", "mount")),
+    # SEVERAL PARTS ARE SEVERAL PARTS.
+    "assembly": (
+        frozenset({"make_component", "joint", "pin_socket", "unfile_component"}),
+        ("assembl", "component", "part", "piece", "lid", "cap", "hing",
+         "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
+         "press", "slip", "shaft", "knob", "screw", "thread")),
+    # A CUT HAS TO LEAVE SOMETHING BEHIND.
+    "cutting": (
+        frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
+                   "face_pocket", "slot_cut", "groove", "flute_band",
+                   "emboss_text", "shell_body", "pin_socket"}),
+        ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
+         "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
+         "notch", "channel", "relief", "counterbore", "chamfer")),
+    # MIXING ARCS INTO A CLOSED LOOP, and the three loop helpers under it.
+    #
+    # The whole block is about drawing a CURVED outline by hand, and a mug
+    # that revolves a straight frustum, shells it and breaks its edges never
+    # touches one — `poly()` draws straight-sided loops and is taught in the
+    # CLOSED PROFILES section, which is a fundamental and stays.
+    #
+    # `fillet` and `radius` are deliberately ABSENT from the vocabulary, and
+    # that is what makes this topic worth having rather than a no-op. A plan
+    # saying "fillet the rim" means the `fillet_edges` FEATURE, which is
+    # EDGE_TREATMENT and needs none of this — the section itself says to draw
+    # curvature into the profile rather than fillet it on afterwards, so
+    # reading those two words as curve words would keep the block for
+    # essentially every plan ever written. `profile` and `outline` are out
+    # for the same reason: every vessel plan says both, and almost all of
+    # them mean a straight-sided one.
+    #
+    # `taper` is out for the sharpest version of that argument: a taper is
+    # drawn with STRAIGHT lines, `poly()` builds it, and it appears in very
+    # nearly every vessel plan in the record. Reading it as a curve word
+    # would keep this block on the exact plans it was written to spare.
+    #
+    # What IS in are words that can only mean curvature. `round` stays in,
+    # since `round_poly` is exactly what "rounded corners" wants.
+    "curves": (
+        frozenset({"revolve_curved_profile", "extrude_outline",
+                   "revolve_outline", "extrude_ellipse", "loft", "flute_band",
+                   "face_pocket", "slot_cut", "emboss_text", "sweep_handle",
+                   "extrude_rectangle"}),
+        ("curve", "curved", "arc", "bulge", "bow", "waist", "swell",
+         "shoulder", "spline", "ogee", "concave", "convex", "scallop",
+         "flute", "knurl", "ellip", "oval", "round", "mirror", "symmetr",
+         "sagitta", "obround", "stadium", "bead")),
+}
 
-    THE CHEATSHEET IS 92% OF THIS AGENT'S SYSTEM PROMPT — 37,631 characters
-    against the whole catalog's 3,135 — and it is resent on every one of 10-40
-    calls. It is also the single biggest obstacle to running this on a small
-    local model. So it is the right thing to cut, and cutting it outright would
-    be the wrong way to do it: a plan written in plain prose still hand-writes
-    every operation, and these recipes are the only guidance that path has.
-    When this landed no logged plan had ever carried a marker (0 of 32) and no
-    builder had ever called `run_action` (0 of 261 tool calls) — figures that
-    measured a gap in the record rather than a behaviour, since no build on
-    record post-dated the catalog. `20260813_233134` was the first that did,
-    and it marked every step of all three plans and called `run_action` 17
-    times in 40 steps; the trim fired and sent 31,963 characters instead of
-    42,866. The mechanism works. The recipes stay because a prose plan is
-    still a plan this system must build.
 
-    So the cut is SELF-ACTIVATING rather than a one-time deletion: a region is
-    dropped only when every action it duplicates is one this plan named. A plan
-    written in plain prose keeps the whole sheet and is exactly as well served
-    as before; a plan that marks its steps stops carrying instructions for
-    writing code it is not going to write. The saving arrives with adoption,
-    which is the same condition CLAUDE.md sets for making markers mandatory.
+def _plan_prose(plan: dict | None) -> str:
+    """Every step's WORDS, lowercased and with its `[action]` markers removed.
 
-    What is NEVER inside a region, and so is never cut: units and the injected
-    helpers, SKETCHES, CLOSED PROFILES, CURVES IN A SKETCH, PICKING A FACE BY
-    WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN STATE
-    and STRATEGY. Those are the fundamentals a raw script needs whatever it is
-    building, and `run_script` remains the ordinary path.
+    THE MARKERS HAVE TO GO, or the two halves of the topic test stop being
+    independent: `2. [sweep_handle] x` contains the string "handle", so the
+    prose test would keep the attachment topic for exactly the plans the
+    marker test already keeps it for, and a mutation deleting the marker test
+    passes every check written against it. That is the vacuity this codebase
+    keeps recording, and it was live here — the mutation was MISSED until the
+    markers were stripped.
 
-    CURVES was the exception that proved the rule, and it was live: the whole
+    Degrades to `""` on any shape the planner has ever emitted for `steps` —
+    a prose block, a non-list, a missing field. `""` matches no vocabulary
+    word, so a malformed plan drops nothing, which is the safe direction.
+    """
+    raw = (plan or {}).get("steps")
+    steps = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
+    text = "\n".join(s for s in steps if isinstance(s, str))
+    return fusion_actions.STEP_ACTION.sub(" ", text).lower()
+
+
+def _trim_recipes(text: str, focus: set[str], prose: str = "") -> str:
+    """Drop the parts of the cheatsheet this plan has no use for.
+
+    THE CHEATSHEET IS THE BULK OF THIS AGENT'S SYSTEM PROMPT — 63,465
+    characters of 82,164 (77%), resent on every one of up to
+    MAX_PHASE_BUILDER_STEPS calls — and it is the single biggest obstacle to
+    running this on a small local model. So it is the right thing to cut, and
+    cutting it outright would be the wrong way to do it: a plan written in
+    plain prose still hand-writes every operation, and this is the only
+    guidance that path has. `20260813_233134` was the first logged build with
+    a catalog present; it marked every step of all three plans and called
+    `run_action` 17 times in 40 steps. The mechanism works. The text stays
+    because a prose plan is still a plan this system must build.
+
+    So the cut is SELF-ACTIVATING rather than a one-time deletion, in two
+    shapes with OPPOSITE quantifiers:
+
+    `<<recipe:a,b>>` is a worked snippet the catalog has since made redundant,
+    and it goes when EVERY action it duplicates is marked. Partial adoption
+    must not over-cut: a plan that marks its revolve and hand-writes its sweep
+    keeps the SWEEP recipe, or the trim has deleted the guidance for the code
+    the builder is about to write.
+
+    `<<topic:name>>` is a section that is fundamentals for ONE KIND of
+    operation — joining, assemblies, cutting — and dead weight for every
+    other. A mug that is revolved, shelled and filleted never files a part, so
+    the 2.4 KB on components, joints and participant bodies is pure prompt.
+    It goes when NONE of the topic's actions is marked, which is why the two
+    quantifiers cannot share a sentinel.
+
+    A topic needs THREE conditions before it is dropped, and each closes a
+    different way of being wrong:
+
+    * the plan carries markers at all. With an empty focus the whole sheet is
+      rendered, exactly as before any of this existed — the invariant the
+      recipe half already rests on, and the ordinary case for every plan in
+      the record before `20260813_233134`.
+    * no marked action belongs to the topic.
+    * no step's PROSE names the operation either. This is the one that makes
+      the topic half safe at partial adoption. A plan that marks its revolve
+      and then says "sweep the handle onto the body" in words is about to
+      hand-write an attachment, and dropping JOINING there would remove the
+      fix for the most-reported defect in this project's whole history.
+
+    What is never inside EITHER region, and so is never cut: units and the
+    injected helpers, SKETCHES, 2-D GEOMETRY, CLOSED PROFILES, PICKING A FACE
+    BY WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN
+    STATE and STRATEGY. Those are what a raw script needs whatever it builds,
+    and `run_script` remains the ordinary path.
+
+    CURVES was the exception that proved that rule, and it was live: the whole
     2-D vocabulary beyond a circle, a rectangle and a line — arcs, sketch
     fillets, splines — sat inside
     `<<recipe:revolve_curved_profile,extrude_rectangle>>`, so a plan that
     marked both DELETED every curve the builder knew how to draw. A plan
     marking a curved revolve is the plan most likely to need them. It is
     fundamentals now, as this docstring always claimed sketch fundamentals
-    were.
+    were — and the topic half exists so that the next section like it has
+    somewhere to go that is neither "always sent" nor "tied to one recipe".
     """
-    def _one(match: re.Match) -> str:
+    def _recipe(match: re.Match) -> str:
         covers = {a for a in match.group(1).split(",") if a}
         # Every action the region teaches must be in focus. A plan that marks a
         # revolve but hand-writes its sweep keeps the SWEEP recipe.
         return "" if covers and covers <= focus else match.group(2)
 
-    return _RECIPE_REGION.sub(_one, text)
+    def _topic(match: re.Match) -> str:
+        actions, words = _TOPICS.get(match.group(1), (frozenset(), ()))
+        # An unknown topic name keeps its section: a sentinel added to the
+        # prompt with no table entry here must fail loud in `test_contracts`,
+        # never quietly delete a section nobody meant to make conditional.
+        if not actions:
+            return match.group(2)
+        drop = (focus                                   # the plan is marked
+                and not (focus & actions)               # and not for this
+                and not any(w in prose for w in words))  # nor in its own words
+        return "" if drop else match.group(2)
+
+    return _TOPIC_REGION.sub(_topic, _RECIPE_REGION.sub(_recipe, text))
 
 
 def _brief_block(ctx: PipelineContext) -> str:
@@ -1942,6 +2123,12 @@ def _plan_substance(plan: dict | None) -> str:
     right — reporting a fault in a correct fix, which this codebase treats as
     the failure that matters most. The churn it re-opens is bounded by
     MAX_DESIGN_REVISIONS, which is where it was before this key existed.
+
+    `fidelity` is here for the same reason and it is the sharper case: it does
+    not merely add a finding, it decides WHICH RULES the plan is judged by. A
+    plan whose only change is original -> replica is judged against a different
+    set of proportion bands, so a further round genuinely can do what the last
+    one could not — and excluding it would stop the gate on exactly that round.
     """
     plan = plan or {}
     intent = plan.get("design_intent")
@@ -1949,7 +2136,8 @@ def _plan_substance(plan: dict | None) -> str:
     return json.dumps({"parameters": plan.get("parameters"),
                        "steps": plan.get("steps"),
                        "envelope_mm": intent.get("envelope_mm"),
-                       "signature": intent.get("signature")},
+                       "signature": intent.get("signature"),
+                       "fidelity": intent.get("fidelity")},
                       sort_keys=True, default=str)
 
 
@@ -1984,8 +2172,9 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # The arithmetic runs first and independently of the reviewer. This is
         # the only stage that can still change the part's form, and until now
         # it judged a plan's numbers entirely by reading them.
-        findings = design_checks.check_plan(ctx.plan, ctx.requirements,
-                                            ctx.brief)
+        findings = design_checks.check_plan(
+            ctx.plan, ctx.requirements, brief=ctx.brief,
+            evidenced=ctx.has_reference_evidence())
         measured = design_checks.blocking_texts(findings)
         # A measurement that no longer fires is not a lapsed opinion, it is a
         # fixed defect. Nothing used to say so, so the reviewer's own copy of it
@@ -2949,6 +3138,13 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
     outcome = BuildOutcome(
         phase=phase, ended=ended, summary=summary, stall_reason=stall_reason,
         steps_used=len(steps), scripts_run=len(scripts), failures=len(failures),
+        actions_run=sum(1 for s in scripts if s.get("action")),
+        # Counted on the FIRST element of each batch, which is the only way to
+        # count turns from a list of steps: every element carries the same
+        # size, so counting `batch_size > 1` would count the scripts instead.
+        batched_turns=sum(1 for s in scripts
+                          if s.get("batch_index") == 1
+                          and (s.get("batch_size") or 1) > 1),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
     # Appended as well as stored: `build_outcome` is the LAST attempt, which is
@@ -3115,7 +3311,172 @@ def run_builder(
     # off rather than guessing.
     baseline = llm.timeline_len(ctx.state)
 
-    for step_num in range(1, max_steps + 1):
+    def _render_action(action_id: str, args, thought: str,
+                       where: str = "") -> str | None:
+        """Render one catalog action, or record why it could not be.
+
+        None means a step has already been appended saying what was wrong, so
+        the caller only decides whether to carry on. *where* names the action's
+        position inside a `run_actions` batch, because "there is no action
+        `shell`" is not actionable when four were sent.
+
+        The run log gets the THOUGHT and the ARGS, not just the id. Those are
+        the two things a slot failure is diagnosed from — what the agent was
+        trying to do and what it actually sent — and `self_correction_logs/` is
+        this project's primary debugging tool. Logging the id alone was a
+        regression introduced by lifting this out of the loop; the single-action
+        path used to log its whole decision.
+        """
+        logged = {"tool": "run_action", "thought": thought,
+                  "action": action_id, "args": args}
+        action = fusion_actions.get(action_id)
+        if action is None:
+            # A mistyped id is the builder's own error and is answered here
+            # rather than bounced: the planner is not involved in a typo,
+            # and `unknown_action` is the deliberate way to escalate.
+            close = fusion_actions.suggest(action_id)
+            hint = f" Did you mean `{close[0]}`?" if close else ""
+            message = (
+                f"{where}There is no action `{action_id}`.{hint} The actions are: "
+                + ", ".join(fusion_actions.ids())
+                + ". If the plan genuinely needs an operation none of these "
+                + "perform, call unknown_action so the planner can revise it.")
+            steps.append({"tool": "run_action", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True})
+            emit("note", detail=True, text=f"no such action: {action_id}")
+            log(agent_name, logged, {"status": "failure", "error": message})
+            return None
+        try:
+            return fusion_actions.render(action, args)
+        except fusion_actions.ActionError as exc:
+            # Recorded with preflight=True so the override that stops a
+            # heuristic blocking a build forever counts these too: slot
+            # validation is a heuristic about the agent's arguments in
+            # exactly the way check_script is a heuristic about its code.
+            steps.append({"tool": "run_action", "thought": thought,
+                          "status": "failure",
+                          "error": f"{llm.PREFLIGHT_BULLET}{where}{exc}",
+                          "preflight": True})
+            emit("note", detail=True, text=f"{action_id}: {exc}")
+            log(agent_name, logged, {"status": "failure", "error": str(exc)})
+            return None
+
+    def _execute(script: str, decision: dict, thought: str,
+                 extra: dict | None = None) -> bool:
+        """Send one script to Fusion and record it. True when it succeeded.
+
+        *extra* is merged into both recorded steps — the preflight rejection
+        and the executed one — and carries only bookkeeping no guard reads:
+        which catalog action this was, and where in a batch. `_scripts()`
+        filters on `tool`, and `_format_step_for_history` renders named fields,
+        so an extra key is inert to everything except `_record_outcome`, which
+        is what counts adoption for the ledger.
+
+        Lifted out of the loop unchanged so that `run_actions` can drive it
+        several times in one turn. Everything it touches beyond its arguments
+        — `steps`, `ctx`, `stale_reported`, the emits and the log — is the
+        same state the single-script path always mutated, which is what keeps
+        every guard that reads `steps` (`_retry_block`, `_stall_reason`,
+        `_no_progress_scripts`, `_state_block`) reading exactly what it read
+        before: one entry per script sent, batched or not.
+        """
+        emit("script", agent=agent_name, code=script)
+
+        # A Fusion round-trip is the slowest thing in this loop; spending one
+        # to learn the script had a typo is pure waste. Fail it here instead,
+        # with a precise correction and without touching the design.
+        preflight = llm.check_script(script)
+        # ...but check_script is a heuristic and Fusion is the ground truth.
+        # If the agent cannot get past this check, let the script through: a
+        # false positive that cannot be overridden would burn the whole step
+        # cap without the script ever running, which is far worse than the
+        # round-trip this check exists to save.
+        #
+        # Counted per OBJECTION across every rejected script, not per script.
+        # The rejection tells the agent to "fix these and resend", so it sends
+        # different code each time and a same-script counter stays at zero —
+        # which made this override unreachable in exactly the case it exists
+        # for. Per objection it also stays narrow: a builder making a genuinely
+        # different mistake each step never trips it, because nothing repeats.
+        # And an objection already raised twice does not stop counting when a
+        # SECOND one is fixed alongside it, which keying on the whole message
+        # would have done.
+        raised = [objection for s in steps if s.get("preflight")
+                  for objection in llm.preflight_objections(s.get("error"))]
+        if preflight and any(
+            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
+            for objection in llm.preflight_objections(preflight)
+        ):
+            emit("note", detail=True, text="pre-flight still objects; sending to Fusion anyway")
+            emit("note", text="Pre-flight override — letting Fusion judge the script")
+            preflight = None
+
+        if preflight:
+            emit("note", detail=True, text="rejected before Fusion")
+            for line in preflight.splitlines()[1:]:
+                if line.strip():
+                    emit("note", detail=True, text=line.strip())
+            emit("script_result", ok=False, stdout="", error=preflight)
+            steps.append({
+                "tool": "run_script", "thought": thought, "script": script,
+                "status": "failure", "stdout": "", "error": preflight,
+                "state_text": ctx.state_text, "rollback": None,
+                "state_digest": llm.state_digest(ctx.state),
+                "timeline_len": llm.timeline_len(ctx.state),
+                "preflight": True, **(extra or {}),
+            })
+            log(agent_name, decision, {"status": "preflight_rejected",
+                                       "error": preflight})
+            return False
+
+        response = run_script_in_fusion(script)
+        status      = response.get("status", "failure")
+        stdout_text = response.get("stdout", "")
+        error_text  = response.get("error")
+        ctx.state      = response.get("state", {})
+        ctx.state_text = format_state_for_prompt(ctx.state)
+
+        if status != "success":
+            # Surfaced once per build: this one is the user's to fix, and no
+            # amount of retrying by the agent will get past it.
+            stale = llm.missing_injected_helper(error_text or "")
+            if stale and stale not in stale_reported:
+                stale_reported.add(stale)
+                note = llm.stale_addin_note(stale)
+                emit("note", text=note)
+
+        emit("script_result", ok=status == "success",
+             stdout=stdout_text, error=error_text)
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
+
+        steps.append({
+            "tool": "run_script", "thought": thought, "script": script,
+            "status": status, "stdout": stdout_text, "error": error_text,
+            "state_text": ctx.state_text, "rollback": response.get("rollback"),
+            "state_digest": llm.state_digest(ctx.state),
+            # Recorded per step because the no-progress test compares each
+            # script against the one before it, and `ctx.state` only ever holds
+            # the latest. None when Fusion could not export a timeline, which
+            # makes that test silent rather than wrong.
+            "timeline_len": llm.timeline_len(ctx.state),
+            **(extra or {}),
+        })
+        log(agent_name, decision, response)
+        return status == "success"
+
+    # Counted in SCRIPTS SENT, not in turns, because `run_actions` breaks the
+    # one-to-one between them. A turn that executes four actions spends four,
+    # so the phase budget bounds the same amount of Fusion work it always did
+    # and batching buys agent calls rather than a bigger cap. Reading it as
+    # turns is the mutation that quietly multiplies `MAX_PHASE_BUILDER_STEPS`
+    # by `MAX_ACTIONS_PER_TURN`.
+    spent = 0
+    while spent < max_steps:
+        step_num = spent + 1
+        spent += 1
         raise_if_cancelled()
 
         # Checked BEFORE the call, not after the step, because the agent call
@@ -3277,132 +3638,122 @@ def run_builder(
             outcome.missing_action_why = why
             return outcome
 
-        if tool == "run_action":
-            action_id = str(decision.get("action") or "").strip()
-            action = fusion_actions.get(action_id)
-            if action is None:
-                # A mistyped id is the builder's own error and is answered here
-                # rather than bounced: the planner is not involved in a typo,
-                # and `unknown_action` is the deliberate way to escalate.
-                close = fusion_actions.suggest(action_id)
-                hint = f" Did you mean `{close[0]}`?" if close else ""
-                message = (
-                    f"There is no action `{action_id}`.{hint} The actions are: "
-                    + ", ".join(fusion_actions.ids())
-                    + ". If the plan genuinely needs an operation none of these "
-                    + "perform, call unknown_action so the planner can revise it.")
-                steps.append({"tool": "run_action", "thought": thought,
+        if tool == "run_actions":
+            # SEVERAL CATALOG ACTIONS IN ONE MODEL CALL. The plan already
+            # decided the sequence; spending a 50.8 s call to be told the next
+            # step of it is the cost this exists to remove.
+            raw = decision.get("actions") or []
+            batch: list[tuple[str, dict]] = []
+            problem = ""
+            if not raw:
+                problem = ("`actions` was empty. Send the actions to run, in "
+                           "order, or call `done` if the build is finished.")
+            elif len(raw) > MAX_ACTIONS_PER_TURN:
+                problem = (f"{len(raw)} actions is more than the "
+                           f"{MAX_ACTIONS_PER_TURN} one call may run. Send the "
+                           f"first {MAX_ACTIONS_PER_TURN} and the rest next.")
+            elif len(raw) > max_steps - spent + 1:
+                # REFUSED RATHER THAN TRUNCATED. Running the first three of a
+                # four-action batch and saying nothing builds a part the agent
+                # never asked for, which is the silent-wrong-success shape this
+                # codebase keeps paying for.
+                problem = (f"only {max_steps - spent + 1} build step(s) remain "
+                           f"in this phase and the batch asks for {len(raw)}. "
+                           f"Send the ones that matter most, or call `done` "
+                           f"naming what is unbuilt.")
+            for index, item in enumerate(raw, 1):
+                if problem:
+                    break
+                if not isinstance(item, dict):
+                    problem = (f"action {index} is a "
+                               f"{_json_type_name(item)}; every entry is "
+                               f'{{"action": "<id>", "args": {{...}}}}.')
+                    break
+                action_id = str(item.get("action") or "").strip()
+                args = item.get("args")
+                if not action_id:
+                    problem = f"action {index} names no `action`."
+                elif args is not None and not isinstance(args, dict):
+                    problem = (f"action {index} (`{action_id}`) has `args` as a "
+                               f"{_json_type_name(args)}; it is an object of "
+                               f"slot names.")
+                if problem:
+                    break
+                batch.append((action_id, args or {}))
+            if problem:
+                message = f"{llm.PREFLIGHT_BULLET}run_actions: {problem}"
+                steps.append({"tool": "run_actions", "thought": thought,
                               "status": "failure", "error": message,
                               "preflight": True})
-                emit("note", detail=True, text=f"no such action: {action_id}")
+                emit("note", detail=True, text=f"run_actions: {problem}")
                 log(agent_name, decision, {"status": "failure", "error": message})
                 continue
-            try:
-                script = fusion_actions.render(action, decision.get("args"))
-            except fusion_actions.ActionError as exc:
-                # Recorded with preflight=True so the override that stops a
-                # heuristic blocking a build forever counts these too: slot
-                # validation is a heuristic about the agent's arguments in
-                # exactly the way check_script is a heuristic about its code.
-                steps.append({"tool": "run_action", "thought": thought,
-                              "status": "failure",
-                              "error": f"{llm.PREFLIGHT_BULLET}{exc}",
-                              "preflight": True})
-                emit("note", detail=True, text=f"{action_id}: {exc}")
-                log(agent_name, decision, {"status": "failure", "error": str(exc)})
+
+            # EVERY ACTION IS RENDERED BEFORE ANY IS RUN, and one that will not
+            # render stops the whole batch before Fusion is touched. Rendering
+            # is pure templating over the slots, so it cannot depend on an
+            # earlier action having run — and recording "action 3 was wrong"
+            # after actions 1 and 2 had already executed would put the steps in
+            # an order that reads backwards to everything downstream.
+            scripts = []
+            for index, (action_id, args) in enumerate(batch, 1):
+                script = _render_action(action_id, args, thought,
+                                        where=f"action {index} of "
+                                              f"{len(batch)} (`{action_id}`): ")
+                if script is None:
+                    scripts = None
+                    break
+                scripts.append((action_id, script))
+            if scripts is None:
                 continue
-            emit("note", detail=True, text=f"action {action_id}")
+
+            emit("note", detail=True,
+                 text="actions " + ", ".join(a for a, _ in scripts))
+            attempted = 0
+            for action_id, script in scripts:
+                attempted += 1
+                # EACH STEP SAYS WHERE IN THE BATCH IT WAS. The prompt promises
+                # the builder it will be told "exactly which one failed", and
+                # without this it is not: every element records an ordinary
+                # `run_script` step carrying the TURN's thought, so a batch that
+                # stopped at element 2 of 4 is indistinguishable in the history
+                # from one that ran all four and had the last one fail. The
+                # position goes in the thought because that is a field
+                # `_format_step_for_history` already renders for every step —
+                # not in the error, which is also `_condense_error`'s repeat
+                # signature and must not pick up a counter that changes each
+                # time the same failure recurs.
+                where = f"[action {attempted} of {len(scripts)}: {action_id}] "
+                if not _execute(script, {**decision, "action": action_id,
+                                         "script": script}, where + thought,
+                                {"action": action_id, "batch_index": attempted,
+                                 "batch_size": len(scripts)}):
+                    break                       # keep what worked, report why
+            # The turn already spent one. Every FURTHER script this turn sent
+            # comes out of the same phase budget, so batching buys model calls
+            # and never a bigger cap.
+            spent += max(0, attempted - 1)
+            continue
+
+        if tool == "run_action":
+            script = _render_action(str(decision.get("action") or "").strip(),
+                                    decision.get("args"), thought)
+            if script is None:
+                continue
+            emit("note", detail=True, text="action "
+                 + str(decision.get("action") or "").strip())
             # From here it is an ordinary script: rendered from a template the
             # test suite drives through check_script, so the preflight below is
             # a formality for it — and must stay, because a template referring
             # to a body that does not exist is still a real failure.
             decision = {**decision, "script": script}
-
-        # tool == "run_script"
-        script = decision["script"]
-        emit("script", agent=agent_name, code=script)
-
-        # A Fusion round-trip is the slowest thing in this loop; spending one
-        # to learn the script had a typo is pure waste. Fail it here instead,
-        # with a precise correction and without touching the design.
-        preflight = llm.check_script(script)
-        # ...but check_script is a heuristic and Fusion is the ground truth.
-        # If the agent cannot get past this check, let the script through: a
-        # false positive that cannot be overridden would burn the whole step
-        # cap without the script ever running, which is far worse than the
-        # round-trip this check exists to save.
-        #
-        # Counted per OBJECTION across every rejected script, not per script.
-        # The rejection tells the agent to "fix these and resend", so it sends
-        # different code each time and a same-script counter stays at zero —
-        # which made this override unreachable in exactly the case it exists
-        # for. Per objection it also stays narrow: a builder making a genuinely
-        # different mistake each step never trips it, because nothing repeats.
-        # And an objection already raised twice does not stop counting when a
-        # SECOND one is fixed alongside it, which keying on the whole message
-        # would have done.
-        raised = [objection for s in steps if s.get("preflight")
-                  for objection in llm.preflight_objections(s.get("error"))]
-        if preflight and any(
-            raised.count(objection) >= PREFLIGHT_OVERRIDE_AFTER
-            for objection in llm.preflight_objections(preflight)
-        ):
-            emit("note", detail=True, text="pre-flight still objects; sending to Fusion anyway")
-            emit("note", text="Pre-flight override — letting Fusion judge the script")
-            preflight = None
-
-        if preflight:
-            emit("note", detail=True, text="rejected before Fusion")
-            for line in preflight.splitlines()[1:]:
-                if line.strip():
-                    emit("note", detail=True, text=line.strip())
-            emit("script_result", ok=False, stdout="", error=preflight)
-            steps.append({
-                "tool": "run_script", "thought": thought, "script": script,
-                "status": "failure", "stdout": "", "error": preflight,
-                "state_text": ctx.state_text, "rollback": None,
-                "state_digest": llm.state_digest(ctx.state),
-                "timeline_len": llm.timeline_len(ctx.state),
-                "preflight": True,
-            })
-            log(agent_name, decision, {"status": "preflight_rejected",
-                                       "error": preflight})
+            _execute(script, decision, thought,
+                     {"action": str(decision.get("action") or "").strip(),
+                      "batch_index": 1, "batch_size": 1})
             continue
 
-        response = run_script_in_fusion(script)
-        status      = response.get("status", "failure")
-        stdout_text = response.get("stdout", "")
-        error_text  = response.get("error")
-        ctx.state      = response.get("state", {})
-        ctx.state_text = format_state_for_prompt(ctx.state)
-
-        if status != "success":
-            # Surfaced once per build: this one is the user's to fix, and no
-            # amount of retrying by the agent will get past it.
-            stale = llm.missing_injected_helper(error_text or "")
-            if stale and stale not in stale_reported:
-                stale_reported.add(stale)
-                note = llm.stale_addin_note(stale)
-                emit("note", text=note)
-
-        emit("script_result", ok=status == "success",
-             stdout=stdout_text, error=error_text)
-        emit("state", state=ctx.state, state_text=ctx.state_text)
-        if response.get("render_updated"):
-            emit("render")
-
-        steps.append({
-            "tool": "run_script", "thought": thought, "script": script,
-            "status": status, "stdout": stdout_text, "error": error_text,
-            "state_text": ctx.state_text, "rollback": response.get("rollback"),
-            "state_digest": llm.state_digest(ctx.state),
-            # Recorded per step because the no-progress test compares each
-            # script against the one before it, and `ctx.state` only ever holds
-            # the latest. None when Fusion could not export a timeline, which
-            # makes that test silent rather than wrong.
-            "timeline_len": llm.timeline_len(ctx.state),
-        })
-        log(agent_name, decision, response)
+        # tool == "run_script"
+        _execute(decision["script"], decision, thought)
 
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")
@@ -3902,6 +4253,15 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
     # than at the four call sites because this function is already the funnel
     # every exit passes through, and it is written after the summary so a
     # failure to write one cannot cost the other.
+    # Adoption is summed over every attempt like the rest, and the PLANNER's
+    # half is read off the last plan this run held. That is a limit worth
+    # stating: a run that replanned records the marker count of the plan it
+    # ended with, not of each one it tried. The alternative is a per-plan
+    # column nothing across runs could group, and the question these two
+    # numbers exist to answer — is the planner marking at all — is answered
+    # either way.
+    plan_steps = [s for s in ((ctx.plan or {}).get("steps") or [])
+                  if isinstance(s, str)]
     ledger.record(ledger.row(
         run_dir.name,
         brief=ctx.brief,
@@ -3911,6 +4271,10 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         scripts=sum(a.scripts_run for a in ctx.attempts),
         failures=sum(a.failures for a in ctx.attempts),
         bodies=bodies,
+        marked=sum(1 for s in plan_steps if fusion_actions.actions_named(s)),
+        plan_steps=len(plan_steps),
+        actions=sum(a.actions_run for a in ctx.attempts),
+        batches=sum(a.batched_turns for a in ctx.attempts),
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
     ), log_dir=run_dir.parent)
 

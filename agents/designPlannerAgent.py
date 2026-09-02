@@ -108,6 +108,7 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
        "key_move":   "the one organising idea of the form",
        "signature":  "the ONE considered detail that makes this better than the generic one — a feature, its size, and what it is for",
        "finishing":  "the edge treatment: which edges, filleted or chamfered, radii",
+       "fidelity":   "original | replica — omit it for original",
        "envelope_mm": {"width": 0, "depth": 0, "height": 0}
      },
      "parameters": [ {"name": "...", "value_mm": 0, "description": "..."} ],
@@ -138,6 +139,29 @@ is checked:
     three built a plain cylinder, because the sentence was in the intent and
     the number was in nobody's step.
 ONE signature. Five clever features is a parts bin, not a design.
+
+...UNLESS THE BRIEF IS ASKING FOR A REPLICA, which is a different job and the
+one place that rule is wrong. "Design a bottle" is a design problem; "make me
+a Coca-Cola bottle" is not a design problem at any point. It is a specific
+object that already exists, whose proportions are FACTS about it rather than
+choices you get to make, and whose details are numerous on purpose — a contour
+bottle has a heel, a swelling belly, a waist, a shoulder, a neck, a lip bead
+and ten vertical flutes, and dropping nine of them to leave "one considered
+detail" produces something that is not the object that was asked for.
+
+Set "fidelity": "replica" when the brief names a SPECIFIC existing object — by
+brand, by model, by product name, or with a photograph of one. Then:
+  - reproduce the features the reference actually has, as many as it takes,
+    and the ONE SIGNATURE rule above does not apply to you;
+  - take every dimension you can from the reference rather than from the
+    typical-dimensions table, and say in `archetype` what you are reproducing;
+  - the family proportion bands stop being grounds for rejection — but ONLY if
+    this run actually looked at the object. A checked research fact, a fetched
+    photograph or one the user attached is evidence; the word "replica" is not.
+    Declaring it into a run that has none of those changes nothing and the
+    bands still apply, so it is not a way round them.
+Omit the field, or write "original", for everything else — which is almost
+everything. Designing a good generic mug is the ordinary job here.
 
 IT REFINES THE PART YOU ARE BUILDING — IT DOES NOT INVENT A NEW ONE. A recess,
 a band, a facet, a rolled edge is a signature. A lid, a cap, a hinge or a

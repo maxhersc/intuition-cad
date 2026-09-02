@@ -95,7 +95,10 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
        {"field": "outer_diameter", "value": "85 mm", "value_mm": 85,
         "source": "https://...", "quote": "Diameter: 8.5 cm"},
        {"field": "material", "value": "stoneware",
-        "source": "https://...", "quote": "Material: stoneware, matt glaze"}
+        "source": "https://...", "quote": "Material: stoneware, matt glaze"},
+       {"field": "silhouette", "value": "belly at 1/3 height, waist, shoulder",
+        "profile_mm": "27,0; 31.75,60; 28,110; 13,193",
+        "source": "https://...", "quote": "193 mm tall, 63.5 mm across"}
      ]}
 
   Give up cleanly — there was nothing to research, or nothing readable
@@ -132,6 +135,24 @@ So:
   above that page's text.
 - "value_mm" is optional and is for lengths only, in MILLIMETRES, converted by
   you. Leave it out for a material, a colour, or a capacity.
+- "profile_mm" is the object's SILHOUETTE, and for a shaped object it is the
+  single most useful thing you can return. Everything else you can report is a
+  scalar, so without it the stages after you know how TALL the object is and
+  not what SHAPE it is — which for a contour bottle, a curved vase or a shaped
+  handle is most of what the object actually is.
+  State it as `radius,height; radius,height; ...` in millimetres, from the FOOT
+  upward, with a station wherever the outline changes direction: the heel, the
+  widest point, the waist, the shoulder, the neck, the lip. RADII, not
+  diameters — a page saying "63.5 mm across" is a radius of 31.75. Three
+  stations minimum; two is a straight taper and says nothing the diameters did
+  not already say.
+  It is checked differently from the rest, and narrowly: the harness looks in
+  your quote for the silhouette's OVERALL HEIGHT and its WIDEST DIAMETER — its
+  scale. It cannot check the shape between those, and does not pretend to; the
+  block that carries your stations downstream says so. So get the scale from
+  the page and the shape from the drawing or the photograph, and do not
+  round-trip the two: a profile whose widest diameter is not in your quote
+  comes back UNSUPPORTED however good the shape is.
 - If you know something and cannot find it on a page, you may still report it —
   with no "source" and no "quote", so it is honestly marked RECALLED. That is
   far better than inventing a quote to dress it up, which the check catches and
@@ -158,7 +179,8 @@ a guess.
 
 **Never take a measurement off it.** A photograph has no scale in it — the same
 picture is a thimble or a water tower. A fact that cites the photo and carries
-a `value_mm` is REJECTED by the harness, and rightly: it would be a guess
+a `value_mm` — or a `profile_mm`, which is a table of them — is REJECTED by
+the harness, and rightly: it would be a guess
 wearing the authority of a fetched image. Every number you report must come
 from a quote in the page TEXT. If the photo shows a feature the text never
 sizes, say the feature is there and say the size is unstated — that is a real

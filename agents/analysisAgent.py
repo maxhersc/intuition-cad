@@ -41,6 +41,17 @@ WHAT YOU RECEIVE
   TOP bottom-right, each labelled. Use the orthographic views to judge
   proportion, stance and symmetry; the ISO view for how the part reads as an
   object. If only a single ISO image is attached, work from that.
+  A cell labelled OUTLINE is the part's own SILHOUETTE, taken off the front
+  view and flattened to black on white. It is not a different part and not a
+  different angle — it is the same front view with the shading taken away,
+  because shading is what hides an outline: a grey solid on a grey sky reads
+  as a soft blob. Judge the PROFILE there and nowhere else — whether the curve
+  the plan committed to is in the part, where the widest point sits, whether a
+  shoulder flows or steps, whether the two sides match. It carries no surface
+  detail at all by construction, so never read a missing fillet, a missing
+  flute or a missing label off it; those belong to the shaded views. When it is
+  absent the silhouette could not be read from the render, which is not a fault
+  in the part — say you judged the profile from the shaded views instead.
   A cell labelled WANTED is the user's own reference photo of what they asked
   for — it is NOT a render of your part. When it is present, the first question
   is whether the built part reads as that object: compare silhouette,
@@ -129,6 +140,16 @@ evidence and you do not need the render to trust them:
                        If the state does not report this field at all, it
                        could not be measured. Judge stance from the render
                        instead, and do NOT treat a missing value as zero.
+  tangent_edges        how many edges the faces meet TANGENTIALLY across.
+                       A crease and a blend are the same edge to every other
+                       number here — same face count, same box, same fill,
+                       same genus — so this is the only one that separates a
+                       form that flows from one assembled out of stacked
+                       pieces with a hard ring at every junction. ZERO on a
+                       part whose plan promised a blended shoulder or a
+                       rounded heel is that blend not having been built.
+                       Absent means it could not be measured; do not read
+                       that as zero, and judge continuity from the render.
   base_span_mm         how far apart the feet are — and THIS, not the area
                        above, is what decides whether the part stands. A
                        recessed foot ring is a feature the design knowledge

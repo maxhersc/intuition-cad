@@ -169,6 +169,22 @@ class Row:
     scripts: int = 0
     failures: int = 0
     bodies: int = 0
+    #: ADOPTION, which nothing here could answer before. Both savings this
+    #: system has — the recipe/topic trim and `run_actions` — arrive only with
+    #: marked plans, and CLAUDE.md asks for "a second marked run" in several
+    #: places while having no column to read one from. `marked` and
+    #: `plan_steps` are the planner's half (how much of the plan named an
+    #: action), `actions` and `batches` the builder's (how many catalog actions
+    #: it ran, and how many turns ran more than one).
+    #:
+    #: OUTCOME, not configuration, and the distinction is load-bearing: these
+    #: are properties of what a run DID, and putting them in `config` would
+    #: split every group by its own adoption and destroy the comparison the
+    #: table exists for.
+    marked: int = 0
+    plan_steps: int = 0
+    actions: int = 0
+    batches: int = 0
     #: Wall clock the run spent working, from `budget.Spend` — which excludes
     #: time blocked on the user, because a user thinking is not a run running.
     seconds: float = 0.0
@@ -298,7 +314,8 @@ def describe(config: dict | None) -> str:
 
 def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         steps: int = 0, scripts: int = 0, failures: int = 0, bodies: int = 0,
-        seconds: float = 0.0, usage: dict | None = None,
+        marked: int = 0, plan_steps: int = 0, actions: int = 0,
+        batches: int = 0, seconds: float = 0.0, usage: dict | None = None,
         config: dict | None = None) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
@@ -320,6 +337,10 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         scripts=int(scripts),
         failures=int(failures),
         bodies=int(bodies),
+        marked=int(marked),
+        plan_steps=int(plan_steps),
+        actions=int(actions),
+        batches=int(batches),
         seconds=round(float(seconds), 1),
         tokens=int(sum(r.get("tokens", 0) for r in usage.values())),
         calls=int(sum(r.get("calls", 0) for r in usage.values())),
@@ -522,7 +543,11 @@ def format_table(groups: list[Group]) -> list[str]:
     shown = labels(groups)
     lines = [f"  {'configuration':<42} {'runs':>4} {'reached':<30} "
              f"{'completed':>9}  working time"]
-    for group, label in zip(groups, shown):
+    # strict: `labels()` returns one label per group by construction, and a
+    # silent truncation here would DROP configurations from the comparison —
+    # the one table meant to settle the model question, quietly showing fewer
+    # rows than the record holds. Loud beats short.
+    for group, label in zip(groups, shown, strict=True):
         median_reached, low, high = group.reached
         span = (f" ({group.stage_named(low)}–{group.stage_named(high)})"
                 if low != high else "")
@@ -543,7 +568,8 @@ def format_table(groups: list[Group]) -> list[str]:
     # The leader is stated only when at least two configurations have cleared
     # the floor, and stated as what it is. Every other number in this project's
     # record has been read as more than it was at least once.
-    ranked = [(g, label) for g, label in zip(groups, shown) if g.comparable]
+    ranked = [(g, label) for g, label in zip(groups, shown, strict=True)
+              if g.comparable]
     if len(ranked) >= 2:
         best, label = ranked[0]
         lines.append(f"  furthest on median: {label} "
@@ -573,9 +599,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.rows:
+        # ADOPTION belongs here and NOT in the grouped table, which compares
+        # configurations: how much of a plan carried markers is a property of
+        # the run, not of the models it used, so a column for it there would
+        # average two different questions together. `marked/steps` is the
+        # planner's half and `actions` / `batches` the builder's — both savings
+        # this system has arrive only with marked plans, and the record could
+        # not say whether that had happened.
+        print(f"{'when':<19}  {'ended':<24} {'stage':<14} {'secs':>7}  "
+              f"{'marked':>7} {'acts':>5} {'batch':>5}  configuration")
         for r in rows:
+            marks = (f"{r.marked}/{r.plan_steps}" if r.plan_steps else "-")
             print(f"{r.at}  {r.ended:<24} {r.stage:<14} "
-                  f"{r.seconds:>7.0f}s  {describe(r.config)[:40]:<40} {r.brief}")
+                  f"{r.seconds:>7.0f}s {marks:>7} {r.actions:>5} "
+                  f"{r.batches:>5}  {describe(r.config)[:40]:<40} {r.brief}")
         return 0
 
     print(f"{len(rows)} run(s) recorded.\n")

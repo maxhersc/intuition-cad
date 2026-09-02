@@ -211,6 +211,17 @@ check("  ...never claiming the brief did it when only the spec did",
 # starts blocking that did not block before.
 check("no brief supplied means the old reading, unchanged",
       "D9" not in blocking(check_plan(OVERSIZE, OVERALL, None)))
+# BOTH DIRECTIONS, ASSERTED ON THE FUNCTION ITSELF, because it is no longer in
+# `vacuity_sweep.py --predicates`. That sweep selects private rules annotated
+# `-> bool`, which is what makes a rule added later swept the day it lands —
+# and also what makes one that CHANGES its signature leave without a word.
+# `_dims_pinned` returns the REASON now, so it dropped out, and `_negated`
+# arriving in the same change kept the printed count at five. Nothing noticed.
+check("_dims_pinned answers yes and no, and neither answer is unreachable",
+      bool(design_checks._dims_pinned(OVERALL, "a 300 mm mug"))
+      and not design_checks._dims_pinned(OVERALL, "a mug")
+      and not design_checks._dims_pinned(WALL_ONLY, "a mug")
+      and not design_checks._dims_pinned(None, "a mug"))
 check("  ...and a per-feature size still pins nothing even then",
       "D9" in blocking(check_plan(OVERSIZE, WALL_ONLY, None)))
 # And the in-band mug is silent through every one of those paths, which is the
@@ -645,6 +656,57 @@ check("  ...and check_geometry still reports the missing finishing pass itself",
 check("  ...and stays silent when the bridge reports no timeline at all",
       "D1" not in blocking(check_geometry(plan(), {
           "bodies": [{"name": "B", "volume_cm3": 1.0}]})))
+
+# ROLLED BACK IS NOT BUILT. Fusion applies a feature only while the timeline
+# marker sits past it, so an entry behind the marker is listed and touches no
+# body — and every timeline reader here asked only "is there a fillet
+# anywhere in this timeline". A rolled-back fillet therefore made the
+# BLOCKING D1 go quiet on a part that is genuinely sharp on every edge: a
+# false negative, which is the quiet direction and still a check reading its
+# evidence wrongly. Nothing in this system moves the marker, so this speaks
+# only for a document the user had rolled back — which
+# AI_CAD_FRESH_DOCUMENT=0 allows a run to build into.
+check("a rolled-back fillet is not a finishing pass",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": True}]}) is False)
+check("  ...and check_geometry blocks D1 on that part, as it should",
+      "D1" in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": True}]})))
+check("  ...while a fillet that IS applied still clears it",
+      "D1" not in blocking(check_geometry(plan(), {
+          "bodies": [{"name": "B", "volume_cm3": 1.0}],
+          "timeline": [{"entity_type": "ExtrudeFeature", "name": "E"},
+                       {"entity_type": "FilletFeature", "name": "F",
+                        "is_rolled_back": False}]})))
+# ONLY AN EXPLICIT True COUNTS. An add-in too old to export the flag sends it
+# absent, and reading absent as rolled back reports every part built through
+# an older bridge as unfinished — the direction that actually costs a correct
+# build, and the one this file guards hardest against.
+for _missing in ({}, {"is_rolled_back": None}):
+    check("a feature that cannot say is treated as applied",
+          design_checks._finishing_ran({"timeline": [
+              {"entity_type": "FilletFeature", **_missing}]}) is True,
+          str(_missing))
+# A NON-BOOL TRUTHY IS TREATED AS APPLIED, which is the safe direction and
+# the one that distinguishes `is not True` from a plain `not`. The add-in
+# wraps this in bool() now — as `_joint_info` already did and this did not —
+# so Fusion cannot produce the case; what the check pins is which way an
+# unrecognised value falls, since reporting a fault on one is how a correct
+# build gets blocked. Without this the two spellings are equivalent mutants.
+check("an unrecognised flag value does not make a part unfinished",
+      design_checks._finishing_ran({"timeline": [
+          {"entity_type": "FilletFeature", "is_rolled_back": "yes"}]}) is True)
+# The hollow test reads the timeline the same way and had the same hole: a
+# rolled-back shell is not a cavity, and `_hollowed` gates the cavity checks.
+check("a rolled-back shell does not count as hollowed",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature", "is_rolled_back": True}]}) is False)
+check("  ...while an applied one does",
+      design_checks._hollowed({}, {"timeline": [
+          {"entity_type": "ShellFeature"}]}) is True)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2292,7 +2354,8 @@ GOOD_JOINTS = [{"name": "LidHinge", "motion": "revolute",
 #: that loose reported `bbox_fill` prose as an assembly defect and made the
 #: silence cases unfalsifiable.
 _ASM_MARKS = ("one undivided lump", "nothing says how these parts move",
-              "hold no geometry", "floats: nothing fixes")
+              "hold no geometry", "floats: nothing fixes",
+              "is SUPPRESSED")
 
 
 def _is_asm(finding):
@@ -2315,11 +2378,77 @@ check("a part that holds no geometry is reported",
       any("hold no geometry" in f.text for f in check_geometry(
           ASM_PLAN, asm_state([{"component_name": "LidUnit", "body_count": 0}]
                               + GOOD_PARTS, GOOD_JOINTS))))
+# NAMED THE WAY THE STATE TEXT NAMES IT. The finding read `component_name`
+# while format_state_for_prompt prints the OCCURRENCE, so it said "LidUnit"
+# about a line reading "LidUnit:2" — and a component instanced twice has one
+# empty instance the component name cannot point at. The fixture above sets
+# no `name` at all, so it passes whichever field is read and cannot see this.
+_TWO_INSTANCES = [{"name": "LidUnit:1", "component_name": "LidUnit",
+                   "body_count": 1, "is_grounded": True},
+                  {"name": "LidUnit:2", "component_name": "LidUnit",
+                   "body_count": 0, "is_grounded": False}]
+_empty_text = " ".join(f.text for f in check_geometry(
+    ASM_PLAN, asm_state(_TWO_INSTANCES, GOOD_JOINTS)) if "hold no geometry" in f.text)
+check("  ...by the occurrence the state prints, not by its component",
+      "LidUnit:2" in _empty_text, _empty_text[:120])
+check("  ...so the instance that is fine is not named",
+      "LidUnit:1" not in _empty_text, _empty_text[:120])
 check("an assembly with nothing grounded is reported",
       any("floats" in f.text for f in check_geometry(
           ASM_PLAN,
           asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
                     GOOD_JOINTS))))
+# A SUPPRESSED JOINT COUNTS AS A JOINT to every test above it: the design
+# holds one, so the "built none" branch is silent, and the mechanism is
+# frozen. The add-in has exported `is_suppressed` since assemblies landed
+# and nothing read it — the `top_opening_mm2` shape on the one field that
+# decides whether an assembly is an assembly.
+check("an assembly whose only joint is suppressed is reported",
+      any("is SUPPRESSED" in f.text for f in check_geometry(
+          ASM_PLAN, asm_state(GOOD_PARTS,
+                              [{**GOOD_JOINTS[0], "is_suppressed": True}]))))
+check("  ...naming the joint, since a design may hold several",
+      any("LidHinge" in f.text and "SUPPRESSED" in f.text
+          for f in check_geometry(
+              ASM_PLAN, asm_state(GOOD_PARTS,
+                                  [{**GOOD_JOINTS[0], "is_suppressed": True}]))))
+# THE FALSE-POSITIVE DIRECTION, which is the one that matters. A mechanism
+# may legitimately carry a switched-off joint beside working ones — an
+# alternate constraint, a joint kept for a variant — and reporting that is a
+# fault found in an assembly that moves perfectly well.
+check("one suppressed joint beside a live one is NOT reported",
+      not any("SUPPRESSED" in f.text for f in check_geometry(
+          ASM_PLAN, asm_state(GOOD_PARTS, [
+              {**GOOD_JOINTS[0], "is_suppressed": True},
+              {"name": "SlideRail", "motion": "slider",
+               "occurrence_one": "BoxUnit", "occurrence_two": "LidUnit"}]))))
+# NONE IS NOT TRUE. An add-in that cannot report suppression sends the field
+# absent or None, and reading either as "suppressed" would report every
+# assembly built through an older bridge as frozen — a warning about nothing,
+# which is the D0 distinction this file keeps.
+for _missing in ({}, {"is_suppressed": None}):
+    check("a joint that cannot say whether it is suppressed is silent",
+          not any("SUPPRESSED" in f.text for f in check_geometry(
+              ASM_PLAN, asm_state(GOOD_PARTS,
+                                  [{**GOOD_JOINTS[0], **_missing}]))),
+          str(_missing))
+
+# TWO PARTS AT THE SAME ORIGIN IS WHAT A CORRECT BUILD LOOKS LIKE HERE, and
+# the add-in's own comment used to call it "the signature of an assembly that
+# was created and never positioned". It is backwards for this system: eleven
+# catalog actions place their geometry by a z coordinate, and
+# `make_component`'s offset call is guarded by `dx or dy or dz` because
+# Fusion's parametric mode can refuse it — so the ordinary path files parts
+# already in the right place and leaves every occurrence at the identity.
+# A check on that signature reports a fault in every correct assembly this
+# system can make, which is the failure this module guards hardest against.
+check("every part sitting at the origin is NOT a defect",
+      not asm_only(check_geometry(ASM_PLAN, asm_state(
+          [{**c, "origin_mm": [0.0, 0.0, 0.0]} for c in GOOD_PARTS],
+          GOOD_JOINTS))),
+      "the geometry is placed by the body-makers, not by the occurrence "
+      "transform — see _component_info's comment")
+
 check("a correctly built assembly is SILENT",
       not asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS))),
       str(asm_only(check_geometry(ASM_PLAN, asm_state(GOOD_PARTS, GOOD_JOINTS)))))
@@ -2366,7 +2495,8 @@ _ASM_CASES = [
               GOOD_JOINTS),                                   # an empty part
     asm_state([{**c, "is_grounded": False} for c in GOOD_PARTS],
               GOOD_JOINTS),                                   # nothing grounded
-]
+    asm_state(GOOD_PARTS, [{**GOOD_JOINTS[0], "is_suppressed": True}]),
+]                                                             # frozen joint
 check("nothing here blocks — the tier is for defects with a run behind them",
       not [f for case in _ASM_CASES
            for f in check_geometry(ASM_PLAN, case)
@@ -2524,6 +2654,165 @@ check("check_geometry actually runs it",
 check("  ...and it is not blocking there either",
       not [f for f in _wired if f.blocking and "loose ends" in f.text])
 
+
+section("D2 built — a form that was meant to flow and came out stacked")
+# The defect no other number in this system can see. A shoulder that flows into
+# a neck and one that meets it in a hard ring have the SAME face count, the
+# same edge count, the same bounding box, the same bbox_fill and the same
+# genus — so a plan that stated a blend and got a sharp step passed every
+# measured check there was, and the only reader who could have caught it is a
+# vision review this project has reached twice in its whole logged history.
+BLENDED = plan(steps=["1. parameters",
+                      "2. [revolve_outline] revolve the contour, corner_r_mm 6 "
+                      "so the shoulder blends into the neck",
+                      "3. shell it, top face removed",
+                      "4. fillet the rim R2 and chamfer the base"])
+def _crease(findings):
+    """This finding, by its own words.
+
+    Scoped to the text rather than to the code, because D2 is a whole rubric
+    entry: `_articulation_findings` also files an advisory D2, and on a bare
+    primitive it legitimately fires — so a case written as "no D2 here" passes
+    or fails on a check that is not the one under test.
+    """
+    return [f for f in findings if "tangent edges" in f.text]
+
+
+_creased = check_geometry(BLENDED, state({"face_count": 9, "tangent_edges": 0}))
+check("a blended form with no tangent edge anywhere is reported",
+      len(_crease(_creased)) == 1 and _crease(_creased)[0].code == "D2",
+      str([f"{f.code}{'!' if f.blocking else ''}: {f.text[:40]}"
+           for f in _creased]))
+_d2 = " ".join(f.text for f in _creased if f.code == "D2")
+check("  ...saying every junction on it is a crease", "hard crease" in _d2, _d2)
+check("  ...and naming the lever, which is the profile and not a fillet pass",
+      "corner_r_mm" in _d2, _d2)
+# ADVISORY, and by this file's tiering rule it has to be: no logged run has
+# ever built a blended silhouette, because until revolve_outline grew corner
+# radii nothing could.
+check("  ...and it does not block a build on a defect with no run behind it",
+      not [f for f in _crease(_creased) if f.blocking],
+      str([f.text[:50] for f in _crease(_creased) if f.blocking]))
+
+# ── the false-positive half, which is the half that matters ─────────────────
+check("the same plan with its blends BUILT is silent",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 9, "tangent_edges": 4}))))
+# A BARE PRIMITIVE HAS NOTHING TO BLEND. These checks are read MID-BUILD, and a
+# base solid at step 2 is supposed to be three faces with no blend on it — the
+# gate `_articulation_findings` already draws, for the same reason.
+check("a base solid the blend step has not reached yet is silent",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 3, "tangent_edges": 0}))))
+# THE LOGGED PHRASE. Three vessel plans said "the taper runs unbroken from rim
+# to foot", which means the taper is not INTERRUPTED and says nothing about the
+# rim being tangent to the top face. A straight frustum has no tangent edge
+# anywhere on it and is exactly right, so reading either "unbroken" or "taper"
+# as a promise of tangency would report a fault in every one of them.
+for _phrase in ("the taper runs unbroken from rim to foot",
+                "one revolved taper from rim to foot",
+                "tapering to a narrow foot, flaring at the rim"):
+    check(f"a plan whose only claim is {_phrase[:32]!r}... is silent",
+          not _crease(check_geometry(
+              plan(key_move=_phrase),
+              state({"face_count": 9, "tangent_edges": 0}))))
+# D0's rule: could-not-measure is not measured-and-creased. An add-in too old
+# to export the flag, or a Fusion whose property failed, must not report every
+# part built through it as having no blends anywhere.
+check("an add-in too old to export it is silent, not a report of a creased part",
+      not _crease(check_geometry(BLENDED, state({"face_count": 9}))))
+check("  ...and so is a Fusion that could not read it",
+      not _crease(check_geometry(
+          BLENDED, state({"face_count": 9, "tangent_edges": None}))))
+
+# THE CALL SITE, which every check above passes without — the miss this file
+# records for the settled-row chip at `_settle`.
+check("check_geometry actually runs it", bool(_crease(_creased)),
+      str([f.text[:50] for f in _creased]))
+
+
+section("a plan reproducing a real object, and what that is allowed to outrank")
+# Every mechanism in this file is built to design an ORIGINAL member of a
+# family: the proportion bands, the derivations, EARN EVERY FEATURE, ONE
+# SIGNATURE. None of it fits "make me a Coca-Cola bottle", which is not a
+# design decision at any point — it is a specific artifact whose proportions
+# are facts and whose details are numerous on purpose. Asked for that, the
+# knowledge argued the planner OUT of the features the request was about.
+
+
+def _fid(fidelity=None, archetype="vase", envelope=(60, 60, 300)):
+    """A plan whose H/Ø is outside its family's band on purpose.
+
+    A Vase is 2.00–2.86 and this is 5.0, so the ratio band BLOCKS unless
+    something outranks it. That is the lever under test — the height and
+    diameter notes are advisory whatever happens, so a fixture built on those
+    would pass with the whole mechanism deleted.
+    """
+    return plan(archetype=archetype, envelope=envelope,
+                **({"fidelity": fidelity} if fidelity is not None else {}))
+
+
+def _ratio(findings):
+    return [f for f in findings if "H/Ø" in f.text]
+
+
+check("a plan with no fidelity at all is judged exactly as it always was",
+      _ratio(check_plan(_fid()))
+      and _ratio(check_plan(_fid()))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid()))]))
+# DECLARING IT BUYS NOTHING, which is the whole design. A mode a plan could
+# simply assert would be a free escape from every proportion rule in the file.
+check("declaring `replica` into a run that looked at nothing changes nothing",
+      _ratio(check_plan(_fid("replica")))
+      and _ratio(check_plan(_fid("replica")))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("replica")))]))
+check("  ...and it is REPORTED as unevidenced rather than passing quietly",
+      any(f.code == "D0" and "REPLICA" in f.text
+          for f in check_plan(_fid("replica"))),
+      str([(f.code, f.text[:50]) for f in check_plan(_fid("replica"))]))
+check("  ...as a note, not a block: an unevidenced replica is still buildable",
+      not [f for f in check_plan(_fid("replica"))
+           if f.blocking and "REPLICA" in f.text])
+# EVIDENCE is what outranks the table, and only evidence.
+_ev = check_plan(_fid("replica"), evidenced=True)
+check("a replica the run holds evidence for softens the band to a note",
+      _ratio(_ev) and not _ratio(_ev)[0].blocking,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...saying WHY, so the reader can disagree with the reason",
+      _ratio(_ev) and "outranks the family table" in _ratio(_ev)[0].text,
+      str([f.text[-70:] for f in _ratio(_ev)]))
+check("  ...and the unevidenced note is gone once there is evidence",
+      not [f for f in _ev if f.code == "D0" and "REPLICA" in f.text])
+# Evidence alone is not the lever either — an ORIGINAL plan in a run with a
+# reference photo is still designing from the knowledge, and the bands still
+# hold. Without this the check would pass on the evidence flag alone.
+check("evidence without the mode changes nothing",
+      _ratio(check_plan(_fid("original"), evidenced=True))
+      and _ratio(check_plan(_fid("original"), evidenced=True))[0].blocking,
+      str([f.text[-60:] for f in _ratio(check_plan(_fid("original"),
+                                                   evidenced=True))]))
+check("  ...and neither does no mode at all",
+      _ratio(check_plan(_fid(), evidenced=True))
+      and _ratio(check_plan(_fid(), evidenced=True))[0].blocking)
+# A VALUE NOBODY CAN READ blocks, on instruction-following grounds — the
+# footing `_signature_findings` stands on. Downstream cannot tell which set of
+# rules to judge the plan by, and guessing is how a plan is measured against
+# rules nobody chose.
+for _bad in ("faithful-ish", "REPLICA-ish", "", 3, ["replica"]):
+    _found = [f for f in check_plan(_fid(_bad)) if "fidelity" in f.text]
+    check(f"a fidelity of {_bad!r} is refused, naming the two words",
+          len(_found) == 1 and _found[0].blocking
+          and "original, replica" in _found[0].text,
+          str([(f.code, f.blocking, f.text[:60]) for f in _found]))
+check("  ...and an unreadable one does not ALSO soften the band it cannot read",
+      _ratio(check_plan(_fid("faithful-ish"), evidenced=True))
+      and _ratio(check_plan(_fid("faithful-ish"), evidenced=True))[0].blocking)
+# Case and whitespace are the planner's, not the protocol's.
+for _ok in ("replica", "Replica", "  REPLICA  "):
+    check(f"{_ok!r} is read as the mode it plainly is",
+          not _ratio(check_plan(_fid(_ok), evidenced=True))[0].blocking
+          and not [f for f in check_plan(_fid(_ok)) if "fidelity is" in f.text],
+          str([(f.code, f.text[:50]) for f in check_plan(_fid(_ok))]))
 
 section("D2 plan — a feature the SPEC asked for that no step builds")
 # `design_checks.py` read exactly two fields of the requirements spec: `part`,
@@ -2738,4 +3027,4 @@ check("  ...and neither blocks a build",
                 or "mentions a handle" in f.text)])
 
 
-raise SystemExit(report(min_checks=520))
+raise SystemExit(report(min_checks=660))
