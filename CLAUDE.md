@@ -2501,6 +2501,16 @@ nothing it did not block before.
 `_dims_pinned` returns the REASON rather than a bool, and the finding renders
 it, so it can no longer say the brief did something the spec did.
 
+**And the scorecard now drives the shape a run produces.** `design_coverage`'s
+D9 proof called `check_plan(plan)` with no spec and no brief — which happens on
+no run, since `stage_design_gate` always has `ctx.requirements` and
+`requirementsAgent`'s contract makes `dimensions_mm` mandatory. It is an
+INTERSECTION of two cases now, the device D4 already uses for its two
+independent halves: a spec whose only number is a wall thickness with no brief,
+and overall dimensions with a brief that never mentions size. With `|` instead,
+removing either narrowing leaves the other supplying the D9 and the proof
+passes vacuously — confirmed by putting each back.
+
 The trap, the same one this file records for the settled-row chip at `_settle`:
 **every unit check for this passes with `ctx.brief` dropped from the call
 site.** `test_design_gate` drives the real gate both ways — a 300 mm mug on a
