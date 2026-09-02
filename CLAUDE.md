@@ -2508,6 +2508,82 @@ brief that never mentions size must be blocked, and the same plan on "a really
 big mug" must come back a note that one gate call settles. All 5 mutations fail
 the suite.
 
+## Eleven of the 28 objects the knowledge claims to know had no check on them at all
+
+`describes()` and `resolve_family()` answer two different questions and the
+combination had a hole in it that nobody had looked at. Measured:
+
+| | |
+|---|---|
+| words in `KNOWN_OBJECTS` | 28 |
+| resolving to a `Family` | 17 |
+| **resolving to nothing** | **11** — wall hook, hook, drawer pull, pull, bracket, case, washer, spacer, gear, hinge, lid |
+
+For every one of those, `describes()` says **yes** — so `research._unfamiliar`
+does not fire and **no research runs** — while `resolve_family` says **no**, so
+the D9 proportion band, the D6 stance floor, the D4 hollow check, the D8 wall
+band, the cavity arithmetic and the defining-feature check are all skipped.
+*"Design a wall hook"* reached the builder with no arithmetic floor under it
+and nothing had looked the object up either. A third of the vocabulary this
+file claims to describe was in that state.
+
+`FAMILIES`' own comment is still right about why: *"an entry whose dimensions
+are relational rather than absolute (L-bracket, washer, gear) belongs in the
+prose alone — inventing a band for it would be exactly the made-up rule this
+file keeps having to delete."* A washer's OD is twice its ID at any size. But
+**a dimension is not the only thing an entry can carry**, and `Family.features`
+had just been added. `DEFINING FEATURES ARE NOT OPTIONAL` already names a
+feature for most of them, and a feature is checkable while claiming no number
+at all.
+
+Eight entries, declaring `features` and nothing else — Wall hook, Drawer pull,
+L-bracket, Washer/spacer, Spur gear, Hinge, Lid, and Bin. A washer with no
+bore, a gear with no teeth, a bracket with no mounting holes and a lid with no
+lip are now reportable, and **how big any of them should be is still not
+something this table says**. `test_knowledge_consistency` holds every one to a
+word the prose uses for that family, so the tier cannot quietly acquire a
+dimension.
+
+**`Bin` is the one that was a plain contradiction.** `DESIGN_DEFECTS`' own D4
+line reads *"A vessel — mug, cup, bottle, vase, bowl, box, bin"*, and `bin` was
+the only word in that list the table could not resolve — so D4, the check that
+sentence defines, was silent on every bin anyone ever asked for. It claims
+`vessel` and `stands` and no dimension.
+
+Four things came out of doing it, and three were only visible once the entries
+existed:
+
+- **A family that endorses no shape must not silence the checks that judge
+  one.** `_envelope_findings` did `return findings` the moment any family
+  resolved, so adding a feature-only entry switched the accidental-cube note
+  off for that object with nothing saying so. It falls through now unless the
+  family actually states a range, which is what the cube rule is supposed to
+  yield to.
+- **Two prose rows state a Ø that names a FEATURE, not the part** — "grip Ø12–16"
+  on a drawer pull, "pin Ø3–5" on a hinge. The prose-vs-data comparison would
+  have demanded those become the family's own diameter, which would have been
+  wrong; it is now scoped to families that declare a dimension.
+- **`_signature_findings` blocks on every plan whatever its family**, so a
+  family the moves list does not reach is a plan asked for a design with
+  nothing to reason from — the exact argument `test_knowledge_consistency`
+  already makes for that check. Eight new rows of moves, and **the new
+  screen written one commit earlier caught two of them with no dimension on
+  the way in.**
+- **That "every family has a move" check was a SUBSTRING test** and passed when
+  the `Lid` heading was renamed to `Lid_gone`, which still contains it. It
+  matches a heading at the start of a line now, accepting either the full name
+  or its first half, since the list writes "Tumbler / cup" in full and shortens
+  "Enclosure / box" to "Enclosure". Found by mutating, not by reading.
+
+Bare **`pull`** is deliberately still unresolved: `\bpull\b` matches "a cable
+pull-through", and a wrong resolution reports a fault in a correct part, which
+is the one failure this table must not have. `describes()` still covers it, so
+nothing researches it either — that one stays as it was.
+
+The cost is **+2139 characters on `DESIGN_KNOWLEDGE`** (36,665 → 38,804), which
+is the planner's and the gate's payload and is sent once or twice a run, not
+the 42 KB builder sheet that gets resent forty times.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing

@@ -256,7 +256,17 @@ def prose_range(entry, pattern):
 
 
 compared = 0
+dimensionless = 0
 for name, fam in DATA.items():
+    # A FEATURE-ONLY entry states no dimension at all, so there is nothing here
+    # to compare and no prose ROW it has to have — what it claims is a feature,
+    # and the section above holds that to the prose the agents are shown. Two of
+    # those rows carry a Ø that names a FEATURE and not the part ("grip Ø12–16"
+    # on a drawer pull, "pin Ø3–5" on a hinge); reading it as the family's own
+    # diameter is what this loop would otherwise demand, and it would be wrong.
+    if not (fam.dia or fam.height or fam.wall or fam.ratio):
+        dimensionless += 1
+        continue
     entry = table_entry(name)
     if not check(f"{name} is in the prose table", entry is not None):
         continue
@@ -274,6 +284,8 @@ for name, fam in DATA.items():
               "the PROSE is the measured entry — fix FAMILIES, not the table")
 check("the comparison actually found numbers to compare", compared >= 12,
       f"{compared} ranges compared")
+check("  ...and the dimensionless entries were skipped deliberately, not lost",
+      dimensionless >= 8, f"{dimensionless} feature-only families")
 
 section("every defining feature in the data is one the prose already states")
 # `Family.features` is the checkable form of PROPORTION_LIBRARY's DEFINING
@@ -549,9 +561,20 @@ from agents.design_knowledge import (  # noqa: E402
     DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC, PROCESS_RULES, SIGNATURE_MOVES)
 
 check("the makers' payload carries it", SIGNATURE_MOVES in DESIGN_KNOWLEDGE)
+# Matched as a HEADING at the start of a line, not as a substring anywhere in
+# the block. The substring form passed when the "Lid" row was renamed to
+# "Lid_gone", which still contains it — the vacuity this file keeps recording,
+# found by mutating rather than by reading.
+def _has_move(name):
+    # The full name, or its first half: the moves list writes "Tumbler / cup"
+    # in full and shortens "Enclosure / box" to "Enclosure".
+    return any(re.search(rf"^  {re.escape(form)}\s{{2,}}", SIGNATURE_MOVES, re.M)
+               for form in {name, name.split(" /")[0]})
+
+
 check("  ...and every family in the checkable table has a move listed for it",
-      [name for name in DATA if name.split(" /")[0] not in SIGNATURE_MOVES] == [],
-      str([n for n in DATA if n.split(" /")[0] not in SIGNATURE_MOVES]))
+      [name for name in DATA if not _has_move(name)] == [],
+      str([n for n in DATA if not _has_move(n)]))
 check("it says a signature must carry a number, which is what the harness blocks on",
       "FEATURE WITH NUMBERS ON IT" in SIGNATURE_MOVES)
 

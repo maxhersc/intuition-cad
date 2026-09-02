@@ -94,9 +94,24 @@ for text, want in [
     check(f"{want!r} from {text[:28]!r}...", hit is not None and hit[0] == want,
           hit[0] if hit else "no match")
 
-for text in ("An L-bracket with a gusset", "A spur gear, module 1.5", ""):
+# "An L-bracket with a gusset" and "A spur gear" used to be the examples here.
+# Both now resolve to a FEATURE-ONLY entry — one that claims a defining feature
+# and no dimension at all — so they no longer test what this section is about,
+# which is that nothing is invented for an object the table does not carry.
+for text in ("A ratchet strap tensioner", "A trombone mouthpiece", ""):
     check(f"no family invented for {text[:26]!r}",
           design_checks.resolve_family(text) is None)
+# ...and the two that DO resolve now claim a feature and nothing else, which is
+# the whole point of that tier: a bracket with no mounting holes is reportable,
+# and how big the bracket should be is still not something this table says.
+for text, want in (("An L-bracket with a gusset", "L-bracket"),
+                   ("A spur gear, module 1.5", "Spur gear")):
+    hit = design_checks.resolve_family(text)
+    check(f"{text[:26]!r} resolves to a feature-only entry",
+          hit is not None and hit[0] == want
+          and hit[1].features and not (hit[1].dia or hit[1].height
+                                       or hit[1].wall or hit[1].ratio),
+          hit[0] if hit else "no match")
 check("a spec's part name resolves it when the archetype does not",
       (design_checks.resolve_family("a nice thing", "mug") or ("",))[0] == "Coffee mug")
 
@@ -2654,8 +2669,30 @@ check("  ...but a plain mug spec does not silence it",
 check("a bowl has no defining feature in the table, so nothing is claimed",
       famcheck(plan(archetype="Serving bowl", steps=NO_HANDLE_STEPS)) == [])
 check("an object with no family entry is never judged",
-      famcheck(plan(archetype="An L-bracket with a gusset",
+      famcheck(plan(archetype="A ratchet strap tensioner",
                     steps=NO_HANDLE_STEPS)) == [])
+check("a feature-only family reports its feature and claims no size",
+      [f.code for f in famcheck(plan(archetype="An L-bracket with a gusset",
+                                     envelope=(400, 400, 400),
+                                     steps=NO_HANDLE_STEPS))] == ["D2"])
+check("  ...and is silent once a step drills the mounting holes",
+      famcheck(plan(archetype="An L-bracket with a gusset",
+                    envelope=(400, 400, 400),
+                    steps=NO_HANDLE_STEPS + ["5. drill the mounting holes"]))
+      == [])
+# A family that endorses no SHAPE must not silence the checks that judge one.
+# `_envelope_findings` used to `return` the moment any family resolved, so
+# adding an entry like this switched the accidental-cube note off for that
+# object without anything saying so.
+_cube = check_plan(plan(archetype="An L-bracket with a gusset",
+                        envelope=(60, 60, 62),
+                        steps=NO_HANDLE_STEPS + ["5. drill the mounting holes"]))
+check("a feature-only family still gets the accidental-cube note",
+      any("within 10% of a cube" in f.text for f in _cube),
+      str([f.text[:50] for f in _cube]))
+check("  ...while a family that DOES state ranges still overrides it",
+      not any("within 10% of a cube" in f.text
+              for f in check_plan(plan(envelope=(95, 95, 90)))))
 check("a phone stand with no slot is reported",
       len(famcheck(plan(archetype="A phone stand", steps=NO_HANDLE_STEPS))) == 1)
 check("  ...and one with a cradle is not",
@@ -2673,8 +2710,12 @@ for _name, _fam in FAMILIES.items():
     _hi = _fam.height or (60, 60)
     for _d in _dia:
         for _h in _hi:
+            _needs = " and a ".join(names[0] for names in
+                                     getattr(_fam, "features", ()))
             _p = plan(archetype=_name, envelope=(_d, _d, _h),
-                      steps=DEFAULT_STEPS + ["6. cut the cradle slot"])
+                      steps=DEFAULT_STEPS
+                      + ["6. cut the cradle slot"]
+                      + ([f"7. build the {_needs}"] if _needs else []))
             _sweep += 1
             check(f"{_name} at {_d:g} x {_h:g}: no requirement finding",
                   famcheck(_p) == [] and FEAT(_p, {"part": _name}) == [],
@@ -2697,4 +2738,4 @@ check("  ...and neither blocks a build",
                 or "mentions a handle" in f.text)])
 
 
-raise SystemExit(report(min_checks=485))
+raise SystemExit(report(min_checks=520))

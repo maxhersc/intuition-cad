@@ -2244,12 +2244,19 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: str,
                 f"Across-dimension {across:g} mm is outside the {fam_name} range "
                 f"of {fam.dia[0]:g}–{fam.dia[1]:g} mm.",
                 blocking=False))
-        return findings
+        # A family that states RANGES has endorsed a shape and the cube rule
+        # must yield to it. One that states none has endorsed nothing — the
+        # feature-only entries (a hook, a bracket, a lid) exist to say what the
+        # object cannot be without and deliberately claim no dimension — so
+        # falling through here is what stops adding such an entry silently
+        # switching a check off for that object.
+        if band is not None or fam.height or fam.dia:
+            return findings
 
-    # PROPORTION's accidental-cube rule, applied only to an object no family
-    # covers. A mug at Ø95 x H90 is three dimensions within 10% AND a legal
-    # Coffee mug entry, so the rule has to yield to the table exactly as the
-    # stability and wall rules already do.
+    # PROPORTION's accidental-cube rule, applied only to an object whose family
+    # entry endorses no shape. A mug at Ø95 x H90 is three dimensions within
+    # 10% AND a legal Coffee mug entry, so the rule has to yield to the table
+    # exactly as the stability and wall rules already do.
     if not pinned:
         dims = sorted((width, depth, height))
         if dims[2] > 0 and (dims[2] - dims[0]) / dims[2] <= 0.10:

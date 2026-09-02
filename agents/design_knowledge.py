@@ -443,7 +443,7 @@ user gave always wins; use these only where the brief is silent)
                   thickness, add a gusset once a leg exceeds 5 × thickness
   Enclosure / box wall 2–3, corner R3–8, lid lip 1.5 deep, boss OD = 2 × ID
   Coaster         Ø90–100, H6–10, 1 mm lip
-  Washer/spacer   ID = bolt Ø + 0.4, OD = 2 × ID
+  Washer/spacer   a central bore, ID = bolt Ø + 0.4, OD = 2 × ID
   Spur gear       module 1–2 printed, ≥ 12 teeth, face width 4–8
   Hinge           pin Ø3–5, knuckle length ≥ 10
 
@@ -572,6 +572,7 @@ KNOWN_OBJECTS: tuple[str, ...] = (
     "pen holder", "pencil holder", "phone stand", "phone holder", "wall hook",
     "hook", "knob", "drawer pull", "pull", "bracket", "enclosure", "housing",
     "box", "case", "coaster", "washer", "spacer", "gear", "hinge", "lid",
+    "bin",
 )
 
 
@@ -632,8 +633,56 @@ FAMILIES: dict[str, Family] = {
     "Coaster":         Family(("coaster",), dia=(90, 100), height=(6, 10),
                               stands=True),
     "Knob":            Family(("knob",), dia=(25, 40), height=(15, 25)),
-    "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
-                              vessel=True, stands=True),
+    "Enclosure / box": Family(("enclosure", "housing", "box", "case"),
+                              wall=(2, 3), vessel=True, stands=True),
+    # ── Entries that claim a defining FEATURE and no dimensions at all ──────
+    #
+    # ELEVEN OF THE 28 WORDS IN `KNOWN_OBJECTS` RESOLVED TO NOTHING, and that
+    # combination is a hole rather than a gap: `describes()` says yes, so
+    # `research.py` does not research the object, and `resolve_family` says no,
+    # so not one family check runs on it. A third of the vocabulary this file
+    # claims to describe reached the builder with no arithmetic floor under it
+    # at all.
+    #
+    # The comment above is still right that their DIMENSIONS are relational and
+    # do not belong here — a washer's OD is twice its ID at any size, and
+    # inventing a band for it would be the made-up rule this table keeps having
+    # to delete. But a dimension is not the only thing an entry can carry.
+    # DEFINING FEATURES ARE NOT OPTIONAL names a feature for most of them
+    # outright, and a feature is checkable without claiming a single number:
+    # these entries declare `features` and nothing else, so they can report a
+    # washer with no bore or a gear with no teeth and can report NOTHING about
+    # how big either one is.
+    #
+    # They come LAST because `resolve_family` keeps the first keyword of a
+    # given length, so "a box with a lid" stays an Enclosure rather than
+    # becoming a Lid. `stands` is False on all of them, which is also what they
+    # are: a hook, a bracket, a gear and a lid are mounted or seated, not stood
+    # up, and with a family resolved `_meant_to_stand` stops guessing from the
+    # intent's prose.
+    "Wall hook":       Family(("wall hook", "hook"),
+                              features=(("screw", "hole", "mounting",
+                                         "fixing"),)),
+    "Drawer pull":     Family(("drawer pull",),
+                              features=(("hole", "screw", "boss",
+                                         "mounting"),)),
+    "L-bracket":       Family(("bracket",),
+                              features=(("hole", "screw", "slot",
+                                         "mounting"),)),
+    "Washer/spacer":   Family(("washer", "spacer"),
+                              features=(("bore", "hole", "aperture"),)),
+    "Spur gear":       Family(("gear",), features=(("teeth", "tooth"),)),
+    "Hinge":           Family(("hinge",),
+                              features=(("pin", "knuckle", "barrel"),)),
+    "Lid":             Family(("lid",),
+                              features=(("lip", "rim", "flange", "skirt",
+                                         "groove"),)),
+    # The one vessel word the rubric's own D4 list names and the table could
+    # not resolve, so D4 was silent on every bin ever asked for. It claims that
+    # a bin is a vessel that stands, which is certain, and no dimension, which
+    # is the whole point of the block above.
+    "Bin":             Family(("bin",), vessel=True, stands=True),
+
     # A stand with nothing to put the phone in is a wedge. The row's own
     # numbers say so — "slot 12-16 wide (phone + case)" is the only dimension
     # in it that describes what the object is FOR. The front lip the same row
@@ -839,6 +888,36 @@ DIMENSION states for every other number you write.
   Phone stand    a 12 wide cable pass-through at the base of the cradle; a pad
                  recessed 1 in the cradle floor; an undercut ledge with the
                  front lip leaning 5 deg back, so the phone stays put
+  Wall hook      a lip turned up 8 at the tip so a strap cannot slide off; a
+                 keyhole slot 5 wide opening to 9 so it hangs on a screw
+                 already driven into the wall; a
+                 plate chamfered 2 all round so it sits flat to a skirting
+  Drawer pull    ends flaring 1.5 wider than the grip so the hand finds the
+                 centre without looking; a flat 4 wide milled along the top of
+                 the grip so it reads square from the front; a 0.5 relief under
+                 each foot so a painted face still seats flat
+  L-bracket      a gusset 0.6 x the leg, so the corner carries load without
+                 doubling the thickness everywhere; fixing holes slotted 6 long
+                 so the bracket can be trued after it is mounted; a 2 relief
+                 pocket in the inner corner so both faces seat flat
+  Washer/spacer  a 0.5 x 45 deg chamfer on the bore so it drops onto a bolt
+                 without catching; one face dished 0.3 so it acts as a spring
+                 under the head; a flat 0.1 x OD on the rim so it cannot spin
+  Spur gear      a hub 1.5 x the bore standing 4 proud, so the teeth are not
+                 the bearing surface; lightening holes on a 0.6 x root circle;
+                 a 0.4 chamfer on both tooth ends so it meshes without a
+                 lead-in being cut by hand
+  Hinge          knuckles alternating 3 : 2 so the leaves cannot be assembled
+                 the wrong way round; a 0.3 relief at each knuckle end so
+                 paint cannot bind it; a stop face that catches at 95 deg so
+                 the lid holds itself open
+  Lid            a thumb tab 15 wide standing 4 proud so it lifts one-handed;
+                 a 45 deg lead-in chamfer 1 deep on the skirt so it finds the
+                 box by touch; a top recessed 1 deep so lids stack without
+                 sliding off each other
+  Bin            a rim rolled R3 so the edge is comfortable to carry by; a foot
+                 recess 3 deep so it lifts off a wet floor; a hand-hole 90 x 30
+                 cut through each side wall
 
 For an object not listed, the move comes from what the object is FOR: what does
 the hand do with it, what does it stand on, what goes into it, and which single
