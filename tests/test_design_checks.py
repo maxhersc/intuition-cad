@@ -160,6 +160,53 @@ check("an empty spec does not count as pinned",
       "D9" in blocking(check_plan(plan(envelope=(85, 85, 204)),
                                   {"part": "mug", "dimensions_mm": {}})))
 
+# ...BUT THE SPEC IS NOT THE USER, and reading it as the user disarmed this on
+# every run that has ever happened. `_dims_pinned` returned True on ANY number
+# under any dimension key, `requirementsAgent`'s contract makes `dimensions_mm`
+# mandatory and tells it to fill the numbers in from the same family table this
+# check measures against — so the one blocking check on the part's overall
+# proportion was a note, always, and the note said "the brief pins the size"
+# about briefs that had said nothing about size at all.
+WALL_ONLY = {"part": "mug", "dimensions_mm": {"wall_thickness": 3.5},
+             "assumptions": ["wall assumed 3.5 mm (user did not specify)"]}
+OVERSIZE = plan(envelope=(300, 300, 95))
+check("a lone wall thickness pins no proportion",
+      "D9" in blocking(check_plan(OVERSIZE, WALL_ONLY, "Design a coffee mug")),
+      str([f.text[:70] for f in check_plan(OVERSIZE, WALL_ONLY, "Design a coffee mug")
+           if f.code == "D9"]))
+OVERALL = {"part": "mug", "dimensions_mm": {"body_dia": 300, "height": 95}}
+check("nor do overall dimensions when the brief never mentioned size",
+      "D9" in blocking(check_plan(OVERSIZE, OVERALL, "Design a standard coffee mug")))
+# The soft direction is the safe one: a wrongly-softened finding costs a catch,
+# a wrongly-blocking one refuses the part the user asked for by name.
+for why, brief in (("a measurement in the brief", "A coffee mug 300 mm across"),
+                   ("a plain size word", "A really big coffee mug"),
+                   ("  ...in either direction", "A tiny espresso mug"),
+                   ("an inch measurement", 'A mug 12" across')):
+    soft = check_plan(OVERSIZE, OVERALL, brief)
+    check(f"{why} makes it the user's call",
+          "D9" in advisory(soft) and "D9" not in blocking(soft), brief)
+check("  ...and the finding says WHICH of them it was",
+      any("the brief gives the size" in f.text
+          for f in check_plan(OVERSIZE, OVERALL, "A coffee mug 300 mm across")))
+check("  ...never claiming the brief did it when only the spec did",
+      any("the spec pins the size" in f.text
+          for f in check_plan(OVERSIZE, OVERALL)))
+# A caller that cannot supply a brief keeps the old reading exactly, so nothing
+# starts blocking that did not block before.
+check("no brief supplied means the old reading, unchanged",
+      "D9" not in blocking(check_plan(OVERSIZE, OVERALL, None)))
+check("  ...and a per-feature size still pins nothing even then",
+      "D9" in blocking(check_plan(OVERSIZE, WALL_ONLY, None)))
+# And the in-band mug is silent through every one of those paths, which is the
+# half that matters: this narrowing can only make the check FIRE more.
+for _brief in (None, "Design a standard coffee mug", "A really big coffee mug"):
+    check(f"an in-band mug stays silent with brief={_brief!r}",
+          "D9" not in {f.code for f in check_plan(plan(envelope=(85, 85, 95)),
+                                                  OVERALL, _brief)},
+          str([f.text[:60] for f in check_plan(plan(envelope=(85, 85, 95)),
+                                               OVERALL, _brief) if f.code == "D9"]))
+
 section("D9 — an envelope that cannot be measured at all")
 for broken, why in [(None, "absent"), ({"width": 85}, "partial"),
                     ({"width": 85, "depth": 0, "height": 95}, "zero axis"),
@@ -2650,4 +2697,4 @@ check("  ...and neither blocks a build",
                 or "mentions a handle" in f.text)])
 
 
-raise SystemExit(report(min_checks=470))
+raise SystemExit(report(min_checks=485))

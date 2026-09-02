@@ -1984,7 +1984,8 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # The arithmetic runs first and independently of the reviewer. This is
         # the only stage that can still change the part's form, and until now
         # it judged a plan's numbers entirely by reading them.
-        findings = design_checks.check_plan(ctx.plan, ctx.requirements)
+        findings = design_checks.check_plan(ctx.plan, ctx.requirements,
+                                            ctx.brief)
         measured = design_checks.blocking_texts(findings)
         # A measurement that no longer fires is not a lapsed opinion, it is a
         # fixed defect. Nothing used to say so, so the reviewer's own copy of it

@@ -465,23 +465,99 @@ def _spec_part(requirements) -> str:
 _DIM_KEYS = ("dimensions_mm", "dimensions", "size_mm", "size", "overall_mm")
 
 
-def _dims_pinned(requirements) -> bool:
-    """Did the brief fix the part's size?
+#: A spec dimension that sizes ONE FEATURE rather than the part. None of these
+#: constrains the overall proportion, so none of them can make the proportion
+#: the user's call.
+_PER_FEATURE_DIM = re.compile(
+    r"wall|thick|fillet|chamfer|radius|corner|hole|bore|clear|gap|opening|"
+    r"section|pitch|slot|boss|rib|lip|groove|tolerance|draft|taper", re.I)
+
+#: The brief asking about SIZE without giving a number. Deliberately a short
+#: list of unambiguous size adjectives: the effect of a match is to SOFTEN a
+#: blocking finding, so a word wrongly included costs a catch and a word wrongly
+#: left out costs nothing but a note the planner can answer.
+_SIZE_WORD = re.compile(
+    r"\b(?:tall|short|tiny|big|bigger|large|larger|small|smaller|huge|giant|"
+    r"oversized|mini|miniature|compact|slim|narrow|wide|wider|deep|deeper|"
+    r"shallow|travel|jumbo|family[- ]siz|over[- ]?siz|under[- ]?siz)\w*\b",
+    re.I)
+
+#: A measurement in the user's own words — any number with a unit on it.
+_BRIEF_MEASUREMENT = re.compile(
+    r"\d[\d.]*\s*(?:mm|cm|m\b|in\b|inch|inches|\x22|ml\b|l\b|litre|liter)",
+    re.I)
+
+
+def _dims_pinned(requirements, brief=None) -> str:
+    """Did the USER fix the part's size? Returns the reason, or "" for no.
 
     PROPORTION_LIBRARY is explicit that "a dimension the user gave always
-    wins", so when the spec carries real numbers the family bands stop being
-    grounds for rejection and become notes. Without this, asking for a 200 mm
+    wins", so when the size is the user's choice the family bands stop being
+    grounds for rejection and become notes. Without that, asking for a 200 mm
     tall mug would be refused by the harness on the user's own instruction.
+
+    IT USED TO ANSWER A DIFFERENT QUESTION, AND THE ANSWER WAS ALMOST ALWAYS
+    YES. It returned True when ANY number appeared anywhere under any of
+    `_DIM_KEYS` — so a lone `wall_thickness: 3.5` pinned the part's
+    proportions. `requirementsAgent`'s contract makes `dimensions_mm`
+    mandatory and tells it to fill the numbers in from the family table when
+    the brief is silent, recording each one under `assumptions`; so on a real
+    run the spec always carried numbers, this always said yes, and **the one
+    blocking check on the part's overall proportion was disarmed on every run
+    that ever happened**. Driven against a realistic mug spec, a 300 x 300 x 95
+    envelope — H/Ø 0.32 against a band of 0.95-1.31 — came back as a NOTE.
+
+    Worse, it made the finding say something FALSE. "The brief pins the size,
+    so this is the user's call" reached the reviewer, the planner and the
+    builder about a brief that had said nothing about size at all, which is
+    the class of defect `test_contracts` exists for, arriving from inside a
+    measurement rather than from a prompt.
+
+    TWO NARROWINGS, and they are independent:
+
+    A PER-FEATURE SIZE PINS NOTHING. A wall thickness, a fillet radius, a hole
+    diameter constrain no overall proportion, so they cannot make one the
+    user's call. This one applies whether or not a brief is available, because
+    it is true either way.
+
+    AND THE USER HAS TO HAVE ASKED. The spec is not the user: most of what is
+    in `dimensions_mm` was chosen by an agent reading the same family table
+    this check measures against, so treating it as the user's instruction lets
+    the pipeline overrule the pipeline. When the brief is supplied it decides —
+    a measurement in it, or a plain size word ("a big mug", "a slim vase") is
+    enough. **The soft direction is the safe one here**, which is why the word
+    list is generous and why a brief that cannot be read at all falls back to
+    the old reading: a wrongly-softened finding costs a catch, and a wrongly
+    blocking one refuses a part the user asked for by name.
+
+    `brief=None` means the caller cannot say, and only the first narrowing
+    applies — so no caller that passes no brief starts blocking something it
+    did not block before.
     """
     if not isinstance(requirements, dict):
-        return False
+        return ""
+    overall = []
     for key in _DIM_KEYS:
         value = requirements.get(key)
-        values = (value.values() if isinstance(value, dict)
-                  else value if isinstance(value, (list, tuple)) else ())
-        if any(_number(v) for v in values):
-            return True
-    return False
+        if isinstance(value, dict):
+            pairs = value.items()
+        elif isinstance(value, (list, tuple)):
+            pairs = [("", v) for v in value]
+        else:
+            continue
+        for name, raw in pairs:
+            if _number(raw) and not _PER_FEATURE_DIM.search(str(name)):
+                overall.append(str(name) or "a size")
+    if not overall:
+        return ""
+    if brief is None:
+        return "the spec pins the size"
+    text = str(brief)
+    if _BRIEF_MEASUREMENT.search(text):
+        return "the brief gives the size"
+    if _SIZE_WORD.search(text):
+        return "the brief asks for a size"
+    return ""
 
 
 def _prose_key(text) -> str:
@@ -755,7 +831,8 @@ def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
 # check_plan — before the build, where form can still change
 # ═══════════════════════════════════════════════════════════════════════════
 
-def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Finding]:
+def check_plan(plan: dict | None, requirements: dict | None = None,
+               brief: str | None = None) -> list[Finding]:
     """Measure a plan against the design knowledge. Needs no Fusion, no render.
 
     This is the check the design gate never had. The gate is the only review
@@ -803,7 +880,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None) -> list[Find
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
-    pinned = _dims_pinned(requirements)
+    pinned = _dims_pinned(requirements, brief)
 
     envelope = _envelope(intent)
     if envelope is None:
@@ -2120,7 +2197,7 @@ def _attachment_findings(plan, intent: dict, envelope,
     return findings
 
 
-def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
+def _envelope_findings(envelope: dict, fam_name, fam, pinned: str,
                        intent: dict) -> list[Finding]:
     findings: list[Finding] = []
     width, depth, height = envelope["width"], envelope["depth"], envelope["height"]
@@ -2151,7 +2228,7 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
                     f"Envelope gives H/Ø = {ratio:.2f} ({height:g} tall over "
                     f"{across:g} across). The {fam_name} entry allows "
                     f"{band[0]:.2f}–{band[1]:.2f}"
-                    + (", and the brief pins the size, so this is the user's call."
+                    + (f", and {pinned}, so this is the user's call."
                        if pinned else
                        ". Nothing in the brief asks for that, so it is D9."),
                     blocking=not pinned))

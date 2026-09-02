@@ -2441,6 +2441,73 @@ the profile-first section rather than trying to be exhaustive: an exhaustive
 clause-by-clause table would be a hand-maintained judgement, which is the kind
 that goes stale silently.
 
+## The spec is not the user, and reading it as the user disarmed D9 on every run there has ever been
+
+`_dims_pinned` decides whether the family proportion band may BLOCK. Its
+docstring gives the right reason — *"PROPORTION_LIBRARY is explicit that 'a
+dimension the user gave always wins' ... without this, asking for a 200 mm tall
+mug would be refused by the harness on the user's own instruction"* — and then
+answered a completely different question:
+
+```python
+    for key in _DIM_KEYS:
+        ...
+        if any(_number(v) for v in values):
+            return True
+```
+
+**Any number, anywhere, under any dimension key.** And
+`requirementsAgent`'s contract makes `dimensions_mm` **mandatory** and tells it
+to fill the numbers in from the same family table this check measures against,
+recording each one under `assumptions`. So on every real run the spec carried
+numbers, this always said yes, and **the one blocking check on the part's
+overall proportion was a note — always.**
+
+Driven against a realistic mug spec whose only number is a wall thickness its
+own `assumptions` says it invented, a **300 × 300 × 95** envelope — H/Ø 0.32
+against a Coffee mug band of 0.95–1.31 — came back as:
+
+    NOTE  D9  ... The Coffee mug entry allows 0.95–1.31, and the brief pins
+              the size, so this is the user's call.
+
+Two defects in one line. The check is off, and the sentence is **false**: the
+brief pinned nothing, and that claim went to the reviewer, the planner and the
+builder. That is the class `test_contracts` exists for — a claim about the
+system that is not true — arriving from inside a measurement rather than from a
+prompt, where nothing was looking for it.
+
+`design_coverage` scores D9 MEASURED and proves it blocking by calling
+`check_plan(plan)` **with no spec at all**, which is the one case a run never
+produces. The proof and the runtime never met.
+
+### Two narrowings, and they are independent
+
+- **A PER-FEATURE SIZE PINS NOTHING.** A wall thickness, a fillet radius, a hole
+  diameter constrain no overall proportion, so none of them can make one the
+  user's call. True whether or not a brief is available, so it always applies.
+- **AND THE USER HAS TO HAVE ASKED.** `check_plan` takes the brief now and
+  `stage_design_gate` passes `ctx.brief`; a measurement in the user's own words,
+  or a plain size word ("a big mug", "a slim vase", "a tiny espresso cup"), is
+  what makes the size theirs. Otherwise the spec is the pipeline overruling the
+  pipeline, on numbers an agent read out of the table the band comes from.
+
+**The soft direction is the safe one here and the design leans that way
+deliberately.** A wrongly-softened finding costs a catch; a wrongly-blocking one
+refuses a part the user asked for by name, which is the failure this file guards
+hardest against. So the size-word list is generous, and **`brief=None` keeps the
+old reading exactly** — a caller that cannot say which it is starts blocking
+nothing it did not block before.
+
+`_dims_pinned` returns the REASON rather than a bool, and the finding renders
+it, so it can no longer say the brief did something the spec did.
+
+The trap, the same one this file records for the settled-row chip at `_settle`:
+**every unit check for this passes with `ctx.brief` dropped from the call
+site.** `test_design_gate` drives the real gate both ways — a 300 mm mug on a
+brief that never mentions size must be blocked, and the same plan on "a really
+big mug" must come back a note that one gate call settles. All 5 mutations fail
+the suite.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing
