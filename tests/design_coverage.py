@@ -70,14 +70,25 @@ COVERAGE = {
         "built: a solid base body whose bbox_fill lands ON a primitive "
         "constant (π/4 cylinder, 1.0 block) while the plan declared a taper — "
         "the silhouette was not built — and a FINISHED part still carrying no "
-        "more faces than a primitive while its plan declared a signature",
+        "more faces than a primitive while its plan declared a signature. And "
+        "the plainest half of all: the spec's own `features` list, and the "
+        "features a family cannot be without, checked against the steps — a "
+        "part missing what was asked for is not the object that was requested "
+        "however well everything present measures. Both advisory",
         "the quiet half of this defect is a part that is correct on every "
         "number and dull, and nothing measures dull. What is measured is that "
         "the plan COMMITTED to one differentiating feature and that the "
         "geometry gained something. Whether the feature was worth choosing is "
         "the judgement the vision review exists for; whether a HALF-built "
         "taper landed still needs an eye, since fill stops describing the "
-        "outline once the body is shelled",
+        "outline once the body is shelled. The completeness half is advisory "
+        "rather than blocking for a reason that is about the DETECTOR and not "
+        "the rule: the rule is instruction-following, which is what lets the "
+        "signature screen block with no runs behind it, but that screen was "
+        "driven over 148 field/plan pairs from the real record and fired on "
+        "none, and no equivalent replay could be made here because "
+        "self_correction_logs/ is gitignored and absent. Replay it and promote "
+        "it if it comes back silent",
     ),
     "D3 UNUSABLE": (
         MEASURED,

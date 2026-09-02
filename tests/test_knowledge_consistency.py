@@ -275,6 +275,37 @@ for name, fam in DATA.items():
 check("the comparison actually found numbers to compare", compared >= 12,
       f"{compared} ranges compared")
 
+section("every defining feature in the data is one the prose already states")
+# `Family.features` is the checkable form of PROPORTION_LIBRARY's DEFINING
+# FEATURES paragraph, and the whole safety of `_family_feature_findings` rests
+# on it staying that: a feature invented here would be the general rule inferred
+# over the family table, which this project records losing all seven times it
+# has been tried. So every entry has to be a word the prose uses for THAT
+# family — either in its own table row, or in the sentence that names it.
+DEFINING = re.search(r"DEFINING FEATURES ARE NOT OPTIONAL\.(.*?)$",
+                     PROPORTION_LIBRARY, re.S)
+check("the DEFINING FEATURES paragraph is still there", DEFINING is not None)
+declared = 0
+for name, fam in DATA.items():
+    for names in getattr(fam, "features", ()):
+        declared += 1
+        word = names[0]
+        entry = (table_entry(name) or "").lower()
+        sentence = (DEFINING.group(1) if DEFINING else "").lower()
+        check(f"  {name}: {word!r} is a word the prose uses for it",
+              word in entry or word in sentence,
+              "the PROSE is the source — state it there first, or drop it here")
+        check(f"  {name}: {word!r} leads its own synonym list",
+              names[0] == word and len(set(names)) == len(names))
+check("the check actually found features to compare", declared >= 2,
+      f"{declared} declared")
+# And the other direction: a family with no entry claims nothing, which is what
+# lets the table stay thin. A test that only walked the declared ones would pass
+# with every feature deleted.
+check("most families deliberately declare none",
+      sum(1 for f in DATA.values() if not getattr(f, "features", ())) >= 6)
+
+
 section("every family the harness can block on is one the table describes")
 # A family in the data with no prose entry would let design_checks reject a
 # part against a range no agent was ever shown.
@@ -596,4 +627,4 @@ check("  ...and given the four cases, so it is not a vague exhortation",
       and "changes direction" in _planner.INSTRUCTIONS)
 
 
-raise SystemExit(report(min_checks=139))
+raise SystemExit(report(min_checks=145))

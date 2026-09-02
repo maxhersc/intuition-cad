@@ -497,6 +497,31 @@ class Family:
     *height* are the table's ranges; *ratio* overrides the H/Ø band derived
     from them, for a family whose diameter is defined relative to its height.
     *vessel* means a solid one is D4; *stands* means no flat base is D6.
+
+    *features* is the checkable form of PROPORTION_LIBRARY's DEFINING FEATURES
+    paragraph — "a mug has a handle and a flat base, a vase has an opening, a
+    bracket has mounting holes, a lid has a lip". That paragraph was prose only
+    for as long as it existed, which by this file's own argument means it was a
+    rule nothing enforced: a mug plan that never mentions a handle is hollow,
+    stands up, sits inside every proportion band and passes every check in
+    `design_checks.py`. Each entry is ONE required feature, written as the
+    words a plan might use for it; a plan mentioning any of them has it.
+
+    DELIBERATELY THIN, and the thinness is the rule rather than an omission.
+    Only what the prose already states is encoded — the DEFINING FEATURES
+    sentence itself, and a family row whose own numbers name a feature the
+    object cannot be without. `tests/test_knowledge_consistency.py` holds every
+    entry here to a word the prose actually uses for that family, so this
+    cannot grow into a second, invented table the way `PROPORTION_LIBRARY`
+    warns a general rule always does. The families whose defining features the
+    prose names but `FAMILIES` has no entry for — bracket, lid, wall hook — are
+    absent for that reason and not because they need none.
+
+    THE REDUNDANT ONES ARE LEFT OUT. "A vase has an opening" is already D4 from
+    two directions (`vessel=True` blocks a plan with no hollowing step, and
+    `top_opening_mm2` blocks a cavity that was shelled and never opened), and a
+    second finding for one root cause buries the fix under its own symptoms —
+    the argument `check_plan` already makes for a malformed intent.
     """
 
     keywords: tuple[str, ...]
@@ -506,6 +531,7 @@ class Family:
     ratio: tuple[float, float] | None = None
     vessel: bool = False
     stands: bool = False
+    features: tuple[tuple[str, ...], ...] = ()
 
     def ratio_band(self) -> tuple[float, float] | None:
         """The H/Ø range this family's own table entry permits.
@@ -582,8 +608,14 @@ def describes(text: str) -> bool:
 #: nothing (its checks are skipped); one that resolves WRONGLY reports a fault
 #: in a correct part, so no keyword here is a guess at what a user might say.
 FAMILIES: dict[str, Family] = {
+    # The handle is the one defining feature in the prose that FAMILIES can
+    # actually check: the mug row states it twice over (handle opening, handle
+    # section) and the DEFINING FEATURES sentence names it outright. The other
+    # half of that sentence — "and a flat base" — is `stands=True`, which is
+    # already D6, so it is not repeated here.
     "Coffee mug":      Family(("mug",), dia=(80, 95), height=(90, 105),
-                              wall=(3, 6), vessel=True, stands=True),
+                              wall=(3, 6), vessel=True, stands=True,
+                              features=(("handle", "grip", "loop", "ear"),)),
     "Tumbler / cup":   Family(("tumbler", "cup"), dia=(70, 80), height=(100, 140),
                               wall=(2.5, 4), vessel=True, stands=True),
     "Bowl":            Family(("bowl",), dia=(140, 180), height=(60, 80),
@@ -602,7 +634,15 @@ FAMILIES: dict[str, Family] = {
     "Knob":            Family(("knob",), dia=(25, 40), height=(15, 25)),
     "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
                               vessel=True, stands=True),
-    "Phone stand":     Family(("phone stand", "phone holder"), stands=True),
+    # A stand with nothing to put the phone in is a wedge. The row's own
+    # numbers say so — "slot 12-16 wide (phone + case)" is the only dimension
+    # in it that describes what the object is FOR. The front lip the same row
+    # states is deliberately NOT here: it stops the phone sliding out and a
+    # stand without one is still a stand, so encoding it would be the invented
+    # general rule this table exists to avoid.
+    "Phone stand":     Family(("phone stand", "phone holder"), stands=True,
+                              features=(("slot", "channel", "cradle",
+                                         "groove", "recess"),)),
 }
 
 
@@ -875,6 +915,15 @@ meets the spec but exhibits any of them is NOT done:
                    object better than the generic one — so check the part
                    actually HAS it. A signature promised and not built is this
                    defect, however well the rest measures.
+                   AND THE PLAINEST VERSION OF ALL: the part is missing
+                   something it was asked for. A feature the spec lists, a
+                   numbered constraint it states, or a feature without which
+                   the object is not that object — a mug with no handle, a
+                   bracket with no mounting holes, a stand with nothing to
+                   stand a phone in — is this defect however well everything
+                   present measures. See DEFINING FEATURES ARE NOT OPTIONAL.
+                   A part can be flawless and still not be the thing that was
+                   requested, and nothing else in this rubric asks that.
   D3 UNUSABLE      A grip, handle or opening a hand cannot actually use
                    (check it against the human-factors numbers).
   D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that

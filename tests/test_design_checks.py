@@ -43,9 +43,30 @@ def plan(archetype="Coffee mug", envelope=(85, 85, 95), steps=None, params=(),
             "steps": list(steps if steps is not None else DEFAULT_STEPS)}
 
 
+# THE HANDLE STEP IS LOAD-BEARING, and it is here for the same reason the
+# default signature above names a feature step 4 really makes. This helper's
+# archetype is "Coffee mug", and `PROPORTION_LIBRARY` states outright that a mug
+# without a handle is not a mug — so a fixture that omits one is not a correct
+# plan being tested, it is an incorrect plan every other case in this file was
+# silently resting on. `_family_feature_findings` fired on three of them the day
+# it landed, all three asserting total silence on "a correct mug".
+#
+# Deliberately stated in PROSE and not in coordinates: `_handle_geometry` reads
+# an arc only when the step gives it points, so this adds a handle without
+# handing the attachment, opening and reach checks a path to judge — which is a
+# different fixture's job and would put their findings into every case here.
 DEFAULT_STEPS = ["1. parameters", "2. revolve the half-profile",
                  "3. shell it, top face removed",
-                 "4. fillet the rim R2 and chamfer the base"]
+                 "4. sweep the handle onto the side and join it",
+                 "5. fillet the rim R2 and chamfer the base"]
+
+#: The same plan with nothing a loop check could read. Every case below whose
+#: subject is the ARCHETYPE — is a thumb recess a loop, is a grip hole one —
+#: has to say so with steps that are silent on the question, or the assertion
+#: is really about `DEFAULT_STEPS` and passes whatever the archetype says.
+NO_HANDLE_STEPS = ["1. parameters", "2. revolve the half-profile",
+                   "3. shell it, top face removed",
+                   "4. fillet the rim R2 and chamfer the base"]
 
 
 def blocking(findings):
@@ -971,7 +992,8 @@ def mug(steps=None, params=(), **intent):
     return plan(envelope=(85, 85, 95), params=params,
                 steps=steps if steps is not None else
                 ["1. parameters", "2. revolve the half-profile", SHELL_STEP,
-                 "4. fillet the rim R2"], **intent)
+                 "4. sweep the handle onto the side and join it",
+                 "5. fillet the rim R2"], **intent)
 
 
 BODY = (("body_dia", 85), ("body_height", 95), ("wall", 3.5))
@@ -1699,7 +1721,7 @@ check("  ...and pointing at the join that did not close",
           for f in slab if f.code == "D3"))
 check("a part whose plan describes no handle is never judged for lacking one",
       "D3" not in {f.code for f in check_geometry(
-          plan(), state({"through_holes": 0}))})
+          plan(steps=NO_HANDLE_STEPS), state({"through_holes": 0}))})
 # Before the join the handle is legitimately its own body and NEITHER has a
 # hole. D5 already reports that; reporting D3 as well would blame the wrong
 # step and send the builder after a join it has not reached.
@@ -1740,7 +1762,8 @@ for why, text in (
         ("a moulded grip texture",
          "Inflated ball with leather panels and a moulded grip texture."),
 ):
-    found = check_geometry(plan(archetype=text), state(SOLID))
+    found = check_geometry(plan(archetype=text, steps=NO_HANDLE_STEPS),
+                           state(SOLID))
     check(f"{why} is not read as a loop", "D3" not in {f.code for f in found},
           str([f.text[:60] for f in found if f.code == "D3"]))
 
@@ -1749,7 +1772,8 @@ for why, text in (
 for why, text in (("a grip hole", "a grip hole cut through the side wall"),
                   ("a finger loop", "a finger loop swept from the body"),
                   ("a grip opening", "a grip opening for two fingers")):
-    found = check_geometry(plan(archetype=text), state(SOLID))
+    found = check_geometry(plan(archetype=text, steps=NO_HANDLE_STEPS),
+                           state(SOLID))
     check(f"  ...but {why} still blocks", "D3" in blocking(found))
 
 # And the finding no longer talks about mugs at a part that is not one: it
@@ -1757,7 +1781,8 @@ for why, text in (("a grip hole", "a grip hole cut through the side wall"),
 # a loop in it. "the difference between a mug and a mug-shaped object" and
 # "check that the handle arc's two ends" both read as a copy-paste to whoever
 # is holding a tape dispenser, and both assume a SWEPT handle besides.
-tape = check_geometry(plan(archetype="a grip hole for one finger"),
+tape = check_geometry(plan(archetype="a grip hole for one finger",
+                           steps=NO_HANDLE_STEPS),
                       state(dict(SOLID, name="DispenserBlock")))
 d3 = [f.text for f in tape if f.code == "D3"]
 check("the finding names the feature the plan named",
@@ -1768,7 +1793,7 @@ for stock in ("mug", "handle arc"):
           not any(stock in t.lower() for t in d3), str(d3))
 
 section("D8 built — an overhang steeper than the process holds")
-PRINTED = plan(steps=DEFAULT_STEPS + ["5. FDM print it in PLA"])
+PRINTED = plan(steps=DEFAULT_STEPS + ["6. FDM print it in PLA"])
 steep = check_geometry(PRINTED, state({"max_overhang_deg": 90.0}))
 check("a 90 deg down-face on a printed part is reported", "D8" in advisory(steep))
 check("  ...never blocking — PROCESS_RULES says it needs SUPPORT, not that "
@@ -2438,4 +2463,191 @@ check("  ...and it is not blocking there either",
       not [f for f in _wired if f.blocking and "loose ends" in f.text])
 
 
-raise SystemExit(report(min_checks=416))
+section("D2 plan — a feature the SPEC asked for that no step builds")
+# `design_checks.py` read exactly two fields of the requirements spec: `part`,
+# to resolve the family, and `dimensions_mm`. `features` — the field carrying
+# what the user actually asked for beyond its size — was read by NOTHING, so a
+# planner could drop a hole the brief named and every measured check here would
+# pass the result. The only thing between that and a delivered part was the
+# reviewer CLAUDE.md records as having approved 12 of 12 logged plans.
+FEAT = design_checks._dropped_requirement_findings
+
+
+def spec(features, **rest):
+    return dict({"part": "Coffee mug", "features": features}, **rest)
+
+
+# The structured shape requirementsAgent's own worked example emits.
+DRAIN = {"type": "drainage hole", "diameter_mm": 5,
+         "positions_mm": [[20, 0], [-20, 0]]}
+dropped = FEAT(plan(), spec([DRAIN]))
+check("a spec feature no step mentions is reported", len(dropped) == 1)
+check("  ...as D2 — the part is not the object that was asked for",
+      dropped[0].code == "D2")
+check("  ...advisory, because the detector's false-positive rate is unmeasured",
+      not dropped[0].blocking)
+check("  ...quoting the entry, so the planner knows which one",
+      "drainage hole" in dropped[0].text)
+check("  ...and naming both signals it looked for",
+      "drainage" in dropped[0].text and "20" in dropped[0].text)
+
+# EITHER SIGNAL IS ENOUGH TO STAY QUIET, and both halves have to be exercised:
+# a check that only ever matched on words would pass every case written with
+# matching numbers in it, and the other way round.
+check("a step that names the feature silences it",
+      FEAT(plan(steps=DEFAULT_STEPS + ["6. drill the drainage holes"]),
+           spec([DRAIN])) == [])
+check("a step that states its size silences it too",
+      FEAT(plan(steps=DEFAULT_STEPS + ["6. two bores 20 mm off the axis"]),
+           spec([DRAIN])) == [])
+check("  ...and so does a PARAMETER, which is a commitment in its own right",
+      FEAT(plan(params=[("drain_dia", 5)]), spec([DRAIN])) == [])
+check("a plan that shares neither is what gets reported",
+      len(FEAT(plan(), spec([DRAIN]))) == 1)
+
+# THE BAR: an entry is judged only when it both NAMES something and SIZES it.
+# That is where the safety comes from — see the docstring. A requirement with no
+# number cannot be told apart from one a plan satisfies without saying so.
+check("a feature with no size is not judged",
+      FEAT(plan(), spec([{"type": "drainage hole"}])) == [])
+check("a bare number with no noun is not judged",
+      FEAT(plan(), spec([{"diameter_mm": 5}])) == [])
+check("an empty features list says nothing", FEAT(plan(), spec([])) == [])
+check("no spec at all says nothing", FEAT(plan(), None) == [])
+check("a spec whose features are not a list does not raise",
+      isinstance(FEAT(plan(), {"features": 42}), list))
+
+# A COUNT IS NOT A DIMENSION, and this is the case that caught it: `count: 2`
+# read as a size matched every plan of two or more steps, and the check went
+# silent on the very first defect it was pointed at.
+COUNTED = {"type": "drainage hole", "diameter_mm": 5, "count": 2}
+check("a quantity is not read as a size",
+      len(FEAT(plan(), spec([COUNTED]))) == 1)
+# And a step's own ordinal is not one either — "1." through "9." otherwise land
+# in every plan's numbers before it has said anything at all.
+check("a step's own ordinal is not read as a dimension",
+      len(FEAT(plan(steps=["1. parameters", "2. revolve", "3. shell",
+                           "4. sweep the handle", "5. fillet R2"]),
+               spec([{"type": "boss", "height_mm": 5}]))) == 1)
+
+# WORDS COME FROM THE STRING VALUES, never the keys: matching a plan against
+# `diameter_mm` is matching it against this system's own schema, and the plan
+# would have to have adopted the spec's field names to score.
+# The first version of this case asked whether a plan echoing `diameter_mm` and
+# `positions_mm` silenced the check, and passed with the mutation in: every word
+# in those two keys is in the stoplist already, so it proved nothing. It needs a
+# key whose word is NOT stopped and which the plan happens to use.
+SPACED = {"type": "drainage hole", "spacing_mm": 40}
+check("a plan sharing nothing with the entry is reported",
+      len(FEAT(plan(steps=DEFAULT_STEPS + ["6. check the spacing of the ribs"]),
+               spec([SPACED]))) == 1)
+check("  ...so the spec's own KEY names are not the vocabulary — only its "
+      "string values are",
+      "spacing" not in design_checks._requirement_signals(SPACED)[0])
+
+# `constraints` WAS TRIED AND IS NOT READ. The first spec this was driven
+# against said "must hold at least 350 ml", and EXAMPLE_PLAN — whose step 2
+# states 368 ml — was reported for dropping it: 368 is not 350 and the plan
+# never writes "hold". Number equality cannot decide an inequality, and a check
+# that reports a fault in correct work is the failure this file guards hardest
+# against.
+check("a constraint is not judged by this method",
+      FEAT(plan(), {"part": "Coffee mug",
+                    "constraints": ["must hold at least 350 ml"]}) == [])
+
+section("D2 plan — a feature without which the object is not that object")
+# PROPORTION_LIBRARY states it outright and, until now, only in prose: "a mug
+# has a handle and a flat base". A mug plan with no handle is hollow, upright,
+# in proportion, correctly walled and correctly filleted, and every other check
+# in this file passes it.
+FAM = design_checks._family_feature_findings
+
+
+def famcheck(p, requirements=None):
+    hit = design_checks.resolve_family(
+        p["design_intent"].get("archetype"),
+        design_checks._spec_part(requirements))
+    name, fam = hit if hit else (None, None)
+    return FAM(p, requirements, name, fam)
+
+
+handleless = famcheck(plan(steps=NO_HANDLE_STEPS))
+check("a mug plan with no handle step is reported", len(handleless) == 1)
+check("  ...as an advisory D2",
+      handleless[0].code == "D2" and not handleless[0].blocking)
+check("  ...naming the family and the word it looked for",
+      "Coffee mug" in handleless[0].text and "handle" in handleless[0].text)
+check("the default mug fixture, which HAS a handle step, is silent",
+      famcheck(plan()) == [])
+check("a parameter is enough — the plan has decided there is one",
+      famcheck(plan(steps=NO_HANDLE_STEPS,
+                    params=[("handle_span", 66)])) == [])
+
+# THE SYNONYMS ARE WIDE ON PURPOSE. Going quiet costs a finding; firing on a
+# plan that builds exactly what it promised costs a correct plan a round.
+for word in ("grip", "loop", "ear"):
+    check(f"  ...and so is a step calling it a {word!r}",
+          famcheck(plan(steps=NO_HANDLE_STEPS + [f"5. sweep the {word}"])) == [])
+
+# THE NEGATION GUARD — the one false positive with a plausible brief behind it.
+for why, requirements in (
+        ("a handleless mug", {"part": "Handleless coffee mug"}),
+        ("a mug with no handle",
+         {"part": "Coffee mug", "constraints": ["no handle — it is a beaker"]}),
+        ("a mug without a handle",
+         {"part": "Coffee mug", "assumptions": ["built without a handle"]}),
+):
+    check(f"{why} is not reported for lacking one",
+          famcheck(plan(steps=NO_HANDLE_STEPS), requirements) == [],
+          str(famcheck(plan(steps=NO_HANDLE_STEPS), requirements)))
+check("  ...but a plain mug spec does not silence it",
+      len(famcheck(plan(steps=NO_HANDLE_STEPS), {"part": "Coffee mug"})) == 1)
+
+# A family with no declared features, and no family at all, are both silent.
+check("a bowl has no defining feature in the table, so nothing is claimed",
+      famcheck(plan(archetype="Serving bowl", steps=NO_HANDLE_STEPS)) == [])
+check("an object with no family entry is never judged",
+      famcheck(plan(archetype="An L-bracket with a gusset",
+                    steps=NO_HANDLE_STEPS)) == [])
+check("a phone stand with no slot is reported",
+      len(famcheck(plan(archetype="A phone stand", steps=NO_HANDLE_STEPS))) == 1)
+check("  ...and one with a cradle is not",
+      famcheck(plan(archetype="A phone stand",
+                    steps=NO_HANDLE_STEPS + ["5. cut the cradle"])) == [])
+
+# THE FALSE-POSITIVE SWEEP, which is the larger half. The record is gitignored
+# and absent from this checkout, so the replay CLAUDE.md asks for could not be
+# made; what stands in its place is every corner of every family range in this
+# module driven through both new checks with a plan that builds what its family
+# requires. Weaker, and it should be read as such.
+_sweep = 0
+for _name, _fam in FAMILIES.items():
+    _dia = _fam.dia or (60, 60)
+    _hi = _fam.height or (60, 60)
+    for _d in _dia:
+        for _h in _hi:
+            _p = plan(archetype=_name, envelope=(_d, _d, _h),
+                      steps=DEFAULT_STEPS + ["6. cut the cradle slot"])
+            _sweep += 1
+            check(f"{_name} at {_d:g} x {_h:g}: no requirement finding",
+                  famcheck(_p) == [] and FEAT(_p, {"part": _name}) == [],
+                  str(famcheck(_p) + FEAT(_p, {"part": _name})))
+check("the sweep actually ran over every family", _sweep == 4 * len(FAMILIES),
+      f"{_sweep} corners")
+
+# THE CALL SITES, which every check above passes without — the same miss this
+# file records for the settled-row chip at `_settle`.
+_via_plan = check_plan(plan(steps=NO_HANDLE_STEPS), spec([DRAIN]))
+check("check_plan runs the spec-feature check",
+      any("spec lists this feature" in f.text for f in _via_plan),
+      str([f.text[:50] for f in _via_plan]))
+check("check_plan runs the defining-feature check",
+      any("mentions a handle" in f.text for f in _via_plan),
+      str([f.text[:50] for f in _via_plan]))
+check("  ...and neither blocks a build",
+      not [f for f in _via_plan if f.blocking
+           and ("spec lists this feature" in f.text
+                or "mentions a handle" in f.text)])
+
+
+raise SystemExit(report(min_checks=470))

@@ -2206,6 +2206,171 @@ review, and `analysisAgent` and `critiqueAgent` have between them run on two
 builds in the whole record — so the aesthetic half is still bottlenecked on the
 loop closing, not on anything in `design_checks.py`.
 
+## Every check measured the part that got built. Nothing asked whether it was the part that was ASKED for
+
+`requirementsAgent` produces a six-field spec — `part`, `process`,
+`dimensions_mm`, `features`, `constraints`, `assumptions` — and its own
+contract says `features` carries *"each hole, slot, pocket, boss, fillet,
+chamfer, wall, with its size and position in mm"*. That is the structured list
+of everything the user asked for beyond how big the thing is.
+
+**`design_checks.py` read two of those six fields.** `part`, to resolve the
+family, and `dimensions_mm`, in `_spec_conflict_findings`. A grep for
+`"features"` in that file returned **nothing**, and so did `"constraints"`.
+
+So a brief saying *"a mug with two Ø5 drainage holes in the base"* became a
+spec entry naming them, the planner could drop them, and **every measured check
+in this file passes the result** — it is hollow, it stands, it is in
+proportion, its wall prints, its handle joins and bites, its cavity holds
+enough, its edges are broken, its silhouette was really built, its signature is
+dimensioned and in the steps. The part is flawless and it is not the object
+that was requested. The only thing between that and a delivered part was
+`designReviewAgent`, which this file records as having approved 12 of 12 logged
+plans, 11 with zero issues and near-identical wording.
+
+**And the same hole was open one level up, in the knowledge.**
+`PROPORTION_LIBRARY` ends with a paragraph in capitals — *"DEFINING FEATURES
+ARE NOT OPTIONAL. Each family has features without which the object is not that
+object: a mug has a handle and a flat base, a vase has an opening, a bracket has
+mounting holes, a lid has a lip. If the brief names the object, those features
+are required even when the brief never lists them — and if the brief names one
+explicitly, dropping it is a build failure, not a simplification."* Nothing read
+it. By this file's own standing verdict that is a rule nothing enforces, and it
+is the same sentence `FAMILIES` exists to answer for dimensions: *"a rule only a
+model ever reads is a rule nothing enforces."* A mug plan with no handle step
+was a correctly-proportioned, correctly-walled, correctly-filleted, hollow,
+upright cylinder that passed everything.
+
+`_dropped_requirement_findings` and `_family_feature_findings` close both, and
+`Family.features` is the checkable form of that paragraph in the same way
+`FAMILIES`' ranges are the checkable form of the table above it.
+
+### What makes it safe, which is the whole of the work
+
+Nine things are load-bearing, and all 13 mutations of them fail
+`tests/test_design_checks.py` and `tests/test_knowledge_consistency.py`:
+
+- **TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT** — the rule
+  `_signature_findings` already uses, for its reason. The entry's words, matched
+  on a shared four-character prefix, and the entry's numbers, matched exactly.
+  Either alone fires on ordinary coincidence in the other direction: every plan
+  states sizes, so a shared 5 or 30 means nothing by itself, and a plan that
+  says "hole" about a different hole is not building this one. Only a plan
+  mentioning neither has dropped the requirement.
+- **AN ENTRY IS JUDGED ONLY WHEN IT BOTH NAMES SOMETHING AND SIZES IT**, and
+  that bar is where the safety comes from rather than being a convenience. It
+  is also exactly what the spec's own contract asks for. An entry stating
+  neither is a spec problem and this is not the check for it.
+- **`constraints` WAS TRIED AND IS NOT READ.** A constraint is a freeform
+  sentence and the useful ones are COMPARATIVE. The very first spec this was
+  driven against said *"must hold at least 350 ml"*, and `EXAMPLE_PLAN` — the
+  artifact this file holds up as correct, whose step 2 states 368 ml — was
+  reported for dropping it, because 368 is not 350 and the plan never writes the
+  word "hold". The non-comparative ones break the same way: a constraint naming
+  a 20 mm shaft is satisfied by a Ø20.4 bore, since `ASSEMBLY_FIT` puts 0.2 of
+  clearance per side on it, so **the number that satisfies the constraint is
+  deliberately not the number the constraint states**. Number equality cannot
+  decide either, and this was caught in the first smoke test rather than by
+  reasoning about it. `features` has none of that shape. Write the constraints
+  half when something can read an inequality, not before.
+- **A COUNT IS NOT A DIMENSION.** `{"type": "drainage hole", "diameter_mm": 5,
+  "count": 2}` states a 2, and so does every plan of two or more steps once the
+  rim is filleted R2 — so a quantity read as a size makes the number signal
+  match on nothing at all. **The check was silent on the very first defect it
+  was pointed at**, and only because of that. `_COUNT_KEYS` excludes them.
+- **A STEP'S OWN ORDINAL IS NOT ONE EITHER.** `_STEP_ORDINAL` strips it before
+  the plan's numbers are harvested; without that, a nine-step plan states 1
+  through 9 before it has said anything at all, and every small dimension in
+  every spec matched.
+- **WORDS COME FROM THE SPEC'S STRING VALUES, NEVER ITS KEYS.**
+  `diameter_mm` and `positions_mm` are this system's own schema, so matching a
+  plan against a key name is matching it against `agents/requirementsAgent.py` —
+  the plan would have to have adopted the spec's field names to score. The first
+  test written for this was **vacuous** and passed with the mutation in, because
+  every word in those two keys is in the stoplist already; the case that catches
+  it needs a key whose word is not stopped (`spacing_mm`) and which the plan
+  happens to use.
+- **THE PLAN'S VOCABULARY IS ITS STEPS AND PARAMETERS, NEVER ITS INTENT PROSE.**
+  A promise written in the intent that no step builds is the failure this file
+  records three times over — three vessel plans said the taper ran unbroken from
+  rim to foot and every one built a straight cylinder. Parameters count beside
+  the steps because a plan declaring `handle_span` has decided there is a
+  handle whatever its prose says.
+- **AN EXPLICIT NEGATION SILENCES THE FAMILY CHECK.** "A handleless mug" is a
+  real object and a real request, and reporting it is a fault found in correct
+  work. `_negated` reads the whole spec — the part line, the constraints and the
+  assumptions — for the suffix form, the bare negative and the preposition. The
+  synonym lists are deliberately WIDE (a plan saying "grip", "loop" or "ear"
+  anywhere is taken to have a handle) because going quiet costs a finding and
+  firing wrongly costs a correct plan a round.
+- **`Family.features` CARRIES ONLY WHAT THE PROSE ALREADY STATES**, and
+  `test_knowledge_consistency` holds every entry to a word the prose uses for
+  that family, either in its own row or in the DEFINING FEATURES sentence. Two
+  entries: the mug's handle, and the phone stand's slot — the only dimension in
+  that row describing what the object is FOR. The redundant ones are left out
+  ("a vase has an opening" is already D4 from two directions, and a second
+  finding for one root cause buries the fix), and so are the families whose
+  defining features the prose names but `FAMILIES` has no entry for: bracket,
+  lid, wall hook. The phone stand's front lip is deliberately absent too — a
+  stand without one is still a stand, and encoding it would be the invented
+  general rule this table exists to avoid, which has lost all seven times it has
+  been tried here.
+
+### The tier, and why it is not blocking
+
+**ADVISORY, and the tier is set by what is MEASURED rather than by what is
+certain.** The rule is instruction-following, not judgement — the spec is stated
+to be authoritative for WHAT to build, `_brief_block` tells every stage so, and
+`designPlannerAgent` is now told outright that every listed feature must appear
+in a step and that the harness checks it. That is precisely the argument that
+lets `_signature_findings` block a field with no runs behind it.
+
+What is missing is the other half of that argument. **That check was driven over
+148 field/plan pairs from the real record and fired on none**, and no equivalent
+replay could be made here: `self_correction_logs/` is gitignored and absent from
+this checkout, which is the ordinary case for a fresh clone. So the DETECTOR's
+false-positive rate is unknown, and a blocking finding on an unmeasured detector
+is the replan-spent-on-a-hypothesis this file refuses everywhere else. **Replay
+both checks over a real record and promote them if they come back silent.**
+
+What stands in its place is weaker and should be read as such: every corner of
+every family range in `test_design_checks`' existing sweep, driven through both
+checks with a plan that builds what its family requires, comes back silent.
+
+### The fixtures were resting on an incorrect plan
+
+`test_design_checks`' shared `plan()` helper defaults to a "Coffee mug"
+archetype, and `DEFAULT_STEPS` had **no handle step in it**. Its own comment
+says everything the helper returns has to be a correct plan, *"so a check firing
+on it is the check being wrong"* — and by `PROPORTION_LIBRARY`'s own sentence a
+mug plan without a handle is not correct. Three assertions demanding total
+silence on "a correct mug" had been resting on that, and the new check fired on
+all three the day it landed. `DEFAULT_STEPS` builds the handle now, stated in
+PROSE rather than in coordinates so `_handle_geometry` still finds no arc to
+judge — otherwise the attachment, opening and reach checks would put their
+findings into every case in the module.
+
+That change then exposed a second, sharper one. The `A GRIP IS NOT A LOOP`
+cases — is a thumb recess a loop, is a grip hole one — inherited
+`DEFAULT_STEPS`, so once it said "handle" their assertions were really about
+the steps and would have passed whatever the archetype said. They take
+`NO_HANDLE_STEPS` now, which is silent on the question, so the archetype is
+what they actually test. Both directions of that section were affected: the
+false-positive half started failing, and the **positive** half (a grip hole
+still blocks) would have started passing vacuously.
+
+### What this does not do
+
+It reads the features the spec LISTS and the ones the family cannot be without.
+A feature the user asked for that `requirementsAgent` never put in the array is
+invisible to it, and so is one the plan builds under a name sharing no word with
+the spec's. **The built side cannot help either**: this is not a defect any
+number the bridge exports can see — a mug with the drainage holes and one
+without have the same envelope, the same fill, the same footprint and the same
+stance, and the genus differs only when the missing feature happens to be a
+hole. The check has to be on the plan, at the gate, which is also where it costs
+no agent call and no build step.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing
