@@ -480,23 +480,99 @@ def _spec_part(requirements) -> str:
 _DIM_KEYS = ("dimensions_mm", "dimensions", "size_mm", "size", "overall_mm")
 
 
-def _dims_pinned(requirements) -> bool:
-    """Did the brief fix the part's size?
+#: A spec dimension that sizes ONE FEATURE rather than the part. None of these
+#: constrains the overall proportion, so none of them can make the proportion
+#: the user's call.
+_PER_FEATURE_DIM = re.compile(
+    r"wall|thick|fillet|chamfer|radius|corner|hole|bore|clear|gap|opening|"
+    r"section|pitch|slot|boss|rib|lip|groove|tolerance|draft|taper", re.I)
+
+#: The brief asking about SIZE without giving a number. Deliberately a short
+#: list of unambiguous size adjectives: the effect of a match is to SOFTEN a
+#: blocking finding, so a word wrongly included costs a catch and a word wrongly
+#: left out costs nothing but a note the planner can answer.
+_SIZE_WORD = re.compile(
+    r"\b(?:tall|short|tiny|big|bigger|large|larger|small|smaller|huge|giant|"
+    r"oversized|mini|miniature|compact|slim|narrow|wide|wider|deep|deeper|"
+    r"shallow|travel|jumbo|family[- ]siz|over[- ]?siz|under[- ]?siz)\w*\b",
+    re.I)
+
+#: A measurement in the user's own words — any number with a unit on it.
+_BRIEF_MEASUREMENT = re.compile(
+    r"\d[\d.]*\s*(?:mm|cm|m\b|in\b|inch|inches|\x22|ml\b|l\b|litre|liter)",
+    re.I)
+
+
+def _dims_pinned(requirements, brief=None) -> str:
+    """Did the USER fix the part's size? Returns the reason, or "" for no.
 
     PROPORTION_LIBRARY is explicit that "a dimension the user gave always
-    wins", so when the spec carries real numbers the family bands stop being
-    grounds for rejection and become notes. Without this, asking for a 200 mm
+    wins", so when the size is the user's choice the family bands stop being
+    grounds for rejection and become notes. Without that, asking for a 200 mm
     tall mug would be refused by the harness on the user's own instruction.
+
+    IT USED TO ANSWER A DIFFERENT QUESTION, AND THE ANSWER WAS ALMOST ALWAYS
+    YES. It returned True when ANY number appeared anywhere under any of
+    `_DIM_KEYS` — so a lone `wall_thickness: 3.5` pinned the part's
+    proportions. `requirementsAgent`'s contract makes `dimensions_mm`
+    mandatory and tells it to fill the numbers in from the family table when
+    the brief is silent, recording each one under `assumptions`; so on a real
+    run the spec always carried numbers, this always said yes, and **the one
+    blocking check on the part's overall proportion was disarmed on every run
+    that ever happened**. Driven against a realistic mug spec, a 300 x 300 x 95
+    envelope — H/Ø 0.32 against a band of 0.95-1.31 — came back as a NOTE.
+
+    Worse, it made the finding say something FALSE. "The brief pins the size,
+    so this is the user's call" reached the reviewer, the planner and the
+    builder about a brief that had said nothing about size at all, which is
+    the class of defect `test_contracts` exists for, arriving from inside a
+    measurement rather than from a prompt.
+
+    TWO NARROWINGS, and they are independent:
+
+    A PER-FEATURE SIZE PINS NOTHING. A wall thickness, a fillet radius, a hole
+    diameter constrain no overall proportion, so they cannot make one the
+    user's call. This one applies whether or not a brief is available, because
+    it is true either way.
+
+    AND THE USER HAS TO HAVE ASKED. The spec is not the user: most of what is
+    in `dimensions_mm` was chosen by an agent reading the same family table
+    this check measures against, so treating it as the user's instruction lets
+    the pipeline overrule the pipeline. When the brief is supplied it decides —
+    a measurement in it, or a plain size word ("a big mug", "a slim vase") is
+    enough. **The soft direction is the safe one here**, which is why the word
+    list is generous and why a brief that cannot be read at all falls back to
+    the old reading: a wrongly-softened finding costs a catch, and a wrongly
+    blocking one refuses a part the user asked for by name.
+
+    `brief=None` means the caller cannot say, and only the first narrowing
+    applies — so no caller that passes no brief starts blocking something it
+    did not block before.
     """
     if not isinstance(requirements, dict):
-        return False
+        return ""
+    overall = []
     for key in _DIM_KEYS:
         value = requirements.get(key)
-        values = (value.values() if isinstance(value, dict)
-                  else value if isinstance(value, (list, tuple)) else ())
-        if any(_number(v) for v in values):
-            return True
-    return False
+        if isinstance(value, dict):
+            pairs = value.items()
+        elif isinstance(value, (list, tuple)):
+            pairs = [("", v) for v in value]
+        else:
+            continue
+        for name, raw in pairs:
+            if _number(raw) and not _PER_FEATURE_DIM.search(str(name)):
+                overall.append(str(name) or "a size")
+    if not overall:
+        return ""
+    if brief is None:
+        return "the spec pins the size"
+    text = str(brief)
+    if _BRIEF_MEASUREMENT.search(text):
+        return "the brief gives the size"
+    if _SIZE_WORD.search(text):
+        return "the brief asks for a size"
+    return ""
 
 
 #: The two design modes a plan can be in. ORIGINAL is everything this system
@@ -854,7 +930,8 @@ def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def check_plan(plan: dict | None, requirements: dict | None = None,
-               *, evidenced: bool = False) -> list[Finding]:
+               brief: str | None = None, *,
+               evidenced: bool = False) -> list[Finding]:
     """Measure a plan against the design knowledge. Needs no Fusion, no render.
 
     This is the check the design gate never had. The gate is the only review
@@ -909,9 +986,16 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     # looked at. Nothing else — a plan simply DECLARING itself a replica
     # changes nothing here, which is what stops the mode being a free escape
     # from every proportion rule in the file.
+    #
+    # `_dims_pinned` returns the REASON rather than a bool, because the first
+    # of those two used to be asserted in words the run could not support: it
+    # said "the brief pins the size" about briefs that had never mentioned
+    # size. See its own docstring — it now takes the brief and answers whether
+    # the USER fixed the size, not whether the spec happens to carry a number.
     authority = ""
-    if _dims_pinned(requirements):
-        authority = "the brief pins the size, so this is the user's call"
+    given = _dims_pinned(requirements, brief)
+    if given:
+        authority = f"{given}, so this is the user's call"
     elif _fidelity(intent) == "replica" and evidenced:
         authority = ("this plan is a REPLICA and the run holds evidence about "
                      "the object itself, which outranks the family table")
@@ -937,6 +1021,9 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _member_findings(plan)
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
+    findings += _dropped_requirement_findings(plan, requirements)
+    findings += _family_feature_findings(plan, requirements,
+                                         fam_name, fam)
     findings += _self_consistency_findings(plan, intent, envelope)
     findings += _action_findings(plan)
     findings += _clearance_findings(plan)
@@ -2277,12 +2364,19 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
                 f"Across-dimension {across:g} mm is outside the {fam_name} range "
                 f"of {fam.dia[0]:g}–{fam.dia[1]:g} mm.",
                 blocking=False))
-        return findings
+        # A family that states RANGES has endorsed a shape and the cube rule
+        # must yield to it. One that states none has endorsed nothing — the
+        # feature-only entries (a hook, a bracket, a lid) exist to say what the
+        # object cannot be without and deliberately claim no dimension — so
+        # falling through here is what stops adding such an entry silently
+        # switching a check off for that object.
+        if band is not None or fam.height or fam.dia:
+            return findings
 
-    # PROPORTION's accidental-cube rule, applied only to an object no family
-    # covers. A mug at Ø95 x H90 is three dimensions within 10% AND a legal
-    # Coffee mug entry, so the rule has to yield to the table exactly as the
-    # stability and wall rules already do.
+    # PROPORTION's accidental-cube rule, applied only to an object whose family
+    # entry endorses no shape. A mug at Ø95 x H90 is three dimensions within
+    # 10% AND a legal Coffee mug entry, so the rule has to yield to the table
+    # exactly as the stability and wall rules already do.
     if not pinned:
         dims = sorted((width, depth, height))
         if dims[2] > 0 and (dims[2] - dims[0]) / dims[2] <= 0.10:
@@ -2405,6 +2499,298 @@ def _spec_conflict_findings(plan, requirements) -> list[Finding]:
             f"mentions the difference, so the part would be built to a number "
             f"no stage agreed. Use {want:g}, or state in the plan why the spec "
             f"is wrong.",
+            blocking=False))
+    return findings
+
+
+#: Words a requirement uses to STATE itself rather than to name what it asks
+#: for — modals, and the bookkeeping vocabulary of a spec entry.
+#:
+#: A SEPARATE LIST, not additions to `_SIGNATURE_STOP`. That one is measured —
+#: 148 field/plan pairs across the whole record, 0 fired — and CLAUDE.md's rule
+#: for it is that every word struck off is a chance to go quiet on a plan that
+#: dropped something. Adding to it here would re-tune a check nobody asked to
+#: re-tune, so the signature screen is left exactly as it was.
+_REQUIREMENT_STOP = _SIGNATURE_STOP | frozenset("""
+must shall should will would can could may might need needs needed
+require requires required requirement requirements ensure ensures
+has have had having include includes included containing contains
+support supports supported user users spec specification specified stated
+type types kind position positions located location value values per
+""".split())
+
+
+#: A step's own ordinal — "1. ", "2) " — which is bookkeeping and not a
+#: dimension of anything.
+#:
+#: Load-bearing rather than tidy. `_dropped_requirement_findings` goes silent
+#: whenever a requirement's number appears anywhere in the plan, and a plan of
+#: nine steps states 1 through 9 before it has said anything at all. A spec
+#: entry carrying a count ("2 drainage holes") therefore matched EVERY plan
+#: with a second step, which is every plan — the check was silent on the first
+#: defect it was pointed at, and only because of its own line numbering.
+_STEP_ORDINAL = re.compile(r"^\s*\d+\s*[.):]\s*")
+
+
+#: Spec keys whose value counts something rather than measuring it.
+_COUNT_KEYS = frozenset(
+    "count quantity qty number num n how_many howmany instances".split())
+
+
+def _requirement_signals(entry) -> tuple[set[str], set[float]]:
+    """One spec entry, as the words it names and the numbers it commits to.
+
+    A spec entry is a string or an object — `requirementsAgent`'s own worked
+    example emits ``{"type": "hole", "diameter_mm": 4, "positions_mm": [[15,
+    0], [-15, 0]]}`` — so both shapes are read, and nested lists with them.
+
+    WORDS COME FROM THE STRING VALUES ONLY; numbers come from everywhere.
+    `diameter_mm` and `positions_mm` are this system's own schema rather than
+    anything a plan would ever write, so matching a plan against a key name is
+    matching it against `agents/requirementsAgent.py` — the plan would have to
+    have adopted the spec's field names to score, which is not what is being
+    asked. `type` and `position` are in the stoplist above for the same reason,
+    since a string entry can spell them out.
+    """
+    strings: list[str] = []
+    numbers: set[float] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                # A COUNT IS NOT A DIMENSION. "2 drainage holes" states a 2,
+                # and so does every plan of two or more steps once the rim is
+                # filleted R2 — so a quantity read as a size makes the number
+                # signal match on nothing at all and the whole entry go quiet.
+                # The first defect this check was pointed at escaped exactly
+                # that way.
+                if str(key).strip().lower() in _COUNT_KEYS:
+                    continue
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value)
+        elif isinstance(node, bool):
+            pass
+        elif isinstance(node, str):
+            strings.append(node)
+            numbers.update(_numbers(node))
+        elif isinstance(node, (int, float)):
+            numbers.add(float(node))
+
+    walk(entry)
+    words = set()
+    for text in strings:
+        words |= {w for w in _content_words(text)
+                  if w not in _REQUIREMENT_STOP}
+    return words, numbers
+
+
+def _plan_vocabulary(plan) -> tuple[set[str], set[float]]:
+    """Everything the plan actually COMMITS TO BUILDING — steps and parameters.
+
+    The four prose fields of `design_intent` are deliberately excluded, and
+    that exclusion is the whole check. A promise written in the intent that no
+    step builds is the failure this file records three times over: three vessel
+    plans said "the taper runs unbroken from rim to foot" and every one built a
+    straight cylinder, because the sentence was in the intent and the number
+    was in nobody's step. `_signature_findings` reads the steps for the same
+    reason, and this is that rule applied to what the USER asked for rather
+    than to what the planner offered.
+
+    Parameters count alongside the steps because a parameter is a commitment in
+    its own right: a plan that declares `handle_span` has decided there is a
+    handle, whatever its prose says, and the steps that consume it are written
+    against that name.
+    """
+    parts = [_STEP_ORDINAL.sub("", line)
+             for line in _steps_text(plan).splitlines()]
+    raw = (plan or {}).get("parameters")
+    if isinstance(raw, list):
+        for param in raw:
+            if isinstance(param, dict):
+                parts.append(str(param.get("name") or ""))
+                parts.append(str(param.get("description") or ""))
+    joined = " ".join(parts)
+    numbers = _numbers(joined)
+    for _name, value in _parameters(plan):
+        numbers.add(value)
+    return _content_words(joined), numbers
+
+
+def _requirement_list(requirements, key) -> list:
+    """The spec's *key* as a list, whatever shape it arrived in."""
+    if not isinstance(requirements, dict):
+        return []
+    raw = requirements.get(key)
+    if isinstance(raw, (list, tuple)):
+        return list(raw)
+    if isinstance(raw, dict):
+        return [{k: v} for k, v in raw.items()]
+    if isinstance(raw, str) and raw.strip():
+        return [raw]
+    return []
+
+
+def _dropped_requirement_findings(plan, requirements) -> list[Finding]:
+    """A feature the SPEC asked for that the plan never builds.
+
+    `design_checks.py` reads exactly two fields of the requirements spec:
+    `part`, to resolve the family, and `dimensions_mm`, in
+    `_spec_conflict_findings`. `features` and `constraints` — the two fields
+    that carry what the user actually asked for beyond its size — were read by
+    NOTHING. So `requirementsAgent` would resolve "a mug with a drainage hole
+    in the base" into a structured entry, the planner could drop the hole, and
+    every measured check in this file would pass the result: it is hollow, it
+    stands, it is in proportion, its handle joins, its edges are broken. The
+    only thing between that and a delivered part was `designReviewAgent`, which
+    CLAUDE.md records as having approved 12 of 12 logged plans.
+
+    `_brief_block` already tells every stage that the spec is authoritative for
+    WHAT to build. This is the first thing that checks it.
+
+    ONLY AN ENTRY THAT NAMES SOMETHING AND SIZES IT IS JUDGED, and that bar is
+    where the safety comes from rather than being a convenience. A constraint
+    like "symmetric about the long axis" carries no number, and a plan can obey
+    it perfectly without ever writing the word — reporting that is a fault
+    found in correct work, which is the failure this file guards hardest
+    against. It is also exactly what the spec's own contract asks for: "each
+    hole, slot, pocket, boss, fillet, chamfer, wall — WITH ITS SIZE AND
+    POSITION in mm". An entry that states neither is a spec problem, not a plan
+    problem, and this is not the check for it.
+
+    TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT — the rule
+    `_signature_findings` already uses, for its reason. Either alone fires on
+    ordinary coincidence in the other direction: every plan states sizes, so
+    a shared 4 or 30 means nothing on its own, and a plan that says "hole"
+    about a different hole is not building this one. A plan that mentions
+    neither the words nor the numbers of a requirement has dropped it.
+
+    `constraints` WAS TRIED AND IS NOT READ, and the reason is a false positive
+    this method cannot avoid rather than a gap left for later. A constraint is
+    a freeform sentence and most of the useful ones are COMPARATIVE: the very
+    first spec this was driven against said "must hold at least 350 ml", and
+    `EXAMPLE_PLAN` — the artifact this file holds up as correct, and whose step
+    2 states 368 ml — was reported for dropping it, because 368 is not 350 and
+    the plan never writes the word "hold". The same shape breaks the
+    non-comparative ones: a constraint naming a 20 mm shaft is satisfied by a
+    Ø20.4 bore, since `ASSEMBLY_FIT` puts 0.2 of clearance per side on it, so
+    the number that satisfies the constraint is deliberately NOT the number the
+    constraint states. Number equality cannot decide either case, and a check
+    that reports a fault in correct work is the failure this file guards
+    hardest against. `features` has none of that: `requirementsAgent`'s own
+    contract makes each entry a THING with a size, which is exactly what this
+    can match. Write the constraints half when something can read an
+    inequality, not before.
+
+    ADVISORY, and the tier is set by what is measured rather than by what is
+    certain. The RULE is instruction-following, not judgement — the spec is
+    stated to be authoritative, and the planner is now told outright that every
+    listed feature must appear in its steps — which is the same argument that
+    lets `_signature_findings` block a field with no runs behind it. What is
+    missing is the other half of that argument: that check was driven over 148
+    field/plan pairs from the real record and fired on none, and no equivalent
+    measurement could be made here, because `self_correction_logs/` is
+    gitignored and absent from this checkout. So the DETECTOR's false-positive
+    rate is unknown, and a blocking finding on an unmeasured detector is the
+    replan-spent-on-a-hypothesis this file refuses everywhere else. Replay it
+    over a real record and promote it if it comes back silent.
+    """
+    findings: list[Finding] = []
+    plan_words, plan_numbers = _plan_vocabulary(plan)
+
+    for entry in _requirement_list(requirements, "features"):
+        words, numbers = _requirement_signals(entry)
+        # Judged only when it both names something and sizes it. See above.
+        if not words or not numbers:
+            continue
+        if _shares_a_word(words, plan_words) or (numbers & plan_numbers):
+            continue
+        quoted = json.dumps(entry, default=str)
+        if len(quoted) > 160:
+            quoted = quoted[:157] + "..."
+        findings.append(Finding(
+            "D2",
+            f"The requirements spec lists this feature and no step or "
+            f"parameter in this plan mentions it: {quoted}. Nothing in the "
+            f"plan shares a word with it ({', '.join(sorted(words))}) and "
+            f"nothing in the plan states any of its numbers "
+            f"({', '.join(f'{n:g}' for n in sorted(numbers))}), so the part as "
+            f"planned does not have it. The spec decides WHAT to build — every "
+            f"stage is told so. Add the step that builds it, or state in the "
+            f"plan why it is not buildable and what replaces it.",
+            blocking=False))
+    return findings
+
+
+def _negated(word: str, text: str) -> bool:
+    """Did the brief or the spec ask for this feature to be ABSENT?
+
+    "A handleless mug" and "a mug, no handle" are both perfectly good briefs,
+    and reporting either as a mug missing its handle is a fault found in
+    correct work. Three forms, because those are the three a person writes:
+    the suffix, the bare negative, and the preposition.
+    """
+    escaped = re.escape(word)
+    return bool(re.search(
+        rf"\b{escaped}s?[- ]?(?:less|free)\b"
+        rf"|\b(?:no|without|not?)\s+(?:a\s+|an\s+|any\s+)?(?:\w+\s+){{0,2}}"
+        rf"{escaped}s?\b",
+        text, re.I))
+
+
+def _family_feature_findings(plan, requirements, fam_name,
+                             fam) -> list[Finding]:
+    """A feature without which the object is not that object.
+
+    `PROPORTION_LIBRARY` states this outright — "Each family has features
+    without which the object is not that object: a mug has a handle and a flat
+    base ... If the brief names the object, those features are required even
+    when the brief never lists them" — and for as long as it said so, nothing
+    read it. That is this file's own standing verdict on any rule that lives
+    only in a prompt. A mug plan that never mentions a handle is a hollow,
+    upright, correctly-proportioned, correctly-walled, correctly-filleted
+    cylinder, and every check here passes it.
+
+    IT IS THE FAMILY'S FEATURE, NOT AN INVENTED ONE. `Family.features` carries
+    only what the prose already states, and `test_knowledge_consistency` holds
+    each entry to a word the prose uses for that family — so this cannot become
+    the general rule inferred over the family table that has lost every one of
+    the seven times it has been tried here.
+
+    AN EXPLICIT NEGATION SILENCES IT, and that is the one false positive with a
+    plausible brief behind it: "a handleless mug" is a real object and a real
+    request. `_negated` reads the whole spec, since that is where a brief's own
+    words survive — the part line, the constraints and the assumptions.
+
+    ADVISORY, for `_dropped_requirement_findings`' reason and not a weaker one:
+    the rule is as certain as anything in this file, and the false-positive
+    rate of the DETECTOR is what has not been measured, because the record is
+    gitignored and absent here. The synonym lists are what would have to be
+    checked, and they are deliberately wide — a plan that says "grip" or "loop"
+    anywhere is taken to have a handle — because going quiet is the direction
+    that costs a finding and firing wrongly is the direction that costs a
+    correct plan a round.
+    """
+    if fam is None or not getattr(fam, "features", ()):
+        return []
+    spec_text = json.dumps(requirements or {}, default=str)
+    plan_words, _numbers_unused = _plan_vocabulary(plan)
+    findings: list[Finding] = []
+    for names in fam.features:
+        if _shares_a_word(set(names), plan_words):
+            continue
+        if any(_negated(name, spec_text) for name in names):
+            continue
+        findings.append(Finding(
+            "D2",
+            f"This plan is a {fam_name} and no step or parameter in it "
+            f"mentions a {names[0]} — nothing in the plan shares a word with "
+            f"any of {', '.join(names)}. The design knowledge names it as a "
+            f"feature the object is not that object without, so a part built "
+            f"from this plan would measure correctly and not be a "
+            f"{fam_name.lower()}. Add the step that builds it, or state in the "
+            f"spec that this one is deliberately without one.",
             blocking=False))
     return findings
 
@@ -3910,10 +4296,19 @@ _NOTE_ACTION = {
                  "everything else you can see."),
     "builder": ("NOTE lines are evidence, not verdicts — weigh them with "
                 "everything else you can see."),
-    "planner": ("NOTE lines are not blocking, but each is a number in your own "
-                "plan that disagrees with another number in it. Fixing one "
-                "costs a word; leaving it means the built part and the plan "
-                "describe different objects."),
+    # This used to say every NOTE was "a number in your own plan that disagrees
+    # with another number in it", which was true of the self-consistency
+    # findings it was written for and of nothing else. `_spec_conflict_findings`
+    # already compared the plan against the SPEC rather than against itself, and
+    # `_dropped_requirement_findings` reports something the plan does not
+    # contain at all — a claim about the harness that is not true is exactly
+    # what `test_contracts` exists to catch, one prompt over.
+    "planner": ("NOTE lines are not blocking, and each is something in your "
+                "own plan that disagrees with something else you have been "
+                "given — another number in the plan, a dimension the spec "
+                "pins, or a feature it asked for that no step builds. Fixing "
+                "one costs a word; leaving it means the built part and the "
+                "plan describe different objects."),
 }
 
 

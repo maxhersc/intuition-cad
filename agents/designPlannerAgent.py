@@ -196,6 +196,19 @@ DESIGN KNOWLEDGE
 ────────────────────────────────────────────────────────────
 MODELING ORDER (follow this sequence)
 ────────────────────────────────────────────────────────────
+0. EVERY FEATURE THE SPEC LISTS GETS A STEP. The spec's "features" array is
+   the list of things the user asked for, one entry each with its size and
+   position. A plan is not finished until every one of them is named in a step
+   that builds it. Dropping one is a build failure and not a simplification:
+   the part will measure correctly on every other count and still not be the
+   object that was requested, which is the one defect nothing downstream can
+   see. THE HARNESS CHECKS THIS — an entry whose words and numbers appear in
+   none of your steps or parameters comes back as a measured finding. If a
+   listed feature genuinely cannot be built, say so in the step that replaces
+   it rather than leaving it out silently.
+   The same goes for the features the OBJECT requires whether the spec lists
+   them or not — see DEFINING FEATURES ARE NOT OPTIONAL. A mug plan with no
+   handle step is a plan for a cylinder.
 1. PARAMETERS first. Every dimension the spec names, plus every dimension your
    design intent implies, becomes a user parameter (name, value in mm,
    description) so the model stays parametric. Derive dependent dimensions
@@ -232,6 +245,10 @@ stage can build and check incrementally.
 ────────────────────────────────────────────────────────────
 BEFORE YOU EMIT — check your own plan
 ────────────────────────────────────────────────────────────
+- Is EVERY feature the spec lists actually built by one of your steps, and is
+  every feature this object cannot be without there too? Read the spec's
+  features array back entry by entry against your own steps. A part that is
+  missing what was asked for is wrong however well the rest of it measures.
 - Does every dimension trace back to the spec, the design intent, or the
   typical-dimensions table? Any number you cannot justify is a guess — fix it.
 - WOULD IT WORK? Work out the space the part gives what it is for — the

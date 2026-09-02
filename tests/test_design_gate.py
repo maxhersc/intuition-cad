@@ -592,5 +592,56 @@ check("  ...and so is a plan that names no mode at all",
       any("H/Ø" in f.text and f.blocking for f in _found),
       str([f.text[:60] for f in _found]))
 
+section("the gate hands the USER'S BRIEF to the arithmetic, not just the spec")
+# `_dims_pinned` decides whether the family proportion band can BLOCK, and it
+# used to answer yes on any number anywhere in the spec — which
+# `requirementsAgent`'s contract guarantees there will be, because it is told to
+# fill the numbers in from the same table this check measures against. So the
+# one blocking check on the part's overall proportion was a note on every run
+# that has ever happened, and the note said "the brief pins the size" about
+# briefs that had never mentioned size.
+#
+# Every unit check for that lives in test_design_checks and passes with
+# `ctx.brief` dropped from the call site here, which is the miss CLAUDE.md
+# records for the settled-row chip at `_settle`. This drives the real gate.
+OVERSIZE = json.loads(json.dumps(PLAN))
+OVERSIZE["design_intent"]["envelope_mm"] = {"width": 300, "depth": 300,
+                                            "height": 95}
+SCRIPT["designReviewAgent"] = [{"thought": "looks fine", "tool": "verdict",
+                                "pass": True, "issues": []}]
+SCRIPT["designPlannerAgent"] = [PLAN]
+CALLS.clear()
+PROMPTS["designReviewAgent"] = []
+ctx.brief = "design a mug"                       # says nothing about size
+ctx.requirements = {"part": "mug",
+                    "dimensions_mm": {"dia": 300, "height": 95}}
+ctx.plan = {k: OVERSIZE[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+_seen = PROMPTS["designReviewAgent"][0] if PROMPTS["designReviewAgent"] else ""
+check("a 300 mm mug is BLOCKED when the brief never asked for a size",
+      "FAIL  D9" in _seen and "H/Ø" in _seen,
+      [ln for ln in _seen.splitlines() if "D9" in ln][:1])
+check("  ...and the reviewer's approval did not end the gate",
+      CALLS.count("designReviewAgent") > 1,
+      f"{CALLS.count('designReviewAgent')} gate calls")
 
-raise SystemExit(report(min_checks=67))
+# ...and the other direction, which is what the softening exists for: the same
+# plan when the user asked for it by name must NOT be refused.
+SCRIPT["designReviewAgent"] = [{"thought": "looks fine", "tool": "verdict",
+                                "pass": True, "issues": []}]
+CALLS.clear()
+PROMPTS["designReviewAgent"] = []
+ctx.brief = "design a really big mug"
+ctx.plan = {k: OVERSIZE[k] for k in ("design_intent", "parameters", "steps")}
+ctx.design_notes = []
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+_soft = PROMPTS["designReviewAgent"][0] if PROMPTS["designReviewAgent"] else ""
+check("the same plan is only a NOTE when the brief asks for a big one",
+      "NOTE  D9" in _soft and "FAIL  D9" not in _soft,
+      [ln for ln in _soft.splitlines() if "D9" in ln][:1])
+check("  ...so one gate call settles it", CALLS.count("designReviewAgent") == 1,
+      f"{CALLS.count('designReviewAgent')} gate calls")
+
+
+raise SystemExit(report(min_checks=85))

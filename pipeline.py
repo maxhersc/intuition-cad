@@ -2173,7 +2173,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # the only stage that can still change the part's form, and until now
         # it judged a plan's numbers entirely by reading them.
         findings = design_checks.check_plan(
-            ctx.plan, ctx.requirements,
+            ctx.plan, ctx.requirements, brief=ctx.brief,
             evidenced=ctx.has_reference_evidence())
         measured = design_checks.blocking_texts(findings)
         # A measurement that no longer fires is not a lapsed opinion, it is a

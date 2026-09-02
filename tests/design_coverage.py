@@ -70,14 +70,25 @@ COVERAGE = {
         "built: a solid base body whose bbox_fill lands ON a primitive "
         "constant (π/4 cylinder, 1.0 block) while the plan declared a taper — "
         "the silhouette was not built — and a FINISHED part still carrying no "
-        "more faces than a primitive while its plan declared a signature",
+        "more faces than a primitive while its plan declared a signature. And "
+        "the plainest half of all: the spec's own `features` list, and the "
+        "features a family cannot be without, checked against the steps — a "
+        "part missing what was asked for is not the object that was requested "
+        "however well everything present measures. Both advisory",
         "the quiet half of this defect is a part that is correct on every "
         "number and dull, and nothing measures dull. What is measured is that "
         "the plan COMMITTED to one differentiating feature and that the "
         "geometry gained something. Whether the feature was worth choosing is "
         "the judgement the vision review exists for; whether a HALF-built "
         "taper landed still needs an eye, since fill stops describing the "
-        "outline once the body is shelled",
+        "outline once the body is shelled. The completeness half is advisory "
+        "rather than blocking for a reason that is about the DETECTOR and not "
+        "the rule: the rule is instruction-following, which is what lets the "
+        "signature screen block with no runs behind it, but that screen was "
+        "driven over 148 field/plan pairs from the real record and fired on "
+        "none, and no equivalent replay could be made here because "
+        "self_correction_logs/ is gitignored and absent. Replay it and promote "
+        "it if it comes back silent",
     ),
     "D3 UNUSABLE": (
         MEASURED,
@@ -326,9 +337,35 @@ MEASURED_PROOF = {
             GOOD_PLAN, _state(base_footprint_mm2=0.0))),
         lambda: _codes(design_checks.check_geometry(GOOD_PLAN, _state())),
         "base_footprint_mm2"),
+    # DRIVEN WITH A SPEC AND A BRIEF, which is the shape a run produces and the
+    # shape this proof used to miss entirely. `check_plan(plan)` alone happens
+    # on no run: `stage_design_gate` always has `ctx.requirements`, and
+    # `requirementsAgent`'s contract makes `dimensions_mm` mandatory. For as
+    # long as `_dims_pinned` read any number there as the user pinning the
+    # size, this D9 was blocking in the proof and a NOTE in every run there had
+    # ever been — the proof and the runtime never met. The defective case now
+    # carries a realistic spec and a brief that says nothing about size.
     "D9 OFF-PROPORTION": (
-        lambda: _codes(design_checks.check_plan(_plan(GOOD_STEPS, (85, 85, 240)))),
-        lambda: _codes(design_checks.check_plan(GOOD_PLAN)),
+        # INTERSECTION, not union, and for the reason D4 above uses one: two
+        # independent narrowings keep this blocking on a real spec, and with `|`
+        # removing either one leaves the other supplying D9 and the proof passes
+        # vacuously. Confirmed by putting each back.
+        #   left  — a spec whose only number is a WALL THICKNESS, which pins no
+        #           proportion. No brief, so only that narrowing is in play.
+        #   right — overall dimensions, and a brief that never mentions size, so
+        #           only the "the user has to have asked" narrowing is in play.
+        lambda: _codes(design_checks.check_plan(
+            _plan(GOOD_STEPS, (85, 85, 240)),
+            {"part": "mug", "dimensions_mm": {"wall_thickness": 3.5}}))
+        & _codes(design_checks.check_plan(
+            _plan(GOOD_STEPS, (85, 85, 240)),
+            {"part": "mug", "dimensions_mm": {"dia": 85, "height": 240}},
+            "design a coffee mug")),
+        lambda: _codes(design_checks.check_plan(
+            GOOD_PLAN,
+            {"part": "mug", "dimensions_mm": {"dia": 85, "height": 95,
+                                              "wall_thickness": 3.5}},
+            "design a coffee mug")),
         "envelope"),
 }
 

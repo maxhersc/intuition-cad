@@ -443,7 +443,7 @@ user gave always wins; use these only where the brief is silent)
                   thickness, add a gusset once a leg exceeds 5 × thickness
   Enclosure / box wall 2–3, corner R3–8, lid lip 1.5 deep, boss OD = 2 × ID
   Coaster         Ø90–100, H6–10, 1 mm lip
-  Washer/spacer   ID = bolt Ø + 0.4, OD = 2 × ID
+  Washer/spacer   a central bore, ID = bolt Ø + 0.4, OD = 2 × ID
   Spur gear       module 1–2 printed, ≥ 12 teeth, face width 4–8
   Hinge           pin Ø3–5, knuckle length ≥ 10
 
@@ -497,6 +497,31 @@ class Family:
     *height* are the table's ranges; *ratio* overrides the H/Ø band derived
     from them, for a family whose diameter is defined relative to its height.
     *vessel* means a solid one is D4; *stands* means no flat base is D6.
+
+    *features* is the checkable form of PROPORTION_LIBRARY's DEFINING FEATURES
+    paragraph — "a mug has a handle and a flat base, a vase has an opening, a
+    bracket has mounting holes, a lid has a lip". That paragraph was prose only
+    for as long as it existed, which by this file's own argument means it was a
+    rule nothing enforced: a mug plan that never mentions a handle is hollow,
+    stands up, sits inside every proportion band and passes every check in
+    `design_checks.py`. Each entry is ONE required feature, written as the
+    words a plan might use for it; a plan mentioning any of them has it.
+
+    DELIBERATELY THIN, and the thinness is the rule rather than an omission.
+    Only what the prose already states is encoded — the DEFINING FEATURES
+    sentence itself, and a family row whose own numbers name a feature the
+    object cannot be without. `tests/test_knowledge_consistency.py` holds every
+    entry here to a word the prose actually uses for that family, so this
+    cannot grow into a second, invented table the way `PROPORTION_LIBRARY`
+    warns a general rule always does. The families whose defining features the
+    prose names but `FAMILIES` has no entry for — bracket, lid, wall hook — are
+    absent for that reason and not because they need none.
+
+    THE REDUNDANT ONES ARE LEFT OUT. "A vase has an opening" is already D4 from
+    two directions (`vessel=True` blocks a plan with no hollowing step, and
+    `top_opening_mm2` blocks a cavity that was shelled and never opened), and a
+    second finding for one root cause buries the fix under its own symptoms —
+    the argument `check_plan` already makes for a malformed intent.
     """
 
     keywords: tuple[str, ...]
@@ -506,6 +531,7 @@ class Family:
     ratio: tuple[float, float] | None = None
     vessel: bool = False
     stands: bool = False
+    features: tuple[tuple[str, ...], ...] = ()
 
     def ratio_band(self) -> tuple[float, float] | None:
         """The H/Ø range this family's own table entry permits.
@@ -546,6 +572,7 @@ KNOWN_OBJECTS: tuple[str, ...] = (
     "pen holder", "pencil holder", "phone stand", "phone holder", "wall hook",
     "hook", "knob", "drawer pull", "pull", "bracket", "enclosure", "housing",
     "box", "case", "coaster", "washer", "spacer", "gear", "hinge", "lid",
+    "bin",
 )
 
 
@@ -582,8 +609,14 @@ def describes(text: str) -> bool:
 #: nothing (its checks are skipped); one that resolves WRONGLY reports a fault
 #: in a correct part, so no keyword here is a guess at what a user might say.
 FAMILIES: dict[str, Family] = {
+    # The handle is the one defining feature in the prose that FAMILIES can
+    # actually check: the mug row states it twice over (handle opening, handle
+    # section) and the DEFINING FEATURES sentence names it outright. The other
+    # half of that sentence — "and a flat base" — is `stands=True`, which is
+    # already D6, so it is not repeated here.
     "Coffee mug":      Family(("mug",), dia=(80, 95), height=(90, 105),
-                              wall=(3, 6), vessel=True, stands=True),
+                              wall=(3, 6), vessel=True, stands=True,
+                              features=(("handle", "grip", "loop", "ear"),)),
     "Tumbler / cup":   Family(("tumbler", "cup"), dia=(70, 80), height=(100, 140),
                               wall=(2.5, 4), vessel=True, stands=True),
     "Bowl":            Family(("bowl",), dia=(140, 180), height=(60, 80),
@@ -600,9 +633,65 @@ FAMILIES: dict[str, Family] = {
     "Coaster":         Family(("coaster",), dia=(90, 100), height=(6, 10),
                               stands=True),
     "Knob":            Family(("knob",), dia=(25, 40), height=(15, 25)),
-    "Enclosure / box": Family(("enclosure", "housing", "box"), wall=(2, 3),
-                              vessel=True, stands=True),
-    "Phone stand":     Family(("phone stand", "phone holder"), stands=True),
+    "Enclosure / box": Family(("enclosure", "housing", "box", "case"),
+                              wall=(2, 3), vessel=True, stands=True),
+    # ── Entries that claim a defining FEATURE and no dimensions at all ──────
+    #
+    # ELEVEN OF THE 28 WORDS IN `KNOWN_OBJECTS` RESOLVED TO NOTHING, and that
+    # combination is a hole rather than a gap: `describes()` says yes, so
+    # `research.py` does not research the object, and `resolve_family` says no,
+    # so not one family check runs on it. A third of the vocabulary this file
+    # claims to describe reached the builder with no arithmetic floor under it
+    # at all.
+    #
+    # The comment above is still right that their DIMENSIONS are relational and
+    # do not belong here — a washer's OD is twice its ID at any size, and
+    # inventing a band for it would be the made-up rule this table keeps having
+    # to delete. But a dimension is not the only thing an entry can carry.
+    # DEFINING FEATURES ARE NOT OPTIONAL names a feature for most of them
+    # outright, and a feature is checkable without claiming a single number:
+    # these entries declare `features` and nothing else, so they can report a
+    # washer with no bore or a gear with no teeth and can report NOTHING about
+    # how big either one is.
+    #
+    # They come LAST because `resolve_family` keeps the first keyword of a
+    # given length, so "a box with a lid" stays an Enclosure rather than
+    # becoming a Lid. `stands` is False on all of them, which is also what they
+    # are: a hook, a bracket, a gear and a lid are mounted or seated, not stood
+    # up, and with a family resolved `_meant_to_stand` stops guessing from the
+    # intent's prose.
+    "Wall hook":       Family(("wall hook", "hook"),
+                              features=(("screw", "hole", "mounting",
+                                         "fixing"),)),
+    "Drawer pull":     Family(("drawer pull",),
+                              features=(("hole", "screw", "boss",
+                                         "mounting"),)),
+    "L-bracket":       Family(("bracket",),
+                              features=(("hole", "screw", "slot",
+                                         "mounting"),)),
+    "Washer/spacer":   Family(("washer", "spacer"),
+                              features=(("bore", "hole", "aperture"),)),
+    "Spur gear":       Family(("gear",), features=(("teeth", "tooth"),)),
+    "Hinge":           Family(("hinge",),
+                              features=(("pin", "knuckle", "barrel"),)),
+    "Lid":             Family(("lid",),
+                              features=(("lip", "rim", "flange", "skirt",
+                                         "groove"),)),
+    # The one vessel word the rubric's own D4 list names and the table could
+    # not resolve, so D4 was silent on every bin ever asked for. It claims that
+    # a bin is a vessel that stands, which is certain, and no dimension, which
+    # is the whole point of the block above.
+    "Bin":             Family(("bin",), vessel=True, stands=True),
+
+    # A stand with nothing to put the phone in is a wedge. The row's own
+    # numbers say so — "slot 12-16 wide (phone + case)" is the only dimension
+    # in it that describes what the object is FOR. The front lip the same row
+    # states is deliberately NOT here: it stops the phone sliding out and a
+    # stand without one is still a stand, so encoding it would be the invented
+    # general rule this table exists to avoid.
+    "Phone stand":     Family(("phone stand", "phone holder"), stands=True,
+                              features=(("slot", "channel", "cradle",
+                                         "groove", "recess"),)),
 }
 
 
@@ -757,33 +846,78 @@ never the bare fact that the part exists.
 EXAMPLES BY FAMILY — the KIND of move, never a menu to copy. Every one below
 refines the base form; none of them adds a second part. Pick one that
 suits this brief or invent a better one, then dimension it for THIS part.
-  Coffee mug     a recessed foot ring so it sits on a rim, not a full face; a
-                 flattened thumb rest on the top of the handle; a rim that
-                 thickens over the last 8-10 so the lip is comfortable; a foot
-                 recess matching the rim Ø so they stack
+
+EVERY ONE OF THEM CARRIES A SIZE, because a signature without one is rejected
+before the build starts — and most of the sizes are stated as a FRACTION of a
+dimension you have not chosen yet ("Ø0.65 x body", "R0.25 x width", "0.7 x
+height"). That is deliberate and it is what stops this being a menu: a
+relative figure cannot be pasted into a plan, it has to be resolved against
+the part you are actually designing, which is the same rule DERIVE EVERY
+DIMENSION states for every other number you write.
+  Coffee mug     a foot ring recessed 1.5 deep at Ø0.65 x body, so it sits on
+                 a rim and not a full face; a 12 x 20 flattened thumb rest on
+                 the top of the handle; a rim that thickens over the last 8-10
+                 so the lip is comfortable; a foot recess 2 deep matching the
+                 rim Ø so they stack
   Tumbler / cup  a fluted or knurled grip band round the middle (8-12 flutes,
-                 ~1.5 deep); a waist that narrows to hand width and flares
-                 again; a soft-square section so it does not roll off a desk
+                 ~1.5 deep); a waist narrowing to Ø0.85 x body over the middle
+                 40 and flaring back at the rim; a soft-square section, corners
+                 R0.25 x width, so it does not roll off a desk
   Bowl           a foot ring at Ø0.5 x body standing 3 clear of the surface; a
-                 rim rolled outward R3 for grip; a pouring lip cut into one side
-  Vase           a defined shoulder where the widest point steps in to the
-                 neck; vertical flutes running the full height; one asymmetric
-                 swell so it reads differently from each side
+                 rim rolled outward R3 for grip; a pouring lip 25 wide cut 6
+                 down into one side
+  Vase           a shoulder at 0.7 x height where the widest Ø steps in to the
+                 neck over 20; 12 vertical flutes 2 deep running the full
+                 height; ONE flute 10 wide and 3 deep run alone, so the
+                 silhouette changes as you walk past
   Bottle         a waisted grip zone at mid-height, Ø reduced ~8% over 60; one
-                 continuous shoulder radius from body to neck; a faceted base
-                 band that stops it rolling
-  Pen cup        an internal divider splitting long pens from short; a front
-                 wall cut down 20 so the short ones are reachable; a top face
-                 angled 10 deg
-  Coaster        a finger notch cut into the side so it lifts off a wet table;
-                 a 1 deep recessed well with a ledge for a cork insert; radial
-                 drainage flutes across the top face
-  Knob           6-12 flutes for grip; a dished top face for the thumb; a
-                 collar step at the base
-  Enclosure      a lip-and-groove joint so the lid self-locates; a patterned
-                 vent field on one face; a chamfered lead-in on the lid
-  Phone stand    a cable pass-through at the base of the cradle; a recessed pad
-                 in the cradle floor; an undercut ledge so the phone leans back
+                 continuous shoulder radius R0.5 x body from body to neck; a
+                 faceted base band, 12 flats 15 tall, that stops it rolling
+  Pen cup        an internal divider 2 thick at 0.4 x the bore, splitting long
+                 pens from short; a front wall cut down 20 so the short ones
+                 are reachable; a rim flaring out 6 over the top 15, so a
+                 pen drops in without being aimed
+  Coaster        a finger notch R8 cut into the side so it lifts off a wet
+                 table; a 1 deep recessed well with a ledge for a cork insert;
+                 8 radial drainage flutes 1 wide across the top face
+  Knob           6-12 flutes for grip; a top face dished R1.5 x knob Ø for the
+                 thumb; a collar step Ø +4 and 2 tall at the base
+  Enclosure      a lip-and-groove joint 1.5 deep with 0.2 clearance per side so
+                 the lid self-locates; a vent field of Ø3 holes on a 6 pitch
+                 across one face; a 45 deg x 1 chamfered lead-in on the lid
+  Phone stand    a 12 wide cable pass-through at the base of the cradle; a pad
+                 recessed 1 in the cradle floor; an undercut ledge with the
+                 front lip leaning 5 deg back, so the phone stays put
+  Wall hook      a lip turned up 8 at the tip so a strap cannot slide off; a
+                 keyhole slot 5 wide opening to 9 so it hangs on a screw
+                 already driven into the wall; a
+                 plate chamfered 2 all round so it sits flat to a skirting
+  Drawer pull    ends flaring 1.5 wider than the grip so the hand finds the
+                 centre without looking; a flat 4 wide milled along the top of
+                 the grip so it reads square from the front; a 0.5 relief under
+                 each foot so a painted face still seats flat
+  L-bracket      a gusset 0.6 x the leg, so the corner carries load without
+                 doubling the thickness everywhere; fixing holes slotted 6 long
+                 so the bracket can be trued after it is mounted; a 2 relief
+                 pocket in the inner corner so both faces seat flat
+  Washer/spacer  a 0.5 x 45 deg chamfer on the bore so it drops onto a bolt
+                 without catching; one face dished 0.3 so it acts as a spring
+                 under the head; a flat 0.1 x OD on the rim so it cannot spin
+  Spur gear      a hub 1.5 x the bore standing 4 proud, so the teeth are not
+                 the bearing surface; lightening holes on a 0.6 x root circle;
+                 a 0.4 chamfer on both tooth ends so it meshes without a
+                 lead-in being cut by hand
+  Hinge          knuckles alternating 3 : 2 so the leaves cannot be assembled
+                 the wrong way round; a 0.3 relief at each knuckle end so
+                 paint cannot bind it; a stop face that catches at 95 deg so
+                 the lid holds itself open
+  Lid            a thumb tab 15 wide standing 4 proud so it lifts one-handed;
+                 a 45 deg lead-in chamfer 1 deep on the skirt so it finds the
+                 box by touch; a top recessed 1 deep so lids stack without
+                 sliding off each other
+  Bin            a rim rolled R3 so the edge is comfortable to carry by; a foot
+                 recess 3 deep so it lifts off a wet floor; a hand-hole 90 x 30
+                 cut through each side wall
 
 For an object not listed, the move comes from what the object is FOR: what does
 the hand do with it, what does it stand on, what goes into it, and which single
@@ -904,6 +1038,15 @@ meets the spec but exhibits any of them is NOT done:
                    object better than the generic one — so check the part
                    actually HAS it. A signature promised and not built is this
                    defect, however well the rest measures.
+                   AND THE PLAINEST VERSION OF ALL: the part is missing
+                   something it was asked for. A feature the spec lists, a
+                   numbered constraint it states, or a feature without which
+                   the object is not that object — a mug with no handle, a
+                   bracket with no mounting holes, a stand with nothing to
+                   stand a phone in — is this defect however well everything
+                   present measures. See DEFINING FEATURES ARE NOT OPTIONAL.
+                   A part can be flawless and still not be the thing that was
+                   requested, and nothing else in this rubric asks that.
   D3 UNUSABLE      A grip, handle or opening a hand cannot actually use
                    (check it against the human-factors numbers).
   D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that

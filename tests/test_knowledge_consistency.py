@@ -256,7 +256,17 @@ def prose_range(entry, pattern):
 
 
 compared = 0
+dimensionless = 0
 for name, fam in DATA.items():
+    # A FEATURE-ONLY entry states no dimension at all, so there is nothing here
+    # to compare and no prose ROW it has to have — what it claims is a feature,
+    # and the section above holds that to the prose the agents are shown. Two of
+    # those rows carry a Ø that names a FEATURE and not the part ("grip Ø12–16"
+    # on a drawer pull, "pin Ø3–5" on a hinge); reading it as the family's own
+    # diameter is what this loop would otherwise demand, and it would be wrong.
+    if not (fam.dia or fam.height or fam.wall or fam.ratio):
+        dimensionless += 1
+        continue
     entry = table_entry(name)
     if not check(f"{name} is in the prose table", entry is not None):
         continue
@@ -274,6 +284,39 @@ for name, fam in DATA.items():
               "the PROSE is the measured entry — fix FAMILIES, not the table")
 check("the comparison actually found numbers to compare", compared >= 12,
       f"{compared} ranges compared")
+check("  ...and the dimensionless entries were skipped deliberately, not lost",
+      dimensionless >= 8, f"{dimensionless} feature-only families")
+
+section("every defining feature in the data is one the prose already states")
+# `Family.features` is the checkable form of PROPORTION_LIBRARY's DEFINING
+# FEATURES paragraph, and the whole safety of `_family_feature_findings` rests
+# on it staying that: a feature invented here would be the general rule inferred
+# over the family table, which this project records losing all seven times it
+# has been tried. So every entry has to be a word the prose uses for THAT
+# family — either in its own table row, or in the sentence that names it.
+DEFINING = re.search(r"DEFINING FEATURES ARE NOT OPTIONAL\.(.*?)$",
+                     PROPORTION_LIBRARY, re.S)
+check("the DEFINING FEATURES paragraph is still there", DEFINING is not None)
+declared = 0
+for name, fam in DATA.items():
+    for names in getattr(fam, "features", ()):
+        declared += 1
+        word = names[0]
+        entry = (table_entry(name) or "").lower()
+        sentence = (DEFINING.group(1) if DEFINING else "").lower()
+        check(f"  {name}: {word!r} is a word the prose uses for it",
+              word in entry or word in sentence,
+              "the PROSE is the source — state it there first, or drop it here")
+        check(f"  {name}: {word!r} leads its own synonym list",
+              names[0] == word and len(set(names)) == len(names))
+check("the check actually found features to compare", declared >= 2,
+      f"{declared} declared")
+# And the other direction: a family with no entry claims nothing, which is what
+# lets the table stay thin. A test that only walked the declared ones would pass
+# with every feature deleted.
+check("most families deliberately declare none",
+      sum(1 for f in DATA.values() if not getattr(f, "features", ())) >= 6)
+
 
 section("every family the harness can block on is one the table describes")
 # A family in the data with no prose entry would let design_checks reject a
@@ -518,11 +561,127 @@ from agents.design_knowledge import (  # noqa: E402
     DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC, PROCESS_RULES, SIGNATURE_MOVES)
 
 check("the makers' payload carries it", SIGNATURE_MOVES in DESIGN_KNOWLEDGE)
+# Matched as a HEADING at the start of a line, not as a substring anywhere in
+# the block. The substring form passed when the "Lid" row was renamed to
+# "Lid_gone", which still contains it — the vacuity this file keeps recording,
+# found by mutating rather than by reading.
+def _has_move(name):
+    # The full name, or its first half: the moves list writes "Tumbler / cup"
+    # in full and shortens "Enclosure / box" to "Enclosure".
+    return any(re.search(rf"^  {re.escape(form)}\s{{2,}}", SIGNATURE_MOVES, re.M)
+               for form in {name, name.split(" /")[0]})
+
+
 check("  ...and every family in the checkable table has a move listed for it",
-      [name for name in DATA if name.split(" /")[0] not in SIGNATURE_MOVES] == [],
-      str([n for n in DATA if n.split(" /")[0] not in SIGNATURE_MOVES]))
+      [name for name in DATA if not _has_move(name)] == [],
+      str([n for n in DATA if not _has_move(n)]))
 check("it says a signature must carry a number, which is what the harness blocks on",
       "FEATURE WITH NUMBERS ON IT" in SIGNATURE_MOVES)
+
+# ...AND THE EXAMPLES OBEY IT, which is the half that was never checked and was
+# the half that was wrong. The assertion above only says the RULE is stated; the
+# worked examples beside it are what a planner copies, and 22 of the 31 carried
+# no dimension at all while `_signature_findings` BLOCKS an undimensioned
+# signature. This project's own measured evidence is that models copy the
+# example — 6 of 12 logged plans returned EXAMPLE_PLAN's prose verbatim — so a
+# menu of undimensioned phrases beside a blocking rule teaches the rejection,
+# at 138-700 s a planner call and a design-gate round to find out.
+#
+# Driven through the REAL screens rather than a regex written here, so the
+# example and the checker cannot drift the way EXAMPLE_PLAN and its checker
+# were kept as one object for exactly this reason.
+EXAMPLES_BLOCK = (SIGNATURE_MOVES.split("EXAMPLES BY FAMILY")[1]
+                  .split("For an object not listed")[0])
+
+
+def signature_examples():
+    """Every worked move in the family list, one per ';'-separated clause."""
+    for block in re.split(r"\n  (?=[A-Z])", EXAMPLES_BLOCK):
+        block = block.strip()
+        if len(block) < 20 or "  " not in block:
+            continue
+        family, _, rest = block.partition("  ")
+        family = family.strip()
+        joined = " ".join((family + " " + rest).split())[len(family):]
+        for clause in joined.split(";"):
+            clause = clause.strip()
+            if len(clause) >= 12:
+                yield family, clause
+
+
+EXAMPLES = list(signature_examples())
+# An extractor that stops finding examples asserts nothing, which is the silent
+# vacuity `min_checks` exists for one level up.
+check("the worked moves were actually found", len(EXAMPLES) >= 28,
+      f"{len(EXAMPLES)} found across "
+      f"{len({f for f, _ in EXAMPLES})} families")
+for family, example in EXAMPLES:
+    check(f"  {family}: a move the harness would not reject outright",
+          bool(design_checks._HAS_NUMBER.search(example))
+          and not design_checks._ABDICATION.match(example),
+          example)
+
+# MOST OF THE SIZES ARE RELATIVE, and that is what stops a dimensioned list
+# being a menu: an absolute figure can be pasted into a plan, a fraction of a
+# dimension the planner has not chosen yet has to be resolved against the part.
+_relative = [e for _f, e in EXAMPLES
+             if re.search(r"[\dØR][\d.]*\s*x\s|x\s*(?:body|height|width|"
+                          r"knob|the bore)|%", e)]
+check("a real share of them are stated relative to the part", len(_relative) >= 8,
+      f"{len(_relative)} of {len(EXAMPLES)}")
+# A single example turned absolute is fine and this floor is meant to allow it;
+# what it catches is the list being converted wholesale into a menu of pasteable
+# numbers. Confirmed by rewriting all ten fractions, which fails it at 1 of 31.
+
+# ...AND THE MOVES ARE ONES THE CATALOG CAN ACTUALLY MAKE. This section already
+# had exactly this defect once — CLAUDE.md records it using a fluted grip band
+# as its worked example while the catalog's only pattern was rectangular — and
+# knowledge asking a planner for something nothing can build is worse than
+# silence, because it produces a plan the builder bounces after spending steps
+# on it. Auditing all 31 against the catalog found two more:
+#
+#   Vase, "one asymmetric swell ... on one side only". EVERY body-maker that can
+#   make a vase is a solid of REVOLUTION and symmetric by construction, and
+#   `loft` blends two ROUND sections, so no action in the catalog can put a
+#   bulge on one side of one. Replaced with a single flute, which `flute_band`
+#   builds at count 1 and which serves the same idea.
+#
+#   Pen cup, "a top face angled 10 deg". No action cuts on a slant and the only
+#   construction plane either cheatsheet teaches is `setByOffset`, so an
+#   inclined cut is not reachable by an action or by the taught recipes.
+#   Replaced with a flared rim, which `revolve_outline` states as stations.
+#
+import fusion_actions as _fa  # noqa: E402
+_CATALOG_IDS = set(_fa.ids())
+check("the catalog was read", len(_CATALOG_IDS) >= 20, f"{len(_CATALOG_IDS)} actions")
+# The phrase-to-action mapping below follows the profile-first section's
+# precedent rather than trying to be exhaustive: an exhaustive one would be a
+# hand-maintained judgement about every clause, which is the kind of table that
+# goes stale silently.
+for _phrase, _action in (
+        ("vertical flutes", "flute_band"),
+        ("flute 10 wide", "flute_band"),
+        ("grip band round the middle", "flute_band"),
+        ("radial drainage flutes", "pattern_circular"),
+        ("collar step", "groove"),
+        ("lip-and-groove joint", "groove"),
+        ("shoulder at 0.7 x height", "revolve_outline"),
+        ("rim flaring out 6", "revolve_outline"),
+        ("waist narrowing", "revolve_curved_profile"),
+        ("soft-square section", "extrude_outline"),
+        ("recessed 1.5 deep", "face_pocket"),
+        ("cable pass-through", "face_pocket"),
+):
+    check(f"  a {_phrase!r} move has an action that builds it",
+          _phrase in SIGNATURE_MOVES, "the example was reworded — re-audit it")
+    check(f"    ...and {_action} is in the catalog",
+          _action in _CATALOG_IDS, sorted(_CATALOG_IDS)[:6])
+check("no example asks for an asymmetric solid of revolution",
+      "asymmetric swell" not in SIGNATURE_MOVES,
+      "every revolve action is symmetric by construction")
+check("no example asks for a cut on a slant",
+      "angled 10 deg" not in SIGNATURE_MOVES,
+      "nothing builds one and no cheatsheet teaches an angled plane")
 check("  ...and that the steps must build it, which is the other thing blocked",
       "HAS TO BE IN THE STEPS" in SIGNATURE_MOVES)
 check("the reviewers are told to look for it too",
@@ -628,4 +787,4 @@ for _mode in design_checks.FIDELITIES:
           f"`{_mode}`" in _moves, _moves[-500:])
 
 
-raise SystemExit(report(min_checks=139))
+raise SystemExit(report(min_checks=285))
