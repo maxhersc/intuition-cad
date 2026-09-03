@@ -3261,6 +3261,142 @@ body ending at 199.3 for the same reason, which this file already explains as
 count. The join now catches a disjoint pair **in the action**, naming the
 cause, rather than leaving it to a count at the end of the group.
 
+## The catalog was finally run against real Fusion, and six actions did not work — 2026-09-03
+
+This file says, in eight separate places, that something "has NOT been executed
+against real Fusion" and to run `python fusion_selftest.py` with Fusion open
+before citing it as working. That was done, against **Fusion 2704.1.53**, and
+the standing warning was right: **28 checks failed**, and six of them were
+defects in shipped actions rather than in the fixtures. Five of the six could
+not have been found any other way — every one is a Fusion API behaviour that no
+amount of source reading reaches, and each had passed `check_script`, rendered
+cleanly, and satisfied its stubs in `test_actions`.
+
+It now stands at **192 checks passing and 3 failing**: no API key configured,
+and `pattern_rectangular`'s 6-elements-for-a-2×1-request, which is this
+installation's own quirk and which the action correctly refuses rather than
+compensating for.
+
+### The one that had to be cleared first, and the wrong diagnosis it got
+
+The run opened with `arc_poly`, `round_poly`, `round_loop` and `mirror_poly`
+missing from the script namespace — a third of the catalog dead — while the
+add-in file on disk defined all four. All three installed copies were
+byte-for-byte the checkout's (sha256 verified from inside Fusion, against the
+file the running module reported as its own `__file__`), and the running module
+simply did not have them: `hasattr(m, "_arc_poly")` came back **False** while
+`b"_arc_poly" in open(m.__file__, "rb").read()` came back **True**. That is the
+reload gotcha in `fusion_addin/CLAUDE.md`, met for the second time.
+
+**And the self-test told the user to do the thing that would not have fixed
+it.** Its INFO line read *"the installed add-in is out of date — run: python
+install_action_runner_addin.py"* and its footer led with the same. Reinstalling
+would have rewritten correct files and changed nothing; run from a worktree it
+would also have silently repointed Fusion at that worktree, which is the hazard
+the top of this file warns about. `llm.stale_addin_note` had this right and
+explains at length why — *"LEADS WITH THE RELOAD, NOT THE REINSTALL"* — and the
+self-test, which is the tool a person actually runs, contradicted it. Both
+places now say **RUNNING** rather than "installed" and lead with Stop/Run.
+`test_selftest` pins the ordering by INDEX (`out.index("Stop") <
+out.index("install_action_runner_addin.py")`), not by presence: the old footer
+mentioned both, so a presence check passes on either wording.
+
+### The six
+
+- **`face_pocket` could not cut ANY face of ANY body.** `root.sketches.add(face)`
+  comes back with the face's own boundary already **auto-projected** into it —
+  four `isReference` curves on a rectangular face, and `profiles.count` is
+  already 1 before the pocket is drawn. Drawing the pocket inside makes **two**
+  profiles (measured: 2000 mm² of surrounding face, 400 mm² of pocket), and
+  `profile_of` then refuses to guess — which is exactly right, and is why the
+  action raised on all six directions. The projected curves are deleted before
+  anything is drawn; the sketch then closes into the one profile the action
+  meant. All three faces of the self-test's block now cut at 100%, 100% and 99%
+  of their stated volume (the 99% is the corner rounding, which `area` does not
+  subtract).
+- **`emboss_text` refused every label it was ever given.** A `SketchText` makes
+  **no profiles at all** — after `texts.add` the sketch reports `profiles=0` and
+  four curves, which are the boundary box of the multi-line placement rather
+  than the letters. So the template's *"one region per closed letter loop"* was
+  simply wrong about this API, `sk.profiles` came back empty, and the guard
+  fired with *"produced no profile to build from"* on a string that renders
+  perfectly well. The `SketchText` object ITSELF is what
+  `extrudeFeatures.createInput` takes. Verified both ways: engrave 19200.0 →
+  19177.5 mm³, raise 19177.5 → 19192.9 mm³, one body.
+- **`joint` died on its first call, every time.** `ConstructionPointInput.
+  setByPoint` takes a raw `Point3D` and a **parametric** design refuses the add
+  outright — `3 : Environment is not supported` — in the ROOT component as well
+  as in a sub-component, and activating the occurrence first does not help. A
+  **sketch point** is accepted everywhere and keeps the height it is given (a
+  point placed on the part's own xY plane at z came back with exactly that world
+  z), and makes the same `JointGeometry`.
+- **...and then Fusion refused the joint for a second reason.** `joints.add`
+  moves the FIRST geometry to meet the second and rejects the whole thing when
+  that part is grounded: *"First component to move is grounded, it can not
+  move."* Exactly one part of an assembly is grounded by design — that is what
+  `make_component`'s `grounded` slot is for — so naming the grounded part first
+  is the ORDINARY case and not a mistake to report back. The geometries are
+  ordered by which part is fixed. Neither part moves either way, since both
+  points are put at the same world position, so the swap costs nothing. Two
+  grounded parts is a real error and says so. The group now reports 0 loose
+  bodies, 2 parts, 2 bodies inside them and **1 joint** — the four counts it has
+  always declared.
+- **`unfile_component` left TWO of every body.** Removing the now-empty
+  occurrence deletes the **timeline feature** that filed the bodies, so the
+  originals come back beside the copies just moved out: root went `['Panel']` →
+  `['Panel', 'Panel']`. Every guard in the template had already passed, because
+  all of them run BEFORE the part is removed — the shape this file keeps
+  recording, a step reporting success having built the wrong thing. The bodies
+  that arrive are marked first (read off the root, never assumed from `names`,
+  since Fusion disambiguates a name that is already taken), and after the part
+  is removed the marker says which is which: where the original came back the
+  marked copy is surplus, where it did not the marked copy takes the name. A
+  reconciliation that cannot finish is reported rather than shrugged off.
+- **`groove` on a tapered surface gave Fusion's message, not its own.** A ring
+  stated at a diameter the body does not have at that height turns air from end
+  to end, and Fusion rejects the cut outright — *"No target body found to cut or
+  intersect!"*, naming neither the ring nor the height nor the diameter. The
+  volume guard at the bottom of that template, written for this exact case,
+  never ran. Fusion's refusal is caught and answered in the action's own terms.
+
+### The seventh was the fixture, and it is the reason the sixth was found
+
+The self-test's own tapered-shoulder group stated `surface_dia_bottom_mm 55.2`
+and `surface_dia_top_mm 50.4` for a ring centred at z=55, 6 tall. The silhouette
+runs r=30 at z=40 to r=18 at z=70, so the ring's edges at 52 and 58 sit at Ø50.4
+and Ø45.6 — the fixture's numbers are the diameters one whole ring-width lower.
+The cutter therefore stood entirely clear of the material. Corrected, the groove
+builds (188872.6 → 187557.8 mm³). Worth knowing because the fixture was wrong in
+the direction that looks like a working action: had it been wrong the other way
+the ring would have cut, and nothing would have been learned.
+
+### What is now proven, and what still is not
+
+**Proven live**, and every one of these was carrying a "has not been executed"
+note before: all three loop helpers close into exactly one profile from exactly
+the curve count they promise, and `ArcLoop`'s area reads **1995.0 mm²** against
+the 1500 its four corners enclose — the assertion that separates an arc from its
+own chord, which every count-based check passes either way. `extrude_outline`,
+`revolve_outline` (straight, stepped, curved and per-corner-rounded),
+`extrude_ellipse`, `face_pocket`, `emboss_text`, `pattern_circular`,
+`flute_band` on a taper, `groove` on a slope, the assembly group and the
+unfile-and-edit group all build and leave the body, part and joint counts they
+declare.
+
+**Still not proven.** `pattern_rectangular` is unchanged and still returns 6
+elements for a 2×1 request; the action refuses it and names `copyToComponent`
+plus a `moveFeatures` translation as the way round, and this file's standing
+refusal to compensate for it stands. The **state export** was NOT re-measured:
+the running module predates it, so `open_ends`, `curves`, `profile_areas_mm2`,
+`tangent_edges`, `base_span_mm`, `disjoint_lumps` and `is_rolled_back` still
+have no reading off a real `get_state` — **stop and re-run the add-in in Fusion
+and run the self-test again before citing any of those.** And the six fixes are
+proven for the geometry each self-test group builds; they are not a claim about
+every shape those actions can be asked for.
+
+Every one of the six fixes was mutation-checked: put back the way it was, each
+turns its test module red.
+
 ## The cheatsheet is most of the builder's prompt, and only a third of it could be cut
 
 `geometryAgent`'s system prompt is the biggest recurring cost in the system —
@@ -4000,9 +4136,14 @@ re-nested.
 
 ### What is NOT true of this yet
 
-**No assembly action has been executed against real Fusion.** There was none
-available in the session that wrote them. What IS proven is narrower and worth
-stating exactly: all 23 templates render, parse, and pass `check_script`; the
+**SUPERSEDED — every assembly action has now been executed, and two of them
+were broken.** See **The catalog was finally run against real Fusion** above:
+`joint` died on its first call in a parametric design and again on the grounded
+part, and `unfile_component` left two of every body. What this paragraph said
+when it was written was that no assembly action had run against real Fusion,
+and it was exactly right to insist on it. What was proven WITHOUT Fusion is
+still worth stating, because it is what a session with no Fusion can reach:
+all 23 templates render, parse, and pass `check_script`; the
 arithmetic and every outcome guard are executed against stubs in
 `test_actions`; and 35 mutations of the new mechanisms were confirmed to fail
 the suite — including four that were MISSED on the first pass and are recorded
@@ -4219,32 +4360,30 @@ floor.
 
 ### Status against real Fusion
 
-`python fusion_selftest.py` — sixteen of the seventeen catalog actions execute,
-`sweep_handle` and `clear_void` build, the vessel group leaves **1 body**, and
-the ring group leaves **1 body**. The one remaining failure is
-`pattern_rectangular`, which is the pre-existing quirk this file already
+`python fusion_selftest.py`, 2026-09-03, Fusion 2704.1.53 — **all 29 catalog
+actions execute**, 192 checks pass, and the only failure that is about this
+code is `pattern_rectangular`, the pre-existing quirk this file already
 documents (6 elements for a 2×1 request) and deliberately refuses to fudge.
+Six actions had to be fixed to get there and one self-test fixture was wrong;
+see **The catalog was finally run against real Fusion** above. (The figures
+this paragraph used to give — sixteen of seventeen actions — were a smaller
+catalog's and are left here only as the shape of the earlier run.)
 
-**Two of the groups below that line have never run at all**, because no Fusion
-was available when they landed: `a fluted band` (the new `flute_band` action)
-and `a stacked vessel` (`revolve_profile`'s new `base_z_mm`). Run
-`python fusion_selftest.py` with Fusion open before citing either.
+**Both of the groups that had never run have now run and both pass** — `a
+fluted band` (the `flute_band` action) and `a stacked vessel`
+(`revolve_profile`'s `base_z_mm`), on Fusion 2704.1.53, 2026-09-03. See **The
+catalog was finally run against real Fusion** above for the whole run.
 
-**`flute_band` is the seventeenth action and HAS NOT BEEN EXECUTED against real
-Fusion.** It has a self-test group (`a fluted band`, expecting **1 body**) and
-that group has never run. Its
-arithmetic is executed against a stub in `test_actions` — where the cutter axis
-lands for a cut and for a raise, the spacing, the merged-profile refusal, and
-all three outcome guards — so what is unproven is narrower than "the action",
-but it is the part this file says is worth nothing until run: whether Fusion
-builds what the template describes. Two things to watch for when it does run.
-The extrude takes an **ObjectCollection of profiles** rather than the single
-`profile_of(sk)` every other template uses, which is the one API shape here
-that no executed template already demonstrates. And `sk.profiles.count` is
-being trusted to equal the number of circles drawn — that is the merged-flute
-guard, and if Fusion counts profiles differently (an outer loop plus inner
-ones) it will refuse a band that is perfectly fine. Run it before citing a
-number from it.
+**`flute_band` HAS now been executed**, on both its straight and its tapered
+path, and both build and leave 1 body. The two things this paragraph said to
+watch for both held: the extrude's **ObjectCollection of profiles** — the one
+API shape no executed template already demonstrated — is accepted, and
+`sk.profiles.count` does equal the number of circles drawn, so the merged-flute
+guard does not fire on a band that is fine. Its arithmetic was already executed
+against a stub in `test_actions` (where the cutter axis lands for a cut and for
+a raise, the spacing, the merged-profile refusal, and all three outcome
+guards); what the live run adds is the half that stub could never reach,
+whether Fusion builds what the template describes.
 
 **What was NOT exercised, and why.** The installed add-in points at the main
 checkout, and re-running the installer from a worktree repoints Fusion at that
@@ -4612,19 +4751,23 @@ module, three of which were MISSED until those flavours existed.
 
 ### What is NOT proven
 
-**No new action and no new helper has been executed against real Fusion** — no
-Fusion was available. What IS proven is narrower and worth stating exactly:
-every template renders, parses and passes `check_script`; the arithmetic and
-every refusal branch are EXECUTED against stubs in `tests/test_actions.py`; the
-three loop helpers are executed against a fake in `tests/test_addin_helpers.py`;
-and 31 mutations of the new mechanisms were confirmed to fail the suite,
-including two that were MISSED on the first pass and are recorded above.
-`fusion_selftest.py` carries a group per action with a declared body count.
-**Run `python fusion_selftest.py` with Fusion open before citing any of this as
-working**, and `emboss_text` first: `sketchTexts` is the most version-sensitive
-surface in the catalog, its input factory and both alignment enums are probed
-with `getattr` rather than assumed, and nothing here can settle whether this
-Fusion spells them the way the template expects.
+**SUPERSEDED — all of it has now been executed, and two of the six actions
+were broken.** This paragraph said to run `emboss_text` FIRST because
+`sketchTexts` is the most version-sensitive surface in the catalog, and that
+was the right call: it turned out a `SketchText` makes no profiles at all, so
+the action refused every label it was ever given. `face_pocket` was worse — a
+sketch on a face arrives with the face's own outline projected into it, so the
+pocket was never the only region and the action could not cut any face of any
+body. Both are fixed and verified; see **The catalog was finally run against
+real Fusion** above. The loop helpers themselves all pass live, including the
+area assertion that separates an arc from its own chord. What was proven
+WITHOUT Fusion is still worth recording, because it is what a session with no
+Fusion can reach: every template renders, parses and passes `check_script`; the
+arithmetic and every refusal branch are EXECUTED against stubs in
+`tests/test_actions.py`; the three loop helpers are executed against a fake in
+`tests/test_addin_helpers.py`; and 31 mutations of the new mechanisms were
+confirmed to fail the suite, including two that were MISSED on the first pass
+and are recorded above.
 
 One mutation was found to be EQUIVALENT rather than missed, and is recorded so
 nobody re-tests it: picking the face by `maxPoint · n` instead of by the
@@ -4732,11 +4875,13 @@ outline crosses itself, so `arc_poly` refuses it two steps later with a message
 that ALSO names point 1. It passed with the guard deleted outright until it
 asserted on "is negative".
 
-**Not executed against real Fusion.** Two self-test groups carry it — a contour
+**Executed against real Fusion 2704.1.53, and both groups pass** — a contour
 bottle whose silhouette is stepped and curved, and a revolve whose corners are
-rounded — both declaring one body. The failure to watch for is a curve that
-came out as its own CHORD: it builds cleanly, stands the right height, has a
-plausible bounding box, and only the volume tells the two apart.
+rounded, each leaving the one body it declares. The failure that was watched
+for did not occur: a curve that came out as its own CHORD builds cleanly,
+stands the right height and has a plausible bounding box, and only the volume
+assertion tells the two apart, so that assertion is the reason this can be
+cited at all.
 
 ### A band cutter at one radius is the right depth in exactly one place
 
@@ -5002,10 +5147,13 @@ bound still caught them. There is a 94%-coverage case now.
 - **`face_pocket` still cannot touch a revolved side**, because its faces are
   the six axis-aligned planar ones and a solid of revolution has none there.
 - **Glass** is an appearance. This system builds solids.
-- **Nothing in these six has been executed against real Fusion**, and the
-  self-test groups that would prove the buildable half have not been run. Run
-  `python fusion_selftest.py` with Fusion open before citing any of it as
-  working.
+- **All six have now been executed against real Fusion 2704.1.53** and the
+  self-test groups that prove the buildable half all pass. Two of them needed
+  fixing first — the tapered `groove` gave Fusion's own opaque refusal rather
+  than its diagnosis, and `emboss_text` refused every label — see **The catalog
+  was finally run against real Fusion** above. What is still unmeasured is
+  whether a plan reaching for any of this produces a part anyone wants; that
+  needs a run, not a self-test.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
@@ -5589,7 +5737,8 @@ a Ø28 neck standing on it, joined, expecting **1 body**. The neck starts at 195
 on a body ending at 199.3 so the two OVERLAP rather than merely touch, which is
 `ATTACHMENT`'s own rule (two solids that do not share a volume are two solids)
 and the case that otherwise leaves 2 bodies and reports success. **That group
-has not been run** — no Fusion was available when it landed.
+has now been run against Fusion 2704.1.53 and passes**, leaving the one body it
+declares.
 
 ## The pull path could not answer the question that killed a run
 

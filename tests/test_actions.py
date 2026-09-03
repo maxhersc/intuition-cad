@@ -2057,7 +2057,7 @@ class _Bodies(list):
 
 
 def _groove_root(r_widest_mm=42.5, z_lo_mm=0.0, z_hi_mm=95.0,
-                 volumes=(100000.0, 98000.0)):
+                 volumes=(100000.0, 98000.0), revolve_refuses=False):
     class P:
         def __init__(self, x, y, z):
             self.x, self.y, self.z = x, y, z
@@ -2081,10 +2081,21 @@ def _groove_root(r_widest_mm=42.5, z_lo_mm=0.0, z_hi_mm=95.0,
                                   z_hi_mm / 10.0)
     root = _Stub()
     root.bRepBodies = _Bodies([body])
+    if revolve_refuses:
+        # WHAT FUSION ACTUALLY SAYS when the ring turns air from end to end.
+        # It refuses the feature outright, so the volume guard at the bottom
+        # of the template — the one written for exactly this case — never
+        # runs, and what reaches the builder names neither the ring nor the
+        # height nor the diameter. Measured on 2704.1.53.
+        def _refuse(_inp):
+            raise RuntimeError("3 : failed to execute the request: "
+                               "No target body found to cut or intersect!")
+
+        root.features.revolveFeatures.add = _refuse
     return root
 
 
-def _run_groove(args):
+def _run_groove(args, **root_over):
     """Execute a groove; return (the profile it drew, what stopped it).
 
     Driven rather than grepped, and the PROFILE rather than the source: every
@@ -2097,7 +2108,7 @@ def _run_groove(args):
     """
     rendered = _safe_render_args("groove", args)
     drawn = []
-    env = {"root": _groove_root(), "adsk": _Stub(), "math": math,
+    env = {"root": _groove_root(**root_over), "adsk": _Stub(), "math": math,
            "poly": lambda _sk, pts, **k: drawn.extend(tuple(p) for p in pts),
            "profile_of": lambda *a: _Stub(),
            "val_deg": lambda v: v, "val_mm": lambda v: v,
@@ -2112,6 +2123,25 @@ def _run_groove(args):
 
 def _run_groove_guard(args):
     return _run_groove(args)[1]
+
+
+# FUSION REFUSES BEFORE THE ACTION'S OWN GUARDS CAN SPEAK, and the self-test's
+# tapered-shoulder group is how that was found: given the shoulder's diameters
+# read at the wrong two heights the whole cutter stood clear of the material,
+# and what came back was "No target body found to cut or intersect!" — a
+# message naming neither the ring, nor the height, nor the diameter that was
+# wrong. The volume guard at the bottom of the template, written for this
+# exact case, never ran.
+_refused = _run_groove(
+    SAMPLE["groove"], revolve_refuses=True)[1]
+check("a ring Fusion refuses outright is answered in the action's own words",
+      _refused is not None and "never met" in str(_refused), f"{_refused}")
+check("  ...naming the heights the ring spans",
+      _refused is not None and "z 57.0..63.0 mm" in str(_refused),
+      f"{_refused}")
+check("  ...and the surface radius it was built off",
+      _refused is not None and "lower edge" in str(_refused)
+      and "read the diameter off the state" in str(_refused), f"{_refused}")
 
 
 # ── A RING IS NARROW BUT NOT FLAT ───────────────────────────────────────────
@@ -3575,11 +3605,17 @@ check("the joint's origin is converted into each part's own space",
       "without subtracting the occurrence translation the two points do not "
       "coincide, and Fusion moves a part to make them")
 
-def _run_joint(shift_mm=0.0, joints_after=1, **over):
-    """Execute the template; `shift_mm` moves a part while the joint lands."""
+def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
+    """Execute the template; `shift_mm` moves a part while the joint lands.
+
+    `grounded` names the parts Fusion considers fixed. Both facts this fake
+    reproduces were measured live on 2704.1.53 and neither could be reasoned
+    out from here: a construction point is REFUSED in a parametric design, and
+    a joint whose FIRST geometry belongs to a grounded part is refused too.
+    """
     args = {**SAMPLE["joint"], **over}
     names = [args["component_one"], args["component_two"]]
-    state = {"added": False}
+    state = {"added": False, "order": []}
 
     class Translation:
         def __init__(self, occ):
@@ -3596,12 +3632,26 @@ def _run_joint(shift_mm=0.0, joints_after=1, **over):
             moved = state["added"] and self.occ is occs[1]
             return (shift_mm / 10.0) if (moved and axis == "x") else 0.0
 
+    def _no_construction_point(_input):
+        # WHAT REAL FUSION DOES, and what took every joint this action ever
+        # rendered down on its first call: `ConstructionPointInput.setByPoint`
+        # takes a raw Point3D and a PARAMETRIC design refuses the add — in the
+        # root component as well as in a sub-component, and activating the
+        # occurrence first does not help.
+        raise RuntimeError("3 : Environment is not supported")
+
     class Occ:
         def __init__(self, name):
             self.component = _Stub()
             self.component.name = name
             self.name = name
-            self.component.constructionPoints.add = lambda _i: _Stub()
+            self.isGrounded = name in grounded
+            self.component.constructionPoints.add = _no_construction_point
+            sketch = _Stub()
+            # The point carries the part it belongs to, so the geometry order
+            # handed to joints.createInput can be read back below.
+            sketch.sketchPoints.add = lambda _p, _n=name: ("point", _n)
+            self.component.sketches.add = lambda _plane, _s=sketch: _s
 
         @property
         def transform(self):
@@ -3614,17 +3664,28 @@ def _run_joint(shift_mm=0.0, joints_after=1, **over):
     joints.count = 0
 
     def _add(_inp):
+        # Fusion moves the FIRST geometry to meet the second, and refuses
+        # outright when that part cannot move.
+        first = state["order"][0]
+        if isinstance(first, tuple) and first[1] in grounded:
+            raise RuntimeError(
+                "3 : First component to move is grounded, it can not move.")
         joints.count = joints_after
         state["added"] = True
         return _Stub()
 
+    def _create_input(a, b):
+        state["order"] = [a, b]
+        return _Stub()
+
     joints.add = _add
-    joints.createInput = lambda _a, _b: _Stub()
+    joints.createInput = _create_input
     root = _Stub()
     root.occurrences = occs
     root.joints = joints
 
     adsk = _Stub()
+    adsk.fusion.JointGeometry.createByPoint = lambda point: point
     adsk.fusion.JointDirections.XAxisJointDirection = 0
     adsk.fusion.JointDirections.YAxisJointDirection = 1
     adsk.fusion.JointDirections.ZAxisJointDirection = 2
@@ -3655,6 +3716,27 @@ check("  ...and sub-tolerance float noise is not a move",
 check("a joint that never landed is refused",
       "was not added" in str(_run_joint(joints_after=0)),
       str(_run_joint(joints_after=0)))
+# THE POINT COMES FROM A SKETCH, and it has to: a construction point is
+# refused in a parametric design, which is every design this system builds, so
+# the version that used one could never add a joint at all. The fake raises
+# exactly what Fusion raises, so a template that goes back to
+# constructionPoints fails here rather than only on a machine with Fusion.
+check("the joint's point is sketched, not constructed",
+      _run_joint() is None, str(_run_joint()))
+# EXACTLY ONE PART OF AN ASSEMBLY IS GROUNDED BY DESIGN — that is what
+# make_component's `grounded` slot is for — so naming the grounded part first
+# is the ORDINARY case, and Fusion refuses to move it. The swap is what makes
+# a hinge between a fixed base and a lid expressible at all.
+check("a joint naming the GROUNDED part first still lands",
+      _run_joint(grounded=("Box",)) is None,
+      str(_run_joint(grounded=("Box",))))
+check("  ...and one naming it second is unaffected",
+      _run_joint(grounded=("Lid",)) is None,
+      str(_run_joint(grounded=("Lid",))))
+check("two grounded parts are refused, in the action's own words",
+      "both" in str(_run_joint(grounded=("Box", "Lid")))
+      and "grounded" in str(_run_joint(grounded=("Box", "Lid"))),
+      str(_run_joint(grounded=("Box", "Lid"))))
 for _motion in ("rigid", "revolute", "slider", "cylindrical", "ball"):
     check(f"  ...and `{_motion}` executes end to end",
           _run_joint(motion=_motion) is None, str(_run_joint(motion=_motion)))
@@ -3990,30 +4072,53 @@ section("unfile_component counts the bodies back rather than trusting the call")
 # did NOT happen is reported rather than assumed.
 
 
+class _UnfiledBody:
+    """A body that can actually be moved into, renamed in and removed from a
+    root the test can then read back. The old fake counted moves and never
+    held a name, which made the whole reconciliation below unwritable."""
+
+    def __init__(self, name, in_root, moves, undeletable=False):
+        self.name = name
+        self._root = in_root
+        self._moves = moves
+        self._undeletable = undeletable
+
+    def moveToComponent(self, _target):
+        if not self._moves:
+            raise RuntimeError("3 : cannot move a body to the root")
+        self._root.append(_UnfiledBody(self.name, self._root, self._moves,
+                                       self._undeletable))
+
+    def copyToComponent(self, _target):
+        if not self._moves:
+            raise RuntimeError("3 : copy refused as well")
+        copy = _UnfiledBody(self.name, self._root, self._moves,
+                            self._undeletable)
+        self._root.append(copy)
+        return copy
+
+    def deleteMe(self):
+        if self._undeletable:
+            raise RuntimeError("3 : the body is referenced by a feature")
+        if self in self._root:
+            self._root.remove(self)
+        return True
+
+
 def _run_unfile(bodies=("Panel",), moves=True, root_before=0,
-                delete_fails=False):
+                delete_fails=False, resurrect=False, copy_undeletable=False):
+    """Drive the template against a root whose bodies are real, named objects.
+
+    `resurrect` is the behaviour measured live on 2704.1.53: deleting the
+    now-empty occurrence deletes the TIMELINE FEATURE that filed the bodies,
+    so the originals come back beside the copies just moved out and the root
+    ends up holding two of everything. Both builds are driven, because the
+    template has to end with the same root either way.
+    """
     printed = []
-    root_count = {"n": root_before}
-
-    class Body:
-        def __init__(self, name):
-            self.name = name
-
-        def moveToComponent(self, _target):
-            if not moves:
-                raise RuntimeError("3 : cannot move a body to the root")
-            root_count["n"] += 1
-
-        def copyToComponent(self, _target):
-            if not moves:
-                raise RuntimeError("3 : copy refused as well")
-            root_count["n"] += 1
-            return Body(self.name)
-
-        def deleteMe(self):
-            return True
-
-    made = [Body(n) for n in bodies]
+    in_root = []
+    in_root.extend(_UnfiledBody("Spare%d" % i, in_root, moves)
+                   for i in range(root_before))
 
     class Occ:
         name = "PanelUnit"
@@ -4021,17 +4126,29 @@ def _run_unfile(bodies=("Panel",), moves=True, root_before=0,
         def __init__(self):
             self.component = _Stub()
             self.component.name = "PanelUnit"
-            self.bRepBodies = made
+            self.bRepBodies = [
+                _UnfiledBody(n, in_root, moves, copy_undeletable)
+                for n in bodies]
 
         def deleteMe(self):
             if delete_fails:
                 raise RuntimeError("3 : the occurrence is referenced")
+            root.occurrences = []
+            if resurrect:
+                in_root.extend(_UnfiledBody(n, in_root, moves)
+                               for n in bodies)
             return True
 
     class RootBodies:
         @property
         def count(self):
-            return root_count["n"]
+            return len(in_root)
+
+        def __iter__(self):
+            return iter(list(in_root))
+
+        def itemByName(self, name):
+            return next((b for b in in_root if b.name == name), None)
 
     root = _Stub()
     root.occurrences = [Occ()]
@@ -4043,31 +4160,59 @@ def _run_unfile(bodies=("Panel",), moves=True, root_before=0,
     try:
         exec(compile(code, "<unfile>", "exec"), env)
     except Exception as exc:                                     # noqa: BLE001
-        return printed, exc
-    return printed, None
+        return printed, exc, [b.name for b in in_root]
+    return printed, None, [b.name for b in in_root]
 
 
-_p, _e = _run_unfile(bodies=("Panel",))
+_p, _e, _r = _run_unfile(bodies=("Panel",))
 check("a part whose bodies came back is accepted", _e is None, f"{_e}")
 check("  ...and the part itself is removed, not left behind empty",
       any("is gone" in ln for ln in _p), f"{_p}")
-_p, _e = _run_unfile(bodies=("Panel", "Boss"))
+check("  ...and the root holds it once, under its own name", _r == ["Panel"],
+      f"{_r}")
+_p, _e, _r = _run_unfile(bodies=("Panel", "Boss"))
 check("every body of a multi-body part comes back", _e is None, f"{_e}")
+check("  ...each exactly once", sorted(_r) == ["Boss", "Panel"], f"{_r}")
+# THE FAILURE THIS SECTION WAS BLIND TO UNTIL IT RAN AGAINST REAL FUSION.
+# Removing the empty part deletes the TIMELINE FEATURE that filed the bodies,
+# so the ORIGINALS come back beside the copies just moved out and the root
+# ends up holding two of everything — measured on 2704.1.53, root
+# ['Panel'] -> ['Panel', 'Panel']. Every guard in the template had already
+# passed, because all of them run before the part is removed.
+_p, _e, _r = _run_unfile(bodies=("Panel",), resurrect=True)
+check("a part whose removal brings the originals back leaves ONE of each",
+      _e is None and _r == ["Panel"], f"{_e} {_r}")
+_p, _e, _r = _run_unfile(bodies=("Panel", "Boss"), resurrect=True)
+check("  ...for every body of a multi-body part",
+      _e is None and sorted(_r) == ["Boss", "Panel"], f"{_e} {_r}")
+# ...and where the surplus copy will not delete, the root is left holding two
+# of the same part and the action says so in those terms rather than passing
+# on whatever Fusion raised about one body.
+_p, _e, _r = _run_unfile(bodies=("Panel",), resurrect=True,
+                         copy_undeletable=True)
+check("a reconciliation that could not finish is reported, not shrugged off",
+      _e is not None and "where 1 were expected" in str(_e), f"{_e} {_r}")
+check("  ...naming what to do instead of editing the part in place",
+      _e is not None and "as NEW bodies in the root" in str(_e), f"{_e}")
+# ...and a body already loose in the root is not touched by any of it.
+_p, _e, _r = _run_unfile(bodies=("Panel",), root_before=2, resurrect=True)
+check("  ...without disturbing bodies that were already loose",
+      _e is None and sorted(_r) == ["Panel", "Spare0", "Spare1"], f"{_e} {_r}")
 # THE CASE THE WHOLE TEMPLATE EXISTS FOR. Both calls can return without
 # raising and without having moved anything, and a part reported as dissolved
 # whose bodies are still inside it sends the next step straight back to the
 # `no body named X` that started all this.
-_p, _e = _run_unfile(moves=False)
+_p, _e, _r = _run_unfile(moves=False)
 check("a move that did NOT happen is refused, not reported as done",
       _e is not None and "refused both ways" in str(_e), f"{_e}")
 check("  ...and names what to do instead of editing in place",
       _e is not None and "as a new part" in str(_e), f"{_e}")
-_p, _e = _run_unfile(bodies=())
+_p, _e, _r = _run_unfile(bodies=())
 check("a part with no bodies in it is refused",
       _e is not None and "nothing to bring back" in str(_e), f"{_e}")
 # A part that could not be deleted is a NOTE, not a failure: the bodies are
 # back in the root, which is the thing the caller actually needed.
-_p, _e = _run_unfile(delete_fails=True)
+_p, _e, _r = _run_unfile(delete_fails=True)
 check("a part that could not be removed still reports the bodies as back",
       _e is None and any("could not be removed" in ln for ln in _p), f"{_p}")
 _code = fusion_actions.render(fusion_actions.get("unfile_component"),
@@ -4648,7 +4793,7 @@ class _FaceList(list):
 
 def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
                      looks=("front", "top", "right"), flip_sketch=False,
-                     **over):
+                     projected=4, projected_deletable=True, **over):
     """Execute the template against a body whose faces look known ways."""
     args = {**SAMPLE["face_pocket"], **over}
     drawn = {"poly": [], "round": [], "circle": [], "reach": []}
@@ -4730,11 +4875,42 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
         def __iter__(self):
             return iter([body])
 
+    class Projected:
+        """One curve of the face's own boundary, auto-projected into a sketch
+        created ON that face. Measured live on 2704.1.53: `sketches.add(face)`
+        comes back with four of these, all isReference, and the sketch already
+        closes into one profile before the pocket is drawn — so drawing the
+        pocket inside makes TWO and profile_of() refuses to guess between the
+        pocket and the ring of face around it. That is not an edge case: it is
+        every face of every body, and this action could not cut any of them."""
+
+        def __init__(self, owner):
+            self.owner = owner
+
+        def deleteMe(self):
+            if not projected_deletable:
+                raise RuntimeError("3 : the projected edge is referenced")
+            self.owner.items.remove(self)
+            return True
+
+    class Curves:
+        def __init__(self, sketch):
+            self.sketchCircles = sketch
+            self.items = []
+            self.items.extend(Projected(self) for _ in range(projected))
+
+        @property
+        def count(self):
+            return len(self.items)
+
+        def __iter__(self):
+            return iter(list(self.items))
+
     class Sketch:
         profiles = types.SimpleNamespace(count=1)
 
         def __init__(self):
-            self.sketchCurves = types.SimpleNamespace(sketchCircles=self)
+            self.sketchCurves = Curves(self)
 
         def addByCenterRadius(self, centre, radius):
             drawn["circle"].append((centre, radius))
@@ -4810,6 +4986,28 @@ check("a body with no face looking that way is refused, not cut anyway",
       and "face to cut into" in str(_err), f"{_err}")
 check("  ...saying why a round side cannot carry the sketch",
       _err is not None and "cylinder, not a plane" in str(_err), f"{_err}")
+
+# THE FACE'S OWN BOUNDARY COMES WITH THE SKETCH, and until this action was
+# executed against real Fusion nothing here knew that. `sketches.add(face)`
+# auto-projects the face outline, so the pocket is never the only region and
+# profile_of() refuses — correctly — leaving the action unable to cut ANY face
+# of ANY body. Driven from four projected curves, which is what a rectangular
+# face actually returns.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                projected=4)
+check("a sketch that arrived with the face's own outline in it still builds",
+      _err is None, f"{_err}")
+check("  ...because the projected edges are cleared before the pocket is drawn",
+      len(_d["poly"]) == 1, f"{_d['poly']}")
+# ...and if they cannot be cleared the action says so instead of handing
+# profile_of() a sketch it will refuse with a message about self-intersecting
+# segments, which is about the pocket and not about the face.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                projected=4, projected_deletable=False)
+check("projected edges that cannot be cleared are reported as what they are",
+      _err is not None and "projected edge" in str(_err), f"{_err}")
+check("  ...naming the face and the way round it",
+      _err is not None and "cut_pocket" in str(_err), f"{_err}")
 
 # WHICH WAY IS INTO THE BODY IS MEASURED, NOT ASSUMED. Fusion chooses the
 # sketch's own axes on a face, and a guessed sign cuts outward into air —
@@ -4952,10 +5150,15 @@ for _axis in ("x", "y", "z"):
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("emboss_text puts a label on a part, or refuses to pretend it did")
-# NOT executed against real Fusion, and the sketchTexts API is the most
-# version-sensitive surface in this catalog — so the two enum lookups and the
-# input factory are probed rather than assumed, and each says what to do when
-# it is absent instead of dying with an AttributeError.
+# EXECUTED against real Fusion 2704.1.53, and it settled the one thing that
+# could not be reasoned out: a SketchText makes NO PROFILES AT ALL. After
+# texts.add the sketch reports profiles=0 and four curves — the boundary box
+# of the multi-line placement, not the letters — so collecting sk.profiles
+# came back empty for every label ever passed and the action refused a string
+# that renders perfectly well. The SketchText object ITSELF is what
+# extrudeFeatures.createInput takes, and that is what these checks pin. The
+# rest of the surface is still the most version-sensitive in the catalog, so
+# the two enum lookups and the input factory stay probed rather than assumed.
 
 
 class _Collection:
@@ -4972,7 +5175,7 @@ class _Collection:
         return len(self.items)
 
 
-def _run_text(volumes=(96000.0, 95900.0), profiles=6, has_make=True,
+def _run_text(volumes=(96000.0, 95900.0), makes_text=True, has_make=True,
               has_align=True, **over):
     args = {**SAMPLE["emboss_text"], **over}
     printed, made = [], []
@@ -4994,6 +5197,9 @@ def _run_text(volumes=(96000.0, 95900.0), profiles=6, has_make=True,
     class Texts:
         def add(self, tin):
             made.append(tin)
+            # A SketchText, which is the thing the extrude has to be given.
+            return None if not makes_text else types.SimpleNamespace(
+                objectType="adsk::fusion::SketchText")
 
     texts = Texts()
     if has_make:
@@ -5001,10 +5207,30 @@ def _run_text(volumes=(96000.0, 95900.0), profiles=6, has_make=True,
 
     sketch = _Stub()
     sketch.sketchTexts = texts
-    sketch.profiles = _FaceList([_Stub() for _ in range(profiles)])
+    # ZERO, the way real Fusion reports it after texts.add. A fake that handed
+    # back a profile list would let the old profile-collecting template pass
+    # while it could not build a label on any real machine.
+    sketch.profiles = _FaceList([])
+    extruded = []
+
+    class ExtrudeInput:
+        participantBodies = ()
+
+        def setDistanceExtent(self, _symmetric, _distance):
+            return None
+
+    class Extrudes:
+        def createInput(self, prof, _op):
+            extruded.append(prof)
+            return ExtrudeInput()
+
+        def add(self, _inp):
+            return _Stub()
+
     root = _Stub()
     root.bRepBodies.itemByName = lambda _n: body
     root.sketches.add = lambda _p: sketch
+    root.features.extrudeFeatures = Extrudes()
     align = (types.SimpleNamespace(CenterHorizontalAlignment="c"),
              types.SimpleNamespace(MiddleVerticalAlignment="m")) if has_align \
         else (types.SimpleNamespace(), types.SimpleNamespace())
@@ -5021,32 +5247,49 @@ def _run_text(volumes=(96000.0, 95900.0), profiles=6, has_make=True,
     try:
         exec(compile(rendered, "<text>", "exec"), env)
     except Exception as exc:                                     # noqa: BLE001
-        return printed, exc
-    return printed, None
+        return printed, exc, extruded
+    return printed, None, extruded
 
 
-_l, _err = _run_text()
+_l, _err, _x = _run_text()
 check("an engraved label builds", _err is None, f"{_err}")
-check("  ...reporting the letter profiles it found",
-      _err is None and any("letter profiles" in ln for ln in _l), f"{_l}")
+# THE LOAD-BEARING ONE. The sketch reports no profiles, exactly as real Fusion
+# does, so a template that collects sk.profiles gets an empty collection and
+# cannot build anything — this asserts the SketchText itself reached the
+# extrude.
+check("  ...from the SketchText itself, never a collection of profiles",
+      len(_x) == 1
+      and getattr(_x[0], "objectType", "") == "adsk::fusion::SketchText",
+      f"{_x}")
 # THE DIRECTION IS THE WHOLE FAILURE: a label extruded the wrong way cuts
 # nothing and joins nothing, the feature builds, and the part comes out blank.
-_l, _err = _run_text(volumes=(96000.0, 96000.0))
+_l, _err, _x = _run_text(volumes=(96000.0, 96000.0))
 check("engraving that removed no material is refused",
       _err is not None and "removed no material" in str(_err), f"{_err}")
-_l, _err = _run_text(volumes=(96000.0, 96000.0), mode="raise")
+_l, _err, _x = _run_text(volumes=(96000.0, 96000.0), mode="raise")
 check("raising that added no material is refused",
       _err is not None and "added no material" in str(_err), f"{_err}")
-_l, _err = _run_text(volumes=(96000.0, 96100.0), mode="raise")
+_l, _err, _x = _run_text(volumes=(96000.0, 96100.0), mode="raise")
 check("  ...and a raised label that did add material builds", _err is None,
       f"{_err}")
-_l, _err = _run_text(profiles=0)
-check("a label that produced no profile is refused",
-      _err is not None and "no profile to build from" in str(_err), f"{_err}")
-_l, _err = _run_text(has_make=False)
+_l, _err, _x = _run_text(makes_text=False)
+check("a Fusion that made no sketch text at all is refused",
+      _err is not None and "did not create a sketch text" in str(_err),
+      f"{_err}")
+# An empty label never reaches the template: the `text` slot itself refuses
+# it at render time, which is why there is no guard for it in the script.
+try:
+    fusion_actions.render(fusion_actions.get("emboss_text"),
+                          {**SAMPLE["emboss_text"], "text": "   "})
+    _blank = None
+except Exception as exc:                                         # noqa: BLE001
+    _blank = exc
+check("an empty label is refused before a script is even rendered",
+      _blank is not None and "is empty" in str(_blank), f"{_blank}")
+_l, _err, _x = _run_text(has_make=False)
 check("a Fusion with no SketchTexts input factory says so",
       _err is not None and "createInput2" in str(_err), f"{_err}")
-_l, _err = _run_text(has_align=False)
+_l, _err, _x = _run_text(has_align=False)
 check("  ...and one missing the alignment enums refuses to place by guesswork",
       _err is not None and "guesswork" in str(_err), f"{_err}")
 try:

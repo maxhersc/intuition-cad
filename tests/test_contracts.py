@@ -1276,10 +1276,20 @@ check("  ...and the list itself names every action it holds",
 
 # The reverse direction: an id in the prose that no longer exists is the same
 # defect read backwards, and is how a REMOVED action would keep being offered.
+#
+# The suffix list is a heuristic over what an action id LOOKS like, so a name
+# that is not an action at all can land in it. `tangent_edges` is a field of
+# the exported state — one the D2 continuity check reads — and it ends in
+# `_edges` like `fillet_edges` and `chamfer_edges` do. Exempted BY NAME and
+# with the reason, the way `expected is not bool` is exempted from the SWIG
+# identity sweep: a new one has to be added deliberately, and adding a real
+# action id here would be visible as exactly that.
+_NOT_ACTION_IDS = frozenset({"tangent_edges"})
 _ghosts = sorted({m for m in re.findall(r"`([a-z][a-z_]{4,})`", _ROOT_DOC)
                   if m.endswith(("_profile", "_edges", "_body", "_handle",
                                  "_rectangle", "_pocket", "_parameters"))
-                  and m not in _CATALOG_IDS})
+                  and m not in _CATALOG_IDS
+                  and m not in _NOT_ACTION_IDS})
 check("  ...and names no action the catalog does not have",
       not _ghosts, f"named but absent: {_ghosts}")
 

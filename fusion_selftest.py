@@ -510,10 +510,16 @@ CATALOG_GROUPS = [
     ("a groove turned on a sloping shoulder", 1, [
         ("revolve_outline", {"body_name": "Shoulder",
                              "stations_mm": "30,0; 30,40; 18,70; 18,90"}),
+        # The two diameters are the SILHOUETTE'S OWN, at the ring's own edges:
+        # the taper runs r=30 at z=40 to r=18 at z=70, so r(52) = 25.2 and
+        # r(58) = 22.8. They were 55.2 and 50.4 here — the diameters at z=46
+        # and z=52, one ring-width low — and the whole cutter then stood clear
+        # of the material, which Fusion rejects outright rather than reporting
+        # as a groove that removed nothing.
         ("groove", {"body_name": "Shoulder", "center_z_mm": 55,
                     "width_mm": 6, "depth_mm": 1.5,
-                    "surface_dia_bottom_mm": 55.2,
-                    "surface_dia_top_mm": 50.4}),
+                    "surface_dia_bottom_mm": 50.4,
+                    "surface_dia_top_mm": 45.6}),
     ]),
     # ONE. The other half of a silhouette that flows: corners rounded INTO the
     # profile rather than chased with a finishing fillet afterwards. The two
@@ -923,8 +929,13 @@ def main() -> int:
                "every name in llm.FUSION_SCRIPT_GLOBALS is injected",
                f"missing: {missing}" if missing else ", ".join(names))
         if missing:
-            record(INFO, "→ the installed add-in is out of date",
-                   "run: python install_action_runner_addin.py")
+            # "RUNNING", never "installed", and Stop/Run before the reinstall —
+            # see the footer of main() for the run that made the distinction
+            # concrete for the second time.
+            record(INFO, "→ the add-in Fusion is RUNNING is behind this "
+                         "checkout",
+                   "stop and re-run 'Nurbs Action Runner' in Fusion first; "
+                   "reinstall only if that does not fix it")
 
     # ── 1a. every catalog template, EXECUTED ─────────────────────────────
     # Directly after the helper check, because every template calls mm(), p3d(),
@@ -1369,10 +1380,27 @@ def main() -> int:
         llm.console.print(f"[{llm.STYLE_FAILURE}]{len(failed)} check(s) failed:[/]")
         for _, label, detail in failed:
             llm.console.print(f"  • {label}" + (f" — {detail}" if detail else ""))
+        # LEADS WITH THE RELOAD, the order `llm.stale_addin_note` already
+        # argues for and this footer contradicted. Both a stale FILE and a
+        # stale LOADED MODULE produce a missing helper and nothing here can
+        # tell them apart, but the reload is the likelier of the two and the
+        # reinstall alone does not fix it — measured again on 2026-09-03, when
+        # all three installed copies were byte-identical to the checkout (sha
+        # verified) and Fusion was still holding a module without the loop
+        # helpers in it. Reinstalling would have rewritten correct files and
+        # changed nothing; run from a worktree it would also have repointed
+        # Fusion at that worktree, which is the hazard CLAUDE.md warns about.
         llm.console.print(
-            f"\n[{llm.STYLE_DIM}]If the helpers or state fields are missing, the "
-            f"installed add-in is stale:\n  python install_action_runner_addin.py\n"
-            f"then stop and re-run 'Nurbs Action Runner' in Fusion.[/]")
+            f"\n[{llm.STYLE_DIM}]If helpers or state fields are missing, the "
+            f"add-in Fusion is RUNNING is behind this checkout. Fusion keeps "
+            f"the module it loaded, so a correct file on disk changes nothing "
+            f"by itself — do this first:\n"
+            f"  In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins,"
+            f" select 'Nurbs Action Runner', press Stop, then Run.\n"
+            f"Only if it still fails are the installed FILES behind. Then run, "
+            f"from your main checkout and not a worktree:\n"
+            f"  python install_action_runner_addin.py\n"
+            f"and stop/re-run the add-in again.[/]")
         return 1
     llm.console.print(f"[{llm.STYLE_SUCCESS}]All checks passed — the add-in is "
                       f"working as the agents are told it does.[/]")

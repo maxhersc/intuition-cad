@@ -519,7 +519,19 @@ section("a stale add-in — the failure the user is most likely to hit")
 code, out = run_selftest("stale")
 check("reports failure", code == 1, f"exit {code}")
 check("names the missing helpers", "poly" in out and "profile_of" in out)
-check("says the add-in is out of date", "out of date" in out)
+# SAYS "RUNNING", AND LEADS WITH STOP/RUN. Both a stale FILE and a stale
+# LOADED MODULE produce a missing helper and nothing can tell them apart from
+# here, but the reload is the likelier of the two and the reinstall alone does
+# not fix it — measured twice now, most recently on 2026-09-03 with all three
+# installed copies byte-identical to the checkout (sha verified) and Fusion
+# still holding a module without the loop helpers in it. Reinstalling would
+# have rewritten correct files and changed nothing; run from a worktree it
+# would also have repointed Fusion at that worktree.
+check("says it is the RUNNING add-in that is behind", "RUNNING" in out)
+check("  ...and leads with the reload, not the reinstall",
+      out.index("Stop") < out.index("install_action_runner_addin.py"),
+      f"Stop at {out.find('Stop')}, reinstall at "
+      f"{out.find('install_action_runner_addin.py')}")
 check("gives the exact fix", "install_action_runner_addin.py" in out)
 check("catches the opaque index error coming back",
       "index error" in out or "Bad index" in out)
