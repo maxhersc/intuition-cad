@@ -2144,7 +2144,24 @@ inp = revs.createInput(
     adsk.fusion.FeatureOperations.CutFeatureOperation if op == "cut"
     else adsk.fusion.FeatureOperations.JoinFeatureOperation)
 inp.setAngleExtent(False, val_deg(360))
-revs.add(inp)
+# FUSION REFUSES BEFORE THE GUARDS BELOW CAN SPEAK. A ring stated at a diameter
+# the body does not have at that height turns air from end to end, and a cut
+# with nothing to cut is rejected outright — "3 : failed to execute the
+# request: No target body found to cut or intersect!", which names neither the
+# ring nor the height nor the diameter. Measured live on 2704.1.53: a groove
+# handed a shoulder's diameters read at the wrong two heights failed exactly
+# that way, and the volume guard at the bottom — written for this case — never
+# ran. So Fusion's message is caught and answered in the action's own terms.
+try:
+    revs.add(inp)
+except Exception as exc:
+    raise ValueError(
+        f"the ring spanning z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm never met "
+        f"{body_name}: Fusion refused it with {{exc}}. It was built off a "
+        f"surface radius of {{r_lo_surface:.1f}} mm at the lower edge and "
+        f"{{r_hi_surface:.1f}} mm at the upper, which is not what the body "
+        f"measures there — read the diameter off the state at the ring's own "
+        f"two edges rather than at its centre or off the widest section")
 bodies_after = root.bRepBodies.count
 print(f"{{op}} ring on {body_name}: z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm, "
       f"depth {depth_mm} mm off r {{r_surface:.1f}} mm; "
@@ -3153,6 +3170,7 @@ if not names:
         f"{component_name} holds no bodies, so there is nothing to bring "
         f"back. An empty part is a make_component that did not take")
 before = root.bRepBodies.count
+before_names = [b.name for b in root.bRepBodies]
 # THE API FOR THIS IS NOT ONE CALL, AND WHICH ONE WORKS IS NOT KNOWN HERE.
 # `moveToComponent` is documented as taking an Occurrence, and the root is a
 # Component rather than an occurrence of one, so the obvious spelling may
@@ -3206,15 +3224,65 @@ if after != before + len(names):
 if failed:
     raise ValueError(
         f"{{failed}} could not be brought back out of {component_name}")
+# MARK THE BODIES THAT ARRIVED, because removing the empty part below can put
+# a SECOND copy of each beside them and the two are identical by name. Which
+# bodies arrived is read off the root rather than assumed from `names`: Fusion
+# disambiguates a name that is already taken, so a move can land as `Panel (1)`
+# and a lookup by the original name would then rename the wrong body.
+_pending = list(before_names)
+_marks = {{}}
+for _b in root.bRepBodies:
+    if _b.name in _pending:
+        _pending.remove(_b.name)
+        continue
+    _was = _b.name
+    _b.name = _was + "__unfiled"
+    _marks[_b.name] = _was
 # The part is empty now, and an empty part is itself a reported defect — so
 # it is removed rather than left behind as the residue of a repair.
 try:
     occ.deleteMe()
-    print(f"{component_name} is gone; its bodies are loose in the root again")
+    _gone = True
 except Exception as exc:
+    _gone = False
     print(f"NOTE: {component_name} is empty but could not be removed "
           f"({{exc}}). Its bodies are back in the root and can be worked on; "
           f"file them into a NEW part rather than this one.")
+# ...AND REMOVING IT UNDOES THE FILING. On a parametric design `occ.deleteMe()`
+# deletes the TIMELINE FEATURE that moved the bodies into the part, so the
+# originals come back — beside the copies just moved out. Measured live on
+# 2704.1.53: the root went from ['Panel'] to ['Panel', 'Panel'] and the group
+# that asserts one body caught it. Every guard above had already passed, since
+# all of them run BEFORE the part is removed. So the reconciliation is by the
+# marker: where the original came back on its own the marked copy is surplus,
+# and where it did not the marked copy IS the body and takes the name back.
+for _marked, _orig in list(_marks.items()):
+    _copy = root.bRepBodies.itemByName(_marked)
+    if _copy is None:
+        continue
+    if root.bRepBodies.itemByName(_orig) is None:
+        _copy.name = _orig
+    else:
+        # A surplus copy that will not delete leaves the root holding two of
+        # the same part, and the count below is what says so — in these terms
+        # rather than as whatever Fusion raised, which names a body and not
+        # the repair that produced it.
+        try:
+            _copy.deleteMe()
+        except Exception:
+            pass
+final = root.bRepBodies.count
+_missing = [n for n in names if root.bRepBodies.itemByName(n) is None]
+if final != before + len(names) or _missing:
+    raise ValueError(
+        f"unfiling {component_name} left the root holding {{final}} bodies "
+        f"where {{before + len(names)}} were expected"
+        + (f", and {{_missing}} cannot be found by name" if _missing else "")
+        + ". Removing the part put copies back that could not be reconciled; "
+          "build the replacement geometry as NEW bodies in the root instead "
+          "of editing this part")
+if _gone:
+    print(f"{component_name} is gone; its bodies are loose in the root again")
 ''',
     ),
     Action(
@@ -3309,9 +3377,18 @@ def _point_in(occ):
 
 geos = []
 for occ in (one, two):
-    cpi = occ.component.constructionPoints.createInput()
-    cpi.setByPoint(_point_in(occ))
-    point = occ.component.constructionPoints.add(cpi)
+    # A SKETCH POINT, NEVER A CONSTRUCTION POINT.
+    # `ConstructionPointInput.setByPoint` takes a raw Point3D and Fusion then
+    # refuses the add outright in a PARAMETRIC design — "3 : Environment is
+    # not supported", measured live on 2704.1.53 in the ROOT component as well
+    # as in a sub-component, and activating the occurrence first does not
+    # help. So every joint this action has ever rendered died on its first
+    # call. A sketch point is accepted everywhere, keeps the height it is
+    # given (a point placed on the part's own xY plane at z came back with
+    # exactly that world z), and makes the same JointGeometry.
+    sk = occ.component.sketches.add(occ.component.xYConstructionPlane)
+    sk.name = {joint_name} + " point"
+    point = sk.sketchPoints.add(_point_in(occ))
     # The joint lives in the ASSEMBLY, so it needs the point as seen through
     # the occurrence, not the component's own native handle.
     try:
@@ -3322,7 +3399,23 @@ for occ in (one, two):
 
 before_one, before_two = _translation(one), _translation(two)
 count_before = root.joints.count
-inp = root.joints.createInput(geos[0], geos[1])
+# THE FIRST GEOMETRY IS THE ONE FUSION MOVES, and it refuses the joint outright
+# when that part is grounded: "3 : First component to move is grounded, it can
+# not move." Exactly one part of an assembly is grounded by design — that is
+# what `make_component`'s `grounded` slot is for, and an assembly with nothing
+# fixed floats — so naming the grounded part first is the ORDINARY case and
+# not a mistake to report. Neither part moves either way: both points are put
+# at the same world position above, so which one Fusion would have moved is
+# immaterial and the swap costs nothing.
+_one_fixed = bool(getattr(one, "isGrounded", False))
+_two_fixed = bool(getattr(two, "isGrounded", False))
+if _one_fixed and _two_fixed:
+    raise ValueError(
+        f"both {component_one} and {component_two} are grounded, so neither "
+        f"can move and a joint between them states nothing. Ground exactly "
+        f"one part of an assembly")
+first, second = (geos[1], geos[0]) if _one_fixed else (geos[0], geos[1])
+inp = root.joints.createInput(first, second)
 motion = {motion}
 if motion == "rigid":
     inp.setAsRigidJointMotion()
@@ -4060,6 +4153,25 @@ before = body.physicalProperties.volume * 1000
 genus_before = _genus_of(body)
 bodies_before = root.bRepBodies.count
 sk = root.sketches.add(face_obj)
+# FUSION AUTO-PROJECTS THE FACE'S OWN BOUNDARY into a sketch created on a
+# face — four reference curves on a rectangular face, measured live on
+# 2704.1.53 — so the sketch already closes into ONE profile before the pocket
+# is drawn, and drawing the pocket inside it makes TWO: the pocket, and the
+# ring of face left around it. profile_of() then refuses to guess, which is
+# right, and made this action unusable on every face of every body until it
+# was executed. The sketch is brand new, so anything already in it is Fusion's
+# and none of it is the pocket.
+for _stale in list(sk.sketchCurves):
+    try:
+        _stale.deleteMe()
+    except Exception:
+        pass
+if sk.sketchCurves.count:
+    raise ValueError(
+        f"the sketch on the {face} face came with "
+        f"{{sk.sketchCurves.count}} projected edge(s) of the face itself that "
+        f"could not be removed, so the pocket's own outline cannot be told "
+        f"from the face's. Cut this one from above with cut_pocket instead")
 
 def _on_face(x, y, z):
     q = sk.modelToSketchSpace(p3d(x, y, z))
@@ -4204,26 +4316,27 @@ tin.setAsMultiLine(
     p3d({center_x_mm} - _half_w * 10.0, {center_y_mm} - _half_h * 10.0),
     p3d({center_x_mm} + _half_w * 10.0, {center_y_mm} + _half_h * 10.0),
     _h_align, _v_align, 0.0)
-texts.add(tin)
-# A TEXT SKETCH IS DELIBERATELY MULTI-PROFILE — one region per closed letter
-# loop — so profile_of() is the wrong tool here and says so. Collect them all.
-if sk.profiles.count < 1:
+text_obj = texts.add(tin)
+# A SKETCH TEXT MAKES NO PROFILES AT ALL, and this action was written expecting
+# one region per closed letter loop. Measured on 2704.1.53: after texts.add the
+# sketch reports profiles=0 and four curves — the boundary box of the multi-line
+# placement, not the letters. So collecting sk.profiles came back empty on every
+# label ever passed, and the action raised "produced no profile to build from"
+# on a string that renders perfectly well. The SketchText object ITSELF is what
+# the extrude takes, and it is what carries the letters.
+if text_obj is None:
     raise ValueError(
-        f"the label {{label!r}} produced no profile to build from. An empty or "
-        f"unrenderable string leaves the sketch with nothing in it")
-profs = adsk.core.ObjectCollection.create()
-for _p in sk.profiles:
-    profs.add(_p)
+        f"this Fusion did not create a sketch text for {{label!r}}. Leave the "
+        f"label off rather than building the part without it silently")
 up = 1.0 if {mode} == "raise" else -1.0
 op = (adsk.fusion.FeatureOperations.JoinFeatureOperation if {mode} == "raise"
       else adsk.fusion.FeatureOperations.CutFeatureOperation)
-inp = root.features.extrudeFeatures.createInput(profs, op)
+inp = root.features.extrudeFeatures.createInput(text_obj, op)
 inp.setDistanceExtent(False, val_mm({depth_mm} * up))
 inp.participantBodies = [body]
 root.features.extrudeFeatures.add(inp)
 after = body.physicalProperties.volume * 1000
 print(f"{mode}d {{label!r}} on {body_name} at {cap_height_mm} mm cap, "
-      f"{{sk.profiles.count}} letter profiles, "
       f"volume {{before:.1f}} -> {{after:.1f}} mm3")
 # THE DIRECTION IS THE WHOLE FAILURE. A label extruded the wrong way cuts
 # nothing and joins nothing — the feature builds, the step reports success,
