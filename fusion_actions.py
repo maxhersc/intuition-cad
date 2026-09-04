@@ -433,6 +433,15 @@ def actions_named(step: str) -> list[str]:
     return STEP_ACTION.findall(step or "")
 
 
+#: The declared escape hatch for a step this catalog genuinely cannot build
+#: (a helical thread, text wrapped onto a curved face, a cut on a revolved
+#: side) — not a real action id. `focus_from_plan` already drops anything
+#: outside `_BY_ID` on its own, so this needs no special-casing there; the
+#: one place it matters is `_action_findings` in design_checks.py, which must
+#: not read it as an INVENTED action rather than a deliberate opt-out.
+MANUAL_MARKER = "manual"
+
+
 def get(action_id: str) -> Action | None:
     return _BY_ID.get(action_id)
 
