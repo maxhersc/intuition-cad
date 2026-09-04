@@ -784,13 +784,6 @@ def run(script, label):
     return True, response
 
 
-def body_named(state, name):
-    for body in state.get("bodies", []):
-        if body.get("name") == name:
-            return body
-    return None
-
-
 def _parse_measurements(stdout: str) -> dict:
     """Pull the `MEASURED <name> zmin=.. zmax=.. fill=.. foot=..` lines.
 
