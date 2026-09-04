@@ -210,9 +210,22 @@ class Targets:
     #: generic design, which is the harm this module's trigger has always been
     #: careful to avoid.
     unfamiliar: list[str] = field(default_factory=list)
+    #: A DIRECT REQUEST from a later stage — "what is the core diameter of a
+    #: standard tape roll" — rather than anything read out of the brief. The
+    #: three fields above are what the harness noticed; this is what an agent
+    #: asked for, and the two want different searches, so the researcher is
+    #: told which it has (`THE THREE JOBS`, job C).
+    #:
+    #: It is also the only one of the four that makes the answer CHECKABLE for
+    #: relevance rather than only for provenance. Everything the researcher
+    #: returns is verified character-by-character against a fetched page, and
+    #: nothing anywhere asks whether the facts that came back are the ones the
+    #: design needed — because until a stage could name the fact it was
+    #: missing, there was nothing to compare them against.
+    question: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.urls or self.subjects or self.unfamiliar)
+        return bool(self.urls or self.subjects or self.unfamiliar or self.question)
 
     def why(self) -> str:
         bits = []
@@ -222,6 +235,8 @@ class Targets:
             bits.append("named: " + ", ".join(self.subjects))
         if self.unfamiliar:
             bits.append("no dimension table for: " + ", ".join(self.unfamiliar))
+        if self.question:
+            bits.append("asked: " + self.question)
         return "; ".join(bits)
 
 
@@ -456,6 +471,46 @@ def should_research(brief: str) -> Targets | None:
     if RESEARCH_MODE == "always":
         return Targets()
     return None
+
+
+#: A requested question is written by a model and goes straight into a prompt,
+#: so it is bounded like everything else that crosses that boundary. Long
+#: enough for "outer diameter, width and core diameter of a standard roll of
+#: 19 mm office tape", short enough that an agent cannot paste its whole plan
+#: in and turn one stage's prompt into another's.
+MAX_QUESTION_CHARS = 300
+
+
+def request(brief: str, question: str) -> Targets | None:
+    """Targets for a DIRECT request from a later stage, or None to refuse.
+
+    The trigger above answers "is there something in this brief worth looking
+    up", deterministically and with no model call, and that is right for the
+    stage that runs before anything else — the alternative is paying an agent
+    call on every run to be told there is nothing. What it cannot produce is a
+    SPECIFIC question, because at the point it fires nobody knows yet which
+    number the design will turn out to need: it reads the brief's head noun and
+    the researcher goes looking for what such an object generally measures.
+
+    A later stage knows exactly what is missing. `FUNCTIONAL_FIT` already tells
+    the planner in capitals that it does not get to invent the article's size
+    and to "SAY SO AND ASK FOR THEM RATHER THAN ROUNDING" — and until this
+    existed the only thing it could do was `pause`, which asks the USER for a
+    published standard they are no more likely to know than the model is.
+
+    The brief's own links and names are KEPT rather than replaced. A question
+    about the object in the link is still best answered by the link, and
+    `_run_research` pre-fetches those before the first turn, so the requesting
+    path inherits the same one-call common case.
+    """
+    if not enabled():
+        return None
+    text = (question or "").strip()
+    if not text:
+        return None
+    found = targets(brief)
+    found.question = text[:MAX_QUESTION_CHARS]
+    return found
 
 
 # ═══════════════════════════════════════════════════════════════════════════

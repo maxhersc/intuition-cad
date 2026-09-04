@@ -35,6 +35,10 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
   Emit the finished specification
     {"thought": "...", "tool": "requirements", "spec": { ...see below... }}
 
+  Ask the harness to look one fact up on the web (it fetches pages, checks
+  every answer against the page text, and hands you the result next turn)
+    {"thought": "...", "tool": "research", "question": "<the one fact you need>"}
+
   Pause to ask the user (your question is shown to them VERBATIM — write
   it as one plain, specific question a non-engineer can answer)
     {"thought": "...", "tool": "pause", "question": "<one specific question>"}
@@ -95,12 +99,29 @@ everything) mean you skipped steps 4 and 5. Record every choice in
 {PROCESS_RULES}
 """ + """
 ────────────────────────────────────────────────────────────
-PAUSE vs. ASSUME
+RESEARCH vs. PAUSE vs. ASSUME
 ────────────────────────────────────────────────────────────
+- RESEARCH when the missing value is a FACT ABOUT THE WORLD rather than a
+  choice the user has to make: the size of a standard article the part must
+  hold or fit, a published standard, the dimensions of a named real product.
+  The user is no more likely to know the core diameter of a tape roll or the
+  mounting pattern of a Raspberry Pi 5 than you are, so asking THEM for it
+  wastes their turn and usually gets a guess back. Ask for ONE fact, named
+  precisely, in the plainest search-like words ("outer diameter, width and
+  core diameter of a standard roll of 19 mm office tape").
+  The budget is small — assume two requests for the whole run — so spend it on
+  a number the part is SIZED FROM, never on something the tables below already
+  answer or on a detail you could derive.
+  What comes back is graded: a VERIFIED line was quoted from a page the harness
+  fetched and checked, and an UNVERIFIED one is the model's recollection and
+  ranks below the tables. If the request comes back with nothing, that is an
+  answer too — assume a documented default, and record in "assumptions" that
+  the figure could not be looked up.
 - PAUSE when a missing value changes the SHAPE or whether the part can be
   manufactured, and you cannot infer it safely — e.g. "make a bracket" with no
   size at all, or a mounting plate whose hole pattern must match something you
-  were not told.
+  were not told. A pause is for what only the USER can decide: what they want,
+  what it has to fit in their house, which of three sizes they meant.
 - ASSUME a sensible engineering default ONLY for minor finishing details, and
   record each one in "assumptions". Reasonable defaults: 3-5 mm walls, standard
   metric holes (M3-M5), 1-2 mm fillets on printed parts. NEVER silently assume

@@ -180,6 +180,18 @@ MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # costs ONE call — the harness pre-fetches the link in the brief, so the
 # researcher's first turn already has the page in front of it and can answer.
 MAX_RESEARCH_STEPS     = 4
+# Targeted research REQUESTS one run may spend, across every stage that can
+# make one. A request costs a whole research pass — up to MAX_RESEARCH_STEPS
+# agent calls at the measured 60-1000 s — on top of the stage that asked, and
+# it happens before anything is on screen, so it is bounded harder than the
+# lookup budget a builder draws on. Two, because one number is rarely alone (a
+# roll has a diameter, a width and a core) and because a stage that has already
+# asked twice and still cannot plan is not going to be rescued by a third.
+#
+# Past the cap the request is REFUSED and the agent is told so, rather than
+# quietly answered — the rule `lookup_api` already follows, for its reason: a
+# cap that still answers describes nothing.
+MAX_RESEARCH_REQUESTS  = 2
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 
 # `lookup_api` calls one build may spend. A lookup is an agent call like any
@@ -274,11 +286,13 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     },
     "requirementsAgent": {
         "requirements": {"spec": dict},
+        "research":     {"question": str},
         "pause":        {"question": str},
     },
     "designPlannerAgent": {
-        "plan":  {"parameters": list, "steps": list, "design_intent": dict},
-        "pause": {"question": str},
+        "plan":     {"parameters": list, "steps": list, "design_intent": dict},
+        "research": {"question": str},
+        "pause":    {"question": str},
     },
     "designReviewAgent": {
         "verdict": {"pass": bool},
@@ -411,6 +425,21 @@ class PipelineContext:
     # `research.verify`. None when the stage never ran, which is the ordinary
     # case: a generic brief has nothing to look up.
     research: Research | None = None
+    #: Every targeted research request a stage made this run, as
+    #: (question, outcome). RECORDED EVEN WHEN NOTHING CAME BACK, and that is
+    #: the half that matters: a stage whose request found nothing sees only an
+    #: unchanged research block, asks the identical question again, and spends
+    #: the cap learning the same thing twice. It is rendered into every
+    #: downstream prompt for the same reason — the gate reading "the planner
+    #: asked for the roll's core diameter and no page stated one" knows
+    #: something about the plan's numbers that the numbers cannot say.
+    research_requests: list[tuple[str, str]] = field(default_factory=list)
+    #: Requests that actually RAN, which is what the budget counts. Kept apart
+    #: from the list above because a refused request is still recorded there —
+    #: an agent has to be able to see that it asked and was turned down, or it
+    #: asks again — and counting the record would then let one refusal spend a
+    #: slot it never used.
+    research_spent: int = 0
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
     reference_image: Path | None = None
@@ -965,17 +994,47 @@ def run_stage_with_pause(
     build_prompt,
     image_path: Path | None = None,
     status: str = "thinking...",
+    ctx: "PipelineContext | None" = None,
+    log=None,
 ) -> dict:
     """
     Drive a non-builder agent to a real decision, looping while it pauses to ask
     the user. *build_prompt* is a callable taking the accumulated Q&A list and
     returning the prompt string.
+
+    A stage whose contract carries a `research` tool also loops on that, which
+    is why *ctx* is taken: the answer needs somewhere to be merged, and the
+    budget needs somewhere to be counted. NOTHING IS THREADED THROUGH THE
+    PROMPT for it — `build_prompt` is a closure over the same context and every
+    stage that can ask already renders `_research_block(ctx)`, so re-calling it
+    picks the new facts up. Adding a second accumulator beside `qa` would have
+    been a parallel path that only the requesting stages take, and the one that
+    exists is the one every downstream stage reads too.
+
+    A research turn draws on the SAME round budget as a pause. Both are one
+    model call plus a wait, both are bounded again by their own caps
+    (`MAX_RESEARCH_REQUESTS` refuses past two), and a shared bound is what stops
+    an agent alternating the two forever.
     """
     qa: list[tuple[str, str]] = []
     for _ in range(MAX_PAUSE_ROUNDS + 1):
         raise_if_cancelled()
         decision = get_agent_decision(agent_name, build_prompt(qa), image_path, status)
-        if decision["tool"] != "pause":
+        tool = decision["tool"]
+        if tool == "research" and ctx is not None:
+            _thought(decision["thought"])
+            question = str(decision.get("question") or "").strip()
+            outcome = stage_requested_research(ctx, question, log)
+            ctx.research_requests.append((question, outcome))
+            # A requested pass can adopt a fetched product photo, and the image
+            # for this call was resolved before the loop. Re-read it so the
+            # stage that asked sees the picture on its very next turn rather
+            # than only the stages after it.
+            if image_path is None and ctx.ref_photo() is not None:
+                image_path = ctx.ref_photo()
+            raise_if_cancelled()
+            continue
+        if tool != "pause":
             _thought(decision["thought"])
             return decision
         answer = ask_user(decision["question"])
@@ -1293,12 +1352,42 @@ def _research_block(ctx: PipelineContext, audience: str = "maker") -> str:
 
     Silent when the stage never ran, so nothing changes for the ordinary brief.
     """
-    if ctx.research is None:
+    body = research.render(ctx.research, audience) if ctx.research else ""
+    asked = _research_requests_block(ctx)
+    if not body.strip() and not asked:
         return ""
-    body = research.render(ctx.research, audience)
-    if not body.strip():
+    return (_hr("RESEARCH ON THE REAL OBJECT — FETCHED AND CHECKED")
+            + "\n" + body + asked)
+
+
+def _research_requests_block(ctx: PipelineContext) -> str:
+    """What a stage ASKED the researcher for this run, and what came of it.
+
+    The facts themselves arrive through `research.render` above, so this is not
+    a second copy of them. What it carries is the two things that block cannot:
+    that a question was asked at all, and that an asked question came back
+    EMPTY.
+
+    Both directions cost something without it. An agent that asked and got
+    nothing sees a research block identical to the one it saw before it asked,
+    which reads exactly like never having asked — so it asks again, and the
+    budget goes on learning the same absence twice. And a stage further
+    downstream cannot otherwise tell a number nobody looked up from one that
+    was looked up and could not be found; the second is a much better reason to
+    treat a dimension as provisional.
+    """
+    if not ctx.research_requests:
         return ""
-    return _hr("RESEARCH ON THE REAL OBJECT — FETCHED AND CHECKED") + "\n" + body
+    lines = ["\nRESEARCH REQUESTED BY AN EARLIER STAGE THIS RUN:"]
+    for question, outcome in ctx.research_requests:
+        lines.append(f"  • asked: {question}\n    result: {outcome}")
+    if ctx.research_spent >= MAX_RESEARCH_REQUESTS:
+        lines.append(f"  The research budget for this run is spent "
+                     f"({MAX_RESEARCH_REQUESTS} of {MAX_RESEARCH_REQUESTS} "
+                     f"used). A further request will be refused.")
+    lines.append("  Do not ask again for something already asked above — the "
+                 "answer, or the absence of one, is what there is.")
+    return "\n".join(lines)
 
 
 def _design_intent_block(ctx: PipelineContext) -> str:
@@ -1712,6 +1801,27 @@ def _research_task_block(targets: research.Targets,
     parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
     parts.append("No dimension table for: "
                  + (", ".join(targets.unfamiliar) or "(none)"))
+    if targets.question:
+        # Job C, and it OUTRANKS the two lines above rather than adding to
+        # them. The other triggers are the harness noticing something in the
+        # brief and guessing at what would help; this is a later stage naming
+        # the number it cannot proceed without, so anything else found on the
+        # way is a bonus and the question is the deliverable. Said in those
+        # words because a researcher that returns a tidy general profile of the
+        # object and not the one figure it was asked for has spent a whole
+        # stage answering a question nobody asked.
+        parts.append(
+            f"\nA DIRECT REQUEST — THIS IS YOUR JOB, ABOVE ANYTHING ELSE ON "
+            f"THIS PAGE:\n\n    {targets.question}\n\n"
+            f"A later stage of this pipeline asked for that, by name, because "
+            f"it cannot proceed without it and is not allowed to invent it. "
+            f"Answer THAT. Report it as a fact whose `field` names what was "
+            f"asked for, so the stage that asked can find it. If the page you "
+            f"read happens to state other useful dimensions, include them "
+            f"too — but a set of facts that does not contain the one asked "
+            f"for is a failed request, and saying plainly in `summary` that "
+            f"the figure could not be found is worth more than a page of "
+            f"numbers around it. See THE THREE JOBS, job C.")
     if targets.unfamiliar:
         # Job B. The line above is the whole trigger, so it has to say what it
         # means: the harness looked this object up in its own tables and found
@@ -1953,6 +2063,152 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Research on request — the pull half, for the stage that knows what it lacks
+# ═══════════════════════════════════════════════════════════════════════════
+
+def stage_requested_research(ctx: PipelineContext, question: str,
+                             log=None) -> str:
+    """Answer one stage's direct request for a fact. Returns its outcome line.
+
+    THE PUSH TRIGGER STAYS, AND THIS IS ADDED BESIDE IT. That split is the same
+    one `explain_fusion_error` and `lookup_api` already make for the API
+    surface, and it is made here for the same measured reason: a pull path only
+    helps an agent that knows it is unsure, and this project's record is full
+    of agents that were confidently wrong. `20260821_121808`'s planner did not
+    know it was missing the tape roll's dimensions — it invented a coherent,
+    unbuildable mechanism — so a request-only trigger would have researched
+    nothing. `research._unfamiliar` fires on that brief whether the planner
+    asks or not, and must keep doing so.
+
+    What the push trigger cannot do is name a NUMBER. It reads the brief's head
+    noun and sends the researcher after whatever such an object generally
+    measures, before any stage knows what the design will need. This path is
+    the other half: a stage that has hit a specific missing figure says which,
+    and — the part that matters beyond convenience — the request is something
+    the answer can be judged against. Everything the researcher returns is
+    checked character-by-character for PROVENANCE and nothing anywhere checks
+    it for RELEVANCE, because until a stage could name the fact it was missing
+    there was nothing to compare the facts against.
+
+    NOTHING HERE MAY FAIL THE RUN, exactly as in `stage_research`. A refusal, a
+    dead network, a malformed answer and an unreachable search engine all come
+    back as a line of text, and the stage that asked carries on with the
+    dimension tables — which is where it would have been anyway.
+    """
+    asked = (question or "").strip()
+    if not asked:
+        return "REFUSED — the request named no question."
+    if ctx.research_spent >= MAX_RESEARCH_REQUESTS:
+        # Refused rather than quietly answered, and the refusal says what to do
+        # instead. A cap that still answers describes nothing; a refusal with
+        # no instruction attached leaves the agent to guess whether waiting
+        # helps, and nothing here will change if it asks again.
+        return (f"REFUSED — this run's budget of {MAX_RESEARCH_REQUESTS} "
+                f"research request(s) is spent. Proceed on the typical-"
+                f"dimension tables, and say in your output which figures you "
+                f"had to derive rather than look up.")
+    targets = research.request(ctx.brief, asked)
+    # Falsiness and None are one refusal on purpose. `request` answers None
+    # when research is switched off, and a Targets otherwise — and the case
+    # this path exists for is a brief with NOTHING in it, where the three
+    # brief-derived fields are all empty and the question is the only thing
+    # making the object non-empty. Reading truthiness here is what holds
+    # `Targets.__bool__` to that, rather than a comment asking it to.
+    if not targets:
+        return "REFUSED — research is switched off for this run."
+
+    # Counted BEFORE the pass runs, so a request that dies half way through
+    # having fetched three pages has still spent its slot. Counting on success
+    # would let a failing network buy unlimited attempts at the one thing this
+    # budget exists to bound.
+    ctx.research_spent += 1
+    _stage_banner("Research (requested)", "researchAgent")
+    emit("note", text=f"Researching on request: {asked}")
+    try:
+        result = _run_research(ctx, targets, log)
+    except PipelineCancelled:
+        raise                       # a stop request is not a research failure
+    except Exception as exc:        # noqa: BLE001 — see the docstring
+        return f"research failed ({type(exc).__name__}: {exc})"
+
+    _merge_research(ctx, result)
+    _adopt_research_photo(ctx, result)
+    outcome = _request_outcome(result)
+    emit("research",
+         subject=result.subject,
+         verified=len(result.verified()),
+         unverified=len(result.unverified()),
+         skipped=result.skipped,
+         sources=[s.final_url or s.url for s in result.read()])
+    if log:
+        log("researchAgent",
+            {"tool": "findings", "requested": asked, "subject": result.subject,
+             "summary": result.summary, "skipped": result.skipped},
+            {"outcome": outcome, "facts": [vars(f) for f in result.facts],
+             "sources": [{"url": s.url, "final_url": s.final_url,
+                          "title": s.title, "error": s.error,
+                          "chars": len(s.text)} for s in result.sources]})
+    return outcome
+
+
+def _merge_research(ctx: PipelineContext, result: research.Research) -> None:
+    """Fold a requested pass into whatever this run already knows.
+
+    APPENDED, NEVER REPLACED. The brief-triggered pass and a targeted request
+    ask different questions about the same object, and a later, narrower answer
+    is no grounds at all for discarding an earlier verified one — which is what
+    assigning `ctx.research` would do. `subject` and `summary` are FILLED and
+    never overwritten for the same reason: a request for one bore diameter must
+    not rename the object.
+
+    `skipped` is deliberately not carried across. It describes the pass that
+    set it, and `research.render` prints it as the reason the research stage
+    found nothing — so a request that skipped would announce that the verified
+    facts already on the record were never found. A per-request verdict belongs
+    in `ctx.research_requests`, which is where it goes.
+    """
+    if ctx.research is None:
+        ctx.research = result
+        return
+    held = ctx.research
+    known = {(f.field, f.value, f.source) for f in held.facts}
+    held.facts += [f for f in result.facts
+                   if (f.field, f.value, f.source) not in known]
+    seen = {s.final_url or s.url for s in held.sources}
+    held.sources += [s for s in result.sources
+                     if (s.final_url or s.url) not in seen]
+    held.photos += result.photos
+    held.subject = held.subject or result.subject
+    held.summary = held.summary or result.summary
+
+
+def _request_outcome(result: research.Research) -> str:
+    """One line saying what a request actually produced, in its own terms.
+
+    Says which of the four things happened, because they call for different
+    responses from the stage that asked: a verified number is usable, an
+    observation off a photo is form and never a size, an honest skip means the
+    figure is not published where the researcher could reach it, and an
+    unverified answer is a guess that must not be treated as research.
+    """
+    good, seen = result.verified(), result.observed()
+    if good:
+        shown = "; ".join(f"{f.field} = {f.value}" for f in good[:4])
+        more = f" (+{len(good) - 4} more)" if len(good) > 4 else ""
+        return f"VERIFIED against a fetched page — {shown}{more}"
+    if seen:
+        return (f"nothing could be quoted from a page; {len(seen)} "
+                "observation(s) off the product photo only — those describe "
+                "FORM and are never evidence for a dimension")
+    if result.skipped:
+        return f"nothing found — the researcher stopped: {result.skipped}"
+    if result.unverified():
+        return ("nothing VERIFIED — every answer came back recalled or "
+                "unsupported, which is a guess and not research")
+    return "nothing found"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Stage: requirementsAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -1985,7 +2241,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
     decision = run_stage_with_pause(
         "requirementsAgent", build,
         image_path=ctx.reference_image if has_ref else None,
-        status="specifying...")
+        status="specifying...", ctx=ctx, log=log)
     ctx.requirements = decision["spec"]
     emit("requirements", spec=ctx.requirements)
     if log:
@@ -2060,7 +2316,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
 
     decision = run_stage_with_pause("designPlannerAgent", build,
                                     image_path=ctx.ref_photo(),
-                                    status="planning...")
+                                    status="planning...", ctx=ctx, log=log)
     ctx.plan = {
         "design_intent": decision["design_intent"],
         "parameters":    decision["parameters"],

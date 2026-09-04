@@ -114,8 +114,29 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
      "parameters": [ {"name": "...", "value_mm": 0, "description": "..."} ],
      "steps": [ "1. ...", "2. ...", ... ]}
 
+  Ask the harness to look one fact up on the web (it fetches pages, checks
+  every answer against the page text, and hands you the result next turn)
+    {"thought": "...", "tool": "research", "question": "<the one fact you need>"}
+
   Pause if the spec is contradictory or impossible to build as written
     {"thought": "...", "tool": "pause", "question": "..."}
+
+USE `research` FOR THE NUMBER YOU ARE NOT ALLOWED TO INVENT. FUNCTIONAL FIT
+below says it in capitals: an object built around an article is sized by the
+article, you do not get to invent the article's size, and if it is not in the
+brief and not in the tables you must say so rather than round. This is how you
+say so. A dispenser's roll, a stand's phone, a rack's bottle, a case's cell, a
+board's mounting pattern — those are real things with published dimensions, and
+one wrong guess about them makes the whole part not work. `20260821_121808`
+invented a tape roll and built a dispenser it could not physically fit.
+
+Ask for ONE fact, named precisely, in plain search-like words. The budget is
+small — assume two requests for the whole run — so spend it on a figure the
+part is SIZED FROM, never on something the tables already answer, never on a
+dimension you could derive from one you have, and never on a matter of taste.
+If it comes back with nothing, derive your number and SAY in that parameter's
+"description" that the figure could not be looked up and what you derived it
+from. That is an honest plan; a rounded number presented as a fact is not.
 
 design_intent is REQUIRED and is not decoration — write it FIRST, then derive
 the parameters and steps from it. A reviewer checks the built part against it,
