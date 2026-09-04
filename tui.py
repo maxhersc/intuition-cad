@@ -212,6 +212,11 @@ _check_glyphs()
 #: hyphenated in pipeline.py and shipped as "Re-building ge…" without it.
 _STAGE_NAMES = {
     "Research": "Research",
+    # A later stage asking for one fact by name, rather than the brief-driven
+    # pass above. Named apart because the two mean different things on screen:
+    # the first is the run starting by looking the object up, the second is a
+    # stage that has stopped, mid-plan, because it will not invent a number.
+    "Research (requested)": "Look up",
     "Requirements": "Requirements",
     "Planning": "Design",
     "Re-planning": "Redesign",

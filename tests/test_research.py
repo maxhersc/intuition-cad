@@ -226,8 +226,8 @@ check("  ...and says nothing of the sort on an object the tables cover",
 # job — a link or a product name — and told it to skip a generic brief, which
 # is the job it is now handed.
 _ra = pipeline.agents.INSTRUCTIONS["researchAgent"]
-check("researchAgent's prompt distinguishes the two jobs",
-      "THE TWO JOBS" in _ra)
+check("researchAgent's prompt distinguishes the jobs it can be given",
+      "THE THREE JOBS" in _ra)
 check("  ...and says a generic brief wants the CLASS, not one product",
       "not the object the user asked for" in _ra or "one example of the class" in _ra)
 check("  ...and tells it the article's size is the prize",
@@ -1016,4 +1016,377 @@ check("an unverified silhouette is still carried, under the guess heading",
       _bad_block)
 
 
-raise SystemExit(report(min_checks=120))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a stage that knows what it lacks can ask for it — the pull path")
+# ═══════════════════════════════════════════════════════════════════════════
+# The trigger above is the harness NOTICING something in the brief, and it has
+# to stay: `20260821_121808`'s planner did not know it was missing the tape
+# roll's dimensions — it invented a mechanism that could not work — so an
+# agent-request-only trigger would have researched nothing at all.
+#
+# What that trigger cannot produce is a specific QUESTION. It fires on the
+# brief's head noun before any stage knows which number the design will need.
+# `FUNCTIONAL_FIT` already tells the planner in capitals that it does not get
+# to invent the article's size and must "SAY SO AND ASK FOR THEM RATHER THAN
+# ROUNDING", and until this existed the only thing it could do was `pause` —
+# which asks the USER for a published standard they are no likelier to know.
+#
+# EVERY CHECK HERE DRIVES THE REAL `stage_plan`, never the helper alone. The
+# whole mechanism is reachable only through `run_stage_with_pause(..., ctx=)`,
+# and this file's own record is full of checks that passed with a call site
+# deleted — the settled-row chip at `_settle`, `format_history` at
+# `run_builder`, `_drop_settled` at `stage_design_gate`.
+import json as _json
+
+_TAPE_PAGE = research.Source(
+    url="https://example.com/tape", final_url="https://example.com/tape",
+    title="Office tape, technical data",
+    text="Roll width: 19 mm. Core diameter: 25.4 mm. Outer diameter: 75 mm.")
+
+_PLAN_JSON = {
+    "thought": "sized from the roll now", "tool": "plan",
+    "design_intent": {"archetype": "Tape dispenser", "stance": "upright",
+                      "key_move": "one cantilevered arm",
+                      "signature": "a 3 mm thumb notch at the blade",
+                      "finishing": "R1 all round",
+                      "envelope_mm": {"width": 90, "depth": 40, "height": 90}},
+    "parameters": [{"name": "core_dia", "value_mm": 25.4, "description": "roll core"}],
+    "steps": ["1. [extrude_rectangle] body"],
+}
+_REQUEST_JSON = {"thought": "I must not invent the roll",
+                 "tool": "research",
+                 "question": "core diameter and width of a standard roll of "
+                             "19 mm office tape"}
+_FINDINGS_JSON = {
+    "thought": "the data sheet states it", "tool": "findings",
+    "subject": "19 mm office tape roll",
+    "summary": "One manufacturer's data sheet for a standard 19 mm roll.",
+    "facts": [{"field": "core_diameter", "value": "25.4 mm", "value_mm": 25.4,
+               "source": "https://example.com/tape",
+               "quote": "Core diameter: 25.4 mm"}]}
+
+
+def _script(mapping):
+    """A get_agent_decision that plays a scripted list per agent.
+
+    Everything goes through the REAL `parse_agent_output`, so `research` being
+    an allowed tool on these agents is exercised rather than assumed — a spec
+    that rejected it would fail here rather than in production.
+    """
+    cursor = {k: 0 for k in mapping}
+    seen = {"prompts": {}, "images": {}, "calls": []}
+
+    def _decide(agent, prompt, image_path=None, status=""):
+        seen["prompts"].setdefault(agent, []).append(prompt)
+        seen["images"].setdefault(agent, []).append(image_path)
+        seen["calls"].append(agent)
+        i = cursor[agent]
+        cursor[agent] = min(i + 1, len(mapping[agent]) - 1)
+        return pipeline.parse_agent_output(_json.dumps(mapping[agent][i]), agent)
+
+    return _decide, seen
+
+
+def _planning_ctx():
+    ctx = pipeline.PipelineContext(brief="Design a tape dispenser")
+    ctx.requirements = {"part": "tape dispenser", "process": "3d_print",
+                        "dimensions_mm": {}, "features": []}
+    return ctx
+
+
+_saved_decision = pipeline.get_agent_decision
+_saved_fetch = research.fetch
+research.fetch = lambda url: _TAPE_PAGE
+
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    # fetch first, then answer — the ordinary two-turn shape when the brief
+    # carries no link for the harness to pre-fetch.
+    "researchAgent": [{"thought": "find the data sheet", "tool": "fetch",
+                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
+})
+_ctx = _planning_ctx()
+_plan = pipeline.stage_plan(_ctx)
+
+check("a planner asking for a fact actually reaches the researcher",
+      "researchAgent" in _seen["calls"], str(_seen["calls"]))
+check("  ...and the plan still comes back from the same stage call",
+      _plan["parameters"][0]["name"] == "core_dia")
+check("  ...having cost the planner a second turn, not a second stage",
+      _seen["calls"].count("designPlannerAgent") == 2, str(_seen["calls"]))
+check("the question reaches the researcher as its stated job",
+      "core diameter and width of a standard roll"
+      in _seen["prompts"]["researchAgent"][0])
+check("  ...framed as outranking what the harness guessed from the brief",
+      "A DIRECT REQUEST" in _seen["prompts"]["researchAgent"][0])
+# The point of the whole thing: the answer has to be in front of the agent that
+# asked, on its very next turn, or the request bought nothing.
+check("THE ANSWER REACHES THE PLANNER'S NEXT PROMPT",
+      "Core diameter: 25.4 mm" in _seen["prompts"]["designPlannerAgent"][1],
+      _seen["prompts"]["designPlannerAgent"][1][-400:])
+check("  ...marked VERIFIED, so its rank against the tables is stated",
+      "VERIFIED" in _seen["prompts"]["designPlannerAgent"][1])
+check("  ...and it was not there before it asked",
+      "Core diameter: 25.4 mm" not in _seen["prompts"]["designPlannerAgent"][0])
+check("the request is recorded with its outcome",
+      len(_ctx.research_requests) == 1
+      and "core diameter" in _ctx.research_requests[0][0]
+      and "VERIFIED" in _ctx.research_requests[0][1],
+      str(_ctx.research_requests))
+check("  ...and the record renders into the prompt beside the facts",
+      "RESEARCH REQUESTED BY AN EARLIER STAGE"
+      in _seen["prompts"]["designPlannerAgent"][1])
+check("the facts land on the context for every LATER stage too",
+      _ctx.research is not None
+      and [f.field for f in _ctx.research.verified()] == ["core_diameter"])
+check("one request spends one slot", _ctx.research_spent == 1)
+
+# ── an empty answer is still an answer, and must be SAID ──────────────────
+# Without this the agent sees a research block identical to the one it saw
+# before it asked, which reads exactly like never having asked — so it asks
+# again and the budget goes on learning the same absence twice.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    "researchAgent": [{"thought": "no page states it", "tool": "skip",
+                       "reason": "no data sheet gives a core diameter"}],
+})
+_ctx = _planning_ctx()
+pipeline.stage_plan(_ctx)
+check("a request that found nothing is recorded as such",
+      "nothing found" in _ctx.research_requests[0][1],
+      str(_ctx.research_requests))
+check("  ...and the planner is TOLD it asked and got nothing",
+      "no data sheet gives a core diameter"
+      in _seen["prompts"]["designPlannerAgent"][1],
+      _seen["prompts"]["designPlannerAgent"][1][-400:])
+check("  ...and told not to ask the same thing again",
+      "Do not ask again" in _seen["prompts"]["designPlannerAgent"][1])
+
+# ── the budget REFUSES rather than quietly answering ──────────────────────
+# The rule `lookup_api` already follows: a cap that still answers describes
+# nothing. Two requests, then a third that must not reach the researcher.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    "researchAgent": [_FINDINGS_JSON],
+})
+_ctx = _planning_ctx()
+_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
+pipeline.stage_plan(_ctx)
+check("past the cap the request is refused, not run",
+      "researchAgent" not in _seen["calls"], str(_seen["calls"]))
+check("  ...in those words, so waiting is not read as an option",
+      _ctx.research_requests[0][1].startswith("REFUSED"),
+      str(_ctx.research_requests))
+check("  ...and the refusal says what to do instead",
+      "typical-dimension tables" in _ctx.research_requests[0][1])
+check("  ...and a refusal spends no slot",
+      _ctx.research_spent == pipeline.MAX_RESEARCH_REQUESTS)
+check("  ...and the refusal reaches the agent that asked",
+      "REFUSED" in _seen["prompts"]["designPlannerAgent"][1])
+
+_empty = pipeline.PipelineContext(brief="x")
+check("a request naming no question is refused without spending anything",
+      pipeline.stage_requested_research(_empty, "   ").startswith("REFUSED")
+      and _empty.research_spent == 0)
+
+# ── nothing here may fail the run, exactly as in stage_research ───────────
+_boom = _script({"designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+                 "researchAgent": []})[0]
+
+
+def _explode(agent, prompt, image_path=None, status=""):
+    if agent == "researchAgent":
+        raise pipeline.PipelineError("model exploded")
+    return _boom(agent, prompt, image_path, status)
+
+
+pipeline.get_agent_decision = _explode
+_ctx = _planning_ctx()
+_plan = pipeline.stage_plan(_ctx)
+check("a research pass that blows up does not fail the stage that asked",
+      _plan["parameters"][0]["name"] == "core_dia")
+check("  ...and the failure is reported to it rather than swallowed",
+      "research failed" in _ctx.research_requests[0][1],
+      str(_ctx.research_requests))
+check("  ...and the failed attempt still spent its slot",
+      _ctx.research_spent == 1,
+      "counting on success would let a dead network buy unlimited attempts")
+
+# A cancel is not a research failure — the same distinction stage_research
+# draws, and it has to hold on this path too or a stopped run keeps planning.
+# A FRESH script, because the scripted cursor saturates: reusing the one above
+# would hand the planner its finished plan on the first turn, and the check
+# would pass without a cancel ever being raised.
+_again = _script({"designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+                  "researchAgent": []})[0]
+
+
+def _cancel(agent, prompt, image_path=None, status=""):
+    if agent == "researchAgent":
+        raise pipeline.PipelineCancelled("stop")
+    return _again(agent, prompt, image_path, status)
+
+
+pipeline.get_agent_decision = _cancel
+try:
+    pipeline.stage_plan(_planning_ctx())
+    check("a cancel propagates out of a requested pass", False, "swallowed")
+except pipeline.PipelineCancelled:
+    check("a cancel propagates out of a requested pass", True)
+
+# ── merging: a narrow later answer must not discard a broad earlier one ───
+_held = research.Research(
+    subject="IKEA BERÄKNA vase", summary="the object in the brief",
+    facts=[research.Fact(field="height", value="220 mm", value_mm=220,
+                         source="https://example.com/vase",
+                         quote="Height | 22 cm", status=research.VERIFIED)],
+    sources=[research.Source(url="https://example.com/vase",
+                             final_url="https://example.com/vase", text="x")],
+    skipped="")
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    "researchAgent": [{"thought": "fetch", "tool": "fetch",
+                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
+})
+_ctx = _planning_ctx()
+_ctx.research = _held
+pipeline.stage_plan(_ctx)
+check("a requested pass APPENDS to what the run already knew",
+      sorted(f.field for f in _ctx.research.verified())
+      == ["core_diameter", "height"],
+      str([f.field for f in _ctx.research.facts]))
+check("  ...and does not rename the object it was researching",
+      _ctx.research.subject == "IKEA BERÄKNA vase")
+check("  ...and carries both pages, not just the new one",
+      len(_ctx.research.sources) == 2)
+
+# `skipped` describes the pass that set it, and `render` prints it as the
+# reason THE research stage found nothing — so carrying it across would
+# announce that the verified facts already on the record were never found.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    "researchAgent": [{"thought": "no", "tool": "skip", "reason": "not stated"}],
+})
+_ctx = _planning_ctx()
+_ctx.research = research.Research(
+    subject="v", facts=[research.Fact(field="height", value="220 mm",
+                                      value_mm=220, status=research.VERIFIED)])
+pipeline.stage_plan(_ctx)
+check("a skipped request does not overwrite the earlier pass's verdict",
+      _ctx.research.skipped == "",
+      "'the researcher stopped' beside verified facts is a false claim")
+check("  ...while the verified facts it already held survive",
+      len(_ctx.research.verified()) == 1)
+
+# ── the SAME wiring on requirementsAgent, which has the tool too ─────────
+# Its own call site is a separate `run_stage_with_pause(..., ctx=ctx)`, and a
+# check driven only through the planner passes with that one deleted.
+_SPEC_JSON = {"thought": "spec", "tool": "requirements",
+              "spec": {"part": "tape dispenser", "process": "3d_print",
+                       "dimensions_mm": {"core_dia": 25.4}, "features": []}}
+research.fetch = lambda url: _TAPE_PAGE
+pipeline.get_agent_decision, _seen = _script({
+    "requirementsAgent": [_REQUEST_JSON, _SPEC_JSON],
+    "researchAgent": [{"thought": "fetch", "tool": "fetch",
+                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
+})
+_ctx = pipeline.PipelineContext(brief="Design a tape dispenser")
+_spec = pipeline.stage_requirements(_ctx)
+check("requirementsAgent can ask for a fact the user would not know either",
+      "researchAgent" in _seen["calls"] and _spec["dimensions_mm"]["core_dia"] == 25.4,
+      str(_seen["calls"]))
+check("  ...and the answer reaches ITS next prompt",
+      "Core diameter: 25.4 mm" in _seen["prompts"]["requirementsAgent"][1])
+
+# ── a photo fetched by a requested pass reaches the stage that asked ──────
+# `image_path` is resolved once, before the loop. Without a refresh the picture
+# would reach every stage AFTER this one and not the one that paid for it.
+import tempfile as _tf2
+from pathlib import Path as _P2
+
+_req_shot = _P2(_tf2.mkdtemp()) / "requested_photo.png"
+_req_shot.write_bytes(b"exists")
+_saved_fetch_image = research.fetch_image
+research.fetch_image = lambda url, dest, page="": research.Photo(
+    url=url, path=str(_req_shot), page=page, width=800, height=600)
+research.fetch = lambda url: research.Source(
+    url=url, final_url=url, title="Tape",
+    text="Core diameter: 25.4 mm", images=["https://example.com/img/tape.jpg"])
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
+    "researchAgent": [{"thought": "fetch", "tool": "fetch",
+                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
+})
+_ctx = _planning_ctx()
+pipeline.stage_plan(_ctx)
+check("a photo found by a requested pass is shown to the stage that asked",
+      _seen["images"]["designPlannerAgent"][0] is None
+      and _seen["images"]["designPlannerAgent"][1] is not None,
+      str(_seen["images"]["designPlannerAgent"]))
+research.fetch_image = _saved_fetch_image
+
+pipeline.get_agent_decision = _saved_decision
+research.fetch = _saved_fetch
+
+# ── research.request, the deterministic half ──────────────────────────────
+# THROUGH THE ENTRY POINT, and on a brief the tables DO cover. Driven on
+# "Design a tape dispenser" this passes with `question` dropped from
+# `Targets.__bool__` — `_unfamiliar` fires on that brief and makes the object
+# truthy on its own. A generic brief is the case where all three brief-derived
+# fields are empty, which is exactly when a stage has to ask, so the question
+# is the only thing that can make the request real.
+research.fetch = lambda url: research.Source(url=url, error="offline")
+pipeline.get_agent_decision = lambda *a, **kw: {
+    "tool": "skip", "thought": "t", "reason": "no page states it"}
+_generic = pipeline.PipelineContext(brief="a standard coffee mug")
+_outcome = pipeline.stage_requested_research(
+    _generic, "outer diameter of a standard coaster")
+check("a request runs on a brief the tables cover — the case it exists for",
+      not _outcome.startswith("REFUSED"), _outcome)
+# One EQUIVALENT mutation, recorded so nobody re-tests it: changing the
+# caller's `if not targets` back to `if targets is None` on its own changes
+# nothing, because with `question` in `__bool__` the only falsy answer IS None.
+# The two are one mechanism — the caller reading truthiness is what makes
+# `__bool__` observable, and the check above is what fails when either half
+# goes. Mutating both together is undetectable and the pair is the point.
+pipeline.get_agent_decision = _saved_decision
+research.fetch = _saved_fetch
+
+_req = research.request("Design a tape dispenser", "core diameter of a tape roll")
+check("  ...and says so when the harness reports why it ran",
+      "asked:" in _req.why(), _req.why())
+check("  ...while keeping what the brief itself offered",
+      research.request("copy https://example.com/vase", "how tall").urls
+      == ["https://example.com/vase"])
+# On a brief the trigger ALREADY fires on. Asked of "a mug" this passes
+# whatever the guard does, because the target is falsy anyway; the hazard the
+# guard exists for is an empty question quietly becoming a brief-driven pass
+# wearing a request's label — and that can only happen when the brief has
+# something in it.
+check("an empty question is not a request",
+      research.request("Design a tape dispenser", "   ") is None)
+_long = research.request("a mug", "x" * (research.MAX_QUESTION_CHARS + 50))
+check("a question is bounded before it enters a prompt",
+      len(_long.question) == research.MAX_QUESTION_CHARS)
+research.RESEARCH_MODE = "off"
+check("AI_CAD_RESEARCH=off refuses a requested pass too",
+      research.request("a mug", "how big is a roll") is None)
+research.RESEARCH_MODE = "auto"
+
+# The tool has to be in the contract AND in the prompt, or the agent is either
+# rejected for using it or never told it exists.
+for _name in ("requirementsAgent", "designPlannerAgent"):
+    check(f"{_name} may ask for research",
+          "research" in pipeline.AGENT_TOOL_SPECS[_name])
+    check(f"  ...and its prompt tells it so",
+          '"tool": "research"' in pipeline.agents.INSTRUCTIONS[_name])
+check("the planner is pointed at the number it is forbidden to invent",
+      "NOT ALLOWED TO INVENT"
+      in pipeline.agents.INSTRUCTIONS["designPlannerAgent"])
+check("requirements is told research is for facts and pause is for the user",
+      "RESEARCH vs. PAUSE vs. ASSUME"
+      in pipeline.agents.INSTRUCTIONS["requirementsAgent"])
+
+
+raise SystemExit(report(min_checks=160))

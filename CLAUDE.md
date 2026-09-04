@@ -1551,6 +1551,109 @@ assignment executes before the annotation is evaluated, so `research:
 research.Research` looks the name up after it has been bound to `None`. Hence
 the `from research import Research` alongside the module import.
 
+### The trigger could notice an object and never a NUMBER
+
+Everything above is the harness NOTICING, and it has to stay: `20260821_121808`'s
+planner did not know it was missing the tape roll's dimensions — it invented a
+mechanism that could not physically work — so a trigger that fired only when an
+agent asked for research would have researched nothing at all on the run that
+motivated the whole `_unfamiliar` mechanism. This project has measured that
+shape twice more: a builder re-sent an identical `pointOnEdge(0.5)` **four
+times** without doubting it, and Autodesk's own tips.md concedes a model does
+not reliably ask, which is why **PULL** was added *beside* `explain_fusion_error`
+rather than instead of it. A pull path only helps an agent that knows it is
+unsure, and the logged failures are the opposite.
+
+What the deterministic trigger structurally cannot produce is a **question**. It
+reads the brief's head noun and sends the researcher after what such an object
+generally measures, before any stage knows which figure the design will need. So
+research answered one question — *what is this object* — asked before anybody
+knew what they needed, and:
+
+- **`fact.field` is a free-form string that nothing structural reads.** Outside
+  `researchAgent`'s own prompt it is consumed in exactly two places, `render()`
+  and the `summary.txt` writer. `design_checks.py` reads a research fact
+  nowhere. So a VERIFIED `material: stoneware` and a VERIFIED
+  `outer_diameter: 85 mm` weigh identically to the harness.
+- **`has_reference_evidence()` counts only that SOMETHING was verified**, not
+  what — it gates the `replica` fidelity softening on research having happened.
+- **Provenance is checked character by character and RELEVANCE is not checked at
+  all**, because until a stage could name the fact it was missing there was
+  nothing to compare the returned facts against.
+
+`FUNCTIONAL_FIT` had already noticed the hole from the other side. It tells the
+planner in capitals that it does not get to invent the article's size and to
+"SAY SO AND ASK FOR THEM RATHER THAN ROUNDING" — and the only thing a planner
+could do was `pause`, which asks the **user** for a published standard they are
+no likelier to know than the model is.
+
+`research` is a tool on `requirementsAgent` and `designPlannerAgent`:
+`{"tool": "research", "question": "..."}`, answered by `stage_requested_research`
+through the same `_run_research` loop, with the same `verify()` behind it. Job C
+in the researcher's prompt, and the question is told to outrank anything the
+harness guessed from the brief.
+
+Eight things are load-bearing, and all 15 mutations of them fail
+`tests/test_research.py`:
+
+- **The deterministic trigger is UNCHANGED and still primary.** This is added
+  beside it. An ordinary brief still costs no agent call to be told there is
+  nothing to look up, and an unfamiliar object is still researched whether or
+  not anyone asks.
+- **The answer reaches the asking stage through `_research_block(ctx)` and
+  through nothing else.** `build_prompt` is a closure over the same context and
+  every stage that can ask already renders that block, so re-calling it picks
+  the new facts up. A second accumulator beside `qa` would have been a parallel
+  path only two stages take, where the one that exists is read by every stage
+  downstream as well.
+- **A request that found NOTHING is recorded and rendered.** Without it the
+  agent sees a research block identical to the one it saw before it asked —
+  which reads exactly like never having asked — so it asks again and the budget
+  goes on learning the same absence twice. It is also the only way a later stage
+  can tell a number nobody looked up from one that was looked up and could not
+  be found, which is a much better reason to treat a dimension as provisional.
+- **`MAX_RESEARCH_REQUESTS` is 2 and REFUSES past the cap**, the rule
+  `lookup_api` already follows: a cap that still answers describes nothing. Two,
+  because one figure is rarely alone (a roll has a diameter, a width and a core)
+  and a stage that has asked twice and still cannot plan will not be rescued by
+  a third. The refusal names what to do instead, since nothing changes if the
+  agent simply asks again.
+- **The slot is counted BEFORE the pass runs.** Counting on success would let a
+  dead network buy unlimited attempts at the one thing this budget bounds.
+- **Merged, never assigned.** A narrow later answer is no grounds for discarding
+  an earlier verified one, and `subject`/`summary` are filled rather than
+  overwritten — a request for one bore diameter must not rename the object.
+  `skipped` is deliberately not carried across: `render` prints it as the reason
+  THE research stage found nothing, so a request that skipped would announce
+  that the verified facts already on the record were never found.
+- **Nothing here may fail a run**, and a cancel is not a research failure — the
+  same two contracts `stage_research` already holds, on a path that now runs
+  from inside two other stages.
+- **`Targets.__bool__` includes the question, and the CALLER reads truthiness.**
+  A request is the case where the three brief-derived fields are routinely all
+  empty — a stage asks precisely because the brief said nothing and the tables
+  said nothing — so the question is the only thing making the object non-empty.
+  Those two halves are one mechanism: mutating either alone fails the suite,
+  and mutating both together is an equivalent mutation, recorded in that module
+  so nobody re-tests it.
+
+Two traps, both the vacuity this file keeps recording. **Every check written
+against the helpers passes with `ctx=ctx` deleted from the call site** — the
+miss recorded for the settled-row chip at `_settle` and `format_history` at
+`run_builder` — so every case drives the real `stage_plan` and the real
+`stage_requirements`, and both call sites are separate mutations. And the
+truthiness check first used the brief *"Design a tape dispenser"*, on which
+`_unfamiliar` fires and makes the target truthy on its own, so it passed with
+`question` dropped from `__bool__`; it takes a brief the tables DO cover, which
+is the case the whole path exists for.
+
+**What this does NOT do.** It does not make the returned facts checkable for
+relevance — the request gives the answer something to be judged against, and
+nothing yet performs that judgement. And no logged run has ever emitted a
+request, so the pull path is a hypothesis in the same sense mandatory markers
+are: cheap and additive, and not a reason to loosen the deterministic trigger
+later on the grounds that the tool exists.
+
 ## The reference photo had no way in, and everything built on it ran empty
 
 **`run_pipeline` has taken a `reference_image` since the reference photo
