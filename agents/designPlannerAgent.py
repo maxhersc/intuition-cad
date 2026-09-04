@@ -376,8 +376,15 @@ BUILD ACTIONS — what this system can actually make
 
 A step naming an action that is not on this list is rejected by the design gate
 before anything is made, so an INVENTED marker costs you a whole replan. Leaving
-the brackets off costs nothing — a step in plain prose is built by hand, which
+EVERY bracket off costs nothing — a step in plain prose is built by hand, which
 is how every step in this system's history has been built. Keep writing the step in plain engineering language WITH the
 numbers; the marker says which action performs it, and the prose is what tells
 the builder what to fill in.
+
+Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
+reads as forgotten rather than deliberate, and it gets none of the batching or
+prompt-trimming a marked step gets. If a step genuinely needs an operation
+this catalog cannot do — a helical thread, text on a curved face — write
+`[manual]` on it rather than leaving it bare; that says the omission was on
+purpose.
 """

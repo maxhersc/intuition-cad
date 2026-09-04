@@ -837,6 +837,51 @@ check("a half-adopted plan still gets its named actions checked",
                         "2. [carve_runes] engrave"]}) == ["D9"])
 check("the same bad action is reported once, not per step",
       _codes({"steps": ["1. [carve_runes] a", "2. [carve_runes] b"]}) == ["D9"])
+
+
+# ── partial marker adoption — advisory, not the mandatory gate ──────────────
+# CLAUDE.md states two conditions before a missing marker may BLOCK: every
+# action's OUTCOME proven against real Fusion (done) and a second marked run
+# (not yet — only 20260813_233134 has ever produced one). So this stays
+# advisory; it is not the check that would make markers mandatory, it is the
+# infrastructure ready for the day the evidence exists.
+
+def _coverage_codes(plan):
+    return [f.code for f in design_checks._marker_coverage_findings(plan)]
+
+
+check("a plan with no markers anywhere is untouched",
+      _coverage_codes({"steps": ["1. Create parameters", "2. Shell it"]})
+      == [])
+check("a plan that never adopted markers is untouched even via check_plan",
+      "no `[action_id]` marker" not in
+      "".join(f.text for f in design_checks.check_plan(
+          {"design_intent": {}, "parameters": [],
+           "steps": ["1. Create parameters", "2. Shell it, wall 3.5"]})))
+
+_partial = design_checks._marker_coverage_findings(
+    {"steps": ["1. [user_parameters] wall 3.5",
+               "2. Shell it, wall 3.5"]})
+check("a step left unmarked beside a real marker is reported",
+      _partial and _partial[0].code == "D9")
+check("  ...and it is advisory, not blocking",
+      _partial and not _partial[0].blocking)
+check("  ...naming the manual escape hatch",
+      _partial and f"[{fusion_actions.MANUAL_MARKER}]" in _partial[0].text)
+
+check("the `[manual]` escape hatch clears the finding",
+      _coverage_codes({"steps": ["1. [user_parameters] wall 3.5",
+                                 "2. [manual] cut the flute pattern"]})
+      == [])
+check("  ...and `[manual]` is never read as an invented action",
+      _codes({"steps": ["1. [manual] cut the flute pattern"]}) == [])
+check("a fully-marked plan is silent",
+      _coverage_codes({"steps": ["1. [user_parameters] wall 3.5",
+                                 "2. [shell_body] hollow it"]}) == [])
+check("a step naming two markers counts as marked",
+      _coverage_codes({"steps": ["1. [user_parameters] wall 3.5",
+                                 "2. [shell_body] then [fillet_edges] R2"]})
+      == [])
 check("malformed steps degrade to silence", _codes({"steps": 42}) == [])
 check("a missing steps field degrades to silence", _codes({}) == [])
 check("steps as one prose block is still read",
@@ -5346,4 +5391,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=417))
+raise SystemExit(report(min_checks=426))

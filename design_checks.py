@@ -1026,6 +1026,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
                                          fam_name, fam)
     findings += _self_consistency_findings(plan, intent, envelope)
     findings += _action_findings(plan)
+    findings += _marker_coverage_findings(plan)
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
     return findings
@@ -1231,7 +1232,8 @@ def _action_findings(plan: dict | None) -> list[Finding]:
     seen: set[str] = set()
     for line in lines:
         for action_id in fusion_actions.actions_named(line):
-            if action_id in seen or fusion_actions.get(action_id) is not None:
+            if (action_id in seen or action_id == fusion_actions.MANUAL_MARKER
+                    or fusion_actions.get(action_id) is not None):
                 continue
             seen.add(action_id)
             close = fusion_actions.suggest(action_id)
@@ -1246,6 +1248,61 @@ def _action_findings(plan: dict | None) -> list[Finding]:
                 "design_intent that the part needs an operation this system "
                 "does not have.",
                 blocking=True))
+    return findings
+
+
+def _marker_coverage_findings(plan: dict | None) -> list[Finding]:
+    """A plan that adopted markers on SOME steps and left others silent.
+
+    ADVISORY, deliberately, and not the mandatory gate CLAUDE.md describes
+    waiting on. That file states two conditions before a missing marker may
+    BLOCK: `fusion_selftest.py` proving every action's outcome against real
+    Fusion (done, 2026-09-03) and a SECOND marked run
+    (`MIN_RUNS_PER_CONFIG`'s own reasoning — one run is one run; only
+    `20260813_233134` has ever produced one). Only the first is met, so this
+    stops at advisory — blocking on one run's evidence is the "replan spent
+    on a hypothesis" failure this file argues against everywhere else.
+
+    SCOPED TO PLANS THAT ALREADY USE A MARKER AT LEAST ONCE. A plan written
+    entirely in prose — every plan in the logged record — is untouched here,
+    exactly as `_action_findings` leaves it untouched: flagging a plan for
+    never having adopted markers at all would just be that check with its own
+    scoping deleted. What this catches is PARTIAL adoption: a plan that
+    marked its shell and its fillet and left its hole in plain prose gets
+    none of `run_actions`' batching for that step and none of the recipe trim
+    for whatever topic region the hole belongs to, with nothing saying so.
+
+    `[manual]` is the declared opt-out for a step the catalog genuinely
+    cannot build — a helical thread, text wrapped onto a curved face. It is
+    not a real action id; `fusion_actions.actions_named` reports it exactly
+    like a real marker, so writing it here is enough to clear this check
+    without also tripping `_action_findings`' "invented action" finding.
+    """
+    steps = (plan or {}).get("steps")
+    if isinstance(steps, str):
+        lines = [steps]
+    elif isinstance(steps, list):
+        lines = [s for s in steps if isinstance(s, str)]
+    else:
+        return []
+
+    if not any(fusion_actions.actions_named(line) for line in lines):
+        return []
+
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        if fusion_actions.actions_named(line):
+            continue
+        findings.append(Finding(
+            "D9",
+            f"step {index} carries no `[action_id]` marker, and other steps "
+            f"in this plan do — once a plan starts marking, an unmarked step "
+            f"reads as forgotten rather than deliberate, and it gets none of "
+            f"the batching or prompt-trimming a marked step gets. Either give "
+            f"it the catalog action that builds it, or write "
+            f"`[{fusion_actions.MANUAL_MARKER}]` if this is genuinely "
+            f"something the catalog cannot do.",
+            blocking=False))
     return findings
 
 
