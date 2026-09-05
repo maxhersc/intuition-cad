@@ -1031,6 +1031,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
     findings += _body_order_findings(plan)
+    findings += _mechanism_findings(plan, requirements, brief)
     return findings
 
 
@@ -1306,6 +1307,147 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
                 f"was actually given.",
                 blocking=False))
     return findings
+
+
+#: Words in the USER'S OWN REQUEST that assert one piece moves relative to
+#: another, or comes off it. NARROW on purpose and in the loud direction: every
+#: entry here has to mean relative motion or separability and nothing else, or
+#: this reports a fault in a perfectly ordinary single-piece brief.
+#:
+#: `handle`, `grip` and `lid` are deliberately ABSENT. A handle does not move,
+#: a grip is a place the hand goes — see A GRIP IS NOT A LOOP, where the bare
+#: word cost 22 of the record's 43 blocking D3 findings — and a lid is a real
+#: object somebody can ask for on its own, which `FAMILIES` has an entry for
+#: and which is correctly built as one solid.
+_MOVING_PARTS = (
+    "hinge", "hinged", "pivot", "pivots", "pivoting", "swivel", "swivels",
+    "axle", "spindle", "gear", "gears", "ratchet", "latch",
+    "clasp", "detachable", "removable", "screws together", "screw together",
+    "unscrew", "unscrews", "snaps together", "snap together", "comes apart",
+    "takes apart", "two-part", "two part", "two-piece", "two piece",
+    "multi-part", "moving part", "moving parts", "that opens", "which opens",
+    "opens and closes",
+)
+
+#: Words in the PLAN that say it has thought about a second piece. WIDE on
+#: purpose and in the quiet direction, the bargain `_negated`'s synonym lists
+#: already make: a match here silences the finding, so a word too many costs a
+#: catch and a word too few costs a correct plan a whole round at the measured
+#: 138-700 s a planner call.
+_DECOMPOSED = (
+    "make_component", "unfile_component", "joint", "pin_socket",
+    "component", "occurrence", "assembl", "sub-part", "subpart",
+    "separate body", "separate solid", "second body", "its own body",
+    "as a part", "two parts", "both parts", "mating", "clearance",
+    "press fit", "press-fit", "snap fit", "snap-fit", "hinge", "pin",
+    "grounded",
+)
+
+
+def _says(text: str, words) -> list[str]:
+    """Which of `words` the text uses, matched at a WORD BOUNDARY.
+
+    TOKENS, NEVER SUBSTRINGS — the rule `_member_findings` already records for
+    `post` inside `position` and `rod` inside `product`, and it bit here
+    immediately: `_DECOMPOSED` carries "pin", 's-**pin**-dle' contains it, and
+    the one logged run this check exists for silenced itself on the very word
+    that should have fired it. Anchored only at the START, so "assembl"
+    reaches assembly and assemblies and "gear" reaches geared.
+    """
+    return [w for w in words
+            if re.search(r"\b" + re.escape(w), text)]
+
+
+def _mechanism_findings(plan: dict | None,
+                        requirements: dict | None,
+                        brief: str | None) -> list[Finding]:
+    """The user asked for something that moves, and the plan makes one lump.
+
+    THE ONE DEFECT NOTHING DOWNSTREAM CAN CATCH, and this file says so twice
+    already from the other end. Two parts hinged together and one solid with a
+    line modelled on it are the same bodies in the same places: `bbox_fill`,
+    `base_footprint_mm2`, `base_span_mm`, `top_opening_mm2`, `through_holes`,
+    `disjoint_lumps` and the envelope are computed per body and read
+    identically for both. A lid that cannot open passes every check in this
+    module. So the plan is the only place the decomposition can be caught, and
+    until now nothing looked.
+
+    `20260821_121808` is the logged case: *"I asked for a tape holder and it
+    wasn't even functional"*. The plan cut a spindle bore straight through a
+    solid block, every measured check passed the result, and the object had no
+    moving part in it at all.
+
+    THE TWO VOCABULARIES POINT IN OPPOSITE DIRECTIONS, and that is the whole
+    safety argument:
+
+    * `_MOVING_PARTS` is read out of the USER'S OWN WORDS and is NARROW. It is
+      what makes the check fire, so every entry has to mean relative motion or
+      separability and nothing else. `handle`, `grip` and `lid` are absent —
+      the first two do not move, and `grip` alone is the word that cost 22 of
+      the record's 43 blocking D3 findings; the third is an object somebody
+      can ask for on its own and `FAMILIES` has an entry for.
+    * `_DECOMPOSED` is read out of the PLAN and is WIDE. It is what SILENCES
+      the check, so a word too many costs a catch and a word too few costs a
+      correct plan a round. A plan that has thought about a second piece at
+      all — a component, a joint, a separate body, a mating clearance — is
+      left alone.
+
+    IT READS THE SPEC AND THE PLAN TOO, not only the brief. The spec because
+    `requirementsAgent` resolves the request into `part`, `features` and
+    `constraints`, and a user who said "hinged" once may have it recorded
+    there rather than in the sentence they typed. THE PLAN because the logged
+    case needs it: *"Design a tape dispenser with a modern, sleek, and
+    sculptural aesthetic"* contains no motion word at all, and the plan that
+    followed it cut a `spindle bore` through a solid block. A plan naming a
+    spindle, an axle or a gear has asserted a rotating article itself, and
+    building it as one lump is the same contradiction `_self_consistency_
+    findings` reports one field over. That widens the LOUD side, which is why
+    the vocabulary stays tight — `bearing` was taken back out, because
+    "bearing surface" and "load-bearing" are ordinary prose for a face that
+    does not move.
+
+    ADVISORY, and by this module's own tiering rule it has to be: the record
+    holds exactly one run of this shape, `self_correction_logs/` is gitignored
+    and absent from a fresh checkout, and a blocking finding whose detector has
+    never been replayed over real plans spends a replan on a hypothesis. The
+    same argument `_spec_conflict_findings` and `_articulation_findings` make.
+    Replay it over a real record and promote it if it comes back silent.
+    """
+    plan_text = (_steps_text(plan or {}) + " "
+                 + json.dumps((plan or {}).get("parameters") or [])).lower()
+    text = " ".join(str(x) for x in (
+        brief or "",
+        (requirements or {}).get("part") or "",
+        json.dumps((requirements or {}).get("features") or []),
+        json.dumps((requirements or {}).get("constraints") or []),
+        plan_text,
+    )).lower()
+    asked = _says(text, _MOVING_PARTS)
+    if not asked:
+        return []
+
+    if _says(plan_text, _DECOMPOSED):
+        return []
+    # A plan that already makes several named solids has taken the object
+    # apart whatever words it used for it.
+    if len(plan_bodies(plan)) > 1:
+        return []
+
+    return [Finding(
+        "D5",
+        f"this design has something in it that moves or comes apart — the "
+        f"request or the plan says {asked[0]!r} — and the plan builds it as a "
+        f"single solid: no step "
+        f"makes a second body, files a part with [make_component], or states a "
+        f"joint or a mating clearance. NOTHING DOWNSTREAM CAN CATCH THIS. Two "
+        f"parts hinged together and one lump with a line modelled on it have "
+        f"the same bodies in the same places, so the fill, the footprint, the "
+        f"stance, the genus and the envelope all read identically and every "
+        f"measured check passes the lump. Decide it here: which pieces are "
+        f"separate, which one is grounded, what each may do relative to its "
+        f"neighbour, and what clearance sits between them. See SEVERAL PARTS "
+        f"ARE SEVERAL PARTS and THE SHAPE NO SINGLE ACTION MAKES.",
+        blocking=False)]
 
 
 #: A parameter whose name says it is a MATING GAP between two made pieces.

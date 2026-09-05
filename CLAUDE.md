@@ -5454,6 +5454,59 @@ call site is proved by driving the real `run_builder` and reading the prompt
 that goes out: all four mutations fail `tests/test_actions.py`, and deleting
 the call site alone fails seven checks.
 
+### `_mechanism_findings` — the user asked for something that moves, and the plan makes one lump
+
+This file says twice, from two directions, that **a lid which cannot open
+passes every check in `design_checks.py`** — the bodies are in the same places,
+so `bbox_fill`, `base_footprint_mm2`, `base_span_mm`, `top_opening_mm2`,
+`through_holes`, `disjoint_lumps` and the envelope all read identically for a
+hinged assembly and for one solid with a line modelled on it. It says the plan
+is therefore the only place that decision can be caught. **Nothing looked.**
+
+`20260821_121808` is the logged case — *"I asked for a tape holder and it
+wasn't even functional"*. The plan cut a Ø25.6 spindle bore straight through a
+solid block, and every measured check passed the result.
+
+**The two vocabularies point in opposite directions, and that is the whole
+safety argument.** `_MOVING_PARTS` is what makes the check FIRE and is
+NARROW — every entry has to mean relative motion or separability and nothing
+else. `handle`, `grip` and `lid` are absent: the first two do not move, `grip`
+alone is the word that cost 22 of the record's 43 blocking D3 findings, and a
+lid is an object somebody can ask for on its own that `FAMILIES` has an entry
+for. `_DECOMPOSED` is what SILENCES it and is WIDE — a plan that has thought
+about a second piece at all (a component, a joint, a separate body, a mating
+clearance) is left alone, because a word too many there costs a catch and a
+word too few costs a correct plan a round at 138–700 s a planner call.
+
+**It reads the PLAN as well as the request, and the logged run is why.**
+*"Design a tape dispenser with a modern, sleek, and sculptural aesthetic"*
+contains no motion word at all; the plan that followed it said `spindle bore`.
+A plan naming a spindle, an axle or a gear has asserted a rotating article
+itself, and building it as one lump is the same contradiction
+`_self_consistency_findings` reports one field over. That widens the loud
+side, which is why the vocabulary stays tight — **`bearing` was taken back
+out**, because "bearing surface" and "load-bearing" are ordinary prose for a
+face that does not move.
+
+**TOKENS, NEVER SUBSTRINGS, and it bit immediately.** `_DECOMPOSED` carries
+`pin`, and *s-**pin**-dle* contains it — so the one logged run this check
+exists for **silenced itself on the very word that should have fired it**.
+`_says` anchors at a word boundary, and only at the START, so `assembl`
+reaches assembly and assemblies. That is the rule `_member_findings` already
+records for `post` inside `position` and `rod` inside `product`, met again.
+
+**ADVISORY**, by this module's tiering rule: the record holds exactly one run
+of this shape, `self_correction_logs/` is absent from a fresh checkout, and a
+blocking finding whose detector has never been replayed over real plans spends
+a replan on a hypothesis.
+
+Two traps, and both were caught by mutation rather than by reasoning. The
+spec-reading case was written against **one** of the spec's three fields, so
+the mutation that stops reading `part` passed it — there is a case per field
+now. And every unit check passes with `brief` dropped at the `check_plan` call
+site, so that is asserted separately. All 10 mutations fail
+`tests/test_design_checks.py`.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I
