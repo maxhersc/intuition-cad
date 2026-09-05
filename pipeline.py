@@ -598,6 +598,113 @@ def _json_objects(text: str) -> list[str]:
     return spans
 
 
+#: The characters JSON recognises right after a backslash. Anything else
+#: there is not a JSON escape at all, which is what `_escape_stray_backslashes`
+#: repairs.
+_VALID_JSON_ESCAPES = frozenset('"\\/bfnrtu')
+
+
+def _escape_stray_backslashes(text: str) -> str:
+    """Double a backslash inside a JSON string that isn't a valid JSON escape.
+
+    Observed 2026-08-03 (`20260803_175549`, "Design a mug"): geometryAgent's
+    `script` field is Python source, and Python tolerates backslashes JSON
+    does not — `\\d`/`\\w` in a comment, a Windows-style path, a `\\N{...}`
+    name escape in a docstring. `json.loads` refuses the WHOLE object over one
+    such character with "Invalid \\escape", and it killed that run twice
+    running: the first attempt AND the harness's own repair prompt each came
+    back with an unescaped backslash within a few characters of the same spot,
+    because a model asked to "fix the JSON" mostly just retypes the code it
+    already believes is correct.
+
+    Runs only inside string literals, tracked the same way `_json_objects`
+    tracks them — a bare backslash cannot appear in valid JSON outside a
+    string, so there is nothing to repair there, and doubling one would
+    corrupt the structure instead of the content.
+    """
+    out: list[str] = []
+    in_string = escaped = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if in_string:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                nxt = text[i + 1] if i + 1 < n else ""
+                if nxt in _VALID_JSON_ESCAPES:
+                    out.append(ch)
+                    escaped = True
+                else:
+                    out.append("\\\\")   # escape the stray backslash itself
+            elif ch == '"':
+                out.append(ch)
+                in_string = False
+            else:
+                out.append(ch)
+        else:
+            out.append(ch)
+            if ch == '"':
+                in_string = True
+        i += 1
+    return "".join(out)
+
+
+def _try_loads(text: str):
+    """`json.loads`, retried once with stray backslashes escaped.
+
+    Raises the ORIGINAL decode error when the escape fix changes nothing, so a
+    syntax error unrelated to backslashes still reports accurately — this is a
+    narrow repair for one observed failure, not a general JSON fixer.
+    """
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        fixed = _escape_stray_backslashes(text)
+        if fixed == text:
+            raise
+        return json.loads(fixed)
+
+
+def _flatten_nested_tool(obj: dict) -> dict:
+    """Un-nest a tool call shaped ``{"tool": {name: {fields...}}}``.
+
+    Observed twice. 2026-08-25 (`20260825_162528`, "Design a mug"): a
+    designReviewAgent verdict came back as `{"tool": {"issue": ...}, ...}` and
+    `c.get("tool") in spec` hashed a dict straight into a `TypeError` that took
+    the run down before this shape could even be reported. 2026-09-05
+    (`20260905_182510`, "Design a lemon squeezer"): AFTER that crash was fixed
+    to a clean `PipelineError`, the harness's own repair prompt — which asks
+    for exactly the flat `{"tool": "verdict", "pass": ..., "issues": [...]}`
+    shape — came back with the payload nested under the tool name instead,
+    which is how several OTHER tool-calling conventions (Anthropic's,
+    OpenAI's `function_call.arguments`) actually shape a call. Asking the
+    model a second time bought nothing, so the fix is here instead: recognise
+    the shape and flatten it before validation ever sees it.
+
+    Narrow on purpose. Only fires when `tool` is a dict with exactly one
+    string key — the one shape that has actually taken a run down — and only
+    fills fields the object doesn't already have at top level, so it can only
+    ever complete a call, never override one. A `tool` that is anything else
+    (a list, a multi-key dict, a dict keyed by something other than a string)
+    is left alone and falls through to the ordinary "invalid tool" error.
+    """
+    tool_val = obj.get("tool")
+    if not isinstance(tool_val, dict) or len(tool_val) != 1:
+        return obj
+    name, payload = next(iter(tool_val.items()))
+    if not isinstance(name, str):
+        return obj
+    flat = {k: v for k, v in obj.items() if k != "tool"}
+    flat["tool"] = name
+    if isinstance(payload, dict):
+        for field_name, value in payload.items():
+            flat.setdefault(field_name, value)
+    return flat
+
+
 def _candidate_objects(text: str) -> list[dict]:
     """Every JSON object *text* contains, best interpretation first.
 
@@ -612,20 +719,23 @@ def _candidate_objects(text: str) -> list[dict]:
     text = strip_json_fence(text)
     out: list[dict] = []
     try:
-        whole = json.loads(text)
+        whole = _try_loads(text)
         if isinstance(whole, dict):
-            return [whole]
+            return [_flatten_nested_tool(whole)]
         if isinstance(whole, list):
-            out += [item for item in whole if isinstance(item, dict)]
+            out += [_flatten_nested_tool(item) for item in whole
+                    if isinstance(item, dict)]
     except json.JSONDecodeError:
         pass
     for span in _json_objects(text):
         try:
-            parsed = json.loads(span)
+            parsed = _try_loads(span)
         except json.JSONDecodeError:
             continue
-        if isinstance(parsed, dict) and parsed not in out:
-            out.append(parsed)
+        if isinstance(parsed, dict):
+            parsed = _flatten_nested_tool(parsed)
+            if parsed not in out:
+                out.append(parsed)
     return out
 
 
@@ -689,6 +799,28 @@ def _shape_violations(obj: dict, agent_name: str, tool: str) -> list[str]:
     return problems
 
 
+def _normalize_tool_case(obj: dict, spec: dict) -> dict:
+    """Fix a tool name that differs from the spec only in case.
+
+    Observed 2026-08-03 (`20260803_005214`, "Design a mug"): analysisAgent's
+    one-shot repair attempt sent `"tool": "Verdict"` against a spec that only
+    recognises lowercase `verdict`, and a second mismatch on the repair ends
+    the run exactly like a genuinely wrong name would — there is no third try.
+
+    Fires only when exactly one spec name matches case-insensitively, so an
+    agent that invents a tool merely resembling a real one (misspelled,
+    pluralised) still gets the accurate "invalid tool" error rather than being
+    silently redirected to something it never actually asked for.
+    """
+    tool_val = obj.get("tool")
+    if not isinstance(tool_val, str) or tool_val in spec:
+        return obj
+    matches = [name for name in spec if name.lower() == tool_val.lower()]
+    if len(matches) != 1:
+        return obj
+    return {**obj, "tool": matches[0]}
+
+
 def parse_agent_output(raw: str, agent_name: str) -> dict:
     """
     Validate an agent's JSON output against AGENT_TOOL_SPECS[agent_name].
@@ -712,6 +844,8 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
 
     if not candidates:
         raise PipelineError(f"{agent_name} output must be a JSON object.")
+
+    candidates = [_normalize_tool_case(c, spec) for c in candidates]
 
     # Prefer an object this agent could actually have meant. When a model emits
     # two tool calls, or narrates in an object before the real one, the first

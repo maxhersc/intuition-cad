@@ -1168,6 +1168,16 @@ def _rejected(agent, obj):
         return str(exc)
 
 
+def _rejected_raw(agent, raw):
+    """Like _rejected, but *raw* is already-serialized text, not a dict —
+    for cases the object itself cannot express, like a malformed escape."""
+    try:
+        pipeline.parse_agent_output(raw, agent)
+        return ""
+    except pipeline.PipelineError as exc:
+        return str(exc)
+
+
 PLAN_OK = {"thought": "t", "tool": "plan", "parameters": [{"name": "w"}],
            "steps": ["1. base"], "design_intent": {"archetype": "Mug"}}
 check("a good plan is accepted", _rejected("designPlannerAgent", PLAN_OK) == "")
@@ -1260,6 +1270,66 @@ check("  ...and a non-string tool (list) is caught the same way",
       "invalid tool" in _rejected("designReviewAgent",
                                   {"thought": "t", "tool": ["verdict"],
                                    "pass": False}))
+
+section("a tool call nested under its own name is un-nested before validation")
+# Observed 2026-09-05 (`20260905_182510`, "Design a lemon squeezer"): AFTER the
+# 2026-08-25 crash above was fixed to a clean PipelineError, the harness's own
+# repair prompt — which asks for exactly {"tool": "verdict", "pass": ...,
+# "issues": [...]} — came back with the payload nested under the tool name
+# instead, the shape Anthropic's and OpenAI's own tool-calling APIs actually
+# use. The repair round is one-shot, so a second wrong shape ended the run.
+nested = {"thought": "t", "tool": {"verdict": {"pass": False, "issues": ["D1"]}}}
+got = pipeline.parse_agent_output(json.dumps(nested), "designReviewAgent")
+check("the exact 2026-09-05 shape is recovered",
+      got.get("tool") == "verdict" and got.get("pass") is False
+      and got.get("issues") == ["D1"], got)
+
+check("a field already at top level is never overridden by the nest",
+      pipeline.parse_agent_output(
+          json.dumps({"thought": "t", "tool": {"verdict": {"pass": True}},
+                      "pass": False}),
+          "designReviewAgent")["pass"] is False)
+
+check("a multi-key dict under tool is left alone — not a nested call",
+      "invalid tool" in _rejected(
+          "designReviewAgent",
+          {"thought": "t", "tool": {"verdict": {}, "pause": {}}, "pass": False}))
+check("  ...and a nested payload that isn't a dict still can't fabricate fields",
+      "missing required field" in _rejected(
+          "designReviewAgent", {"thought": "t", "tool": {"verdict": "yes"}}),
+      "the tool name is still recovered, but nothing invents the missing "
+      "'pass' field out of a bare string payload")
+
+section("a tool name differing only in case still resolves")
+# Observed 2026-08-03 (`20260803_005214`, "Design a mug"): analysisAgent's
+# repair attempt sent "tool": "Verdict" and the repair round had no third try.
+check("a capitalised tool name resolves to the real one",
+      pipeline.parse_agent_output(
+          json.dumps({"thought": "t", "tool": "Verdict", "pass": True}),
+          "analysisAgent")["tool"] == "verdict")
+check("an unrelated bad name is still rejected, never guessed at",
+      "invalid tool" in _rejected("analysisAgent",
+                                  {"thought": "t", "tool": "verdicts",
+                                   "pass": True}))
+
+section("a stray backslash escape in a script string no longer kills a run")
+# Observed 2026-08-03 (`20260803_175549`, "Design a mug"): geometryAgent's
+# `script` field is Python source, which tolerates escapes JSON does not — a
+# bare regex-flavoured \d here. json.loads refused the WHOLE object over that
+# one character on both the first attempt AND the harness's own repair.
+bad_escape_raw = ('{"thought": "t", "tool": "run_script", '
+                   '"script": "import re\\ndef f(s):\\n'
+                   '    return re.match(\\d+, s)"}')
+recovered = pipeline.parse_agent_output(bad_escape_raw, "geometryAgent")
+check("the script survives with the intended backslash intact",
+      recovered.get("tool") == "run_script"
+      and "\\d+" in recovered.get("script", ""), recovered)
+
+check("a genuinely broken object still fails, and still names the real error",
+      "not valid JSON" in _rejected_raw(
+          "geometryAgent",
+          '{"thought": "t", "tool": "run_script", "script": "ok"'))  # no closing brace
+
 check("a missing required field is still reported as missing",
       "missing required field" in _rejected(
           "designPlannerAgent", {"thought": "t", "tool": "plan",
@@ -1643,4 +1713,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=234))
+raise SystemExit(report(min_checks=276))
