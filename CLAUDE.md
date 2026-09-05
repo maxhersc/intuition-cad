@@ -1654,6 +1654,52 @@ request, so the pull path is a hypothesis in the same sense mandatory markers
 are: cheap and additive, and not a reason to loosen the deterministic trigger
 later on the grounds that the tool exists.
 
+### The choice between `research` and `pause` was a rule only the model reads
+
+`requirementsAgent`'s own prompt already draws the line — "RESEARCH when the
+missing value is a FACT ABOUT THE WORLD ... PAUSE when a missing value changes
+the SHAPE ... and you cannot infer it safely" — and `FUNCTIONAL_FIT` states the
+failure mode outright: told to "SAY SO AND ASK FOR THEM RATHER THAN ROUNDING"
+when an article's size is missing, the only tool a planner had was `pause`,
+which puts a published standard to a user no more likely to know it than the
+model is. That is prose, and this file's own standing lesson is that a rule
+only a model reads is a rule nothing enforces — `20260821_121808`'s planner
+never asked at all, which is the same gap from the other side.
+
+`research.pause_is_researchable(question)` is the harness's own check on top
+of the prompt, and `run_stage_with_pause` calls it on every `pause` a stage
+with a `research` tool emits: a question naming a world-fact marker
+("standard", "dimensions of", "published", ...) with no ask-the-user marker
+("would you like", "should it", "which one", ...) is answered through
+`stage_requested_research` instead of `ask_user`, exactly as if the agent had
+chosen `research` itself. Three things are load-bearing:
+
+- **Biased hard toward leaving a pause alone.** A false positive spends a slot
+  of `MAX_RESEARCH_REQUESTS` on a question research cannot answer while
+  leaving the user unasked; a false negative just asks the user something
+  research could have answered, which is this system's behaviour up to now
+  and costs nothing new. So an ask-the-user marker always wins over a
+  world-fact one in the same sentence, and everything else is left as a real
+  pause.
+- **Gated on research budget, not just on the marker.** Once
+  `MAX_RESEARCH_REQUESTS` is spent, redirecting would only ever produce a
+  REFUSED outcome and never reach the user — so past the cap the identical
+  question goes to them exactly as it always did, rather than the run
+  spending its whole `MAX_PAUSE_ROUNDS` bouncing a question research can no
+  longer touch.
+- **Silent for a stage with no `research` tool.** Only `requirementsAgent` and
+  `designPlannerAgent` carry one in `AGENT_TOOL_SPECS`, which is exactly the
+  set of call sites that pass `ctx=ctx` to `run_stage_with_pause` — a reviewer,
+  the inspector and the critic pass no `ctx` and their pauses are untouched.
+
+`tests/test_research.py` drives the real `stage_plan` rather than the
+classifier alone: a `pause` naming a world fact reaches `researchAgent` with
+`ask_user` never called, the same question falls through to `ask_user` once
+the budget is spent, a genuine preference ("would you like...") is never
+redirected even with budget to spend, and a stage with no `ctx` asks the user
+regardless of the question — the same "drive the real call site" discipline
+this file records for the settled-row chip at `_settle`.
+
 ## The reference photo had no way in, and everything built on it ran empty
 
 **`run_pipeline` has taken a `reference_image` since the reference photo

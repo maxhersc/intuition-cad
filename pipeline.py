@@ -1015,15 +1015,39 @@ def run_stage_with_pause(
     model call plus a wait, both are bounded again by their own caps
     (`MAX_RESEARCH_REQUESTS` refuses past two), and a shared bound is what stops
     an agent alternating the two forever.
+
+    A `pause` for a fact research could answer is redirected there INSTEAD OF
+    the user, on the same reasoning that already ships as prose in
+    `requirementsAgent`'s own instructions ("RESEARCH vs. PAUSE vs. ASSUME") —
+    the user is no more likely to know a published standard or a named
+    product's dimensions than the model is, so asking them wastes their turn
+    and usually gets a guess back. That prose is a rule only the model reads,
+    and this project's own record is full of agents that do not reliably
+    follow one (`20260821_121808`'s planner never asked at all, for the
+    matching reason). `research.pause_is_researchable` is the harness's own
+    check on top of it, biased toward leaving a pause alone: only a question
+    that says nothing about a personal decision AND names a world-fact marker
+    ("standard", "dimensions of", ...) is redirected, and only while this
+    stage still has research budget left — once `MAX_RESEARCH_REQUESTS` is
+    spent, research cannot help either way and the question goes to the user
+    exactly as it always did. Silent for a stage with no `ctx` (a reviewer, an
+    inspector, the critic — none of them carry a `research` tool in
+    `AGENT_TOOL_SPECS`, so nothing here should touch their pauses).
     """
     qa: list[tuple[str, str]] = []
     for _ in range(MAX_PAUSE_ROUNDS + 1):
         raise_if_cancelled()
         decision = get_agent_decision(agent_name, build_prompt(qa), image_path, status)
         tool = decision["tool"]
-        if tool == "research" and ctx is not None:
+        question = str(decision.get("question") or "").strip()
+        redirect = (
+            (tool == "research" and ctx is not None)
+            or (tool == "pause" and ctx is not None
+                and ctx.research_spent < MAX_RESEARCH_REQUESTS
+                and research.pause_is_researchable(question))
+        )
+        if redirect:
             _thought(decision["thought"])
-            question = str(decision.get("question") or "").strip()
             outcome = stage_requested_research(ctx, question, log)
             ctx.research_requests.append((question, outcome))
             # A requested pass can adopt a fetched product photo, and the image
