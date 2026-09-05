@@ -1700,6 +1700,24 @@ redirected even with budget to spend, and a stage with no `ctx` asks the user
 regardless of the question — the same "drive the real call site" discipline
 this file records for the settled-row chip at `_settle`.
 
+**And a `pause` left standing was invisible to the run log, which is exactly
+where debugging this needs it most.** `run_pipeline`'s `log` closure writes a
+step once an agent's turn is OVER — fine for research, a builder call, or a
+resolved pause, all of which finish in seconds. A `pause` is the one turn that
+can block on a HUMAN for however long that takes, and a run cancelled while
+one sat open (`20260905_193239`, "Design a lemon squeezer.", `ended:
+cancelled` at the plan stage) left no record of the question at all: the
+researched fact that preceded it showed up in the log (0/1 verified — a
+recalled, unsourced "55 mm" for a lemon's diameter), and the pause that
+followed it did not, because `ask_user` blocks before `log` is ever called.
+`run_stage_with_pause` now logs the pause as `{"pending": true}` the instant
+before it calls `ask_user`, not after — so the exact question survives a
+cancel, and the eventual resolved decision still gets its own normal log entry
+on top of it. `tests/test_research.py` asserts the ORDER (the log call
+precedes the block on the user) rather than only that both eventually happen,
+the same trap this file records for `_clock_reason`'s one-call-earlier
+warning.
+
 ## The reference photo had no way in, and everything built on it ran empty
 
 **`run_pipeline` has taken a `reference_image` since the reference photo
