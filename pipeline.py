@@ -1061,9 +1061,22 @@ def run_stage_with_pause(
         if tool != "pause":
             _thought(decision["thought"])
             return decision
-        answer = ask_user(decision["question"])
+        # Logged BEFORE the block on `ask_user`, not after it resolves. Every
+        # other step writes its record only once the turn is over, which is
+        # fine for a research or builder call that finishes in seconds — but
+        # a pause waits on a HUMAN, for however long that takes, and a run
+        # cancelled while one sits open used to leave no trace of it at all:
+        # the question was shown on screen and never touched disk. That is
+        # this file's own recurring failure — the run most worth reading back
+        # is the one that did not finish — arriving at the one step that can
+        # block indefinitely.
+        if log:
+            log(agent_name, decision,
+                {"pending": True,
+                 "note": "waiting on the user when the run ended, if it did"})
+        answer = ask_user(question)
         raise_if_cancelled()
-        qa.append((decision["question"], answer))
+        qa.append((question, answer))
     raise PipelineError(
         f"{agent_name} kept asking questions past {MAX_PAUSE_ROUNDS} rounds."
     )

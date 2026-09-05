@@ -1540,5 +1540,44 @@ finally:
 check("with no ctx, even a world-fact question just asks the user",
       _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]])
 
+section("a pause is logged BEFORE it blocks, not only after it resolves")
 
-raise SystemExit(report(min_checks=173))
+# The gap this closes: every other step is logged once its turn is OVER, and
+# a run cancelled while a pause sat open used to leave no trace of the
+# question at all — the pause is the one turn that can block indefinitely on
+# a human, and `log` was never called until `ask_user` returned. A run
+# cancelled mid-pause is exactly the run most worth reading back afterward.
+_order: list[tuple] = []
+
+
+def _tracking_log(agent_name, decision, response):
+    _order.append(("log", agent_name, decision.get("tool"),
+                   response.get("pending", False)))
+
+
+def _tracking_ask(question):
+    _order.append(("ask", question))
+    return "desk"
+
+
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_PREFERENCE_JSON, _PLAN_JSON],
+})
+_saved_ask2 = pipeline.ask_user
+pipeline.ask_user = _tracking_ask
+_ctx = _planning_ctx()
+try:
+    pipeline.stage_plan(_ctx, log=_tracking_log)
+finally:
+    pipeline.ask_user = _saved_ask2
+    pipeline.get_agent_decision = _saved_decision
+
+check("the pause is logged as pending BEFORE ask_user is ever called",
+      _order[0] == ("log", "designPlannerAgent", "pause", True), str(_order))
+check("  ...and only then does the run actually block on the user",
+      _order[1] == ("ask", _PAUSE_PREFERENCE_JSON["question"]), str(_order))
+check("  ...and the finished plan is still logged once it resolves",
+      _order[-1][:3] == ("log", "designPlannerAgent", "plan"), str(_order))
+
+
+raise SystemExit(report(min_checks=176))
