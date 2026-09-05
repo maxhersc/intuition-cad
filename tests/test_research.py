@@ -1388,5 +1388,157 @@ check("requirements is told research is for facts and pause is for the user",
       "RESEARCH vs. PAUSE vs. ASSUME"
       in pipeline.agents.INSTRUCTIONS["requirementsAgent"])
 
+# ═══════════════════════════════════════════════════════════════════════════
+# The system must not ASK THE USER what research can answer instead
+# ═══════════════════════════════════════════════════════════════════════════
+# The prose above ("RESEARCH vs. PAUSE vs. ASSUME") already tells the model
+# to prefer research for a fact about the world — and this project's own
+# record is full of agents that do not reliably follow an instruction only
+# they read (20260821_121808's planner never asked at all). So the harness
+# backs the same rule with its own deterministic check, and redirects a
+# `pause` that names a world fact to the researcher INSTEAD OF the user,
+# exactly as if the agent had chosen `research` itself.
+section("pause_is_researchable — the harness's own check on top of the prompt")
 
-raise SystemExit(report(min_checks=160))
+check("a standard object's published spec is researchable",
+      research.pause_is_researchable(
+          "What is the standard core diameter and width of a roll of "
+          "19 mm office tape?"))
+check("a named real product's dimensions are researchable",
+      research.pause_is_researchable(
+          "What are the published mounting hole dimensions for a "
+          "Raspberry Pi 5?"))
+check("a bare preference about size is not, even though size is a number",
+      not research.pause_is_researchable("How tall should the vase be?"))
+check("an ask-the-user marker wins over a world-fact marker in one question",
+      not research.pause_is_researchable(
+          "What standard size would you like the mug to be?"))
+check("a colour/style preference is not researchable",
+      not research.pause_is_researchable("What color would you like it to be?"))
+check("an empty question is not researchable",
+      not research.pause_is_researchable("   "))
+check("a decision with no world-fact marker at all is not researchable",
+      not research.pause_is_researchable(
+          "Should this bracket be 3d printed or CNC machined?"))
+
+section("a `pause` naming a world fact is redirected to research, not the user")
+
+# Same shape as _REQUEST_JSON above, except the agent picked `pause` instead
+# of `research` for a question that is exactly the case the prose is about —
+# the failure mode this whole mechanism exists to catch.
+_PAUSE_WORLD_FACT_JSON = {
+    "thought": "I need the standard roll's core diameter",
+    "tool": "pause",
+    "question": "What is the standard core diameter and width of a roll of "
+                "19 mm office tape?",
+}
+
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
+    "researchAgent": [{"thought": "fetch it", "tool": "fetch",
+                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
+})
+research.fetch = lambda url: _TAPE_PAGE
+_asked_user: list[str] = []
+_saved_ask = pipeline.ask_user
+pipeline.ask_user = lambda q: (_asked_user.append(q), "not asked")[1]
+_ctx = _planning_ctx()
+try:
+    _plan = pipeline.stage_plan(_ctx)
+finally:
+    pipeline.ask_user = _saved_ask
+
+check("the question reaches the researcher instead of the user",
+      "researchAgent" in _seen["calls"] and not _asked_user,
+      str(_seen["calls"]))
+check("  ...and the plan still comes back from the same stage call",
+      _plan["parameters"][0]["name"] == "core_dia")
+check("  ...recorded as a research request, not a Q&A pause",
+      len(_ctx.research_requests) == 1
+      and "core diameter" in _ctx.research_requests[0][0],
+      str(_ctx.research_requests))
+check("  ...and nothing was ever put to the user as a pause",
+      "CLARIFICATIONS FROM THE USER"
+      not in _seen["prompts"]["designPlannerAgent"][1])
+
+pipeline.get_agent_decision = _saved_decision
+research.fetch = _saved_fetch
+
+section("...unless research cannot help, in which case the user is still asked")
+
+# Once the budget is spent, redirecting would only ever produce a REFUSED
+# outcome and never reach the user — so past the cap the question goes to
+# them exactly as it always did.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
+})
+_asked_user = []
+pipeline.ask_user = lambda q: (
+    _asked_user.append(q), "25.4 mm core, 19 mm wide")[1]
+_ctx = _planning_ctx()
+_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
+try:
+    pipeline.stage_plan(_ctx)
+finally:
+    pipeline.ask_user = _saved_ask
+check("once the research budget is spent the same question goes to the user",
+      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]]
+      and "researchAgent" not in _seen["calls"], str(_asked_user))
+
+# A genuine preference must never be redirected, budget or not — research
+# cannot answer "would you like a handle" and misreading it as a lookup would
+# leave the user unasked while spending a slot on a question research cannot
+# resolve.
+_PAUSE_PREFERENCE_JSON = {
+    "thought": "the user has to decide this",
+    "tool": "pause",
+    "question": "Would you like the tape dispenser to sit on a desk or "
+                "mount to a wall?",
+}
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_PREFERENCE_JSON, _PLAN_JSON],
+})
+_asked_user = []
+pipeline.ask_user = lambda q: (_asked_user.append(q), "desk")[1]
+_ctx = _planning_ctx()
+try:
+    pipeline.stage_plan(_ctx)
+finally:
+    pipeline.ask_user = _saved_ask
+check("a genuine preference is never redirected, even with budget to spend",
+      _asked_user == [_PAUSE_PREFERENCE_JSON["question"]]
+      and "researchAgent" not in _seen["calls"], str(_asked_user))
+
+pipeline.get_agent_decision = _saved_decision
+
+section("a stage with no `research` tool is never redirected")
+
+# designReviewAgent's own AGENT_TOOL_SPECS entry carries no `research` tool,
+# so `ctx` is never passed to its `run_stage_with_pause` call — the redirect
+# above is gated on `ctx is not None` for exactly this reason, and this
+# drives that gate directly rather than trusting the call sites never change.
+_calls = {"n": 0}
+
+
+def _pause_then_verdict(agent, prompt, image_path=None, status=""):
+    _calls["n"] += 1
+    if _calls["n"] == 1:
+        return pipeline.parse_agent_output(
+            _json.dumps(_PAUSE_WORLD_FACT_JSON), agent)
+    return pipeline.parse_agent_output(
+        _json.dumps({"thought": "t", "tool": "verdict", "pass": True}), agent)
+
+
+pipeline.get_agent_decision = _pause_then_verdict
+_asked_user = []
+pipeline.ask_user = lambda q: (_asked_user.append(q), "answer")[1]
+try:
+    pipeline.run_stage_with_pause("designReviewAgent", lambda qa: "prompt")
+finally:
+    pipeline.ask_user = _saved_ask
+    pipeline.get_agent_decision = _saved_decision
+check("with no ctx, even a world-fact question just asks the user",
+      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]])
+
+
+raise SystemExit(report(min_checks=173))

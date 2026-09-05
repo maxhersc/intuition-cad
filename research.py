@@ -513,6 +513,67 @@ def request(brief: str, question: str) -> Targets | None:
     return found
 
 
+#: Phrasing that marks a question as something only the USER can decide — a
+#: preference, a constraint on THEIR situation, or a choice between options —
+#: never a fact research could look up. Checked first, and any match refuses
+#: the redirect below outright: misreading a preference as a lookup spends a
+#: slot of `MAX_RESEARCH_REQUESTS` on a question the researcher can never
+#: answer, while leaving the user unasked in the meantime.
+_ASK_THE_USER_MARKERS = (
+    "would you like", "do you want", "did you want", "you want",
+    "you'd like", "you would like", "do you have", "did you have",
+    "you already have", "you own", "should it", "should the", "should i",
+    "which one", "which of", "what color", "what colour", "how many would",
+    "is this for", "your house", "your project", "your own design",
+    "for you", "do you need", "you need it",
+)
+
+#: Phrasing that marks a question as asking for a FACT ABOUT THE WORLD — a
+#: published spec, a standard size, a named real product's dimensions —
+#: rather than a decision. This is the same vocabulary requirementsAgent's own
+#: "RESEARCH vs. PAUSE" instructions already give a model for drawing this
+#: line; the harness applies it too, because a rule only a model reads is a
+#: rule nothing enforces, and `20260821_121808`'s planner is the standing
+#: proof a model does not reliably ask before it acts. `FUNCTIONAL_FIT`
+#: records the pause-shaped version of the same gap: told to "SAY SO AND ASK
+#: FOR THEM RATHER THAN ROUNDING" when an article's size is missing, the only
+#: tool a planner had was `pause` — which puts a published standard to a user
+#: no more likely to know it than the model is.
+_WORLD_FACT_MARKERS = (
+    "standard", "typical", "published", "spec", "specification",
+    "dimensions of", "diameter of", "size of", "weight of", "capacity of",
+    "measurements of", "mounting pattern", "bolt pattern", "hole pattern",
+    "how big is", "how big are", "what size is", "what size are",
+    "outer diameter", "inner diameter", "core diameter", "thread pitch",
+)
+
+
+def pause_is_researchable(question: str) -> bool:
+    """True when a `pause` question is a fact research could answer instead.
+
+    Deterministic and cheap on purpose, the same bargain `_unfamiliar` above
+    makes: this runs on every `pause` a requesting stage emits, in the harness
+    rather than only in a prompt, so the run cannot bypass it just by asking
+    the model to be careful.
+
+    Biased hard toward FALSE. A false positive redirects a genuine question
+    for the user into a spent research slot with nobody asked yet; a false
+    negative only asks the user something research could have answered
+    instead, which is the ordinary behaviour this system has always had and
+    costs nothing new. So this takes a real world-fact marker ("standard",
+    "dimensions of", ...) with no ask-the-user marker ("would you like",
+    "should it", ...) present, rather than trying to parse the sentence —
+    the same word-marker shape `_capitals_mean_something` already uses for a
+    judgement call like this one.
+    """
+    text = (question or "").strip().lower()
+    if not text:
+        return False
+    if any(marker in text for marker in _ASK_THE_USER_MARKERS):
+        return False
+    return any(marker in text for marker in _WORLD_FACT_MARKERS)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Fetching — the only place this project touches the network
 # ═══════════════════════════════════════════════════════════════════════════
