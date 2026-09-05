@@ -12,17 +12,38 @@ it was about to replace.
 """
 
 import argparse
+import os
 import shutil
+import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SOURCE = PROJECT_ROOT / "fusion_addin" / "ai_CAD_action_runner"
-AUTODESK_ROOT = Path.home() / "Library" / "Application Support" / "Autodesk"
 FUSION_APP_FOLDERS = (
     "Autodesk Fusion",
     "Autodesk Fusion 360",
     "Neutron Platform",
 )
+
+
+def _autodesk_root() -> Path:
+    """Where Fusion keeps its per-user API AddIns folder, by platform.
+
+    Fusion only ships for Windows and macOS, and the two disagree about where
+    "Application Support" lives — Windows keeps it under roaming AppData,
+    documented by Autodesk as ``%APPDATA%\\Autodesk``. This used to be
+    hardcoded to the macOS path unconditionally, so on Windows it searched a
+    directory that can never exist (``C:\\Users\\<user>\\Library\\...``) and
+    always reported Fusion as not found, however correctly it was installed.
+    """
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "Autodesk"
+    return Path.home() / "Library" / "Application Support" / "Autodesk"
+
+
+AUTODESK_ROOT = _autodesk_root()
 
 
 def addin_destinations():
