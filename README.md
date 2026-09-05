@@ -645,6 +645,8 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. Off by default, same reason. |
 | `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned — see below. |
 | `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl` — how far it got, how it ended, what it cost, and which models it used. `python ledger.py` groups the rows by configuration. See below. |
+| `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding the part. `0` sends every message through the full pipeline. |
+| `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
 >
@@ -710,7 +712,8 @@ Other knobs (edit `llm.py` / `pipeline.py`):
 |---|---|---|
 | `MAX_TOOL_CALLS` | 100 | Max LLM iterations per single-agent `/design` |
 | `MAX_REVIEW_ITERATIONS` | 5 | Analysis passes per review loop before escalating |
-| `MAX_BUILDER_STEPS` | 40 | Build steps per builder attempt |
+| `MAX_BUILDER_STEPS` | 60 | Build steps per builder attempt |
+| `MAX_PHASE_BUILDER_STEPS` | 90 | Build steps across EVERY attempt in one phase — the cap that actually binds |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
 
 ### The run budget
@@ -1098,9 +1101,21 @@ MIT
 
 ## Future Enhancements
 
-- [ ] Multi-design session context
-- [ ] Parametric model editing (modify existing parameters)
-- [ ] Assembly support (multiple components)
+Shipped since this list was written, and left here because what a roadmap
+already delivered is the half that goes stale silently:
+
+- [x] **Parametric model editing** — `revise.py`. "Make it 20 mm taller" is one
+      parameter assignment and a recompute rather than a rebuild, because the
+      artifact is a program with named inputs. `AI_CAD_FAST_EDIT=0` turns it off.
+- [x] **Assembly support** — `make_component`, `joint`, `unfile_component` and
+      `pin_socket` in the action catalog, plus the components and joints the
+      state export now carries. A lid that opens is expressible; before these,
+      everything this system could build was one body.
+
+Still open:
+
+- [ ] Multi-design session context — a follow-up still re-derives the part from
+      one sentence rather than building on the run before it
 - [ ] Export to STEP/STL
 - [ ] Web UI for easier interaction
 - [ ] Support for other CAD systems (FreeCAD, Fusion on Linux)
