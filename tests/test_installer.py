@@ -14,6 +14,7 @@ replacing.
 Everything here runs against a fake HOME, so no real Fusion install is touched.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -25,6 +26,10 @@ from _harness import ROOT, check, report, section
 INSTALLER = ROOT / "install_action_runner_addin.py"
 ADDIN_REL = Path("Library/Application Support/Autodesk/Autodesk Fusion"
                  "/API/AddIns/ai_CAD_action_runner")
+
+_spec = importlib.util.spec_from_file_location("install_action_runner_addin", INSTALLER)
+installer_module = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(installer_module)
 
 
 def run(home: Path, *args):
@@ -106,5 +111,39 @@ for needed, why in [
     ("fusion_selftest.py", "how to confirm it worked"),
 ]:
     check(f"mentions {needed!r} — {why}", needed in out_full)
+
+section("Fusion's AddIns folder is found on Windows too, not just macOS")
+# This is what a Windows Fusion install actually documents:
+# %APPDATA%\Autodesk\<app>\API\AddIns. Hardcoded to the macOS path alone,
+# this always reported "no Fusion found" on Windows however correctly it
+# was installed there.
+_real_platform = sys.platform
+_real_appdata = os.environ.get("APPDATA")
+try:
+    sys.platform = "win32"
+    os.environ["APPDATA"] = r"C:\Users\alex\AppData\Roaming"
+    root = installer_module._autodesk_root()
+    check("uses %APPDATA%\\Autodesk on win32, not the macOS path",
+          root == Path(r"C:\Users\alex\AppData\Roaming") / "Autodesk", str(root))
+
+    del os.environ["APPDATA"]
+    root_fallback = installer_module._autodesk_root()
+    check("falls back to ~/AppData/Roaming when APPDATA is unset",
+          root_fallback == Path.home() / "AppData" / "Roaming" / "Autodesk",
+          str(root_fallback))
+finally:
+    sys.platform = _real_platform
+    if _real_appdata is None:
+        os.environ.pop("APPDATA", None)
+    else:
+        os.environ["APPDATA"] = _real_appdata
+
+_current = installer_module._autodesk_root()
+if sys.platform == "win32":
+    _expected = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "Autodesk"
+else:
+    _expected = Path.home() / "Library" / "Application Support" / "Autodesk"
+check("the real running platform resolves to its own documented path",
+      _current == _expected, f"{_current} vs {_expected}")
 
 raise SystemExit(report(min_checks=20))

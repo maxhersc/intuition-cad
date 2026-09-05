@@ -968,7 +968,11 @@ documented_vars = set(re.findall(r"^#?\s*([A-Z_]+)=", ENV_EXAMPLE, re.M))
 #: thing this project expects, which is how you get a picker that fails on a
 #: box that never had a session. The check above is about a var the code
 #: HONOURS that no one knows about; nobody chooses these.
-SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY"}
+#: `APPDATA` is the same shape one platform over: Windows sets it for every
+#: process, and `install_action_runner_addin.py` reads it to find Fusion's
+#: own AddIns folder (`%APPDATA%\Autodesk\...`, Autodesk's own documented
+#: location) — never something a user sets in a dotenv file.
+SESSION_VARS = {"DISPLAY", "WAYLAND_DISPLAY", "APPDATA"}
 read_vars = set()
 for py in ROOT.glob("*.py"):
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
