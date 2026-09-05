@@ -1022,6 +1022,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
     findings += _dropped_requirement_findings(plan, requirements)
+    findings += _constraint_findings(plan, requirements, envelope, fam)
     findings += _family_feature_findings(plan, requirements,
                                          fam_name, fam)
     findings += _self_consistency_findings(plan, intent, envelope)
@@ -2794,6 +2795,191 @@ def _negated(word: str, text: str) -> bool:
         rf"|\b(?:no|without|not?)\s+(?:a\s+|an\s+|any\s+)?(?:\w+\s+){{0,2}}"
         rf"{escaped}s?\b",
         text, re.I))
+
+
+#: A comparative constraint, as the spec actually writes them: a direction, a
+#: number, a unit. `at least 350 ml`, `no more than 200 mm tall`, `under 90 mm`.
+#: The direction words are listed rather than inferred because "over" and
+#: "under" are also prepositions of place — "a hook that sits under a shelf"
+#: is not a bound on anything — so each one only counts immediately before a
+#: number.
+_MIN_WORDS = ("at least", "no less than", "not less than", "minimum of",
+              "minimum", "min", "greater than", "more than", "over",
+              "at minimum")
+_MAX_WORDS = ("at most", "no more than", "not more than", "no greater than",
+              "maximum of", "maximum", "max", "less than", "under",
+              "within", "at maximum")
+
+#: Unit -> multiplier into millilitres. LENGTH UNITS ARE DELIBERATELY ABSENT;
+#: see `_constraint_findings` for why the length half of this cannot be made
+#: safe. A capacity has no such ambiguity: `ml` and `litre` describe the
+#: volume a vessel holds and nothing else, and there is no process parameter,
+#: no clearance and no feature that is measured in them.
+_CONSTRAINT_UNITS = {
+    "ml": 1.0, "millilitre": 1.0, "millilitres": 1.0,
+    "milliliter": 1.0, "milliliters": 1.0, "cc": 1.0, "cm3": 1.0,
+    "l": 1000.0, "litre": 1000.0, "litres": 1000.0,
+    "liter": 1000.0, "liters": 1000.0,
+}
+
+#: A word that makes the number about something OTHER than the whole part.
+#: Cheap insurance on a unit that is already unambiguous — a recess or a bore
+#: quoted in ml is not the vessel's capacity.
+_NOT_THE_PART = (
+    "recess", "bore", "hole", "socket", "insert", "lid", "spout", "channel",
+    "groove", "pocket", "slot", "void", "reservoir",
+)
+
+_COMPARATIVE = re.compile(
+    r"\b(?P<dir>" + "|".join(sorted(
+        (re.escape(w) for w in _MIN_WORDS + _MAX_WORDS), key=len, reverse=True))
+    + r")\s+(?:about\s+|roughly\s+|approximately\s+)?"
+      r"(?P<value>\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)\s*"
+      r"(?P<unit>[A-Za-z]+3?)\b",
+    re.I)
+
+
+#: How far past a stated bound a plan has to be before this speaks. A plan
+#: states its own figures to the nearest millimetre, and `_capacity_ml` is an
+#: upper bound on any interior that tapers, so a near miss is the arithmetic's
+#: own slack rather than a design that misses the constraint.
+CONSTRAINT_SLACK = 0.02
+
+
+def _constraint_bounds(requirements) -> list[tuple]:
+    """Every comparative CAPACITY bound the spec's `constraints` states.
+
+    Returned as (direction, millilitres, the sentence it came from). A
+    constraint carrying no inequality yields nothing, and so does one whose
+    unit is not a volume — which between them is most of them, and is the
+    whole reason this can exist at all. See `_constraint_findings`.
+    """
+    out: list[tuple] = []
+    for entry in _requirement_list(requirements, "constraints"):
+        text = entry if isinstance(entry, str) else " ".join(
+            f"{k} {v}" for k, v in entry.items()) if isinstance(entry, dict) \
+            else str(entry)
+        for m in _COMPARATIVE.finditer(text):
+            factor = _CONSTRAINT_UNITS.get(m.group("unit").lower())
+            if factor is None:
+                continue
+            # A volume quoted about a recess or a bore is not the vessel's.
+            # Only what comes BEFORE the number is read: "at least 900 ml
+            # without a lid" is a whole-part floor, and scanning after it
+            # silenced ordinary vessel prose.
+            if any(re.search(rf"\b{w}\w*\b", text[:m.start()][-40:], re.I)
+                   for w in _NOT_THE_PART):
+                continue
+            direction = "min" if m.group("dir").lower() in _MIN_WORDS else "max"
+            out.append((direction,
+                        float(m.group("value").replace(",", "")) * factor,
+                        text.strip()))
+    return out
+
+
+def _constraint_findings(plan, requirements, envelope, fam) -> list[Finding]:
+    """A stated CAPACITY floor the plan's own interior cannot reach.
+
+    `constraints` IS THE LAST FIELD OF THE SPEC NOTHING READ. `part` resolves
+    the family and `dimensions_mm` feeds `_spec_conflict_findings`; `features`
+    got `_dropped_requirement_findings`. This one was tried at the same time
+    and deliberately left, and that decision shapes everything below: matching
+    a constraint the way a FEATURE is matched — its words and its numbers
+    against the plan's — reported `EXAMPLE_PLAN`, the artifact this file holds
+    up as correct, for dropping "must hold at least 350 ml", because its step
+    2 states 368, 368 is not 350, and the plan never writes the word "hold".
+    The note left behind says exactly what would make it possible: WRITE THE
+    CONSTRAINTS HALF WHEN SOMETHING CAN READ AN INEQUALITY, NOT BEFORE.
+
+    So this reads the inequality and compares it against what the plan's own
+    numbers DERIVE, never against the numbers it states. 368 >= 350 passes.
+
+    IT IS SCOPED TO CAPACITY, AND THAT SCOPE IS THE WORK. A first version read
+    lengths too, and every false positive it produced came from there — eight
+    of them, each a plan that SATISFIES its constraint being reported:
+
+      "maximum 0.3 mm layer height"        the printer's layer, not the part
+      "at most 0.4 mm nozzle width"        the nozzle
+      "no more than 2 mm of warp"          a defect budget
+      "at least 120 mm wide and 90 mm tall"  two bounds, one axis borrowed
+      "body no more than 100 mm across"    the body, not the handle's envelope
+      "the lid must cover 150 mm wide"     `over` inside `cover`
+      "the drainage hole no more than 6 mm across"   a FEATURE's bound
+      "at most 3 mm of clearance; ... 60 mm wide"    a clause boundary
+
+    Each was answered with another rule — a stoplist, a nearest-axis
+    tiebreak, a word boundary — and the next review found more. That is this
+    file's own standing verdict arriving again: NO STOPLIST OF COMMON NOUNS IS
+    EVER FINISHED. A millimetre in freeform prose can be the part, a feature,
+    a process parameter, a clearance or a defect budget, and the sentence does
+    not reliably say which.
+
+    A VOLUME HAS NONE OF THAT AMBIGUITY. `ml` and `litre` describe what a
+    vessel holds; there is no layer capacity, no nozzle capacity and no
+    clearance quoted in millilitres. So the half that is decidable ships and
+    the half that is not stays out, which is the same judgement that kept the
+    whole field out until now — made once more, one level finer.
+
+    TWO MORE THINGS KEEP IT QUIET:
+
+    A CONSTRAINT WITH NO INEQUALITY IN IT IS SKIPPED, NOT JUDGED. That is the
+    other half of the original objection and it is the rule rather than a
+    limitation worked around. "Must fit a 20 mm shaft" states a number the
+    correct answer deliberately misses — `ASSEMBLY_FIT` puts 0.2 mm of
+    clearance per side on it, so a Ø20.4 bore satisfies the constraint and a
+    Ø20 bore does not. Nothing here can decide that, so nothing here looks.
+
+    ONLY THE DIRECTION AN UPPER BOUND CAN SETTLE. `_capacity_ml` is brim-full
+    for a straight interior, so any taper or neck takes the real figure below
+    it — the example's own step 2 says 368 where the straight interior
+    computes 437. A stated MINIMUM the brim-full figure already misses is a
+    fact no shape can rescue. A stated MAXIMUM is not decidable from it at
+    all: a necked vessel that satisfies one computes the same 437, and
+    reporting that is the false positive this file guards hardest against.
+    `CONSTRAINT_SLACK` is the rounding allowance on top.
+
+    ADVISORY, and for the reason the tier is always set here: the RULE is
+    instruction-following — the spec is stated to be authoritative for WHAT to
+    build, and `_brief_block` tells every stage so — which is the argument
+    that lets `_signature_findings` block a field with no runs behind it. What
+    is missing is the other half of it: no false-positive rate for this
+    DETECTOR could be measured, because `self_correction_logs/` is gitignored
+    and absent from a fresh checkout. Replay it over a real record and promote
+    it if it comes back silent.
+    """
+    findings: list[Finding] = []
+    # The same scoping `_cavity_findings` uses, and for a sharper reason here:
+    # `_capacity_ml` is pi/4 x d^2 x h, a ROUND interior. A bin or an
+    # enclosure is rectangular and holds about 4/pi more than that, so the
+    # figure is not an upper bound on it at all and the whole argument below
+    # collapses. Both are `vessel=True` and both state no height, which is
+    # exactly the line this family table already draws.
+    if fam is None or not fam.vessel or not fam.height:
+        return findings
+    bounds = _constraint_bounds(requirements)
+    if not bounds:
+        return findings
+
+    inside = _interior(plan, envelope)
+    got = _capacity_ml(inside["inner_dia"], inside["depth"])
+    if got is None:
+        return findings
+
+    for direction, value, text in bounds:
+        # Only the direction the upper bound can settle. See above.
+        if direction != "min" or got >= value * (1 - CONSTRAINT_SLACK):
+            continue
+        findings.append(Finding(
+            "D9",
+            f"The spec constrains this part to hold at least {value:g} ml "
+            f"(\"{text}\"), and the plan's own interior — Ø{inside['inner_dia']:g} "
+            f"x {inside['depth']:g} deep — holds {got:.0f} ml BRIM FULL, which "
+            f"is the most any shape with those numbers can hold. Either the "
+            f"plan's numbers or the constraint is wrong; the spec is "
+            f"authoritative for what to build, so change the plan unless the "
+            f"constraint is one the user has since revised.",
+            blocking=False))
+    return findings
 
 
 def _family_feature_findings(plan, requirements, fam_name,
