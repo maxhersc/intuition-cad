@@ -2508,6 +2508,41 @@ check("  ...by the add-in's own Euler-Poincare arithmetic, not a second copy",
       and _euler(_tmpl_genus) == _euler(_addin_genus),
       f"template {_euler(_tmpl_genus)!r} vs add-in {_euler(_addin_genus)!r}")
 
+# ...AND THE CHECK ABOVE READS ONE CONSTANT, WHILE THE CATALOG SHIPPED FOUR
+# COPIES OF IT. `GENUS_FN` was spliced by four templates and hand-pasted,
+# byte-identical, into three more — `hole`, `cut_pocket` and `clear_void`,
+# which are precisely the three the section above is ABOUT. So the arithmetic
+# this file cross-checks against the add-in was not the arithmetic those three
+# shipped: correcting the formula in `GENUS_FN` and in the add-in would have
+# left all three on the old one with the whole suite green, and the sibling
+# check right above only ever asserted the NAME `_genus_of` appeared in their
+# source. Presence, not arithmetic — the vacuity CLAUDE.md keeps recording.
+#
+# Two checks close it, and they are deliberately different in kind. The first
+# is about the SOURCE and stops a fourth copy being pasted back; the second is
+# about every RENDERED template and would still hold if the constant were
+# spliced some other way.
+_actions_src = (ROOT / "fusion_actions.py").read_text()
+check("the genus helper is defined exactly ONCE in the catalog",
+      _actions_src.count("def _genus_of") == 1,
+      f"{_actions_src.count('def _genus_of')} definitions — a pasted copy "
+      f"does not move when GENUS_FN does, and nothing downstream would say so")
+
+# Every template that carries the helper at all, checked by ARITHMETIC rather
+# than by the name being present. Rendered, because a template is a string and
+# a splice is only correct once it has been rendered.
+_genus_rendered = {i: s for i, s in
+                   ((i, _safe_render(i)) for i in fusion_actions.ids())
+                   if "def _genus_of" in s}
+check("  ...and every template carrying it renders that same arithmetic",
+      len(_genus_rendered) >= 7
+      and all(_euler(next(n for n in ast.walk(ast.parse(s))
+                          if isinstance(n, ast.FunctionDef)
+                          and n.name == "_genus_of")) == _euler(_addin_genus)
+              for s in _genus_rendered.values()),
+      sorted(_genus_rendered))
+
+
 def _run_cut(action, args, genus=(0, 0), volumes=(96000.0, 90000.0),
              z_span_mm=12.0, bodies=(1, 1)):
     """Execute a cut template far enough to reach its guards.
@@ -5391,4 +5426,4 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=426))
+raise SystemExit(report(min_checks=428))

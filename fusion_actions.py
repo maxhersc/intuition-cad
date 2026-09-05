@@ -1656,18 +1656,7 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-def _genus_of(_b):
-    try:
-        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
-        _l = sum(_x.loops.count for _x in _b.faces)
-        try:
-            _s = _b.shells.count or 1
-        except Exception:
-            _s = 1
-        _d = 2 * _s - (_v - _e + 2 * _f - _l)
-        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
-    except Exception:
-        return None
+''' + GENUS_FN + '''\
 genus_before = _genus_of(body)
 before = body.physicalProperties.volume * 1000
 # Cut from a plane BELOW the body up past its top, rather than from xY by a
@@ -1732,18 +1721,7 @@ if after >= before:
             Slot("depth_mm", "mm", "how deep, measured DOWN from the top face"),
         ),
         template='''\
-def _genus_of(_b):
-    try:
-        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
-        _l = sum(_x.loops.count for _x in _b.faces)
-        try:
-            _s = _b.shells.count or 1
-        except Exception:
-            _s = 1
-        _d = 2 * _s - (_v - _e + 2 * _f - _l)
-        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
-    except Exception:
-        return None
+''' + GENUS_FN + '''\
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -2548,18 +2526,7 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
                  required=False, default=None),
         ),
         template='''\
-def _genus_of(_b):
-    try:
-        _v, _e, _f = _b.vertices.count, _b.edges.count, _b.faces.count
-        _l = sum(_x.loops.count for _x in _b.faces)
-        try:
-            _s = _b.shells.count or 1
-        except Exception:
-            _s = 1
-        _d = 2 * _s - (_v - _e + 2 * _f - _l)
-        return _d // 2 if _d >= 0 and _d % 2 == 0 else None
-    except Exception:
-        return None
+''' + GENUS_FN + '''\
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
