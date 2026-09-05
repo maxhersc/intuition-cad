@@ -3027,4 +3027,179 @@ check("  ...and neither blocks a build",
                 or "mentions a handle" in f.text)])
 
 
-raise SystemExit(report(min_checks=660))
+# ═══════════════════════════════════════════════════════════════════════════
+section("D9 plan — a capacity floor the plan's own interior cannot reach")
+# ═══════════════════════════════════════════════════════════════════════════
+# `constraints` was the last field of the spec nothing read, and it was TRIED
+# and abandoned rather than overlooked. Matching it the way a FEATURE is
+# matched reported `EXAMPLE_PLAN` — the artifact this file holds up as correct
+# — for dropping "must hold at least 350 ml", because its step 2 states 368,
+# 368 is not 350, and the plan never writes the word "hold". The note left
+# behind says what would make it possible: read the INEQUALITY, and compare it
+# against what the plan DERIVES rather than against the numbers it states.
+CON = design_checks._constraint_findings
+EXAMPLE = agents.designPlannerAgent.EXAMPLE_PLAN
+_ENV = design_checks._envelope(EXAMPLE.get("design_intent"))
+_INS = design_checks._interior(EXAMPLE, _ENV)
+_CAP = design_checks._capacity_ml(_INS["inner_dia"], _INS["depth"])
+
+
+def conspec(constraints):
+    return {"part": "Coffee mug", "process": "3d_print", "features": [],
+            "constraints": constraints, "assumptions": []}
+
+
+_MUG = agents.design_knowledge.FAMILIES["Coffee mug"]
+
+
+_KEEP = object()   # `fam=None` is a REAL case here, so None cannot mean
+                   # "use the default" — that made the unresolved-family
+                   # check silently test the mug instead.
+
+
+def con(constraints, p=None, fam=_KEEP):
+    p = p if p is not None else EXAMPLE
+    return CON(p, conspec(constraints),
+               design_checks._envelope(p.get("design_intent")),
+               _MUG if fam is _KEEP else fam)
+
+
+check("the worked example really does clear the constraint that broke this",
+      _CAP is not None and _CAP >= 350, f"derives {_CAP}")
+check("  ...so 'must hold at least 350 ml' is SILENT on it",
+      con(["must hold at least 350 ml"]) == [],
+      [f.text for f in con(["must hold at least 350 ml"])])
+
+# The other half of the original objection, and the reason a non-comparative
+# constraint is skipped rather than judged: ASSEMBLY_FIT puts 0.2 mm of
+# clearance per side on a shaft, so the number that SATISFIES the constraint
+# is deliberately not the number the constraint states.
+check("a constraint with no inequality in it is not judged",
+      con(["must fit a 20 mm shaft"]) == [])
+check("  ...nor one with no number in it at all",
+      con(["symmetric about the long axis"]) == [])
+check("a spec with no constraints at all is silent",
+      CON(EXAMPLE, {"part": "Coffee mug"}, _ENV, _MUG) == [])
+
+# THE SCOPE IS THE WORK. A first version read LENGTHS too, and every false
+# positive it produced came from there — each one a plan that SATISFIES its
+# constraint being reported, which is the failure this file guards hardest
+# against. Answering them one at a time with a stoplist, a nearest-axis
+# tiebreak and a word boundary just moved the next one out of reach, which is
+# this file's own verdict arriving again: no stoplist of common nouns is ever
+# finished. A millimetre in freeform prose can be the part, a feature, a
+# process parameter, a clearance or a defect budget. A millilitre cannot.
+_lengths = ["maximum 0.3 mm layer height", "at most 0.4 mm nozzle width",
+            "no more than 2 mm of warp across the base",
+            "at least 120 mm wide and 90 mm tall",
+            "body no more than 100 mm across",
+            "the lid must cover 150 mm wide",
+            "the drainage hole must be no more than 6 mm across",
+            "at most 3 mm of clearance; the part must be no more than 60 mm wide",
+            "no more than 60 mm tall", "at least 250 mm tall",
+            "wall thickness at least 2 mm"]
+check("no length bound is judged at all — including ones that LOOK decidable",
+      all(con([c]) == [] for c in _lengths),
+      [(c, [f.text for f in con([c])]) for c in _lengths if con([c])])
+
+# And the defect it exists for.
+_low = con(["must hold at least 900 ml"])
+check("a capacity floor the interior cannot reach is reported",
+      len(_low) == 1 and _low[0].code == "D9", [f.text for f in _low])
+check("  ...advisory, because no false-positive rate could be measured here",
+      _low and not _low[0].blocking,
+      "self_correction_logs/ is gitignored, so the detector is unmeasured")
+check("  ...naming the constraint's own words back",
+      _low and "must hold at least 900 ml" in _low[0].text)
+check("  ...and saying the figure is BRIM FULL, which is what makes it a fact",
+      _low and "BRIM FULL" in _low[0].text)
+check("units are converted, not assumed",
+      con(["must hold at least 0.3 litres"]) == []
+      and len(con(["must hold at least 2 litres"])) == 1,
+      "0.3 l is 300 ml and passes; 2 l is 2000 ml and does not")
+
+# ONE-SIDED, and deliberately. `_capacity_ml` is brim-full for a STRAIGHT
+# interior, so any taper takes the real figure below it — the example's own
+# step 2 says 368 where the straight interior computes 437.
+check("a capacity CEILING is not judged from an upper bound",
+      con(["must hold no more than 100 ml"]) == [],
+      "a necked vessel that satisfies this computes the same 437")
+
+check("a bound the interior misses by rounding is not reported",
+      con([f"must hold at least {_CAP * 1.01:.0f} ml"]) == []
+      and len(con([f"must hold at least {_CAP * 1.5:.0f} ml"])) == 1,
+      "1% over the derived figure is inside CONSTRAINT_SLACK; 50% is not")
+
+# `over` is a direction word and also lives inside `cover` and `leftover`.
+check("a direction word inside another word is not a bound",
+      con(["the jug must cover 900 ml of spill"]) == [],
+      "without a word boundary this invents a 900 ml minimum")
+# A volume quoted about a sub-feature is not the vessel's capacity.
+check("a volume about a recess is not the vessel's capacity",
+      con(["the lid recess must hold at least 900 ml"]) == [])
+
+# A plan whose interior cannot be derived says nothing rather than guessing.
+check("an underivable interior is silent, not a finding",
+      CON({"design_intent": {}, "parameters": [], "steps": []},
+          conspec(["must hold at least 900 ml"]), None, _MUG) == [])
+
+# The false-positive direction, which is the one that matters.
+_quiet = ["food safe", "must be printable without supports",
+          "should feel balanced in the hand", "PLA or PETG",
+          "must fit in a dishwasher", "no sharp edges"]
+check("ordinary constraint prose is silent",
+      all(con([c]) == [] for c in _quiet),
+      [(c, [f.text for f in con([c])]) for c in _quiet if con([c])])
+
+# THE FAMILY SCOPING, and it is the false positive this section's second
+# review pass found. `_capacity_ml` is pi/4 x d^2 x h — a ROUND interior. A
+# bin or an enclosure is rectangular and holds about 4/pi more than that, so
+# the derived figure is not an upper bound on it at all: a 200x150 bin with a
+# 194 mm cavity derives 3159 ml and really holds 5420, and "must hold at least
+# 5 litres" was reported against a plan that meets it — with the message
+# asserting 3159 was the most any shape could hold, which for a box is false.
+check("a rectangular vessel is not judged by a round interior's arithmetic",
+      con(["must hold at least 5 litres"],
+          fam=agents.design_knowledge.FAMILIES["Bin"]) == [],
+      "Bin and Enclosure / box are vessel=True and state no height, which is "
+      "the line _cavity_findings already draws for the same reason")
+check("  ...nor is a family that is not a vessel at all",
+      con(["must hold at least 350 ml"],
+          fam=agents.design_knowledge.FAMILIES["Lid"]) == [])
+check("  ...and an unresolved family says nothing rather than guessing",
+      con(["must hold at least 900 ml"], fam=None) == [])
+
+# A bound is read from what comes BEFORE the number, never after. Scanning
+# after it silenced ordinary vessel prose, and a greedy trailing group made
+# a discarded mm match swallow the ml clause behind it.
+check("a following bound is not swallowed by the one before it",
+      len(con(["no more than 60 mm tall, and must hold at least 900 ml"])) == 1,
+      "the mm match is discarded and must not take the ml clause with it")
+check("  ...and ordinary prose after the number does not silence it",
+      all(len(con([c])) == 1 for c in
+          ["must hold at least 900 ml without a lid",
+           "must hold at least 900 ml and have a drainage hole in the base"]),
+      "only what comes BEFORE the number can say what the number is about")
+check("a thousands separator is read, not dropped",
+      len(con(["must hold at least 1,500 ml"])) == 1,
+      "four-digit ml figures are the litre-scale case this exists for")
+
+
+# THE CALL SITE. Every check above drives `_constraint_findings` directly and
+# passes with the call deleted from `check_plan` — the miss CLAUDE.md records
+# for the settled-row chip at `_settle` and `format_history` at `run_builder`.
+# Confirmed: deleting that one line left this module green.
+def via_plan(constraints):
+    return [f for f in design_checks.check_plan(EXAMPLE, conspec(constraints))
+            if "constrains this part" in f.text]
+
+
+check("the constraint check is REACHED from check_plan",
+      len(via_plan(["must hold at least 900 ml"])) == 1,
+      "deleting `findings += _constraint_findings(...)` from check_plan "
+      "passes every check above this one")
+check("  ...and stays silent there on the constraint that broke the first try",
+      via_plan(["must hold at least 350 ml"]) == [])
+
+
+raise SystemExit(report(min_checks=690))
