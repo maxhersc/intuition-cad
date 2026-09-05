@@ -3366,8 +3366,9 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
             + _STRATEGY_LADDER
         )
     else:
-        out += ("\n\nFix this specific cause before retrying. Do not re-send the same "
-                "call unchanged.")
+        out += ("\n\nFix this specific cause before retrying. The exact same "
+                "call will be REFUSED before it reaches Fusion — resending it "
+                "unchanged cannot produce a different result.")
 
     # The harness will stop the build on the next failure. Say so, and name the
     # graceful exit — otherwise the only difference the guard makes is where
@@ -3739,6 +3740,54 @@ def run_builder(
         """
         emit("script", agent=agent_name, code=script)
 
+        # Byte-identical to the script that just failed AT FUSION cannot
+        # produce a different result — Fusion is deterministic and nothing
+        # else changes state between one agent turn and the next — so this is
+        # refused unconditionally, with no PREFLIGHT_OVERRIDE_AFTER escape.
+        # That override exists because check_script below is a HEURISTIC about
+        # whether code is wrong and can be mistaken; this is not a judgement
+        # about the code at all, it is a fact about the two scripts being the
+        # same text, so there is no false-positive direction to guard against.
+        #
+        # Excludes only a check_script HEURISTIC rejection (tagged below),
+        # never a genuine Fusion failure or one of this block's own refusals:
+        # a heuristic-rejected script's identical resend is exactly what
+        # PREFLIGHT_OVERRIDE_AFTER is counting toward, and pre-empting that
+        # here would make the override unreachable in the one case it exists
+        # for, the same way keying it on script text instead of the objection
+        # already made it unreachable once (see PREFLIGHT_OVERRIDE_AFTER).
+        # This block's OWN refusal below is deliberately NOT excluded the same
+        # way — it carries "preflight" (it never reached Fusion either) but
+        # not "heuristic_reject", so a THIRD identical resend is caught again
+        # instead of alternating between blocked and let-through.
+        prior_scripts = _scripts(steps)
+        if (prior_scripts and prior_scripts[-1].get("status") == "failure"
+                and not prior_scripts[-1].get("heuristic_reject")
+                and prior_scripts[-1].get("script") == script):
+            message = (
+                "This is the EXACT script that just failed. Resending it "
+                "cannot produce a different result — Fusion is deterministic "
+                "and nothing else has changed since the last attempt. Change "
+                "something before trying again: a different value, a "
+                "different API call, or a different approach to the "
+                "operation entirely. If nothing you try works, build the "
+                "rest of the plan and call \"done\" naming what beat you."
+            )
+            emit("note", detail=True, text="identical to the script that just "
+                                           "failed — refused before Fusion")
+            emit("script_result", ok=False, stdout="", error=message)
+            steps.append({
+                "tool": "run_script", "thought": thought, "script": script,
+                "status": "failure", "stdout": "", "error": message,
+                "state_text": ctx.state_text, "rollback": None,
+                "state_digest": llm.state_digest(ctx.state),
+                "timeline_len": llm.timeline_len(ctx.state),
+                "preflight": True, **(extra or {}),
+            })
+            log(agent_name, decision, {"status": "repeat_rejected",
+                                       "error": message})
+            return False
+
         # A Fusion round-trip is the slowest thing in this loop; spending one
         # to learn the script had a typo is pure waste. Fail it here instead,
         # with a precise correction and without touching the design.
@@ -3780,7 +3829,7 @@ def run_builder(
                 "state_text": ctx.state_text, "rollback": None,
                 "state_digest": llm.state_digest(ctx.state),
                 "timeline_len": llm.timeline_len(ctx.state),
-                "preflight": True, **(extra or {}),
+                "preflight": True, "heuristic_reject": True, **(extra or {}),
             })
             log(agent_name, decision, {"status": "preflight_rejected",
                                        "error": preflight})

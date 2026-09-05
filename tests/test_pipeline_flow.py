@@ -559,9 +559,15 @@ def _fusion_fails(script):
 
 def _always_fails(agent, prompt, image_path=None, status=None):
     builder_calls.append(agent)
+    # A DIFFERENT script each call, on purpose: this section exercises the
+    # consecutive-failures branch of _stall_reason for an agent guessing at
+    # the API, which is distinct from resending one identical call — that
+    # case is covered separately below, and reusing this fixture's literal
+    # script text for it would make this section pass by coincidence rather
+    # than by testing what its own comment says it tests.
     return pipeline.parse_agent_output(json.dumps(
         {"thought": "try the fillet again", "tool": "run_script",
-         "script": "print('fillet')"}), agent)
+         "script": f"print('fillet attempt {len(builder_calls)}')"}), agent)
 
 
 _saved_decision = pipeline.get_agent_decision
@@ -608,6 +614,81 @@ check("a capped build still reads as having run out of budget, not stalled",
       in pipeline._build_outcome_block(still_capped, "reviewer", "geometry")
       and "STOPPED it early"
       not in pipeline._build_outcome_block(still_capped, "reviewer", "geometry"))
+
+section("a script identical to the one that just failed is refused before Fusion")
+# Fusion is deterministic and nothing else changes state between one agent
+# turn and the next, so resending the exact script that just failed can only
+# ever reproduce the same failure — there is no legitimate reason to spend a
+# real round-trip on it. End-to-end, because the guard lives inside
+# run_builder's own _execute closure and a unit test on a step-list fixture
+# cannot exercise it.
+repeat_fusion_calls: list[str] = []
+
+
+def _repeat_fusion(script):
+    repeat_fusion_calls.append(script)
+    return {"status": "failure", "stdout": "", "state": STATE,
+            "render_updated": False,
+            "error": ('Traceback (most recent call last):\n'
+                      '  File "<fusion_script>", line 1, in <module>\n'
+                      'RuntimeError: 1 : always fails')}
+
+
+# Turn 1: script A, fails for real. Turn 2: A again, unchanged — must be
+# refused without a second Fusion call. Turn 3: A a THIRD time — must still
+# be refused (the fix for the oscillation the first draft of this had, where
+# the block's own refusal was mistaken for a heuristic preflight rejection
+# and excluded itself from firing again). Turn 4: a genuinely different
+# script B — must reach Fusion normally, proving this is not a general
+# "no repeats ever" guard.
+# Both scripts are ordinary, check_script-CLEAN Python (a bare print, the
+# same shape _always_fails above uses) — "A" or "B" alone would be rejected
+# as an undefined name before ever reaching this guard, which would prove
+# nothing about it.
+repeat_decisions = iter([
+    {"thought": "try the fillet", "tool": "run_script", "script": "print('op1')"},
+    {"thought": "try again", "tool": "run_script", "script": "print('op1')"},
+    {"thought": "once more", "tool": "run_script", "script": "print('op1')"},
+    {"thought": "try something else", "tool": "run_script", "script": "print('op2')"},
+])
+repeat_prompts_seen: list[str] = []
+
+
+def _repeat_agent(agent, prompt, image_path=None, status=None):
+    repeat_prompts_seen.append(prompt)
+    return pipeline.parse_agent_output(json.dumps(next(repeat_decisions)), agent)
+
+
+# Distinct names on purpose: this file reuses _saved_decision/_saved_run as
+# shared mutable state across many later sections, and capturing into those
+# same names here would overwrite what a LATER section expects to restore —
+# exactly the bug that shipped in this test's first draft, caught by the
+# cascade of unrelated failures it caused further down the file.
+_repeat_saved_decision = pipeline.get_agent_decision
+_repeat_saved_run = pipeline.run_script_in_fusion
+pipeline.get_agent_decision = _repeat_agent
+pipeline.run_script_in_fusion = _repeat_fusion
+
+repeat_ctx = pipeline.PipelineContext(brief="mug")
+repeat_ctx.plan, repeat_ctx.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
+repeat_ctx.state = STATE
+try:
+    pipeline.run_builder("geometryAgent", repeat_ctx, "geometry", None,
+                         lambda *a, **k: None, max_steps=4)
+except StopIteration:
+    pass  # the queue ran out — fine, everything worth checking already happened
+pipeline.get_agent_decision = _repeat_saved_decision
+pipeline.run_script_in_fusion = _repeat_saved_run
+
+check("script op1 reaches Fusion exactly once, not on every identical resend",
+      repeat_fusion_calls.count("print('op1')") == 1, repeat_fusion_calls)
+check("  ...and a genuinely different script still reaches Fusion",
+      "print('op2')" in repeat_fusion_calls, repeat_fusion_calls)
+check("  ...the agent is still asked every turn — refusal is cheap, not silent",
+      len(repeat_prompts_seen) >= 3, len(repeat_prompts_seen))
+check("  ...and told plainly why its resend was refused",
+      any("EXACT script that just failed" in p for p in repeat_prompts_seen[1:]),
+      repeat_prompts_seen[1] if len(repeat_prompts_seen) > 1 else "")
 
 section("a build whose scripts succeed and build nothing is stopped too")
 # End-to-end, because `_stall_reason` returning a sentence is not evidence that
