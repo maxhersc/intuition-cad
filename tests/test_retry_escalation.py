@@ -395,8 +395,9 @@ check("the builder actually receives it",
 check("run_builder reads the baseline before it sends anything",
       "baseline = llm.timeline_len(ctx.state)" in (ROOT / "pipeline.py").read_text())
 check("  ...and records a length on every script step",
-      (ROOT / "pipeline.py").read_text().count('"timeline_len": llm.timeline_len') == 2,
-      "the preflight-rejected step needs one too, or the run breaks there")
+      (ROOT / "pipeline.py").read_text().count('"timeline_len": llm.timeline_len') == 3,
+      "the preflight-rejected step and the identical-repeat refusal need one "
+      "too, or the run breaks there")
 
 # ═══════════════════════════════════════════════════════════════════════════
 # What the error MEANS, not just what Fusion said
