@@ -5410,6 +5410,50 @@ record and promote it if it comes back silent, the argument
 `_dropped_requirement_findings` already makes. All 8 mutations fail
 `tests/test_design_checks.py`.
 
+### And the builder was never told what the finished build contains
+
+`_plan_block` hands the builder the intent, the parameters and a flat list of
+steps. For a mug that is plenty — one solid evolves from step 1 to the end,
+and the state shows it. For a plan that takes a hard form apart it is not:
+five or six named solids, thirty steps, and **no statement anywhere of the
+inventory**. A piece silently never built is the one failure nothing
+downstream can catch, for the reason `ONE BODY` gives — an object that was
+never taken apart measures exactly like one that was, same bodies in the same
+places, same `bbox_fill`, same `base_footprint_mm2`, same envelope.
+
+`_pieces_block` is that inventory, derived by `design_checks.plan_bodies` from
+the plan's own marked maker steps, so it costs no agent call and invents
+nothing. It lists each solid the plan makes and whether the document holds it
+right now. Four things are load-bearing:
+
+- **Only for a plan that makes MORE THAN ONE solid.** Every logged plan in
+  this project's history makes exactly one, so on all of them this would be
+  noise — on a prompt resent up to `MAX_PHASE_BUILDER_STEPS` times, whose
+  growth this file measures as one of the two causes of runs failing to
+  finish. A single-body plan renders nothing at all.
+- **It is an INVENTORY, not a finding, and it says so.** The builder reads
+  this mid-build, where a piece whose step is still ahead is the correct state
+  of a correct build — the trap `render(..., audience="builder")` was written
+  for, and getting it wrong reports a fault in work that is going fine.
+- **Absent has TWO innocent readings and both are named.** A piece can be
+  absent because its step has not run, and equally because a join or a cut
+  CONSUMED it — a wedge subtracted to leave an inclined face is *supposed* to
+  disappear. Naming only the first teaches the builder to rebuild a piece it
+  correctly used up. That mutation fails the suite.
+- **What it asks for is a LANDING**, the device `_clock_block` already uses:
+  before `done`, every name is either in the document or named in the summary
+  as a piece that could not be built. The summary reaches the reviewer and the
+  silence does not.
+
+`plan_bodies` reads the same convention `_body_order_findings` does, out of
+the same prose and through the same four rules, because the two disagreeing
+about what a body name is would put a name in one and not the other. Its
+order is the BUILD order rather than a set — that is what makes the list
+readable beside the plan, and the `sorted()` mutation fails the suite. The
+call site is proved by driving the real `run_builder` and reading the prompt
+that goes out: all four mutations fail `tests/test_actions.py`, and deleting
+the call site alone fails seven checks.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I

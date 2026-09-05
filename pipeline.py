@@ -2670,6 +2670,67 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
 # Builder loop (geometryAgent / materialsAgent)
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _pieces_block(ctx: PipelineContext) -> str:
+    """What solids this plan makes, and which of them are in the document now.
+
+    THE BUILDER HAS NEVER BEEN TOLD WHAT THE FINISHED BUILD CONTAINS. It gets
+    the intent, the parameters and a flat list of steps, and for a mug that is
+    plenty — one solid evolves from step 1 to the end. For a plan that takes a
+    hard form apart the way `CONSTRUCTION_STRATEGY` asks it is not: five or six
+    named solids, thirty steps, and no statement anywhere of the inventory. A
+    piece silently never built is the one failure nothing downstream can catch,
+    because an object that was never taken apart measures exactly like one that
+    was — same bodies in the same places, same fill, same footprint, same
+    envelope. CLAUDE.md records that under ONE BODY, and it is the whole reason
+    this belongs in the prompt rather than in a check.
+
+    Four things are load-bearing:
+
+    * ONLY FOR A PLAN THAT MAKES MORE THAN ONE SOLID. Every logged plan in this
+      project's history makes exactly one, and this block would be noise on all
+      of them — on a prompt whose growth this file measures as one of the two
+      causes of runs failing to finish, resent up to MAX_PHASE_BUILDER_STEPS
+      times. A single-body plan renders nothing at all.
+    * IT IS AN INVENTORY, NOT A FINDING, and it says so. The builder reads this
+      MID-BUILD, where a piece whose step is still ahead is the correct state
+      of a correct build — the same trap `render(..., audience="builder")` was
+      written for, and getting it wrong would report a fault in work that is
+      going fine.
+    * ABSENT HAS TWO INNOCENT READINGS AND BOTH ARE NAMED. A piece can be
+      absent because its step has not run, and equally because a join or a cut
+      CONSUMED it — a wedge subtracted to leave an inclined face is supposed to
+      disappear. Naming only the first would teach the builder to rebuild a
+      piece it correctly used up.
+    * WHAT IT ASKS FOR IS A LANDING, the device `_clock_block` already uses:
+      before `done`, every name here is either in the document or named in the
+      summary as something that could not be built. The summary reaches the
+      reviewer and the silence does not.
+    """
+    names = design_checks.plan_bodies(ctx.plan)
+    if len(names) < 2:
+        return ""
+    present = {b.get("name") for b in ((ctx.state or {}).get("bodies") or [])
+               if isinstance(b, dict)}
+    rows = "\n".join(
+        f"  {'IN THE DOCUMENT' if n in present else 'NOT THERE NOW':<16} {n!r}"
+        for n in names)
+    return (
+        _hr(f"PIECES THIS PLAN MAKES — {len(names)} separate solids")
+        + "\n" + rows
+        + "\n\nThis is an INVENTORY, not a fault list. A piece that is not "
+          "there is normal in two cases: its step is still ahead of you, or a "
+          "join or a cut has already consumed it — a wedge subtracted to leave "
+          "an inclined face is SUPPOSED to disappear, and rebuilding it would "
+          "be the mistake.\n"
+          "What it is for is the end of the build. Before you call \"done\", "
+          "every name above should either be in the document or be named in "
+          "your summary as a piece you could not build. A part that was never "
+          "taken apart measures exactly like one that was — same bodies, same "
+          "fill, same footprint, same envelope — so a piece silently missing "
+          "is the one thing no reviewer downstream can catch for you.\n"
+    )
+
+
 def _plan_block(ctx: PipelineContext, phase: str) -> str:
     if phase == "materials":
         return _hr("APPROVED MATERIAL PLAN") + "\n" + json.dumps(ctx.materials_plan, indent=2)
@@ -2691,6 +2752,7 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         + _envelope_check(ctx, "builder") + _geometry_check_block(ctx, "builder")
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
+        + "\n" + _pieces_block(ctx)
     )
 
 

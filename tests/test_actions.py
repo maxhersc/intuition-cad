@@ -5426,4 +5426,110 @@ for _action in fusion_actions.ACTIONS:
               "the value must reach the script as data, never as code")
 
 
-raise SystemExit(report(min_checks=428))
+# ═════════════════════════════════════════════════════════════════════════════
+section("the builder is told what the finished build contains")
+# ═════════════════════════════════════════════════════════════════════════════
+# THE BUILDER HAS NEVER BEEN GIVEN AN INVENTORY. It gets the intent, the
+# parameters and a flat list of steps — plenty for a mug, where one solid
+# evolves from step 1 to the end, and not nearly enough for a plan that takes a
+# hard form apart: five or six named solids, thirty steps, and no statement
+# anywhere of what should exist when it is finished. A piece silently never
+# built is the one failure nothing downstream can catch, because an object that
+# was never taken apart measures exactly like one that was — same bodies, same
+# fill, same footprint, same envelope.
+
+_PIECE_PLAN = {
+    "parameters": [], "design_intent": {"archetype": "Bracket"},
+    "steps": [
+        "1. [extrude_rectangle] Extrude an 80 x 40 plate 12 tall -> body 'Block'.",
+        "2. [extrude_polygon] Extrude the wedge 30 tall -> body 'Wedge'.",
+        "3. [combine] cut 'Wedge' from 'Block' to leave the inclined face.",
+        "4. [sweep_handle] Sweep a Ø10 section onto 'Block' -> body 'Arm'.",
+    ],
+}
+_MUG_PLAN = {
+    "parameters": [], "design_intent": {"archetype": "Mug"},
+    "steps": ["1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
+              "2. [shell_body] Shell 'MugBody', top face removed, wall 3.5."],
+}
+
+
+def _piece_prompt(plan, bodies):
+    """The prompt the REAL builder receives for this plan, first call only."""
+    seen: list[str] = []
+    state = {"design_name": "T",
+             "bodies": [{"name": n, "volume_cm3": 10.0} for n in bodies],
+             "sketches": [], "parameters": [],
+             "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
+
+    def vision(prompt, image_path=None, text_model=None):
+        seen.append(prompt)
+        return json.dumps({"thought": "t", "tool": "done", "summary": "s"})
+
+    old = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+           pipeline.get_fusion_state)
+    pipeline.call_vision_model = vision
+    pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
+    try:
+        ctx = pipeline.PipelineContext(brief="a bracket")
+        ctx.requirements = {"part": "bracket", "process": "3d_print"}
+        ctx.plan = plan
+        ctx.refresh_state()
+        pipeline.run_builder("geometryAgent", ctx, "geometry", None,
+                             lambda *a: LOGGED.append(a), max_steps=2)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state) = old
+    return seen[0] if seen else ""
+
+
+# ── the extraction, which the gate check reads the same convention out of ────
+check("the pieces are read off the plan's own marked maker steps",
+      design_checks.plan_bodies(_PIECE_PLAN) == ["Block", "Wedge", "Arm"],
+      design_checks.plan_bodies(_PIECE_PLAN))
+check("  ...in BUILD ORDER, not as a set",
+      design_checks.plan_bodies(_PIECE_PLAN)[0] == "Block")
+check("  ...and a plan with no markers yields nothing",
+      design_checks.plan_bodies(
+          {"steps": ["1. Revolve the half-profile -> body 'MugBody'."]}) == [])
+
+# ── and it reaches the prompt that actually goes out ─────────────────────────
+# The trap this suite records repeatedly: every check above passes with the
+# `_pieces_block` call deleted from `_plan_block`.
+_multi = _piece_prompt(_PIECE_PLAN, ["Block"])
+check("the REAL builder prompt carries the inventory",
+      "PIECES THIS PLAN MAKES" in _multi,
+      "reverting the call site in _plan_block passes every check above")
+check("  ...saying how many solids the plan makes", "3 separate solids" in _multi)
+check("  ...which of them the document holds now",
+      "IN THE DOCUMENT  'Block'" in _multi, _multi[-1200:])
+check("  ...and which it does not",
+      "NOT THERE NOW    'Wedge'" in _multi, _multi[-1200:])
+# Read MID-BUILD, where a piece whose step is still ahead is the correct state
+# of a correct build. Getting this wording wrong reports a fault in work that
+# is going fine, which is the failure this project guards hardest against.
+check("  ...framed as an inventory rather than a fault list",
+      "INVENTORY, not a fault list" in _multi)
+# A wedge subtracted to leave an inclined face is SUPPOSED to disappear.
+# Naming only the not-yet-built reading teaches the builder to rebuild a piece
+# it correctly used up.
+check("  ...naming BOTH innocent reasons a piece is absent",
+      "still ahead of you" in _multi and "consumed it" in _multi)
+check("  ...and asking for a landing rather than a different approach",
+      'named in your summary' in _multi)
+
+# ── and a single-solid plan pays nothing for it ──────────────────────────────
+# Every logged plan in this project's history makes exactly one solid, so this
+# would otherwise be noise on all of them — on a prompt resent up to
+# MAX_PHASE_BUILDER_STEPS times, whose growth this project measures as one of
+# the two causes of runs failing to finish.
+_single = _piece_prompt(_MUG_PLAN, ["MugBody"])
+check("a one-solid plan does not carry the inventory at all",
+      "PIECES THIS PLAN MAKES" not in _single,
+      "every plan in the logged record makes exactly one solid")
+check("  ...and the single-solid prompt is otherwise a real builder prompt",
+      "APPROVED BUILD PLAN" in _single,
+      "otherwise the check above is silent for the wrong reason")
+
+
+raise SystemExit(report(min_checks=440))

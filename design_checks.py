@@ -1139,6 +1139,46 @@ def _body_making_actions() -> set[str]:
     return made | {"sweep_handle"}
 
 
+def plan_bodies(plan: dict | None) -> list[str]:
+    """The solids a MARKED plan says it makes, in the order it makes them.
+
+    The inventory a complex build needs and has never had. A plan that takes a
+    hard form apart the way `CONSTRUCTION_STRATEGY` asks makes five or six
+    named solids — the void as its own body, a wedge to subtract, a lid filed
+    as its own part — and the builder sees a flat list of thirty steps with no
+    statement anywhere of what should exist when it is finished. A piece
+    silently never built is the one failure nothing downstream can catch: an
+    object that was never taken apart measures exactly like one that was.
+
+    Derived from the plan's own marked steps, so it costs no agent call and
+    invents nothing. Same four rules that keep `_body_order_findings` quiet —
+    marked steps only, maker actions only, a capitalised quoted token, and
+    never a word the catalog itself uses as a slot value — because the two
+    read the same convention out of the same prose and disagreeing about what
+    a body name is would put a name in one and not the other.
+
+    ORDERED AND DE-DUPLICATED rather than a set: the order is the build order,
+    which is what makes the list readable beside a plan, and a plan that names
+    the same solid in two maker steps has renamed or rebuilt it rather than
+    made two.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    makers = _body_making_actions()
+    not_bodies = _slot_value_words()
+    out: list[str] = []
+    for line in lines:
+        if not (set(fusion_actions.actions_named(line)) & makers):
+            continue
+        for word in re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line):
+            if word.lower() in not_bodies or word in out:
+                continue
+            out.append(word)
+    return out
+
+
 #: A quoted token in a consumer step that is NOT read as a body name.
 #:
 #: `emboss_text` is the whole of it, and it has to be: its label is a `text`
