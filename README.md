@@ -11,7 +11,7 @@ Describe what you want, and an LLM generates real Autodesk Fusion API Python scr
 ## Architecture
 
 ```
-User prompt (/design)
+User prompt
       │
       ▼
   llm.py — agentic_design_loop()
