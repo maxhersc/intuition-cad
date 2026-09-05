@@ -422,11 +422,21 @@ BUILD ACTIONS — what this system can actually make
 """ + fusion_actions.planner_view() + """
 
 A step naming an action that is not on this list is rejected by the design gate
-before anything is made, so an INVENTED marker costs you a whole replan. Leaving
-EVERY bracket off costs nothing — a step in plain prose is built by hand, which
-is how every step in this system's history has been built. Keep writing the step in plain engineering language WITH the
-numbers; the marker says which action performs it, and the prose is what tells
-the builder what to fill in.
+before anything is made, so an INVENTED marker costs you a whole replan. A step
+in plain prose is built by hand, which is how every step in this system's
+history has been built, and there is nothing wrong with it. Keep writing the
+step in plain engineering language WITH the numbers; the marker says which
+action performs it, and the prose is what tells the builder what to fill in.
+
+MARKERS ARE FREE ON A SHORT PLAN AND ARE WHAT MAKES A LONG ONE AFFORDABLE, and
+that is the whole reason to prefer them. A prose step costs the builder ONE
+model call; marked steps are batched up to 5 to a call, and the parts of this
+prompt about operations your plan never performs are dropped. On a six-step
+mug the difference is nothing. On the twenty- or thirty-step plan a genuinely
+complex object needs, it is the difference between a run that reaches the end
+and one the clock stops mid-build — and a build stopped mid-build is reviewed
+by nobody, because every reviewer runs after the builder returns. So if you are
+writing a long plan, mark it.
 
 Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
 reads as forgotten rather than deliberate, and it gets none of the batching or

@@ -5507,6 +5507,39 @@ now. And every unit check passes with `brief` dropped at the `check_plan` call
 site, so that is asserted separately. All 10 mutations fail
 `tests/test_design_checks.py`.
 
+### The planner was told markers cost nothing, and for a long plan that is false
+
+`designPlannerAgent` read, verbatim: *"Leaving EVERY bracket off costs
+nothing — a step in plain prose is built by hand, which is how every step in
+this system's history has been built."* True for the six-to-nine-step plans
+the record is made of, and **false for the twenty- or thirty-step plan a
+genuinely complex object needs**, which is exactly the case this whole section
+is about.
+
+`run_actions` batches up to `MAX_ACTIONS_PER_TURN` marked actions into ONE
+model call and an unmarked step costs one call apiece; `_trim_recipes` and the
+topic regions drop the parts of a 66 KB sheet the plan will never use. This
+file's own table gives the arithmetic — 90 prose steps is 76 minutes and 85%
+of the run budget, the same 90 batched at five to a call is 15 minutes and
+17%. So the prompt was telling the planner that the one thing making a long
+plan affordable was worth nothing, on the runs where it is worth the most.
+That is the class `test_contracts`' `FALSE_CLAIMS` blocklist exists for — a
+prompt asserting something about the harness that is not true — and it is in
+that list now.
+
+The replacement keeps markers optional, because mandatory markers are still
+deliberately off and an INVENTED marker still costs a whole replan. What it
+adds is the reason to reach for them: **free on a short plan, and on a long
+one the difference between a run that reaches the end and one the clock stops
+mid-build — and a build stopped mid-build is reviewed by nobody, since every
+reviewer runs after the builder returns.**
+
+The figure in it is PINNED against `MAX_ACTIONS_PER_TURN`, the idiom this
+suite already applies to the constants CLAUDE.md quotes. A number written into
+a prompt goes stale silently, and this file already records a builder told the
+catalog *"covers six operations"* after it had thirteen. All three mutations
+fail `tests/test_contracts.py`.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I
