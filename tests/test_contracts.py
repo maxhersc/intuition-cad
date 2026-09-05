@@ -1712,6 +1712,75 @@ check("the file really does state figures for them",
       _CLAIMS >= 8, f"{_CLAIMS} claims matched — no claims, no check")
 
 
+# ...AND THE SCAN ABOVE READS `CLAUDE.md` ALONE, WHICH IS HOW README DRIFTED
+# IN THE ONE WAY THIS SECTION EXISTS TO PREVENT. Its "Other knobs" table said
+# `MAX_BUILDER_STEPS` is 40 while `pipeline.py` held 60 — the SAME constant
+# that went stale in CLAUDE.md at the 2026-08-19 raise, stale again in the
+# other file, and pinned by nothing because the scan never opened it. The
+# three neighbouring rows were all correct, so nothing about the table looked
+# wrong.
+#
+# README is a document a contributor reads to decide what a knob does, so a
+# stale figure there is the same defect as a stale one in CLAUDE.md. Same
+# machinery, same two deliberately narrow claim shapes: `NAME` is 5 and
+# `NAME` (5), never "any number near the name", because both files are full
+# of derived arithmetic a looser scan would report as a stale constant.
+_README_DOC = (ROOT / "README.md").read_text()
+_r_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _README_DOC))
+_r_resolved = {}
+for _n in sorted(_r_named):
+    for _mod in _CONST_MODULES:
+        _v = getattr(_mod, _n, None)
+        if isinstance(_v, (int, float)) and not isinstance(_v, bool):
+            _r_resolved[_n] = (_mod.__name__, _v)
+            break
+check("README names constants this can resolve",
+      len(_r_resolved) >= 4,
+      f"{len(_r_resolved)} of {len(_r_named)} — an extractor that finds "
+      f"nothing asserts nothing")
+
+_R_CLAIMS = 0
+for _n, (_where, _v) in sorted(_r_resolved.items()):
+    for _pat in (rf"`{_n}`\s+is\s+\*?\*?(\d+(?:\.\d+)?)",
+                 rf"`{_n}`\s*\((\d+(?:\.\d+)?)\)",
+                 # README states its knobs as a markdown table row rather than
+                 # in prose: `NAME` | 60 | what it does. That third shape is
+                 # what the drift actually lived in, so a scan without it
+                 # would resolve the name and check nothing.
+                 rf"\|\s*`{_n}`\s*\|\s*`?(\d+(?:\.\d+)?)`?\s*\|"):
+        for _said in re.findall(_pat, _README_DOC):
+            _R_CLAIMS += 1
+            check(f"README's figure for {_n} is the code's",
+                  float(_said) == float(_v),
+                  f"README says {_said}, {_where} has {_v}")
+check("README really does state figures for them",
+      _R_CLAIMS >= 4, f"{_R_CLAIMS} claims matched — no claims, no check")
+
+
+section("README's env table and .env.example describe the same knobs")
+
+# A knob documented in one and not the other is a knob half the readers never
+# find. `AI_CAD_FAST_EDIT` was in `.env.example` and read by `pipeline.py`,
+# and README's env table — which lists every other AI_CAD_* switch — did not
+# have it, so the one documented way to turn the parametric fast path off was
+# invisible to anyone reading the README. Compared as SETS, in both
+# directions, because either gap is the same defect seen from one side.
+_ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+_env_documented = set(re.findall(r"^#\s*(AI_CAD_[A-Z0-9_]+)=", _ENV_EXAMPLE,
+                                 re.M))
+_env_tabled = set(re.findall(r"\|\s*`(AI_CAD_[A-Z0-9_]+)`\s*\|",
+                             _README_DOC))
+check("the extractors find the AI_CAD_* knobs at all",
+      len(_env_documented) >= 8 and len(_env_tabled) >= 8,
+      f".env.example {len(_env_documented)}, README {len(_env_tabled)}")
+check("every AI_CAD_* knob in .env.example is in README's table",
+      not (_env_documented - _env_tabled),
+      sorted(_env_documented - _env_tabled))
+check("  ...and every one in README's table is in .env.example",
+      not (_env_tabled - _env_documented),
+      sorted(_env_tabled - _env_documented))
+
+
 section("the prompt sizes CLAUDE.md states are measurements, not memories")
 
 # This is the file's own lesson applied to the file's own numbers. The section
@@ -1760,4 +1829,4 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=440))
+raise SystemExit(report(min_checks=450))

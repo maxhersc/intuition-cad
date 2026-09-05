@@ -1379,7 +1379,7 @@ research.RESEARCH_MODE = "auto"
 for _name in ("requirementsAgent", "designPlannerAgent"):
     check(f"{_name} may ask for research",
           "research" in pipeline.AGENT_TOOL_SPECS[_name])
-    check(f"  ...and its prompt tells it so",
+    check("  ...and its prompt tells it so",
           '"tool": "research"' in pipeline.agents.INSTRUCTIONS[_name])
 check("the planner is pointed at the number it is forbidden to invent",
       "NOT ALLOWED TO INVENT"
