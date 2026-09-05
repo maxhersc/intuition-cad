@@ -369,6 +369,19 @@ for name, module in agents.AGENTS.items():
     ghosts = sorted(referenced - set(agents.AGENTS))
     check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
 
+# The planner's batching figure is PINNED against the constant it states.
+# A number written into a prompt goes stale silently — this file already
+# records a builder told the catalog "covers six operations" after it had
+# thirteen — and this one is the planner's whole reason to mark a long plan.
+check("the planner's batching figure is the code's",
+      f"batched up to {pipeline.MAX_ACTIONS_PER_TURN} to a call"
+      in agents.AGENTS["designPlannerAgent"].INSTRUCTIONS,
+      f"MAX_ACTIONS_PER_TURN is {pipeline.MAX_ACTIONS_PER_TURN}")
+check("  ...and it says why a LONG plan needs them",
+      "MARKERS ARE FREE ON A SHORT PLAN"
+      in agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
+
+
 section("no prompt claims a hand-off the harness does not perform")
 # A blocklist of claims that were ACTUALLY FALSE here, not a general proof —
 # there is no mechanical way to verify prose against a harness. Each entry
@@ -396,6 +409,16 @@ FALSE_CLAIMS = {
     # it would hand-write a chamfer, a hole, a cut, a pattern and a loft rather
     # than fill the slots of a tested template — the prompt actively steering
     # away from the mechanism that exists to stop those failures.
+    # designPlannerAgent said this while `run_actions` batches up to
+    # MAX_ACTIONS_PER_TURN marked actions into ONE model call and an unmarked
+    # step costs one call apiece. True for the six-step plans this system's
+    # record is made of, and false for the twenty- or thirty-step plan a
+    # complex object needs: at the pace the record measures, an unmarked plan
+    # of that length spends most of the run's clock inside the geometry phase,
+    # and a build the clock stops mid-way is reviewed by nobody.
+    "bracket off costs nothing":
+        "markers are free on a short plan and are what makes a long one "
+        "affordable — run_actions batches them",
     "catalog covers six operations":
         "it covers thirteen; a count in prose goes stale the moment one is added",
     "A chamfer is not one of them":

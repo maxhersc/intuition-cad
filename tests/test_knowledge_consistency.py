@@ -787,4 +787,73 @@ for _mode in design_checks.FIDELITIES:
           f"`{_mode}`" in _moves, _moves[-500:])
 
 
-raise SystemExit(report(min_checks=285))
+# ═════════════════════════════════════════════════════════════════════════════
+section("the decomposition doctrine names shapes the catalog can build")
+# ═════════════════════════════════════════════════════════════════════════════
+# CONSTRUCTION_STRATEGY is the answer to "this form cannot be built here". Every
+# action makes ONE simple thing, so a form that is none of them is built by
+# taking it apart — and until this landed, nothing anywhere told the planner
+# that, or how. A tape dispenser asked for without it came back as a solid
+# block with a hole in it, and every measured check passed the result.
+#
+# It is held to the same bar SIGNATURE_MOVES and SKETCH_CRAFT are: knowledge
+# that asks a planner for something nothing can make is worse than silence,
+# because it produces a plan the builder bounces. Every action it names is
+# checked against the catalog rather than against a list written here, so a
+# renamed action fails this the day it is renamed.
+from agents.design_knowledge import CONSTRUCTION_STRATEGY  # noqa: E402
+
+check("the makers' payload carries it",
+      CONSTRUCTION_STRATEGY in design_knowledge.DESIGN_KNOWLEDGE)
+# Deliberately NOT in the reviewer's rubric. A reviewer acts on the built form;
+# it does not choose how the form gets made, and this bundle's own rule is that
+# a reviewer gets only what it acts on. MEMBER_STRENGTH is the exception there
+# and had a logged reviewer getting the lever backwards behind it; nothing here
+# has an observed case.
+check("  ...and the reviewers' rubric deliberately does not",
+      CONSTRUCTION_STRATEGY not in design_knowledge.DESIGN_REVIEW_RUBRIC)
+
+_named = sorted(set(re.findall(r"\[([a-z_]+)\]", CONSTRUCTION_STRATEGY)))
+# An extractor that stops finding them asserts nothing — the floor SIGNATURE
+# MOVES' own example sweep records.
+check("its worked moves name real catalog actions", len(_named) >= 8,
+      f"only found {_named} — the extractor stopped working")
+for _id in _named:
+    check(f"  ...and [{_id}] is one the catalog has", _id in _ids,
+          f"CONSTRUCTION_STRATEGY asks for {_id}, which cannot be made")
+
+for _heading, _probe in (
+        ("model the void and subtract it", "SUBTRACT THE NEGATIVE"),
+        ("build the complement of an unmakeable cut", "BUILD THE COMPLEMENT"),
+        ("union two simple solids", "DECOMPOSE AND UNION"),
+        ("make a hard feature separately and join it", "MAKE THE HARD FEATURE"),
+        ("make one and pattern it", "MAKE ONE AND REPEAT IT"),
+        ("order the build so faces stay findable", "KEEPS FACES FINDABLE"),
+):
+    check(f"it says how to {_heading}", _probe in CONSTRUCTION_STRATEGY)
+check("  ...and that a stuck operation is a strategy problem, not a spelling one",
+      "CHANGE THE STRATEGY, NOT THE CODE" in CONSTRUCTION_STRATEGY)
+check("  ...and that the pieces get NAMED in the plan",
+      "NAME THE PIECES" in CONSTRUCTION_STRATEGY)
+# The one claim in it that no measurement downstream can check for itself: a
+# lid that opens and a lid modelled onto its box measure identically on every
+# number this system takes, so the plan is the only place that decision exists.
+check("  ...and that a piece which moves or comes off is its own part",
+      "IS ITS OWN\nPART" in CONSTRUCTION_STRATEGY,
+      CONSTRUCTION_STRATEGY[:1400])
+
+# ...and the planner must actually be TOLD, not merely handed the knowledge:
+# every check above passes with the instruction deleted from its prompt. That
+# is the same trap the profile-first section records one page up.
+check("the planner is told to name the pieces its build creates",
+      "NAME THE PIECES" in _planner.INSTRUCTIONS)
+check("  ...and given the four questions that take a hard shape apart",
+      all(_q in _planner.INSTRUCTIONS
+          for _q in ("VOID", "COMPLEMENT", "SIMPLE", "hollowed or\nfiled")),
+      _planner.INSTRUCTIONS[-2000:])
+check("  ...and told that a piece which moves is its own part",
+      "IS ITS OWN\nPART" in _planner.INSTRUCTIONS
+      and "make_component" in _planner.INSTRUCTIONS)
+
+
+raise SystemExit(report(min_checks=305))

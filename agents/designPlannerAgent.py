@@ -390,17 +390,53 @@ got built. Which numbers depends on the shape and there are only four cases:
 A cut is the same: say which FACE it lands on and where its centre sits, so a
 recess in a side or an end is one step like any other.
 
+AND NAME THE PIECES — see THE SHAPE NO SINGLE ACTION MAKES above. Every action
+here makes one simple thing, so a form that is none of them is built by taking
+it apart: say how many separate solids this build creates, which simple shape
+each one is, and what happens where two of them meet — joined into one, cut
+away, or left as separate parts. Do that in the steps themselves, with a name
+for each solid, so that every later step can say which one it acts on.
+
+That is the difference between a request this system builds and one it gives
+up on. A plan that describes only the finished object leaves the whole
+decomposition to the builder, one 50-second call at a time, with nothing
+downstream able to check the result — a tape dispenser asked for that way came
+back as a solid block with a hole in it, and every measurement passed it. Four
+questions get almost any hard shape apart, and they are worth asking BEFORE
+you decide something cannot be made: what is the VOID here (model the empty
+space and cut it away), what is the COMPLEMENT (nothing cuts on a slant, so an
+inclined face is a wedge you subtract), which two SIMPLE solids is this the
+union of, and does this feature have to go on BEFORE the body is hollowed or
+filed.
+
+A PIECE THAT MOVES, COMES OFF, OR IS MADE OF A DIFFERENT MATERIAL IS ITS OWN
+PART, filed with [make_component] and related to its neighbour with [joint].
+One solid with a line drawn on it measures identically to a lid that opens on
+every number this system can take, so nothing downstream will catch it: if the
+brief asks for something that hinges, unscrews, slides or lifts off, the plan
+is the only place that decision can be made.
+
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS — what this system can actually make
 ────────────────────────────────────────────────────────────
 """ + fusion_actions.planner_view() + """
 
 A step naming an action that is not on this list is rejected by the design gate
-before anything is made, so an INVENTED marker costs you a whole replan. Leaving
-EVERY bracket off costs nothing — a step in plain prose is built by hand, which
-is how every step in this system's history has been built. Keep writing the step in plain engineering language WITH the
-numbers; the marker says which action performs it, and the prose is what tells
-the builder what to fill in.
+before anything is made, so an INVENTED marker costs you a whole replan. A step
+in plain prose is built by hand, which is how every step in this system's
+history has been built, and there is nothing wrong with it. Keep writing the
+step in plain engineering language WITH the numbers; the marker says which
+action performs it, and the prose is what tells the builder what to fill in.
+
+MARKERS ARE FREE ON A SHORT PLAN AND ARE WHAT MAKES A LONG ONE AFFORDABLE, and
+that is the whole reason to prefer them. A prose step costs the builder ONE
+model call; marked steps are batched up to 5 to a call, and the parts of this
+prompt about operations your plan never performs are dropped. On a six-step
+mug the difference is nothing. On the twenty- or thirty-step plan a genuinely
+complex object needs, it is the difference between a run that reaches the end
+and one the clock stops mid-build — and a build stopped mid-build is reviewed
+by nobody, because every reviewer runs after the builder returns. So if you are
+writing a long plan, mark it.
 
 Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
 reads as forgotten rather than deliberate, and it gets none of the batching or

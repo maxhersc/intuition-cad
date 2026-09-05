@@ -2670,6 +2670,67 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
 # Builder loop (geometryAgent / materialsAgent)
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _pieces_block(ctx: PipelineContext) -> str:
+    """What solids this plan makes, and which of them are in the document now.
+
+    THE BUILDER HAS NEVER BEEN TOLD WHAT THE FINISHED BUILD CONTAINS. It gets
+    the intent, the parameters and a flat list of steps, and for a mug that is
+    plenty — one solid evolves from step 1 to the end. For a plan that takes a
+    hard form apart the way `CONSTRUCTION_STRATEGY` asks it is not: five or six
+    named solids, thirty steps, and no statement anywhere of the inventory. A
+    piece silently never built is the one failure nothing downstream can catch,
+    because an object that was never taken apart measures exactly like one that
+    was — same bodies in the same places, same fill, same footprint, same
+    envelope. CLAUDE.md records that under ONE BODY, and it is the whole reason
+    this belongs in the prompt rather than in a check.
+
+    Four things are load-bearing:
+
+    * ONLY FOR A PLAN THAT MAKES MORE THAN ONE SOLID. Every logged plan in this
+      project's history makes exactly one, and this block would be noise on all
+      of them — on a prompt whose growth this file measures as one of the two
+      causes of runs failing to finish, resent up to MAX_PHASE_BUILDER_STEPS
+      times. A single-body plan renders nothing at all.
+    * IT IS AN INVENTORY, NOT A FINDING, and it says so. The builder reads this
+      MID-BUILD, where a piece whose step is still ahead is the correct state
+      of a correct build — the same trap `render(..., audience="builder")` was
+      written for, and getting it wrong would report a fault in work that is
+      going fine.
+    * ABSENT HAS TWO INNOCENT READINGS AND BOTH ARE NAMED. A piece can be
+      absent because its step has not run, and equally because a join or a cut
+      CONSUMED it — a wedge subtracted to leave an inclined face is supposed to
+      disappear. Naming only the first would teach the builder to rebuild a
+      piece it correctly used up.
+    * WHAT IT ASKS FOR IS A LANDING, the device `_clock_block` already uses:
+      before `done`, every name here is either in the document or named in the
+      summary as something that could not be built. The summary reaches the
+      reviewer and the silence does not.
+    """
+    names = design_checks.plan_bodies(ctx.plan)
+    if len(names) < 2:
+        return ""
+    present = {b.get("name") for b in ((ctx.state or {}).get("bodies") or [])
+               if isinstance(b, dict)}
+    rows = "\n".join(
+        f"  {'IN THE DOCUMENT' if n in present else 'NOT THERE NOW':<16} {n!r}"
+        for n in names)
+    return (
+        _hr(f"PIECES THIS PLAN MAKES — {len(names)} separate solids")
+        + "\n" + rows
+        + "\n\nThis is an INVENTORY, not a fault list. A piece that is not "
+          "there is normal in two cases: its step is still ahead of you, or a "
+          "join or a cut has already consumed it — a wedge subtracted to leave "
+          "an inclined face is SUPPOSED to disappear, and rebuilding it would "
+          "be the mistake.\n"
+          "What it is for is the end of the build. Before you call \"done\", "
+          "every name above should either be in the document or be named in "
+          "your summary as a piece you could not build. A part that was never "
+          "taken apart measures exactly like one that was — same bodies, same "
+          "fill, same footprint, same envelope — so a piece silently missing "
+          "is the one thing no reviewer downstream can catch for you.\n"
+    )
+
+
 def _plan_block(ctx: PipelineContext, phase: str) -> str:
     if phase == "materials":
         return _hr("APPROVED MATERIAL PLAN") + "\n" + json.dumps(ctx.materials_plan, indent=2)
@@ -2691,6 +2752,7 @@ def _plan_block(ctx: PipelineContext, phase: str) -> str:
         + _envelope_check(ctx, "builder") + _geometry_check_block(ctx, "builder")
         + _hr("APPROVED BUILD PLAN")
         + "\nParameters:\n" + params + "\n\nSteps:\n" + steps
+        + "\n" + _pieces_block(ctx)
     )
 
 
@@ -3169,6 +3231,42 @@ def _no_progress_block(steps: list[dict], baseline: int | None = None) -> str:
     ) + "\n"
 
 
+#: What to say to a builder whose OPERATION is the problem, not its spelling.
+#:
+#: Both escalation rungs in `_retry_block` were about the API — "you are
+#: guessing at the API", "the problem is the API call itself, not the values" —
+#: and neither has a rung that says the operation may be the wrong one for the
+#: shape. So a builder three failures into a cut nothing in the catalog can
+#: make was told to re-read the cheatsheet and copy its form exactly, for an
+#: operation no form of which exists. That is the shape of every logged dead
+#: tail in this project: 19 steps on one fillet, 15 on one cut, 5 consecutive
+#: failures ending seven of the eighteen logged geometry builds.
+#:
+#: The content is `design_knowledge.CONSTRUCTION_STRATEGY`'s four questions,
+#: delivered as PUSH knowledge — it arrives with the error, costs no agent
+#: call, and is not in the standing prompt, so a build that never gets stuck
+#: never pays for it. That is the same bargain `explain_fusion_error` makes.
+_STRATEGY_LADDER = (
+    "\n\nAND IF THE FORM OF THE CALL IS NOT THE PROBLEM, THE APPROACH IS. "
+    "Every action here makes one simple thing, so a shape that is none of them "
+    "is built by taking it apart rather than by finding the right call. Four "
+    "questions get almost any of them apart:\n"
+    "  1. WHAT IS THE VOID? Model the empty space as its own solid and cut it "
+    "away, instead of trying to remove material in place.\n"
+    "  2. WHAT IS THE COMPLEMENT? Nothing here cuts on a slant, so an inclined "
+    "or dished face is built as the WEDGE standing above it and subtracted.\n"
+    "  3. WHICH TWO SIMPLE SOLIDS IS THIS THE UNION OF? Two overlapping "
+    "primitives joined are far more reliable than one clever profile — and "
+    "they must OVERLAP, not merely touch.\n"
+    "  4. IS IT TOO LATE? A feature that will not cut into this body often "
+    "goes on fine BEFORE the body was shelled or filed. Build it as its own "
+    "body now and join it to this one.\n"
+    "Pick whichever applies and write the FIRST step of it — a different "
+    "approach that gets half the feature built beats a fourth variation of a "
+    "call that has already failed."
+)
+
+
 def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     """Tell the builder what to do differently after a failed script.
 
@@ -3249,6 +3347,7 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
             "not the values. Change the actual call: re-read the helper notes and "
             "cheatsheet for the correct form, or use get_state to check what "
             "already exists before writing more."
+            + _STRATEGY_LADDER
         )
     elif consecutive >= STUCK_AFTER_FAILURES:
         out += (
@@ -3264,6 +3363,7 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
             "body name and size after a feature).\n"
             "If the operation still will not work, pause and ask rather than "
             "spending the rest of the build on it."
+            + _STRATEGY_LADDER
         )
     else:
         out += ("\n\nFix this specific cause before retrying. Do not re-send the same "

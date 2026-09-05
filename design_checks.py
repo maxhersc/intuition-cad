@@ -1030,6 +1030,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _marker_coverage_findings(plan)
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
+    findings += _body_order_findings(plan)
+    findings += _mechanism_findings(plan, requirements, brief)
     return findings
 
 
@@ -1122,6 +1124,330 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
                 f"back first.",
                 blocking=False))
     return findings
+
+
+#: Actions that CREATE a solid, derived from the catalog's own tags rather than
+#: written out here — the rule `_root_scoped_actions` already follows, for its
+#: reason: an action added later is covered the day it lands, and one renamed
+#: cannot leave a stale name behind.
+#:
+#: `sweep_handle` is in by hand and is the one entry that is: it is tagged
+#: `handle` rather than `body` because of what it is FOR, and it makes a solid
+#: like any other body-maker. Getting that wrong would report every swept
+#: handle's own name as a body the plan never made.
+def _body_making_actions() -> set[str]:
+    made = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
+    return made | {"sweep_handle"}
+
+
+def plan_bodies(plan: dict | None) -> list[str]:
+    """The solids a MARKED plan says it makes, in the order it makes them.
+
+    The inventory a complex build needs and has never had. A plan that takes a
+    hard form apart the way `CONSTRUCTION_STRATEGY` asks makes five or six
+    named solids — the void as its own body, a wedge to subtract, a lid filed
+    as its own part — and the builder sees a flat list of thirty steps with no
+    statement anywhere of what should exist when it is finished. A piece
+    silently never built is the one failure nothing downstream can catch: an
+    object that was never taken apart measures exactly like one that was.
+
+    Derived from the plan's own marked steps, so it costs no agent call and
+    invents nothing. Same four rules that keep `_body_order_findings` quiet —
+    marked steps only, maker actions only, a capitalised quoted token, and
+    never a word the catalog itself uses as a slot value — because the two
+    read the same convention out of the same prose and disagreeing about what
+    a body name is would put a name in one and not the other.
+
+    ORDERED AND DE-DUPLICATED rather than a set: the order is the build order,
+    which is what makes the list readable beside a plan, and a plan that names
+    the same solid in two maker steps has renamed or rebuilt it rather than
+    made two.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    makers = _body_making_actions()
+    not_bodies = _slot_value_words()
+    out: list[str] = []
+    for line in lines:
+        if not (set(fusion_actions.actions_named(line)) & makers):
+            continue
+        for word in re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line):
+            if word.lower() in not_bodies or word in out:
+                continue
+            out.append(word)
+    return out
+
+
+#: A quoted token in a consumer step that is NOT read as a body name.
+#:
+#: `emboss_text` is the whole of it, and it has to be: its label is a `text`
+#: slot whose value is a quoted string a person reads — "350 ml", "Ø8" — so
+#: every quoted token in one of its steps is ambiguous by construction, and
+#: reading a label as a missing body is a fault reported in a correct plan.
+#: `pin_socket` names two bodies AND creates the pin, so it is both consumer
+#: and maker in one step; excluding it can only make this check quieter, which
+#: is the right direction to be wrong in.
+_NOT_A_BODY_CONSUMER = ("emboss_text", "pin_socket")
+
+
+#: Words a step quotes that the CATALOG itself uses as a slot value, so they
+#: name a face, a direction, a mode or an operation and never a body: 'front',
+#: 'top', 'join', 'cut', 'z'. Derived from the catalog's own enum choices
+#: rather than written out, the rule `_root_scoped_actions` already follows —
+#: a choice added later is covered the day it lands.
+#:
+#: A `[face_pocket]` step legitimately reads "cut a pocket into the 'Front'
+#: face of 'Block'", and without this the face is reported as a body the plan
+#: never made — a fault raised against a correct plan, which is the failure
+#: this module guards hardest against. The cost is that a body genuinely named
+#: 'Back' or 'Top' is missed. That is the right way round: a word struck off
+#: costs a finding, and firing wrongly costs a correct plan a whole round.
+def _slot_value_words() -> set[str]:
+    words = set()
+    for action in fusion_actions.ACTIONS:
+        for slot in action.slots:
+            for choice in getattr(slot, "choices", None) or ():
+                words.add(str(choice).lower())
+    return words
+
+
+def _body_order_findings(plan: dict | None) -> list[Finding]:
+    """A step that works on a body no earlier step ever mentions.
+
+    THIS IS THE CHECK THAT ONLY BITES ON A COMPLEX PLAN, which is exactly why
+    it is worth having. A nine-step mug plan evolves ONE solid and cannot get
+    this wrong; a plan that takes a hard form apart — the void as its own
+    solid, a wedge to subtract, two primitives to union, a lid filed as its
+    own part — carries five or six named bodies, and the step that fillets
+    'BracketArm' when every earlier step called it 'Arm' is a step that cannot
+    run. See THE SHAPE NO SINGLE ACTION MAKES: decomposition is what makes a
+    difficult part buildable here, and this is the arithmetic that says the
+    decomposition holds together.
+
+    The error it earns in Fusion is `no body named X`, whose obvious reading is
+    that the body was never built — so the recovery a builder reaches for is to
+    build it again and leave a duplicate beside the original. That is the same
+    false lesson `_filing_order_findings` exists to head off, arriving from the
+    other direction: there the body exists and is out of reach, here it never
+    existed under that name at all.
+
+    CAUGHT AT THE GATE, where it costs no agent call and no build step, rather
+    than in the builder at the measured 50-1000 s a call plus whatever the
+    duplicate then confuses.
+
+    Four things keep it quiet, and each closes a way of being wrong:
+
+    * IT READS THE WHOLE PLAN, not a table of names the makers declared, and
+      not only the steps before this one. A plan writes `-> body MugBody`
+      unquoted as often as it quotes it, and a step that joins two solids and
+      names the result introduces a name in its own step. So what is reported
+      is a name the plan uses EXACTLY ONCE, in a step that only ever operates
+      on a body that already exists — which is a name no step can have made.
+      Reading only the earlier steps was tried first and reported the rename,
+      which is a fault raised against a correct plan; the cost of reading the
+      whole plan is that a step ordered before the one that makes its body is
+      missed, and that is the right way round.
+    * A STEP THAT MAKES A BODY IS NEVER JUDGED AS A CONSUMER. `revolve_profile`
+      and its siblings take a name slot too — the name of the solid they are
+      about to create — so reading them as consumers would report the first
+      step of every marked plan.
+    * A WORD THE CATALOG ITSELF USES AS A SLOT VALUE IS NOT A BODY — 'Front',
+      'Top', 'Join', 'Z'. See `_slot_value_words`.
+    * ONLY A CAPITALISED TOKEN COUNTS. A consumer step legitimately quotes
+      things that are not bodies: the 'front' face, the 'top' plane, a 'slip'
+      fit. Body names in this system's own plans, catalog and self-test are
+      CamelCase — 'MugBody', 'BasePlate', 'Panel', 'Probe' — so the leading
+      capital is the convention, and a plan that names a body 'base' is missed
+      rather than misreported.
+    * AND IT IS SCOPED TO MARKED STEPS, the discipline `_action_findings` and
+      `_filing_order_findings` already follow: it can only ever speak about a
+      plan that has said outright which action each step performs. An unmarked
+      step could have made anything, and its text still introduces every name
+      in it.
+
+    ADVISORY. The claim itself is certain — an action cannot find a body the
+    plan has never named — but this module's tier is set by the RECORD, and
+    `self_correction_logs/` is gitignored and absent from a fresh checkout, so
+    no false-positive rate has been measured over real plans. Replay it over a
+    real record and promote it if it comes back silent. That is the same
+    argument `_dropped_requirement_findings` makes.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    if not lines:
+        return []
+
+    makers = _body_making_actions()
+    consumers = (_root_scoped_actions() - makers - set(_NOT_A_BODY_CONSUMER))
+    not_bodies = _slot_value_words()
+
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if not named or not (named & consumers) or (named & makers):
+            continue
+        elsewhere = "\n".join(lines[:index - 1] + lines[index:])
+        words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        for word in sorted(set(words)):
+            if word in elsewhere or word.lower() in not_bodies:
+                continue
+            findings.append(Finding(
+                "D9",
+                f"step {index} works on a body called '{word}', and no other "
+                f"step in this plan mentions one by that name. Every action here "
+                f"finds its body by name, so this step cannot run: Fusion "
+                f"answers 'no body named {word}', which reads as the body never "
+                f"having been built at all, and the builder's usual recovery is "
+                f"to build a second one beside the original. Either add the step "
+                f"that makes '{word}', or correct this step to the name the body "
+                f"was actually given.",
+                blocking=False))
+    return findings
+
+
+#: Words in the USER'S OWN REQUEST that assert one piece moves relative to
+#: another, or comes off it. NARROW on purpose and in the loud direction: every
+#: entry here has to mean relative motion or separability and nothing else, or
+#: this reports a fault in a perfectly ordinary single-piece brief.
+#:
+#: `handle`, `grip` and `lid` are deliberately ABSENT. A handle does not move,
+#: a grip is a place the hand goes — see A GRIP IS NOT A LOOP, where the bare
+#: word cost 22 of the record's 43 blocking D3 findings — and a lid is a real
+#: object somebody can ask for on its own, which `FAMILIES` has an entry for
+#: and which is correctly built as one solid.
+_MOVING_PARTS = (
+    "hinge", "hinged", "pivot", "pivots", "pivoting", "swivel", "swivels",
+    "axle", "spindle", "gear", "gears", "ratchet", "latch",
+    "clasp", "detachable", "removable", "screws together", "screw together",
+    "unscrew", "unscrews", "snaps together", "snap together", "comes apart",
+    "takes apart", "two-part", "two part", "two-piece", "two piece",
+    "multi-part", "moving part", "moving parts", "that opens", "which opens",
+    "opens and closes",
+)
+
+#: Words in the PLAN that say it has thought about a second piece. WIDE on
+#: purpose and in the quiet direction, the bargain `_negated`'s synonym lists
+#: already make: a match here silences the finding, so a word too many costs a
+#: catch and a word too few costs a correct plan a whole round at the measured
+#: 138-700 s a planner call.
+_DECOMPOSED = (
+    "make_component", "unfile_component", "joint", "pin_socket",
+    "component", "occurrence", "assembl", "sub-part", "subpart",
+    "separate body", "separate solid", "second body", "its own body",
+    "as a part", "two parts", "both parts", "mating", "clearance",
+    "press fit", "press-fit", "snap fit", "snap-fit", "hinge", "pin",
+    "grounded",
+)
+
+
+def _says(text: str, words) -> list[str]:
+    """Which of `words` the text uses, matched at a WORD BOUNDARY.
+
+    TOKENS, NEVER SUBSTRINGS — the rule `_member_findings` already records for
+    `post` inside `position` and `rod` inside `product`, and it bit here
+    immediately: `_DECOMPOSED` carries "pin", 's-**pin**-dle' contains it, and
+    the one logged run this check exists for silenced itself on the very word
+    that should have fired it. Anchored only at the START, so "assembl"
+    reaches assembly and assemblies and "gear" reaches geared.
+    """
+    return [w for w in words
+            if re.search(r"\b" + re.escape(w), text)]
+
+
+def _mechanism_findings(plan: dict | None,
+                        requirements: dict | None,
+                        brief: str | None) -> list[Finding]:
+    """The user asked for something that moves, and the plan makes one lump.
+
+    THE ONE DEFECT NOTHING DOWNSTREAM CAN CATCH, and this file says so twice
+    already from the other end. Two parts hinged together and one solid with a
+    line modelled on it are the same bodies in the same places: `bbox_fill`,
+    `base_footprint_mm2`, `base_span_mm`, `top_opening_mm2`, `through_holes`,
+    `disjoint_lumps` and the envelope are computed per body and read
+    identically for both. A lid that cannot open passes every check in this
+    module. So the plan is the only place the decomposition can be caught, and
+    until now nothing looked.
+
+    `20260821_121808` is the logged case: *"I asked for a tape holder and it
+    wasn't even functional"*. The plan cut a spindle bore straight through a
+    solid block, every measured check passed the result, and the object had no
+    moving part in it at all.
+
+    THE TWO VOCABULARIES POINT IN OPPOSITE DIRECTIONS, and that is the whole
+    safety argument:
+
+    * `_MOVING_PARTS` is read out of the USER'S OWN WORDS and is NARROW. It is
+      what makes the check fire, so every entry has to mean relative motion or
+      separability and nothing else. `handle`, `grip` and `lid` are absent —
+      the first two do not move, and `grip` alone is the word that cost 22 of
+      the record's 43 blocking D3 findings; the third is an object somebody
+      can ask for on its own and `FAMILIES` has an entry for.
+    * `_DECOMPOSED` is read out of the PLAN and is WIDE. It is what SILENCES
+      the check, so a word too many costs a catch and a word too few costs a
+      correct plan a round. A plan that has thought about a second piece at
+      all — a component, a joint, a separate body, a mating clearance — is
+      left alone.
+
+    IT READS THE SPEC AND THE PLAN TOO, not only the brief. The spec because
+    `requirementsAgent` resolves the request into `part`, `features` and
+    `constraints`, and a user who said "hinged" once may have it recorded
+    there rather than in the sentence they typed. THE PLAN because the logged
+    case needs it: *"Design a tape dispenser with a modern, sleek, and
+    sculptural aesthetic"* contains no motion word at all, and the plan that
+    followed it cut a `spindle bore` through a solid block. A plan naming a
+    spindle, an axle or a gear has asserted a rotating article itself, and
+    building it as one lump is the same contradiction `_self_consistency_
+    findings` reports one field over. That widens the LOUD side, which is why
+    the vocabulary stays tight — `bearing` was taken back out, because
+    "bearing surface" and "load-bearing" are ordinary prose for a face that
+    does not move.
+
+    ADVISORY, and by this module's own tiering rule it has to be: the record
+    holds exactly one run of this shape, `self_correction_logs/` is gitignored
+    and absent from a fresh checkout, and a blocking finding whose detector has
+    never been replayed over real plans spends a replan on a hypothesis. The
+    same argument `_spec_conflict_findings` and `_articulation_findings` make.
+    Replay it over a real record and promote it if it comes back silent.
+    """
+    plan_text = (_steps_text(plan or {}) + " "
+                 + json.dumps((plan or {}).get("parameters") or [])).lower()
+    text = " ".join(str(x) for x in (
+        brief or "",
+        (requirements or {}).get("part") or "",
+        json.dumps((requirements or {}).get("features") or []),
+        json.dumps((requirements or {}).get("constraints") or []),
+        plan_text,
+    )).lower()
+    asked = _says(text, _MOVING_PARTS)
+    if not asked:
+        return []
+
+    if _says(plan_text, _DECOMPOSED):
+        return []
+    # A plan that already makes several named solids has taken the object
+    # apart whatever words it used for it.
+    if len(plan_bodies(plan)) > 1:
+        return []
+
+    return [Finding(
+        "D5",
+        f"this design has something in it that moves or comes apart — the "
+        f"request or the plan says {asked[0]!r} — and the plan builds it as a "
+        f"single solid: no step "
+        f"makes a second body, files a part with [make_component], or states a "
+        f"joint or a mating clearance. NOTHING DOWNSTREAM CAN CATCH THIS. Two "
+        f"parts hinged together and one lump with a line modelled on it have "
+        f"the same bodies in the same places, so the fill, the footprint, the "
+        f"stance, the genus and the envelope all read identically and every "
+        f"measured check passes the lump. Decide it here: which pieces are "
+        f"separate, which one is grounded, what each may do relative to its "
+        f"neighbour, and what clearance sits between them. See SEVERAL PARTS "
+        f"ARE SEVERAL PARTS and THE SHAPE NO SINGLE ACTION MAKES.",
+        blocking=False)]
 
 
 #: A parameter whose name says it is a MATING GAP between two made pieces.

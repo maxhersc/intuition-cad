@@ -995,6 +995,95 @@ THE PROFILE IS THE DESIGN — everything else is how far it travels
   that limitation is how a part ends up with everything on one surface.
 """
 
+CONSTRUCTION_STRATEGY = """
+THE SHAPE NO SINGLE ACTION MAKES — how a hard form gets built anyway
+
+Every action this system has makes ONE simple thing: a solid of revolution, a
+prism from an outline, a hole, a pocket, a ring, a band of flutes. A form that
+is none of those is not out of reach — it is a form nobody has taken apart yet.
+The difference between a part this system builds and a part it gives up on is
+almost never a missing action. It is a plan that described the finished shape
+and never said which simple solids that shape is made of.
+
+SO NAME THE PIECES, IN THE PLAN. Say how many separate solids the build
+creates, which simple shape each one is, and what happens where two of them
+meet: joined into one, cut away, or left as separate parts of an assembly. A
+plan that names its pieces is built a piece at a time and checked a piece at a
+time, and a step that goes wrong costs one piece. A plan that describes only
+the finished object hands the whole decomposition to the builder, one call at
+a time, with nothing to check the result against — and that is how a request
+for a mechanism comes back as a block with a hole in it.
+
+A PIECE THAT HAS TO MOVE, COME OFF, OR BE MADE OF SOMETHING ELSE IS ITS OWN
+PART. A lid that opens, an arm that swings, a knob on a shaft, two halves that
+screw together: model each as its own solid and file it with
+[make_component]. One solid with a line drawn on it looks identical from
+every angle and every measurement in this system, and it is not the object
+that was asked for. See SEVERAL PARTS ARE SEVERAL PARTS.
+
+SIX WAYS TO GET A SHAPE NO ACTION MAKES DIRECTLY — reach for these before
+concluding a form cannot be built here:
+
+1. SUBTRACT THE NEGATIVE. Model the empty space as a solid, then cut it away.
+   A cavity that is not a plain offset of the outside, the space a roll turns
+   in, the pocket a component drops into: every one of them is easier to state
+   as the shape of the void than as the shape of what is left around it. Build
+   the void with [extrude_outline] or [revolve_outline] and take it off with
+   [combine]; where the void is a straight prismatic space, [clear_void] is
+   the same move in one step.
+
+2. BUILD THE COMPLEMENT AND TAKE IT OFF. Nothing here cuts on a slant, so an
+   inclined face is not made by an inclined cut — it is made by building the
+   WEDGE that stands above it and subtracting that. The same answer serves a
+   scoop, a corner too big for [chamfer_edges], a face that is dished or
+   scalloped: make the thing you want GONE, then [combine] cut. "The action
+   for this does not exist" and "the action for its complement does" are
+   usually the same situation.
+
+3. DECOMPOSE AND UNION. A silhouette that steps and swells is one
+   [revolve_outline]. A form that is genuinely two shapes stuck together — a
+   round body with a square flange, a cylinder crossing a block, a base with a
+   tower on it — is two body-makers and a [combine] join. Two overlapping
+   simple solids are far more reliable than one clever profile, and they must
+   OVERLAP rather than touch: two solids that share no volume stay two solids
+   however they are joined. See JOINING ONE FORM TO ANOTHER for how far in.
+
+4. MAKE THE HARD FEATURE SEPARATELY AND PUT IT ON. A feature that will not cut
+   into the finished body — because the face it needs is gone, or because the
+   body is already hollow — is built as its own solid while the geometry is
+   still simple, and joined. [sweep_handle] is this move and it is not special
+   to handles: a boss, a rib, a lug, a spout, a foot, a bracket arm are all
+   the same thing.
+
+5. MAKE ONE AND REPEAT IT. Anything that appears N times around an axis or
+   along a line is one feature plus [pattern_circular], [pattern_rectangular]
+   or [flute_band]. Never write eight of something eight times: as a pattern
+   the count is a number the plan can change, and as eight hand-placed copies
+   it is eight chances to put one in the wrong place.
+
+6. WORK IN THE ORDER THAT KEEPS FACES FINDABLE. The order is a design decision
+   and the wrong one turns a possible step into an impossible one:
+     - the outline's own radii are drawn IN, before anything is made from it;
+     - anything that needs a solid to cut into goes on while it is still solid;
+     - HOLLOW AFTER THE OUTSIDE IS FINISHED — a shell offsets whatever it is
+       handed, so a boss added before the shell gets walled out too;
+     - break the edges LAST: a fillet replaces the very edges a later step
+       would have had to select;
+     - file parts LAST OF ALL. [make_component] moves a body out of the root
+       and every other action looks for it there, so a body filed at step 4
+       cannot be filleted at step 6.
+
+WHEN A STEP WILL NOT BUILD, CHANGE THE STRATEGY, NOT THE CODE. Three failures
+on one operation is not a spelling problem, and a fourth variation of the same
+call will not be either. Come back to this list and ask the four questions
+that actually change the answer: what is the VOID here, what is the
+COMPLEMENT of the shape I want, which two SIMPLE solids is this the union of,
+and could this have been made BEFORE the body was hollowed or filed. A build
+that spends fifteen steps on one impossible cut delivers nothing. The same
+build that takes the shape apart delivers the part.
+"""
+
+
 DESIGN_METHOD = """
 HOW TO DESIGN THE PART (not just satisfy the spec)
 1. NAME THE ARCHETYPE. What is this object, really, and what does the best
@@ -1094,6 +1183,7 @@ never asked for.
 DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_METHOD,
     SKETCH_CRAFT,
+    CONSTRUCTION_STRATEGY,
     PROPORTION,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
@@ -1141,6 +1231,7 @@ __all__ = [
     "PROPORTION",
     "PROPORTION_LIBRARY",
     "SIGNATURE_MOVES",
+    "CONSTRUCTION_STRATEGY",
     "HUMAN_FACTORS",
     "PROCESS_RULES",
     "EDGE_TREATMENT",

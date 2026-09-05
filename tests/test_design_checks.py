@@ -3202,4 +3202,263 @@ check("  ...and stays silent there on the constraint that broke the first try",
       via_plan(["must hold at least 350 ml"]) == [])
 
 
-raise SystemExit(report(min_checks=690))
+# ═════════════════════════════════════════════════════════════════════════════
+section("a step that works on a body no earlier step ever makes")
+# ═════════════════════════════════════════════════════════════════════════════
+# THE CHECK THAT ONLY BITES ON A COMPLEX PLAN, which is the whole reason it is
+# here. A nine-step mug plan evolves ONE solid and cannot get this wrong. A
+# plan that takes a hard form apart the way CONSTRUCTION_STRATEGY asks — the
+# void as its own solid, a wedge to subtract, two primitives to union, a lid
+# filed as its own part — carries five or six named bodies, and the step that
+# fillets 'BracketArm' when every earlier step called it 'Arm' is a step that
+# cannot run. Fusion answers `no body named X`, whose obvious reading is that
+# the body was never built, so the builder's usual recovery is to build a
+# second one beside the original.
+#
+# Advisory: the claim is certain, but self_correction_logs/ is gitignored and
+# absent from a fresh checkout, so no false-positive rate has been measured
+# over real plans. Replay it over a record and promote it if it comes back
+# silent — the argument `_dropped_requirement_findings` already makes.
+
+def _bodies(steps):
+    return design_checks._body_order_findings({"steps": steps})
+
+
+_missing = _bodies([
+    "1. [revolve_profile] Revolve the half-profile Ø60 rim to Ø52 foot over 90 "
+    "-> body 'BodyShell'.",
+    "2. [extrude_rectangle] Extrude a 40 x 20 plate 6 tall from z=90 -> body 'Arm'.",
+    "3. [fillet_edges] Fillet R2 on 'BracketArm'.",
+])
+check("a body the plan never made is reported", len(_missing) == 1,
+      [f.text for f in _missing])
+check("  ...naming the step and the body",
+      _missing and "step 3" in _missing[0].text
+      and "'BracketArm'" in _missing[0].text, _missing[0].text if _missing else "")
+check("  ...and advisory, not blocking",
+      _missing and not _missing[0].blocking)
+
+# ── false positives: every one of these is a CORRECT plan ────────────────────
+check("a plan whose steps carry no markers says nothing at all",
+      _bodies(["1. Revolve the half-profile -> body 'MugBody'.",
+               "2. Shell 'MugBody', top face removed, wall 3.5."]) == [],
+      "scoped to marked steps, the discipline _action_findings already follows")
+check("a body introduced UNQUOTED is still introduced",
+      _bodies(["1. [revolve_profile] Revolve 360 deg about Z -> body MugBody.",
+               "2. [shell_body] Shell 'MugBody', top face removed, wall 3.5."]) == [],
+      "a plan writes `-> body MugBody` as often as it quotes it")
+check("a body made in an UNMARKED step is introduced too",
+      _bodies(["1. Revolve the half-profile 360 deg about Z -> body 'MugBody'.",
+               "2. [shell_body] Shell 'MugBody', wall 3.5."]) == [],
+      "an unmarked step could have made anything")
+check("a rename mid-plan is not a missing body",
+      _bodies([
+          "1. [revolve_profile] Revolve -> body 'BodyShell'.",
+          "2. [extrude_rectangle] Extrude a plate -> body 'Arm'.",
+          "3. [combine] Join 'Arm' to 'BodyShell', renaming the result 'Bracket'.",
+          "4. [fillet_edges] Fillet R2 on 'Bracket'.",
+      ]) == [])
+# The FACE case, and it is the one that would have shipped a fault raised
+# against correct work: `[face_pocket]` legitimately quotes the face it lands
+# on, and 'Front' is capitalised like a body name. `_slot_value_words` reads
+# the catalog's own enum choices, so a choice added later is covered.
+check("a face the catalog itself names is not read as a body",
+      _bodies([
+          "1. [extrude_rectangle] Extrude an 80 x 40 plate 12 tall -> body 'Block'.",
+          "2. [face_pocket] Cut a 20 x 10 pocket 4 deep into the 'Front' face "
+          "of 'Block'.",
+      ]) == [],
+      "'front' is one of the catalog's own slot values")
+check("  ...and the exclusion comes from the catalog, not a list written here",
+      "front" in design_checks._slot_value_words()
+      and "top" in design_checks._slot_value_words()
+      and "MugBody".lower() not in design_checks._slot_value_words())
+# emboss_text's quoted token is a LABEL a person reads, ambiguous by
+# construction — reading one as a missing body reports a correct plan.
+check("an engraved label is not read as a body",
+      _bodies([
+          "1. [extrude_rectangle] Extrude a plate -> body 'Block'.",
+          "2. [emboss_text] Engrave 'Athena' 0.6 deep on the top face of 'Block'.",
+      ]) == [])
+check("a body-MAKING step is never judged as a consumer",
+      _bodies(["1. [revolve_profile] Revolve the half-profile -> body 'MugBody'."]) == [],
+      "makers take a name slot too — the name of the solid they create")
+# ...and the clause that does that is only load-bearing on a step naming BOTH,
+# which is exactly what batching a marked plan encourages. Written with a lone
+# maker this case was VACUOUS — a pure maker is not in the consumer set either,
+# so the mutation that deletes the clause still passed it.
+check("  ...including a batched step that makes a body and then uses it",
+      _bodies([
+          "1. [extrude_rectangle] Extrude an 80 x 40 plate 12 tall -> body 'Block'.",
+          "2. [extrude_polygon] Extrude the wedge -> body 'Wedge'. "
+          "[combine] cut 'Wedge' from 'Block'.",
+      ]) == [],
+      "the wedge is made and consumed in one step — CONSTRUCTION_STRATEGY's "
+      "own build-the-complement move")
+# `sweep_handle` is tagged `handle` rather than `body` — for what it is FOR,
+# not for what it makes — and it makes a solid like any other body-maker. The
+# one hand-written entry in `_body_making_actions`, and without it every swept
+# handle's own name is reported as a body the plan never made.
+check("a swept handle names the solid it makes, not one it is missing",
+      _bodies([
+          "1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
+          "2. [sweep_handle] Sweep a Ø11 section along the arc onto 'MugBody' "
+          "-> body 'Grip'.",
+      ]) == [],
+      "sweep_handle is a body-maker whatever its tag says")
+check("a lowercase name is missed rather than misreported",
+      _bodies(["1. [extrude_rectangle] Extrude an 80 x 40 panel -> body 'block'.",
+               "2. [fillet_edges] Fillet R1 on 'lid'."]) == [],
+      "quiet is the safe direction: body names here are CamelCase. The first "
+      "version of this case quoted a word step 1 also used in prose, so it "
+      "passed whatever the capitalisation rule did")
+check("  ...while the same case capitalised IS reported",
+      len(_bodies(["1. [extrude_rectangle] Extrude an 80 x 40 panel -> body 'Block'.",
+                   "2. [fillet_edges] Fillet R1 on 'Lid'."])) == 1,
+      "otherwise the case above is silent for some other reason")
+check("the worked example the planner shows comes back silent",
+      _bodies(agents.designPlannerAgent.EXAMPLE_PLAN["steps"]) == [],
+      "an example the checker rejects teaches the rejection")
+
+# ── the call site, which every check above passes without ────────────────────
+_via = [f for f in design_checks.check_plan(
+            plan(steps=["1. [revolve_profile] Revolve -> body 'BodyShell'.",
+                        "2. [fillet_edges] Fillet R2 on 'BracketArm'."]))
+        if "BracketArm" in f.text]
+check("check_plan runs it", len(_via) == 1,
+      "every unit check above passes with the call deleted from check_plan")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("the user asked for something that moves, and the plan makes one lump")
+# ═════════════════════════════════════════════════════════════════════════════
+# THE ONE DEFECT NOTHING DOWNSTREAM CAN CATCH. Two parts hinged together and
+# one solid with a line modelled on it are the same bodies in the same places,
+# so bbox_fill, base_footprint_mm2, base_span_mm, top_opening_mm2,
+# through_holes, disjoint_lumps and the envelope all read identically — a lid
+# that cannot open passes every check in this module. The plan is the only
+# place it can be caught.
+#
+# 20260821_121808 is the logged case: "I asked for a tape holder and it wasn't
+# even functional". The plan cut a spindle bore through a solid block and every
+# measured check passed the result.
+
+def _mech(brief, steps, req=None):
+    return design_checks._mechanism_findings({"steps": steps}, req, brief)
+
+
+_LOGGED = ["1. Extrude the block 66 x 25 x 40 -> body 'DispenserBlock'.",
+           "2. Cut the Ø25.6 spindle bore through the full height.",
+           "3. Fillet R3 on the outer edges."]
+_fired = _mech("Design a tape dispenser with a modern, sleek, and sculptural "
+               "aesthetic", _LOGGED)
+check("the logged tape-dispenser plan is reported", len(_fired) == 1,
+      [f.text for f in _fired])
+check("  ...advisory, not blocking", _fired and not _fired[0].blocking)
+check("  ...filed D5, the code for parts left as one object",
+      _fired and _fired[0].code == "D5", _fired[0].code if _fired else "")
+check("  ...naming the word that fired it",
+      _fired and "'spindle'" in _fired[0].text, _fired[0].text if _fired else "")
+check("  ...and saying outright that nothing downstream catches it",
+      _fired and "NOTHING DOWNSTREAM CAN CATCH THIS" in _fired[0].text)
+
+# THAT RUN'S BRIEF CONTAINS NO MOTION WORD AT ALL, which is why the plan is
+# read as well as the request. A plan naming a spindle has asserted a rotating
+# article itself, and building it as one lump is the same contradiction
+# _self_consistency_findings reports one field over.
+check("the brief alone would not have fired it",
+      _mech("Design a tape dispenser with a modern, sleek, and sculptural "
+            "aesthetic", ["1. Extrude the block.", "2. Fillet R3."]) == [],
+      "so the plan's own words are what catch this run")
+check("a request that says it plainly fires on the brief alone",
+      len(_mech("a box with a hinged lid",
+                ["1. Extrude the box.", "2. Shell it."])) == 1)
+for _where, _spec in (
+        ("part", {"part": "hinged phone case"}),
+        ("features", {"part": "case",
+                      "features": [{"type": "hinge", "pin_dia_mm": 3}]}),
+        ("constraints", {"part": "case",
+                         "constraints": ["the two halves must screw together"]}),
+):
+    check(f"  ...and so does one recorded only in the spec's {_where}",
+          len(_mech("make me the thing from the photo",
+                    ["1. Extrude the box.", "2. Shell it."], _spec)) == 1,
+          "requirementsAgent resolves the brief, and the user may have said it "
+          "once. Written against ONE field this passed the mutation that stops "
+          "reading the other two")
+
+# ── the plan half is WIDE, so a plan that thought about it is left alone ─────
+for _how, _steps in (
+        ("files a part", ["1. Extrude -> 'Box'.",
+                          "2. [make_component] file 'Box' as a part."]),
+        ("states a joint", ["1. Extrude the box.",
+                            "2. [joint] revolute between 'Box' and 'Lid'."]),
+        ("builds a second body", ["1. Extrude the box.",
+                                  "2. Extrude the lid as its own body."]),
+        ("states a mating clearance", ["1. Extrude the box.",
+                                       "2. Bore the pin hole with 0.2 clearance."]),
+):
+    check(f"a plan that {_how} is left alone",
+          _mech("a box with a hinged lid", _steps) == [],
+          "the silencing vocabulary is WIDE on purpose: a word too many costs "
+          "a catch, a word too few costs a correct plan a whole round")
+
+# ── false positives: every one of these is an ordinary single-piece request ──
+for _what, _brief, _steps in (
+        ("a plain mug", "Design a standard coffee mug",
+         ["1. Revolve the half-profile.", "2. Shell it.", "3. Fillet the rim R2."]),
+        ("a lid asked for on its own", "Design a lid for a 90 mm jar",
+         ["1. Revolve the lid.", "2. Fillet the edge R1."]),
+        ("a water bottle", "Design a usable water bottle",
+         ["1. Revolve the body.", "2. Shell it.", "3. Fillet the rim."]),
+        ("an L-bracket", "Design an L-bracket with two M4 mounting holes",
+         ["1. Extrude the L outline.", "2. Cut two Ø4.5 holes.",
+          "3. Fillet the inside corner R3."]),
+        ("a cube", "a cube 20 mm on each side",
+         ["1. Extrude a 20 x 20 square 20 tall."]),
+        # "bearing surface" and "load-bearing" are ordinary prose for a face
+        # that does not move at all, which is why `bearing` was taken back out
+        # of the firing vocabulary.
+        ("a stand whose plan says 'bearing surface'", "Design a phone stand",
+         ["1. Extrude the wedge.",
+          "2. Cut the slot; the back face is the bearing surface."]),
+        # `handle` and `grip` are absent for the reason A GRIP IS NOT A LOOP
+        # records: the bare word cost 22 of the record's 43 blocking D3s.
+        ("a mug whose plan is full of handle prose",
+         "Design a mug with a comfortable grip",
+         ["1. Revolve the body.", "2. Sweep the handle onto it.",
+          "3. Fillet where the grip meets the body."]),
+):
+    check(f"{_what} says nothing", _mech(_brief, _steps) == [],
+          [f.text for f in _mech(_brief, _steps)])
+check("the worked example the planner shows says nothing",
+      _mech("Design a standard coffee mug with a handle",
+            agents.designPlannerAgent.EXAMPLE_PLAN["steps"]) == [])
+
+# ── TOKENS, NEVER SUBSTRINGS, and it bit immediately ────────────────────────
+# `_DECOMPOSED` carries "pin", and 's-pin-dle' contains it — so the one logged
+# run this check exists for silenced itself on the very word that should have
+# fired it. The rule `_member_findings` already records for `post` inside
+# `position` and `rod` inside `product`.
+check("a word is matched at a boundary, not as a substring",
+      design_checks._says("cut the spindle bore", ["pin"]) == []
+      and design_checks._says("bore the pin hole", ["pin"]) == ["pin"])
+check("  ...anchored only at the START, so a prefix still reaches its forms",
+      design_checks._says("file it as an assembly", ["assembl"]) == ["assembl"])
+
+# ── the call site, which every check above passes without ───────────────────
+_via_mech = [f for f in design_checks.check_plan(
+                 plan(steps=["1. Extrude the box.", "2. Shell it."]),
+                 None, "a box with a hinged lid")
+             if "moves or comes apart" in f.text]
+check("check_plan runs it", len(_via_mech) == 1,
+      "every unit check above passes with the call deleted from check_plan")
+check("  ...and passes the BRIEF through, not only the plan",
+      [f for f in design_checks.check_plan(
+           plan(steps=["1. Extrude the box.", "2. Shell it."]), None, None)
+       if "moves or comes apart" in f.text] == [],
+      "dropping ctx.brief at the call site is the miss this file keeps "
+      "recording")
+
+
+raise SystemExit(report(min_checks=730))
