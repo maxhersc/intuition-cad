@@ -5258,6 +5258,158 @@ bound still caught them. There is a 94%-coverage case now.
   whether a plan reaching for any of this produces a part anyone wants; that
   needs a run, not a self-test.
 
+## Nothing anywhere told the planner how to TAKE A SHAPE APART
+
+Every action in the catalog makes one simple thing: a solid of revolution, a
+prism from an outline, a hole, a pocket, a ring, a band of flutes. So a form
+that is none of them is built by decomposing it — the void modelled as its own
+solid and cut away, a wedge subtracted to leave an inclined face, two
+primitives overlapped and joined, a hard feature made while the geometry is
+still simple and put on afterwards. **Not one sentence of that existed
+anywhere in the knowledge, in either cheatsheet, or in the planner's prompt.**
+
+The knowledge was complete about everything except this. `SKETCH_CRAFT` says
+the outline carries the form and how to state one. `FUNCTIONAL_FIT` sizes what
+goes inside. `ATTACHMENT` says how two solids meet. `ASSEMBLY_FIT` says what a
+part is. `SIGNATURE_MOVES` asks for one considered detail — and states
+outright that it must NOT add a second part, correctly, because that is an
+archetype decision. Between them they describe how to design **one evolving
+solid very well**, and they say nothing at all about a form that is several
+solids, or about what to do when the shape you want is not the shape any
+action makes.
+
+The consequence is the failure this file already records twice from the other
+end. `20260821_121808` — *"I asked for a tape holder and it wasn't even
+functional"* — invented a mechanism that could not physically work and built a
+solid block with a hole in it, and **every measured check passed the result**.
+`ONE BODY` records the same thing structurally: two parts hinged together and
+one lump with a line modelled on it are the same bodies in the same places, so
+`bbox_fill`, `base_footprint_mm2`, `base_span_mm`, `top_opening_mm2`,
+`through_holes`, `disjoint_lumps` and the envelope all read identically. **A
+lid that cannot open passes every check in `design_checks.py`.** Nothing
+downstream can catch an object that was never taken apart, which means the
+plan is the only place the decomposition can happen — and the planner had
+nothing to reason from.
+
+`CONSTRUCTION_STRATEGY` is that knowledge. Six named moves, each mapped to
+actions that exist:
+
+| | |
+|---|---|
+| SUBTRACT THE NEGATIVE | model the void as a solid and cut it — `extrude_outline`/`revolve_outline` + `combine`, or `clear_void` |
+| BUILD THE COMPLEMENT | nothing cuts on a slant, so an inclined face is a WEDGE you subtract |
+| DECOMPOSE AND UNION | two overlapping primitives joined beat one clever profile |
+| MAKE THE HARD FEATURE SEPARATELY | `sweep_handle`'s move, and it is not special to handles |
+| MAKE ONE AND REPEAT IT | `pattern_circular` / `pattern_rectangular` / `flute_band` |
+| KEEP FACES FINDABLE | radii into the profile, features before the shell, edges last, parts filed last of all |
+
+Five things are load-bearing:
+
+- **Every action it names is checked against `fusion_actions.ids()`**, the bar
+  `SIGNATURE_MOVES` and `SKETCH_CRAFT` are already held to, for its reason:
+  knowledge that asks a planner for something nothing can make is worse than
+  silence, because it produces a plan the builder bounces. `SIGNATURE_MOVES`
+  had exactly that problem, twice.
+- **It is in `DESIGN_KNOWLEDGE` and deliberately NOT in
+  `DESIGN_REVIEW_RUBRIC`.** A reviewer acts on the built form; it does not
+  choose how the form gets made. `MEMBER_STRENGTH` is the standing exception
+  to that bundle's rule and it had a logged reviewer getting the lever
+  backwards behind it — nothing here has an observed case, so it stays out.
+  5,268 characters on a payload sent once or twice a run, not on the 66 KB
+  builder sheet resent up to `MAX_PHASE_BUILDER_STEPS` times.
+- **The planner is separately TOLD to name the pieces.** Every check against
+  the knowledge passes with the instruction deleted, which is the trap the
+  profile-first section already records — so `designPlannerAgent` carries the
+  four questions and the "a piece that moves is its own part" rule in its own
+  words, and `test_knowledge_consistency` drives both.
+- **A piece that moves, comes off, or is a different material is its own
+  part.** That is the one claim in the whole block that no measurement
+  downstream can check for itself, per `ONE BODY` above, which is precisely
+  why it has to be stated where the decision is made.
+- **It does not loosen `SIGNATURE_MOVES`' rule against adding a second part.**
+  A signature refines the object being built; a second part is an archetype
+  decision that belongs to the brief. This block is about the brief ALREADY
+  asking for a mechanism, and says so.
+
+### And the builder's escalation ladder had no rung for it either
+
+Both rungs of `_retry_block` were about the API — *"you are guessing at the
+API"*, *"the problem is the API call itself, not the values"* — and neither
+had a rung saying the OPERATION may be the wrong one for the shape. So a
+builder three failures into a cut nothing in the catalog can make was told to
+re-read the cheatsheet and copy its form exactly, **for an operation no form
+of which exists**. That is the shape of every logged dead tail here: 19 steps
+on one fillet, 15 on one cut, and 5+ consecutive failures ending seven of the
+eighteen logged geometry builds.
+
+`_STRATEGY_LADDER` is `CONSTRUCTION_STRATEGY`'s four questions compressed —
+what is the VOID, what is the COMPLEMENT, which two SIMPLE solids is this the
+union of, is it TOO LATE (build it before the shell) — appended to both rungs.
+**PUSH knowledge, never standing advice**: it arrives with the error, costs no
+agent call, and a build that never gets stuck never pays for it. That is the
+bargain `explain_fusion_error` already makes.
+
+The trap, and it is the one this file keeps recording: **every unit check
+against `_retry_block` passes with the call deleted from `run_builder`.**
+`test_retry_escalation` now drives the real builder through a run of failing
+scripts and asserts on the prompt that actually goes out, including that the
+build's FIRST prompt does not carry it. All four mutations fail the suite.
+
+### `_body_order_findings` — the check that only bites on a complex plan
+
+A nine-step mug plan evolves ONE solid and cannot get this wrong. A plan that
+takes a hard form apart the way the block above asks carries five or six named
+bodies, and the step that fillets `'BracketArm'` when every earlier step
+called it `'Arm'` is a step that cannot run. Fusion answers `no body named X`,
+whose obvious reading is that the body was never built — so the builder's
+usual recovery is to build a second one beside the original. That is the same
+false lesson `_filing_order_findings` heads off, arriving from the other
+direction: there the body exists and is out of reach, here it never existed
+under that name at all. Caught at the gate, where it costs no agent call and
+no build step.
+
+Six things keep it quiet, and two of them were found by mutation rather than
+by reasoning:
+
+- **It reads the WHOLE PLAN, not only the steps before this one.** What is
+  reported is a name the plan uses EXACTLY ONCE, in a step that only ever
+  operates on a body that already exists. Reading only the earlier steps was
+  written first and reported a plan that joins two solids and names the result
+  — a fault raised against correct work. The cost is that a step ordered
+  before the one that makes its body is missed, and that is the right way
+  round.
+- **A step that makes a body is never judged as a consumer**, because the
+  makers take a name slot too — the name of the solid they are about to
+  create. **That clause is only load-bearing on a step naming BOTH**, which is
+  exactly what batching a marked plan encourages, and the single-maker case
+  written first was VACUOUS: a pure maker is not in the consumer set either,
+  so the mutation that deletes the clause still passed it.
+- **A word the catalog itself uses as a slot value is not a body** — `'Front'`,
+  `'Top'`, `'Join'`, `'Z'`. `_slot_value_words` reads the enum choices out of
+  the catalog, so a choice added later is covered the day it lands. Without it
+  a perfectly ordinary `[face_pocket]` step, which quotes the face it lands
+  on, reports the face as a missing body.
+- **Only a capitalised token counts.** Body names in this system's own plans,
+  catalog and self-test are CamelCase, so a plan naming a body `'base'` is
+  missed rather than misreported. **The first fixture for this was vacuous
+  too**: it quoted a word the previous step also used in prose, so it passed
+  whatever the capitalisation rule did.
+- **`sweep_handle` is the one hand-written entry in `_body_making_actions`.**
+  It is tagged `handle` rather than `body` — for what it is FOR, not for what
+  it makes — and without it every swept handle's own name is reported as a
+  body the plan never made.
+- **Scoped to marked steps**, the discipline `_action_findings` and
+  `_filing_order_findings` already follow, and an unmarked step's text still
+  introduces every name in it.
+
+**ADVISORY.** The claim itself is certain — an action cannot find a body the
+plan has never named — but this module's tier is set by the RECORD, and
+`self_correction_logs/` is gitignored and absent from a fresh checkout, so no
+false-positive rate has been measured over real plans. Replay it over a real
+record and promote it if it comes back silent, the argument
+`_dropped_requirement_findings` already makes. All 8 mutations fail
+`tests/test_design_checks.py`.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I

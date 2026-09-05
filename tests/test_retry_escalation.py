@@ -678,4 +678,116 @@ check("the SWIG method name alone is enough to recognise it",
           "", _OPEN_STATE))
 
 
-raise SystemExit(report(min_checks=105))
+# ═════════════════════════════════════════════════════════════════════════════
+section("a stuck OPERATION is not a stuck spelling")
+# ═════════════════════════════════════════════════════════════════════════════
+# Both escalation rungs above were entirely about the API — "you are guessing
+# at the API", "the problem is the API call itself, not the values" — and
+# neither had a rung saying the operation itself may be the wrong one for the
+# shape. So a builder three failures into a cut nothing in the catalog can make
+# was told to re-read the cheatsheet and copy its form exactly, for an
+# operation no form of which exists. That is the shape of every logged dead
+# tail here: 19 steps on one fillet, 15 on one cut, and 5 consecutive failures
+# ending seven of the eighteen logged geometry builds.
+#
+# The content is design_knowledge.CONSTRUCTION_STRATEGY's four questions,
+# delivered as PUSH knowledge — it arrives with the error and costs no agent
+# call, the same bargain explain_fusion_error makes.
+
+_same = pipeline._retry_block([fail(POINT3D)] * 2)
+_run = pipeline._retry_block(REAL[:STUCK])
+
+check("the same-error rung offers a different APPROACH, not only a different call",
+      "THE APPROACH IS" in _same, _same[-400:])
+check("the guessing-at-the-API rung offers one too",
+      "THE APPROACH IS" in _run, _run[-400:])
+
+# Four questions, and each one has to actually be there: a ladder that names
+# the idea and gives nothing to do with it is an exhortation, which is what
+# this file's own record says a builder ignores.
+for _q in ("WHAT IS THE VOID", "WHAT IS THE COMPLEMENT",
+           "WHICH TWO SIMPLE SOLIDS", "IS IT TOO LATE"):
+    check(f"  ...naming {_q.lower()}", _q in _same, _same[-600:])
+
+# It must not be standing advice. A build that never gets stuck resends the
+# builder prompt up to MAX_PHASE_BUILDER_STEPS times, and this is ~1 KB.
+check("a first failure does not pay for it",
+      "THE APPROACH IS" not in pipeline._retry_block([fail(tb("RuntimeError: 1"))]))
+check("a healthy build does not pay for it",
+      "THE APPROACH IS" not in pipeline._retry_block([ok(), ok()]))
+
+# The knowledge and the ladder have to agree, or the planner is taught one set
+# of moves and the builder pushed toward another. CONSTRUCTION_STRATEGY is
+# where the four questions are stated at length; this is the same four,
+# compressed, and a rename in one must not leave the other behind.
+from agents.design_knowledge import CONSTRUCTION_STRATEGY  # noqa: E402
+
+for _q in ("VOID", "COMPLEMENT", "SIMPLE"):
+    check(f"  ...and the knowledge states the same {_q.lower()} question",
+          _q in CONSTRUCTION_STRATEGY, CONSTRUCTION_STRATEGY[-800:])
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("...and it reaches the prompt the builder actually receives")
+# ═════════════════════════════════════════════════════════════════════════════
+# The trap this suite keeps recording: every check above passes with the
+# `_retry_block` call deleted from `run_builder`. So drive the real builder
+# through a run of failing scripts and read the prompt that goes out.
+# `call_vision_model` is the mock point, not `get_agent_decision`.
+
+import json  # noqa: E402
+
+STUCK_PROMPTS: list[str] = []
+_bad = {"thought": "cut it on a slant", "tool": "run_script",
+        "script": "print(1)"}
+_done = {"thought": "give up", "tool": "done", "summary": "could not cut"}
+_seen = {"n": 0}
+
+_STUCK_STATE = {"design_name": "T", "bodies": [], "sketches": [],
+                "parameters": [], "timeline": []}
+
+
+def _stuck_vision(prompt, image_path=None, text_model=None):
+    STUCK_PROMPTS.append(prompt)
+    _seen["n"] += 1
+    return json.dumps(_bad if _seen["n"] <= STALL_RUN else _done)
+
+
+def _always_fails(script):
+    return {"status": "failure",
+            "error": tb("RuntimeError: 3 : No target body found to cut!"),
+            "stdout": "", "state": _STUCK_STATE, "render_updated": False}
+
+
+_saved = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+          pipeline.get_fusion_state)
+pipeline.call_vision_model = _stuck_vision
+pipeline.run_script_in_fusion = _always_fails
+pipeline.get_fusion_state = lambda: {"state": _STUCK_STATE,
+                                     "render_updated": False}
+try:
+    _ctx = pipeline.PipelineContext(brief="a wedge-topped block")
+    _ctx.requirements = {"part": "block", "process": "3d_print"}
+    _ctx.plan = {"parameters": [], "steps": ["1. block", "2. slant the top"],
+                 "design_intent": {"archetype": "Block"}}
+    _ctx.refresh_state()
+    _out = pipeline.run_builder("geometryAgent", _ctx, "geometry", None,
+                                lambda *a, **k: None, max_steps=STALL_RUN + 2)
+finally:
+    (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+     pipeline.get_fusion_state) = _saved
+
+check("the fake build really did get stuck",
+      len(STUCK_PROMPTS) >= 3,
+      f"{len(STUCK_PROMPTS)} prompt(s), ended={_out.ended} — fewer than three "
+      "makes every check below vacuous")
+check("the REAL builder prompt carries the strategy ladder once stuck",
+      any("THE APPROACH IS" in p for p in STUCK_PROMPTS),
+      "reverting the ladder at the _retry_block call site passes every unit "
+      "check above")
+check("  ...and the first prompt of the build does not",
+      "THE APPROACH IS" not in STUCK_PROMPTS[0],
+      "a build pays for this only once it is stuck")
+
+
+raise SystemExit(report(min_checks=118))

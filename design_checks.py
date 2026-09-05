@@ -1030,6 +1030,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _marker_coverage_findings(plan)
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
+    findings += _body_order_findings(plan)
     return findings
 
 
@@ -1120,6 +1121,149 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
                 f"been built. Do the geometry BEFORE the make_component step, "
                 f"or add an [unfile_component] step to bring the part's bodies "
                 f"back first.",
+                blocking=False))
+    return findings
+
+
+#: Actions that CREATE a solid, derived from the catalog's own tags rather than
+#: written out here — the rule `_root_scoped_actions` already follows, for its
+#: reason: an action added later is covered the day it lands, and one renamed
+#: cannot leave a stale name behind.
+#:
+#: `sweep_handle` is in by hand and is the one entry that is: it is tagged
+#: `handle` rather than `body` because of what it is FOR, and it makes a solid
+#: like any other body-maker. Getting that wrong would report every swept
+#: handle's own name as a body the plan never made.
+def _body_making_actions() -> set[str]:
+    made = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
+    return made | {"sweep_handle"}
+
+
+#: A quoted token in a consumer step that is NOT read as a body name.
+#:
+#: `emboss_text` is the whole of it, and it has to be: its label is a `text`
+#: slot whose value is a quoted string a person reads — "350 ml", "Ø8" — so
+#: every quoted token in one of its steps is ambiguous by construction, and
+#: reading a label as a missing body is a fault reported in a correct plan.
+#: `pin_socket` names two bodies AND creates the pin, so it is both consumer
+#: and maker in one step; excluding it can only make this check quieter, which
+#: is the right direction to be wrong in.
+_NOT_A_BODY_CONSUMER = ("emboss_text", "pin_socket")
+
+
+#: Words a step quotes that the CATALOG itself uses as a slot value, so they
+#: name a face, a direction, a mode or an operation and never a body: 'front',
+#: 'top', 'join', 'cut', 'z'. Derived from the catalog's own enum choices
+#: rather than written out, the rule `_root_scoped_actions` already follows —
+#: a choice added later is covered the day it lands.
+#:
+#: A `[face_pocket]` step legitimately reads "cut a pocket into the 'Front'
+#: face of 'Block'", and without this the face is reported as a body the plan
+#: never made — a fault raised against a correct plan, which is the failure
+#: this module guards hardest against. The cost is that a body genuinely named
+#: 'Back' or 'Top' is missed. That is the right way round: a word struck off
+#: costs a finding, and firing wrongly costs a correct plan a whole round.
+def _slot_value_words() -> set[str]:
+    words = set()
+    for action in fusion_actions.ACTIONS:
+        for slot in action.slots:
+            for choice in getattr(slot, "choices", None) or ():
+                words.add(str(choice).lower())
+    return words
+
+
+def _body_order_findings(plan: dict | None) -> list[Finding]:
+    """A step that works on a body no earlier step ever mentions.
+
+    THIS IS THE CHECK THAT ONLY BITES ON A COMPLEX PLAN, which is exactly why
+    it is worth having. A nine-step mug plan evolves ONE solid and cannot get
+    this wrong; a plan that takes a hard form apart — the void as its own
+    solid, a wedge to subtract, two primitives to union, a lid filed as its
+    own part — carries five or six named bodies, and the step that fillets
+    'BracketArm' when every earlier step called it 'Arm' is a step that cannot
+    run. See THE SHAPE NO SINGLE ACTION MAKES: decomposition is what makes a
+    difficult part buildable here, and this is the arithmetic that says the
+    decomposition holds together.
+
+    The error it earns in Fusion is `no body named X`, whose obvious reading is
+    that the body was never built — so the recovery a builder reaches for is to
+    build it again and leave a duplicate beside the original. That is the same
+    false lesson `_filing_order_findings` exists to head off, arriving from the
+    other direction: there the body exists and is out of reach, here it never
+    existed under that name at all.
+
+    CAUGHT AT THE GATE, where it costs no agent call and no build step, rather
+    than in the builder at the measured 50-1000 s a call plus whatever the
+    duplicate then confuses.
+
+    Four things keep it quiet, and each closes a way of being wrong:
+
+    * IT READS THE WHOLE PLAN, not a table of names the makers declared, and
+      not only the steps before this one. A plan writes `-> body MugBody`
+      unquoted as often as it quotes it, and a step that joins two solids and
+      names the result introduces a name in its own step. So what is reported
+      is a name the plan uses EXACTLY ONCE, in a step that only ever operates
+      on a body that already exists — which is a name no step can have made.
+      Reading only the earlier steps was tried first and reported the rename,
+      which is a fault raised against a correct plan; the cost of reading the
+      whole plan is that a step ordered before the one that makes its body is
+      missed, and that is the right way round.
+    * A STEP THAT MAKES A BODY IS NEVER JUDGED AS A CONSUMER. `revolve_profile`
+      and its siblings take a name slot too — the name of the solid they are
+      about to create — so reading them as consumers would report the first
+      step of every marked plan.
+    * A WORD THE CATALOG ITSELF USES AS A SLOT VALUE IS NOT A BODY — 'Front',
+      'Top', 'Join', 'Z'. See `_slot_value_words`.
+    * ONLY A CAPITALISED TOKEN COUNTS. A consumer step legitimately quotes
+      things that are not bodies: the 'front' face, the 'top' plane, a 'slip'
+      fit. Body names in this system's own plans, catalog and self-test are
+      CamelCase — 'MugBody', 'BasePlate', 'Panel', 'Probe' — so the leading
+      capital is the convention, and a plan that names a body 'base' is missed
+      rather than misreported.
+    * AND IT IS SCOPED TO MARKED STEPS, the discipline `_action_findings` and
+      `_filing_order_findings` already follow: it can only ever speak about a
+      plan that has said outright which action each step performs. An unmarked
+      step could have made anything, and its text still introduces every name
+      in it.
+
+    ADVISORY. The claim itself is certain — an action cannot find a body the
+    plan has never named — but this module's tier is set by the RECORD, and
+    `self_correction_logs/` is gitignored and absent from a fresh checkout, so
+    no false-positive rate has been measured over real plans. Replay it over a
+    real record and promote it if it comes back silent. That is the same
+    argument `_dropped_requirement_findings` makes.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    if not lines:
+        return []
+
+    makers = _body_making_actions()
+    consumers = (_root_scoped_actions() - makers - set(_NOT_A_BODY_CONSUMER))
+    not_bodies = _slot_value_words()
+
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if not named or not (named & consumers) or (named & makers):
+            continue
+        elsewhere = "\n".join(lines[:index - 1] + lines[index:])
+        words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        for word in sorted(set(words)):
+            if word in elsewhere or word.lower() in not_bodies:
+                continue
+            findings.append(Finding(
+                "D9",
+                f"step {index} works on a body called '{word}', and no other "
+                f"step in this plan mentions one by that name. Every action here "
+                f"finds its body by name, so this step cannot run: Fusion "
+                f"answers 'no body named {word}', which reads as the body never "
+                f"having been built at all, and the builder's usual recovery is "
+                f"to build a second one beside the original. Either add the step "
+                f"that makes '{word}', or correct this step to the name the body "
+                f"was actually given.",
                 blocking=False))
     return findings
 
