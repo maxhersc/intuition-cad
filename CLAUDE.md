@@ -6471,6 +6471,162 @@ written, and this file's rule is that a claim about live Fusion is worth
 nothing until executed. Run `python fusion_selftest.py` with Fusion open before
 citing it.
 
+## The geometry builder kept failing the harness's own checks, and two of the three causes were the harness — 20260905_205055
+
+Reported as the geometry agent repeatedly hitting errors caught by the design
+check. Auditing every failed step in the whole record — 1,146 logged steps —
+ranks them, and the ranking is what settled what to fix:
+
+| | steps | live? |
+|---|---|---|
+| `param name is not valid` | 74 | no — `user_parameters` fixed it |
+| preflight: a member no class in this API has | 53 | yes, and preflight working |
+| `addByCenterRadius(..., val_mm(N))` | 31 | no — `_helper_type_mismatch` fixed it |
+| preflight: an undefined name | 25 | yes, and preflight working |
+| **a JSON array in a `namelist`/`numlist` slot** | **23** | **yes — the HARNESS** |
+| preflight: a SyntaxError that is pure FORMATTING | 10 | **yes — the HARNESS** |
+
+The third and fifth rows are the ones with something to fix here, and beside
+them sits a class that appears in no failure table at all because Fusion
+reports it as SUCCESS.
+
+### `.value` is CENTIMETRES, and the only sentence saying so was being deleted
+
+**45 scripts across 13 runs read a parameter back and handed it to a unit
+helper. 11 of them are recorded by Fusion as SUCCESS**, which means eleven
+builds whose geometry is a tenth of its designed size and which every measured
+check downstream passed — a panel drawn at a tenth of its width, a lid revolved
+at a tenth, a lip at a tenth.
+
+`20260905_205055` ("Design a lemon squeezer") is the whole failure in one run.
+Its handle step printed
+
+    Handle created: length 8.0 mm, diameter 3.0 mm
+
+for a plan asking 80 and 30, reported success, and the builder then spent steps
+22-27 deleting and rebuilding the handle without ever finding the cause. The
+line responsible is the one the cheatsheet teaches:
+
+    handle_dia = design.userParameters.itemByName('handle_dia').value
+    circles.addByCenterRadius(centre, mm(handle_dia / 2))
+
+**THE FOURTH ROUTE INTO THE SILENT 10x ERROR, and the only one whose figure is
+not a literal anywhere.** `_double_conversions` sees a helper nested in a
+helper, `_raw_dimension_values` a literal in `createByReal`,
+`_literal_in_typed_slot` a literal in a slot the API calls a radius. None of
+them can see this: the value arrives through a VARIABLE and lands in exactly
+the call the sheet demonstrates.
+
+**And the builder could not have known, because the one statement of it was
+being trimmed out of its prompt.** `.value` is described as centimetres in
+exactly one place — a trailing comment on a line inside
+`<<recipe:user_parameters>>` — and `_trim_recipes` deletes that region for
+every plan that MARKS `user_parameters`, which is every plan from
+`20260813_233134` onward. The run above marked every step of every plan. So
+the rule was removed from the prompt precisely for the builds most likely to
+need it, and `test_actions` now pins that the fundamentals version survives a
+plan marking that action (and that the recipe really is dropped, so the check
+is not silent for the wrong reason).
+
+`_parameter_value_into_helper` is the check. Four things are load-bearing, and
+all 21 mutations of this work fail the suite:
+
+- **The claim is certain rather than heuristic, which is what lets it block.**
+  The helpers take millimetres, `.value` is centimetres, and there is no
+  reading under which passing one to the other is right.
+- **The CORRECTED form is excluded at both ends.** `x = p.value * 10` binds
+  millimetres and is not tainted; a `* 10` inside the argument clears it at the
+  call. A script writes it either way, and reporting one would be a fault found
+  in correct work — the failure this file guards hardest against.
+- **`.value` is an ordinary word**, so the taint is scoped to a receiver naming
+  a PARAMETER collection. An `Attribute` and a `ValueInput` have one too, and a
+  bare `.value` says nothing about units.
+- **Measured before shipping**, the standard this file sets: 91 known-good
+  scripts (every catalog template through the self-test groups, every code
+  block in both sheets, `FRESH_DOCUMENT_SCRIPT`) come back silent, and 334
+  logged scripts Fusion ran successfully yield the 11 true positives above.
+
+Both sheets now state it in the UNITS **fundamentals**, outside every region,
+as a WRONG/RIGHT pair `check_script` actually rejects — `test_cheatsheet` drives
+the marked line through the checker, so the sheet cannot warn about something
+nothing enforces. `instructions.py` also carried the comment
+`# Look up an existing parameter value (returns mm)` directly above a line
+saying `value is in cm`; that is corrected.
+
+### A list slot refused the only shape an agent naturally sends
+
+`namelist` and `numlist` did `str(value).split(",")`, so a JSON array
+stringified to `"['base_dia', ...]"` and split into `"['base_dia'"` — not an
+identifier. The step then failed on its FIRST element with a message about
+quoting rather than about shape. **23 logged steps died that way**, 21 on
+`names` and 2 on `values_mm`, every one of them a build's opening action at the
+50-1000 s a call this endpoint measures.
+
+Nothing said which shape was wanted either: `_slot_lines` rendered
+`names: parameter names` and stopped, so there was no way to get it right
+except by being corrected afterwards. `points` had taken both shapes since it
+landed; this is that precedent applied to the two kinds that predate it. Both
+shapes now render byte-for-byte the same script, every element is still
+validated one at a time (a name carrying code inside an ARRAY is still
+refused), and the builder's view states the shape.
+
+### Ten rejections were about how the text was WRAPPED
+
+`20260905_205055` step 27 sent a whole correct script whose newlines were still
+the two characters `\n`, and preflight answered *"unexpected character after
+line continuation character"* — a message about the artifact rather than about
+the script, so the next turn had nothing to act on. Step 18 sent one whose
+first line was flush and every line after it indented two spaces, which is what
+a model writing into an indented JSON block emits. Across the record that is 7
+and 3 rejections.
+
+`llm.normalise_script` repairs both. **The guard is the whole design**: a
+repair is attempted only when the script as sent does not parse, and kept only
+when the repaired text does — so a script that runs today is never touched, and
+the alternative in every case this fires is a certain rejection. Every
+transformation is pure re-formatting, which the tests assert by comparing PARSE
+TREES rather than text.
+
+Deliberately NOT a general repair. Nothing here fixes a missing colon, an
+unbalanced bracket or an unterminated string: those are the script being wrong,
+`check_script` says so precisely, and guessing at them would be the silent
+rewrite the guard exists to rule out — a genuinely broken script is still never
+sent, driven through the real builder.
+
+Three traps, all found by mutating rather than by reasoning. **Unescaping runs
+first and on its own** rather than as one entry in a list of alternatives,
+because a script can arrive both escaped and indented — and with the two
+combined into single entries, deleting either individual repair left the suite
+green. **A leading blank line is not "the first line"**: an escaped script
+opens with one where its leading `\n` was, and counting it as the first puts
+the flush opening statement into the set whose shared indent is measured, which
+comes out zero and silently repairs nothing. And **two guards were deleted
+rather than tested** — a first-line-is-flush test and a shared-indent-is-zero
+test, both decided twice by the parse guard, which is the branch-no-test-can-
+fail-on rule this file already applies to `_stall_reason`'s floor and the sweep
+breach guard.
+
+The case that catches the early return is the one worth keeping: **a bracket
+continuation**, which is valid AND stays valid when flattened, so every other
+guard lets it through. Without the early return that script is rewritten and
+the run log carries a note claiming a repair on a script that was never broken.
+
+**And both call sites are pinned.** Every unit check against `normalise_script`
+passes with the call deleted from `run_builder` — the miss this file records
+for the settled-row chip at `_settle` — so `test_actions` drives the real
+builder and asserts on the text that reached Fusion, and `test_contracts` pins
+both senders off the AST, since a source grep for this is satisfied by the
+comment explaining the bug.
+
+### What was NOT changed, and why
+
+**The 53 preflight rejections for a member no class in this Fusion has are
+preflight working**, not a defect to fix here: `_unknown_member_names` already
+answers with the closest real member and, for an invented Java-style setter,
+with the rule that Fusion exposes values as properties. The same goes for the
+25 undefined names. Those are the model guessing at the API and being stopped
+before it costs a Fusion round-trip, which is what that check is for.
+
 ## A run never checked the add-in it was about to build through
 
 `ensure_fusion_ready()` checks that `fusion_response.json` EXISTS — that the

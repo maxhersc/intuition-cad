@@ -1856,4 +1856,29 @@ for _label, (_pattern, _actual) in _STATED.items():
           f"CLAUDE.md says {_said:,}, the code produces {_actual:,} — "
           f"re-measure and update the table")
 
-raise SystemExit(report(min_checks=450))
+section("every loop that sends a script normalises it first")
+# `llm.normalise_script` repairs a script whose only fault is how the text was
+# wrapped — 10 logged rejections were a whole agent call at the 50-1000 s this
+# endpoint measures, spent on an escaping artifact. `run_builder`'s call site
+# is driven for real in test_actions; the SINGLE-AGENT loop has no harness in
+# this suite, so it is pinned structurally here.
+#
+# Asserted off the AST, not by grepping the source: this file already records
+# a check satisfied by the COMMENT explaining the bug it was written to catch.
+_SENDERS = {"llm.py": "agentic_design_loop", "pipeline.py": "run_builder"}
+for _mod, _fn in _SENDERS.items():
+    _tree = ast.parse((ROOT / _mod).read_text())
+    _target = next((n for n in ast.walk(_tree)
+                    if isinstance(n, ast.FunctionDef) and n.name == _fn), None)
+    check(f"{_mod}: {_fn}() exists to be checked", _target is not None)
+    _calls = {n.func.attr if isinstance(n.func, ast.Attribute) else
+              getattr(n.func, "id", None)
+              for n in ast.walk(_target) if isinstance(n, ast.Call)} \
+        if _target else set()
+    check(f"  {_mod}: {_fn}() normalises the script before sending it",
+          "normalise_script" in _calls,
+          "a script whose newlines are still the characters \\n is rejected "
+          "here instead of run")
+
+
+raise SystemExit(report(min_checks=454))

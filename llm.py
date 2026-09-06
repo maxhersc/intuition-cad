@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import textwrap
 import threading
 import time
 import uuid
@@ -1578,6 +1579,120 @@ def _double_conversions(tree: ast.AST) -> list[str]:
     return [_double_conversion_text(outer, inner) for outer, inner in pairs]
 
 
+#: Collections whose items are Fusion PARAMETERS. A `.value` read off one of
+#: these is in Fusion's internal CENTIMETRES; `.expression` is the string the
+#: user sees. Written out rather than inferred because `.value` is an ordinary
+#: word — an `Attribute` or a `ValueInput` has one too, and this check may only
+#: speak where the unit is certain.
+_PARAMETER_COLLECTIONS = frozenset({
+    "userParameters", "modelParameters", "allParameters", "parameters",
+})
+
+#: What turns a centimetre reading back into the millimetres the helpers take.
+#: Only the two spellings a script would actually write; anything else leaves
+#: the value tainted, which errs toward silence.
+_CM_TO_MM = (10, 10.0)
+
+
+def _centimetre_names(tree: ast.AST) -> set[str]:
+    """Names bound to a Fusion parameter's `.value`, i.e. to internal cm.
+
+    Tainted only by a BARE read: `x = p.value` is centimetres, while
+    `x = p.value * 10` is the correct conversion and binds millimetres. That
+    asymmetry is the whole false-positive guard — the corrected form is the
+    one shape that must never be reported.
+    """
+    tainted: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+            continue
+        target = node.targets[0]
+        if not (isinstance(target, ast.Name) and _reads_parameter_value(node.value)):
+            continue
+        tainted.add(target.id)
+    return tainted
+
+
+def _reads_parameter_value(node: ast.AST) -> bool:
+    """True for `<...>.userParameters<...>.value` and nothing else."""
+    if not (isinstance(node, ast.Attribute) and node.attr == "value"):
+        return False
+    return any(isinstance(inner, ast.Attribute)
+               and inner.attr in _PARAMETER_COLLECTIONS
+               for inner in ast.walk(node.value))
+
+
+def _converts_to_mm(node: ast.AST) -> bool:
+    """True when this expression multiplies something by ten somewhere."""
+    for inner in ast.walk(node):
+        if not (isinstance(inner, ast.BinOp) and isinstance(inner.op, ast.Mult)):
+            continue
+        for side in (inner.left, inner.right):
+            if isinstance(side, ast.Constant) and side.value in _CM_TO_MM:
+                return True
+    return False
+
+
+def _parameter_value_into_helper(tree: ast.AST) -> list[str]:
+    """A parameter's `.value` handed to a helper that takes MILLIMETRES.
+
+    THE FOURTH ROUTE INTO THE SILENT 10x ERROR, and the only one whose value
+    is not a literal anywhere. `_double_conversions` sees a helper nested in a
+    helper, `_raw_dimension_values` sees a literal in `createByReal`, and
+    `_literal_in_typed_slot` sees a literal in a slot the API calls a radius.
+    None of them can see this, because the figure arrives through a VARIABLE
+    and the call it lands in — `mm(handle_dia / 2)` — is exactly the call the
+    cheatsheet teaches:
+
+        handle_dia = design.userParameters.itemByName('handle_dia').value
+        circles.addByCenterRadius(centre, mm(handle_dia / 2))
+        ei.setDistanceExtent(False, val_mm(handle_length))
+
+    `.value` is Fusion's INTERNAL CENTIMETRES, so a 30 mm parameter reads back
+    3.0 and `mm()` divides by ten again. `20260905_205055` built exactly that
+    and printed `Handle created: length 8.0 mm, diameter 3.0 mm` for a plan
+    asking 80 and 30 — SUCCESS, every measured check downstream passing a part
+    a tenth of its designed size. The builder then spent steps 22-27 deleting
+    and rebuilding the handle without ever finding the cause, because nothing
+    told it what `.value` returns. 45 scripts across 13 logged runs do this.
+
+    The claim is certain rather than heuristic, which is what lets it block:
+    the helpers take millimetres, `.value` is centimetres, and there is no
+    reading under which passing one to the other is right. The corrected form
+    — `p.value * 10` — is excluded at BOTH ends, at the assignment and at the
+    call, so the one shape a correct script writes is never reported.
+    """
+    tainted = _centimetre_names(tree)
+    problems: dict[str, None] = {}
+    for node in ast.walk(tree):
+        if _called_name(node) not in _MM_CONSUMERS:
+            continue
+        helper = _called_name(node)
+        for arg in list(node.args) + [kw.value for kw in node.keywords]:
+            if _converts_to_mm(arg):
+                continue
+            for inner in ast.walk(arg):
+                name = None
+                if isinstance(inner, ast.Name) and inner.id in tainted:
+                    name = inner.id
+                elif _reads_parameter_value(inner):
+                    name = "that parameter"
+                if name is None:
+                    continue
+                problems[
+                    f"`{helper}(... {name} ...)` converts twice — a Fusion "
+                    f"parameter's `.value` is already in INTERNAL "
+                    f"CENTIMETRES, and {helper}() takes plain millimetres and "
+                    f"converts them itself. The part comes out at a TENTH of "
+                    f"its size and Fusion reports SUCCESS, so nothing "
+                    f"downstream catches it. Multiply on the way out of the "
+                    f"parameter — `x = p.value * 10` is millimetres — or read "
+                    f"`p.expression` instead."
+                ] = None
+                break
+    return list(problems)
+
+
 def _list_for_object_collection(tree: ast.AST) -> list[str]:
     """A Python list where a Fusion createInput wants an ObjectCollection.
 
@@ -2153,6 +2268,119 @@ def _raw_dimension_values(tree: ast.AST) -> list[str]:
     return problems
 
 
+def _unescape_newlines(script: str) -> str:
+    """A script that arrived with its newlines still written as `\\n`."""
+    return (script.replace("\\r\\n", "\n")
+                  .replace("\\n", "\n")
+                  .replace("\\t", "\t"))
+
+
+def _dedent_after_first(script: str) -> str:
+    """Strip the indent shared by every line BUT the first.
+
+    `textwrap.dedent` cannot help here: the first line follows the opening
+    quote and carries no indent at all, so the common prefix over all lines is
+    empty and dedent is a no-op. That exact shape — line 1 flush, lines 2-n
+    indented two spaces — is what a model writing a script inside an indented
+    JSON block emits.
+
+    Deliberately UNGUARDED beyond the empty cases: an earlier version also
+    refused when the first line was itself indented, and when the shared
+    indent came out zero, and neither branch could be made to fail — the
+    caller only reaches this at all for a script that does not parse, and it
+    throws away any result that does not parse either, so both were decided
+    twice. A branch no test can fail on is worse than no branch.
+    """
+    lines = script.split("\n")
+    # "The first" is the first line with anything on it. A script that arrived
+    # escaped opens with a blank line where its leading `\\n` was, and counting
+    # that as the first puts the flush opening statement into the set whose
+    # shared indent is measured — which comes out zero, so the repair silently
+    # does nothing on the one shape that arrives both escaped and indented.
+    head = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if head is None:
+        return script
+    rest = [line for line in lines[head + 1:] if line.strip()]
+    if not rest:
+        return script
+    shared = min(len(line) - len(line.lstrip()) for line in rest)
+    return "\n".join(
+        lines[:head + 1] + [line[shared:] if line.strip() else line
+                            for line in lines[head + 1:]])
+
+
+#: The repairs, in the order they are applied, with the words that describe
+#: each. Every one is a pure re-FORMATTING — not one changes a token — so the
+#: worst a wrong guess can do is fail to parse, and the guard below throws it
+#: away. Unescaping runs first and on its own, because a script can arrive
+#: both escaped and indented; the two dedents are alternatives to each other.
+_UNESCAPE = ("its newlines were still written as the two characters \\n",
+             _unescape_newlines)
+_DEDENTS = (
+    ("every line was indented", textwrap.dedent),
+    ("every line after the first was indented", _dedent_after_first),
+)
+
+
+def normalise_script(script: str) -> tuple[str, str | None]:
+    """A script whose only fault is how it was FORMATTED, put back together.
+
+    Returns the script to run and, when something was repaired, one line
+    naming what — for the run log and the transcript, because a script that is
+    quietly rewritten is a script nobody can debug from the record.
+
+    THE GUARD IS THE WHOLE DESIGN: a repair is attempted only when the script
+    as sent does not parse, and kept only when the repaired text does. So a
+    script that runs today is not touched — the transformations are never even
+    computed for it — and the alternative in every case this does fire is a
+    certain rejection, at the 50-1000 s a call this endpoint measures.
+
+    Two shapes, both from the record and both pure formatting. `20260905_205055`
+    step 27 sent a whole correct script whose newlines were still the two
+    characters `\\n`, and preflight answered "unexpected character after line
+    continuation character" — a message about the artifact rather than about
+    the script, so the next turn had nothing to act on. Step 18 of the same run
+    sent one whose first line was flush and every line after it indented two
+    spaces, which is what a model writing into an indented JSON block emits.
+    Across the record that is 7 and 3 rejections, ten whole agent calls spent
+    on how the text was wrapped rather than on what it said.
+
+    Deliberately NOT a general repair: nothing here fixes a missing colon, an
+    unbalanced bracket or an unterminated string. Those are the script being
+    wrong, `check_script` says so precisely, and guessing at them would be the
+    silent rewrite this docstring's own guard exists to rule out.
+    """
+    if not script or not script.strip():
+        return script, None
+    try:
+        ast.parse(script)
+        return script, None
+    except SyntaxError:
+        pass
+
+    def note(parts: list[str]) -> str:
+        return "script re-formatted before running — " + " and ".join(parts)
+
+    done: list[str] = []
+    working = script
+    unescaped = _UNESCAPE[1](working)
+    if unescaped != working:
+        working, _ = unescaped, done.append(_UNESCAPE[0])
+        try:
+            ast.parse(working)
+            return working, note(done)
+        except SyntaxError:
+            pass
+    for label, repair in _DEDENTS:
+        candidate = repair(working)
+        try:
+            ast.parse(candidate)
+        except SyntaxError:
+            continue
+        return candidate, note(done + [label])
+    return script, None
+
+
 def check_script(script: str) -> str | None:
     """Reject a script that cannot possibly run, before Fusion is involved.
 
@@ -2197,6 +2425,7 @@ def check_script(script: str) -> str | None:
             )
 
     problems += _double_conversions(tree)
+    problems += _parameter_value_into_helper(tree)
     problems += _raw_dimension_values(tree)
     problems += _list_for_object_collection(tree)
     problems += _properties_called(tree)
@@ -3359,7 +3588,9 @@ def agentic_design_loop(user_prompt: str) -> str:
             log_step(run_dir, tool_call_num, tool_call, response)
 
         elif tool == "run_script":
-            script = tool_call["script"]
+            script, repaired = normalise_script(tool_call["script"])
+            if repaired:
+                console.print(f"[dim]{repaired}[/dim]")
             _print_script_panel(script)
 
             # Cheapest possible failure: reject a script that cannot run

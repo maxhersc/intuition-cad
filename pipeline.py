@@ -3966,6 +3966,17 @@ def run_builder(
         `_no_progress_scripts`, `_state_block`) reading exactly what it read
         before: one entry per script sent, batched or not.
         """
+        # A script whose only fault is how the text was WRAPPED is repaired
+        # here rather than rejected — see `llm.normalise_script`, which only
+        # ever fires on a script that does not parse as sent and only ever
+        # keeps a repair that does. Ten logged rejections were a whole agent
+        # call spent on an escaping artifact. Done BEFORE the emit and before
+        # the identical-script test so everything downstream — the transcript,
+        # the run log, `_scripts()` — sees the one text Fusion actually ran.
+        script, repaired = llm.normalise_script(script)
+        if repaired:
+            emit("note", detail=True, text=repaired)
+
         emit("script", agent=agent_name, code=script)
 
         # Byte-identical to the script that just failed AT FUSION cannot

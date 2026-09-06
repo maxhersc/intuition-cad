@@ -227,6 +227,18 @@ across, and then spent nineteen steps failing to put an R2 fillet on it —
 because R2 was bigger than the whole part. Fusion never complained once.
 The numbers you pass are the millimetres from the plan, unwrapped.
 
+A PARAMETER YOU READ BACK IS ALREADY IN CENTIMETRES, so handing one to a helper
+is that same double conversion wearing a different shape. `.value` is Fusion's
+internal centimetres — a 30 mm parameter reads back as 3.0:
+  WRONG:  ei.setDistanceExtent(False, val_mm(design.userParameters.itemByName('h').value))
+  RIGHT:  ei.setDistanceExtent(False, val_mm(design.userParameters.itemByName('h').value * 10))
+A logged build did the WRONG line and printed "Handle created: length 8.0 mm,
+diameter 3.0 mm" for a plan asking 80 and 30 — SUCCESS, with every measured
+check downstream passing a part a tenth of its designed size — and then spent
+six more steps deleting and rebuilding the handle without ever finding the
+cause. Multiply by ten on the way out (`x = p.value * 10` is millimetres), or
+better: use the millimetre figure the PLAN gave you and never read it back.
+
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
 picking the wrong one is a hard TypeError, not a wrong size:
   mm(v)      -> a plain float in cm. Use for RAW NUMBER arguments, which is

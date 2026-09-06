@@ -189,7 +189,14 @@ def example_text(prompt):
 
 
 def nesting_problems(snippet):
-    """`llm._double_conversions` on one marked line, or None if it won't parse.
+    """Every DOUBLE-CONVERSION objection on one marked line, or None.
+
+    Both checks, not just `_double_conversions`: the sheets now mark a second
+    shape of the same mistake — a parameter's `.value`, which is already in
+    Fusion's internal centimetres, handed to a helper that takes millimetres —
+    and it is `_parameter_value_into_helper` that rejects that one. Running
+    only the first would let a WRONG line the sheet teaches go unenforced,
+    which is precisely what this function exists to stop.
 
     Returning None rather than raising is deliberate: an unparseable snippet is
     a failure of that one check, not a reason for the module to die and take
@@ -197,7 +204,9 @@ def nesting_problems(snippet):
     what the per-module floor in run_tests.py exists to catch.
     """
     try:
-        return llm._double_conversions(ast.parse(snippet))
+        tree = ast.parse(snippet)
+        return (llm._double_conversions(tree)
+                + llm._parameter_value_into_helper(tree))
     except SyntaxError:
         return None
 
@@ -406,6 +415,25 @@ for sheet in MIN_BLOCKS:
               bool(problems),
               "(does not parse)" if problems is None else
               "" if problems else "(the sheet warns; nothing enforces it)")
+
+    # THE SECOND SHAPE OF THE SAME MISTAKE, and the one no sheet stated
+    # outside a recipe region. `.value` is Fusion's internal centimetres, so a
+    # parameter read back and handed to a helper converts twice — 45 scripts
+    # across 13 logged runs did it, 11 of them recorded by Fusion as SUCCESS.
+    # The only statement of it was a trailing comment inside
+    # `<<recipe:user_parameters>>`, which `_trim_recipes` deletes for exactly
+    # the plans that mark the action (test_actions proves the fundamentals
+    # version survives that trim).
+    check(f"  {sheet}: says a parameter read back is already in CENTIMETRES",
+          re.search(r"read\s+back\s+is\s+ALREADY\s+IN\s+CENTIMETRES",
+                    prompt, re.I) is not None)
+    check(f"  {sheet}: and names `.value` as the member that returns them",
+          ".value" in prompt and "* 10" in prompt)
+    check(f"  {sheet}: shows the counter-example as a real line of code",
+          any(_COUNTEREXAMPLE.match(ln) and ".value" in ln
+              and re.search(r"\b(mm|val_mm|p3d)\(", ln)
+              for ln in prompt.splitlines()),
+          "the sheet states the rule with nothing check_script can reject")
 
     right = [ln.split(":", 1)[1].strip() for ln in prompt.splitlines()
              if re.match(r"^\s*RIGHT\b", ln, re.I)
@@ -897,4 +925,4 @@ for _label, _probe in _PARITY:
               if not present) + f" (probe {_probe!r})")
 
 
-raise SystemExit(report(min_checks=263))
+raise SystemExit(report(min_checks=269))
