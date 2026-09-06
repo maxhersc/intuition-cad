@@ -1959,7 +1959,8 @@ def _research_task_block(targets: research.Targets,
                          hits: list[tuple[str, list]],
                          qa: list[tuple[str, str]],
                          turns_left: int,
-                         photo: research.Photo | None = None) -> str:
+                         photo: research.Photo | None = None,
+                         refusals: list[str] | None = None) -> str:
     """Everything the researcher has been given so far, framed as untrusted.
 
     The pages go in here and nowhere else. This prompt is the only one in the
@@ -2044,6 +2045,16 @@ def _research_task_block(targets: research.Targets,
             "looks like the product's own page before quoting anything from it."
         )
     parts.append(_qa_block(qa))
+    if refusals:
+        # NOT a `qa` entry: this is the harness talking, not the user, and
+        # `_qa_block`'s own heading says "FROM THE USER" — filing a refusal
+        # there would misattribute it. See `_run_research`'s own reasoning:
+        # a `findings` call reporting an unsourced fact with nothing fetched
+        # or searched this pass is refused rather than accepted, so the
+        # RECALLED fallback the prompt allows for "I looked and found
+        # nothing" cannot be reached without having looked.
+        parts.append(_hr("THE HARNESS DID NOT ACCEPT YOUR LAST ANSWER"))
+        parts.extend(f"- {note}" for note in refusals)
     parts.append(_hr("YOUR TASK"))
     parts.append(
         f"You have {turns_left} turn(s) left, including this one. "
@@ -2138,6 +2149,22 @@ def _adopt_research_photo(ctx: PipelineContext, result: research.Research) -> No
     emit("note", text=f"Using the product photo from {shot.page} as the reference.")
 
 
+def _unsourced_facts(raw_facts) -> bool:
+    """True when at least one claimed fact names no source to check it against.
+
+    Mirrors the tolerance `research.verify` already applies to the same
+    shape — not a dict, or a dict with an empty/missing `source` — because
+    that is exactly what a RECALLED-from-memory fact looks like before it is
+    graded. Used to decide whether a `findings` call is answering from a page
+    it read or from memory alone, before it has tried a single `fetch` or
+    `search` this pass.
+    """
+    for raw in raw_facts or []:
+        if not isinstance(raw, dict) or not str(raw.get("source") or "").strip():
+            return True
+    return False
+
+
 def _run_research(ctx: PipelineContext, targets: research.Targets,
                   log=None) -> research.Research:
     """The bounded fetch/search/answer loop. Wrapped by stage_research."""
@@ -2145,6 +2172,12 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     photos: list[research.Photo] = []
     hits: list[tuple[str, list]] = []
     qa: list[tuple[str, str]] = []
+    #: Findings the harness refused, and why — rendered into the NEXT prompt.
+    #: See the `tool == "findings"` branch below: this is what stops the
+    #: prompt's own honest-guess fallback ("if you cannot find it, say so")
+    #: from being reachable on turn one with nothing ever attempted, which
+    #: every logged run before this fix did every single time.
+    refusals: list[str] = []
     result = research.Research()
 
     def _photo_from(source: research.Source) -> None:
@@ -2188,7 +2221,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         prompt = (_instructions("researchAgent")
                   + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
                   + "\n" + _research_task_block(targets, sources, hits, qa,
-                                                MAX_RESEARCH_STEPS - turn, shot))
+                                                MAX_RESEARCH_STEPS - turn, shot,
+                                                refusals))
         # Attaching the photo moves this call to VISION_MODEL and drops the
         # text model — see call_vision_model. That is fine here and would not
         # be for a builder: this agent writes prose and a small JSON object,
@@ -2203,9 +2237,32 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         tool = decision["tool"]
 
         if tool == "findings":
+            facts_in = decision.get("facts") or []
+            # An unsourced fact is exactly the shape a RECALLED guess takes,
+            # and the prompt's own fallback for it ("if you cannot find it,
+            # say so honestly") is meant for a lookup that came back empty —
+            # not for skipping the lookup. Every logged run before this fix
+            # reached that fallback on the FIRST turn, with no `fetch` or
+            # `search` ever attempted, which means the VERIFIED/RECALLED
+            # distinction this whole module exists for was never actually
+            # being exercised. Refused once, not forever: the last turn is
+            # exempt, because the prompt itself already tells the agent a
+            # search now would be thrown away, and refusing here would demand
+            # an attempt nothing downstream can use.
+            if (_unsourced_facts(facts_in) and not sources and not hits
+                    and turn < MAX_RESEARCH_STEPS - 1):
+                refusals.append(
+                    "You reported at least one fact with no `source` before "
+                    "trying a single `fetch` or `search` this pass. Try one "
+                    "now — fall back to an honest RECALLED guess only if it "
+                    "comes back with nothing usable."
+                )
+                emit("note", detail=True,
+                     text="findings refused — nothing fetched or searched yet")
+                continue
             result.subject = str(decision.get("subject") or "").strip()
             result.summary = str(decision.get("summary") or "").strip()
-            result.facts = research.verify(decision.get("facts"), sources, photos)
+            result.facts = research.verify(facts_in, sources, photos)
             break
         if tool == "skip":
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
