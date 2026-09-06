@@ -1090,6 +1090,157 @@ check("a list into some other add() says nothing",
       check_script("c = 1\nc.someCollection.add([1, 2])") is None)
 
 
+section("a parameter's .value into a helper — the fourth silent 10x route")
+# 20260905_205055, "Design a lemon squeezer": the builder read its own
+# parameters back and handed them to the helpers, and Fusion reported SUCCESS
+# on a handle a tenth of its designed size — `Handle created: length 8.0 mm,
+# diameter 3.0 mm` for a plan asking 80 and 30. It then spent steps 22-27
+# deleting and rebuilding the handle without ever finding the cause, because
+# nothing told it `.value` is Fusion's internal CENTIMETRES.
+#
+# Measured over the whole logged record before shipping: 45 scripts across 13
+# runs do this, 11 of them recorded by Fusion as SUCCESS. Zero of the 91
+# known-good scripts in the corpus below are rejected by it.
+#: Just enough to bind the names these snippets use, so an acceptance case
+#: can only ever fail on the check under test.
+_PARAM_DEFS = ("s = root.sketches.item(0)\n"
+               "ei = root.features.extrudeFeatures.createInput(\n"
+               "    profile_of(s), "
+               "adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n")
+
+_LOGGED = (_PARAM_DEFS + "handle_dia = design.userParameters.itemByName('handle_dia').value\n"
+           "handle_length = design.userParameters.itemByName('handle_length').value\n"
+           "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), "
+           "mm(handle_dia / 2))\n"
+           "ei.setDistanceExtent(False, val_mm(handle_length))\n")
+rejects("the logged shape — a parameter read back and passed to mm()",
+        _LOGGED, "INTERNAL", "CENTIMETRES", "p.value * 10")
+
+rejects("and inline, with no variable in between",
+        "ei.setDistanceExtent(False, "
+        "val_mm(design.userParameters.itemByName('h').value))",
+        "CENTIMETRES")
+
+# THE CORRECTED FORM IS THE ONE SHAPE THAT MUST NEVER BE REPORTED, and it is
+# excluded at BOTH ends — at the assignment and at the call — because a script
+# writes it either way. Reporting it would be a fault found in correct work.
+accepts("the conversion done at the assignment",
+        _PARAM_DEFS + "d = design.userParameters.itemByName('d').value * 10\n"
+        "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(d / 2))")
+accepts("the conversion done at the call",
+        _PARAM_DEFS + "d = design.userParameters.itemByName('d').value\n"
+        "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), "
+        "mm(d * 10 / 2))")
+accepts("the conversion done inline",
+        _PARAM_DEFS + "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), "
+        "mm(design.userParameters.itemByName('d').value * 10))")
+# A centimetre value used AS centimetres is not this bug. Only the crossing
+# into a helper is, so a script that merely reads one is left alone.
+accepts("a parameter read back and never handed to a helper",
+        "d = design.userParameters.itemByName('d').value\n"
+        "print('width', d * 10)\n"
+        "r = d / 2.0")
+accepts("`.expression`, which is the string and not the number",
+        "e = design.userParameters.itemByName('d').expression\n"
+        "print(e)")
+# `.value` is an ordinary word — an Attribute and a ValueInput both have one —
+# so the taint is scoped to a receiver that names a PARAMETER collection. A
+# bare `.value` says nothing about units and must stay silent.
+accepts("a `.value` that is not a parameter's",
+        _PARAM_DEFS + "v = root.attributes.itemByName('g', 'k').value\n"
+        "ei.setDistanceExtent(False, val_mm(v))")
+accepts("the millimetre figure from the plan, which is what the sheet teaches",
+        _PARAM_DEFS + "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(30 / 2))")
+
+
+section("a script whose only fault is how the text was WRAPPED")
+# Ten logged rejections — 7 and 3 — were a whole agent call at the 50-1000 s
+# this endpoint measures, spent on an escaping artifact rather than on the
+# script. `normalise_script` repairs only what does not parse as sent and only
+# keeps a repair that does, so nothing that runs today is touched.
+_ESCAPED = ("\\n# 20260905_205055 step 27 arrived exactly like this"
+            "\\nbody = root.bRepBodies.itemByName('Plunger')\\nprint(body)")
+_repaired, _note = llm.normalise_script(_ESCAPED)
+check("a script whose newlines are still the characters \\n is repaired",
+      _note is not None and check_script(_repaired) is None,
+      f"{_note} / {(check_script(_repaired) or '')[:80]}")
+check("  ...and the note says what was done to it",
+      "\\n" in (_note or ""), _note)
+check("  ...and it does not parse as sent, so nothing correct was rewritten",
+      check_script(_ESCAPED) is not None)
+
+_INDENTED = ("a = design.userParameters\n"
+             "  b = a.itemByName('w')\n"
+             "  print(b)\n")
+_flat, _note = llm.normalise_script(_INDENTED)
+check("a script indented from the second line on is repaired",
+      _note is not None and check_script(_flat) is None,
+      f"{_note} / {(check_script(_flat) or '')[:80]}")
+_ALL_IN = "    a = root.bRepBodies\n    print(a.count)\n"
+check("so is one indented from the first",
+      llm.normalise_script(_ALL_IN)[1] is not None)
+
+# THE GUARD IS THE WHOLE DESIGN. A script that parses is returned byte for
+# byte, and a script that is genuinely wrong is left for check_script to
+# describe precisely — guessing at a missing colon would be the silent rewrite
+# this is careful not to be.
+_FINE = "body = root.bRepBodies.item(0)\nprint(body.name)\n"
+check("a script that already parses is untouched",
+      llm.normalise_script(_FINE) == (_FINE, None))
+# A valid indented BLOCK, which flattening would silently change the meaning
+# of. This one is safe twice over — the flattened text does not parse either,
+# so the repair is discarded — and it is here because that is the shape a
+# reader will worry about.
+_BLOCK = ("if root.bRepBodies.count:\n"
+          "    body = root.bRepBodies.item(0)\n"
+          "    print(body.name)\n")
+check("  ...including a valid indented BLOCK, which flattening would break",
+      llm.normalise_script(_BLOCK) == (_BLOCK, None),
+      repr(llm.normalise_script(_BLOCK)[0][:60]))
+# THE CASE THE EARLY RETURN ACTUALLY EXISTS FOR, and the only one that catches
+# its removal. A bracket continuation is valid AND stays valid dedented, so
+# every other guard here lets it through: without the early return this script
+# is rewritten and the run log carries a note claiming a repair on a script
+# that was never broken. Nothing downstream could then tell a real repair from
+# a rewrite, which is the whole property this function is trading on.
+_CONTINUED = ("coll = adsk.core.ObjectCollection.create(\n"
+              "    body,\n"
+              "    True)\n")
+check("  ...and a bracket continuation, which stays valid when flattened",
+      llm.normalise_script(_CONTINUED) == (_CONTINUED, None),
+      f"{llm.normalise_script(_CONTINUED)[1]}")
+check("a genuinely broken script is left alone for check_script to explain",
+      llm.normalise_script("if True\n    print(1)\n") == (
+          "if True\n    print(1)\n", None))
+check("an empty script is left alone", llm.normalise_script("") == ("", None))
+# A one-line broken script has no lines after the first for the dedent to
+# measure. Without its empty guard `min()` raises and the whole run dies
+# trying to repair the script that was going to be rejected anyway.
+check("a ONE-LINE broken script is left alone rather than crashing the run",
+      llm.normalise_script("if True") == ("if True", None))
+# The escaped-AND-indented shape, which is why unescaping runs first and on
+# its own rather than as one entry in a list of alternatives.
+_BOTH = "\\nbody = root.bRepBodies.item(0)\\n  print(body.name)"
+_both_fixed, _both_note = llm.normalise_script(_BOTH)
+check("a script that arrived escaped AND indented is repaired for both",
+      _both_note is not None and check_script(_both_fixed) is None,
+      f"{_both_note} / {(check_script(_both_fixed) or '')[:70]}")
+check("  ...and the note names both, so the record says what happened",
+      "\\n" in (_both_note or "") and "indented" in (_both_note or ""),
+      _both_note)
+# Repairing must never change a TOKEN. Every transformation is pure
+# re-formatting, so the repaired script has to PARSE TO THE SAME TREE — which
+# is the assertion that separates this from a rewrite.
+import ast as _ast2  # noqa: E402
+check("the repair changes formatting only — the parse tree is identical",
+      _ast2.dump(_ast2.parse(_repaired))
+      == _ast2.dump(_ast2.parse(_ESCAPED.replace("\\n", "\n"))))
+check("  ...and the same holds for the indented shape",
+      _ast2.dump(_ast2.parse(_flat))
+      == _ast2.dump(_ast2.parse("a = design.userParameters\n"
+                                "b = a.itemByName('w')\nprint(b)\n")))
+
+
 section("the three new checks over known-good code: the false-positive rate")
 
 # The standard this project sets for any new check, and the only reason a
@@ -1136,7 +1287,7 @@ for _name, _text in (("geometryAgent", _geo.INSTRUCTIONS),
 _corpus.append(("FRESH_DOCUMENT_SCRIPT", llm.FRESH_DOCUMENT_SCRIPT))
 
 _NEW_CHECKS = (llm._raw_fillet_radius, llm._list_for_collection_add,
-               llm._open_sketch_loop)
+               llm._open_sketch_loop, llm._parameter_value_into_helper)
 _false = []
 for _label, _code in _corpus:
     _hits = [m for _c in _NEW_CHECKS for m in _c(_ast.parse(_code))]
@@ -1158,4 +1309,4 @@ check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks"
 # vanish on every fresh clone without the floor noticing. Both numbers are
 # exact: lower either one and a check that stopped running stops being seen.
 raise SystemExit(report(
-    min_checks=171 if fusion_api_surface.load() is not None else 169))
+    min_checks=195 if fusion_api_surface.load() is not None else 193))

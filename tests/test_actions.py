@@ -702,6 +702,42 @@ _refuses("an empty list is refused", "user_parameters",
 _refuses("args that are not an object are refused", "shell_body",
          [], "must be an object")
 
+# A LIST SLOT TAKES A JSON ARRAY AS WELL AS A COMMA-SEPARATED STRING, and both
+# render the SAME script. `user_parameters` is step 1 of nearly every plan and
+# its slots are genuinely plural, so the array is the natural thing for an
+# agent emitting JSON to send — and until this it was the only shape refused:
+# `str(["a", "b"]).split(",")` yields `"['a'"`, which is not an identifier, so
+# the step failed on the first element with a message about quoting rather than
+# about shape. 23 logged steps died that way (21 on `names`, 2 on `values_mm`),
+# every one of them a build's opening action. `points` had taken both shapes
+# since it landed; this is that precedent applied to the kinds that predate it.
+_as_array = fusion_actions.render(
+    fusion_actions.get("user_parameters"),
+    {"names": ["base_dia", "wall"], "values_mm": [85, 3.5]})
+_as_string = fusion_actions.render(
+    fusion_actions.get("user_parameters"),
+    {"names": "base_dia,wall", "values_mm": "85,3.5"})
+check("a list slot takes a JSON array", "base_dia" in _as_array
+      and "3.5" in _as_array, _as_array[:90])
+check("  ...and renders byte for byte what the string form renders",
+      _as_array == _as_string,
+      "the two shapes must not build different scripts")
+# Accepting the array must not weaken the guard: every element is still
+# validated one at a time, which is what keeps the list kinds no weaker than
+# the scalar ones.
+_refuses("a name carrying code inside an ARRAY is still refused",
+         "user_parameters",
+         {"names": ["ok", "bad'; import os"], "values_mm": [1, 2]}, "NAMES")
+_refuses("a non-number inside an ARRAY is still refused", "user_parameters",
+         {"names": ["a", "b"], "values_mm": [85, "thick"]}, "NUMBERS")
+_refuses("an empty array is refused", "user_parameters",
+         {"names": [], "values_mm": [85]}, "empty")
+# And the builder is TOLD the shape, which nothing used to say — the reason
+# there was no way to get it right except by being corrected afterwards.
+check("the builder's view states the shape of a list slot",
+      '["a", "b"]' in "\n".join(
+          fusion_actions._slot_lines(fusion_actions.get("user_parameters"))))
+
 # The engine exists to take free-form Python AWAY from the agent. A name that
 # closes the literal and appends a statement would hand it straight back, so
 # this is the one validation that is a security property and not a nicety.
@@ -1168,11 +1204,40 @@ _STRAIGHT = ["1. [revolve_profile] revolve the body",
              "3. [fillet_edges] R2 on the rim",
              "4. [chamfer_edges] break the base edge"]
 _straight = _sheet_for(_STRAIGHT)
+# THE RULE THAT MUST SURVIVE THE TRIM, and the reason this check exists at
+# all. The only statement that a parameter's `.value` is in centimetres was a
+# trailing comment inside `<<recipe:user_parameters>>` — so `_trim_recipes`
+# deleted it for exactly the plans that MARK that action, which is every plan
+# `20260813_233134` onward. 45 scripts across 13 runs then handed a centimetre
+# figure to a millimetre helper; 11 were recorded by Fusion as SUCCESS.
+# A units rule is a fundamental and belongs outside every region.
+_MARKED_PARAMS = _sheet_for(["1. [user_parameters] set them",
+                             "2. [revolve_profile] revolve the body"])
+check("the `.value` units rule survives a plan that MARKS user_parameters",
+      "ALREADY IN CENTIMETRES" in _MARKED_PARAMS,
+      "the one place it used to live is inside the recipe this plan drops")
+check("  ...and the recipe it used to live in really is dropped",
+      "existing.value is in cm" not in _MARKED_PARAMS,
+      "the region did not trim, so the check above is silent for the wrong "
+      "reason")
+check("  ...and it survives a plan that marks EVERY action",
+      "ALREADY IN CENTIMETRES" in _sheet_for(
+          [f"{i}. [{a}] x" for i, a in enumerate(fusion_actions.ids(), 1)]))
+
 check("a marked plan that draws no curve loses the curve block",
       "MIXING ARCS INTO A CLOSED LOOP" not in _straight)
 check("  ...and keeps the straight-loop fundamental it does need",
       "CLOSED PROFILES" in _straight and "poly(" in _straight)
-check("  ...and it is worth having", len(_straight) < 52_000,
+# Raised from 52,000 on 2026-09-05, deliberately and by 1,000: the UNITS
+# fundamentals gained the rule that a parameter's `.value` is already in
+# centimetres (~700 characters, in BOTH sheets), because the only statement of
+# it lived inside `<<recipe:user_parameters>>` and `_trim_recipes` deletes that
+# for exactly the plans that mark the action — 45 scripts across 13 runs, 11 of
+# them reported by Fusion as SUCCESS, built at a tenth of their designed size.
+# A units rule cannot go in a region, so this is the bound moving rather than
+# the text. Raise it the same way, with the reason, or the trim quietly stops
+# being worth having.
+check("  ...and it is worth having", len(_straight) < 53_000,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -1468,6 +1533,50 @@ _short, _ss, _sp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                            _DONE], max_steps=2)
 check("a batch longer than the remaining budget is refused, not truncated",
       len(_ss) == 0, f"{len(_ss)} script(s) — a partial batch is a wrong part")
+
+section("a script whose only fault is how the text was WRAPPED")
+# `llm.normalise_script` is unit-tested in test_preflight; every one of those
+# checks passes with the CALL deleted from `run_builder`, which is the trap
+# this file already records for the settled-row chip at `_settle` and for
+# `format_history`. So this drives the REAL builder and asserts on the text
+# that actually reached Fusion.
+#
+# 20260905_205055 step 27 sent a whole correct script whose newlines were
+# still the two characters `\n`; step 18 sent one indented from its second
+# line on. Both were rejected outright, at the 50-1000 s a call this endpoint
+# measures, for how the text was wrapped rather than for what it said.
+_ESCAPED_STEP = {
+    "tool": "run_script",
+    "script": ("\\nbody = root.bRepBodies.itemByName('Cup')"
+               "\\nprint(body.name)"),
+}
+_esc_out, _esc_scripts, _ = _drive([_ESCAPED_STEP, _DONE])
+check("the builder's escaped script reaches Fusion repaired, not rejected",
+      _esc_out.ended == "done" and len(_esc_scripts) == 1,
+      f"ended={_esc_out.ended}, {len(_esc_scripts)} script(s) sent")
+check("  ...and what Fusion ran is real newlines, not the characters \\n",
+      bool(_esc_scripts) and "\n" in _esc_scripts[0]
+      and "\\n" not in _esc_scripts[0],
+      repr(_esc_scripts[0][:60]) if _esc_scripts else "(nothing sent)")
+
+_INDENTED_STEP = {
+    "tool": "run_script",
+    "script": ("body = root.bRepBodies.itemByName('Cup')\n"
+               "  print(body.name)\n"),
+}
+_ind_out, _ind_scripts, _ = _drive([_INDENTED_STEP, _DONE])
+check("so does one indented from its second line on",
+      _ind_out.ended == "done" and len(_ind_scripts) == 1,
+      f"ended={_ind_out.ended}, {len(_ind_scripts)} script(s) sent")
+
+# THE GUARD, driven through the same call site: a script that is genuinely
+# wrong must still be rejected precisely rather than guessed at, or this has
+# become the silent rewrite it is careful not to be.
+_BROKEN_STEP = {"tool": "run_script", "script": "if True\n    print(1)\n"}
+_brk_out, _brk_scripts, _ = _drive([_BROKEN_STEP, _DONE])
+check("a genuinely broken script is still never sent",
+      len(_brk_scripts) == 0, f"{len(_brk_scripts)} script(s) sent")
+
 
 section("groove turns a RING, and must never divide the body")
 

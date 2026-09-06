@@ -82,8 +82,9 @@ class Slot:
       ``name``  an identifier for a body/sketch/parameter, rendered as a repr'd
                 string so nothing the agent writes becomes code
       ``enum``  one of *choices*
-      ``namelist`` comma-separated identifiers, each validated as ``name``
-      ``numlist``  comma-separated numbers, each validated as a number
+      ``namelist`` a list of identifiers, each validated as ``name`` — given
+                either as a JSON array or as one comma-separated string
+      ``numlist``  a list of numbers, same two shapes, each validated
       ``points``   an OUTLINE: ``x,y; x,y; ...`` in mm, where a third number on
                 a point is the BULGE of the edge leaving it (the sagitta, as
                 ``arc_poly`` takes it). Rendered as a list of tuples, so the
@@ -100,6 +101,21 @@ class Slot:
     the alternative — repeated slots — would put a second shape into the engine
     for one action's benefit. Each element is validated individually, so the
     list kinds are no weaker a guard than the scalar ones.
+
+    BOTH LIST KINDS TAKE A JSON ARRAY AS WELL AS A COMMA-SEPARATED STRING, and
+    that is not a convenience. `user_parameters` is step 1 of nearly every
+    plan, its `names`/`values_mm` are genuinely plural, and an agent emitting
+    JSON writes a plural thing as an array — so `{"names": ["base_dia", ...]}`
+    was the natural output and the only one refused. Read as a string it
+    stringifies to `"['base_dia', ...]"` and splits into `"['base_dia'"`,
+    which is not an identifier, so the step failed on the FIRST element with a
+    message about quoting rather than about shape. **23 logged steps died that
+    way** — 21 on `names` and 2 on `values_mm` — every one of them the first
+    action of a build, at the 50-1000 s a call this endpoint measures. Nothing
+    in `_slot_lines` ever said which shape was wanted either, so there was no
+    way to get it right except by being told after the fact. `points` had
+    accepted both shapes since it landed; this is that precedent applied to
+    the two kinds that predate it.
     """
 
     name: str
@@ -216,23 +232,33 @@ def _render_value(slot: Slot, value: object) -> str:
         return repr(label)
 
     if slot.kind in ("namelist", "numlist"):
-        items = [part.strip() for part in str(value).split(",") if part.strip()]
+        # A JSON array or a comma-separated string, the two shapes `points`
+        # already takes. `str(["a", "b"]).split(",")` yields `"['a'"`, so
+        # without this branch the array form fails on its first element with a
+        # message about quoting rather than about shape.
+        if isinstance(value, (list, tuple)):
+            items = [str(part).strip() for part in value if str(part).strip()]
+        else:
+            items = [part.strip() for part in str(value).split(",")
+                     if part.strip()]
         if not items:
             raise ActionError(
                 f"`{slot.name}` is empty ({slot.describe}) — give a "
-                f"comma-separated list.")
+                f"list, either as [\"a\", \"b\"] or as \"a,b\".")
         for item in items:
             if slot.kind == "numlist":
                 try:
                     float(item)
                 except ValueError:
                     raise ActionError(
-                        f"`{slot.name}` must be comma-separated NUMBERS "
-                        f"({slot.describe}); {item!r} is not one.") from None
+                        f"`{slot.name}` is a list of NUMBERS "
+                        f"({slot.describe}); {item!r} is not one. Give it as "
+                        f"[1, 2, 3] or as \"1,2,3\".") from None
             elif not _IDENTIFIER.match(item):
                 raise ActionError(
-                    f"`{slot.name}` must be comma-separated names "
-                    f"({slot.describe}); {item!r} is not one.")
+                    f"`{slot.name}` is a list of NAMES "
+                    f"({slot.describe}); {item!r} is not one. Give it as "
+                    f"[\"a\", \"b\"] or as \"a,b\".")
         return repr(",".join(items))
 
     text = str(value)
@@ -337,6 +363,12 @@ def _slot_lines(action: Action) -> list[str]:
         unit = {"mm": " mm", "coord": " mm", "deg": " degrees", "num": "",
                 "name": "", "enum": ""}.get(slot.kind, "")
         detail = slot.describe + unit
+        # The SHAPE of a list slot, which nothing here used to state — so the
+        # array form was the natural thing to send and the only one refused.
+        if slot.kind in ("namelist", "numlist"):
+            detail += (' — a list, either ["a", "b"] or "a,b"'
+                       if slot.kind == "namelist"
+                       else ' — a list, either [1, 2] or "1,2"')
         if slot.kind == "enum":
             detail += f" — one of: {', '.join(slot.choices)}"
         if not slot.required:

@@ -122,6 +122,18 @@ part at a TENTH of its size:
   RIGHT:  val_mm(3.5)
 Pass the millimetre figures from the plan straight in, unwrapped.
 
+A PARAMETER YOU READ BACK IS ALREADY IN CENTIMETRES, so handing one to a helper
+is that same double conversion wearing a different shape.  `.value` is Fusion's
+internal centimetres — a 30 mm parameter reads back as 3.0:
+  WRONG:  ei.setDistanceExtent(False, val_mm(design.userParameters.itemByName('h').value))
+  RIGHT:  ei.setDistanceExtent(False, val_mm(design.userParameters.itemByName('h').value * 10))
+A logged build did the WRONG line and printed "Handle created: length 8.0 mm,
+diameter 3.0 mm" for a plan asking 80 and 30 — SUCCESS, with every measured
+check downstream passing a part a tenth of its designed size — and then spent
+six more steps deleting and rebuilding the handle without ever finding the
+cause.  Multiply by ten on the way out (`x = p.value * 10` is millimetres), or
+better: use the millimetre figure the PLAN gave you and never read it back.
+
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
 picking the wrong one is a hard TypeError, not a wrong size:
   - Coordinates            →  p3d(x_mm, y_mm, z_mm)
@@ -159,7 +171,8 @@ t_param = userParams.add('thick',  val_mm(5),   'mm', 'Wall thickness')
 r_input = adsk.core.ValueInput.createByString('width / 2')
 r_param = userParams.add('radius', r_input, 'mm', 'Half width')
 
-# Look up an existing parameter value (returns mm)
+# Look up an existing parameter. `.value` is Fusion's INTERNAL CENTIMETRES,
+# never millimetres — multiply by 10 on the way out, or read `.expression`.
 existing = design.userParameters.itemByName('width')
 if existing:
     print(f"width = {existing.value * 10:.1f} mm")   # value is in cm
