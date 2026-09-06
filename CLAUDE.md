@@ -1718,6 +1718,50 @@ precedes the block on the user) rather than only that both eventually happen,
 the same trap this file records for `_clock_reason`'s one-call-earlier
 warning.
 
+### A `findings` guess was reachable with nothing ever attempted, and it always was
+
+That lemon-squeezer run's `0/1 verified` line was not one unlucky draw.
+Auditing every `researchAgent` step ever logged (`tool_counts` over every
+`decision.json` in `self_correction_logs/`) found **5 research turns across
+every run on record, and 0 of them ever called `fetch` or `search`.** Every
+one went straight to `findings` on its first turn; the two that carried a fact
+at all reported the same unsourced, unquoted "55 mm" guess.
+
+The prompt already says the honest-guess fallback exists for a lookup that
+came back empty — *"if you know something and cannot find it on a page, you
+may still report it... with no source and no quote, so it is honestly marked
+RECALLED"* — which is right for a search that failed and wrong for a search
+that never happened. Nothing distinguished the two, so the VERIFIED/RECALLED
+split this whole module exists for was never actually being exercised: the
+fallback was reachable on turn one, and every real run took it.
+
+`_run_research` now refuses a `findings` call carrying an unsourced fact
+(`_unsourced_facts`, the same tolerance `research.verify` already gives a
+malformed entry — not a dict, or a dict with no `source`) unless this pass has
+already tried at least one `fetch` or `search`. Three things are load-bearing:
+
+- **Refused, not failed.** The refusal is rendered into the very next prompt
+  under its own heading, framed as the HARNESS speaking rather than folded
+  into `_qa_block` — that heading says "FROM THE USER" and this isn't one —
+  and it costs one turn out of `MAX_RESEARCH_STEPS` (4), the same budget every
+  other loop in this stage already spends against.
+- **Exempt on the LAST turn.** The prompt already tells the agent a `fetch` or
+  `search` now would be thrown away, so refusing there would demand an
+  attempt nothing downstream could use — the same one-call-earlier reasoning
+  `_clock_reason`'s warning already follows. An unsourced guess on the final
+  turn is accepted exactly as before.
+- **A search that comes back empty still counts as an attempt.** The gate
+  checks whether `fetch` or `search` was ever CALLED this pass, not whether
+  either found anything — an object with genuinely nothing published about it
+  should reach an honest RECALLED guess in two turns, not be bounced forever
+  chasing a page that does not exist.
+
+`tests/test_research.py` drives the real `stage_requested_research` end to
+end: an unsourced guess on turn one is refused and the same object's fact
+comes back genuinely VERIFIED once the agent actually fetches a page, and the
+identical unsourced guess on the run's last turn is accepted rather than
+refused into a dead loop.
+
 ## The reference photo had no way in, and everything built on it ran empty
 
 **`run_pipeline` has taken a `reference_image` since the reference photo

@@ -1579,5 +1579,96 @@ check("  ...and only then does the run actually block on the user",
 check("  ...and the finished plan is still logged once it resolves",
       _order[-1][:3] == ("log", "designPlannerAgent", "plan"), str(_order))
 
+# ═══════════════════════════════════════════════════════════════════════════
+# A `findings` guess is refused unless a fetch or search was tried first
+# ═══════════════════════════════════════════════════════════════════════════
+# The real run this closes: 20260905_193239 asked "average diameter of a
+# lemon" (a DIRECT REQUEST, job C) and the researcher answered "55 mm" with no
+# source and no quote on its very FIRST turn, never once calling `fetch` or
+# `search`. Auditing every logged run showed this was not one bad draw — it
+# was 5 of 5 logged research turns, every time. The prompt's own fallback
+# ("if you cannot find it, say so honestly") is for a lookup that came back
+# empty; nothing enforced that a lookup was ever attempted.
+section("a `findings` guess is refused unless a fetch or search was tried first")
 
-raise SystemExit(report(min_checks=176))
+_saved_search = research.search
+_turns: list[str] = []
+
+
+def _guess_then_search_then_fetch_then_verify(agent, prompt, image_path=None,
+                                              status=""):
+    _turns.append(prompt)
+    n = len(_turns)
+    if n == 1:
+        return {"thought": "I recall this", "tool": "findings",
+                "subject": "lemon", "summary": "a common citrus fruit",
+                "facts": [{"field": "average_diameter", "value": "55 mm",
+                          "value_mm": 55.0}]}
+    if n == 2:
+        return {"thought": "let me actually check", "tool": "search",
+                "query": "average lemon diameter mm"}
+    if n == 3:
+        return {"thought": "that page looks right", "tool": "fetch",
+                "url": "https://example.com/lemon"}
+    return {"thought": "found it, quoted", "tool": "findings",
+            "subject": "lemon", "summary": "a common citrus fruit",
+            "facts": [{"field": "average_diameter", "value": "55 mm",
+                      "value_mm": 55.0, "source": "https://example.com/lemon",
+                      "quote": "Average diameter: 55 mm"}]}
+
+
+pipeline.get_agent_decision = _guess_then_search_then_fetch_then_verify
+research.search = lambda q: [("Lemon facts", "https://example.com/lemon")]
+research.fetch = lambda url: research.Source(
+    url=url, final_url=url, title="Lemon facts",
+    text="Average diameter: 55 mm")
+_ctx = pipeline.PipelineContext(brief="Design a lemon squeezer.")
+_outcome = pipeline.stage_requested_research(_ctx, "average diameter of a lemon")
+
+check("the unsourced guess on turn one is refused, not accepted",
+      len(_turns) == 4,
+      f"{len(_turns)} turn(s) — 1 refused + 1 search + 1 fetch + 1 real answer")
+check("the harness explains the refusal on the very next prompt",
+      "DID NOT ACCEPT YOUR LAST ANSWER" in _turns[1]
+      and "no `source`" in _turns[1], _turns[1][-500:])
+check("  ...and it is framed as the HARNESS talking, not the user",
+      "CLARIFICATIONS FROM THE USER" not in _turns[1])
+check("once it actually looks, the same fact comes back genuinely VERIFIED",
+      _outcome.startswith("VERIFIED against a fetched page"), _outcome)
+check("  ...and the verified fact lands on the context",
+      len(_ctx.research.verified()) == 1
+      and _ctx.research.verified()[0].field == "average_diameter")
+
+# The exemption: on the LAST turn, refusing would demand an attempt nothing
+# downstream could use, since the prompt itself already tells the agent a
+# search now is thrown away — so the same unsourced guess must be ACCEPTED.
+_last_turn_calls = {"n": 0}
+
+
+def _guess_on_final_turn(agent, prompt, image_path=None, status=""):
+    _last_turn_calls["n"] += 1
+    if _last_turn_calls["n"] < pipeline.MAX_RESEARCH_STEPS:
+        return {"thought": "still checking", "tool": "search", "query": "x"}
+    return {"thought": "out of turns, reporting what I recall",
+            "tool": "findings", "subject": "lemon",
+            "summary": "a common citrus fruit",
+            "facts": [{"field": "average_diameter", "value": "55 mm",
+                      "value_mm": 55.0}]}
+
+
+pipeline.get_agent_decision = _guess_on_final_turn
+research.search = lambda q: []
+_ctx2 = pipeline.PipelineContext(brief="Design a lemon squeezer.")
+_outcome2 = pipeline.stage_requested_research(_ctx2, "average diameter of a lemon")
+check("on the run's LAST turn an unsourced guess is accepted, not bounced forever",
+      _last_turn_calls["n"] == pipeline.MAX_RESEARCH_STEPS
+      and len(_ctx2.research.facts) == 1
+      and _ctx2.research.facts[0].status == research.RECALLED,
+      f"{_last_turn_calls['n']} call(s), outcome={_outcome2!r}")
+
+pipeline.get_agent_decision = _saved_decision
+research.fetch = _saved_fetch
+research.search = _saved_search
+
+
+raise SystemExit(report(min_checks=183))
