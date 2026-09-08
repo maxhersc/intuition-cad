@@ -4323,7 +4323,11 @@ if _h_align is None or _v_align is None:
 tin.setAsMultiLine(
     p3d({center_x_mm} - _half_w * 10.0, {center_y_mm} - _half_h * 10.0),
     p3d({center_x_mm} + _half_w * 10.0, {center_y_mm} + _half_h * 10.0),
-    _h_align, _v_align, 0.0)
+    # characterSpacing is Fusion's INTERNAL CENTIMETRES, like every other raw
+    # length slot in this API — mm(0.0) is still 0 either way, but a bare
+    # literal here is the same class of mistake as addFillet's radius, and
+    # the preflight is right to refuse it on shape alone.
+    _h_align, _v_align, mm(0.0))
 text_obj = texts.add(tin)
 # A SKETCH TEXT MAKES NO PROFILES AT ALL, and this action was written expecting
 # one region per closed letter loop. Measured on 2704.1.53: after texts.add the

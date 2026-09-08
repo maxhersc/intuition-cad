@@ -1085,9 +1085,17 @@ check("a collection built properly says nothing",
                    "pts.add(p3d(0, 0))\n"
                    "s.sketchCurves.sketchFittedSplines.add(pts)") is None)
 # Scoped to that ONE member, as _list_for_object_collection is to createInput:
-# a bare `add` takes an item everywhere else in the API.
+# a bare `add` takes an item everywhere else in the API. A REAL member name
+# here, not an invented one — `c.someCollection` used to stand in for "some
+# other add()", and it passed only because no generated surface table was
+# ever present when this ran: once one is (`fusion_api_probe.py`, an
+# ordinary thing to have done on a machine with Fusion installed),
+# `_unknown_member_names` correctly refuses a receiver spelled a way no
+# class in the API spells it, and this case failed for a reason that had
+# nothing to do with what it was testing.
 check("a list into some other add() says nothing",
-      check_script("c = 1\nc.someCollection.add([1, 2])") is None)
+      check_script("coll = adsk.core.ObjectCollection.create()\n"
+                   "coll.add([1, 2])") is None)
 
 
 section("a parameter's .value into a helper — the fourth silent 10x route")
