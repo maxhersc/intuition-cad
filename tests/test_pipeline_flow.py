@@ -16,6 +16,7 @@ from _harness import ROOT, check, report, section
 
 import llm
 import design_checks
+import fusion_actions
 import pipeline
 
 CALLS: list[str] = []
@@ -1500,8 +1501,16 @@ pipeline.run_script_in_fusion = _fake_action_run
 acted = pipeline.PipelineContext(brief="mug")
 acted.plan, acted.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 acted.state = STATE
+action_errors: list[str] = []
+
+
+def _log_actions(_agent, _decision, response):
+    if isinstance(response, dict) and response.get("error"):
+        action_errors.append(response["error"])
+
+
 action_outcome = pipeline.run_builder("geometryAgent", acted, "geometry", None,
-                                      lambda *a, **k: None)
+                                      _log_actions)
 pipeline.get_agent_decision, pipeline.run_script_in_fusion = _saved_decision, _saved_run
 
 check("a valid action reaches Fusion as a rendered script",
@@ -1518,6 +1527,28 @@ check("a mistyped action id is answered without a Fusion round-trip",
 check("  ...with the real action suggested",
       "Did you mean `shell_body`" in last,
       "`shell_body` alone is a SUBSTRING of the typo `shell_bodies`, so a bare containment check passes with no suggestion at all")
+# AND IT HAS TO FIT. `llm._condense_error` truncates from the FRONT, because a
+# Fusion traceback carries its meaning at the end — so a message the HARNESS
+# writes, whose meaning is at the front, loses exactly its diagnosis once it
+# outgrows ERROR_PREVIEW_CHARS. This one did: it used to append every action
+# id, and at 32 actions the builder was handed `...(truncated) mean
+# `shell_body`? The actions are: user_parameters, ...` — the sentence saying
+# what was wrong with its call cut off and the list, which its own prompt
+# already carries in full, kept. The two checks above read the real prompt and
+# caught it, but only through what happened to be cut; this asserts the
+# property, so the next action added cannot bring it back.
+_typo_errors = [e for e in action_errors if "shell_bodies" in e]
+check("  ...and the message is short enough that condensing cannot cut it",
+      len(_typo_errors) == 1
+      and len(_typo_errors[0]) <= llm.ERROR_PREVIEW_CHARS,
+      f"{len(_typo_errors[0]) if _typo_errors else 0} chars against a "
+      f"{llm.ERROR_PREVIEW_CHARS}-char preview — the diagnosis is at the "
+      f"FRONT and truncation takes the front")
+check("  ...which means not listing the whole catalog in it",
+      _typo_errors
+      and len([i for i in fusion_actions.ids() if i in _typo_errors[0]]) <= 2,
+      "the message names every action again; the builder's own prompt "
+      "already renders the catalog index on every call")
 check("a bad slot value is answered naming the slot",
       "wall_mm" in last and "positive" in last, "")
 check("  ...and neither wasted a Fusion call", len(action_scripts) == 2,

@@ -404,9 +404,10 @@ downstream able to check the result — a tape dispenser asked for that way came
 back as a solid block with a hole in it, and every measurement passed it. Four
 questions get almost any hard shape apart, and they are worth asking BEFORE
 you decide something cannot be made: what is the VOID here (model the empty
-space and cut it away), what is the COMPLEMENT (nothing cuts on a slant, so an
-inclined face is a wedge you subtract), which two SIMPLE solids is this the
-union of, and does this feature have to go on BEFORE the body is hollowed or
+space and cut it away), what is the COMPLEMENT (a dished or scalloped face is a
+wedge you subtract, and a plain slanted trim of the whole body is
+[angled_cut]), which two SIMPLE solids is this the union of, and does this
+feature have to go on BEFORE the body is hollowed or
 filed.
 
 A PIECE THAT MOVES, COMES OFF, OR IS MADE OF A DIFFERENT MATERIAL IS ITS OWN
