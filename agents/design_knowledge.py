@@ -980,6 +980,19 @@ THE PROFILE IS THE DESIGN — everything else is how far it travels
   shoulder that swells again, then a straight neck and a lip. Describing that
   as "an elegant curved profile" leaves the whole form to whoever writes the
   code, and the arithmetic downstream has nothing to check it against.
+- EVERY PART OF THE SILHOUETTE YOU NAME HAS TO GET A NUMBER, AND THE HARNESS
+  CHECKS IT. A belly, a waist, a shoulder, a heel, a neck: name one in the
+  design intent and it is a promise about the shape, so it needs a station of
+  its own — a radius and a height — in a step or a parameter, or its own step
+  building it as a separate piece. The two ENDS are free, because the foot and
+  the rim are already the two numbers a plain taper states.
+  THIS IS WHAT SEPARATES A VASE FROM A LENS. A vase whose intent read "a
+  flared belly and a narrow neck" was built as ONE arc from foot to rim,
+  because a single arc has exactly one apex and it sits at mid-height by
+  construction — so the belly was never a decision, it was whatever the action
+  happened to make. Nothing after the plan can see this: once the part is
+  shelled, a lens and a vase have the same bounding box, the same footprint,
+  the same opening and the same genus, and every measured check passes.
 - WHERE TWO RUNS MEET AT AN ANGLE THEY MAKE A HARD RING, and a form that is
   meant to flow says the radius that softens it. State one radius per corner
   of the silhouette; a corner deliberately left sharp is a decision worth

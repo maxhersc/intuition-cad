@@ -2733,6 +2733,104 @@ stance, and the genus differs only when the missing feature happens to be a
 hole. The check has to be on the plan, at the gate, which is also where it costs
 no agent call and no build step.
 
+## A vase came out a lens, because the plan named a belly and dimensioned nothing — 20260906_014421
+
+`20260906_014421` is one of the four runs in this project's history to reach
+`finished`, and it is worth reading as the current ceiling on output quality
+rather than as a bug. Its `archetype` reads *"a hollow vessel with a FLARED
+BELLY and a narrow neck"*. Its steps never mention a belly at all:
+
+    2. [revolve_curved_profile] Revolve a curved silhouette into the vase body:
+       rim diameter = neck_diameter, foot diameter = base_diameter,
+       height = vase_height, bulge = 21.25 mm outward -> body 'VaseBody'
+
+**A single arc has exactly one apex, and it sits at mid-height by
+construction.** So the belly was never a decision — it fell out of the action
+the planner reached for — and what got built is a symmetric lens on a stem. The
+final state is 10 faces, 133 cm³, standing, hollow, inside every band.
+
+**Every measured check in `design_checks.py` passed it, and they were all
+right to.** That is the point rather than an oversight: each of them asks
+whether the part is CORRECT, and it is. `_form_findings` is the built-side
+sibling and could not speak — it separates a taper from a cylinder, needs the
+base body still bare under `PRIMITIVE_FACES`, and by then this one was shelled.
+And once a vessel is hollow, **a lens and a vase have the same bounding box,
+the same `base_footprint_mm2`, the same `top_opening_mm2` and the same genus.**
+There is no number the bridge exports that separates them. The plan is the only
+place that shape exists.
+
+### The gap, stated generally
+
+`SKETCH_CRAFT` already argues all of this — *"A SILHOUETTE WITH STEPS IN IT IS A
+LIST OF STATIONS"*, and outright that describing a contour as *"an elegant
+curved profile"* leaves the whole form to whoever writes the code. It was
+knowledge only. The sole checks on it were that its own text contains certain
+phrases and that the shapes it asks for are buildable, so by this file's own
+standing verdict it was **a rule nothing enforced** — and the record agrees:
+the words went into the intent, the numbers went into nobody's step.
+
+`_form_landmark_findings` is that rule as arithmetic. A part of the silhouette
+the intent NAMES and no step or parameter gives a size is a part of the object
+nobody designed. It is `_signature_findings`' last check — *the sentence goes in
+the intent, the number goes in nobody's step* — one field over, and it blocks on
+the same footing: instruction-following rather than judgement, since both
+`SKETCH_CRAFT` and the planner's own prompt state the rule.
+
+Six things are load-bearing, and **all 13 mutations of them fail
+`tests/test_design_checks.py` and `tests/test_knowledge_consistency.py`**:
+
+- **ONLY THE BOWING LANDMARKS, and the narrowing is the whole of what makes
+  this safe.** The first cut also read `neck`, `shoulder` and `heel` — and
+  those are landmarks that a correct plan routinely places by something that is
+  **not** a station: a `neck_dia` parameter, or a second revolve joined on,
+  which is what eight of the eleven landmark-naming plans on record do. It
+  failed three fixtures in `test_design_checks` immediately, two of them logged
+  water-bottle intents. What is left is the set with no innocent reading: a
+  straight-sided or plainly tapered revolve CANNOT have a `belly`, a `waist` or
+  a `swell`, so naming one promises a run that bows, which needs a magnitude and
+  a height that nothing else in a plan implies. It is also the observed defect —
+  the vase failed on `belly` and on nothing else. Same narrowing `_LOOP_FEATURE`
+  made when bare `grip` turned out to name a place the hand goes, and
+  `_SHAPED_SILHOUETTE` made by excluding `arc`.
+- **THE TWO ENDS ARE FREE.** A foot, a base, a rim and a lip are on every vessel
+  ever planned here, and a plain taper places both of its ends in the two
+  diameters it already states. Reading either as a landmark reports a fault in
+  every correct plain revolve.
+- **TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT** — the rule
+  `_signature_findings` sets. The WORDS: any step or parameter naming the
+  landmark and carrying a number has placed it. The STATIONS: a step listing
+  enough `(radius, height)` pairs to place every landmark it names has stated
+  the outline whether or not it labels the stations, which is what keeps the
+  contour bottle silent at 25 of them. Disabling either alone fails the suite.
+- **THE STEP'S OWN ORDINAL IS NOT A DIMENSION.** Every step starts `"1. "`, so
+  without `_STEP_ORDINAL` stripping it, `_HAS_NUMBER` is true of every line in
+  every plan and the number half is vacuous — it would accept *"2. revolve it
+  with a belly in the middle"* as having sized the belly. The same strip
+  `_requirement_signals` already makes, and a mutation that fails the suite.
+- **`\w*`, NEVER A CLOSING `\b`.** An underscore is a word character, so
+  `\bbelly\b` cannot match the `belly_dia` a plan writes in its parameter
+  table — one of the two places this check accepts as evidence. The suite caught
+  it; the other two patterns already ended that way.
+- **SCOPED TO A REVOLVED FORM.** A solid of revolution IS its outline, so a
+  station nobody dimensioned is a shape nobody chose. A prism's landmarks are
+  placed by its own corners, and a swept or lofted form is checked elsewhere.
+
+**MEASURED BEFORE SHIPPING, with the shipped function rather than a
+re-implementation of it** — the lesson `HELPER_PROBE` records. Driven over all
+**80 plans in the logged record**: 74 name no landmark and are never judged, 6
+name one, and of those **2 fire and 4 are silent**. Both firings are the two
+plan attempts of the lens-vase, on `belly`; the four silent ones are all three
+contour-bottle plans and a waisted bottle. That is the defect caught and every
+correct plan silent, which is the standard this file sets before a check may
+block.
+
+**What this does NOT do.** It asks that every part of the form the plan names
+gets a number; it cannot ask for a part the plan never named. A planner that
+writes *"a smooth vase"* and means a belly is invisible to it, and so is one
+whose silhouette should have a waist nobody thought of. Those need the planner
+to decompose the form in the first place, which is what the knowledge and the
+prompt half ask for and what nothing can check.
+
 ## The knowledge demonstrated the thing it blocks a plan for
 
 `SIGNATURE_MOVES` says in capitals that **A SIGNATURE IS A FEATURE WITH NUMBERS

@@ -918,6 +918,164 @@ def _signature_findings(intent: dict, plan: dict) -> list[Finding]:
         blocking=True)]
 
 
+#: A SOLID OF REVOLUTION is the only form this claim is about: its whole shape
+#: is one outline, so a part of that outline nobody dimensioned is a part of the
+#: object nobody designed. A prism's landmarks are its faces and are placed by
+#: the outline's own corners, and a swept or lofted form is checked elsewhere.
+_REVOLVED_FORM = re.compile(
+    r"\[revolve_\w+\]|\brevolv(?:e|es|ed|ing)\b", re.I)
+
+#: The named places a revolved outline BOWS — a run that leaves the straight
+#: line between its two ends and comes back.
+#:
+#: DELIBERATELY ONLY THE BOWING ONES, and the narrowing is the whole of what
+#: makes this safe. A `neck`, a `shoulder` and a `heel` are landmarks too, and
+#: every one of them is routinely and correctly placed by something that is not
+#: a station: a `neck_dia` parameter, or a second revolve joined on — which is
+#: what eight of the eleven landmark-naming plans in the record do. Demanding a
+#: station for those reports a fault in ordinary correct work, and it did:
+#: three fixtures in `test_design_checks` — two logged water-bottle intents and
+#: a logged key_move driven against its own steps — failed the moment `neck`
+#: and `shoulder` were in this table. That is the same narrowing `_LOOP_FEATURE`
+#: made when bare `grip` turned out to name a place the hand goes at least as
+#: often as a hole, and `_SHAPED_SILHOUETTE` made by excluding `arc`.
+#:
+#: What is left is the set with no innocent reading. A straight-sided or plainly
+#: tapered revolve CANNOT have a belly, a waist or a swell: naming one promises
+#: a run that bows, which needs a magnitude and a height and which nothing else
+#: in a plan implies. It is also the observed defect — the lens-vase below
+#: failed on `belly` and on nothing else.
+#:
+#: Matched on the intent's prose only, never on the steps: a step is where a
+#: landmark gets RESOLVED, so reading the steps for the promise as well would
+#: make the check its own evidence and it could never fire.
+_SILHOUETTE_LANDMARK = {
+    # `\w*`, never a closing `\b`: an underscore is a word character, so
+    # `\bbelly\b` cannot match the `belly_dia` a plan writes in its parameter
+    # table — which is one of the two places this check accepts as evidence.
+    # The suite caught it; the other two patterns already ended this way.
+    "belly": re.compile(r"\bbell(?:y|ies)\w*", re.I),
+    "waist": re.compile(r"\bwaist\w*", re.I),
+    "swell": re.compile(r"\bswell\w*", re.I),
+}
+
+#: A station pair as a plan writes one — `(27.5, 40)`, radius and height.
+_STATION_PAIR = re.compile(r"\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\)")
+
+
+def _landmarks_named(intent: dict) -> set[str]:
+    """The silhouette stations this plan's own PROSE promises."""
+    prose = " ".join(str(intent.get(field) or "")
+                     for field in INTENT_PROSE_FIELDS)
+    return {name for name, pattern in _SILHOUETTE_LANDMARK.items()
+            if pattern.search(prose)}
+
+
+def _stations_stated(plan: dict) -> int:
+    """The most stations any one solid-making step of *plan* lists."""
+    counts = [len(_STATION_PAIR.findall(step))
+              for step in _steps_text(plan).splitlines()
+              if _REVOLVED_FORM.search(step)]
+    return max(counts) if counts else 0
+
+
+def _form_landmark_findings(intent: dict, plan: dict) -> list[Finding]:
+    """A part of the silhouette the intent NAMES that no step gives a size.
+
+    `_signature_findings`' last check, applied to the form's own named parts,
+    and it is the same failure one field over: the sentence goes in the intent,
+    the number goes into nobody's step, and the builder makes whatever the
+    action it was handed happens to make.
+
+    THE OBSERVED CASE IS A VASE THAT CAME OUT A LENS. `20260906_014421` is one
+    of the four runs in this project's history to reach `finished`, and its
+    archetype reads "a hollow vessel with a FLARED BELLY and a narrow neck".
+    Its steps never mention a belly at all: step 2 is one
+    `[revolve_curved_profile]` from foot to rim with a single bulge, and a
+    single arc has ONE apex, at mid-height, by construction. So the belly was
+    never a decision — it fell out of the action the planner picked — and the
+    built part is a symmetric lens on a stem rather than a vase. Every measured
+    check downstream passed it, because all of them measure whether the part is
+    CORRECT and it is: 10 faces, it stands, it is hollow, it is in band.
+
+    WHY THIS CANNOT BE CAUGHT LATER. `_form_findings` is the built-side sibling
+    and blocks a straight revolve on a plan that declared a taper, but it can
+    only speak while the base body is a bare solid under `PRIMITIVE_FACES`, and
+    it separates a taper from a cylinder rather than a belly from an arc. Once
+    the part is shelled the fill ratio is the wall's, and a lens and a vase have
+    the same bounding box, the same footprint, the same opening and the same
+    genus. The plan is the only place this is visible.
+
+    TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT — the rule
+    `_signature_findings` sets, for its reason. The WORDS: any step or
+    parameter naming the landmark and carrying a number has placed it, which is
+    what keeps every plan that builds its neck as a SEPARATE revolve silent —
+    eight of the eleven landmark-naming plans on record do exactly that. And
+    the STATIONS: a step listing enough `(radius, height)` pairs to place every
+    landmark it names has stated the outline whether or not it labels the
+    stations, which is what keeps the contour bottle silent at 25 of them.
+
+    MEASURED BEFORE SHIPPING, with the shipped function rather than a
+    re-implementation of it. Driven over all 80 plans in the logged record: 74
+    name no landmark and are never judged, 6 name one, and of those **2 fire
+    and 4 are silent**. Both firings are the two plan attempts of the one
+    lens-vase above, on the one landmark (`belly`) no step of it mentions; the
+    four silent ones are all three contour-bottle plans and a waisted bottle.
+    That is the defect caught and every correct plan silent, which is the
+    standard this file sets before a check may block.
+
+    THE FIRST CUT OF THIS WAS WIDER AND THE SUITE CAUGHT IT. With `neck`,
+    `shoulder` and `heel` in the table as well it fired on three fixtures in
+    `test_design_checks` — two logged water-bottle intents and a logged
+    key_move driven against its own steps — every one of them a correct plan
+    resolving its neck through a parameter or a second revolve. See
+    `_SILHOUETTE_LANDMARK` for why only the bowing landmarks survived.
+    """
+    marks = _landmarks_named(intent)
+    if not marks:
+        return []
+    # Only a revolved form makes this claim; anything else is silent.
+    if not _REVOLVED_FORM.search(_steps_text(plan)):
+        return []
+
+    # A landmark is placed by the stations alone when one step lists enough of
+    # them to put every named landmark between the two ends.
+    if _stations_stated(plan) >= 2 + len(marks):
+        return []
+
+    # THE STEP'S OWN ORDINAL IS NOT A DIMENSION. Every step starts "1. ", so
+    # without stripping it `_HAS_NUMBER` is true of every line in the plan and
+    # the number half of this check is vacuous — it would accept "2. revolve it
+    # with a belly in the middle" as having sized the belly. The same strip
+    # `_requirement_signals` already makes, for the same reason.
+    lines = [_STEP_ORDINAL.sub("", line)
+             for line in _steps_text(plan).splitlines()]
+    lines.append(json.dumps((plan or {}).get("parameters"), default=str))
+    missing = sorted(
+        name for name in marks
+        if not any(_SILHOUETTE_LANDMARK[name].search(line)
+                   and _HAS_NUMBER.search(line)
+                   for line in lines))
+    if not missing:
+        return []
+
+    named = ", ".join(missing)
+    return [Finding(
+        "D2",
+        f"design_intent describes a silhouette with a {named} in it, and no "
+        f"step or parameter gives the {named} a size. A revolved form IS its "
+        f"outline, so a station nobody dimensioned is a part of the shape "
+        f"nobody designed — it becomes whatever the action happens to make, "
+        f"and a single arc from foot to rim has exactly one apex, at "
+        f"mid-height. Nothing downstream can see this: once the part is "
+        f"shelled a lens and a vase have the same bounding box, the same "
+        f"footprint, the same opening and the same genus, so every measured "
+        f"check will pass it. State the outline as stations — the radius and "
+        f"the height at the {named}, and at every other place it changes "
+        f"direction — or give the {named} its own step with its own numbers.",
+        blocking=True)]
+
+
 def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
     if fam is not None:
         return fam.stands
@@ -963,6 +1121,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     if well_formed:
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
+        findings += _form_landmark_findings(intent, plan or {})
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three

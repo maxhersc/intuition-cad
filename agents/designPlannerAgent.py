@@ -283,6 +283,10 @@ BEFORE YOU EMIT — check your own plan
 - Does the last step break the edges?
 - Would you recognise this object from its silhouette alone? If it is still a
   box with holes, go back to the key move.
+- Read the parts of the form back out of your own intent — belly, waist,
+  shoulder, heel, neck — and find the number for each one in your steps or
+  parameters. A part of the outline you named and never dimensioned is a part
+  of the object you have not designed.
 - Read your archetype, stance, key_move, signature and finishing back. Do they
   describe THIS part, or could they be pasted onto any object of this kind? If
   the latter, you have not designed anything yet.
@@ -389,6 +393,20 @@ got built. Which numbers depends on the shape and there are only four cases:
     halves.
 A cut is the same: say which FACE it lands on and where its centre sits, so a
 recess in a side or an end is one step like any other.
+
+AND EVERY PART OF THE SILHOUETTE YOU NAMED IN THE INTENT NEEDS ONE OF THOSE
+NUMBERS. If your archetype, stance or key_move says the form has a belly, a
+waist, a shoulder, a heel or a neck, that is a promise about the shape and the
+harness checks it: each one needs a station of its own — a radius and a height
+— in a step or a parameter, or a step of its own that builds it as a separate
+piece joined on. The foot and the rim are free; they are the two numbers a
+plain taper already states.
+Get this wrong and the shape is chosen by the action rather than by you. A vase
+planned as "a flared belly and a narrow neck" was built as ONE arc from foot to
+rim, and a single arc has exactly one apex, at mid-height — so it came out a
+symmetric lens on a stem. It passed every check after the plan, because a lens
+and a vase have the same bounding box, footprint, opening and genus once they
+are hollow. THE PLAN IS THE ONLY PLACE THAT SHAPE EXISTS.
 
 AND NAME THE PIECES — see THE SHAPE NO SINGLE ACTION MAKES above. Every action
 here makes one simple thing, so a form that is none of them is built by taking
