@@ -612,7 +612,7 @@ CATALOG_GROUPS = [
     # stays behind as a loose solid. That is the same silent-success shape
     # `groove` left as a floating ring.
     #
-    # The bowl runs Ø60 at z=0 to Ø90 at z=50, so r(z) = 30 + 0.15 z: Ø66 at
+    # The bowl runs Ø60 at z=0 to Ø90 at z=50, so r(z) = 30 + 0.3 z: Ø66 at
     # z=10 and Ø84 at z=40, which is what the band states. Those are the
     # body's OWN diameters at the two heights the holes land, not the widest
     # section — the mistake that put `groove`'s raised band 2.6 mm clear of

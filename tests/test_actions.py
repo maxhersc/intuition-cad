@@ -6664,4 +6664,4 @@ check("a NEGATIVE angle tilts the other way and is legal",
       _err is None, f"{_err}")
 
 
-raise SystemExit(report(min_checks=440))
+raise SystemExit(report(min_checks=550))
