@@ -3106,14 +3106,15 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds twenty-nine: `user_parameters`, `revolve_profile`,
+  holds thirty-two: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
   `make_component`, `unfile_component`, `joint`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
-  `emboss_text`, `pattern_circular`. **This list is checked against `fusion_actions.ids()` by
+  `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
+  `angled_cut`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -3619,9 +3620,9 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | measured 2026-09-02 |
 |---|---|---|
-| the cheatsheet | 42,405 | **66,657** |
-| the whole builder prompt, prose plan | 42,405 | **86,326** |
-| fully marked | 27,879 (**34%** off) | 66,006 (23% off) |
+| the cheatsheet | 42,405 | **67,525** |
+| the whole builder prompt, prose plan | 42,405 | **90,345** |
+| fully marked | 27,879 (**34%** off) | 70,025 (22% off) |
 | the share no rule could cut | about a third | **47.9%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
@@ -3753,7 +3754,7 @@ a trigger action renamed out from under its topic:
 Measured end to end, same three-action mug plan: **62,189 → 55,570 characters,
 10.6%**, and the un-cuttable share **68.0% → 56.1%** (both figures as measured
 that day; the sheet has grown since and the table above carries the current
-ones). A prose plan is unchanged at 86,326 and a fully-marked one at 66,006,
+ones). A prose plan is unchanged at 90,345 and a fully-marked one at 70,025,
 because a plan that marks every action in the catalog genuinely does need all
 three sections. The saving is
 biggest exactly where it should be — a simple part, marked — and it compounds:
@@ -5357,6 +5358,9 @@ bound still caught them. There is a 94%-coverage case now.
   in the catalog — probe it against a live Fusion before writing that.
 - **`face_pocket` still cannot touch a revolved side**, because its faces are
   the six axis-aligned planar ones and a solid of revolution has none there.
+  A HOLE through one is now `perforate_surface` and a rib or groove on one is
+  `radial_ribs` — see **Three capabilities the catalog did not have** below,
+  and note that neither has been executed against real Fusion.
 - **Glass** is an appearance. This system builds solids.
 - **All six have now been executed against real Fusion 2704.1.53** and the
   self-test groups that prove the buildable half all pass. Two of them needed
@@ -5365,6 +5369,181 @@ bound still caught them. There is a 94%-coverage case now.
   was finally run against real Fusion** above. What is still unmeasured is
   whether a plan reaching for any of this produces a part anyone wants; that
   needs a run, not a self-test.
+
+## Three capabilities the catalog did not have, and one plane they all needed
+
+Three of this file's own "what this does NOT reach" admissions were the same
+shape: a feature that is perfectly ordinary on a real object and that no action
+could express, because **every sketch in Fusion is planar and the only vertical
+plane this catalog can name is `xZ`.**
+
+| | what it could not do | the admission |
+|---|---|---|
+| `perforate_surface` | a hole in a ROUND side | *"`face_pocket` still cannot touch a revolved side"* |
+| `radial_ribs` | a rib that NARROWS toward one end | `flute_band` runs flutes of constant section |
+| `angled_cut` | a face on a SLANT | *"no action cuts on a slant, and the only construction plane either cheatsheet teaches is `setByOffset`"* |
+
+The first and the third were named outright; the second is the gap left when
+`SIGNATURE_MOVES`' vase entry — *"one asymmetric swell on one side only"* — was
+replaced by a single flute because nothing could converge anything.
+
+**NONE OF THE THREE HAS BEEN EXECUTED AGAINST REAL FUSION.** The session that
+wrote them had none. Every claim below is about arithmetic executed against
+stubs, and this file's own standing rule applies unchanged: run
+`python fusion_selftest.py` with Fusion open before citing any of it as
+working. Three self-test groups are there to do exactly that — a perforated
+bowl, a ribbed boss, and a block trimmed on a slant.
+
+### The construction, which is the same one three times
+
+A sketch is planar, so a feature at azimuth 0 can be drawn in `xZ` and a
+feature at any other azimuth cannot be drawn at all. Every one of these three
+therefore builds **one** solid in the `xZ` meridian, patterns it about Z, and
+subtracts or joins the lot with a single `combine`. That is not a convenience:
+it is the only route from the plane the catalog can name to the position the
+feature actually occupies, and it is why the exact-count check on the pattern
+is load-bearing rather than decorative — `pattern_rectangular` records this
+installation returning **6 elements for a 2x1 request**, so a ring of six
+drilled where eight were planned is a live outcome here.
+
+Seven things are load-bearing, and all **50 mutations** of them fail
+`tests/test_actions.py`:
+
+- **THE FEATURE IS AIMED ALONG THE SURFACE NORMAL, and the normal is derived
+  rather than guessed.** Both surface actions take the body's outer diameter at
+  the band's two ends, exactly as `flute_band` does and for the reason that
+  action learned by failing against real Fusion: the bounding box gives the
+  WIDEST section, which on any tapered body is not the section the feature
+  lands on. From the two diameters the silhouette runs `(dr, dz)` in the
+  meridian, so the outward normal is `(dz, -dr)` normalised — radial on a
+  straight side, tilted on a dome. A hole drilled radially into a dome enters
+  at a slant, breaks out as an oval and can miss the wall entirely.
+- **THE GENUS IS THE PER-HOLE CHECK, and it is the only one there is.** A vent
+  field where one hole stopped inside the wall still removes material, still
+  leaves one body and still prints a healthy volume drop; what it does not do
+  is add a passage. The exact rule is `delta == holes - opened`, where `opened`
+  is the drop in SHELL count: a through hole adds one handle each, *unless* it
+  is the one that first opens a sealed cavity to the outside, which merges two
+  shells instead. Without that subtraction every vented sealed box would be
+  reported one hole short — and with the naive `delta == holes`, every one of
+  them would fail.
+- **LOFTED BETWEEN TWO PARALLEL OUTLINES, never extruded symmetrically.** A
+  symmetric extrude would need to know whether Fusion reads its distance as the
+  half-thickness or the whole, and a rib half as thick as it was asked for
+  builds cleanly and reports success. Two planes stated as `+/-` the same
+  number are the same shape with nothing to get wrong — and because the two
+  offsets are equal and opposite, **which way `setByOffset` measures does not
+  matter either**, which removes the second unknown. `radial_ribs` then reads
+  the built rib's own Y extent back and refuses a rib that did not come out the
+  thickness asked for.
+- **WORLD POINTS CONVERTED ONTO THE SKETCH, never written in the sketch's own
+  axes.** `sk.modelToSketchSpace(...)` is `face_pocket`'s move and it is right
+  whatever axes Fusion chose — which matters most on `xZ`, where sketch-Y runs
+  DOWNWARD in the model and the obvious spelling builds the feature under the
+  body. `revolve_profile` and `sweep_handle` each shipped with exactly that
+  defect.
+- **THE FEET OF A RAISED RIB ARE BURIED.** `ATTACHMENT`'s rule, applied one
+  action further on: two solids that merely touch along a face are two solids,
+  and the join leaves both and reports success. The stated band is a straight
+  cone through two points and the real surface may bow between them, so a foot
+  placed exactly ON it is the one place a rib can fail to fuse at all. The same
+  reasoning puts a 1 mm standoff outside the surface on every hole cutter.
+- **AN UNREADABLE SHELL COUNT DEGRADES, IT DOES NOT CRASH.** `GENUS_FN` guards
+  that same access and falls back rather than raising, because a member
+  documented on one Fusion build is missing on another — this add-in's own log
+  carries 41 failures of exactly that shape. A bare read in the template would
+  kill the action at the point where every other check in it goes quiet. What
+  cannot be stated without the shell counts is the EXACT delta, so it is not
+  stated: the field still has to open SOME passage, and `delta == holes` is
+  not demanded, because demanding it there would fail every vented sealed box.
+- **`angled_cut` READS THE BUILT FACE'S OWN NORMAL BACK.** The plane, the loft
+  and the boolean each have a way of landing somewhere other than where the
+  arithmetic says, and every one of them leaves a part that lost material and
+  is still one body. What none of them leaves is a flat face within half a
+  degree of the angle asked for. **A 0 degree cut is REFUSED for that reason
+  alone**: at 0 the guard's target normal is `(0, 0, 1)`, which any flat top
+  the body already had would satisfy, so the check would pass whether or not
+  the cut did anything — the branch-no-test-can-fail-on rule applied to a
+  guard rather than to a branch.
+
+### What is proven, and what is not
+
+**Proven without Fusion**: all 32 templates render, parse and pass
+`check_script`; the arithmetic and every refusal branch of the three new ones
+are EXECUTED against stubs in `tests/test_actions.py`, with the path lines, the
+rib outlines and the wedge outline captured and asserted against the geometry
+the caller asked for rather than against the comment claiming it; and 50
+mutations were confirmed to turn that module red. Two of those were MISSED on
+the first pass and are worth recording, since both were the CHECK being vacuous
+rather than the code being wrong. The stub's `Sketches.add` ignored which plane
+it was handed, so **`angled_cut` sketching everything on `xZ` — which builds
+the wedge across the block instead of along it for a tilt about X — passed**;
+the offsets are recorded as `(plane, distance)` pairs now and the base plane is
+asserted. And the first spacing cases were written just inside the arithmetic
+bound, so they passed on the guard's arithmetic rather than on the guard; each
+now has a case either side of the exact threshold.
+
+**Not proven, and this is the whole of the risk.** `perforate_surface`
+composes `sweep_handle`'s path idiom (`createPath` +
+`setByDistanceOnPath` + `modelToSketchSpace`) with `pattern_circular`'s and
+then a multi-tool `combine`; every one of those has executed live on its own
+and **no two of them have executed together**. The record's own base rate for
+that is not encouraging: 6 of 29 actions were broken the first time anything
+was actually run, and every one of those defects was a Fusion behaviour no
+amount of source reading reaches. Expect at least one of these three to need
+fixing, and read the self-test groups as the thing that will find it rather
+than as evidence it is not there.
+
+**No replay measurement was possible.** `self_correction_logs/` is gitignored
+and absent from this checkout, which is the ordinary case for a fresh clone, so
+none of the usual "driven over the logged record, N false positives" numbers
+exists for any of this. Nothing here ships a `design_checks` finding, so
+nothing here is at the blocking tier either — the guards are all inside the
+templates, where a wrong one costs a step and cannot silently pass a wrong
+part.
+
+### Growing the catalog truncated the one message that says what went wrong
+
+Adding three actions broke a check nobody would have predicted, and the defect
+was real rather than a fixture: **`_condense_error` truncates from the FRONT**,
+because a Fusion traceback carries its meaning at the end — and the message the
+harness itself writes for a mistyped action id carries its meaning at the
+front. That message appended every id in the catalog, so at 32 actions it
+reached 642 characters against a 600-character preview and the builder was
+handed:
+
+    ...(truncated)  mean `shell_body`? The actions are: user_parameters, ...
+
+The sentence saying what was wrong with its call, and the suggestion naming the
+action it meant, both cut off; the list kept in full — and the list is the one
+part the builder already has, since `builder_view` renders the whole index into
+every builder prompt and this file is explicit that the index is never dropped.
+The message states the diagnosis and points at that index now, at 248
+characters.
+
+Worth knowing for the next action added: the check that caught it reads the
+REAL prompt, which is why it caught it at all, but it caught it only through
+what happened to be cut. `test_pipeline_flow` now asserts the PROPERTY — the
+message stays under `llm.ERROR_PREVIEW_CHARS` and names at most a couple of
+ids — so this cannot come back one action at a time. Both halves fail when the
+old listing message is put back.
+
+### The limits, stated rather than discovered later
+
+- **Azimuths are EVENLY SPACED, because the pattern is what places them.**
+  A ring is `count` holes round the full turn and rings stack up the band; a
+  staggered grille — alternate rings offset half a pitch — is not expressible,
+  because the seed feature can only be drawn at azimuth 0.
+- **`angled_cut` tilts about X or about Y**, not about an arbitrary azimuth,
+  for the same reason: the wedge is sketched in a meridian plane and there are
+  only two the catalog can name.
+- **Both surface actions read the band as a straight CONE** through the two
+  stated diameters. A surface that bows between them is approximated, which the
+  1 mm standoff and the buried feet exist to absorb; a strongly curved band
+  wants to be stated as several shorter ones.
+- **`perforate_surface` bounds the field at 128 holes** and `radial_ribs` at
+  64 ribs. Each is its own solid, its own pattern and its own solve, so a plan
+  asking for hundreds spends the build's remaining clock inside one script.
 
 ## Nothing anywhere told the planner how to TAKE A SHAPE APART
 

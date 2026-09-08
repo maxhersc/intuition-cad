@@ -598,6 +598,101 @@ CATALOG_GROUPS = [
         ("pattern_circular", {"body_name": "Foot", "count": 3, "axis": "z",
                               "angle_deg": 360}),
     ]),
+    # ONE, and this group is the only thing that can settle whether a hole can
+    # be put in a round side at all. `hole` and `face_pocket` both sketch on a
+    # FLAT face, and a solid of revolution has none on its side, so this is
+    # the first action in the catalog to drill along a direction that is
+    # neither an origin axis nor the normal of some plane a sketch could sit
+    # on. It gets there by sweeping ONE cutter in the xZ meridian and
+    # patterning the rest round — a composition of `sweep_handle`'s path idiom
+    # with `pattern_circular`'s, neither of which has been run TOGETHER.
+    #
+    # TWO is what a cutter that missed the body leaves: the combine consumes
+    # only the tools that met the target, and a cutter aimed into open air
+    # stays behind as a loose solid. That is the same silent-success shape
+    # `groove` left as a floating ring.
+    #
+    # The bowl runs Ø60 at z=0 to Ø90 at z=50, so r(z) = 30 + 0.3 z: Ø66 at
+    # z=10 and Ø84 at z=40, which is what the band states. Those are the
+    # body's OWN diameters at the two heights the holes land, not the widest
+    # section — the mistake that put `groove`'s raised band 2.6 mm clear of
+    # the material and left it floating.
+    #
+    # The wall is 3 and the holes run 5 mm in ALONG THE NORMAL, which on this
+    # 16.7 deg slope crosses 3.13 mm of wall — so every one of the 16 must
+    # break through, and the template's genus count is what says they did.
+    ("a perforated bowl: holes drilled through a round side", 1, [
+        ("revolve_profile", {"body_name": "Bowl", "rim_dia_mm": 90,
+                             "foot_dia_mm": 60, "height_mm": 50}),
+        ("shell_body", {"body_name": "Bowl", "wall_mm": 3,
+                        "open_face": "top"}),
+        ("perforate_surface", {"body_name": "Bowl", "hole_dia_mm": 4,
+                               "count": 8, "from_z_mm": 10, "to_z_mm": 40,
+                               "surface_dia_bottom_mm": 66,
+                               "surface_dia_top_mm": 84, "depth_mm": 5,
+                               "rings": 2, "through": "yes"}),
+    ]),
+    # ONE, and both directions in the same group. `flute_band` already runs
+    # flutes of CONSTANT section across a band; what this action adds is a rib
+    # whose height is stated at EACH END, so 0 at one of them makes it fade
+    # into the surface — the converging rib nothing could build.
+    #
+    # TWO is what a rib that never met the body leaves. Its feet are buried
+    # 1 mm into the material precisely so the join fuses, and `ATTACHMENT`'s
+    # own rule is why: two solids that merely touch along a face are still two
+    # solids, and the join reports success either way. The volume still rises,
+    # because the ribs that DID land raised it.
+    #
+    # The boss runs Ø60 at z=0 to Ø30 at z=60, so r(z) = 30 - z/4: Ø40 at
+    # z=40, Ø37.5 at z=45 and Ø31 at z=58. Those are the body's OWN diameters
+    # at the heights each band lands, not the widest section.
+    ("a ribbed boss: fins that fade out, then a band of grooves", 1, [
+        ("revolve_profile", {"body_name": "Boss", "rim_dia_mm": 30,
+                             "foot_dia_mm": 60, "height_mm": 60}),
+        # Standing 10 mm proud at the foot and NOTHING at the top: the rib
+        # runs out into the surface rather than stopping in a step, which is
+        # the whole point of stating a height at each end.
+        ("radial_ribs", {"body_name": "Boss", "count": 6, "from_z_mm": 0,
+                         "to_z_mm": 40, "surface_dia_bottom_mm": 60,
+                         "surface_dia_top_mm": 40, "thickness_mm": 4,
+                         "height_bottom_mm": 10, "height_top_mm": 0,
+                         "operation": "raise"}),
+        # And the same action the other way up, on the plain shoulder above
+        # the ribs. A groove 2 mm deep into a SOLID boss opens no passage, so
+        # the template's genus check must stay quiet — a groove band that cut
+        # through a wall would read as a perfectly healthy volume drop.
+        ("radial_ribs", {"body_name": "Boss", "count": 8, "from_z_mm": 45,
+                         "to_z_mm": 58, "surface_dia_bottom_mm": 37.5,
+                         "surface_dia_top_mm": 31, "thickness_mm": 3,
+                         "height_bottom_mm": 2, "height_top_mm": 2,
+                         "operation": "cut"}),
+    ]),
+    # ONE, and both tilts on the same block. CLAUDE.md's own audit of
+    # SIGNATURE_MOVES found this inexpressible — "no action cuts on a slant,
+    # and the only construction plane either cheatsheet teaches is
+    # setByOffset" — so a slanted top or a wedged foot was reachable by
+    # neither an action nor a taught recipe.
+    #
+    # TWO is a plane that cut the block into pieces rather than trimming it,
+    # which is what a wedge narrower than the body does at one end.
+    #
+    # The two cuts do not meet: the block runs z 0..80, the first takes the
+    # top off above z 63.6..76.4 and the second the foot off below z 14.6..25.4.
+    # They tilt about DIFFERENT axes, so a template that sketched both on the
+    # same plane builds the second one across the block instead of along it.
+    ("a block trimmed on a slant: a leaning top, then a wedged foot", 1, [
+        ("extrude_rectangle", {"body_name": "Block", "length_mm": 60,
+                               "width_mm": 40, "height_mm": 80}),
+        ("angled_cut", {"body_name": "Block", "center_z_mm": 70,
+                        "angle_deg": 12, "tilt_about": "y",
+                        "keep": "below"}),
+        # Keeping the side ABOVE is what makes a wedged foot rather than a
+        # slanted top, and it is the branch that puts the cutter underneath
+        # the part instead of over it.
+        ("angled_cut", {"body_name": "Block", "center_z_mm": 20,
+                        "angle_deg": 15, "tilt_about": "x",
+                        "keep": "above"}),
+    ]),
 ]
 
 

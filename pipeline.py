@@ -1290,8 +1290,14 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     # not meeting the body are what this section exists for, so the bar for
     # dropping it is correspondingly high.
     "attachment": (
+        # `radial_ribs` joins its ribs to the body with a boolean, and buries
+        # their feet a millimetre into the surface for exactly the reason this
+        # section states: two solids that merely touch are two solids. A plan
+        # standing ribs on a boss is doing an attachment whether it says so or
+        # not, so the section stays.
         frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
-                   "pin_socket", "flute_band", "make_component", "joint"}),
+                   "pin_socket", "flute_band", "make_component", "joint",
+                   "radial_ribs"}),
         ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
          "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
          "overlap", "sweep", "loft", "graft", "mount")),
@@ -1305,10 +1311,13 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     "cutting": (
         frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
                    "face_pocket", "slot_cut", "groove", "flute_band",
-                   "emboss_text", "shell_body", "pin_socket"}),
+                   "emboss_text", "shell_body", "pin_socket",
+                   "perforate_surface", "radial_ribs", "angled_cut"}),
         ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
          "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
-         "notch", "channel", "relief", "counterbore", "chamfer")),
+         "notch", "channel", "relief", "counterbore", "chamfer",
+         "perforat", "vent", "pierce", "grille", "grill", "colander",
+         "strain", "trim", "bevel", "wedge", "slant", "angled", "incline")),
     # MIXING ARCS INTO A CLOSED LOOP, and the three loop helpers under it.
     #
     # The whole block is about drawing a CURVED outline by hand, and a mug
@@ -3481,8 +3490,9 @@ _STRATEGY_LADDER = (
     "questions get almost any of them apart:\n"
     "  1. WHAT IS THE VOID? Model the empty space as its own solid and cut it "
     "away, instead of trying to remove material in place.\n"
-    "  2. WHAT IS THE COMPLEMENT? Nothing here cuts on a slant, so an inclined "
-    "or dished face is built as the WEDGE standing above it and subtracted.\n"
+    "  2. WHAT IS THE COMPLEMENT? A dished or scalloped face is built as the "
+    "WEDGE standing above it and subtracted; a plain slanted trim of the "
+    "whole body is the `angled_cut` action.\n"
     "  3. WHICH TWO SIMPLE SOLIDS IS THIS THE UNION OF? Two overlapping "
     "primitives joined are far more reliable than one clever profile — and "
     "they must OVERLAP, not merely touch.\n"
@@ -3921,11 +3931,24 @@ def run_builder(
             # and `unknown_action` is the deliberate way to escalate.
             close = fusion_actions.suggest(action_id)
             hint = f" Did you mean `{close[0]}`?" if close else ""
+            # THE DIAGNOSIS ONLY, AND NOT THE LIST. This used to append every
+            # id in the catalog, which put the message past
+            # `llm.ERROR_PREVIEW_CHARS` — and `_condense_error` truncates from
+            # the FRONT, because a Fusion traceback carries its meaning at the
+            # end. So the builder was handed `...(truncated) mean
+            # `shell_body`? The actions are: user_parameters, ...`: the one
+            # sentence saying what was wrong with its call, and the
+            # suggestion, both cut off, and the least useful part kept in
+            # full. It grew past the limit when the catalog reached 32 and
+            # would have gone unnoticed but for a check that reads the real
+            # prompt. The list was redundant anyway — `builder_view` renders
+            # the whole index into every builder prompt and CLAUDE.md is
+            # explicit that the index is never dropped.
             message = (
-                f"{where}There is no action `{action_id}`.{hint} The actions are: "
-                + ", ".join(fusion_actions.ids())
-                + ". If the plan genuinely needs an operation none of these "
-                + "perform, call unknown_action so the planner can revise it.")
+                f"{where}There is no action `{action_id}`.{hint} The catalog "
+                f"index in your instructions above lists every action there "
+                f"is. If the plan genuinely needs an operation none of them "
+                f"perform, call unknown_action so the planner can revise it.")
             steps.append({"tool": "run_action", "thought": thought,
                           "status": "failure", "error": message,
                           "preflight": True})

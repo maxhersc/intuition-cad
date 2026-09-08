@@ -160,6 +160,30 @@ SAMPLE = {
     # that patterned once whatever it was asked renders the same result.
     "pattern_circular": {"body_name": "Foot", "count": 3, "axis": "z",
                          "angle_deg": 360},
+    # A TAPERED band, and more than one ring. On a straight side the surface
+    # normal is radial and a template that drilled radially renders exactly
+    # the same two points, so a cylindrical sample would leave the one piece
+    # of arithmetic this action exists for unexercised. rings=2 does the same
+    # for a template that ignored the slot.
+    "perforate_surface": {"body_name": "Dome", "hole_dia_mm": 4, "count": 8,
+                          "from_z_mm": 20, "to_z_mm": 60,
+                          "surface_dia_bottom_mm": 80,
+                          "surface_dia_top_mm": 60, "depth_mm": 5,
+                          "rings": 2, "through": "yes"},
+    # A TAPERED boss, and a rib that fades out at ONE end. On a straight side
+    # the normal is radial and a template that stood the rib radially renders
+    # the same outline; with both heights equal, one that ignored the
+    # converging half renders it too.
+    "radial_ribs": {"body_name": "Boss", "count": 6, "from_z_mm": 0,
+                    "to_z_mm": 40, "surface_dia_bottom_mm": 50,
+                    "surface_dia_top_mm": 30, "thickness_mm": 3,
+                    "height_bottom_mm": 8, "height_top_mm": 0,
+                    "operation": "raise"},
+    # A body that is NOT square in plan (60 x 40), so a template that measured
+    # the wedge's width off the wrong axis renders a different number, and a
+    # real angle through a height inside the body.
+    "angled_cut": {"body_name": "Cup", "center_z_mm": 70, "angle_deg": 12,
+                   "tilt_about": "y", "keep": "below"},
 }
 
 
@@ -5641,4 +5665,1003 @@ check("  ...and the single-solid prompt is otherwise a real builder prompt",
       "otherwise the check above is silent for the wrong reason")
 
 
-raise SystemExit(report(min_checks=440))
+# ═══════════════════════════════════════════════════════════════════════════
+section("perforate_surface — the holes nothing could put in a round side")
+# ═══════════════════════════════════════════════════════════════════════════
+# `hole` and `face_pocket` both need a FLAT face to sketch on, and a solid of
+# revolution has none on its side — CLAUDE.md states that limit outright. So a
+# colander, a shaker top, a watering-can rose and a vented dome were all
+# equally out of reach, and the gap is a whole class of object rather than one
+# design.
+#
+# The arithmetic is EXECUTED rather than read. Every path line the template
+# draws is captured, so where each hole is aimed is asserted against the number
+# the geometry actually requires — not against the comment claiming it.
+
+
+class _NoShells:
+    """A body whose shell count cannot be read.
+
+    `GENUS_FN` guards this same access and falls back to 1, because a member
+    documented on one Fusion build is missing on another. The template's own
+    read has to degrade too, and this is what proves it does.
+    """
+
+    @property
+    def count(self):
+        raise RuntimeError("3 : property not supported on this build")
+
+
+def _run_perf(args_over=None, *, r_actual_mm=42.5, z_range=(0.0, 95.0),
+              volumes=(120000.0, 110000.0), genus=(0, 16), shells=(1, 1),
+              bodies=(1, 1), pattern_yield=None, shells_readable=True):
+    """Execute the rendered template against a stub Fusion.
+
+    Returns (path lines, section circles, printed lines, per-cut tool counts,
+    error) — the drilling direction is read off the LINES, which is the one
+    thing that separates a hole along the surface normal from a radial one.
+    """
+    args = {**SAMPLE["perforate_surface"], **(args_over or {})}
+    lines, circles, printed, combined = [], [], [], []
+    made = {"n": 0}
+
+    class Box:
+        minPoint = _Stub()
+        maxPoint = _Stub()
+
+    box = Box()
+    box.minPoint.x = box.minPoint.y = -r_actual_mm / 10.0
+    box.maxPoint.x = box.maxPoint.y = r_actual_mm / 10.0
+    box.minPoint.z, box.maxPoint.z = z_range[0] / 10.0, z_range[1] / 10.0
+
+    class Faces:
+        """Iterable AND countable — `_genus_of` needs both off one object."""
+
+        def __init__(self, loops, how_many):
+            face = _Stub()
+            face.loops.count = loops
+            self._items = [face]
+            self.count = how_many
+
+        def __iter__(self):
+            return iter(self._items)
+
+    def _brep(g, s):
+        # Euler-Poincare read BACKWARDS, so `_genus_of` in the template
+        # computes the genus rather than being handed it: it solves
+        # 2G = 2S - (V - E + 2F - L), so L = 2G - 2S + V - E + 2F.
+        v, e, f = 8, 12, 6
+        b = _Stub()
+        b.vertices.count, b.edges.count = v, e
+        b.shells.count = s
+        b.faces = Faces(2 * g - 2 * s + v - e + 2 * f, f)
+        return b
+
+    vols = iter(list(volumes) + [volumes[-1]] * 8)
+
+    class Body:
+        def __init__(self, which=0, name=None):
+            self.name = name if name is not None else args["body_name"]
+            self.boundingBox = box
+            src = _brep(genus[which], shells[which])
+            self.vertices, self.edges = src.vertices, src.edges
+            self.faces = src.faces
+            self.shells = src.shells if shells_readable else _NoShells()
+
+        @property
+        def physicalProperties(self):
+            p = _Stub()
+            p.volume = next(vols) / 1000.0
+            return p
+
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+    looked = {"n": 0}
+    loose = []
+
+    class Bodies:
+        def __iter__(self):
+            return iter([Body(0)] + list(loose))
+
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, name):
+            # The FIRST lookup is the body as it was; every later one is the
+            # body after a cut, which is what the guards read.
+            looked["n"] += 1
+            return Body(1 if looked["n"] > 1 else 0, name)
+
+    class Lines:
+        def addByTwoPoints(self, a, b):
+            lines.append((a, b))
+            point = _Stub()
+            point.worldGeometry = a
+            drawn = _Stub()
+            drawn.startSketchPoint = point
+            return drawn
+
+    class Circles:
+        def addByCenterRadius(self, centre, radius):
+            circles.append((centre, radius))
+
+    class Sketch:
+        def __init__(self):
+            self.sketchCurves = _Stub()
+            self.sketchCurves.sketchLines = Lines()
+            self.sketchCurves.sketchCircles = Circles()
+            self.profiles = _Stub()
+
+        def modelToSketchSpace(self, point):
+            return point
+
+    class Sketches:
+        def add(self, _plane):
+            return Sketch()
+
+    class Sweeps:
+        def createInput(self, _prof, _path, _op):
+            return _Stub()
+
+        def add(self, _inp):
+            made["n"] += 1
+            body = Body(0, f"Cutter{made['n']}")
+            loose.append(body)
+            feature = _Stub()
+            feature.bodies.item = lambda _i: body
+            return feature
+
+    class Patterns:
+        def createInput(self, _ents, _axis):
+            return _Stub()
+
+        def add(self, _inp):
+            copies = (pattern_yield if pattern_yield is not None
+                      else int(args["count"]))
+            for _ in range(copies - 1):
+                made["n"] += 1
+                loose.append(Body(0, f"Copy{made['n']}"))
+            return _Stub()
+
+    class Combines:
+        def createInput(self, _target, tools):
+            inp = _Stub()
+            inp._tools = tools
+            return inp
+
+        def add(self, inp):
+            combined.append(len(inp._tools._items))
+            loose.clear()
+            return _Stub()
+
+    class Collection:
+        def __init__(self):
+            self._items = []
+
+        def add(self, item):
+            self._items.append(item)
+
+    adsk = _Stub()
+    adsk.core.ObjectCollection.create = Collection
+    adsk.core.ValueInput.createByReal = lambda v: ("real", v)
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.sketches = Sketches()
+    root.features.createPath = lambda curve, *a: ("path", curve)
+    root.features.sweepFeatures = Sweeps()
+    root.features.circularPatternFeatures = Patterns()
+    root.features.combineFeatures = Combines()
+
+    env = {
+        "root": root, "adsk": adsk,
+        "p3d": lambda x, y: (x, y),
+        "mm": lambda v: v / 10.0,
+        "val_mm": lambda v: v,
+        "val_deg": lambda v: v,
+        "profile_of": lambda sk, *a: sk,
+        "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
+    }
+    code = fusion_actions.render(fusion_actions.get("perforate_surface"), args)
+    try:
+        exec(compile(code, "<perforate>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return lines, circles, printed, combined, exc
+    return lines, circles, printed, combined, None
+
+
+# — THE DRILLING DIRECTION, which is the whole of this action's arithmetic.
+#   The sample band runs Ø80 at z=20 to Ø60 at z=60, so the silhouette is
+#   (dr, dz) = (-10, 40) and the OUTWARD normal is (40, 10)/sqrt(1700) —
+#   tilted UP, because a surface that narrows going up leans its normal
+#   upward. A radial hole would leave z alone, which is what the second
+#   assertion below separates.
+_SLANT = _math.hypot(-10.0, 40.0)
+_NR, _NZ = 40.0 / _SLANT, 10.0 / _SLANT
+_lines, _circles, _printed, _cuts, _err = _run_perf()
+check("the tapered through-field builds without raising", _err is None,
+      f"{_err}")
+check("...one path line per ring, not per hole — the rest are patterned",
+      len(_lines) == 2, f"{len(_lines)}")
+check("...and one cut per ring, each consuming every cutter in it",
+      _cuts == [8, 8], f"{_cuts}")
+
+# The rings sit at the interior thirds of the band, so neither lands on an
+# edge where the stated surface runs out.
+_ring_r = [40.0 - 10.0 / 3.0, 40.0 - 20.0 / 3.0]
+_ring_z = [20.0 + 40.0 / 3.0, 20.0 + 80.0 / 3.0]
+_want_start = [(r + _NR, -(z + _NZ)) for r, z in zip(_ring_r, _ring_z)]
+_want_end = [(r - 5.0 * _NR, -(z - 5.0 * _NZ))
+             for r, z in zip(_ring_r, _ring_z)]
+check("...each hole is AIMED ALONG THE SURFACE NORMAL, not radially",
+      len(_lines) == 2
+      and all(abs(_lines[i][0][0] - _want_start[i][0]) < 1e-9
+              and abs(_lines[i][1][0] - _want_end[i][0]) < 1e-9
+              for i in range(2)), f"{_lines}")
+check("...which MOVES IN Z along the hole — a radial drill would not",
+      len(_lines) == 2
+      and all(abs(_lines[i][0][1] - _want_start[i][1]) < 1e-9
+              and abs(_lines[i][1][1] - _want_end[i][1]) < 1e-9
+              for i in range(2))
+      and all(abs(_lines[i][0][1] - _lines[i][1][1]) > 1.0 for i in range(2)),
+      f"{_lines}")
+# ON xZ, SKETCH-Y RUNS DOWNWARD, so a hole in a band at z=33..47 is sketched
+# at NEGATIVE y. Positive values build the cutters under the body — the defect
+# `revolve_profile` and `sweep_handle` each shipped with.
+check("...and the xZ sketch runs Y downward, as the convention requires",
+      len(_lines) == 2
+      and all(pt[1] < 0 for line in _lines for pt in line), f"{_lines}")
+check("...the section circle takes the hole's RADIUS through mm() once",
+      len(_circles) == 2 and all(abs(c[1] - 0.2) < 1e-12 for c in _circles),
+      f"{_circles}")
+check("...and it is centred on the path's own start point",
+      len(_circles) == 2
+      and all(_circles[i][0] == _lines[i][0] for i in range(2)),
+      f"{_circles[:1]}")
+
+# — THE GENUS IS THE PER-HOLE CHECK. A field where one hole stopped inside the
+#   wall still removes material, still leaves one body and still prints a
+#   healthy volume drop. Nothing else in this system can see it.
+_, _, _, _, _err = _run_perf(genus=(0, 15))
+check("a through field one hole short is REFUSED",
+      _err is not None and "moved by 15" in str(_err), f"{_err}")
+check("  ...and the message names the depth as the lever",
+      _err is not None and "depth_mm" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf(genus=(0, 17))
+check("  ...and so is a field that opened MORE passages than it drilled",
+      _err is not None and "running into each other" in str(_err), f"{_err}")
+# The one hole that first opens a sealed cavity merges two shells rather than
+# adding a handle, so the shell drop is subtracted. Without that, every vented
+# sealed box would be reported one hole short.
+_, _, _, _, _err = _run_perf(genus=(0, 15), shells=(2, 1))
+check("  ...but a sealed cavity's first hole is a shell merge, not a miss",
+      _err is None, f"{_err}")
+
+# — A BODY WHOSE SHELL COUNT CANNOT BE READ still gets a check, just a weaker
+#   one. `GENUS_FN` guards the same access and falls back to 1 rather than
+#   raising, and a bare read here would kill the action at the point where
+#   every other check in it degrades to silence. What cannot be stated without
+#   it is the EXACT delta, since a field opening a sealed cavity spends its
+#   first hole merging shells rather than adding a handle — so demanding
+#   `delta == holes` there would fail every vented sealed box.
+_, _, _, _, _err = _run_perf(genus=(0, 16), shells_readable=False)
+check("a body whose shell count cannot be read does not kill the action",
+      _err is None, f"{_err}")
+_, _, _, _, _err = _run_perf(genus=(0, 15), shells_readable=False)
+check("  ...and the exact count is not demanded, since it cannot be stated",
+      _err is None, f"{_err}")
+_, _, _, _, _err = _run_perf(genus=(0, 0), shells_readable=False)
+check("  ...but a field that opened NO passage at all is still REFUSED",
+      _err is not None and "did not move" in str(_err), f"{_err}")
+check("  ...naming the depth, which is the only lever that fixes it",
+      _err is not None and "depth_mm" in str(_err), f"{_err}")
+
+# — THE PATTERN'S EXACT COUNT, checked BEFORE the cut. This installation's
+#   RECTANGULAR pattern returns 6 elements for a 2x1 request, so a ring of six
+#   drilled where eight were planned is a real outcome here.
+_, _, _, _cuts, _err = _run_perf(pattern_yield=6)
+check("a pattern that returned the wrong number of cutters is REFUSED",
+      _err is not None and "left 6" in str(_err), f"{_err}")
+check("  ...before anything is cut, while the part is still untouched",
+      _cuts == [], f"{_cuts}")
+check("  ...and it says NOT to compensate by asking for another number",
+      _err is not None and "Do NOT compensate" in str(_err), f"{_err}")
+
+# — a blind dimple must change no topology, and is checked on VOLUME instead,
+#   since the genus cannot see a blind hole that grazed the surface.
+_, _, _, _, _err = _run_perf({"through": "no"}, genus=(0, 0),
+                             volumes=(120000.0, 118000.0))
+check("a blind field that changed no topology is accepted",
+      _err is None, f"{_err}")
+_, _, _, _, _err = _run_perf({"through": "no"}, genus=(0, 16))
+check("  ...and one that came out of the far side is REFUSED",
+      _err is not None and "came out of the far side" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf({"through": "no"}, genus=(0, 0),
+                             volumes=(120000.0, 119900.0))
+check("  ...as is one that removed a fraction of what it describes",
+      _err is not None and "cutting air" in str(_err), f"{_err}")
+
+# — the two spacing refusals, at the exact radius and slant the sample gives.
+#   Both are exact arithmetic rather than thresholds: n circles on a circle of
+#   radius r sit 2*r*sin(pi/n) apart, and that is `flute_band`'s own formula.
+_, _circles, _, _, _err = _run_perf({"count": 48})
+check("holes that would run into each other around the ring are REFUSED",
+      _err is not None and "run into each other" in str(_err), f"{_err}")
+check("  ...before a single cutter is built",
+      _circles == [], f"{len(_circles)} drawn")
+_, _, _, _, _err = _run_perf({"count": 47}, genus=(0, 94))
+check("  ...and the count one below the arithmetic bound still builds",
+      _err is None, f"{_err}")
+_, _circles, _, _, _err = _run_perf({"rings": 10}, genus=(0, 80))
+check("rings closer together than one hole is wide are REFUSED",
+      _err is not None and "run into each other" in str(_err), f"{_err}")
+check("  ...also before anything is built", _circles == [], f"{_circles}")
+_, _, _, _, _err = _run_perf({"rings": 9}, genus=(0, 72))
+check("  ...and the ring count one below the bound still builds",
+      _err is None, f"{_err}")
+
+# — the refusals that keep a field on the material at all.
+_, _, _, _, _err = _run_perf({"from_z_mm": 200, "to_z_mm": 240})
+check("a band off the end of the body is REFUSED",
+      _err is not None and "lies outside" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf({"surface_dia_bottom_mm": 200})
+check("a stated diameter wider than the body ever is, is REFUSED",
+      _err is not None and "never wider than" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf({"depth_mm": 60})
+check("a depth that reaches the axis is REFUSED",
+      _err is not None and "reaches the axis" in str(_err), f"{_err}")
+check("  ...naming depth as measured from the SURFACE inward",
+      _err is not None and "from the surface INWARD" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf({"to_z_mm": 10})
+check("a band with no height is REFUSED",
+      _err is not None and "no height at all" in str(_err), f"{_err}")
+
+# — the two ceilings. Each hole is its own solid and its own solve, so a plan
+#   asking for hundreds spends the build's remaining clock inside one script.
+_, _, _, _, _err = _run_perf({"count": 0})
+check("a ring of no holes is REFUSED", _err is not None, f"{_err}")
+_, _, _, _, _err = _run_perf({"rings": 13})
+check("more than twelve rings is REFUSED",
+      _err is not None and "rings is 1 to 12" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf({"count": 64, "rings": 3, "hole_dia_mm": 0.5})
+check("more than 128 holes in one call is REFUSED",
+      _err is not None and "128 is the ceiling" in str(_err), f"{_err}")
+
+# — a single hole needs no pattern at all, which is the case `hole` and
+#   `face_pocket` could not reach on a round side either.
+_lines, _, _, _cuts, _err = _run_perf({"count": 1, "rings": 1}, genus=(0, 1))
+check("one hole on a curved face builds with no pattern",
+      _err is None and _cuts == [1], f"{_err} {_cuts}")
+check("  ...and a single ring lands at the middle of the stated band",
+      len(_lines) == 1
+      and abs(-_lines[0][0][1] - (40.0 + _NZ)) < 1e-9, f"{_lines}")
+
+# — a STRAIGHT side is the other half of the class, and the normal there is
+#   radial: z must not move along the hole. This is the case a template that
+#   hardcoded a tilt would get wrong.
+_lines, _, _, _, _err = _run_perf(
+    {"surface_dia_bottom_mm": 80, "surface_dia_top_mm": 80, "rings": 1},
+    genus=(0, 8))
+check("a straight side drills radially — z does not move along the hole",
+      _err is None and len(_lines) == 1
+      and abs(_lines[0][0][1] - _lines[0][1][1]) < 1e-12, f"{_err} {_lines}")
+
+# — the two guards that read the design AFTER the cut.
+_, _, _, _, _err = _run_perf(volumes=(120000.0, 120000.0))
+check("a field that removed nothing at all is REFUSED",
+      _err is not None and "removed no material" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_perf(bodies=(1, 2))
+check("a cutter still loose in the design afterwards is REFUSED",
+      _err is not None and "still loose" in str(_err), f"{_err}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("radial_ribs — the fin that fades to nothing at one end")
+# ═══════════════════════════════════════════════════════════════════════════
+# `flute_band` runs N flutes of CONSTANT section across a band, so ribs that
+# narrow toward one end — heat-sink fins, a gusset on a tapered boss, spikes
+# converging on an apex — were not expressible: a constant-section flute run
+# to an apex has to overlap its neighbours before it gets there.
+#
+# A rib here is a fin standing in the MERIDIAN plane whose height is stated at
+# each end, and 0 at one end is what "radiating from the apex" actually is.
+# The outline is captured and asserted against the geometry, not read.
+
+
+def _run_ribs(args_over=None, *, r_actual_mm=25.0, z_range=(0.0, 40.0),
+              volumes=(50000.0, 56000.0), genus=(0, 0), bodies=(1, 1),
+              pattern_yield=None, rib_thickness=None):
+    """Execute the rendered template against a stub Fusion.
+
+    Returns (outlines, plane offsets, printed, tools combined, error). The
+    OUTLINE is what separates a rib stood along the surface normal from one
+    stood radially, and a converging rib from a parallel-sided one.
+    """
+    args = {**SAMPLE["radial_ribs"], **(args_over or {})}
+    outlines, offsets, printed, combined = [], [], [], []
+    made = {"n": 0}
+
+    class Box:
+        def __init__(self, x=0.0, y=0.0, z=0.0):
+            self.minPoint, self.maxPoint = _Stub(), _Stub()
+            self.minPoint.x = self.minPoint.y = -x
+            self.maxPoint.x = self.maxPoint.y = x
+            self.minPoint.z, self.maxPoint.z = 0.0, z
+
+    box = Box(r_actual_mm / 10.0, 0.0, z_range[1] / 10.0)
+    box.minPoint.z = z_range[0] / 10.0
+
+    class Faces:
+        def __init__(self, loops, how_many):
+            face = _Stub()
+            face.loops.count = loops
+            self._items = [face]
+            self.count = how_many
+
+        def __iter__(self):
+            return iter(self._items)
+
+    def _brep(g):
+        # Euler-Poincare read BACKWARDS, so `_genus_of` computes the genus
+        # rather than being handed it: L = 2G - 2S + V - E + 2F.
+        v, e, f, s = 8, 12, 6, 1
+        b = _Stub()
+        b.vertices.count, b.edges.count = v, e
+        b.shells.count = s
+        b.faces = Faces(2 * g - 2 * s + v - e + 2 * f, f)
+        return b
+
+    vols = iter(list(volumes) + [volumes[-1]] * 8)
+
+    class Body:
+        def __init__(self, which=0, name=None):
+            self.name = name if name is not None else args["body_name"]
+            self.boundingBox = box
+            src = _brep(genus[which])
+            self.vertices, self.edges = src.vertices, src.edges
+            self.faces, self.shells = src.faces, src.shells
+
+        @property
+        def physicalProperties(self):
+            p = _Stub()
+            p.volume = next(vols) / 1000.0
+            return p
+
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+    looked = {"n": 0}
+    loose = []
+
+    class Bodies:
+        def __iter__(self):
+            return iter([Body(0)] + list(loose))
+
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, name):
+            looked["n"] += 1
+            return Body(1 if looked["n"] > 1 else 0, name)
+
+    class Sketch:
+        def __init__(self, offset):
+            self.offset = offset
+            self.profiles = _Stub()
+
+        def modelToSketchSpace(self, point):
+            # The identity, in cm: the template hands world millimetres in
+            # through p3d and multiplies by 10 on the way out, so a sketch
+            # that simply passes the point through returns the outline in the
+            # meridian's own (x, z) — which is what the assertions read.
+            q = _Stub()
+            q.x, q.y = point[0] / 10.0, point[2] / 10.0
+            return q
+
+    class Planes:
+        def createInput(self):
+            inp = _Stub()
+            inp.setByOffset = lambda _plane, value: offsets.append(value)
+            return inp
+
+        def add(self, _inp):
+            return ("plane", offsets[-1])
+
+    class Sketches:
+        def add(self, plane):
+            return Sketch(plane[1] if isinstance(plane, tuple) else None)
+
+    class Lofts:
+        def createInput(self, _op):
+            inp = _Stub()
+            inp.loftSections = _Stub()
+            inp.loftSections.add = lambda p: None
+            return inp
+
+        def add(self, _inp):
+            made["n"] += 1
+            rib = Body(0, f"Rib{made['n']}")
+            thick = (rib_thickness if rib_thickness is not None
+                     else float(args["thickness_mm"]))
+            rib.boundingBox = _Stub()
+            rib.boundingBox.minPoint.y = -thick / 20.0
+            rib.boundingBox.maxPoint.y = thick / 20.0
+            loose.append(rib)
+            feature = _Stub()
+            feature.bodies.item = lambda _i: rib
+            return feature
+
+    class Patterns:
+        def createInput(self, _ents, _axis):
+            return _Stub()
+
+        def add(self, _inp):
+            copies = (pattern_yield if pattern_yield is not None
+                      else int(args["count"]))
+            for _ in range(copies - 1):
+                made["n"] += 1
+                loose.append(Body(0, f"Copy{made['n']}"))
+            return _Stub()
+
+    class Combines:
+        def createInput(self, _target, tools):
+            inp = _Stub()
+            inp._tools = tools
+            return inp
+
+        def add(self, inp):
+            combined.append(len(inp._tools._items))
+            loose.clear()
+            return _Stub()
+
+    class Collection:
+        def __init__(self):
+            self._items = []
+
+        def add(self, item):
+            self._items.append(item)
+
+    adsk = _Stub()
+    adsk.core.ObjectCollection.create = Collection
+    adsk.core.ValueInput.createByReal = lambda v: ("real", v)
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.sketches = Sketches()
+    root.constructionPlanes = Planes()
+    root.features.loftFeatures = Lofts()
+    root.features.circularPatternFeatures = Patterns()
+    root.features.combineFeatures = Combines()
+
+    env = {
+        "root": root, "adsk": adsk,
+        "p3d": lambda x, y, z=None: (x, y, z),
+        "mm": lambda v: v / 10.0,
+        "val_mm": lambda v: v,
+        "val_deg": lambda v: v,
+        "poly": lambda sk, pts: outlines.append(list(pts)),
+        "profile_of": lambda sk, *a: sk,
+        "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
+    }
+    code = fusion_actions.render(fusion_actions.get("radial_ribs"), args)
+    try:
+        exec(compile(code, "<ribs>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return outlines, offsets, printed, combined, exc
+    return outlines, offsets, printed, combined, None
+
+
+# — THE OUTLINE. The sample boss runs Ø50 at z=0 to Ø30 at z=40, so the
+#   silhouette is (dr, dz) = (-10, 40) and the OUTWARD normal is
+#   (40, 10)/sqrt(1700) — tilted UP, because a surface narrowing as it rises
+#   leans its normal upward. A rib stood RADIALLY would leave z alone.
+_S = _math.hypot(-10.0, 40.0)
+_NR, _NZ = 40.0 / _S, 10.0 / _S
+_outlines, _offsets, _printed, _cuts, _err = _run_ribs()
+check("the converging rib ring builds without raising", _err is None, f"{_err}")
+check("...one outline per SIDE of the rib, lofted between them",
+      len(_outlines) == 2, f"{len(_outlines)}")
+check("...and the two sides sit half a thickness either side of xZ",
+      sorted(_offsets) == [-1.5, 1.5], f"{_offsets}")
+check("...one combine, consuming every rib in the ring", _cuts == [6], f"{_cuts}")
+
+# feet buried 1 mm INTO the material, tips standing the stated height proud.
+_want = [(25.0 - _NR, 0.0 - _NZ), (15.0 - _NR, 40.0 - _NZ),
+         (15.0 + 0.0 * _NR, 40.0 + 0.0 * _NZ), (25.0 + 8.0 * _NR, 0.0 + 8.0 * _NZ)]
+check("...the rib stands ALONG THE SURFACE NORMAL, not radially",
+      len(_outlines) == 2
+      and all(abs(_outlines[0][i][0] - _want[i][0]) < 1e-9 for i in range(4)),
+      f"{_outlines[:1]}")
+check("...which moves the outline in Z — a radial fin would not",
+      len(_outlines) == 2
+      and all(abs(_outlines[0][i][1] - _want[i][1]) < 1e-9 for i in range(4)),
+      f"{_outlines[:1]}")
+check("...both sides carry the SAME outline, so the loft is a prism",
+      len(_outlines) == 2
+      and all(abs(_outlines[0][i][j] - _outlines[1][i][j]) < 1e-12
+              for i in range(4) for j in range(2)), f"{_outlines}")
+# THE CONVERGING END. height_top_mm is 0, so the tip lands exactly ON the
+# stated surface at z=40 — the rib fades into the body there rather than
+# stopping in a step. That is the whole capability `flute_band` lacks.
+check("...a 0 mm end puts the tip exactly on the surface — it FADES OUT",
+      len(_outlines) == 2 and abs(_outlines[0][2][0] - 15.0) < 1e-9
+      and abs(_outlines[0][2][1] - 40.0) < 1e-9, f"{_outlines[0][2]}")
+check("...while the other end stands its full height proud",
+      len(_outlines) == 2
+      and abs(_math.hypot(_outlines[0][3][0] - 25.0,
+                          _outlines[0][3][1] - 0.0) - 8.0) < 1e-9,
+      f"{_outlines[0][3]}")
+# THE FEET ARE BURIED, which is `ATTACHMENT`'s rule: two solids that do not
+# share a volume are two solids, and a join between them leaves both and
+# reports success. A foot placed exactly ON the surface is that case.
+check("...and the feet are buried INSIDE the surface so the join can fuse",
+      len(_outlines) == 2
+      and abs(_math.hypot(_outlines[0][0][0] - 25.0,
+                          _outlines[0][0][1] - 0.0) - 1.0) < 1e-9,
+      f"{_outlines[0][0]}")
+
+# — A CUT RUNS THE OTHER WAY, and it is the same four points with the normal
+#   reversed: the feet stand clear of the surface so the cutter certainly
+#   breaks it, and the tips reach the stated depth inside.
+_outlines, _, _, _, _err = _run_ribs({"operation": "cut"},
+                                     volumes=(50000.0, 46000.0))
+check("a cut ring of grooves builds", _err is None, f"{_err}")
+check("...with the feet standing OUTSIDE the surface, not buried in it",
+      len(_outlines) == 2
+      and abs(_math.hypot(_outlines[0][0][0] - 25.0,
+                          _outlines[0][0][1] - 0.0) - 1.0) < 1e-9
+      and _outlines[0][0][0] > 25.0, f"{_outlines[0][0]}")
+check("...and the deep end reaching INTO the material",
+      len(_outlines) == 2 and _outlines[0][3][0] < 25.0, f"{_outlines[0][3]}")
+
+# — THE THICKNESS IS READ BACK OFF THE RIB. A plane offset the wrong way, or a
+#   loft that matched the two outlines across a twist, both build cleanly.
+_, _, _, _, _err = _run_ribs(rib_thickness=1.5)
+check("a rib that came out half as thick as asked is REFUSED",
+      _err is not None and "1.50 mm thick" in str(_err), f"{_err}")
+check("  ...and the message points at the loft, not at the arithmetic",
+      _err is not None and "not the arithmetic" in str(_err), f"{_err}")
+
+# — the pattern's exact count, checked BEFORE the combine.
+_, _, _, _cuts, _err = _run_ribs(pattern_yield=18)
+check("a pattern that returned the wrong number of ribs is REFUSED",
+      _err is not None and "left 18" in str(_err), f"{_err}")
+check("  ...before anything is combined", _cuts == [], f"{_cuts}")
+
+# — the guards that read the design afterwards.
+_, _, _, _, _err = _run_ribs(bodies=(1, 4))
+check("ribs still loose after the join are REFUSED",
+      _err is not None and "SHARE A VOLUME" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"operation": "cut"}, bodies=(1, 4),
+                             volumes=(50000.0, 46000.0))
+check("  ...and the same count on a CUT reads as severing the part instead",
+      _err is not None and "cut" in str(_err) and "into pieces" in str(_err),
+      f"{_err}")
+_, _, _, _, _err = _run_ribs(volumes=(50000.0, 50000.0))
+check("a raise that added no material is REFUSED",
+      _err is not None and "added no material" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"operation": "cut"}, volumes=(50000.0, 50000.0))
+check("a cut that removed no material is REFUSED",
+      _err is not None and "removed no material" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"operation": "cut"}, volumes=(50000.0, 46000.0),
+                             genus=(0, 6))
+check("a groove cut clean through a hollow wall is REFUSED",
+      _err is not None and "opens a passage" in str(_err), f"{_err}")
+
+# — the refusals, every one of them before a single sketch is drawn.
+_outlines, _, _, _, _err = _run_ribs({"count": 40})
+check("ribs that would run into each other are REFUSED",
+      _err is not None and "run into each other" in str(_err), f"{_err}")
+check("  ...before anything is built", _outlines == [], f"{_outlines}")
+check("  ...and it names the narrow end as where they meet",
+      _err is not None and "converging rib is" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"height_bottom_mm": 0, "height_top_mm": 0})
+check("a rib standing 0 mm at BOTH ends is REFUSED",
+      _err is not None and "there is no rib" in str(_err), f"{_err}")
+check("  ...while saying that zero at ONE end is the point",
+      _err is not None and "Zero at ONE end" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"height_top_mm": -4})
+check("a negative height is REFUSED",
+      _err is not None and "neither can be negative" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"operation": "cut", "height_bottom_mm": 40})
+check("a groove deep enough to reach the axis is REFUSED",
+      _err is not None and "reaches the axis" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"from_z_mm": 200, "to_z_mm": 240})
+check("ribs off the end of the body are REFUSED",
+      _err is not None and "lie outside" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"surface_dia_bottom_mm": 400})
+check("a stated diameter wider than the body ever is, is REFUSED",
+      _err is not None and "never wider than" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"to_z_mm": -5})
+check("ribs with no length are REFUSED",
+      _err is not None and "no length at all" in str(_err), f"{_err}")
+_, _, _, _, _err = _run_ribs({"count": 0})
+check("a ring of no ribs is REFUSED",
+      _err is not None and "1 to 64" in str(_err), f"{_err}")
+
+# — a single fin needs no pattern, which is what a lone gusset is.
+_outlines, _, _, _cuts, _err = _run_ribs({"count": 1})
+check("one rib builds as a single fin, with no pattern",
+      _err is None and _cuts == [1], f"{_err} {_cuts}")
+
+# — a STRAIGHT side stands the rib radially, and z must not move.
+_outlines, _, _, _, _err = _run_ribs(
+    {"surface_dia_bottom_mm": 50, "surface_dia_top_mm": 50})
+check("on a straight side the rib stands radially — z does not move",
+      _err is None and len(_outlines) == 2
+      and abs(_outlines[0][0][1] - 0.0) < 1e-12
+      and abs(_outlines[0][3][1] - 0.0) < 1e-12, f"{_err} {_outlines[:1]}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("angled_cut — the slanted face nothing could reach")
+# ═══════════════════════════════════════════════════════════════════════════
+# CLAUDE.md's own audit of SIGNATURE_MOVES found this inexpressible: asked for
+# "a top face angled 10 deg", "no action cuts on a slant, and the only
+# construction plane either cheatsheet teaches is `setByOffset`". A chamfer
+# breaks an edge; this removes a whole corner of the part.
+#
+# The wedge outline is captured and asserted against the plane the caller
+# asked for, and the guard that reads the built face's own normal is driven
+# both ways.
+
+
+def _run_angled(args_over=None, *, box=(-30.0, 30.0, -20.0, 20.0, 0.0, 80.0),
+                volumes=(96000.0, 70000.0), bodies=(1, 1), face_off_deg=0.0,
+                planar=True, wedge_bodies=1):
+    """Execute the rendered template against a stub Fusion.
+
+    Returns (outlines, plane offsets, printed, error). The OUTLINE is what
+    says whether the cut plane really landed at the stated angle, and
+    `face_off_deg` tilts the built face to drive the read-back guard.
+    """
+    args = {**SAMPLE["angled_cut"], **(args_over or {})}
+    outlines, offsets, printed = [], [], []
+    made = {"n": 0}
+    x_lo, x_hi, y_lo, y_hi, z_lo, z_hi = box
+
+    class Plane:
+        """Stands in for adsk.core.Plane, which the template isinstance()s."""
+
+        def __init__(self, normal):
+            self.normal = normal
+
+    ang = math.radians(float(args["angle_deg"]) + face_off_deg)
+    if args.get("tilt_about", "y") == "y":
+        n = (-math.sin(ang), 0.0, math.cos(ang))
+    else:
+        n = (0.0, -math.sin(ang), math.cos(ang))
+    if args.get("keep", "below") == "above":
+        n = (-n[0], -n[1], -n[2])
+
+    class Face:
+        def __init__(self):
+            self.geometry = (Plane(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+                             if planar else _Stub())
+
+    class Body:
+        def __init__(self, which=0, name=None):
+            self.name = name if name is not None else args["body_name"]
+            bbox = _Stub()
+            bbox.minPoint.x, bbox.maxPoint.x = x_lo / 10.0, x_hi / 10.0
+            bbox.minPoint.y, bbox.maxPoint.y = y_lo / 10.0, y_hi / 10.0
+            bbox.minPoint.z, bbox.maxPoint.z = z_lo / 10.0, z_hi / 10.0
+            self.boundingBox = bbox
+            self.faces = [Face()]
+            self._which = which
+
+        @property
+        def physicalProperties(self):
+            p = _Stub()
+            p.volume = (volumes[0] if self._which == 0 else volumes[1]) / 1000.0
+            return p
+
+    counts = iter(list(bodies) + [bodies[-1]] * 8)
+    looked = {"n": 0}
+    loose = []
+
+    class Bodies:
+        def __iter__(self):
+            return iter([Body(0)] + list(loose))
+
+        @property
+        def count(self):
+            return next(counts)
+
+        def itemByName(self, name):
+            looked["n"] += 1
+            return Body(1 if looked["n"] > 1 else 0, name)
+
+    class Sketch:
+        def __init__(self):
+            self.profiles = _Stub()
+
+        def modelToSketchSpace(self, point):
+            # The identity, in cm: the template hands world millimetres in
+            # through p3d and multiplies by 10 on the way out, so the outline
+            # comes back in the world (u, z) the assertions read. Which world
+            # axis is `u` depends on tilt_about, so both are passed through.
+            q = _Stub()
+            q.x = (point[0] if args.get("tilt_about", "y") == "y"
+                   else point[1]) / 10.0
+            q.y = point[2] / 10.0
+            return q
+
+    class Planes:
+        def createInput(self):
+            inp = _Stub()
+            # BOTH halves recorded. Capturing only the distance made the
+            # choice of base plane invisible, and the mutation that always
+            # sketched on xZ was MISSED — the vacuity CLAUDE.md keeps
+            # recording, caught here by mutating rather than by reading.
+            inp.setByOffset = lambda plane, value: offsets.append((plane, value))
+            return inp
+
+        def add(self, _inp):
+            return _Stub()
+
+    class Sketches:
+        def add(self, _plane):
+            return Sketch()
+
+    class Lofts:
+        def createInput(self, _op):
+            inp = _Stub()
+            inp.loftSections = _Stub()
+            inp.loftSections.add = lambda p: None
+            return inp
+
+        def add(self, _inp):
+            for _ in range(wedge_bodies):
+                made["n"] += 1
+                loose.append(Body(0, f"Wedge{made['n']}"))
+            return _Stub()
+
+    class Combines:
+        def createInput(self, _target, _tools):
+            return _Stub()
+
+        def add(self, _inp):
+            loose.clear()
+            return _Stub()
+
+    class Collection:
+        def __init__(self):
+            self._items = []
+
+        def add(self, item):
+            self._items.append(item)
+
+    adsk = _Stub()
+    adsk.core.ObjectCollection.create = Collection
+    adsk.core.Plane = Plane
+
+    root = _Stub()
+    root.bRepBodies = Bodies()
+    root.sketches = Sketches()
+    root.constructionPlanes = Planes()
+    root.features.loftFeatures = Lofts()
+    root.features.combineFeatures = Combines()
+
+    env = {
+        "root": root, "adsk": adsk,
+        "p3d": lambda x, y, z=None: (x, y, z),
+        "mm": lambda v: v / 10.0,
+        "val_mm": lambda v: v,
+        "poly": lambda sk, pts: outlines.append(list(pts)),
+        "profile_of": lambda sk, *a: sk,
+        "print": lambda *a: printed.append(" ".join(str(x) for x in a)),
+    }
+    _run_angled.root = root
+    code = fusion_actions.render(fusion_actions.get("angled_cut"), args)
+    try:
+        exec(compile(code, "<angled>", "exec"), env)
+    except Exception as exc:                                     # noqa: BLE001
+        return outlines, offsets, printed, exc
+    return outlines, offsets, printed, None
+
+
+# — THE CUT PLANE. The sample trims a body spanning x -30..30 at 12 deg
+#   through z=70 on the axis, so with the 10 mm pad the outline's cut edge
+#   runs from (-40, 70 - 40 tan12) to (40, 70 + 40 tan12).
+_U = 40.0
+_RISE = _U * _math.tan(_math.radians(12.0))
+_outlines, _offsets, _printed, _err = _run_angled()
+check("the angled trim builds without raising", _err is None, f"{_err}")
+check("...one outline per side of the wedge, lofted between them",
+      len(_outlines) == 2, f"{len(_outlines)}")
+check("...the two sides straddle the origin, so the offset's SIGN is moot",
+      sorted(v for _, v in _offsets) == [-30.0, 30.0], f"{_offsets}")
+check("...measured off the xZ plane, which is the one the face tilts in",
+      len(_offsets) == 2
+      and all(pl is _run_angled.root.xZConstructionPlane for pl, _ in _offsets),
+      "a template that always sketches on xZ builds the wrong wedge for a "
+      "tilt about x, and nothing else here can see it")
+check("...and the cut edge really is at the stated angle",
+      len(_outlines) == 2
+      and abs(_outlines[0][0][1] - (70.0 - _RISE)) < 1e-9
+      and abs(_outlines[0][1][1] - (70.0 + _RISE)) < 1e-9,
+      f"{_outlines[:1]}")
+check("...passing through center_z_mm exactly on the axis",
+      len(_outlines) == 2
+      and abs((_outlines[0][0][1] + _outlines[0][1][1]) / 2.0 - 70.0) < 1e-9,
+      f"{_outlines[:1]}")
+# Keeping the side BELOW means the cutter is the half-space ABOVE, so its far
+# edge has to clear the top of the body AND both ends of the cut line.
+check("...and the wedge closes ABOVE the whole body when `below` survives",
+      len(_outlines) == 2
+      and _outlines[0][2][1] > max(80.0, 70.0 + _RISE)
+      and abs(_outlines[0][2][1] - _outlines[0][3][1]) < 1e-12,
+      f"{_outlines[:1]}")
+check("...spanning the body in u, with room either side",
+      len(_outlines) == 2 and abs(_outlines[0][0][0] + 40.0) < 1e-9
+      and abs(_outlines[0][1][0] - 40.0) < 1e-9, f"{_outlines[:1]}")
+check("...and both sides carry the SAME outline, so the loft is a prism",
+      len(_outlines) == 2
+      and all(abs(_outlines[0][i][j] - _outlines[1][i][j]) < 1e-12
+              for i in range(4) for j in range(2)), f"{_outlines}")
+
+# — keeping the side ABOVE puts the wedge underneath instead.
+_outlines, _, _, _err = _run_angled({"keep": "above"})
+check("keeping the side ABOVE closes the wedge below the body",
+      _err is None and len(_outlines) == 2
+      and _outlines[0][2][1] < min(0.0, 70.0 - _RISE), f"{_err}")
+
+# — tilting about X measures u along the body's Y instead, and the wedge is
+#   thick along X. The sample body is 60 wide and 40 deep, so the two swap.
+_outlines, _offsets, _, _err = _run_angled({"tilt_about": "x"})
+check("tilting about X runs the face along Y instead",
+      _err is None and len(_outlines) == 2
+      and abs(_outlines[0][1][0] - 30.0) < 1e-9, f"{_err} {_outlines[:1]}")
+check("  ...and the wedge is then thick along X",
+      sorted(v for _, v in _offsets) == [-40.0, 40.0], f"{_offsets}")
+check("  ...sketched on yZ, the plane a face tilting about X actually lies in",
+      len(_offsets) == 2
+      and all(pl is _run_angled.root.yZConstructionPlane for pl, _ in _offsets),
+      f"{_offsets}")
+
+# — THE ANGLE IS READ BACK OFF THE BUILT FACE. A plane offset the wrong way, a
+#   loft paired across a twist and a cutter that reached only part of the body
+#   all leave a part that lost material and is still one body.
+_, _, _printed, _err = _run_angled(face_off_deg=3.0)
+check("a face that landed 3 deg off what was asked is REFUSED",
+      _err is not None and "away from a face cut at" in str(_err), f"{_err}")
+check("  ...and the message says the material came off the wrong plane",
+      _err is not None and "not along the plane that was asked for" in str(_err),
+      f"{_err}")
+_, _, _, _err = _run_angled(face_off_deg=0.4)
+check("  ...while a face inside half a degree is accepted",
+      _err is None, f"{_err}")
+_, _, _, _err = _run_angled(planar=False)
+check("a part left with no flat face at all is REFUSED",
+      _err is not None and "no flat face at all" in str(_err), f"{_err}")
+
+# — the guards that read the design after the boolean.
+_, _, _, _err = _run_angled(volumes=(96000.0, 96000.0))
+check("a trim that removed nothing is REFUSED",
+      _err is not None and "removed nothing" in str(_err), f"{_err}")
+_, _, _, _err = _run_angled(bodies=(1, 2))
+check("a plane that cut the part into pieces is REFUSED",
+      _err is not None and "into separate pieces" in str(_err), f"{_err}")
+_, _, _, _err = _run_angled(wedge_bodies=2)
+check("a wedge that lofted into two solids is REFUSED",
+      _err is not None and "not 1" in str(_err), f"{_err}")
+
+# — the refusals, all of them before a single sketch is drawn.
+_outlines, _, _, _err = _run_angled({"angle_deg": 0})
+check("a 0 deg 'angled' cut is REFUSED, because the guard could not see it",
+      _err is not None and "flat trim" in str(_err), f"{_err}")
+check("  ...before anything is built", _outlines == [], f"{_outlines}")
+check("  ...and it names the actions that DO cut square",
+      _err is not None and "cut_pocket" in str(_err), f"{_err}")
+_, _, _, _err = _run_angled({"angle_deg": 85})
+check("a cut past 80 deg is REFUSED",
+      _err is not None and "past vertical" in str(_err), f"{_err}")
+_, _, _, _err = _run_angled({"center_z_mm": 200})
+check("a plane that misses the body entirely is REFUSED",
+      _err is not None and "misses the part" in str(_err), f"{_err}")
+_, _, _, _err = _run_angled({"angle_deg": -12})
+check("a NEGATIVE angle tilts the other way and is legal",
+      _err is None, f"{_err}")
+
+
+raise SystemExit(report(min_checks=550))

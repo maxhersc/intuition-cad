@@ -1032,13 +1032,16 @@ concluding a form cannot be built here:
    [combine]; where the void is a straight prismatic space, [clear_void] is
    the same move in one step.
 
-2. BUILD THE COMPLEMENT AND TAKE IT OFF. Nothing here cuts on a slant, so an
-   inclined face is not made by an inclined cut — it is made by building the
-   WEDGE that stands above it and subtracting that. The same answer serves a
-   scoop, a corner too big for [chamfer_edges], a face that is dished or
-   scalloped: make the thing you want GONE, then [combine] cut. "The action
-   for this does not exist" and "the action for its complement does" are
-   usually the same situation.
+2. BUILD THE COMPLEMENT AND TAKE IT OFF. An inclined face is not made by an
+   inclined cut — it is made by building the WEDGE that stands above it and
+   subtracting that. A plain slanted trim of a whole body is [angled_cut],
+   which does exactly that for you and then checks the built face really
+   landed at the angle asked for; the move itself is more general than the
+   action, and it is the answer for a scoop, a corner too big for
+   [chamfer_edges], a face that is dished or scalloped. Make the thing you
+   want GONE with a body-maker, then [combine] cut. "The action for this does
+   not exist" and "the action for its complement does" are usually the same
+   situation.
 
 3. DECOMPOSE AND UNION. A silhouette that steps and swells is one
    [revolve_outline]. A form that is genuinely two shapes stuck together — a
@@ -1060,6 +1063,15 @@ concluding a form cannot be built here:
    or [flute_band]. Never write eight of something eight times: as a pattern
    the count is a number the plan can change, and as eight hand-placed copies
    it is eight chances to put one in the wrong place.
+   A ROUND SIDE IS NOT A DEAD END. [hole] and [face_pocket] both need a FLAT
+   face to work from, so neither can touch the side of anything revolved —
+   but a ring or a field of holes through a curved surface is
+   [perforate_surface], which aims each hole along the surface's own normal,
+   and ribs or grooves that follow the slant and fade out at one end are
+   [radial_ribs]. Both take the body's outer diameter at the two heights the
+   feature spans, so read those off the state rather than off the widest
+   section: a cutter built at the wrong radius bites too deep at one end and
+   cuts air at the other.
 
 6. WORK IN THE ORDER THAT KEEPS FACES FINDABLE. The order is a design decision
    and the wrong one turns a possible step into an impossible one:

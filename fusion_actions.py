@@ -4433,6 +4433,803 @@ if made != count - 1:
         f"count is one this script controls")
 ''',
     ),
+    Action(
+        id="perforate_surface",
+        purpose="Drill a ring — or a field of rings — of holes through a "
+                "CURVED surface, along the surface's own normal.",
+        planner_note="The vents in a shaker top, the holes in a colander, a "
+                     "speaker grille, the rose of a watering can, a drain "
+                     "field in a bowl. `hole` and `face_pocket` both need a "
+                     "FLAT face to sketch on, so the round side of anything "
+                     "revolved could not be pierced at all. State the band of "
+                     "the surface the holes sit in — its two heights and the "
+                     "body's outer diameter at each — how many holes go round "
+                     "the turn, how many rings of them, and how far each one "
+                     "runs in. On a hollow part say `through` so the harness "
+                     "checks every hole actually broke into the inside; a "
+                     "blind dimple is `through=no`.",
+        expect="the body count is unchanged, the volume drops, and for a "
+               "through field the number of holes through the part rises by "
+               "exactly the number of holes drilled",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to pierce"),
+            Slot("hole_dia_mm", "mm", "diameter of each hole"),
+            Slot("count", "num",
+                 "how many holes in each ring, evenly spaced around the full "
+                 "turn. 1 drills a single hole"),
+            # `coord`, never `mm`, for `groove`'s reason: a band that starts
+            # at the foot has from_z_mm = 0, and `mm` refuses anything <= 0.
+            Slot("from_z_mm", "coord", "height the band of holes starts at"),
+            Slot("to_z_mm", "coord", "height the band of holes ends at"),
+            # BOTH, ALWAYS, and unlike `flute_band` there is no one-diameter
+            # shorthand: the two of them are what state the SLOPE, and the
+            # slope is the direction each hole is drilled in. A single
+            # diameter would silently mean "vertical wall" on a dome.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at from_z_mm"),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at to_z_mm — equal to the bottom "
+                 "one for a straight side, smaller for a dome or a shoulder"),
+            Slot("depth_mm", "mm",
+                 "how far each hole runs INTO the material, measured from the "
+                 "surface. For a through hole state a little more than the "
+                 "wall thickness"),
+            Slot("rings", "num",
+                 "how many rings of holes up the band, spaced evenly inside "
+                 "it", required=False, default=1),
+            Slot("through", "enum",
+                 "yes: every hole must break into the inside, and the harness "
+                 "checks it. no: a blind dimple that must NOT break through",
+                 choices=("yes", "no"), required=False, default="yes"),
+        ),
+        template='''\
+import math
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}. A body "
+        f"already moved into a component cannot be reached from here")
+''' + GENUS_FN + '''\
+n, rings = int({count}), int({rings})
+through = {through} == "yes"
+if n < 1 or n > 64:
+    raise ValueError(
+        f"a ring is 1 to 64 holes; {{n}} was asked for. Each hole is its own "
+        f"solid and its own solve, so a plan asking for hundreds spends the "
+        f"build's remaining clock inside one script")
+if rings < 1 or rings > 12:
+    raise ValueError(f"rings is 1 to 12; {{rings}} was asked for")
+holes = n * rings
+if holes > 128:
+    raise ValueError(
+        f"{{n}} holes x {{rings}} rings is {{holes}} separate solids to build, "
+        f"pattern and subtract. 128 is the ceiling — ask for a coarser field, "
+        f"or perforate one band at a time")
+lo_mm, hi_mm = float({from_z_mm}), float({to_z_mm})
+if hi_mm <= lo_mm:
+    raise ValueError(
+        f"the band runs from z={{lo_mm}} to z={{hi_mm}}, which is no height at "
+        f"all — to_z_mm must be above from_z_mm")
+bb = body.boundingBox
+body_lo, body_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+if hi_mm <= body_lo or lo_mm >= body_hi:
+    raise ValueError(
+        f"a band spanning z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm lies outside "
+        f"{body_name}, which runs z {{body_lo:.1f}}..{{body_hi:.1f}} mm — "
+        f"every hole would be drilled in mid-air and report success")
+r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+               abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+r_lo, r_hi = {surface_dia_bottom_mm} / 2.0, {surface_dia_top_mm} / 2.0
+for _which, _r in (("surface_dia_bottom_mm", r_lo),
+                   ("surface_dia_top_mm", r_hi)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at {{_which}} where it is "
+            f"never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+            f"the state at the height the holes actually land")
+# THE HOLE IS DRILLED ALONG THE SURFACE NORMAL, and the normal is derived from
+# the two diameters rather than guessed. Over the band the silhouette runs
+# (dr, dz) in the meridian plane, so the OUTWARD normal is (dz, -dr) normalised
+# — radial on a straight side, tilted down on a surface that flares upward,
+# tilted up on a dome or a shoulder that narrows. A radial hole drilled into a
+# dome enters at a slant, breaks out as an oval and can miss the wall
+# altogether where the surface is steep.
+dr, dz = r_hi - r_lo, hi_mm - lo_mm
+slant = math.hypot(dr, dz)
+nr, nz = dz / slant, -dr / slant
+# Far enough outside the surface that the cutter certainly breaks it. The band
+# is a straight cone through two stated points and the real surface may bow
+# between them, so starting ON the surface is the one place a hole can fail to
+# open at all.
+stand = 1.0
+if n > 1:
+    # EXACT, not a heuristic, and the same arithmetic `flute_band` uses: n
+    # equal circles centred on a circle of radius r sit 2*r*sin(pi/n) apart
+    # along the chord, and the nearest pair is always adjacent. Holes that
+    # overlap merge into a slot, and the genus count below then comes up short
+    # for a reason that has nothing to do with the drilling.
+    r_tight = min(r_lo, r_hi)
+    spacing = 2.0 * r_tight * math.sin(math.pi / n)
+    if spacing <= {hole_dia_mm}:
+        raise ValueError(
+            f"{{n}} holes of Ø{hole_dia_mm} mm would run into each other: at "
+            f"r={{r_tight:.1f}} mm the centre-to-centre spacing is "
+            f"{{spacing:.1f}} mm. Ask for fewer holes, or a smaller diameter")
+if rings > 1:
+    # The rings are spaced evenly INSIDE the band rather than on its edges, so
+    # no ring lands exactly where the stated surface runs out.
+    ring_gap = slant / (rings + 1.0)
+    if ring_gap <= {hole_dia_mm}:
+        raise ValueError(
+            f"{{rings}} rings across a band {{slant:.1f}} mm long leaves "
+            f"{{ring_gap:.1f}} mm between them, which is under Ø{hole_dia_mm}. "
+            f"The rings would run into each other — ask for fewer, or widen "
+            f"the band")
+
+
+def _shells_of(_b):
+    """How many separate shells the body has, or None if it cannot be told.
+
+    `GENUS_FN` guards this same read and degrades to 1 rather than raising,
+    because a member documented on one Fusion build is missing on another —
+    this add-in's own log carries 41 failures of exactly that shape. A bare
+    read here would kill the action at the point where every other check in
+    it degrades to silence, which is the D0 rule read backwards.
+    """
+    try:
+        return _b.shells.count
+    except Exception:
+        return None
+
+
+before_volume = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+genus_before = _genus_of(body)
+shells_before = _shells_of(body)
+placed = []
+for j in range(rings):
+    t = (j + 1.0) / (rings + 1.0)
+    z_s, r_s = lo_mm + t * dz, r_lo + t * dr
+    x_out, z_out = r_s + nr * stand, z_s + nz * stand
+    x_in, z_in = r_s - nr * {depth_mm}, z_s - nz * {depth_mm}
+    if x_in <= 0.0:
+        raise ValueError(
+            f"a hole {depth_mm} mm deep at r={{r_s:.1f}} mm reaches the axis "
+            f"and comes out of the far side — depth_mm is measured from the "
+            f"surface INWARD, so it is the wall thickness plus a little, not "
+            f"the diameter of the part")
+    # ONE CUTTER, SWEPT IN THE xZ MERIDIAN, THEN PATTERNED ROUND. A sketch is
+    # planar and the only vertical plane this catalog can name is xZ, so a
+    # cutter for a hole at some other azimuth cannot be sketched directly —
+    # the pattern is how the other n-1 get placed, not a convenience.
+    #
+    # ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a point at world z is
+    # sketched at -z. Positive values here build the cutter below the origin,
+    # under the body it is meant to pierce.
+    seen = set(b.name for b in root.bRepBodies)
+    path_sk = root.sketches.add(root.xZConstructionPlane)
+    line = path_sk.sketchCurves.sketchLines.addByTwoPoints(
+        p3d(x_out, -z_out), p3d(x_in, -z_in))
+    path = root.features.createPath(line, False)
+    # THE SECTION MUST SIT ON THE PATH AND ACROSS IT — `sweep_handle`'s own
+    # rule, and the reason this action can drill in any direction at all. A
+    # circle sketched on a standard plane is not across a slanted path, and
+    # Fusion sweeps it anyway, which is the floating hook.
+    pin = root.constructionPlanes.createInput()
+    pin.setByDistanceOnPath(path, adsk.core.ValueInput.createByReal(0))
+    sec_sk = root.sketches.add(root.constructionPlanes.add(pin))
+    sec_sk.sketchCurves.sketchCircles.addByCenterRadius(
+        sec_sk.modelToSketchSpace(line.startSketchPoint.worldGeometry),
+        mm({hole_dia_mm} / 2.0))
+    swp = root.features.sweepFeatures
+    cutter = swp.add(swp.createInput(
+        profile_of(sec_sk), path,
+        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)).bodies.item(0)
+    if n > 1:
+        ents = adsk.core.ObjectCollection.create()
+        ents.add(cutter)
+        cf = root.features.circularPatternFeatures
+        cinp = cf.createInput(ents, root.zConstructionAxis)
+        # createByReal is CORRECT here and nowhere else: a quantity is a
+        # unitless count, not a length.
+        cinp.quantity = adsk.core.ValueInput.createByReal(n)
+        cinp.totalAngle = val_deg(360.0)
+        cinp.isSymmetric = False
+        cf.add(cinp)
+    # COLLECTED BY ELIMINATION, never by the name the pattern gave them.
+    # Fusion disambiguates a name that is already taken and nothing here
+    # controls what it calls a patterned copy, so the cutters are whatever is
+    # in the root that was not there a moment ago.
+    tools = [b for b in root.bRepBodies if b.name not in seen]
+    # THE EXACT COUNT, never `more than before`. This installation's
+    # RECTANGULAR pattern returns 6 elements for a 2x1 request, reproduced
+    # with no project code in the way — so a ring of six drilled where three
+    # were planned is a real outcome here, and the weaker guard reads it as
+    # success. Checked BEFORE the cut, while the mistake is still only loose
+    # bodies and the part is untouched.
+    if len(tools) != n:
+        raise ValueError(
+            f"ring {{j + 1}} asked for {{n}} cutters and the pattern left "
+            f"{{len(tools)}}. Do NOT compensate by asking for a different "
+            f"number — drill the ring as {{n}} separate steps instead, so the "
+            f"count is one this script controls")
+    tool_col = adsk.core.ObjectCollection.create()
+    for b in tools:
+        tool_col.add(b)
+    comb = root.features.combineFeatures
+    ci = comb.createInput(root.bRepBodies.itemByName({body_name}), tool_col)
+    ci.operation = adsk.fusion.FeatureOperations.CutFeatureOperation
+    ci.isKeepToolBodies = False
+    comb.add(ci)
+    placed.append((z_s, r_s))
+after_body = root.bRepBodies.itemByName({body_name})
+if after_body is None:
+    raise ValueError(
+        f"the holes consumed {body_name} entirely — nothing is left of the "
+        f"part. Ø{hole_dia_mm} at {{holes}} places is more material than it "
+        f"had")
+after_volume = after_body.physicalProperties.volume * 1000
+print(f"pierced {body_name} with {{holes}} hole(s) Ø{hole_dia_mm} mm: "
+      f"{{rings}} ring(s) of {{n}} at z "
+      + ", ".join(f"{{z:.1f}}" for z, _ in placed)
+      + f"; volume {{before_volume:.1f}} -> {{after_volume:.1f}} mm3")
+# EVERY CUTTER CONSUMED AND THE PART STILL WHOLE. A combine with
+# isKeepToolBodies False leaves the count where it started, so anything else
+# is a cutter that missed the body and is still sitting there as a loose
+# solid, or a hole field that severed the part into pieces.
+bodies_after = root.bRepBodies.count
+if bodies_after != bodies_before:
+    raise ValueError(
+        f"the body count went {{bodies_before}} -> {{bodies_after}}. Either a "
+        f"cutter did not meet {body_name} and is still loose in the design, "
+        f"or the holes are close enough to have cut the part into pieces")
+if after_volume >= before_volume:
+    raise ValueError(
+        "the holes removed no material — at that diameter and depth they sit "
+        "outside the surface, so they cut air and reported success. Check the "
+        "two surface diameters against the state")
+# THE GENUS IS THE PER-HOLE CHECK, and it is the only one there is. A field
+# where one hole missed the wall still removes material, still leaves one
+# body and still prints a healthy volume drop; what it does not do is add a
+# passage. A through hole adds exactly one hole through the part, UNLESS it is
+# the one that first opens a sealed cavity to the outside — that hole merges
+# two shells instead of adding a handle, so the shell drop is subtracted.
+genus_after = _genus_of(after_body)
+shells_after = _shells_of(after_body)
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}, "
+      f"shells {{shells_before}} -> {{shells_after}}")
+if isinstance(genus_before, int) and isinstance(genus_after, int):
+    delta = genus_after - genus_before
+    # WITHOUT THE SHELL COUNTS THE EXACT RULE CANNOT BE STATED, so it is not
+    # stated. A field that opens a sealed cavity spends its first hole merging
+    # two shells rather than adding a handle, and with no way to tell whether
+    # that happened, `delta == holes` would fail every vented sealed box.
+    # Reporting less is the degradation; asserting a number that might be one
+    # out is a fault found in correct work.
+    countable = (isinstance(shells_before, int)
+                 and isinstance(shells_after, int))
+    opened = max(0, shells_before - shells_after) if countable else 0
+    if through and not countable:
+        if delta <= 0:
+            raise ValueError(
+                f"{{holes}} holes were drilled through {body_name} and the "
+                f"count of holes through the part did not move. None of them "
+                f"broke into the inside: depth_mm ({depth_mm}) is measured "
+                f"from the surface inward and has to be MORE than the wall "
+                f"is thick")
+    elif through and delta != holes - opened:
+        raise ValueError(
+            f"{{holes}} holes were drilled through {body_name} and the count "
+            f"of holes through the part moved by {{delta}}, where "
+            f"{{holes - opened}} was expected. "
+            + ("Some of them stopped inside the wall: depth_mm "
+               f"({depth_mm}) is measured from the surface inward and has to "
+               f"be MORE than the wall is thick."
+               if delta < holes - opened else
+               "More passages opened than holes were drilled, so they are "
+               "running into each other or into a feature already there.")
+            + " State through='no' if these were meant to be blind")
+    if not through and delta != 0:
+        raise ValueError(
+            f"these holes were stated blind and the count of holes through "
+            f"{body_name} moved {{genus_before}} -> {{genus_after}} — they "
+            f"came out of the far side. Reduce depth_mm below the wall "
+            f"thickness, or state through='yes'")
+if not through:
+    # A blind hole leaves the topology alone, so nothing above can tell one
+    # that landed from one that grazed the surface. The volume can: a hole
+    # standing off the material removes a sliver of its own cylinder. 0.6 is
+    # `face_pocket`'s threshold, for its reason — wide enough that a curved
+    # surface's own bow cannot trip it, tight enough that a field mostly
+    # cutting air cannot pass.
+    want = holes * math.pi / 4.0 * {hole_dia_mm} * {hole_dia_mm} * {depth_mm}
+    got = before_volume - after_volume
+    if got < 0.6 * want:
+        raise ValueError(
+            f"the field removed {{got:.1f}} mm3 of the {{want:.1f}} mm3 it "
+            f"describes, so most of it is cutting air — the stated surface "
+            f"diameters do not match where the material actually is")
+''',
+    ),
+    Action(
+        id="radial_ribs",
+        purpose="Stand N ribs out of — or sink N grooves into — a tapered or "
+                "conic surface, running along its slant and fading to nothing "
+                "at one end.",
+        planner_note="Heat-sink fins round a boss, the gussets bracing a "
+                     "tapered stem, cutting or grip ridges on a cone, "
+                     "decorative spikes narrowing to a point. `flute_band` "
+                     "runs N flutes of CONSTANT section across a band; a rib "
+                     "is a fin standing in the meridian plane whose height is "
+                     "stated at each end, so 0 at one end makes it fade into "
+                     "the surface there — which is what 'radiating from the "
+                     "apex' actually is. State the band it runs over, the "
+                     "body's outer diameter at each end of that band, how "
+                     "thick each rib is and how far it stands out at each "
+                     "end. `raise` stands ribs out, `cut` sinks grooves in.",
+        expect="the body count is unchanged, the number of holes through the "
+               "part is unchanged, and the volume rises for a raise and drops "
+               "for a cut",
+        tags=("detail",),
+        slots=(
+            Slot("body_name", "name", "the body to rib"),
+            Slot("count", "num",
+                 "how many ribs, evenly spaced around the full turn. 1 "
+                 "stands a single fin or gusset"),
+            # `coord`, never `mm`, for `groove`'s reason: a rib that starts at
+            # the foot has from_z_mm = 0, and `mm` refuses anything <= 0.
+            Slot("from_z_mm", "coord", "height the ribs start at"),
+            Slot("to_z_mm", "coord", "height the ribs end at"),
+            # BOTH, ALWAYS, and for `perforate_surface`'s reason: the pair is
+            # what states the SLOPE, and a rib that does not follow the slope
+            # lifts off the surface at one end.
+            Slot("surface_dia_bottom_mm", "mm",
+                 "the body's outer diameter at from_z_mm"),
+            Slot("surface_dia_top_mm", "mm",
+                 "the body's outer diameter at to_z_mm"),
+            Slot("thickness_mm", "mm", "how thick each rib is"),
+            # `coord`, because ZERO is the whole point of this action: a rib
+            # standing nothing proud at one end is one that converges there.
+            Slot("height_bottom_mm", "coord",
+                 "how far the rib stands out (raise) or sinks in (cut) at "
+                 "from_z_mm. 0 fades it into the surface at that end"),
+            Slot("height_top_mm", "coord",
+                 "the same at to_z_mm. 0 at one end and a real height at the "
+                 "other is a rib that narrows to nothing"),
+            Slot("operation", "enum", "stand the ribs out, or sink them in",
+                 choices=("raise", "cut"), required=False, default="raise"),
+        ),
+        template='''\
+import math
+op = {operation}
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}. A body "
+        f"already moved into a component cannot be reached from here")
+''' + GENUS_FN + '''\
+n = int({count})
+if n < 1 or n > 64:
+    raise ValueError(
+        f"a rib ring is 1 to 64 ribs; {{n}} was asked for. Each rib is its "
+        f"own solid and its own solve, so a plan asking for hundreds spends "
+        f"the build's remaining clock inside one script")
+lo_mm, hi_mm = float({from_z_mm}), float({to_z_mm})
+if hi_mm <= lo_mm:
+    raise ValueError(
+        f"the ribs run from z={{lo_mm}} to z={{hi_mm}}, which is no length at "
+        f"all — to_z_mm must be above from_z_mm")
+h_lo, h_hi = float({height_bottom_mm}), float({height_top_mm})
+if h_lo < 0 or h_hi < 0:
+    raise ValueError(
+        f"height_bottom_mm {{h_lo}} and height_top_mm {{h_hi}} are how far "
+        f"the rib stands off the surface, measured outward for a raise and "
+        f"inward for a cut — neither can be negative. To run the ribs the "
+        f"other way, swap the two")
+if h_lo <= 0 and h_hi <= 0:
+    raise ValueError(
+        "both ends stand 0 mm off the surface, so there is no rib — give at "
+        "least one end a real height. Zero at ONE end is the converging rib")
+bb = body.boundingBox
+body_lo, body_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+if hi_mm <= body_lo or lo_mm >= body_hi:
+    raise ValueError(
+        f"ribs spanning z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm lie outside "
+        f"{body_name}, which runs z {{body_lo:.1f}}..{{body_hi:.1f}} mm — "
+        f"they would be built in mid-air and report success")
+r_widest = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
+               abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
+r_lo, r_hi = {surface_dia_bottom_mm} / 2.0, {surface_dia_top_mm} / 2.0
+for _which, _r in (("surface_dia_bottom_mm", r_lo),
+                   ("surface_dia_top_mm", r_hi)):
+    if _r > r_widest + 0.05:
+        raise ValueError(
+            f"you gave {body_name} Ø{{2 * _r:.1f}} at {{_which}} where it is "
+            f"never wider than Ø{{2 * r_widest:.1f}} — read the diameter off "
+            f"the state at the height the ribs actually land")
+if n > 1:
+    # EXACT, not a heuristic, and `flute_band`'s own arithmetic: n equal
+    # shapes centred on a circle of radius r sit 2*r*sin(pi/n) apart along the
+    # chord, and the nearest pair is always adjacent. Ribs that touch merge
+    # into a collar, which the volume reads as a healthy gain.
+    r_tight = min(r_lo, r_hi)
+    spacing = 2.0 * r_tight * math.sin(math.pi / n)
+    if spacing <= {thickness_mm}:
+        raise ValueError(
+            f"{{n}} ribs {thickness_mm} mm thick would run into each other: "
+            f"at r={{r_tight:.1f}} mm the centre-to-centre spacing is "
+            f"{{spacing:.1f}} mm. This is the end a converging rib is "
+            f"narrowest at — ask for fewer ribs, or a thinner one")
+dr, dz = r_hi - r_lo, hi_mm - lo_mm
+slant = math.hypot(dr, dz)
+# THE RIB STANDS ALONG THE SURFACE NORMAL, derived from the two diameters
+# rather than guessed: over the band the silhouette runs (dr, dz) in the
+# meridian plane, so the OUTWARD normal is (dz, -dr) normalised. A rib stood
+# radially on a cone leans away from the surface and its foot lifts off at one
+# end.
+nr, nz = dz / slant, -dr / slant
+if op == "cut":
+    if min(r_lo, r_hi) - max(h_lo, h_hi) <= 0.0:
+        raise ValueError(
+            f"a groove {{max(h_lo, h_hi)}} mm deep at r="
+            f"{{min(r_lo, r_hi):.1f}} mm reaches the axis — height_bottom_mm "
+            f"and height_top_mm are measured from the surface, so on a cut "
+            f"they are the depth, not the diameter of the part")
+# Far enough past the surface that the rib certainly SHARES A VOLUME with the
+# body rather than touching it along a face. `ATTACHMENT` states the rule this
+# is an instance of: two solids that do not share a volume are two solids, and
+# a join between them leaves both and reports success. The band is a straight
+# cone through two stated points and the real surface may bow between them, so
+# a foot placed exactly ON the stated surface is the one place a rib can fail
+# to fuse at all.
+bury = 1.0
+# The rib's OUTLINE, in the meridian plane, running foot -> foot -> tip -> tip
+# so the loop closes without crossing itself. On a raise the feet are sunk
+# INTO the material and the tips stand `height` proud of the surface; on a cut
+# the feet stand clear of the surface and the tips reach `height` inside it,
+# which is the same four points with the normal reversed.
+face = 1.0 if op == "raise" else -1.0
+outline = [
+    (r_lo - face * bury * nr, lo_mm - face * bury * nz),
+    (r_hi - face * bury * nr, hi_mm - face * bury * nz),
+    (r_hi + face * h_hi * nr, hi_mm + face * h_hi * nz),
+    (r_lo + face * h_lo * nr, lo_mm + face * h_lo * nz),
+]
+before_volume = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+genus_before = _genus_of(body)
+seen = set(b.name for b in root.bRepBodies)
+# ONE RIB, BUILT IN THE xZ MERIDIAN, THEN PATTERNED ROUND. A sketch is planar
+# and the only vertical plane this catalog can name is xZ, so a rib at some
+# other azimuth cannot be sketched directly — the pattern is how the other
+# n-1 get placed, not a convenience.
+#
+# LOFTED BETWEEN TWO PARALLEL COPIES OF THE OUTLINE rather than extruded from
+# one. A symmetric extrude would need to know whether Fusion reads its
+# distance as the half-thickness or the whole, and a rib half as thick as it
+# was asked for builds cleanly and reports success. Two planes half a
+# thickness either side of xZ are the same shape with nothing to get wrong.
+walls = []
+for side in (-1.0, 1.0):
+    pin = root.constructionPlanes.createInput()
+    pin.setByOffset(root.xZConstructionPlane,
+                    val_mm(side * {thickness_mm} / 2.0))
+    sk = root.sketches.add(root.constructionPlanes.add(pin))
+    # WORLD POINTS CONVERTED ONTO THE SKETCH, never written in the sketch's
+    # own axes. Fusion chooses those axes itself and xZ's sketch-Y runs
+    # DOWNWARD in the model, so a point written the obvious way builds the rib
+    # under the body — `sweep_handle` and `revolve_profile` each shipped with
+    # exactly that. The conversion is what `face_pocket` does, and it is right
+    # whatever Fusion chose.
+    pts = []
+    for x_mm, z_mm in outline:
+        q = sk.modelToSketchSpace(p3d(x_mm, side * {thickness_mm} / 2.0, z_mm))
+        pts.append((q.x * 10.0, q.y * 10.0))
+    poly(sk, pts)
+    walls.append(profile_of(sk))
+lofts = root.features.loftFeatures
+linp = lofts.createInput(adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+linp.loftSections.add(walls[0])
+linp.loftSections.add(walls[1])
+linp.isSolid = True
+rib = lofts.add(linp).bodies.item(0)
+# THE RIB'S OWN THICKNESS, READ BACK. The loft is between two planes stated
+# half a thickness either side of xZ, so this is arithmetic rather than a
+# hope — but a plane offset the wrong way, or a loft that matched the two
+# outlines corner to corner across a twist, both build cleanly and report
+# success. Measured here while the rib is still a body of its own; once it is
+# combined there is nothing left to measure.
+rib_bb = rib.boundingBox
+built = (rib_bb.maxPoint.y - rib_bb.minPoint.y) * 10.0
+if abs(built - {thickness_mm}) > 0.01 + 0.01 * {thickness_mm}:
+    raise ValueError(
+        f"the rib came out {{built:.2f}} mm thick where {thickness_mm} mm was "
+        f"asked for. The two outlines are stated half a thickness either side "
+        f"of the xZ plane, so this is the loft or the plane offset, not the "
+        f"arithmetic")
+if n > 1:
+    ents = adsk.core.ObjectCollection.create()
+    ents.add(rib)
+    cf = root.features.circularPatternFeatures
+    cinp = cf.createInput(ents, root.zConstructionAxis)
+    # createByReal is CORRECT here and nowhere else: a quantity is a unitless
+    # count, not a length.
+    cinp.quantity = adsk.core.ValueInput.createByReal(n)
+    cinp.totalAngle = val_deg(360.0)
+    cinp.isSymmetric = False
+    cf.add(cinp)
+# COLLECTED BY ELIMINATION, never by the name the pattern gave them: Fusion
+# disambiguates a name that is already taken and nothing here controls what it
+# calls a patterned copy.
+tools = [b for b in root.bRepBodies if b.name not in seen]
+# THE EXACT COUNT, never `more than before`, and checked BEFORE the combine
+# while the mistake is still loose bodies. This installation's RECTANGULAR
+# pattern returns 6 elements for a 2x1 request, reproduced with no project
+# code in the way, so a ring of six ribs where three were planned is a real
+# outcome here and the weaker guard reads it as success.
+if len(tools) != n:
+    raise ValueError(
+        f"{{n}} ribs were asked for and the pattern left {{len(tools)}}. Do "
+        f"NOT compensate by asking for a different number — stand the ribs as "
+        f"{{n}} separate steps instead, so the count is one this script "
+        f"controls")
+tool_col = adsk.core.ObjectCollection.create()
+for b in tools:
+    tool_col.add(b)
+comb = root.features.combineFeatures
+ci = comb.createInput(root.bRepBodies.itemByName({body_name}), tool_col)
+ci.operation = (adsk.fusion.FeatureOperations.JoinFeatureOperation
+                if op == "raise"
+                else adsk.fusion.FeatureOperations.CutFeatureOperation)
+ci.isKeepToolBodies = False
+comb.add(ci)
+after_body = root.bRepBodies.itemByName({body_name})
+if after_body is None:
+    raise ValueError(
+        f"the ribs consumed {body_name} entirely — nothing is left of the "
+        f"part")
+after_volume = after_body.physicalProperties.volume * 1000
+print(f"{{op}} {{n}} rib(s) on {body_name}: z {{lo_mm:.1f}}..{{hi_mm:.1f}} mm, "
+      f"{thickness_mm} mm thick, standing {{h_lo}}..{{h_hi}} mm off r "
+      f"{{r_lo:.1f}}..{{r_hi:.1f}} mm; volume {{before_volume:.1f}} -> "
+      f"{{after_volume:.1f}} mm3")
+# EVERY RIB CONSUMED AND THE PART STILL WHOLE. A combine with isKeepToolBodies
+# False leaves the count where it started, so anything else is a rib that
+# never met the body — which is the defect `ATTACHMENT` is about and which
+# reports success from every other angle: the volume still moved, because the
+# ribs that DID land moved it.
+bodies_after = root.bRepBodies.count
+if bodies_after != bodies_before:
+    raise ValueError(
+        f"the body count went {{bodies_before}} -> {{bodies_after}}. "
+        + ("Some ribs did not SHARE A VOLUME with {body_name} and are still "
+           "loose in the design — two solids that merely touch along a face "
+           "are still two solids. Check the two surface diameters against "
+           "the state."
+           if op == "raise" else
+           "The grooves cut {body_name} into pieces — they are deeper than "
+           "the material behind them."))
+if op == "raise" and after_volume <= before_volume:
+    raise ValueError(
+        "the ribs added no material — at that radius they sit inside the "
+        "surface, so nothing is standing proud of anything")
+if op == "cut" and after_volume >= before_volume:
+    raise ValueError(
+        "the grooves removed no material — at that radius they sit outside "
+        "the surface, so they cut air and reported success")
+# A rib is a blind feature at both ends: it stands on the surface or sinks
+# into it, and neither opens a passage. This is the rule `cut_pocket` and
+# `clear_void` already carry, and here it is the only thing that can see a
+# groove cut clean through a hollow wall — that reads as a healthy volume drop
+# and leaves one body.
+genus_after = _genus_of(after_body)
+print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and genus_after != genus_before):
+    raise ValueError(
+        f"the ribs changed the count of holes through {body_name} "
+        f"{{genus_before}} -> {{genus_after}}. A rib stands on the surface "
+        f"and a groove sinks into it; neither opens a passage. A groove "
+        f"deeper than the wall has gone through into the cavity — reduce "
+        f"height_bottom_mm and height_top_mm below the wall thickness")
+''',
+    ),
+    Action(
+        id="angled_cut",
+        purpose="Trim a body with an INCLINED plane — a slanted top, a "
+                "bevelled end, a wedge taken out of a face.",
+        planner_note="A pen cup whose top face is angled 10 deg, a stand "
+                     "whose foot is wedged so the part leans, a bevelled end "
+                     "on a bar. Every other cut in this catalog is square to "
+                     "an origin axis, and both cheatsheets teach exactly one "
+                     "construction plane — `setByOffset`, which is parallel "
+                     "to a face — so a slanted face was reachable by neither "
+                     "an action nor a taught recipe. State the height the cut "
+                     "passes through ON THE AXIS, how many degrees it tilts, "
+                     "which horizontal axis it tilts ABOUT, and which side "
+                     "survives. This is not a chamfer: a chamfer breaks an "
+                     "edge, this removes a whole corner of the part.",
+        expect="the body loses material, is still ONE body, and carries a "
+               "flat face at exactly the stated angle",
+        tags=("cut",),
+        slots=(
+            Slot("body_name", "name", "the body to trim"),
+            Slot("center_z_mm", "coord",
+                 "the height the cut plane passes through ON THE AXIS "
+                 "(x=0, y=0). The face rises above it on one side and falls "
+                 "below it on the other"),
+            Slot("angle_deg", "deg",
+                 "how far the face tilts from horizontal. Positive rises "
+                 "toward +x (tilting about y) or +y (tilting about x)"),
+            Slot("tilt_about", "enum",
+                 "the horizontal axis the face tilts about",
+                 choices=("x", "y"), required=False, default="y"),
+            Slot("keep", "enum",
+                 "which side of the plane survives — below it, or above it",
+                 choices=("below", "above"), required=False, default="below"),
+        ),
+        template='''\
+import math
+body = root.bRepBodies.itemByName({body_name})
+if body is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"no body named {body_name} in the root; it holds {{have}}. A body "
+        f"already moved into a component cannot be reached from here")
+ang = float({angle_deg})
+# A CUT THIS ACTION CANNOT VERIFY IS ONE IT MUST NOT MAKE. The outcome guard
+# is the built face's own normal, and at 0 degrees that normal is (0, 0, 1) —
+# which any flat top the body already had would satisfy, so the check would
+# pass whether or not this cut did anything. A branch no test can fail on is
+# worse than no branch, and the same reasoning applies to a guard.
+if abs(ang) < 0.5:
+    raise ValueError(
+        f"an angled cut of {{ang}} deg is a flat trim, and this action cannot "
+        f"tell the face it would make from one the body already has. Use "
+        f"cut_pocket or face_pocket for a square cut")
+if abs(ang) > 80.0:
+    raise ValueError(
+        f"{{ang}} deg is past vertical for practical purposes — at that "
+        f"angle the plane is nearly parallel to the axis and 'below' stops "
+        f"meaning anything. Cut it as a pocket from the side instead")
+about = {tilt_about}
+keep_below = {keep} == "below"
+bb = body.boundingBox
+x_lo, x_hi = bb.minPoint.x * 10.0, bb.maxPoint.x * 10.0
+y_lo, y_hi = bb.minPoint.y * 10.0, bb.maxPoint.y * 10.0
+z_lo, z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+if not (z_lo - 0.001 <= {center_z_mm} <= z_hi + 0.001):
+    raise ValueError(
+        f"the cut passes through z={center_z_mm} mm on the axis, and "
+        f"{body_name} runs z {{z_lo:.1f}}..{{z_hi:.1f}} mm — the plane misses "
+        f"the part entirely, so this would remove all of it or none of it")
+# THE CUTTER IS THE WHOLE HALF-SPACE, bounded to a box that certainly covers
+# the body. `CONSTRUCTION_STRATEGY`'s own move, done once here so a plan does
+# not have to: Fusion offers no slant-cut primitive, so an inclined face is
+# built as the WEDGE standing over it and subtracted.
+pad = 10.0
+# u runs IN the sketch plane and the face tilts along it; v is the other
+# horizontal axis, which the cutter is simply thick enough to span.
+if about == "y":
+    u_half = max(abs(x_lo), abs(x_hi)) + pad
+    v_half = max(abs(y_lo), abs(y_hi)) + pad
+    base_plane = root.xZConstructionPlane
+else:
+    u_half = max(abs(y_lo), abs(y_hi)) + pad
+    v_half = max(abs(x_lo), abs(x_hi)) + pad
+    base_plane = root.yZConstructionPlane
+slope = math.tan(math.radians(ang))
+z_at_lo = {center_z_mm} - u_half * slope
+z_at_hi = {center_z_mm} + u_half * slope
+# Past the far side of the body AND past both ends of the cut line, so the
+# box really is the half-space over the part rather than a slab through it.
+far = (max(z_hi, z_at_lo, z_at_hi) + pad if keep_below
+       else min(z_lo, z_at_lo, z_at_hi) - pad)
+outline_uz = [(-u_half, z_at_lo), (u_half, z_at_hi), (u_half, far),
+              (-u_half, far)]
+before_volume = body.physicalProperties.volume * 1000
+bodies_before = root.bRepBodies.count
+seen = set(b.name for b in root.bRepBodies)
+# LOFTED BETWEEN TWO PARALLEL COPIES rather than extruded symmetrically from
+# one. A symmetric extrude would need to know whether Fusion reads its
+# distance as the half-thickness or the whole, and a cutter half as wide as
+# the body trims only the middle of the face and reports success. Two planes
+# either side of the origin are the same shape with nothing to get wrong —
+# and stated as +/- the same number, so which way `setByOffset` measures does
+# not matter either.
+walls = []
+for side in (-1.0, 1.0):
+    pin = root.constructionPlanes.createInput()
+    pin.setByOffset(base_plane, val_mm(side * v_half))
+    sk = root.sketches.add(root.constructionPlanes.add(pin))
+    pts = []
+    for u_mm, z_mm in outline_uz:
+        # WORLD POINTS CONVERTED ONTO THE SKETCH, never written in the
+        # sketch's own axes: Fusion chooses those itself, and on xZ sketch-Y
+        # runs DOWNWARD in the model. The conversion is `face_pocket`'s, and
+        # it is right whatever Fusion chose.
+        world = ((u_mm, side * v_half, z_mm) if about == "y"
+                 else (side * v_half, u_mm, z_mm))
+        q = sk.modelToSketchSpace(p3d(world[0], world[1], world[2]))
+        pts.append((q.x * 10.0, q.y * 10.0))
+    poly(sk, pts)
+    walls.append(profile_of(sk))
+lofts = root.features.loftFeatures
+linp = lofts.createInput(adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+linp.loftSections.add(walls[0])
+linp.loftSections.add(walls[1])
+linp.isSolid = True
+lofts.add(linp)
+tools = [b for b in root.bRepBodies if b.name not in seen]
+if len(tools) != 1:
+    raise ValueError(
+        f"the wedge came out as {{len(tools)}} bodies, not 1 — the two "
+        f"outlines did not loft into one solid")
+tool_col = adsk.core.ObjectCollection.create()
+tool_col.add(tools[0])
+comb = root.features.combineFeatures
+ci = comb.createInput(root.bRepBodies.itemByName({body_name}), tool_col)
+ci.operation = adsk.fusion.FeatureOperations.CutFeatureOperation
+ci.isKeepToolBodies = False
+comb.add(ci)
+after_body = root.bRepBodies.itemByName({body_name})
+if after_body is None:
+    raise ValueError(
+        f"the cut removed {body_name} entirely — the surviving side of the "
+        f"plane holds none of it. Check center_z_mm against the body's own z "
+        f"range, and which side `keep` names")
+after_volume = after_body.physicalProperties.volume * 1000
+print(f"trimmed {body_name} at {{ang}} deg about {{about}} through "
+      f"z={center_z_mm} mm, keeping the side {keep}: volume "
+      f"{{before_volume:.1f}} -> {{after_volume:.1f}} mm3")
+if after_volume >= before_volume:
+    raise ValueError(
+        f"the cut removed nothing — the whole of {body_name} is already on "
+        f"the {keep} side of that plane. Move center_z_mm into the part, or "
+        f"swap which side `keep` names")
+if root.bRepBodies.count != bodies_before:
+    raise ValueError(
+        f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "
+        f"the plane cut {body_name} into separate pieces. A plane through a "
+        f"part that is not convex can do that — trim it somewhere else, or "
+        f"combine the pieces afterwards")
+# THE ANGLE IS READ BACK OFF THE BUILT FACE, never assumed from the input.
+# The plane, the loft and the boolean each have a way of landing somewhere
+# other than where the arithmetic says — a plane offset the wrong way, a loft
+# that paired the two outlines across a twist, a cutter that only reached part
+# of the body — and every one of them leaves a part that lost material and is
+# still one body. What none of them leaves is a flat face at exactly the
+# stated angle.
+sin_a, cos_a = math.sin(math.radians(ang)), math.cos(math.radians(ang))
+face_dir = ((-sin_a, 0.0, cos_a) if about == "y" else (0.0, -sin_a, cos_a))
+if not keep_below:
+    face_dir = (-face_dir[0], -face_dir[1], -face_dir[2])
+best, best_dot = None, -2.0
+for f in after_body.faces:
+    if not isinstance(f.geometry, adsk.core.Plane):
+        continue
+    nrm = f.geometry.normal
+    dot = (nrm.x * face_dir[0] + nrm.y * face_dir[1] + nrm.z * face_dir[2])
+    if dot > best_dot:
+        best, best_dot = f, dot
+if best is None:
+    raise ValueError(
+        f"{body_name} carries no flat face at all after the cut, so the "
+        f"angled face this action exists to make is not there")
+off_by = math.degrees(math.acos(max(-1.0, min(1.0, best_dot))))
+print(f"the flattest face nearest the cut is {{off_by:.2f}} deg off the "
+      f"{{ang}} deg that was asked for")
+if off_by > 0.5:
+    raise ValueError(
+        f"the closest flat face on {body_name} points {{off_by:.2f}} deg away "
+        f"from a face cut at {{ang}} deg about {{about}}. The material came "
+        f"off, but not along the plane that was asked for — so the wedge "
+        f"landed at some other angle, or it only reached part of the body")
+''',
+    ),
 )
 
 _BY_ID: dict[str, Action] = {a.id: a for a in ACTIONS}
