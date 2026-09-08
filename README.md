@@ -628,7 +628,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`) |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes** — see below. |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
-| `NVIDIA_VISION_MODEL` | `nvidia/nemotron-nano-12b-v2-vl` | Vision model for the review agents. Benchmarked 2026-08-14 at 3.8 s against the previous default's 1513 s timeout — see below. |
+| `NVIDIA_VISION_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model for the review agents. Not yet benchmarked on this account — the previous default (`nvidia/nemotron-nano-12b-v2-vl`, 3.8 s) was benchmarked 2026-08-14 against the original default's 1513 s timeout — see below. |
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
 | `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. Required by the default model, which is a reasoning model — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |

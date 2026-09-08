@@ -138,14 +138,22 @@ CODE_MODEL               = os.environ.get("NVIDIA_CODE_MODEL", MODEL)
 #
 # `python model_bench.py --vision --candidates` on 2026-08-14, with a real
 # 473 KB four-view review sheet attached, measured that model at 1513.3 s
-# (timeout) and this one at 3.8 s meeting the same JSON contract. Two other
-# candidates also pass (llama-3.1-nemotron-nano-vl-8b-v1 at 4.6 s,
-# llama-3.2-11b-vision-instruct at 5.4 s), so there is somewhere to go if this
-# one is not enabled for a given account — which is the caveat that matters,
-# since three of the eight probed returned 404 for exactly that reason. Run the
-# bench on the account that will use it before trusting any of these numbers.
+# (timeout) and nvidia/nemotron-nano-12b-v2-vl at 3.8 s meeting the same JSON
+# contract. Two other candidates also passed then (llama-3.1-nemotron-nano-
+# vl-8b-v1 at 4.6 s, llama-3.2-11b-vision-instruct at 5.4 s), so there is
+# somewhere to go if a candidate is not enabled for a given account — which is
+# the caveat that matters, since three of the eight probed returned 404 for
+# exactly that reason.
+#
+# nvidia/nemotron-3-nano-omni-30b-a3b-reasoning has NOT been run through that
+# bench on this account — being documented on build.nvidia.com is not being
+# enabled for every account, and this project has been burned by that twice
+# (see NVIDIA_CODE_MODEL above). It is also a reasoning model, so it may need
+# NVIDIA_NO_THINK's treatment or answer slower than the nano-12b-v2-vl figure
+# above. Run `python model_bench.py --vision --candidates` on this account
+# before trusting it in a real run.
 VISION_MODEL             = os.environ.get("NVIDIA_VISION_MODEL",
-                                          "nvidia/nemotron-nano-12b-v2-vl")
+                                          "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
 # The model that JUDGES, for the reviewers (designReviewAgent, analysisAgent,
 # critiqueAgent). Defaults to MODEL, so nothing changes unless it is set.
 #
