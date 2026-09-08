@@ -553,7 +553,8 @@ section("a retired model is caught before it looks like a broken pipeline")
 code, out = run_selftest("dead_model")
 check("a missing model fails the self-test", code == 1, f"exit {code}")
 check("  ...naming the model", llm.VISION_MODEL in out)
-check("  ...saying it may be retired", "may be" in out and "retired" in out)
+check("  ...saying it may be retired",
+      "may be retired" in " ".join(out.split()))
 check("  ...and where to find a replacement", "build.nvidia.com" in out)
 check("  ...while the models that DO exist still pass", "is available" in out)
 
