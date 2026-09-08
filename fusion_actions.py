@@ -2912,9 +2912,23 @@ if after != expected:
         id="loft",
         purpose="Blend between two round sections at different heights — a "
                 "shape whose section changes, like a neck or a flared foot.",
-        planner_note="Use when a revolve cannot describe it and a straight "
-                     "taper is not enough. State both diameters and the "
-                     "height between them.",
+        planner_note="A STRAIGHT-SIDED CONE FRUSTUM, and nothing more. Two "
+                     "circles on parallel planes blend with a RULED side — "
+                     "this template asserts its own volume against "
+                     "pi/3 x h x (r1^2 + r1 r2 + r2^2) and raises when the "
+                     "body is not that shape — so it makes exactly what "
+                     "`revolve_profile` makes. The note here used to say to "
+                     "reach for it when 'a straight taper is not enough', "
+                     "which is the one thing it cannot do. What it has that "
+                     "`revolve_profile` does not is `base_z_mm`: it builds "
+                     "the frustum BETWEEN TWO HEIGHTS, so it is the action "
+                     "for a piece that stacks — a neck standing on a body, a "
+                     "flared foot under one. Overlap what it sits on rather "
+                     "than merely touching it, or the join leaves two bodies. "
+                     "If the side must not be straight, that is "
+                     "`revolve_curved_profile` for one bow or "
+                     "`revolve_outline` for any number. State both diameters "
+                     "and the height between them.",
         expect="one new solid body of that height",
         tags=("body",),
         slots=(

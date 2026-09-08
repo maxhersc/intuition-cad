@@ -2791,6 +2791,42 @@ statements of one fact" idiom `test_knowledge_consistency` uses for the family
 table. All three mutations fail the suite: the old note put back, the apex moved
 off mid-height, and the routing to `revolve_outline` deleted.
 
+### The same audit found `loft` denying what it builds
+
+Auditing the other body-makers the same way — does the note promise what the
+template makes — turned up one more, and it is the same defect read backwards.
+`loft`'s planner note said:
+
+> Use when a revolve cannot describe it and **a straight taper is not enough**.
+
+A two-circle loft is a straight taper. The template settles it without needing
+Fusion: it asserts its own volume against the conical frustum those three
+numbers describe — `V = π/3 · h · (r1² + r1·r2 + r2²)` — and **raises when the
+body is not that shape**, so the side is ruled by the action's own contract.
+The one thing the note named as the reason to reach for it is the one thing it
+cannot do, and a planner that took the advice would get a straight taper
+silently, with the template confirming it.
+
+What `loft` actually has that `revolve_profile` does not is `base_z_mm`: it
+builds the frustum BETWEEN TWO HEIGHTS, so it is the action for a piece that
+stacks — a neck standing on a body, a flared foot under one. The note now says
+that, says the side is straight, carries `ATTACHMENT`'s overlap rule (a piece
+that merely touches leaves two bodies, at the action most likely to stack one),
+and routes a non-straight side to `revolve_curved_profile` or `revolve_outline`.
+
+Pinned the same way: `test_actions` reads the frustum formula and the raise out
+of the rendered template, so the note cannot claim a shape the code denies. All
+three mutations fail the suite.
+
+**The general lesson is worth more than either fix.** An action's `planner_note`
+is the only thing standing between a planner and a shape it cannot make, and
+both of these were wrong in the same direction — promising more than the
+template builds, with no failure when the promise was taken up. Neither could be
+found by running anything, because both actions BUILD CLEANLY; they were found by
+reading each note against its own template. Audit a new action that way before
+shipping it, and note that the template's own outcome assertion is usually the
+proof: `loft` says what it is in the formula it checks itself against.
+
 ### A check was built for this, measured, and REVERTED — read this before building it again
 
 The obvious mechanism is a `check_plan` finding: a part of the silhouette the

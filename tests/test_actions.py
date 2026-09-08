@@ -6700,4 +6700,33 @@ check("  ...and the middle one sits at half the height",
       "h / 2" in _src_mid.replace("/ 2.0", "/ 2"), _src_mid)
 
 
-raise SystemExit(report(min_checks=556))
+# ═══════════════════════════════════════════════════════════════════════════
+section("loft is a straight frustum, and its note used to deny it")
+# ═══════════════════════════════════════════════════════════════════════════
+# It read "use when a revolve cannot describe it and a straight taper is not
+# enough" — the one thing a two-circle loft cannot do. The template settles it
+# without needing Fusion: it asserts its own volume against the conical frustum
+# those three numbers describe and RAISES when the body is not that shape, so
+# the side is ruled by the action's own contract.
+_loft_note = fusion_actions.get("loft").planner_note
+_loft_src = _safe_render("loft")
+check("the loft template weighs itself against a FRUSTUM",
+      "math.pi / 3.0" in _loft_src and "frustum" in _loft_src.lower())
+check("  ...and raises when the body is not that shape",
+      "raise" in _loft_src and "not the shape those numbers describe" in _loft_src)
+check("the note says outright that the side is straight",
+      "STRAIGHT-SIDED CONE FRUSTUM" in _loft_note)
+check("  ...and no longer claims it is for when a straight taper is not enough",
+      "taper is not enough" not in _loft_note
+      or "used to say" in _loft_note)
+check("  ...naming what it has that revolve_profile does not",
+      "base_z_mm" in _loft_note
+      and "base_z_mm" in {s.name for s in fusion_actions.get("loft").slots})
+check("  ...and routing a non-straight side to the actions that can build one",
+      "revolve_curved_profile" in _loft_note and "revolve_outline" in _loft_note)
+check("  ...and warning that a piece which merely touches leaves two bodies",
+      "two bodies" in _loft_note,
+      "ATTACHMENT's rule, at the action that most often stacks a piece")
+
+
+raise SystemExit(report(min_checks=563))
