@@ -5359,8 +5359,10 @@ bound still caught them. There is a 94%-coverage case now.
 - **`face_pocket` still cannot touch a revolved side**, because its faces are
   the six axis-aligned planar ones and a solid of revolution has none there.
   A HOLE through one is now `perforate_surface` and a rib or groove on one is
-  `radial_ribs` — see **Three capabilities the catalog did not have** below,
-  and note that neither has been executed against real Fusion.
+  `radial_ribs` — see **Three capabilities the catalog did not have** below.
+  **Both have now been executed against real Fusion 2704.1.53** and built
+  clean on the first run; see **The three built clean, and refreshing the API
+  probe found something else** under that section.
 - **Glass** is an appearance. This system builds solids.
 - **All six have now been executed against real Fusion 2704.1.53** and the
   self-test groups that prove the buildable half all pass. Two of them needed
@@ -5387,12 +5389,19 @@ The first and the third were named outright; the second is the gap left when
 `SIGNATURE_MOVES`' vase entry — *"one asymmetric swell on one side only"* — was
 replaced by a single flute because nothing could converge anything.
 
-**NONE OF THE THREE HAS BEEN EXECUTED AGAINST REAL FUSION.** The session that
-wrote them had none. Every claim below is about arithmetic executed against
-stubs, and this file's own standing rule applies unchanged: run
-`python fusion_selftest.py` with Fusion open before citing any of it as
-working. Three self-test groups are there to do exactly that — a perforated
-bowl, a ribbed boss, and a block trimmed on a slant.
+**SUPERSEDED — all three have now been executed against real Fusion 2704.1.53,
+2026-09-08, and all three built clean on the first live run.** This paragraph
+said none of them had ever touched real Fusion, that the session which wrote
+them had none, and that the record's own base rate — 6 of 29 actions broken
+the first time anything was actually run — meant expecting a fix. None was
+needed here: `perforate_surface`, `radial_ribs` and `angled_cut` each passed
+their self-test group — a perforated bowl, a ribbed boss, and a block trimmed
+on a slant — with no change to any of the three templates. See **The three
+built clean, and refreshing the API probe found something else** below for the
+full run and for what DID turn up, one level over. What follows in this
+section is still accurate as the arithmetic that was proven without Fusion
+before this ran; read it as the state of the reasoning going in, not as a
+standing claim that nothing has changed since.
 
 ### The construction, which is the same one three times
 
@@ -5483,16 +5492,18 @@ asserted. And the first spacing cases were written just inside the arithmetic
 bound, so they passed on the guard's arithmetic rather than on the guard; each
 now has a case either side of the exact threshold.
 
-**Not proven, and this is the whole of the risk.** `perforate_surface`
-composes `sweep_handle`'s path idiom (`createPath` +
-`setByDistanceOnPath` + `modelToSketchSpace`) with `pattern_circular`'s and
-then a multi-tool `combine`; every one of those has executed live on its own
-and **no two of them have executed together**. The record's own base rate for
-that is not encouraging: 6 of 29 actions were broken the first time anything
-was actually run, and every one of those defects was a Fusion behaviour no
-amount of source reading reaches. Expect at least one of these three to need
-fixing, and read the self-test groups as the thing that will find it rather
-than as evidence it is not there.
+**SUPERSEDED — the composition has now run, and it held.** This paragraph
+predicted that `perforate_surface` composing `sweep_handle`'s path idiom
+(`createPath` + `setByDistanceOnPath` + `modelToSketchSpace`) with
+`pattern_circular`'s, on top of a multi-tool `combine`, was the untested part —
+each piece had executed live on its own and no two of them had executed
+together, against a record whose base rate for a first live run is 6 of 29
+actions broken. The composition built clean: 16 holes across 2 rings on a
+tapered bowl, every one reading through on the genus check, one body, no
+loose cutters. See **The three built clean, and refreshing the API probe
+found something else** below for the numbers. The base-rate caution stands as
+a general rule for the next untested composition — it simply did not fire on
+this one.
 
 **No replay measurement was possible.** `self_correction_logs/` is gitignored
 and absent from this checkout, which is the ordinary case for a fresh clone, so
@@ -5501,6 +5512,101 @@ exists for any of this. Nothing here ships a `design_checks` finding, so
 nothing here is at the blocking tier either — the guards are all inside the
 templates, where a wrong one costs a step and cannot silently pass a wrong
 part.
+
+### The three built clean, and refreshing the API probe found something else
+
+`python fusion_selftest.py`, 2026-09-08, **Fusion 2704.1.53** — the add-in
+stopped and re-run from Utilities > Add-Ins right before, from the main
+checkout rather than a worktree, per the installer's own warning. All three
+self-test groups passed on the first run, no template changed:
+
+- **`perforate_surface`** — *"a perforated bowl: holes drilled through a round
+  side"*: `revolve_profile` -> `shell_body` -> `perforate_surface` (16 holes,
+  2 rings, through the wall on a 16.7° taper). Left 1 body, and the genus
+  check the action stands on — every hole actually broke into the cavity
+  rather than stopping short or missing the wall — held.
+- **`radial_ribs`** — *"a ribbed boss: fins that fade out, then a band of
+  grooves"*: `revolve_profile` -> `radial_ribs` (raise, 6 ribs fading to
+  nothing at the top) -> `radial_ribs` (cut, 8 grooves on the plain shoulder
+  above them). Left 1 body: every raised rib's foot fused rather than merely
+  touching, and the grooves opened no passage into the boss.
+- **`angled_cut`** — *"a block trimmed on a slant: a leaning top, then a
+  wedged foot"*: `extrude_rectangle` -> `angled_cut` (12°, tilt about y, keep
+  below) -> `angled_cut` (15°, tilt about x, keep above). Left 1 body — the
+  two cuts, on different tilt axes and non-overlapping bands of the block, did
+  not sever it — and each built face read back within the guard's 0.5° of the
+  angle asked for.
+
+None of that needed a fix. `tests/test_actions.py`'s existing 50 mutations for
+these three, all against stubs, stand as written; nothing here changed their
+arithmetic.
+
+**Refreshing `fusion_api_surface.json` is what turned up the rest, and neither
+finding is about these three actions.** The stored table had been read from
+Fusion 2704.1.36 — a build behind the one now running — so
+`python fusion_api_probe.py` was re-run first (1920 classes, 2680
+property-only members, unchanged from the older build's own counts, which is
+why the self-test's staleness check had nothing else to say once it was
+refreshed). That table is gitignored and describes this machine, not this PR,
+but `llm.check_script` reads it straight off disk, so a fuller table meant a
+fuller preflight for `python tests/run_tests.py`, and two things it had never
+been complete enough to catch on this machine came up red:
+
+- **`emboss_text`'s `setAsMultiLine(...)` passed `characterSpacing` as a bare
+  `0.0`, and `characterSpacing` is Fusion's internal centimetres like every
+  other raw length slot in this API** — the same defect class
+  `_raw_fillet_radius` and `_raw_dimension_values` already exist for,
+  unrelated to PR #163 and present since `emboss_text` landed. Harmless at
+  this specific value (0 cm is 0 mm regardless of which unit a literal zero is
+  read as), which is exactly why nothing had ever reported it: Fusion builds
+  a label with no extra letter-spacing either way, so no logged run's geometry
+  was ever wrong from this. `_literal_in_typed_slot` refuses on the SHAPE of
+  the code, not the value, and it could not refuse before because no
+  sufficiently complete surface table had ever been on disk when
+  `test_actions`' preflight sweep ran. Fixed to `mm(0.0)`, matching every
+  other length slot in the catalog. Verified against real Fusion:
+  `fusion_selftest.py`'s *"a label: engraved into a plate, then one raised on
+  it"* group builds both directions clean with the fix in place, exactly as
+  it did before — this was never a geometry bug, only a preflight one.
+- **`tests/test_preflight.py`'s own "a list into some other add() says
+  nothing" case used a fabricated receiver, `c.someCollection.add([1, 2])`,
+  to prove `_list_for_collection_add` is scoped to `sketchFittedSplines.add`
+  and nothing wider.** That fixture was silent for a reason that had nothing
+  to do with the scoping it was testing: `_unknown_member_names` degrades to
+  silence with **no** generated surface table on disk, which is the ordinary
+  state for this suite on a fresh checkout — so the fake member name was
+  simply never checked against anything. The moment a real table exists (an
+  ordinary thing to have, on a machine that has just run
+  `fusion_api_probe.py` against live Fusion to verify a PR), the same
+  fabricated name is correctly refused as *"not a member of ANYTHING in this
+  Fusion's API"* — a defect in the fixture, not in `_list_for_collection_add`,
+  whose own scoping this file records as unchanged. Fixed to a real member —
+  `adsk.core.ObjectCollection.create()` then `.add([1, 2])` — which still
+  differs from `sketchFittedSplines.add` and so still proves the same scoping,
+  without depending on whether a live surface table happens to be present.
+
+**Two other results reproduced and were left alone, because neither is about
+this PR.** `pattern_rectangular` still returns 6 elements for a 2x1 request on
+this installation — the same number this file has recorded since the quirk was
+first found, unrelated to any of the three new actions and, per this file's
+standing rule, not to be compensated for. And `NVIDIA_VISION_MODEL` failed the
+self-test's provider check because the model named in this machine's own
+`.env` is not currently listed on this account's catalogue — a local,
+gitignored configuration fact, not a Fusion result and not touched here.
+
+**`tests/test_selftest.py`'s own derived-body-count cross-check needed no
+change.** `perforate_surface`, `radial_ribs` and `angled_cut` all evolve an
+existing body in place — no new solid, no consumed tool, no filed part — so
+they fall through to that module's `_NEUTRAL` catch-all exactly as
+`shell_body` and `fillet_edges` already do, and the model's own body-count
+arithmetic agreed with all three groups' declared counts before anything here
+was touched.
+
+After both fixes: `python tests/run_tests.py` — **29/29 modules, 5669
+assertions, all passed** — `ruff check . --select F,E9 --exclude fusion_addin`
+clean, and the add-in's own file still parses as valid Python. The only
+`fusion_selftest.py` failures left are the two named above, both pre-existing
+and both outside Fusion's own build.
 
 ### Growing the catalog truncated the one message that says what went wrong
 
