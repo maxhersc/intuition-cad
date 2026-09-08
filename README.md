@@ -944,10 +944,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - **design_checks.py** – The design rules as arithmetic the harness performs
   itself, rather than prose it asks a model about. `check_plan()` measures a
   plan before anything is built (envelope against the object family's range,
-  hollowing and finishing steps present, opening and wall floors, and every
-  part of the silhouette the plan NAMES — a belly, a waist, a swell — actually
-  given a number by some step, since a revolved form is its outline and a
-  station nobody dimensioned is a shape nobody chose);
+  hollowing and finishing steps present, opening and wall floors);
   `check_geometry()` measures the built part (finishing features in the
   timeline, body count, fill ratio, base footprint). A blocking finding is
   merged into the review's issues and the harness refuses to record a pass

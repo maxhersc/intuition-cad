@@ -754,32 +754,25 @@ check("  ...and given the four cases, so it is not a vague exhortation",
       _planner.INSTRUCTIONS.count("  - ") >= 4
       and "changes direction" in _planner.INSTRUCTIONS)
 
-# THE KNOWLEDGE AND THE CHECKER ARE ONE OBJECT. `_form_landmark_findings`
-# BLOCKS a plan that names a part of the silhouette and dimensions it nowhere,
-# so the knowledge has to ask for the thing the harness refuses plans for —
-# a rule enforced but never stated teaches the rejection, which is the failure
-# `SIGNATURE_MOVES` had when its worked example was unbuildable.
-check("SKETCH_CRAFT asks for a number on every landmark the plan names",
-      "EVERY PART OF THE SILHOUETTE YOU NAME HAS TO GET A NUMBER" in SKETCH_CRAFT)
-check("  ...and says the two ENDS are free, which is why a plain taper passes",
-      "The two ENDS are free" in SKETCH_CRAFT)
-check("  ...and carries the observed case, so the rule is not an assertion",
-      "VASE FROM A LENS" in SKETCH_CRAFT)
-# Every landmark the checker enforces must be one the knowledge actually names,
-# or the plan is blocked for missing a word it was never asked for.
-import design_checks as _dc  # noqa: E402
+# A BOW HAS A HEIGHT AS WELL AS A MAGNITUDE, and the knowledge says so because
+# leaving it out does not leave it open: `revolve_curved_profile` puts the bow
+# at exactly half the height, which is what built `20260906_014421` as a lens.
+# This is knowledge and prompt only — no check enforces it, and the one that
+# was written for it was measured and reverted (see CLAUDE.md). What IS pinned
+# is that the claim stays TRUE of the action it is about.
+import fusion_actions as _fa  # noqa: E402
 
-for _mark in _dc._SILHOUETTE_LANDMARK:
-    check(f"SKETCH_CRAFT names the landmark {_mark!r} that the harness blocks on",
-          _mark in SKETCH_CRAFT.lower(),
-          "a checker screening for a word the knowledge never asks for")
-# ...and the planner is TOLD, separately: every check above passes with the
+check("SKETCH_CRAFT asks where the fullest point sits, not only how far out",
+      "SAY WHERE THE FULLEST POINT IS" in SKETCH_CRAFT)
+check("  ...and names the shape that follows from leaving it out",
+      "is a lens rather than a vase" in SKETCH_CRAFT)
+check("  ...and the action it is about really does put the bow at mid-height",
+      "MID-HEIGHT" in _fa.get("revolve_curved_profile").planner_note.upper(),
+      "the knowledge would otherwise assert something the catalog denies")
+# The planner is TOLD, separately: the knowledge check above passes with the
 # instruction deleted from the prompt.
-check("the planner is told each named landmark needs its own number",
-      "EVERY PART OF THE SILHOUETTE YOU NAMED IN THE INTENT" in _planner.INSTRUCTIONS)
-check("  ...and its self-check list asks it to read them back",
-      "A part of the outline you named and never dimensioned"
-      in _planner.INSTRUCTIONS)
+check("the planner is told to place every part of the form it names",
+      "say both how big it is AND how far up it sits" in _planner.INSTRUCTIONS)
 
 
 import agents.design_knowledge as design_knowledge  # noqa: E402
