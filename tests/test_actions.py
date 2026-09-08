@@ -6664,4 +6664,40 @@ check("a NEGATIVE angle tilts the other way and is legal",
       _err is None, f"{_err}")
 
 
-raise SystemExit(report(min_checks=550))
+# ═══════════════════════════════════════════════════════════════════════════
+section("the note promises exactly what the template builds — one bow, mid-height")
+# ═══════════════════════════════════════════════════════════════════════════
+# The note used to read "reach for this whenever the side is not a straight
+# line: ... a shoulder that swells before the neck, a belly" — two bows and a
+# low one, none of which this action can place. A vase planner read it, reached
+# for this action, and got the one symmetric arc it can build: `20260906_014421`
+# came out a lens on a stem and passed every measured check downstream.
+#
+# So the note now states the limitation, and the limitation is a FACT ABOUT THE
+# TEMPLATE rather than a matter of taste: the arc's middle point is at h/2.
+# Asserted against the rendered source, so the note and the code cannot drift
+# the way `EXAMPLE_PLAN` and its checker are deliberately kept from drifting.
+_note = fusion_actions.get("revolve_curved_profile").planner_note
+check("the note says the widest point is at mid-height",
+      "MID-HEIGHT" in _note.upper())
+check("  ...and routes anything else to revolve_outline",
+      "revolve_outline" in _note and "revolve_outline" in fusion_actions.ids())
+check("  ...naming the two shapes it cannot place: a second bow, and a low one",
+      "two bows" in _note and "belly that sits low" in _note)
+check("  ...and saying it does not FAIL, it quietly builds the arc it can",
+      "quietly builds" in _note,
+      "a silent wrong success is the shape this project keeps paying for")
+
+# The template's own arithmetic, which is what makes that claim true. The arc
+# is three points and the middle one is at half the height; a template that
+# stopped doing this would leave the note asserting something false.
+_mid = [n for n in ast.walk(ast.parse(_safe_render("revolve_curved_profile")))
+        if isinstance(n, ast.Call)
+        and getattr(n.func, "attr", "") == "addByThreePoints"]
+check("the arc really is built from THREE points", len(_mid) == 1, f"{len(_mid)}")
+_src_mid = ast.unparse(_mid[0].args[1]) if _mid else ""
+check("  ...and the middle one sits at half the height",
+      "h / 2" in _src_mid.replace("/ 2.0", "/ 2"), _src_mid)
+
+
+raise SystemExit(report(min_checks=556))

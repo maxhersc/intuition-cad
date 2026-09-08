@@ -2824,6 +2824,43 @@ contour-bottle plans and a waisted bottle. That is the defect caught and every
 correct plan silent, which is the standard this file sets before a check may
 block.
 
+### And the action's own description invited the mistake
+
+The check above catches the plan. The other half is why the planner reached for
+a one-arc action for a vase at all, and the honest answer is that the catalog
+told it to. `revolve_curved_profile`'s planner note read, verbatim:
+
+> Reach for this whenever the side is not a straight line: a waist that narrows
+> to hand width and flares again, **a shoulder that swells before the neck, a
+> belly.**
+
+A shoulder that swells before the neck is TWO bows. A belly beside a neck is
+two. And **this action builds exactly one**, whose fullest point is at exactly
+mid-height — that is not a style, it is the template:
+`addByThreePoints(p3d(foot_r, 0), p3d(mid_r + bulge, -h / 2.0), p3d(rim_r, -h))`,
+with the spline variant deviating on a half sine that peaks in the same place.
+So the description listed, as reasons to reach for it, three shapes it cannot
+make. A vase's belly does not sit at half its height either.
+
+Worse, asking for those **does not fail**. There is no slot for a second bow and
+none for where the bow goes, so the action quietly builds the one symmetric arc
+it can and reports success — the silent-wrong-success shape this file keeps
+paying for, arriving through a description rather than through a template.
+
+The note now leads with the limitation, names the two shapes it cannot place (a
+second bow, and a low one), says outright that asking anyway builds the arc it
+can rather than failing, and routes everything else to `revolve_outline` — which
+already describes itself as *"THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED
+AND CURVED"* and was sitting in the same catalog the whole time.
+
+**Pinned against the template, not asserted.** `test_actions` reads the arc's
+middle argument out of the rendered source and requires it to be at half the
+height, so a template that moved the apex would leave the note claiming
+something false and turn the suite red. That is the same "two independent
+statements of one fact" idiom `test_knowledge_consistency` uses for the family
+table. All three mutations fail the suite: the old note put back, the apex moved
+off mid-height, and the routing to `revolve_outline` deleted.
+
 **What this does NOT do.** It asks that every part of the form the plan names
 gets a number; it cannot ask for a part the plan never named. A planner that
 writes *"a smooth vase"* and means a belly is invisible to it, and so is one
