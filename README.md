@@ -1,4 +1,4 @@
-# Athena
+# Nurbs
 
 Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
 
@@ -816,7 +816,7 @@ that paper is named after is deliberately not built here.
 
 ## System Requirements
 
-- **Python 3.10+**
+- **Python 3.14**
 - A free **NVIDIA build.nvidia.com API key** (`nvapi-...`)
 - **Autodesk Fusion 360** (2024+)
 - macOS or Windows (Linux not tested with Fusion)
@@ -869,18 +869,30 @@ that paper is named after is deliberately not built here.
 
 ## Supported Fusion API Operations
 
-The system prompt (`instructions.py`) includes working code examples for:
+The multi-agent pipeline builds through `fusion_actions.py`'s **catalog** —
+typed, self-verifying operations the builder names and fills slots for,
+instead of writing Fusion API Python by hand. Each one renders a script,
+checks its own outcome against Fusion, and raises rather than reporting
+success on a shell that shelled nothing or a join that left two bodies:
 
-- **Sketching**: Standard planes (XY, XZ, YZ), offset planes, sketch operations
-- **2D Geometry**: Circles, rectangles, lines, splines, fitted splines
-- **3D Operations**: Extrude (new body, join, cut), revolve, shell
-- **Edge & Surface**: Fillet, chamfer, draft, thread
-- **Patterns**: Rectangular and circular patterns
-- **Boolean**: Combine (union, subtract, intersect)
-- **Advanced**: Sweep, loft, mirrors
-- **Materials**: Apply physical materials and appearances
+- **Bodies**: revolve (straight, stepped, curved silhouettes), extrude
+  (rectangle, polygon, ellipse, arbitrary outline), loft, sweep a handle
+- **Cuts & features**: hole, pocket, slot, groove, flute band, counterbore,
+  chamfer, fillet, a hole or rib on a round surface, an angled cut
+- **Patterns**: rectangular and circular
+- **Boolean**: combine (union, subtract, intersect)
+- **Assembly**: `make_component`, `joint`, `joint_limit`, `pin_socket`,
+  `unfile_component` — a lid that opens, not one evolving solid
+- **Text & parameters**: engraved or raised labels, user parameters
 
-See `instructions.py` for the complete cheatsheet injected into every LLM prompt.
+Both agentic loops fall back to raw `run_script` Python for anything the
+catalog can't yet express — `instructions.py` (single-agent) and
+`geometryAgent.py`'s cheatsheet (multi-agent) carry the same working
+examples: sketching, 2D geometry, extrude/revolve/shell, fillet/chamfer/draft/
+thread, patterns, booleans, sweep/loft/mirror, and applying materials.
+
+See `fusion_actions.py` for the catalog and `instructions.py` for the
+complete cheatsheet injected into every single-agent prompt.
 
 ---
 
@@ -954,6 +966,21 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   ever claimed is reported to the reviewers and to the next build attempt.
   A plan's last steps are its finishing pass and its one considered detail, and
   a part missing them measures perfectly correct on every other number.
+- **fusion_actions.py** – The action catalog: 33 typed, self-verifying
+  operations (`revolve_profile`, `shell_body`, `sweep_handle`, `make_component`,
+  `joint`, `joint_limit`, ...) a builder names and fills slots for instead of
+  writing Fusion API Python by hand. Each template renders the script, checks
+  its own outcome against Fusion (a shell that shelled nothing, a join that
+  left two bodies, a chamfer that cut zero edges all raise instead of
+  reporting success), and `run_actions` batches several into one agent call.
+  `builder_view()`/`planner_view()` split how much of it a plan sees vs. a
+  builder does
+- **revise.py** – "Make it 20 mm taller" as one parameter assignment and a
+  recompute against the design's own parameter table, instead of a full
+  re-plan and rebuild. `AI_CAD_FAST_EDIT=0` turns it off
+- **providers.py** – What `/cloud` and `/local` switch between: base URL, key
+  rule, retry budget, the `/no_think` turn and whether a vision model exists at
+  all, as one frozen configuration rather than a bare model name
 - **budget.py** – The run's wall-clock, token and call ceilings, and the meter
   that decides they're spent. Checked before each agent call rather than after,
   because one call is 60–1000 s; a run that spends its budget stops itself and
@@ -990,6 +1017,27 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   for the terminal beside an `emit()` for the web GUI — so restraint was
   unenforceable. Adding a `console.print` back into `pipeline.py` re-opens that
   split; emit an event and handle it here instead.
+- **filepicker.py** – The OS file dialog behind `/image`, and validation of
+  whatever it returns. An enhancement, never a dependency: with no desktop
+  session, `/image <path>` still works with no dialog in the picture
+- **keepawake.py** – The `caffeinate` behind `/awake`, and the release that has
+  to follow it whether the run finishes, fails, or is killed
+
+**Dev tools**, run outside a design session:
+- **model_bench.py** – Times the configured models against the mechanical
+  contract every agent depends on (`--vision`, `--local`, `--design` for the
+  real planner prompt graded by `design_checks`, `--design --final` for
+  held-out briefs). Proves the JSON contract, not design judgement
+- **fusion_api_probe.py** – Reads every class and member out of a running
+  Fusion via attribute introspection and writes `fusion_api_surface.json`,
+  which sharpens `check_script`'s preflight. Optional; degrades to silence
+- **fusion_selftest.py** – Builds and removes throwaway bodies in the active
+  design, executing every catalog action against real Fusion and verifying the
+  injected helpers and the state fields the reviewers rely on.
+  `--coverage` reports what it would check with no Fusion open at all
+- **install_action_runner_addin.py** – Installs `fusion_addin/ai_CAD_action_runner/`
+  into Fusion and repoints Fusion at the checkout it's run from. `--dry-run`
+  shows what it would change first
 
 **Fusion add-ins** — install one, run it inside Fusion:
 - **fusion_addin/ai_CAD_action_runner/** – Current protocol, installed by `install_action_runner_addin.py`
