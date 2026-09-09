@@ -17,7 +17,7 @@ kept for direct experimentation, and also holds the shared infrastructure
 (Fusion IPC, state formatting, the NVIDIA client) that `pipeline.py` imports
 rather than duplicates. Neither ever calls the Fusion API directly.
 
-```
+``
 User prompt
       │
       ▼
