@@ -2733,6 +2733,102 @@ stance, and the genus differs only when the missing feature happens to be a
 hole. The check has to be on the plan, at the gate, which is also where it costs
 no agent call and no build step.
 
+## The plan is the decomposition of the job, and it was rendered as a paragraph
+
+`_plan_block` hands the builder the approved plan as one flat numbered list,
+every turn, unchanged from the first call to the ninetieth. That list IS the
+decomposition — it is the whole of what the planner broke the job into — and
+nothing tracked a single step of it:
+
+- **The builder had to work out where it was from its own history**, which is
+  exactly what `format_history` compacts: an older step that succeeded keeps
+  its thought, result and digest and **loses its script source**. So the record
+  of what has been built gets thinner as the build gets longer, at precisely
+  the point the plan gets harder to hold.
+- **`_pieces_block` is the nearest thing that existed and it is about BODIES**,
+  and only renders for a plan that makes more than one solid. The median logged
+  plan makes exactly one, so on an ordinary run nothing at all said which steps
+  were done. A fillet, a pocket, a foot recess and a chamfer make no body.
+- **A step nobody ever reached was invisible.** `_build_outcome_block` speaks
+  for a build that was capped, stalled or stopped on the clock, and returns
+  `""` for one that declared itself `done` — so a build that skipped its
+  finishing pass and called `done` looked, to every reader downstream, exactly
+  like a clean finish.
+
+That last one is the loss that matters, because **a plan's last steps are its
+finishing pass and its one considered detail** — the two things `design_checks`
+spends most of its blocking tier asking for — and a part missing them measures
+perfectly correct on every number the bridge exports.
+
+`plan_step` is the mechanism. Every `run_script`, `run_action` and `run_actions`
+may carry `"plan_step": N`, the numbered step of the approved plan that call is
+building. The plan then renders back as a **tick list** — `[x]` built, `[!]`
+tried and still failing, `[ ]` not reached — and a step nothing ever claimed is
+reported to both reviewers and to the next build attempt through
+`_build_outcome_block`, which already reaches all three.
+
+Seven things are load-bearing, and **all 13 mutations of them fail
+`tests/test_actions.py`, `tests/test_pipeline_flow.py`, `tests/test_ledger.py`
+and `tests/test_contracts.py`**:
+
+- **READ FROM WHAT THE BUILDER SAID, NEVER INFERRED.** The obvious
+  implementation matches each script against the step's prose, and that is the
+  vocabulary guess that had just cost this project a reverted check — a plan
+  stating `widest_diameter` read as a plan with no belly in it. A wrong ✓ is
+  worse than no ✓: it tells the builder it has already built something it has
+  not.
+- **NO LABELS MEANS NO CLAIM.** `_unbuilt_plan_steps` returns `[]` when nothing
+  was labelled, because with no labels there is no evidence either way — and
+  reading that as "it built none of them" would report every build in this
+  project's history as having skipped its entire plan. The mutation that drops
+  this fails the suite.
+- **`[!]` IS NOT `[ ]`.** A step tried and still failing is a different thing
+  from one nothing has reached, and the flat list could show neither. It also
+  still counts as reached, so it is not reported twice.
+- **THE OPTIONAL FIELD IS TYPED, AND IT IS THE FIRST NUMERIC ONE IN EITHER
+  TABLE.** That makes `_shape_violations`' bool guard live for the first time —
+  its own comment said *"nothing here wants a number yet, but the asymmetry is
+  the kind that gets noticed only after it ships"*. `True` is not step 1.
+- **EVERY WAY A SCRIPT CAN BE SENT CARRIES IT.** `run_script`, `run_action` and
+  each element of a `run_actions` batch. Driving only `run_script` MISSED the
+  other two call sites entirely — both mutations passed until a case existed
+  for each, which is the assert-the-call-site trap this file keeps recording,
+  met three times over inside one mechanism.
+- **`_build_outcome_block`'s SILENCE CONDITION HAD TO CHANGE**, and that is the
+  case the whole thing exists for: a `done` that never reached the last steps
+  of its plan has no cap, no stall, no clock, no recurring error and no failing
+  last script, so every other test in that function reads it as a clean finish.
+- **AN OPTIONAL FIELD NO PROMPT NAMES CAN NEVER BE SENT.** `test_contracts`
+  derives this from `AGENT_OPTIONAL_FIELDS` rather than listing it, so a field
+  added later is covered the day it lands: the harness accepting a field and
+  the model never being told it exists is a mechanism that is inert by
+  construction.
+
+**MEASURED, AND THE MEASUREMENT IS SMALLER THAN THE MECHANISM.** No logged run
+has ever sent a `plan_step`, so what the record can answer is only how often a
+plan step went unbuilt — matched by operation keyword, which is the guess the
+shipped code refuses to make, so read it as background rather than as this
+check's output. Of the 8 builds that called `done`, **1 would have reported an
+unreached step** (`20260803_005214`, its finishing pass — and that builder had
+already named it in its own summary, which is the behaviour being asked for).
+Of the 26 that died, 15 would, and those are already covered by the cap/stall/
+clock branches. So **the reporting half is a small addition and is honest about
+it**; what is unmeasurable from this record is the tick list itself, since no
+run has had one.
+
+That makes it a hypothesis in the same sense mandatory markers are, and it is
+held to the same rule: **adoption is recorded**. `BuildOutcome.labelled_scripts`
+counts them against `scripts_run`, `ledger.Row.labelled` carries it per run, and
+`python ledger.py --rows` prints it beside the marker columns — so "is this
+being used at all" is answerable before its silence is read as anything.
+
+**What this does NOT do.** It does not make the planner write a longer or better
+plan, and it cannot see a step that should have been in the plan and was not.
+It makes the plan a tracked list of small tasks instead of a paragraph, which is
+the cheapest half of the problem; the other half is that the logged plans carry
+a median of **2 non-skeleton steps** whatever the object is, and nothing here
+changes that.
+
 ## A vase came out a lens, and the action's own description is what asked for it — 20260906_014421
 
 `20260906_014421` is one of the four runs in this project's history to reach

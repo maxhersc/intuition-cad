@@ -949,6 +949,11 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   timeline, body count, fill ratio, base footprint). A blocking finding is
   merged into the review's issues and the harness refuses to record a pass
   while it stands.
+  The approved plan is rendered back to the builder as a TICK LIST — a builder
+  says which numbered plan step each script is building, and a step nothing
+  ever claimed is reported to the reviewers and to the next build attempt.
+  A plan's last steps are its finishing pass and its one considered detail, and
+  a part missing them measures perfectly correct on every other number.
 - **budget.py** – The run's wall-clock, token and call ceilings, and the meter
   that decides they're spent. Checked before each agent call rather than after,
   because one call is 60–1000 s; a run that spends its budget stops itself and

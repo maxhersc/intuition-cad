@@ -185,6 +185,11 @@ class Row:
     plan_steps: int = 0
     actions: int = 0
     batches: int = 0
+    #: Scripts that said WHICH plan step they were building. The adoption half
+    #: of the tick list, beside `actions`/`batches` for markers: a mechanism
+    #: with no run behind it has to be answerable for whether it is used at
+    #: all before its silence is read as anything.
+    labelled: int = 0
     #: Wall clock the run spent working, from `budget.Spend` — which excludes
     #: time blocked on the user, because a user thinking is not a run running.
     seconds: float = 0.0
@@ -315,7 +320,8 @@ def describe(config: dict | None) -> str:
 def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         steps: int = 0, scripts: int = 0, failures: int = 0, bodies: int = 0,
         marked: int = 0, plan_steps: int = 0, actions: int = 0,
-        batches: int = 0, seconds: float = 0.0, usage: dict | None = None,
+        batches: int = 0, labelled: int = 0,
+        seconds: float = 0.0, usage: dict | None = None,
         config: dict | None = None) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
@@ -341,6 +347,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         plan_steps=int(plan_steps),
         actions=int(actions),
         batches=int(batches),
+        labelled=int(labelled),
         seconds=round(float(seconds), 1),
         tokens=int(sum(r.get("tokens", 0) for r in usage.values())),
         calls=int(sum(r.get("calls", 0) for r in usage.values())),
@@ -607,12 +614,14 @@ def main(argv: list[str] | None = None) -> int:
         # this system has arrive only with marked plans, and the record could
         # not say whether that had happened.
         print(f"{'when':<19}  {'ended':<24} {'stage':<14} {'secs':>7}  "
-              f"{'marked':>7} {'acts':>5} {'batch':>5}  configuration")
+              f"{'marked':>7} {'acts':>5} {'batch':>5} {'lbl':>5}  configuration")
         for r in rows:
             marks = (f"{r.marked}/{r.plan_steps}" if r.plan_steps else "-")
+            labels = (f"{r.labelled}/{r.scripts}" if r.scripts else "-")
             print(f"{r.at}  {r.ended:<24} {r.stage:<14} "
                   f"{r.seconds:>7.0f}s {marks:>7} {r.actions:>5} "
-                  f"{r.batches:>5}  {describe(r.config)[:40]:<40} {r.brief}")
+                  f"{r.batches:>5} {labels:>5}  "
+                  f"{describe(r.config)[:34]:<34} {r.brief}")
         return 0
 
     print(f"{len(rows)} run(s) recorded.\n")

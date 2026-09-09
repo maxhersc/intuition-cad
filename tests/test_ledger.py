@@ -521,11 +521,11 @@ with tempfile.TemporaryDirectory() as tmp:
     ctx.attempts = [
         pipeline.BuildOutcome(phase="geometry", ended="stalled", steps_used=19,
                               scripts_run=14, failures=8, actions_run=6,
-                              batched_turns=2,
+                              batched_turns=2, labelled_scripts=5,
                               stall_reason="5 consecutive failures"),
         pipeline.BuildOutcome(phase="geometry", ended="cap", steps_used=40,
                               scripts_run=30, failures=2, actions_run=11,
-                              batched_turns=3),
+                              batched_turns=3, labelled_scripts=7),
     ]
 
     for run_id, ended in (("20260101_000001", "completed"),
@@ -553,6 +553,11 @@ with tempfile.TemporaryDirectory() as tmp:
           (rows[0].steps, rows[0].scripts, rows[0].failures) == (59, 44, 10),
           str((rows[0].steps, rows[0].scripts, rows[0].failures)))
     check("bodies at exit are recorded", rows[0].bodies == 2)
+    # The tick-list adoption pair, summed across attempts like the others. Every
+    # unit check on `labelled` passes with this call site dropped.
+    check("  ...and so is tick-list adoption, summed across every attempt",
+          (rows[0].labelled, rows[0].scripts) == (12, 44),
+          str((rows[0].labelled, rows[0].scripts)))
 
     # ADOPTION, which nothing could answer before. Both savings this system has
     # arrive only with marked plans, and CLAUDE.md asks for "a second marked
@@ -616,4 +621,18 @@ with tempfile.TemporaryDirectory() as tmp:
 # 6 leader, 10 spread, 12 labels, 5 ordinal, 5 flag, 6 CLI, 15 call site —
 # counted against the source, not estimated down from a tripped floor. If this
 # trips, find what stopped running.
-raise SystemExit(report(min_checks=99))
+
+# ── adoption of the tick list, beside the marker adoption above ────────────
+# `labelled` is the builder's half of a mechanism no run has yet used, and the
+# rule this file already applies to markers is that a mechanism with no run
+# behind it must be answerable for whether it is being used at all.
+_lab = ledger.row(run_id="r-lbl", brief="b", ended="completed", stage="finished",
+                  scripts=9, labelled=4)
+check("a row records how many scripts said which plan step they built",
+      (_lab.labelled, _lab.scripts) == (4, 9), f"{_lab.labelled}/{_lab.scripts}")
+check("  ...and it defaults to none, so an older row reads as unadopted",
+      ledger.row(run_id="r-old", brief="b", ended="completed",
+                 stage="finished").labelled == 0)
+
+
+raise SystemExit(report(min_checks=101))

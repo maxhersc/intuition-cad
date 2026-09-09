@@ -345,7 +345,19 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     "researchAgent":     {"findings": {"subject": str, "summary": str}},
     "designReviewAgent": {"verdict": {"issues": list}},
     "analysisAgent":     {"verdict": {"issues": list}},
-    "geometryAgent":     {"done": {"summary": str}},
+    # `plan_step` is the builder saying WHICH numbered step of the approved
+    # plan a script is building. Optional, and an enhancement rather than a
+    # dependency: a build that never sends one behaves exactly as it always
+    # has. See `_plan_block` and `_unbuilt_plan_steps` for what it buys.
+    #
+    # THIS IS THE FIRST NUMERIC FIELD IN EITHER TABLE, which makes the bool
+    # guard in `_shape_violations` live for the first time — its own comment
+    # says "nothing here wants a number yet, but the asymmetry is the kind
+    # that gets noticed only after it ships". `True` is not step 1.
+    "geometryAgent":     {"done": {"summary": str},
+                          "run_script": {"plan_step": int},
+                          "run_action": {"plan_step": int},
+                          "run_actions": {"plan_step": int}},
     "materialsAgent":    {"done": {"summary": str}},
 }
 
@@ -399,6 +411,18 @@ class BuildOutcome:
     #: recorded the record could not say whether it had happened.
     actions_run: int = 0
     batched_turns: int = 0
+    #: Numbered plan steps no script ever claimed, 1-based, in order. Empty
+    #: when the builder labelled nothing — with no labels there is no evidence
+    #: either way, and reading that as "it built none of them" would report
+    #: every build in this project's history as having skipped its whole plan.
+    #: Empty too when the plan really was worked through, which is the point.
+    unreached: list[int] = field(default_factory=list)
+    #: How many of the scripts carried a `plan_step` at all, against how many
+    #: were sent. The adoption pair, the way `actions_run`/`batched_turns`
+    #: already are for markers: a mechanism with no run behind it has to be
+    #: answerable for whether it is being used at all before anything is
+    #: concluded from its silence.
+    labelled_scripts: int = 0
     #: (condensed error, times seen) for signatures seen more than once, worst
     #: first. Deliberately "recurred", not "unresolved": a repeat that was later
     #: fixed is indistinguishable from one that was not without tracking which
@@ -2968,14 +2992,86 @@ def _pieces_block(ctx: PipelineContext) -> str:
     )
 
 
-def _plan_block(ctx: PipelineContext, phase: str) -> str:
+def _plan_step_of(decision: dict) -> dict:
+    """The `plan_step` a tool call carries, as the `extra` a step records.
+
+    Empty when absent or unusable, so a builder that never labels anything
+    records exactly the steps it always did. The type is already enforced by
+    `_shape_violations`; this re-checks it because a step dict is also built
+    by tests and replayed from older logs, which never crossed that boundary.
+    """
+    which = decision.get("plan_step")
+    if isinstance(which, int) and not isinstance(which, bool) and which >= 1:
+        return {"plan_step": which}
+    return {}
+
+
+def _claimed_plan_steps(steps: list[dict]) -> dict[int, bool]:
+    """Which numbered plan steps the builder says it has worked on, and how.
+
+    `True` once any script for that step SUCCEEDED, `False` while every
+    attempt at it has failed. The distinction is the whole value: a step that
+    has been tried and never worked is a different thing from one nothing has
+    reached yet, and the flat list of steps the builder is handed cannot show
+    either.
+
+    Read off what the builder itself reported, never inferred. Matching a
+    script against a step's prose is exactly the vocabulary guess that made a
+    plan stating `widest_diameter` look like a plan with no belly in it, and a
+    wrong ✓ here is worse than no ✓ at all — it tells the builder it has
+    already built something it has not.
+    """
+    claimed: dict[int, bool] = {}
+    for step in _scripts(steps):
+        which = step.get("plan_step")
+        if not isinstance(which, int) or isinstance(which, bool) or which < 1:
+            continue
+        claimed[which] = claimed.get(which, False) or step.get("status") == "success"
+    return claimed
+
+
+def _unbuilt_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
+    """Plan steps no script has ever claimed — in order, 1-based.
+
+    Empty when the builder never labelled anything, which is the ordinary case
+    until the prompt is adopted: with no labels at all there is no evidence
+    either way, and reading that as "nothing was built" would report every
+    build in this project's history as having skipped its entire plan.
+    """
+    planned = ctx.plan.get("steps") if isinstance(ctx.plan, dict) else None
+    if not isinstance(planned, list) or not planned:
+        return []
+    claimed = _claimed_plan_steps(steps)
+    if not claimed:
+        return []
+    return [i for i in range(1, len(planned) + 1) if i not in claimed]
+
+
+def _plan_block(ctx: PipelineContext, phase: str,
+                builder_steps: list[dict] | None = None) -> str:
     if phase == "materials":
         return _hr("APPROVED MATERIAL PLAN") + "\n" + json.dumps(ctx.materials_plan, indent=2)
     params = json.dumps(ctx.plan.get("parameters", []), indent=2)
-    steps  = "\n".join(
-        f"{i}. {s if isinstance(s, str) else json.dumps(s)}"
+    # A TICK PER STEP, from what the builder itself reported. The plan is the
+    # decomposition of the job and it was rendered as one flat list every turn,
+    # so a builder forty steps into a thirty-step plan had to re-derive where
+    # it was from a history whose older entries have had their scripts elided
+    # (see `format_history`). Four characters a step buys that back.
+    claimed = _claimed_plan_steps(builder_steps or [])
+    marks = {True: "[x]", False: "[!]"}
+    steps = "\n".join(
+        f"{marks.get(claimed.get(i), '[ ]')} {i}. "
+        f"{s if isinstance(s, str) else json.dumps(s)}"
         for i, s in enumerate(ctx.plan.get("steps", []), 1)
     )
+    if claimed:
+        steps += ("\n\n[x] built, [!] tried and still failing, [ ] not reached. "
+                  "Ticked from the `plan_step` you sent with each script, so a "
+                  "step you never labelled shows as unreached whatever you "
+                  "built. Before `done`, every box is ticked or named in your "
+                  "summary as something you could not build — the summary is "
+                  "what reaches the reviewer, and the last steps of a plan are "
+                  "its finishing and its one considered detail.")
     intent = _design_intent_block(ctx)
     if intent:
         intent += ("\n\nThe geometry you build must deliver that intent, not just "
@@ -3740,6 +3836,8 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
         batched_turns=sum(1 for s in scripts
                           if s.get("batch_index") == 1
                           and (s.get("batch_size") or 1) > 1),
+        unreached=_unbuilt_plan_steps(ctx, steps),
+        labelled_scripts=sum(1 for s in scripts if s.get("plan_step")),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
     # Appended as well as stored: `build_outcome` is the LAST attempt, which is
@@ -3767,8 +3865,16 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
     capped  = outcome.ended == "cap"
     stalled = outcome.ended == "stalled"
     on_clock = outcome.ended == "clock"
+    # `unreached` is in this condition, and it is the case that most needs it:
+    # a build that declared itself DONE having never reached the last steps of
+    # its plan looks, to every other test here, exactly like a clean finish —
+    # no cap, no stall, no clock, no recurring error, no failing last script.
+    # Those last steps are the finishing pass and the one considered detail,
+    # and a part missing them measures perfectly correct, so this block is the
+    # only thing that can tell anybody.
     if (not capped and not stalled and not on_clock
-            and not outcome.recurring and not outcome.final_error):
+            and not outcome.recurring and not outcome.final_error
+            and not outcome.unreached):
         return ""
 
     lines = []
@@ -3809,6 +3915,25 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
 
     lines.append(f"{outcome.scripts_run} script(s) run, {outcome.failures} failed.")
 
+    # PLAN STEPS NOTHING EVER REACHED, which is the one loss no measurement of
+    # the part can recover: a mug missing its foot recess and one that never
+    # had one are the same bounding box, the same fill, the same footprint and
+    # the same genus. It matters most exactly here, because a plan's last steps
+    # are its finishing pass and its one considered detail — the two things
+    # `design_checks` spends most of its blocking tier asking for.
+    #
+    # Reported from what the BUILDER said, never inferred from its scripts, and
+    # therefore silent on a build that labelled nothing. That silence is honest:
+    # with no labels there is no evidence either way, and the alternative —
+    # guessing which step a script belongs to by matching its prose — is the
+    # vocabulary guess that made a plan stating `widest_diameter` look like a
+    # plan with no belly in it.
+    if outcome.unreached:
+        which = ", ".join(str(i) for i in outcome.unreached)
+        lines.append(
+            f"\nPlan step(s) {which} were never reached — no script this build "
+            f"sent claimed them.")
+
     if outcome.recurring:
         lines.append("\nErrors that RECURRED — the builder retried these and "
                      "the retry did not help:")
@@ -3825,6 +3950,13 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
             "tried, so the call itself is wrong, not the values in it. Reach "
             "for a different API form, or build the feature a different way."
         )
+        if outcome.unreached:
+            lines.append(
+                "Those unreached steps are still yours to build. The last "
+                "steps of a plan are its finishing pass and its one considered "
+                "detail, so a part that skipped them measures correctly and is "
+                "the generic object."
+            )
         if stalled:
             lines.append(
                 "That previous attempt was stopped for going in circles, and "
@@ -4186,7 +4318,7 @@ def run_builder(
             + _lessons_block(learned)
             + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
-            + _plan_block(ctx, phase)
+            + _plan_block(ctx, phase, steps)
             + _critique_block(critique)
             + previous_attempt
             + _state_block(ctx, steps)
@@ -4394,7 +4526,8 @@ def run_builder(
                 if not _execute(script, {**decision, "action": action_id,
                                          "script": script}, where + thought,
                                 {"action": action_id, "batch_index": attempted,
-                                 "batch_size": len(scripts)}):
+                                 "batch_size": len(scripts),
+                                 **_plan_step_of(decision)}):
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
@@ -4416,11 +4549,13 @@ def run_builder(
             decision = {**decision, "script": script}
             _execute(script, decision, thought,
                      {"action": str(decision.get("action") or "").strip(),
-                      "batch_index": 1, "batch_size": 1})
+                      "batch_index": 1, "batch_size": 1,
+                      **_plan_step_of(decision)})
             continue
 
         # tool == "run_script"
-        _execute(decision["script"], decision, thought)
+        _execute(decision["script"], decision, thought,
+                 _plan_step_of(decision))
 
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")
@@ -4942,6 +5077,7 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         plan_steps=len(plan_steps),
         actions=sum(a.actions_run for a in ctx.attempts),
         batches=sum(a.batched_turns for a in ctx.attempts),
+        labelled=sum(a.labelled_scripts for a in ctx.attempts),
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
     ), log_dir=run_dir.parent)
 

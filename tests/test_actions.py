@@ -1261,7 +1261,16 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # A units rule cannot go in a region, so this is the bound moving rather than
 # the text. Raise it the same way, with the reason, or the trim quietly stops
 # being worth having.
-check("  ...and it is worth having", len(_straight) < 53_000,
+#
+# Raised again to 54,000 on 2026-09-08, by 1,000 and for the same shape of
+# reason: the OUTPUT PROTOCOL gained `plan_step` (~880 characters), the
+# builder saying which numbered plan step a script is building. A protocol
+# field cannot sit in a `<<recipe:>>` or `<<topic:>>` region — every build
+# sends scripts whatever it builds — so again this is the bound moving rather
+# than the text. It was written at 1,297 characters and cut to 880 first,
+# because a protocol paragraph is resent on every one of up to
+# MAX_PHASE_BUILDER_STEPS calls.
+check("  ...and it is worth having", len(_straight) < 54_000,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -6729,4 +6738,107 @@ check("  ...and warning that a piece which merely touches leaves two bodies",
       "ATTACHMENT's rule, at the action that most often stacks a piece")
 
 
-raise SystemExit(report(min_checks=563))
+# ═══════════════════════════════════════════════════════════════════════════
+section("the plan is a tick list, not a paragraph — plan_step")
+# ═══════════════════════════════════════════════════════════════════════════
+# The approved plan IS the decomposition of the job, and it was rendered back
+# to the builder as one flat list every turn. A builder forty steps into a
+# thirty-step plan had to work out where it was from its own history — whose
+# older entries have had their scripts elided to keep the prompt small (see
+# `format_history`) — and nothing anywhere could say a step had been skipped.
+# That matters most at the END of a plan, because the last steps are the
+# finishing pass and the one considered detail, and a part missing them
+# measures perfectly correct.
+_S1 = {"tool": "run_script", "script": "a = 1", "plan_step": 1}
+_S2 = {"tool": "run_script", "script": "b = 2", "plan_step": 2}
+_UNLABELLED = {"tool": "run_script", "script": "c = 3"}
+
+_o, _s, _pr = _drive([_S1, _S2, _DONE])
+check("a labelled script ticks its step in the NEXT prompt",
+      "[x] 1." in _pr[1], "asserted on the prompt that actually goes out")
+check("  ...and leaves the ones nothing reached unticked",
+      "[ ] 2." in _pr[1] and "[ ] 3." in _pr[1])
+check("  ...and ticks the second one too once it lands",
+      "[x] 1." in _pr[2] and "[x] 2." in _pr[2] and "[ ] 3." in _pr[2])
+check("  ...and explains the marks, once there are any",
+      "[x] built, [!] tried and still failing" in _pr[1])
+
+# A step TRIED and still failing is a different thing from one nothing has
+# reached, and the flat list could show neither.
+_of, _sf, _pf = _drive([_S1, _DONE], fail_marker="a = 1")
+check("a step whose every attempt failed shows as tried, not as unreached",
+      "[!] 1." in _pf[1], _pf[1][:0])
+check("  ...and is still counted as reached, so it is not double-reported",
+      _of.unreached == [2, 3], f"{_of.unreached}")
+
+# THE SILENCE IS HONEST. With no labels there is no evidence either way, and
+# reading that as "it built none of them" would report every build in this
+# project's history as having skipped its entire plan.
+_ou, _su, _pu = _drive([_UNLABELLED, _DONE])
+check("a build that labels nothing reports nothing unreached",
+      _ou.unreached == [], f"{_ou.unreached}")
+check("  ...and its plan renders with no ticks and no legend",
+      "[x]" not in _pu[1] and "[x] built," not in _pu[1])
+check("  ...and the plan's steps are still all there",
+      "1. [fillet_edges] x" in _pu[1] and "3. [hole] z" in _pu[1])
+
+# EVERY WAY A SCRIPT CAN BE SENT CARRIES THE LABEL. Driving only `run_script`
+# missed the other two call sites entirely — both mutations passed the suite
+# until these two cases existed, which is the "assert the call site" trap this
+# file keeps recording, met three times over in one mechanism.
+_oa, _sa, _pa = _drive([{"tool": "run_action", **_A1, "plan_step": 1}, _DONE])
+check("a labelled run_action ticks its step too",
+      "[x] 1." in _pa[1], "the run_action call site")
+check("  ...and is counted", _oa.unreached == [2, 3], f"{_oa.unreached}")
+
+_ob, _sb, _pb = _drive([{"tool": "run_actions", "actions": [_A1, _A2],
+                         "plan_step": 2}, _DONE])
+check("a labelled run_actions batch ticks its step for every element",
+      "[x] 2." in _pb[1], "the batch call site")
+check("  ...and every element of the batch carries it, so one failing "
+      "element does not lose the label",
+      _ob.unreached == [1, 3], f"{_ob.unreached}")
+
+# ── what it is FOR: the reviewers, and the next build attempt ──────────────
+check("a done that reached only step 1 reports the other two",
+      _drive([_S1, _DONE])[0].unreached == [2, 3])
+_partial = _drive([_S1, _DONE])[0]
+_ctx_r = _types.SimpleNamespace(build_outcome=_partial, attempts=[_partial])
+for _aud in ("reviewer", "builder"):
+    _blk = pipeline._build_outcome_block(_ctx_r, _aud, "geometry")
+    check(f"the {_aud} is told which plan steps were never reached",
+          "Plan step(s) 2, 3 were never reached" in _blk, _blk[:0])
+check("the builder is also told those steps are still its job",
+      "still yours to build" in
+      pipeline._build_outcome_block(_ctx_r, "builder", "geometry"))
+check("  ...and the reviewer is NOT given that instruction",
+      "still yours to build" not in
+      pipeline._build_outcome_block(_ctx_r, "reviewer", "geometry"))
+
+# ── adoption is recorded, because nothing has run with this yet ────────────
+check("labelled scripts are counted against scripts run",
+      (_partial.labelled_scripts, _partial.scripts_run) == (1, 1),
+      f"{_partial.labelled_scripts}/{_partial.scripts_run}")
+check("  ...and a build that labels nothing counts none",
+      _ou.labelled_scripts == 0, f"{_ou.labelled_scripts}")
+
+# ── the label is read from what the BUILDER said, never inferred ───────────
+check("a plan_step of the wrong type is ignored rather than recorded",
+      pipeline._plan_step_of({"plan_step": True}) == {}
+      and pipeline._plan_step_of({"plan_step": "2"}) == {}
+      and pipeline._plan_step_of({"plan_step": 0}) == {}
+      and pipeline._plan_step_of({}) == {},
+      "True is not step 1, and a plan step is 1-based")
+check("  ...and a usable one is",
+      pipeline._plan_step_of({"plan_step": 3}) == {"plan_step": 3})
+
+# ── malformed plans degrade instead of raising ─────────────────────────────
+for _bad in (None, {}, {"steps": "one block of prose"}, {"steps": None},
+             {"steps": []}):
+    check("a malformed plan yields no unreached steps rather than raising",
+          pipeline._unbuilt_plan_steps(
+              _types.SimpleNamespace(plan=_bad),
+              [{"tool": "run_script", "status": "success", "plan_step": 1}]) == [])
+
+
+raise SystemExit(report(min_checks=589))
