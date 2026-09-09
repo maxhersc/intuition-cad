@@ -2733,6 +2733,42 @@ stance, and the genus differs only when the missing feature happens to be a
 hole. The check has to be on the plan, at the gate, which is also where it costs
 no agent call and no build step.
 
+### ENRICHING THE SPEC WAS MEASURED AND NOT BUILT
+
+The obvious next move is upstream: `requirementsAgent`'s contract describes
+`features` as *"each hole, slot, pocket, boss, fillet, chamfer, wall"* — things
+the BRIEF names — and never mentions the features the OBJECT requires, while
+`PROPORTION_LIBRARY` states in capitals that those are required whether the
+brief lists them or not. So teach the requirements stage to enumerate them, and
+this check gets more to enforce. Two measurements say don't.
+
+**The contract is already being ignored, in the right direction.** Across 47
+logged specs the entries are not machined features at all — they are the
+object's PARTS: `{"type": "handle", "span_mm": 50, "depth_mm": 35}`,
+`{"type": "neck", ...}`, `{"type": "base", ...}`, `{"type": "opening", ...}`.
+The agent is doing the useful thing on 39 of 47 without being asked to.
+
+**And where it is not, the enrichment changes nothing.** Eight specs come back
+with `features: []`. Three are correct (two cubes and a modify request — a cube
+has no parts). The other five are a water bottle, two mugs, a Coca-Cola bottle
+and a vase. Replaying `_dropped_requirement_findings` over those five real
+plans with the missing part ADDED to the spec by hand: **all five stay silent,
+and all five are right to.** Four plans name the part outright. The fifth — the
+vase, given an `opening` — is silent on BOTH signals: `_shares_a_word` matches
+`opening` against the shell step's *"open cavity"* on their shared four-letter
+prefix, and 42.5 is in the plan as `neck_diameter`.
+
+That is the two-independent-signals rule working exactly as designed, and the
+consequence is that a richer spec buys this check nothing on any run in the
+record. **The thin spec did not cost anything measurable — the planner built
+the parts anyway.** It is therefore also not the explanation for the flat plan
+length recorded above; that remains unexplained.
+
+Reopen this only with a logged run where a plan genuinely DROPS a part the spec
+never listed. Enumerating parts into the spec on the strength of the contract's
+wording alone would be a change with no observed defect behind it, which is the
+replan-spent-on-a-hypothesis this file refuses everywhere else.
+
 ## The plan is the decomposition of the job, and it was rendered as a paragraph
 
 `_plan_block` hands the builder the approved plan as one flat numbered list,
