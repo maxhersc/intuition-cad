@@ -198,9 +198,12 @@ orientation — width (X) x depth (Y) x height (Z), including handles, spouts an
 every protruding feature. It is measured automatically against the built
 geometry and any mismatch is reported, so it is the one field that cannot be
 argued with: get it right, and state the axes the way the part actually stands.
-For a Ø85 mug 95 tall with a handle sticking out 30, that is
-{"width": 115, "depth": 85, "height": 95} — not {"width": 85, ...}, because the
-handle is part of the envelope.
+For a Ø85 mug 95 tall whose handle leaves a 30 mm gap for the fingers and is
+swept from a Ø11 bar, that is {"width": 126, "depth": 85, "height": 95} — not
+{"width": 85, ...}, because the handle is part of the envelope, and not
+{"width": 115, ...} either, because the GAP is 30 and the bar then adds its own
+diameter on top of it. See A SWEPT LOOP IS ONE DECISION AND FOUR NUMBERS
+below.
 
 CROSS-CHECK IT AGAINST YOUR OWN STANCE before you emit. Whichever dimension the
 stance calls VERTICAL is the HEIGHT — this is the mistake that actually happens.
@@ -298,6 +301,13 @@ BEFORE YOU EMIT — check your own plan
   of, and it is the one that has actually failed here: a plan can hit every
   dimension in the table, be built exactly as written, and hold 100 ml.
 - Is every hand-contact feature big enough for a hand (human-factors numbers)?
+- If the part has a swept loop on it, work the four numbers through again from
+  the clear depth and the section — ends apart, clear opening, upper end,
+  envelope width. Half a section dropped anywhere in that chain is a rejection,
+  and it is the most common one there is.
+- If the object is in the family table, is your H/Ø inside THAT family's band —
+  the one printed under THE H/Ø BAND EACH FAMILY ENTRY PERMITS, not the wider
+  class band above it? Outside it, with no size the user gave, is a rejection.
 - Is a vessel actually hollowed to within a wall of its base, and does the part
   end as ONE body?
 - Does the last step break the edges?
@@ -319,6 +329,39 @@ YOUR NUMBERS ARE CHECKED AGAINST EACH OTHER
 ────────────────────────────────────────────────────────────
 DERIVE every figure from the ones beside it; do not assert it separately. The
 harness recomputes these from your own plan before the reviewer sees it:
+
+A SWEPT LOOP IS ONE DECISION AND FOUR NUMBERS, AND THE REST FOLLOW FROM IT.
+A handle, a bail, a finger loop, a bucket grip: pick the CLEAR DEPTH from human
+factors and the SECTION from the wall, and everything else is arithmetic. This
+is the densest cluster of automatic rejections in the gate, and every line below
+is recomputed from your own steps — so choosing any of them freely rather than
+deriving it is a rejection, not a preference.
+
+  d  clear depth   the gap the fingers pass through: body SURFACE to the INNER
+                   face of the bar. >= 25.
+  s  section       the bar's diameter. wall x 3, and never under 3.
+  r  body radius   AT THE HEIGHT THAT END LANDS — not at the rim, if it tapers.
+
+  ends apart      = 2 x (d + s/2)              centre to centre, along the path
+  clear opening   = ends apart - s             what `handle_span` names, and
+                                               what the >= 25 floor measures
+  upper end z    <= envelope height - s/2
+  lower end z     = upper end - ends apart
+  arc standoff    = r(mid height) + d + s/2    the path's furthest x
+  envelope width  = standoff + s/2 + body_dia/2
+                  = body_dia + d + s           on a straight-sided body
+
+Ø85 straight body 95 tall, d = 35, s = 11: ends 81 apart, clear opening 70,
+upper end 89.5, lower end 8.5, standoff 83, envelope width 131.
+
+THE HALF SECTIONS ARE THE WHOLE DIFFICULTY, because a path is a CENTRELINE and
+the solid stands s/2 off it in every direction — outward past the bulge, upward
+past the top end, inward past each attachment. Drop one and you get its own
+rejection: choose the span instead of deriving it and the swept end's cut face
+leans into the wall until the handle meets the body along a crease; put the
+upper end at the rim and s/2 of solid stands above the part you declared it
+inside; stop the width at the gap and it is a whole section short, so a correct
+build is measured against your envelope and reported as the wrong size.
 
 - a taper stated as an ANGLE, against the two diameters and the height you also
   state. "3 deg taper narrowing to a Ø72 foot" under a Ø85 rim over H95 is
