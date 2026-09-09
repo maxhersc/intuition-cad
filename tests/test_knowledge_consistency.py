@@ -774,6 +774,38 @@ check("  ...and the action it is about really does put the bow at mid-height",
 check("the planner is told to place every part of the form it names",
       "say both how big it is AND how far up it sits" in _planner.INSTRUCTIONS)
 
+# ── the step-granularity rule must not contradict the worked example ───────
+# It read "keep every step ATOMIC and verifiable (one feature per step)" while
+# EXAMPLE_PLAN's own step 1 deliberately does THREE things — declares the
+# parameters, sketches the half-profile and revolves it — because a step that
+# only declares parameters builds nothing and every logged plan that spent one
+# on it spent a whole build step to change no geometry. The example is the
+# artifact 6 of 12 logged plans transcribed verbatim, so a rule it contradicts
+# is a rule that teaches its own exception.
+_ex1 = _planner.EXAMPLE_PLAN["steps"][0].lower()
+check("the example's first step really does fold parameters into the base solid",
+      "parameter" in _ex1 and ("revolve" in _ex1 or "extrude" in _ex1),
+      "if this stops being true the rule below should be re-read, not the test")
+check("  ...so the prompt no longer demands one feature per step",
+      "one feature per step" not in _planner.INSTRUCTIONS,
+      "the rule and the example cannot both be followed")
+check("  ...and says instead what a step IS: one buildable, checkable unit",
+      "ONE THING THE BUILDER CAN BUILD AND CHECK IN ONE GO"
+      in _planner.INSTRUCTIONS)
+check("  ...naming both directions, since they pull opposite ways",
+      "DO NOT SPLIT WHAT CANNOT BE CHECKED APART" in _planner.INSTRUCTIONS
+      and "DO NOT MERGE WHAT THE BUILD WILL DO SEPARATELY"
+      in _planner.INSTRUCTIONS)
+check("  ...and that the plan's length follows the object",
+      "LENGTH OF THE PLAN FOLLOWS THE OBJECT" in _planner.INSTRUCTIONS)
+# The claim it makes about the harness has to be TRUE: the builder really is
+# given a tick list keyed on the step number.
+import pipeline as _pl  # noqa: E402
+
+check("  ...and the tick list it promises really exists",
+      "plan_step" in _pl.AGENT_OPTIONAL_FIELDS["geometryAgent"]["run_script"],
+      "a prompt asserting a mechanism the harness does not have")
+
 
 import agents.design_knowledge as design_knowledge  # noqa: E402
 import design_checks  # noqa: E402

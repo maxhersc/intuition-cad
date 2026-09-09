@@ -2822,12 +2822,42 @@ counts them against `scripts_run`, `ledger.Row.labelled` carries it per run, and
 `python ledger.py --rows` prints it beside the marker columns — so "is this
 being used at all" is answerable before its silence is read as anything.
 
+### And the rule about where a step ENDS contradicted the worked example
+
+`designPlannerAgent` read *"Keep every step ATOMIC and verifiable (one feature
+per step)"*, while `EXAMPLE_PLAN`'s own step 1 deliberately does THREE things —
+declares seven parameters, sketches the half-profile and revolves it. That is
+not sloppiness in the example: this file records that a step which only creates
+parameters buys nothing, that `20260728_213222` spent one of five steps on it
+and then hardcoded every millimetre anyway, and that `geometryAgent` was changed
+to fold parameters into the base body's own script. So the rule and the artifact
+6 of 12 logged plans transcribe VERBATIM said opposite things, and the example
+is the one that gets copied.
+
+Now that the builder ticks steps, a step has a concrete meaning it did not have
+before: **one thing the builder can build and check in one go, and the unit a
+reviewer can be told was never reached.** The rule says that, and then says both
+directions, because they pull opposite ways — parameters ride with the first
+solid they dimension (do not split what cannot be checked apart), and each piece
+and each listed feature gets its own step (do not merge what the build will do
+separately). A step carrying three features is **one tick for three decisions**:
+a builder that gets two done and moves on leaves the third unbuilt with the box
+ticked.
+
+And the length of a plan follows the object rather than a habit — the measured
+gap this leaves open, below. `test_knowledge_consistency` pins the example
+against the rule in both directions, and pins that the tick list the prompt
+promises actually exists in `AGENT_OPTIONAL_FIELDS`; all five mutations fail.
+
 **What this does NOT do.** It does not make the planner write a longer or better
-plan, and it cannot see a step that should have been in the plan and was not.
-It makes the plan a tracked list of small tasks instead of a paragraph, which is
-the cheapest half of the problem; the other half is that the logged plans carry
-a median of **2 non-skeleton steps** whatever the object is, and nothing here
-changes that.
+plan — it removes a contradiction and tells it what a step is, which is prompt
+work with nothing enforcing it. The measured gap is unchanged and is worth
+stating plainly: across 44 logged plans the **designed** content is a median of
+**2 non-skeleton steps** (32% have ≤1), plan length is 3–12 with a median of 6
+whatever the object is, and it correlates with the spec's feature count at only
+**0.34** — a cube gets 3 steps and a Coca-Cola contour bottle got 4. Nothing
+here changes that, and nothing here can see a step that should have been in the
+plan and was not.
 
 ## A vase came out a lens, and the action's own description is what asked for it — 20260906_014421
 
