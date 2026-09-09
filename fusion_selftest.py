@@ -416,6 +416,36 @@ CATALOG_GROUPS = [
                    "component_two": "CapUnit", "motion": "revolute",
                    "origin_x_mm": -30, "origin_y_mm": 0, "origin_z_mm": 10,
                    "axis": "y"}),
+        # Bounded so the lid stops at 100 degrees instead of spinning a full
+        # circle — the gap `joint_limit` exists to close. This is the group's
+        # own outcome check reading it BACK afterwards, not merely trusting
+        # the write: a limit that silently did not take is the same shape as
+        # `shell_body`'s thirteen identical "successes".
+        ("joint_limit", {"joint_name": "CapHinge", "min_angle_deg": 0,
+                         "max_angle_deg": 100}),
+    ], {"components": 2, "joints": 1, "component_bodies": 2}),
+    # A SECOND joint kind, because `joint_limit` reads a different Fusion
+    # object for a slider than for a revolute (`slideLimits` vs
+    # `rotationLimits`) and converts a different unit (mm vs degrees) — the
+    # group above proves neither of those for this motion. Rail is grounded,
+    # Block sits on top of it and travels along X, bounded to +/-30 mm of
+    # its own origin so a drawer stops before it runs off the rail.
+    ("a slider joint, bounded to a travel range", 0, [
+        ("extrude_rectangle", {"body_name": "Rail", "length_mm": 100,
+                               "width_mm": 20, "height_mm": 10}),
+        ("extrude_rectangle", {"body_name": "Block", "length_mm": 20,
+                               "width_mm": 20, "height_mm": 8,
+                               "base_z_mm": 10}),
+        ("make_component", {"component_name": "RailUnit",
+                            "body_names": "Rail", "grounded": "yes"}),
+        ("make_component", {"component_name": "BlockUnit",
+                            "body_names": "Block"}),
+        ("joint", {"joint_name": "BlockSlide", "component_one": "RailUnit",
+                   "component_two": "BlockUnit", "motion": "slider",
+                   "origin_x_mm": 0, "origin_y_mm": 0, "origin_z_mm": 10,
+                   "axis": "x"}),
+        ("joint_limit", {"joint_name": "BlockSlide", "min_travel_mm": -30,
+                         "max_travel_mm": 30}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
     # ONE loose body and NO parts, which is the whole assertion: this group
     # files a part and then takes it apart again, so a correct run ends with

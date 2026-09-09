@@ -3509,6 +3509,151 @@ for label, was, now in (({component_one}, before_one, after_one),
 ''',
     ),
     Action(
+        id="joint_limit",
+        purpose="Bound how far an existing revolute or slider joint can "
+                "move — a hinge that stops at an angle, a drawer that stops "
+                "before it slides out.",
+        planner_note="A `[joint]` states WHAT can move; this states HOW "
+                     "FAR. Without it a revolute joint spins a full circle "
+                     "and a slider runs off the end of its rail — a lid "
+                     "that opens is a joint AND a limit, not a joint alone. "
+                     "Give degrees for a revolute joint or millimetres for "
+                     "a slider, never both, and give at least one of "
+                     "min/max — a one-sided limit (a stop with nothing "
+                     "past it, nothing before it) is legitimate. This does "
+                     "NOT reach rigid, cylindrical or ball joints: state "
+                     "the design without a limit on those rather than "
+                     "guessing at one. Call it right after the `[joint]` "
+                     "step that made the joint.",
+        expect="the joint's own motion gains the stated bound(s), read back "
+               "unchanged from what was asked; the joint itself does not "
+               "move and does not change type",
+        tags=("assembly", "mechanism"),
+        slots=(
+            Slot("joint_name", "name", "the joint to bound — from the "
+                                       "`[joint]` step that made it"),
+            Slot("min_angle_deg", "deg",
+                 "the smallest angle the REVOLUTE joint may reach. Omit for "
+                 "no lower stop", required=False, default=None),
+            Slot("max_angle_deg", "deg",
+                 "the largest angle the REVOLUTE joint may reach. Omit for "
+                 "no upper stop", required=False, default=None),
+            # `coord`, never `mm`: travel is measured from wherever the
+            # joint's own origin sits, so a slider legitimately runs
+            # negative on one side of it — the same reasoning `origin_x_mm`
+            # and every other position slot in this catalog already follow.
+            Slot("min_travel_mm", "coord",
+                 "the least the SLIDER joint may travel from its origin. "
+                 "Omit for no lower stop", required=False, default=None),
+            Slot("max_travel_mm", "coord",
+                 "the most the SLIDER joint may travel from its origin. "
+                 "Omit for no upper stop", required=False, default=None),
+        ),
+        template='''\
+import math
+joint = None
+for j in root.joints:
+    if j.name == {joint_name}:
+        joint = j
+        break
+if joint is None:
+    have = [j.name for j in root.joints]
+    raise ValueError(
+        f"no joint named {joint_name} — the design holds {{have}}. Add it "
+        f"with [joint] first, then bound it in a later step")
+
+_lo_deg, _hi_deg = {min_angle_deg}, {max_angle_deg}
+_lo_mm, _hi_mm = {min_travel_mm}, {max_travel_mm}
+_deg_given = _lo_deg is not None or _hi_deg is not None
+_mm_given = _lo_mm is not None or _hi_mm is not None
+if _deg_given and _mm_given:
+    raise ValueError(
+        "give degrees for a revolute joint OR millimetres for a slider on "
+        "one call, never both — a joint is one motion or the other")
+if not _deg_given and not _mm_given:
+    raise ValueError(
+        "nothing to bound — give min_angle_deg/max_angle_deg for a "
+        "revolute joint or min_travel_mm/max_travel_mm for a slider, at "
+        "least one of the pair")
+
+# THE ORDINALS ARE THE ADD-IN'S OWN `_JOINT_TYPE_NAMES`, not guessed here —
+# 1 is revolute and 2 is slider on every build this project has run, and
+# `test_actions` compares this literal against that dict so the two cannot
+# silently drift apart.
+motion = joint.jointMotion
+motion_type = getattr(motion, "jointType", None)
+if _deg_given and motion_type != 1:
+    raise ValueError(
+        f"{joint_name} is not a revolute joint (motion type {{motion_type}}, "
+        f"not 1), so it has no angle to bound. Use min_travel_mm/"
+        f"max_travel_mm for a slider, or leave this joint without a limit")
+if _mm_given and motion_type != 2:
+    raise ValueError(
+        f"{joint_name} is not a slider joint (motion type {{motion_type}}, "
+        f"not 2), so it has no travel to bound. Use min_angle_deg/"
+        f"max_angle_deg for a revolute, or leave this joint without a "
+        f"limit")
+
+# ANGLE LIMITS ARE RADIANS AND TRAVEL LIMITS ARE THE INTERNAL LENGTH UNIT —
+# neither is a ValueInput, unlike every dimension elsewhere in this catalog,
+# because JointLimits exposes plain settable floats rather than a feature
+# dialog input. `mm()` already returns that same internal unit for a length;
+# `math.radians()` is the equivalent conversion for an angle.
+if _deg_given:
+    lo = math.radians(_lo_deg) if _lo_deg is not None else None
+    hi = math.radians(_hi_deg) if _hi_deg is not None else None
+    limits = getattr(motion, "rotationLimits", None)
+    lo_shown, hi_shown, unit = _lo_deg, _hi_deg, "deg"
+else:
+    lo = mm(_lo_mm) if _lo_mm is not None else None
+    hi = mm(_hi_mm) if _hi_mm is not None else None
+    limits = getattr(motion, "slideLimits", None)
+    lo_shown, hi_shown, unit = _lo_mm, _hi_mm, "mm"
+
+if limits is None:
+    raise ValueError(
+        f"the motion on {joint_name} has no limits object to set on this "
+        f"Fusion build. The joint itself is unaffected — leave the design "
+        f"without a limit rather than guessing at a workaround")
+if lo is not None and hi is not None and lo >= hi:
+    raise ValueError(
+        f"the lower bound ({{lo_shown}} {{unit}}) is not below the upper "
+        f"({{hi_shown}} {{unit}})")
+
+try:
+    if lo is not None:
+        limits.minimumValue = lo
+        limits.isMinimumValueEnabled = True
+    if hi is not None:
+        limits.maximumValue = hi
+        limits.isMaximumValueEnabled = True
+except Exception as exc:
+    raise ValueError(
+        f"setting the limit on {joint_name} raised: {{exc}}. The joint "
+        f"itself is unaffected") from exc
+
+# READ BACK RATHER THAN TRUSTED — the outcome guard every action in this
+# catalog carries. A property write that silently did not take is a step
+# reporting success having done nothing, which this project has paid for
+# more than once (shell_body's thirteen identical "successes" being the
+# worst of them).
+_tol = math.radians(0.01) if _deg_given else 0.0001
+ok = True
+if lo is not None:
+    ok = ok and bool(limits.isMinimumValueEnabled) \\
+        and abs(limits.minimumValue - lo) < _tol
+if hi is not None:
+    ok = ok and bool(limits.isMaximumValueEnabled) \\
+        and abs(limits.maximumValue - hi) < _tol
+if not ok:
+    raise ValueError(
+        f"set a limit on {joint_name} and read it back different from "
+        f"what was asked. This Fusion did not accept the write the way "
+        f"this action expects it to")
+print(f"joint_limit {joint_name}: {{unit}} [{{lo_shown}}, {{hi_shown}}]")
+''',
+    ),
+    Action(
         id="pin_socket",
         purpose="Add a locating pin to one part and the matching socket to "
                 "another, with a printing clearance between them.",

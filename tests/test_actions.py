@@ -120,6 +120,13 @@ SAMPLE = {
               "component_two": "Lid", "motion": "revolute",
               "origin_x_mm": -30, "origin_y_mm": 12, "origin_z_mm": 40,
               "axis": "x"},
+    # A SLIDER limit, deliberately not a revolute one — `joint` above already
+    # exercises degrees, so this exercises the mm branch (a different Fusion
+    # object, `slideLimits`, and a different unit conversion, `mm()` rather
+    # than `math.radians()`). Asymmetric bounds so a template that swapped
+    # min and max, or hardcoded one of them, renders differently.
+    "joint_limit": {"joint_name": "DrawerSlide", "min_travel_mm": -12,
+                    "max_travel_mm": 35},
     # The way back out of a part. One slot, and the action is the inverse of
     # make_component above.
     "unfile_component": {"component_name": "LidUnit"},
@@ -3969,6 +3976,166 @@ check("an axis this Fusion does not have is refused, not assumed",
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("joint_limit bounds an existing joint, and reads the write back")
+# `JointLimits` exposes plain settable floats rather than a ValueInput, unlike
+# every other dimension in this catalog — so this is the one action whose unit
+# conversion the render-time slot check cannot see, and the one place a write
+# that silently did not take would otherwise report success having done
+# nothing, the `shell_body` shape one level up.
+
+#: A self-contained default, deliberately NOT `SAMPLE["joint_limit"]` — that
+#: sample is slider-shaped (mm, motion type 2), chosen for the render sweep to
+#: exercise the branch `joint`'s own sample does not. Here the default has to
+#: agree with `motion_type`'s own default (1, revolute) or the "correct
+#: revolute limit" case below would be asking degrees of a fake built as a
+#: slider — the args and the fixture drifting apart is exactly the shape this
+#: harness exists to catch in the template, not commit inside its own fixture.
+_JL_DEFAULTS = {"joint_name": "DrawerSlide", "min_angle_deg": 0.0,
+                "max_angle_deg": 100.0, "min_travel_mm": None,
+                "max_travel_mm": None}
+
+
+def _run_joint_limit(motion_type=1, has_limits=True, accept=True, **over):
+    """Execute the template against a fake joint already in `root.joints`.
+
+    *motion_type* is the add-in's own `_JOINT_TYPE_NAMES` ordinal (1
+    revolute, 2 slider) — never guessed here, matched against it. *has_limits*
+    fakes a Fusion build whose motion object carries no limits property at
+    all. *accept=False* fakes a property write that silently does not take,
+    which is what the read-back guard exists to catch — nothing upstream of
+    it can tell that shape from a genuine success.
+
+    The FIXTURE's joint is always named "DrawerSlide", independently of
+    whatever `joint_name` the call under test asks to bound — so overriding
+    `joint_name` genuinely exercises "no joint by that name" rather than
+    renaming the fixture to match.
+    """
+    args = {**_JL_DEFAULTS, **over}
+
+    class Limits:
+        def __init__(self):
+            self.isMinimumValueEnabled = False
+            self.isMaximumValueEnabled = False
+            self.minimumValue = 0.0
+            self.maximumValue = 0.0
+
+        def __setattr__(self, name, value):
+            if (not accept and name in ("minimumValue", "maximumValue")
+                    and getattr(self, name, None) is not None):
+                return  # the value asked for never actually lands
+            object.__setattr__(self, name, value)
+
+    limits = Limits() if has_limits else None
+
+    class Motion:
+        jointType = motion_type
+        rotationLimits = limits
+        slideLimits = limits
+
+    joint = _Stub()
+    joint.name = _JL_DEFAULTS["joint_name"]
+    joint.jointMotion = Motion()
+
+    class Joints:
+        def __iter__(self):
+            return iter([joint])
+
+    root = _Stub()
+    root.joints = Joints()
+
+    env = {"root": root, "mm": lambda v: v / 10.0, "print": lambda *a: None}
+    code = fusion_actions.render(fusion_actions.get("joint_limit"), args)
+    # Stashed regardless of outcome so a caller can inspect what actually
+    # landed on the limits object — the numeric checks below need the VALUE
+    # written, not only whether the call raised, or a unit conversion mixed
+    # up between degrees and millimetres would pass unnoticed: the read-back
+    # guard only proves the write matches what the template itself computed,
+    # never that the template computed the right number.
+    _run_joint_limit.last_limits = limits
+    try:
+        exec(compile(code, "<joint_limit>", "exec"), env)         # noqa: S102
+    except Exception as exc:                                      # noqa: BLE001
+        return exc
+    return None
+
+
+check("a joint that does not exist is named, alongside what does",
+      "no joint named" in str(_run_joint_limit(joint_name="Ghost"))
+      and "DrawerSlide" in str(_run_joint_limit(joint_name="Ghost")),
+      str(_run_joint_limit(joint_name="Ghost")))
+check("degrees and millimetres together are refused — one motion, not two",
+      "never both" in str(_run_joint_limit(min_angle_deg=10, max_angle_deg=None,
+                                           min_travel_mm=-5,
+                                           max_travel_mm=None)),
+      str(_run_joint_limit(min_angle_deg=10, max_angle_deg=None,
+                           min_travel_mm=-5, max_travel_mm=None)))
+check("neither bound given is refused rather than a silent no-op",
+      "nothing to bound" in str(_run_joint_limit(
+          min_angle_deg=None, max_angle_deg=None,
+          min_travel_mm=None, max_travel_mm=None)))
+check("degrees on a joint that is not revolute name the mismatch",
+      "not a revolute joint" in str(_run_joint_limit(motion_type=2))
+      and "motion type 2" in str(_run_joint_limit(motion_type=2)),
+      str(_run_joint_limit(motion_type=2)))
+check("millimetres on a joint that is not slider name the mismatch",
+      "not a slider joint" in str(_run_joint_limit(
+          motion_type=1, min_angle_deg=None, max_angle_deg=None,
+          min_travel_mm=-5, max_travel_mm=20))
+      and "motion type 1" in str(_run_joint_limit(
+          motion_type=1, min_angle_deg=None, max_angle_deg=None,
+          min_travel_mm=-5, max_travel_mm=20)))
+check("a lower bound that is not below the upper is refused",
+      "not below the upper" in str(_run_joint_limit(min_angle_deg=90,
+                                                     max_angle_deg=90)),
+      str(_run_joint_limit(min_angle_deg=90, max_angle_deg=90)))
+check("a Fusion build with no limits object on this motion is reported",
+      "no limits object" in str(_run_joint_limit(has_limits=False)),
+      str(_run_joint_limit(has_limits=False)))
+# EXECUTED, not grepped — the same trap this file already records for the
+# joint's own drag check: a source-text test would pass on the comment
+# explaining the read-back rather than on the read-back itself.
+check("a write that silently did not take is caught, not trusted",
+      "read it back different" in str(_run_joint_limit(accept=False)),
+      str(_run_joint_limit(accept=False)))
+check("a correct revolute limit executes end to end",
+      _run_joint_limit() is None, str(_run_joint_limit()))
+check("  ...and so does a correct slider limit",
+      _run_joint_limit(motion_type=2, min_angle_deg=None, max_angle_deg=None,
+                       min_travel_mm=-12, max_travel_mm=35) is None,
+      str(_run_joint_limit(motion_type=2, min_angle_deg=None,
+                           max_angle_deg=None, min_travel_mm=-12,
+                           max_travel_mm=35)))
+check("a ONE-SIDED limit — a stop with nothing before it — is legitimate",
+      _run_joint_limit(min_angle_deg=None) is None,
+      str(_run_joint_limit(min_angle_deg=None)))
+
+# THE READ-BACK GUARD ABOVE PROVES THE WRITE MATCHES WHAT THE TEMPLATE
+# COMPUTED, NEVER THAT THE TEMPLATE COMPUTED THE RIGHT NUMBER — a template
+# that swapped `math.radians` and `mm()` between the two branches would still
+# pass every check above, because the stub simply stores back whatever it was
+# handed. These check the actual value landed, in the unit `JointLimits`
+# itself uses (radians for a rotation, the internal cm length for travel).
+import math as _math  # noqa: E402
+
+check("a revolute limit lands in RADIANS, not degrees",
+      _run_joint_limit(min_angle_deg=0.0, max_angle_deg=100.0) is None
+      and abs(_run_joint_limit.last_limits.minimumValue - 0.0) < 1e-9
+      and abs(_run_joint_limit.last_limits.maximumValue
+              - _math.radians(100.0)) < 1e-9,
+      f"minimumValue={_run_joint_limit.last_limits.minimumValue}, "
+      f"maximumValue={_run_joint_limit.last_limits.maximumValue}, expected "
+      f"0.0 and {_math.radians(100.0)}")
+check("a slider limit lands in the internal LENGTH unit, not raw mm",
+      _run_joint_limit(motion_type=2, min_angle_deg=None, max_angle_deg=None,
+                       min_travel_mm=-12, max_travel_mm=35) is None
+      and abs(_run_joint_limit.last_limits.minimumValue - (-1.2)) < 1e-9
+      and abs(_run_joint_limit.last_limits.maximumValue - 3.5) < 1e-9,
+      f"minimumValue={_run_joint_limit.last_limits.minimumValue}, "
+      f"maximumValue={_run_joint_limit.last_limits.maximumValue}, expected "
+      f"-1.2 and 3.5")
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("extrude_rectangle can stand a block on another block")
 # Until `base_z_mm` existed a rectangular part could only ever extrude from
 # z=0, so two rectangular parts of one assembly both started at the origin and
@@ -6841,4 +7008,4 @@ for _bad in (None, {}, {"steps": "one block of prose"}, {"steps": None},
               [{"tool": "run_script", "status": "success", "plan_step": 1}]) == [])
 
 
-raise SystemExit(report(min_checks=589))
+raise SystemExit(report(min_checks=1020))

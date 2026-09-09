@@ -1327,10 +1327,12 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
          "overlap", "sweep", "loft", "graft", "mount")),
     # SEVERAL PARTS ARE SEVERAL PARTS.
     "assembly": (
-        frozenset({"make_component", "joint", "pin_socket", "unfile_component"}),
+        frozenset({"make_component", "joint", "joint_limit", "pin_socket",
+                   "unfile_component"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
-         "press", "slip", "shaft", "knob", "screw", "thread")),
+         "press", "slip", "shaft", "knob", "screw", "thread", "limit",
+         "stop", "range", "travel", "swing", "bound")),
     # A CUT HAS TO LEAVE SOMETHING BEHIND.
     "cutting": (
         frozenset({"hole", "cut_pocket", "clear_void", "counterbore",

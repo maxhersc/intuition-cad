@@ -820,12 +820,15 @@ check("  ...even though every action reported success",
 # Asserted on the REPORT rather than on the fixture, because a harness that
 # only checked declared keys would pass every one of these silently.
 _vessel_group = next(g for g in _cat.CATALOG_GROUPS if "vessel" in g[0])
+# Counted by how many groups actually declare an assembly (len(g) == 4)
+# rather than assumed to be exactly one — a second assembly group (the
+# slider joint case) must not silently change what this asserts.
+_no_asm_groups = sum(1 for g in _cat.CATALOG_GROUPS if len(g) == 3)
 check("a group that declares no assembly still has it asserted as zero",
       len(_vessel_group) == 3
-      and healthy_out.count("has 0 parts in the assembly")
-      >= len(_cat.CATALOG_GROUPS) - 1,
+      and healthy_out.count("has 0 parts in the assembly") >= _no_asm_groups,
       f"{healthy_out.count('has 0 parts in the assembly')} groups reported "
-      f"zero parts, of {len(_cat.CATALOG_GROUPS) - 1} that build no assembly "
+      f"zero parts, of {_no_asm_groups} that build no assembly "
       f"— an undeclared count that is never checked is not a check")
 
 
@@ -1032,8 +1035,8 @@ _PATTERNS = {"pattern_rectangular", "pattern_circular"}
 _FILES = {"make_component"}
 _UNFILES = {"unfile_component"}
 #: Everything else evolves a body in place — every cut, every finish, the swept
-#: handle (which joins into its target) and the two that state rather than
-#: build: `joint` and `user_parameters`.
+#: handle (which joins into its target) and the three that state rather than
+#: build: `joint`, `joint_limit` and `user_parameters`.
 _NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
             - _FILES - _UNFILES)
 
@@ -1128,4 +1131,4 @@ check(f"all {len(_st.CATALOG_GROUPS)} groups declare what their actions imply",
       "fusion_selftest.py with Fusion open is what says which")
 
 
-raise SystemExit(report(min_checks=107))
+raise SystemExit(report(min_checks=205))

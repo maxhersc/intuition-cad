@@ -392,6 +392,13 @@ one you meant, so the plan has to.
 For anything that MOVES, say where the axis is and which way it points, and
 give the moving part somewhere to move to. A hinge whose lid fouls the box at
 30 degrees is a hinge that does not open.
+    A joint with nowhere it stops is not finished. A revolute joint spins a
+        full circle and a slider runs off the end of its rail unless something
+        BOUNDS it — that is `[joint_limit]`, right after the `[joint]` step
+        that made it, stated in degrees for a hinge or millimetres for a
+        slider. It only reaches revolute and slider joints; state a rigid,
+        cylindrical or ball joint's range in the geometry itself instead of
+        asking for a limit nothing here can set.
 
 A CLEARANCE IS A REAL DIMENSION, AND ZERO IS NOT A FIT
 Two printed faces at the same nominal size do not slide, they weld — the
