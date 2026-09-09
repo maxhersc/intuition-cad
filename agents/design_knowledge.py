@@ -81,6 +81,15 @@ PROPORTION AND STANCE
       bottle / vase (necked)      H/Ø 2.0–4.5
   A part inside its family's range is CORRECT even if it sits outside the class
   range; do not report it as off-proportion for that alone.
+  THE CONVERSE IS NOT TRUE, AND THAT IS THE HALF THAT COSTS A ROUND. A part
+  inside the CLASS range and outside its own family's is a REJECTED plan, not a
+  tolerated one — the gate blocks it whenever the user did not fix the size.
+  These four bands are wider than the family bands they cover, in both
+  directions: a vase at the 4.5 printed here and a tumbler at the 1.0 printed
+  here are both rejected. So for anything the family table lists, these numbers
+  are not a fallback and not a second opinion. The band that actually decides is
+  printed with the families themselves, under THE H/Ø BAND EACH FAMILY ENTRY
+  PERMITS.
 - Avoid accidental cubes. When three dimensions land within ~10% of each other
   and nothing in the brief demanded it, the form reads as unresolved — commit
   to a dominant axis. THE FAMILY TABLE OVERRIDES THIS, as it does the stability
@@ -695,6 +704,70 @@ FAMILIES: dict[str, Family] = {
 }
 
 
+def _ratio_band_table() -> str:
+    """The H/Ø band each family entry permits, rendered FROM `FAMILIES`.
+
+    THE TABLE ABOVE STATES Ø AND H AND NEVER THE RATIO, AND THE RATIO IS WHAT
+    THE GATE BLOCKS ON. `design_checks._envelope_findings` measures
+    height / min(width, depth) against `Family.ratio_band()` and, when the user
+    did not fix the size, the finding is BLOCKING — so this is the one number
+    in the whole file a plan is rejected for and could not read.
+
+    A planner had to reconstruct it, and for four of the six families that
+    reconstruction is not a lookup:
+
+      * five entries state a Ø range and an H range, and the band is the
+        CORNERS of those two — shortest over widest to tallest over narrowest.
+        Nothing says to combine them that way, and combining them the obvious
+        way (mid over mid) gives one number rather than a range;
+      * `Vase` states no Ø at all. Its row says "widest Ø = 0.35–0.5 × H",
+        which has to be INVERTED to become 2.00–2.86.
+
+    Worse, the class bands in PROPORTION sit directly above and are wider in
+    both directions: 4 of the 6 families that carry a band have a class band
+    reaching outside it, so a planner reaching for the general rule — which is
+    the printed, prose, general-looking one — is reaching for numbers that get
+    the plan rejected. Measured against the shipped gate: a vase at the class
+    band's own 4.5 blocks, a tumbler at its own 1.0 blocks.
+
+    GENERATED, NEVER TYPED. Two copies of a number is the duplication
+    `test_knowledge_consistency` exists to catch, and this file already holds
+    the prose table and `FAMILIES` as one such pair. Rendering from `FAMILIES`
+    means the band a planner is shown is arithmetically the band it is judged
+    by, whatever anyone edits. The MARGIN the gate adds on top lives in
+    `design_checks` and is deliberately not restated here — importing it would
+    be a cycle, and quoting it would be a third copy of a threshold.
+    """
+    rows = []
+    for name, fam in FAMILIES.items():
+        band = fam.ratio_band()
+        if band is None:
+            continue
+        rows.append(f"      {name:<16}H/Ø {band[0]:.2f}–{band[1]:.2f}")
+    return """
+THE H/Ø BAND EACH FAMILY ENTRY PERMITS — the one proportion number the
+harness rejects a plan for, and the one the table above does not print. It is
+height ÷ the SMALLER of width and depth (so a handle, a spout or a lug widens
+one axis and does not count), measured on the envelope you declare:
+
+""" + "\n".join(rows) + """
+
+  A family listed here decides its own proportion. The class bands under
+  PROPORTION are for an object this table does NOT list; they are wider in both
+  directions, and on 4 of the 6 entries above they reach outside the band the
+  gate allows. Inside the class band and outside your family's is a rejected
+  plan, not a tolerated one.
+  A family not listed here states no ratio at all, and nothing measures one on
+  it — proportion is yours to argue from the row's own dimensions.
+  This is overridden only by a size the USER gave, in the brief or the spec.
+  Your own preference is not one, and neither is the word "replica" unless the
+  run really looked the object up.
+"""
+
+
+PROPORTION_BANDS = _ratio_band_table()
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Manufacturing — the constraints that decide what the shape may be
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1207,6 +1280,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     SKETCH_CRAFT,
     CONSTRUCTION_STRATEGY,
     PROPORTION,
+    PROPORTION_BANDS,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
     ATTACHMENT,
@@ -1231,6 +1305,7 @@ DESIGN_KNOWLEDGE = "\n".join([
 DESIGN_REVIEW_RUBRIC = "\n".join([
     DESIGN_DEFECTS,
     PROPORTION,
+    PROPORTION_BANDS,
     HUMAN_FACTORS,
     MEMBER_STRENGTH,
     ASSEMBLY_FIT,
@@ -1251,6 +1326,7 @@ __all__ = [
     "ASSEMBLY_FIT",
     "DESIGN_DEFECTS",
     "PROPORTION",
+    "PROPORTION_BANDS",
     "PROPORTION_LIBRARY",
     "SIGNATURE_MOVES",
     "CONSTRUCTION_STRATEGY",

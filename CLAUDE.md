@@ -3248,6 +3248,126 @@ The cost is **+2139 characters on `DESIGN_KNOWLEDGE`** (36,665 → 38,804), whic
 is the planner's and the gate's payload and is sent once or twice a run, not
 the 42 KB builder sheet that gets resent forty times.
 
+## The planner was rejected by arithmetic it was never given
+
+Reported as the design agent making a lot of mistakes the design check catches.
+Every blocking finding `check_plan` can produce was enumerated and matched
+against the planner's whole context — its own `INSTRUCTIONS` plus the 38 KB of
+`DESIGN_KNOWLEDGE` — and on paper the coverage is broad: the opening floor, the
+wall floor, the member section, the cavity floor, the finishing pass, the
+transcription and abdication screens, the unknown action, the signature's three
+rules are all stated somewhere a planner reads.
+
+**So it was measured instead of reasoned about**, by writing plans the way a
+model following this prompt writes them and running the shipped
+`check_plan` over them. Two causes account for almost all of it, and neither is
+a gap in the rules — both are a rule the planner is given in a form it cannot
+compute with.
+
+### The envelope of an attached piece was taught as spot examples, and one of them was wrong
+
+`_self_consistency_findings`, `_handle_reach_findings` and
+`_attachment_findings` are the densest cluster of blocking checks in the gate,
+and they all rest on one fact: **a swept path is a CENTRELINE, so the solid
+stands half a section off it in every direction** — outward past the bulge,
+upward past the top end, inward past each attachment. The prompt stated that
+fact three times, in three different paragraphs, each as a remedy after a
+fault rather than as the construction, and never once as the chain that gets
+from the two numbers a planner actually chooses (the clear depth and the
+section) to the four it has to declare.
+
+The measurements, on the dominant object class:
+
+| | clean |
+|---|---|
+| 288 mugs, envelope derived the way the prompt's illustration reads | **0** |
+| 48 mugs already obeying `ATTACHMENT`'s span rule, top end and width free | **8** |
+| 624 mugs built by the construction block now in the prompt | **624** |
+
+The first row is the sharp one, and it is not a straw man: **the prompt's own
+worked line was wrong.** *"For a Ø85 mug 95 tall with a handle sticking out 30,
+that is `{"width": 115, ...}`"* — where the plan's own `handle_depth` parameter
+is defined two screens earlier as the CLEAR GAP the fingers pass through. A
+Ø11 bar then adds its whole diameter, not half of it, and the gate reports the
+part needs **126**. So the one illustration a planner reaches for taught, to
+the millimetre, the defect the check exists to report.
+
+The fix is a closed form — `ends apart = 2 x (d + s/2)`, `clear opening = ends
+apart - s`, `upper end <= envelope height - s/2`, `envelope width = standoff +
+s/2 + body_dia/2`, which is `body_dia + d + s` on a straight side — with the
+worked case beside it and the wrong 115 kept as the named wrong answer.
+
+**Pinned by DRIVING it, never by grepping for its words**, the device
+`sweep_recipe()` already uses one file over and for the same reason: a
+paragraph that merely mentions half a section satisfies any substring test
+while teaching the wrong number. `test_knowledge_consistency` builds a mug
+from those formulas, runs the real `check_plan`, and requires no blocking
+finding — then stops the width at the gap and requires the width finding back,
+so the check cannot go quiet on a gate that stopped measuring.
+
+### The class band and the family band disagree, and the check blocks on the family band
+
+`PROPORTION` prints four general H/Ø bands and says the family table is
+authoritative where it lists the object. `PROPORTION_LIBRARY` then prints Ø and
+H per family and **never prints the ratio** — which is the one proportion
+number a plan is rejected for. A planner had to reconstruct it, and for four
+of the six families that is not a lookup: five entries need the CORNERS of two
+independent ranges (shortest over widest to tallest over narrowest, which
+nothing says), and `Vase` states no Ø at all — its row says *"widest Ø =
+0.35–0.5 x H"*, which has to be INVERTED to become 2.00–2.86.
+
+Meanwhile the class bands sitting directly above are wider **in both
+directions**, and the knowledge's own guard clause covers only one of them:
+*"a part inside its family's range is CORRECT even if it sits outside the
+class range"*. The converse is what actually happens and it is a rejection.
+Measured against the shipped gate:
+
+| | class band | family band, +`RATIO_MARGIN` | |
+|---|---|---|---|
+| Vase | 2.0–4.5 | 1.70–3.29 | a vase at the class band's own **4.5 blocks** |
+| Tumbler / cup | 1.0–2.0 | 1.06–2.30 | a tumbler at its own **1.0 blocks** |
+| Bottle | 2.0–4.5 | 2.27–4.79 | |
+| Pen cup | 1.0–2.0 | 0.85–1.81 | |
+
+Four of the six families that carry a band have a class band reaching outside
+it. *"A slim vase for single stems"* is one of `model_bench.py --design`'s own
+held-out briefs, and sized at the class band it is refused.
+
+`design_knowledge.PROPORTION_BANDS` prints the band per family, **rendered from
+`FAMILIES` rather than typed**, so the number a planner is shown is
+arithmetically the number it is judged by whatever anyone edits — the bargain
+`fusion_actions.planner_view()` already makes, and the answer to the
+two-copies-of-one-number problem this file records for the prose table. The
+gate reviewer gets it too: it is the stage that judges proportion and it
+defaults to the same weights as the planner, so it was weighing a ratio it
+could not read either. The `RATIO_MARGIN` on top is deliberately NOT restated
+— importing `design_checks` here is a cycle, and quoting the number is a third
+copy of a threshold.
+
+Three things about the pinning. Every family's printed band is compared against
+`Family.ratio_band()`, so a renderer that stops quoting the table turns the
+suite red. The CALL SITES are asserted separately, because every one of those
+comparisons passes with the block composed into nothing — the miss this file
+records for the settled-row chip at `_settle`. And the claim PROPORTION now
+makes about its own class bands ("4 of the 6") is RECOMPUTED from `FAMILIES`
+and `RATIO_MARGIN` rather than believed.
+
+All six mutations of this work fail `tests/test_knowledge_consistency.py`: the
+old 115 put back, the worked numbers moved, the block dropped from either
+bundle, the renderer no longer quoting `FAMILIES`, and the converse warning
+deleted from `PROPORTION`.
+
+**The cost is 4,600 characters on the planner and 1,900 on the gate**, both
+sent once or twice a run rather than on the 67 KB builder sheet resent up to
+`MAX_PHASE_BUILDER_STEPS` times.
+
+**What this does NOT do.** It removes two causes of a REPLAN; it says nothing
+about whether the plans that now pass are plans anyone wants. And the
+measurement is of plans written here to the prompt's own instructions, not of
+logged runs — `self_correction_logs/` is gitignored and absent from a fresh
+checkout, so the usual replay could not be made. Replay both against a real
+record when one exists.
+
 ## The gate's first rejection did not converge
 
 For twelve verdicts the design gate approved everything, so **nothing

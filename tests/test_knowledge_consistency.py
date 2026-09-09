@@ -908,4 +908,141 @@ check("  ...and told that a piece which moves is its own part",
       and "make_component" in _planner.INSTRUCTIONS)
 
 
-raise SystemExit(report(min_checks=305))
+
+section("the swept-loop arithmetic the planner is given is the gate's own")
+# THE DENSEST CLUSTER OF BLOCKING CHECKS IN THE GATE IS A SWEPT LOOP, and until
+# now the prompt taught it as spot examples rather than as a construction. Two
+# of those examples could not both be right: the envelope paragraph illustrated
+# "a handle sticking out 30" on a Ø85 body as width 115, while the plan's own
+# `handle_depth` is the CLEAR GAP — and a Ø11 bar then adds its whole diameter,
+# not half of it. Measured against the shipped gate before this landed: of the
+# handle plans that already obeyed ATTACHMENT's span rule, 8 of 48 came back
+# clean, and the two survivors were both the envelope. Built by the block's own
+# arithmetic instead, 624 of 624 do.
+#
+# So the block is checked by DRIVING IT, never by grepping for its words — the
+# device `sweep_recipe()` uses one file over, and the reason is the same: a
+# paragraph that merely mentions half a section satisfies any substring test
+# while teaching the wrong number.
+import design_checks as _dc  # noqa: E402
+
+_D, _S, _DIA, _H = 35.0, 11.0, 85.0, 95.0          # the block's worked case
+_ENDS = 2 * (_D + _S / 2)
+_TOP = _H - _S / 2
+_BOT = _TOP - _ENDS
+_STANDOFF = _DIA / 2 + _D + _S / 2
+_WIDTH = _STANDOFF + _S / 2 + _DIA / 2
+
+
+def _loop_plan(width):
+    """A mug whose handle is placed by the prompt's own formulas."""
+    return {
+        "design_intent": {
+            "archetype": "Everyday mug: a vessel held with two fingers.",
+            "stance": f"Stands on XY, H{_H:g} x Ø{_DIA:g}, straight sided.",
+            "key_move": "One revolved cylinder; the rim and the foot carry it.",
+            "signature": f"A {_S:g} mm wide flat turned into the outside of the "
+                         f"rim, so the lip reads as a band.",
+            "finishing": "R2 on the rim, R1.5 at the handle junctions.",
+            "envelope_mm": {"width": width, "depth": _DIA, "height": _H},
+        },
+        "parameters": [
+            {"name": "body_dia", "value_mm": _DIA, "description": "outer"},
+            {"name": "body_height", "value_mm": _H, "description": "tall"},
+            {"name": "wall", "value_mm": 3.5, "description": "wall"},
+            {"name": "cavity_depth", "value_mm": _H - 3.5,
+             "description": "one wall of floor"},
+            {"name": "handle_section", "value_mm": _S, "description": "rod"},
+        ],
+        "steps": [
+            f"1. Create the parameters; revolve a Ø{_DIA:g} x {_H:g} "
+            f"half-profile on XZ -> body 'MugBody'.",
+            f"2. Shell 'MugBody' with only the top face removed, wall 3.5 mm; "
+            f"the cavity runs {_H - 3.5:g} deep.",
+            f"3. Sketch the handle path as an arc from "
+            f"({_DIA / 2 - 1.75:g},0,{_BOT:g}) through "
+            f"({_STANDOFF:g},0,{(_BOT + _TOP) / 2:g}) to "
+            f"({_DIA / 2 - 1.75:g},0,{_TOP:g}); sweep a Ø{_S:g} circle along "
+            f"it joined to 'MugBody'.",
+            "4. Fillet the rim R2 and the handle junctions R1.5.",
+        ],
+    }
+
+
+_REQ = {"part": "Coffee mug", "dimensions_mm": {},
+        "features": [{"type": "handle"}]}
+_BLOCKING = [f for f in _dc.check_plan(_loop_plan(_WIDTH), _REQ, "design a mug")
+             if f.blocking]
+check("a loop built by the block's own arithmetic clears the gate",
+      _BLOCKING == [], "; ".join(f.text[:160] for f in _BLOCKING))
+
+# ...and the check is not vacuous: the ONE mistake the old envelope
+# illustration taught — stopping the width at the gap — must still be reported.
+_SHORT = [f for f in _dc.check_plan(_loop_plan(_DIA + _D), _REQ, "design a mug")
+          if "envelope_mm.width" in f.text]
+check("  ...while stopping the width at the gap is still reported",
+      len(_SHORT) == 1, f"{len(_SHORT)} findings mention the width")
+
+for _label, _value in (("ends apart", _ENDS), ("clear opening", _ENDS - _S),
+                       ("upper end", _TOP), ("lower end", _BOT),
+                       ("standoff", _STANDOFF), ("envelope width", _WIDTH)):
+    check(f"  the block states the worked {_label} as {_value:g}",
+          f"{_value:g}" in _planner.INSTRUCTIONS)
+
+# The envelope paragraph's own illustration, recomputed rather than trusted.
+# It is a different body and gap from the worked case above precisely so that
+# one right number cannot cover for the other.
+_ILLUS = [f for f in _dc.check_plan(_loop_plan(115), _REQ, "design a mug")
+          if "envelope_mm.width" in f.text]
+check("the width the gate needs is the one the envelope paragraph now prints",
+      '{"width": 126,' in _planner.INSTRUCTIONS
+      and 85 + 30 + 11 == 126 and _ILLUS != [],
+      "the old 115 is what the gate reports as short")
+check("  ...and the superseded number is kept as the named wrong answer",
+      '{"width": 115, ...} either' in _planner.INSTRUCTIONS)
+
+
+section("the H/Ø band the gate blocks on is printed, and printed from FAMILIES")
+# `PROPORTION_LIBRARY` states Ø and H and never the RATIO, and the ratio is the
+# one proportion number a plan is REJECTED for. Worse, the class bands in
+# PROPORTION sit above it and are wider in both directions, so a planner
+# reaching for the general rule reaches for numbers the gate refuses: measured,
+# a vase at the class band's own 4.5 and a tumbler at its own 1.0 both block.
+from agents.design_knowledge import (  # noqa: E402
+    DESIGN_KNOWLEDGE, DESIGN_REVIEW_RUBRIC, FAMILIES as _FAM, PROPORTION_BANDS)
+
+_banded = {n: f.ratio_band() for n, f in _FAM.items() if f.ratio_band()}
+check("every family that has a band prints it", len(_banded) >= 8,
+      f"{len(_banded)} printed")
+for _name, _band in _banded.items():
+    check(f"  {_name} prints its own {_band[0]:.2f}–{_band[1]:.2f}",
+          f"{_name:<16}H/Ø {_band[0]:.2f}–{_band[1]:.2f}" in PROPORTION_BANDS,
+          "the band is rendered from FAMILIES, so a mismatch means the "
+          "renderer stopped reading the table it is supposed to quote")
+
+# The call site, which every check above passes without: the block is worth
+# nothing sitting in a constant nobody composes.
+check("the planner is actually shown it", PROPORTION_BANDS in DESIGN_KNOWLEDGE
+      and PROPORTION_BANDS in _planner.INSTRUCTIONS)
+check("  ...and so is the gate that judges the same ratio",
+      PROPORTION_BANDS in DESIGN_REVIEW_RUBRIC)
+
+# The claim PROPORTION now makes about its own class bands, recomputed.
+_CLASSES = {"Coffee mug": MUGLIKE, "Tumbler / cup": TALL, "Pen cup": TALL,
+            "Bowl": rule_range("bowl"), "Vase": NECKED, "Bottle": NECKED}
+_margin = _dc.RATIO_MARGIN
+_outside = [n for n, cls in _CLASSES.items()
+            if cls and (cls[0] < _banded[n][0] * (1 - _margin)
+                        or cls[1] > _banded[n][1] * (1 + _margin))]
+check("the class bands really do reach outside 4 of the 6 family bands",
+      len(_outside) == 4 and len(_CLASSES) == 6, str(_outside))
+check("  ...and PROPORTION says so where the class bands are printed",
+      "THE CONVERSE IS NOT TRUE" in PROPORTION
+      and "4 of the 6" in PROPORTION_BANDS)
+for _fam, _ratio in (("Vase", NECKED[1]), ("Tumbler / cup", TALL[0])):
+    _lo, _hi = _banded[_fam]
+    check(f"  a {_fam} at the class band's own {_ratio:g} is outside its family band",
+          not _lo * (1 - _margin) <= _ratio <= _hi * (1 + _margin))
+
+
+raise SystemExit(report(min_checks=340))
