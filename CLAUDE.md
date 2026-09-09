@@ -8706,14 +8706,21 @@ half this closes: a lid that does not open because it swings PAST where it
 was meant to stop is the identical failure to one that never got a hinge at
 all, and nothing in the catalog could express the fix.
 
-**NOT EXECUTED AGAINST REAL FUSION.** This session had none, the same
-condition CLAUDE.md already records for `perforate_surface`, `radial_ribs`
-and `angled_cut` when they landed. Everything below is arithmetic proven
-against stubs; run `python fusion_selftest.py` with Fusion open — the
-`joint_limit` steps folded into the two assembly self-test groups below — and
-correct this section before citing it as working. This project's own base
-rate for a new action's first live contact is 6 of 29 broken outright; expect
-this to be one more data point, not an exception.
+**EXECUTED AGAINST REAL FUSION, 2026-09-08, Fusion 2704.1.53, and both
+branches built clean on the first live run.** The add-in was stopped and
+re-run from Utilities > Add-Ins right before, from the main checkout's
+worktree under test rather than a stale copy, per the installer's own
+warning. Both self-test groups below passed with no template change:
+`joint_limit` bounded `CapHinge` to 0–100° on the existing hinge group, and
+the new *"a slider joint, bounded to a travel range"* group bounded
+`BlockSlide` to ±30 mm — the read-back guard confirmed both, and neither
+group's four-count assertion (0 loose bodies, 2 parts, 1 joint, 2 component
+bodies) moved. This project's own base rate for a new action's first live
+contact is 6 of 29 broken outright (see **The catalog was finally run against
+real Fusion** above); `joint_limit` is the exception rather than one more
+data point for it. The only self-test failure that run was the pre-existing,
+unrelated `pattern_rectangular` quirk (6 elements for a 2×1 request), which
+this file already documents and refuses to fudge.
 
 `joint_limit` takes an EXISTING joint by name and bounds either its rotation
 (degrees) or its travel (millimetres), never both on one call, and either
@@ -8768,7 +8775,7 @@ Both assembly self-test groups now bound a joint after making it: the
 existing hinge group adds `[joint_limit]` in degrees (0 to 100) on
 `CapHinge`, and a new group, "a slider joint, bounded to a travel range,"
 exercises the millimetre branch end to end on a rail-and-block pair nothing
-else in the self-test builds. Neither has been run.
+else in the self-test builds. Both have now been run.
 
 `ASSEMBLY_FIT` now states the rule in the planner's own words — *"a joint
 with nowhere it stops is not finished"* — right after the motion-type table
