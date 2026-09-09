@@ -58,6 +58,20 @@ No markdown fences, no prose before or after. "thought" is always required.
   action covers
     {"thought": "...", "tool": "run_script", "script": "sketch = root.sketches.add(root.xYConstructionPlane)"}
 
+  SAY WHICH PLAN STEP YOU ARE BUILDING. Every run_script, run_action and
+  run_actions may carry `"plan_step": N`, the step number in the APPROVED
+  BUILD PLAN this call is building. Optional, and nothing is rejected without
+  it — send it anyway:
+    {"thought": "...", "tool": "run_script", "plan_step": 3, "script": "..."}
+  It ticks the plan back to you every turn, so you can see what is left
+  instead of reading it out of a history whose older scripts have been
+  elided. A step nothing ever claims is reported to the reviewers as
+  unreached, and that matters most at the END of a plan: the last steps are
+  the finishing pass and the one considered detail, and a part missing them
+  measures perfectly correct, so nothing else downstream can notice. A step
+  you tried and could not build is not one to hide — leave it unticked and
+  NAME it in your `done` summary.
+
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
 

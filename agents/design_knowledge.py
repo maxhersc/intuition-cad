@@ -980,6 +980,16 @@ THE PROFILE IS THE DESIGN — everything else is how far it travels
   shoulder that swells again, then a straight neck and a lip. Describing that
   as "an elegant curved profile" leaves the whole form to whoever writes the
   code, and the arithmetic downstream has nothing to check it against.
+- SAY WHERE THE FULLEST POINT IS, not just how far out it stands. A bow has a
+  HEIGHT as well as a magnitude, and leaving it out does not leave it open — it
+  lands wherever the action puts it, which for a single arc is exactly half way
+  up. A vase's belly does not sit at half its height, and a silhouette whose
+  widest point does, with an equal foot and rim, is a lens rather than a vase.
+  That is the whole difference between the two, and no measurement after the
+  plan can see it: once the part is hollow, a lens and a vase have the same
+  bounding box, the same footprint, the same opening and the same genus.
+  A form with more than one bow in it, or one bow anywhere but the middle, is a
+  list of stations — see the action notes for which one builds which.
 - WHERE TWO RUNS MEET AT AN ANGLE THEY MAKE A HARD RING, and a form that is
   meant to flow says the radius that softens it. State one radius per corner
   of the silhouette; a corner deliberately left sharp is a decision worth

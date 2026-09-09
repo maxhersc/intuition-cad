@@ -2733,6 +2733,298 @@ stance, and the genus differs only when the missing feature happens to be a
 hole. The check has to be on the plan, at the gate, which is also where it costs
 no agent call and no build step.
 
+### ENRICHING THE SPEC WAS MEASURED AND NOT BUILT
+
+The obvious next move is upstream: `requirementsAgent`'s contract describes
+`features` as *"each hole, slot, pocket, boss, fillet, chamfer, wall"* — things
+the BRIEF names — and never mentions the features the OBJECT requires, while
+`PROPORTION_LIBRARY` states in capitals that those are required whether the
+brief lists them or not. So teach the requirements stage to enumerate them, and
+this check gets more to enforce. Two measurements say don't.
+
+**The contract is already being ignored, in the right direction.** Across 47
+logged specs the entries are not machined features at all — they are the
+object's PARTS: `{"type": "handle", "span_mm": 50, "depth_mm": 35}`,
+`{"type": "neck", ...}`, `{"type": "base", ...}`, `{"type": "opening", ...}`.
+The agent is doing the useful thing on 39 of 47 without being asked to.
+
+**And where it is not, the enrichment changes nothing.** Eight specs come back
+with `features: []`. Three are correct (two cubes and a modify request — a cube
+has no parts). The other five are a water bottle, two mugs, a Coca-Cola bottle
+and a vase. Replaying `_dropped_requirement_findings` over those five real
+plans with the missing part ADDED to the spec by hand: **all five stay silent,
+and all five are right to.** Four plans name the part outright. The fifth — the
+vase, given an `opening` — is silent on BOTH signals: `_shares_a_word` matches
+`opening` against the shell step's *"open cavity"* on their shared four-letter
+prefix, and 42.5 is in the plan as `neck_diameter`.
+
+That is the two-independent-signals rule working exactly as designed, and the
+consequence is that a richer spec buys this check nothing on any run in the
+record. **The thin spec did not cost anything measurable — the planner built
+the parts anyway.** It is therefore also not the explanation for the flat plan
+length recorded above; that remains unexplained.
+
+Reopen this only with a logged run where a plan genuinely DROPS a part the spec
+never listed. Enumerating parts into the spec on the strength of the contract's
+wording alone would be a change with no observed defect behind it, which is the
+replan-spent-on-a-hypothesis this file refuses everywhere else.
+
+## The plan is the decomposition of the job, and it was rendered as a paragraph
+
+`_plan_block` hands the builder the approved plan as one flat numbered list,
+every turn, unchanged from the first call to the ninetieth. That list IS the
+decomposition — it is the whole of what the planner broke the job into — and
+nothing tracked a single step of it:
+
+- **The builder had to work out where it was from its own history**, which is
+  exactly what `format_history` compacts: an older step that succeeded keeps
+  its thought, result and digest and **loses its script source**. So the record
+  of what has been built gets thinner as the build gets longer, at precisely
+  the point the plan gets harder to hold.
+- **`_pieces_block` is the nearest thing that existed and it is about BODIES**,
+  and only renders for a plan that makes more than one solid. The median logged
+  plan makes exactly one, so on an ordinary run nothing at all said which steps
+  were done. A fillet, a pocket, a foot recess and a chamfer make no body.
+- **A step nobody ever reached was invisible.** `_build_outcome_block` speaks
+  for a build that was capped, stalled or stopped on the clock, and returns
+  `""` for one that declared itself `done` — so a build that skipped its
+  finishing pass and called `done` looked, to every reader downstream, exactly
+  like a clean finish.
+
+That last one is the loss that matters, because **a plan's last steps are its
+finishing pass and its one considered detail** — the two things `design_checks`
+spends most of its blocking tier asking for — and a part missing them measures
+perfectly correct on every number the bridge exports.
+
+`plan_step` is the mechanism. Every `run_script`, `run_action` and `run_actions`
+may carry `"plan_step": N`, the numbered step of the approved plan that call is
+building. The plan then renders back as a **tick list** — `[x]` built, `[!]`
+tried and still failing, `[ ]` not reached — and a step nothing ever claimed is
+reported to both reviewers and to the next build attempt through
+`_build_outcome_block`, which already reaches all three.
+
+Seven things are load-bearing, and **all 13 mutations of them fail
+`tests/test_actions.py`, `tests/test_pipeline_flow.py`, `tests/test_ledger.py`
+and `tests/test_contracts.py`**:
+
+- **READ FROM WHAT THE BUILDER SAID, NEVER INFERRED.** The obvious
+  implementation matches each script against the step's prose, and that is the
+  vocabulary guess that had just cost this project a reverted check — a plan
+  stating `widest_diameter` read as a plan with no belly in it. A wrong ✓ is
+  worse than no ✓: it tells the builder it has already built something it has
+  not.
+- **NO LABELS MEANS NO CLAIM.** `_unbuilt_plan_steps` returns `[]` when nothing
+  was labelled, because with no labels there is no evidence either way — and
+  reading that as "it built none of them" would report every build in this
+  project's history as having skipped its entire plan. The mutation that drops
+  this fails the suite.
+- **`[!]` IS NOT `[ ]`.** A step tried and still failing is a different thing
+  from one nothing has reached, and the flat list could show neither. It also
+  still counts as reached, so it is not reported twice.
+- **THE OPTIONAL FIELD IS TYPED, AND IT IS THE FIRST NUMERIC ONE IN EITHER
+  TABLE.** That makes `_shape_violations`' bool guard live for the first time —
+  its own comment said *"nothing here wants a number yet, but the asymmetry is
+  the kind that gets noticed only after it ships"*. `True` is not step 1.
+- **EVERY WAY A SCRIPT CAN BE SENT CARRIES IT.** `run_script`, `run_action` and
+  each element of a `run_actions` batch. Driving only `run_script` MISSED the
+  other two call sites entirely — both mutations passed until a case existed
+  for each, which is the assert-the-call-site trap this file keeps recording,
+  met three times over inside one mechanism.
+- **`_build_outcome_block`'s SILENCE CONDITION HAD TO CHANGE**, and that is the
+  case the whole thing exists for: a `done` that never reached the last steps
+  of its plan has no cap, no stall, no clock, no recurring error and no failing
+  last script, so every other test in that function reads it as a clean finish.
+- **AN OPTIONAL FIELD NO PROMPT NAMES CAN NEVER BE SENT.** `test_contracts`
+  derives this from `AGENT_OPTIONAL_FIELDS` rather than listing it, so a field
+  added later is covered the day it lands: the harness accepting a field and
+  the model never being told it exists is a mechanism that is inert by
+  construction.
+
+**MEASURED, AND THE MEASUREMENT IS SMALLER THAN THE MECHANISM.** No logged run
+has ever sent a `plan_step`, so what the record can answer is only how often a
+plan step went unbuilt — matched by operation keyword, which is the guess the
+shipped code refuses to make, so read it as background rather than as this
+check's output. Of the 8 builds that called `done`, **1 would have reported an
+unreached step** (`20260803_005214`, its finishing pass — and that builder had
+already named it in its own summary, which is the behaviour being asked for).
+Of the 26 that died, 15 would, and those are already covered by the cap/stall/
+clock branches. So **the reporting half is a small addition and is honest about
+it**; what is unmeasurable from this record is the tick list itself, since no
+run has had one.
+
+That makes it a hypothesis in the same sense mandatory markers are, and it is
+held to the same rule: **adoption is recorded**. `BuildOutcome.labelled_scripts`
+counts them against `scripts_run`, `ledger.Row.labelled` carries it per run, and
+`python ledger.py --rows` prints it beside the marker columns — so "is this
+being used at all" is answerable before its silence is read as anything.
+
+### And the rule about where a step ENDS contradicted the worked example
+
+`designPlannerAgent` read *"Keep every step ATOMIC and verifiable (one feature
+per step)"*, while `EXAMPLE_PLAN`'s own step 1 deliberately does THREE things —
+declares seven parameters, sketches the half-profile and revolves it. That is
+not sloppiness in the example: this file records that a step which only creates
+parameters buys nothing, that `20260728_213222` spent one of five steps on it
+and then hardcoded every millimetre anyway, and that `geometryAgent` was changed
+to fold parameters into the base body's own script. So the rule and the artifact
+6 of 12 logged plans transcribe VERBATIM said opposite things, and the example
+is the one that gets copied.
+
+Now that the builder ticks steps, a step has a concrete meaning it did not have
+before: **one thing the builder can build and check in one go, and the unit a
+reviewer can be told was never reached.** The rule says that, and then says both
+directions, because they pull opposite ways — parameters ride with the first
+solid they dimension (do not split what cannot be checked apart), and each piece
+and each listed feature gets its own step (do not merge what the build will do
+separately). A step carrying three features is **one tick for three decisions**:
+a builder that gets two done and moves on leaves the third unbuilt with the box
+ticked.
+
+And the length of a plan follows the object rather than a habit — the measured
+gap this leaves open, below. `test_knowledge_consistency` pins the example
+against the rule in both directions, and pins that the tick list the prompt
+promises actually exists in `AGENT_OPTIONAL_FIELDS`; all five mutations fail.
+
+**What this does NOT do.** It does not make the planner write a longer or better
+plan — it removes a contradiction and tells it what a step is, which is prompt
+work with nothing enforcing it. The measured gap is unchanged and is worth
+stating plainly: across 44 logged plans the **designed** content is a median of
+**2 non-skeleton steps** (32% have ≤1), plan length is 3–12 with a median of 6
+whatever the object is, and it correlates with the spec's feature count at only
+**0.34** — a cube gets 3 steps and a Coca-Cola contour bottle got 4. Nothing
+here changes that, and nothing here can see a step that should have been in the
+plan and was not.
+
+## A vase came out a lens, and the action's own description is what asked for it — 20260906_014421
+
+`20260906_014421` is one of the four runs in this project's history to reach
+`finished`, and it is worth reading as the current ceiling on output quality
+rather than as a bug. Its `archetype` reads *"a hollow vessel with a flared
+belly and a narrow neck"*, and what it built is a **symmetric lens on a stem**:
+10 faces, 133 cm³, standing, hollow, inside every band.
+
+**Every measured check in `design_checks.py` passed it, and every one was right
+to.** That is the point rather than an oversight: each of them asks whether the
+part is CORRECT, and it is. `_form_findings` is the built-side sibling and could
+not speak — it separates a taper from a cylinder, and needs the base body still
+bare under `PRIMITIVE_FACES`, by which time this one was shelled. And once a
+vessel is hollow, **a lens and a vase have the same bounding box, the same
+`base_footprint_mm2`, the same `top_opening_mm2` and the same genus.** No number
+the bridge exports separates them.
+
+**Nor is the plan under-specified, which is the trap here.** It states
+`widest_diameter = 85` as a parameter, says in its own stance *"widest diameter
+85 mm at mid-height"*, and its step states the bulge — `21.25 mm outward`. The
+belly has a size and a position. The plan is internally complete.
+
+### What was actually wrong: the catalog told it to
+
+`revolve_curved_profile`'s planner note read, verbatim:
+
+> Reach for this whenever the side is not a straight line: a waist that narrows
+> to hand width and flares again, **a shoulder that swells before the neck, a
+> belly.**
+
+A shoulder that swells before the neck is TWO bows. A belly beside a neck is
+two. And **this action builds exactly one**, whose fullest point is at exactly
+mid-height — that is not a style, it is the template:
+`addByThreePoints(p3d(foot_r, 0), p3d(mid_r + bulge, -h / 2.0), p3d(rim_r, -h))`,
+with the spline variant deviating on a half sine that peaks in the same place.
+So the description listed, as reasons to reach for it, three shapes it cannot
+make. A vase's belly does not sit at half its height either — which is exactly
+why a symmetric single arc reads as a lens rather than as a vase.
+
+Worse, asking for those **does not fail**. There is no slot for a second bow and
+none for where the bow goes, so the action quietly builds the one symmetric arc
+it can and reports success — the silent-wrong-success shape this file keeps
+paying for, arriving through a description rather than through a template.
+
+The note now leads with the limitation, names the two shapes it cannot place (a
+second bow, and a low one), says outright that asking anyway builds the arc it
+can rather than failing, and routes everything else to `revolve_outline` — which
+already describes itself as *"THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED
+AND CURVED"* and was sitting in the same catalog the whole time.
+
+**Pinned against the template, not asserted.** `test_actions` reads the arc's
+middle argument out of the rendered source and requires it to be at half the
+height, so a template that moved the apex would leave the note claiming
+something false and turn the suite red. That is the same "two independent
+statements of one fact" idiom `test_knowledge_consistency` uses for the family
+table. All three mutations fail the suite: the old note put back, the apex moved
+off mid-height, and the routing to `revolve_outline` deleted.
+
+### The same audit found `loft` denying what it builds
+
+Auditing the other body-makers the same way — does the note promise what the
+template makes — turned up one more, and it is the same defect read backwards.
+`loft`'s planner note said:
+
+> Use when a revolve cannot describe it and **a straight taper is not enough**.
+
+A two-circle loft is a straight taper. The template settles it without needing
+Fusion: it asserts its own volume against the conical frustum those three
+numbers describe — `V = π/3 · h · (r1² + r1·r2 + r2²)` — and **raises when the
+body is not that shape**, so the side is ruled by the action's own contract.
+The one thing the note named as the reason to reach for it is the one thing it
+cannot do, and a planner that took the advice would get a straight taper
+silently, with the template confirming it.
+
+What `loft` actually has that `revolve_profile` does not is `base_z_mm`: it
+builds the frustum BETWEEN TWO HEIGHTS, so it is the action for a piece that
+stacks — a neck standing on a body, a flared foot under one. The note now says
+that, says the side is straight, carries `ATTACHMENT`'s overlap rule (a piece
+that merely touches leaves two bodies, at the action most likely to stack one),
+and routes a non-straight side to `revolve_curved_profile` or `revolve_outline`.
+
+Pinned the same way: `test_actions` reads the frustum formula and the raise out
+of the rendered template, so the note cannot claim a shape the code denies. All
+three mutations fail the suite.
+
+**The general lesson is worth more than either fix.** An action's `planner_note`
+is the only thing standing between a planner and a shape it cannot make, and
+both of these were wrong in the same direction — promising more than the
+template builds, with no failure when the promise was taken up. Neither could be
+found by running anything, because both actions BUILD CLEANLY; they were found by
+reading each note against its own template. Audit a new action that way before
+shipping it, and note that the template's own outcome assertion is usually the
+proof: `loft` says what it is in the formula it checks itself against.
+
+### A check was built for this, measured, and REVERTED — read this before building it again
+
+The obvious mechanism is a `check_plan` finding: a part of the silhouette the
+intent NAMES that no step or parameter gives a size. `SKETCH_CRAFT` already
+argues for it and is knowledge only, which by this file's standing verdict makes
+it a rule nothing enforces. It was written, replayed over all 80 logged plans (74
+name no landmark, 6 name one), and came back **2 fire, 4 silent** — the two being
+the lens-vase's two plan attempts, on `belly`. That reads exactly like the
+standard this file sets: the defect caught, every correct plan silent.
+
+**It was wrong, and it took driving a constructed case to see it.** The vase
+never writes the word *belly* in a step — it writes `widest_diameter`. So the
+check was firing on a VOCABULARY MISMATCH and not on a missing dimension, which
+is the false-positive class this module guards hardest against, dressed up as
+the one true positive in the record. Adding the clause that fixes it — a stated
+`bulge` is the bow's magnitude, so a plan reading *"a waisted body"* whose step
+says only `bulge -8 mm` must stay silent — then makes the vase silent too, and
+the check has **no observed positive left anywhere in the record**.
+
+Three things worth keeping from it:
+
+- **A landmark can be dimensioned under another name.** `widest_diameter` is a
+  belly, `base_diameter` is a foot. Any check matching a plan's prose against a
+  fixed vocabulary of body-part nouns will report plans that used the other word,
+  and the record shows the other word is the common one.
+- **The measurement looked right and was not.** 2 fire / 4 silent over the whole
+  record is the shape of a good result, and the two firings agreed with the one
+  part anybody had complained about. What exposed it was constructing a case the
+  record does not contain (a waist stated only as a bulge) and asking why it
+  fired — not the replay, which confirmed the wrong thing confidently.
+- **The defect here is a JUDGEMENT, not an omission.** A symmetric arc with equal
+  foot and neck diameters and its widest point at half the height is a lens. Every
+  number needed to say so is in the plan; what is missing is the taste to reject
+  it. That is the *worth making* problem this file already has a section on, and
+  it is bottlenecked on a working vision review rather than on arithmetic.
+
 ## The knowledge demonstrated the thing it blocks a plan for
 
 `SIGNATURE_MOVES` says in capitals that **A SIGNATURE IS A FEATURE WITH NUMBERS

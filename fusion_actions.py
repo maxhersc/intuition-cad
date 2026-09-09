@@ -786,14 +786,27 @@ if abs(z_lo - _lo) > 0.05 or abs(z_hi - _hi) > 0.05:
         id="revolve_curved_profile",
         purpose="Revolve a CURVED silhouette into a solid of revolution — a "
                 "body whose side swells or waists instead of running straight.",
-        planner_note="Reach for this whenever the side is not a straight line: "
-                     "a waist that narrows to hand width and flares again, a "
-                     "shoulder that swells before the neck, a belly. State the "
-                     "rim and foot diameters, the height, and the BULGE — how "
-                     "far the middle stands out from the straight line joining "
-                     "rim to foot. Bulge is signed: positive swells outward, "
-                     "NEGATIVE waists inward. A straight side is "
-                     "`revolve_profile`, not a bulge of zero.",
+        planner_note="ONE BOW, AND ITS WIDEST POINT IS AT EXACTLY MID-HEIGHT. "
+                     "That is not a style, it is what this action builds: the "
+                     "arc runs through three points and the middle one sits at "
+                     "half the height, so the swell or the waist lands there "
+                     "and nowhere else. Reach for it when the side is a single "
+                     "curve between the foot and the rim and you want its "
+                     "fullest point halfway up. State the rim and foot "
+                     "diameters, the height, and the BULGE — how far the "
+                     "middle stands out from the straight line joining rim to "
+                     "foot. Bulge is signed: positive swells outward, NEGATIVE "
+                     "waists inward. A straight side is `revolve_profile`, not "
+                     "a bulge of zero. "
+                     "ANYTHING ELSE IS `revolve_outline`, and most real "
+                     "vessels are anything else: a belly AND a neck is two "
+                     "bows, a shoulder that swells before the neck is two, and "
+                     "a belly that sits low — which is where a vase's belly "
+                     "actually sits — is one bow this action cannot place. "
+                     "Asking for those here does not fail; it quietly builds "
+                     "the one symmetric arc it can, and a vase planned that "
+                     "way came out a lens on a stem that passed every measured "
+                     "check downstream.",
         expect="one new solid body standing z=0..height_mm, whose volume "
                "differs from the equivalent straight frustum in the same "
                "direction as the bulge",
@@ -2899,9 +2912,23 @@ if after != expected:
         id="loft",
         purpose="Blend between two round sections at different heights — a "
                 "shape whose section changes, like a neck or a flared foot.",
-        planner_note="Use when a revolve cannot describe it and a straight "
-                     "taper is not enough. State both diameters and the "
-                     "height between them.",
+        planner_note="A STRAIGHT-SIDED CONE FRUSTUM, and nothing more. Two "
+                     "circles on parallel planes blend with a RULED side — "
+                     "this template asserts its own volume against "
+                     "pi/3 x h x (r1^2 + r1 r2 + r2^2) and raises when the "
+                     "body is not that shape — so it makes exactly what "
+                     "`revolve_profile` makes. The note here used to say to "
+                     "reach for it when 'a straight taper is not enough', "
+                     "which is the one thing it cannot do. What it has that "
+                     "`revolve_profile` does not is `base_z_mm`: it builds "
+                     "the frustum BETWEEN TWO HEIGHTS, so it is the action "
+                     "for a piece that stacks — a neck standing on a body, a "
+                     "flared foot under one. Overlap what it sits on rather "
+                     "than merely touching it, or the join leaves two bodies. "
+                     "If the side must not be straight, that is "
+                     "`revolve_curved_profile` for one bow or "
+                     "`revolve_outline` for any number. State both diameters "
+                     "and the height between them.",
         expect="one new solid body of that height",
         tags=("body",),
         slots=(

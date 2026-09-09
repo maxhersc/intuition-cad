@@ -1126,7 +1126,10 @@ section("the agent boundary checks SHAPE, not just presence")
 # The false-positive half comes first and matters most: this check sits in
 # front of every agent call in the system, so a well-formed call being rejected
 # would break the pipeline outright.
-SAMPLE = {str: "text", dict: {"k": "v"}, list: ["a"], bool: True}
+# `int` is here for `plan_step`, the first numeric field in either table.
+# 1 rather than 0: it is a 1-based plan step, and `_plan_step_of` refuses
+# anything below 1, so a 0 would test the rejection instead of the accept.
+SAMPLE = {str: "text", dict: {"k": "v"}, list: ["a"], bool: True, int: 1}
 
 
 def _valid(agent, tool):

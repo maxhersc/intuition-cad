@@ -360,6 +360,23 @@ for name, module in agents.AGENTS.items():
           f"harness would reject: {stray}")
     check(f"  {name}: it describes at least one", bool(described))
 
+# ...and every OPTIONAL field it may send is documented too. An optional field
+# no prompt mentions is a mechanism nothing will ever use: the harness accepts
+# it, nothing rejects a call for leaving it out, and the model is never told it
+# exists. `plan_step` is the case this was written for — the whole tick-list
+# mechanism is inert unless the builder is asked for it — and `summary` on
+# `done` is the one that was already right. Derived from the table rather than
+# listed, so a field added later is covered the day it lands.
+for name, tools in sorted(pipeline.AGENT_OPTIONAL_FIELDS.items()):
+    module = agents.AGENTS.get(name)
+    if module is None:                       # pragma: no cover - no such agent
+        continue
+    for tool, fields in sorted(tools.items()):
+        for field_name in sorted(fields):
+            check(f"{name}.{tool}: its prompt documents the optional "
+                  f"{field_name!r}", field_name in module.INSTRUCTIONS,
+                  "an optional field no prompt names can never be sent")
+
 section("no prompt names an agent that does not exist")
 # Agents refer to each other by name to explain hand-offs. A stale name after a
 # rename teaches the model about a stage that is not there — which is how the

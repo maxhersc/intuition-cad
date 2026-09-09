@@ -260,8 +260,28 @@ MODELING ORDER (follow this sequence)
 
 Do NOT plan materials — a later stage chooses and applies them.
 
-Keep every step ATOMIC and verifiable (one feature per step) so the geometry
-stage can build and check incrementally.
+A STEP IS ONE THING THE BUILDER CAN BUILD AND CHECK IN ONE GO, and that is
+what decides where the boundaries fall. The builder works through your steps as
+a tick list and tells the harness which one each script is building, so a step
+is also the unit a reviewer can be told was never reached. Two consequences,
+and they pull in opposite directions on purpose:
+
+  - DO NOT SPLIT WHAT CANNOT BE CHECKED APART. Parameters ride with the first
+    solid they dimension — a step that only declares them builds nothing, and
+    every logged plan that spent one on it spent a whole build step to change
+    no geometry. The example below does this in its step 1.
+  - DO NOT MERGE WHAT THE BUILD WILL DO SEPARATELY. Each piece you named, each
+    feature the spec lists, and each defining feature of the object gets its
+    own step. A step carrying three features is one tick for three decisions:
+    the builder that gets two of them done and moves on leaves the third
+    unbuilt with the box ticked, and nothing downstream can see it — a mug
+    missing its foot recess and one that never had a foot recess have the same
+    bounding box, the same fill, the same footprint and the same genus.
+
+SO THE LENGTH OF THE PLAN FOLLOWS THE OBJECT, not a habit. A 20 mm cube is
+genuinely three or four steps. A contour bottle with a heel, a belly, a waist,
+a shoulder, a neck and a lip is not the same length as a cube, and writing it
+as though it were leaves every one of those to whoever writes the code.
 
 ────────────────────────────────────────────────────────────
 BEFORE YOU EMIT — check your own plan
@@ -283,6 +303,10 @@ BEFORE YOU EMIT — check your own plan
 - Does the last step break the edges?
 - Would you recognise this object from its silhouette alone? If it is still a
   box with holes, go back to the key move.
+- For every part of the form your intent NAMES — a belly, a waist, a shoulder,
+  a neck — say both how big it is AND how far up it sits. A size on its own
+  does not place it, and an unplaced bow lands halfway up whatever you meant,
+  which is how "a flared belly and a narrow neck" was built as a lens.
 - Read your archetype, stance, key_move, signature and finishing back. Do they
   describe THIS part, or could they be pasted onto any object of this kind? If
   the latter, you have not designed anything yet.
