@@ -10,30 +10,51 @@ Describe what you want, and an LLM generates real Autodesk Fusion API Python scr
 
 ## Architecture
 
+Two independent pipelines drive the same Fusion bridge. **`pipeline.py` is
+the primary system** — ten specialized agents, and the only one with a UI
+over it (see **The app** below). `llm.py` is the original single-agent loop,
+kept for direct experimentation, and also holds the shared infrastructure
+(Fusion IPC, state formatting, the NVIDIA client) that `pipeline.py` imports
+rather than duplicates. Neither ever calls the Fusion API directly.
+
 ```
 User prompt
       │
       ▼
-  llm.py — agentic_design_loop()
+pipeline.py — run_pipeline(brief)
       │
-      ├── Planning Phase: LLM creates a step-by-step plan
+      ├── researchAgent        brief → checked facts     (only an unfamiliar object)
+      ├── requirementsAgent    brief → spec               (may pause for you)
+      ├── designPlannerAgent   spec → plan                (may pause)
       │
-      ├── Iterative Tool-Calling Loop (max 100 calls):
-      │   │
-      │   ├── run_script(python_code)      ← LLM generates Fusion API Python
-      │   │         │
-      │   │   fusion_request.json  →  Athena Action Runner add-in
-      │   │   fusion_response.json ←  (state + stdout + render.png)
-      │   │
-      │   ├── get_state()                  ← Query current geometry/parameters
-      │   │         │
-      │   │   fusion_request.json  →  add-in
-      │   │   fusion_response.json ←  (bodies/sketches/params/timeline)
-      │   │
-      │   └── done(summary)                ← LLM signals completion
+      ├── DESIGN GATE          designReviewAgent + arithmetic checks
+      │                        (design_checks.py) — rejects and replans
+      │                        before any Fusion work happens
       │
-      └── Results saved in self_correction_logs/{timestamp}/
+      ├── geometryAgent        plan → Fusion build    ─┐
+      │         │                                      │  the action catalog:
+      │   fusion_request.json   →  Athena Action Runner│  33 typed operations
+      │   fusion_response.json  ←  add-in              │  in fusion_actions.py
+      │         (state + stdout + render.png)         ─┘  (see below)
+      │
+      ├── GEOMETRY REVIEW      analysisAgent → critiqueAgent → rebuild
+      ├── materialsPlanningAgent + materialsAgent      (same build loop)
+      └── MATERIALS REVIEW     analysisAgent → critiqueAgent → rebuild
 ```
+
+`geometryAgent` and `materialsAgent` write Fusion API Python either by hand
+(`run_script`) or by naming a catalog action (`run_action` / `run_actions`).
+The catalog is `fusion_actions.py`: typed slots plus a template per
+operation, so the agent fills in numbers instead of writing raw API calls —
+units, face-picking and `ObjectCollection` construction live in the template,
+once. Every script is checked before it reaches Fusion (`check_script`) and
+every action verifies its own outcome afterward, so a step can't report
+success without proving what it actually built.
+
+The single-agent loop (`python llm.py`, then `/design <request>`) is the same
+bridge with one LLM iterating three tools — `run_script`, `get_state`,
+`done` — capped at 100 calls, with results saved to
+`self_correction_logs/{timestamp}/` the same way the pipeline's are.
 
 The LLM has access to the full Autodesk Fusion 360 API through Python scripts, with pre-injected mm-unit wrappers so it stays in millimeters throughout.
 
