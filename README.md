@@ -1,4 +1,4 @@
-# Nurbs
+# Athena
 
 Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
 
