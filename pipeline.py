@@ -1,5 +1,5 @@
 """
-Nurbs — multi-agent design pipeline harness.
+Athena — multi-agent design pipeline harness.
 
 This is the runtime that drives the ten agents in `agents/` through the exact
 pipeline they were written for:

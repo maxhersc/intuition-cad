@@ -1,6 +1,6 @@
-# What makes Cursor valuable, and which of it Nurbs can actually have
+# What makes Cursor valuable, and which of it Athena can actually have
 
-Cursor is worth studying here not because Nurbs should look like an IDE, but
+Cursor is worth studying here not because Athena should look like an IDE, but
 because Cursor solved the *same* problem this repo keeps writing sections
 about: a language model that is right often enough to be useful and wrong
 often enough to be dangerous, driving a real artifact a user cares about.
@@ -9,12 +9,12 @@ decisions about where the model sits relative to the artifact, the human, and
 the clock.
 
 This document separates those decisions from the features that advertise them,
-then says — file by file — what Nurbs already has, what it does not, and what
+then says — file by file — what Athena already has, what it does not, and what
 it would cost to close each gap.
 
 **Method.** Web research on Cursor's published architecture and on the 2026
 rules/memories/background-agent surface (sources at the bottom), plus a read of
-this checkout at `11e7b2c`. Every claim about Nurbs below is cited to a line.
+this checkout at `11e7b2c`. Every claim about Athena below is cited to a line.
 
 ---
 
@@ -120,17 +120,17 @@ extension-shaped competitors could not follow.
 
 ## Part 2 — Two differences that change every recommendation
 
-Before mapping: two ways Nurbs is *not* Cursor. Ignoring either produces
+Before mapping: two ways Athena is *not* Cursor. Ignoring either produces
 plausible advice that would make this system worse.
 
 ### The inner loop is three orders of magnitude slower
 
-Cursor's Tab loop is ~300 ms. Nurbs' agent call is **60–1000 s**, measured
+Cursor's Tab loop is ~300 ms. Athena's agent call is **60–1000 s**, measured
 (`CLAUDE.md`, "The loop has to close"), and a Fusion round-trip sits on top of
 it. Observed builds take 36–61 minutes and get abandoned before the inspector.
 
 So **every Cursor affordance that assumes cheap iteration must be re-founded on
-something in Nurbs that is actually cheap.** "Let the user try again" is not
+something in Athena that is actually cheap.** "Let the user try again" is not
 advice here; it costs an hour. The good news is that parametric CAD has
 something Cursor would kill for — see the parametric-edit section, which is the
 central recommendation in this document.
@@ -138,7 +138,7 @@ central recommendation in this document.
 ### The user probably cannot read the diff
 
 Cursor's user is a programmer who reads the diff, which is what makes
-accept/reject a real review. Nurbs' user describes a part in plain English and
+accept/reject a real review. Athena's user describes a part in plain English and
 may never have seen the Fusion API.
 
 So the accept/reject surface **cannot be the generated Python**. It has to be
@@ -154,7 +154,7 @@ first-class objects, which makes this cheaper than it sounds.
 
 **Cursor:** every request is a diff against a live artifact.
 
-**Nurbs today:** every request is a fresh generation into an empty document,
+**Athena today:** every request is a fresh generation into an empty document,
 including the ones that are explicitly edits.
 
 The chain is short and worth reading in order:
@@ -178,7 +178,7 @@ still open in its own tab, untouched, beside a new one that is a different
 part that happens to be taller.
 
 This is Cursor's core value proposition inverted. And it is not a small
-efficiency loss: it is *the* reason a Nurbs session cannot converge. Design is
+efficiency loss: it is *the* reason a Athena session cannot converge. Design is
 iterative, each iteration costs 36–61 minutes, and iteration N+1 does not build
 on iteration N.
 
@@ -210,11 +210,11 @@ in `run_pipeline`. Days, not weeks. **Payoff:** the highest in this document.
 
 ---
 
-### 3.2 Retrieval over the artifact — Nurbs has the index and does not use it as one
+### 3.2 Retrieval over the artifact — Athena has the index and does not use it as one
 
 **Cursor:** embeddings over the repo; relevant slices selected per request.
 
-**Nurbs today:** `llm.format_state_for_prompt` (`llm.py:659`) is genuinely
+**Athena today:** `llm.format_state_for_prompt` (`llm.py:659`) is genuinely
 good — bodies with volumes, bounding boxes, `bbox_fill`, `top_opening_mm2`,
 `through_holes`, `max_overhang_deg`, sketches, **parameters with their
 expressions**, fillet radii, and the timeline with the middle elided. That is a
@@ -226,7 +226,7 @@ dimension", or "what did the fillet step actually select". And because §3.1
 starts every run in an empty document, on most runs there is nothing in it to
 retrieve from anyway.
 
-The honest framing: **Nurbs does not need embeddings.** A Fusion design is a
+The honest framing: **Athena does not need embeddings.** A Fusion design is a
 few dozen named entities with typed relationships — it is a *database*, not a
 corpus. Vector search is what you use when you have no schema; here there is
 one.
@@ -247,11 +247,11 @@ one.
 
 ---
 
-### 3.3 Verification before the human sees it — Nurbs is closest here
+### 3.3 Verification before the human sees it — Athena is closest here
 
 **Cursor:** Shadow Workspace + LSP/linter loop.
 
-**Nurbs today:** genuinely comparable, and in one respect ahead.
+**Athena today:** genuinely comparable, and in one respect ahead.
 
 - `llm.check_script` (`llm.py:1186`) is the linter: AST parse, undefined names
   with a did-you-mean, `adsk.core.val_deg` typos, nested-helper double
@@ -265,7 +265,7 @@ one.
   Cursor at all** — arithmetic over the plan and over the built geometry, whose
   blocking findings the harness refuses to overrule. Cursor has nothing that
   checks whether the code is *good*, only whether it *compiles*. This is
-  Nurbs' genuine advantage and should not be traded away for anything on this
+  Athena's genuine advantage and should not be traded away for anything on this
   list.
 
 **The gap is the shadow workspace itself.** Every script runs in the user's
@@ -290,11 +290,11 @@ trade `check_script` already makes.
 
 ---
 
-### 3.4 Accept/reject — **Nurbs has no human checkpoint at all**
+### 3.4 Accept/reject — **Athena has no human checkpoint at all**
 
 **Cursor:** diff shown, accept or reject per hunk, undo always available.
 
-**Nurbs today:** the user types a brief and waits. The only controls are
+**Athena today:** the user types a brief and waits. The only controls are
 `/stop` (`tui.py:1502`) and answering a question an agent chose to ask via
 `pause`. The user cannot see the plan before an hour is spent building it,
 cannot approve or edit it, and cannot revert the result.
@@ -396,14 +396,14 @@ length and angle sinks, so the enforcement machinery is in place.
 
 **Cursor:** `.cursor/rules/*.mdc`, `AGENTS.md`, auto-extracted memories.
 
-**Nurbs today:** `agents/design_knowledge.py` is excellent and is **entirely
+**Athena today:** `agents/design_knowledge.py` is excellent and is **entirely
 vendor-owned** — ergonomic clearances, family dimension tables, process rules,
 the D1–D9 rubric, `FUNCTIONAL_FIT`, all in the repo, all identical for every
 user. A user with a Bambu A1, a 0.4 mm nozzle, a no-supports rule, and a
 preference for 3 mm walls has nowhere to put any of it, and re-types it into
 every brief or silently gets parts they cannot print.
 
-**What to build — a `NURBS.md` in the working directory**, read at startup and
+**What to build — a `ATHENA.md` in the working directory**, read at startup and
 composed into `_brief_block` (`pipeline.py:779`), which already reaches every
 stage. Free-form markdown, no schema. That is deliberately the low-tech end of
 Cursor's design (`AGENTS.md` rather than `.mdc` frontmatter) because there is
@@ -428,11 +428,11 @@ let them be overridden.
 
 ---
 
-### 3.7 Owning the environment — Nurbs already made this call
+### 3.7 Owning the environment — Athena already made this call
 
 **Cursor:** forked VS Code.
 
-**Nurbs:** ships a Fusion add-in (`fusion_addin/ai_CAD_action_runner/`) that
+**Athena:** ships a Fusion add-in (`fusion_addin/ai_CAD_action_runner/`) that
 runs arbitrary Python on Fusion's main thread and reads geometry back. That is
 the same bet, correctly placed. The bridge can already do everything §3.2–3.5
 need: create documents, read selection, walk dependencies, recompute. Nothing
@@ -458,7 +458,7 @@ this system's binding problem — 17 of 17 pipeline runs that reached
 |---|---|---|---|
 | 1 | ~~**Parametric fast path** (3.5)~~ — **BUILT**, see `revise.py` and CLAUDE.md | M | Turns an hour into a second for the commonest edit. Only possible because the artifact is parametric. |
 | 2 | **Carry the design forward on a revision** (3.1) | M | Without it there is no second iteration, so nothing converges. Prerequisite for #1's fallback. |
-| 3 | **`NURBS.md`** (3.6) | S | Days of work; removes a whole class of unbuildable output. |
+| 3 | **`ATHENA.md`** (3.6) | S | Days of work; removes a whole class of unbuildable output. |
 | 4 | **`/revert` to the run baseline** (3.4) | S | The baseline already exists. Cheapest trust mechanism available. |
 | 5 | **Plan approval at the design gate** (3.4) | S | Adds the only reviewer that does not share the planner's weights. Reuses `ask_user`. |
 | 6 | **Parameter → feature dependency export** (3.2) | M | Enabling data for #1; makes "make it taller" resolvable rather than re-planned. |
@@ -489,7 +489,7 @@ Cursor's actual product, expressed in CAD.
   one. That decision is right and Cursor is not a counter-example — its users
   read the diff because they are programmers.
 - **Background agents.** Cursor's run against a repo, which is cheap to branch
-  and merge. Nurbs' would run against a single Fusion document on the user's
+  and merge. Athena's would run against a single Fusion document on the user's
   machine, which is neither. Two agents on one `fusion_request.json` is the
   exact race `CLAUDE.md` warns about for the add-in directory rename.
 - **Speed at the cost of the checks.** `design_checks.py` is the thing Cursor

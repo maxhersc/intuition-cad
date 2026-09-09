@@ -1,5 +1,5 @@
 """
-Nurbs Action Runner — Fusion 360 add-in.
+Athena Action Runner — Fusion 360 add-in.
 
 Dual-protocol watcher:
 

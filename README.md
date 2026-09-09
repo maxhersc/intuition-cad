@@ -1,4 +1,4 @@
-# Nurbs
+# Athena
 
 Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
 
@@ -22,7 +22,7 @@ User prompt
       │   │
       │   ├── run_script(python_code)      ← LLM generates Fusion API Python
       │   │         │
-      │   │   fusion_request.json  →  Nurbs Action Runner add-in
+      │   │   fusion_request.json  →  Athena Action Runner add-in
       │   │   fusion_response.json ←  (state + stdout + render.png)
       │   │
       │   ├── get_state()                  ← Query current geometry/parameters
@@ -69,7 +69,7 @@ Then enable it in Fusion:
 1. Open Autodesk Fusion and open or create a design.
 2. Go to **Utilities > Add-Ins > Scripts and Add-Ins**.
 3. Open the **Add-Ins** tab.
-4. Select `Nurbs Action Runner`.
+4. Select `Athena Action Runner`.
 5. Enable **Run on Startup** and click **Run**.
 
 The add-in writes `fusion_response.json` on startup. `llm.py` will check for this file and raise a clear error if it doesn't exist.
@@ -107,7 +107,7 @@ python llm.py
 ```
 
 ```
-Nurbs  (type /design <request> to generate Fusion geometry, or /exit to quit)
+Athena  (type /design <request> to generate Fusion geometry, or /exit to quit)
 > /design Create a 100 mm diameter cylinder that is 50 mm tall with 2 mm fillets
 ```
 
@@ -902,7 +902,7 @@ For non-design queries, prompt without `/design`:
 
 ```
 > What's your name?
-I'm Nurbs, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
+I'm Athena, a local assistant for an AI-to-Autodesk-Fusion CAD pipeline.
 > How do I create a hole?
 You can create a hole by sketching a circle and using extrude with the "cut" operation.
 > /design Create a box with a 5mm hole in the center
@@ -913,9 +913,9 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 
 ## Troubleshooting
 
-### "Fusion has not started the Nurbs Action Runner add-in yet"
+### "Fusion has not started the Athena Action Runner add-in yet"
 - Ensure Fusion is open with an active design.
-- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > Nurbs Action Runner > Run**.
+- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > Athena Action Runner > Run**.
 - Check that `fusion_response.json` exists in the project root.
 
 ### Script execution fails with "Timed out after 90s"
@@ -1089,14 +1089,18 @@ scripts wasting Fusion round-trips on typos.
 
 ## Brand
 
-**Nurbs.** A non-uniform rational B-spline is the mathematics real CAD is built
-on — the reason a solid modeller can hold a true curved surface rather than an
-approximation of one. It is the shortest way to state what this tool outputs:
-parametric solids in Fusion's own kernel, not a mesh that merely looks like the
-part. Insiders read it instantly; nobody else has to.
+**Athena.** The product was originally named `Nurbs` — a non-uniform rational
+B-spline is the mathematics real CAD is built on, the reason a solid modeller
+can hold a true curved surface rather than an approximation of one, and it was
+the shortest way to state what this tool outputs: parametric solids in
+Fusion's own kernel, not a mesh that merely looks like the part. It has since
+been renamed again, to `Athena`, matching the project's own name. The mark,
+the colour and the type below were built for `Nurbs` and carry over
+unchanged — nothing about them was specific to the old word.
 
 Names are screened against existing products before adoption, and that screening
-is not a formality — **six candidates were killed by it**. Scribe (a
+is not a formality — **six candidates were killed by it** when the product was
+still called `Nurbs`. Scribe (a
 [3ds Max CAD plugin](https://www.sinisoftware.com/Plugins/IgNite/Scribe) and an
 [AI product](https://scribe.com)), Vernier (an established
 [measurement-software company](https://www.vernier.com/products/software/)), Jig
@@ -1139,7 +1143,7 @@ renders.
 remain `ai_CAD_action_runner`. Renaming them would leave the previously
 installed add-in in place and still running — two bridges watching the same
 `fusion_request.json` and racing to answer it. The manifest's display `name` is
-`Nurbs Action Runner`, which is what Fusion's Add-Ins panel actually lists, so
+`Athena Action Runner`, which is what Fusion's Add-Ins panel actually lists, so
 every instruction that tells you what to click names that. The `AI_CAD_*`
 environment variables are unchanged for the same reason: renaming them would
 silently ignore existing `.env` files.

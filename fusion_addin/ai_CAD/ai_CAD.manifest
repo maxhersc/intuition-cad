@@ -3,12 +3,12 @@
   "type": "addin",
   "author": "Max",
   "description": {
-    "": "Nurbs, legacy bridge. Watches ai_CAD/latest_actions.json and runs generated CAD actions in Autodesk Fusion. Superseded by Nurbs Action Runner — install that one instead."
+    "": "Athena, legacy bridge. Watches ai_CAD/latest_actions.json and runs generated CAD actions in Autodesk Fusion. Superseded by Athena Action Runner — install that one instead."
   },
   "supportedOS": "windows|mac",
   "editEnabled": true,
   "id": "ai_CAD",
-  "name": "Nurbs (legacy)",
+  "name": "Athena (legacy)",
   "version": "0.1.0",
   "runOnStartup": true,
   "iconFilename": "AddInIcon.svg"

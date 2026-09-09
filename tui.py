@@ -1,5 +1,5 @@
 """
-Nurbs — the terminal UI.
+Athena — the terminal UI.
 
 THIS IS THE ONLY PLACE THAT DECIDES WHAT A USER SEES. Presentation used to be
 written twice: `pipeline.py` carried a `console.print` for the terminal and an
@@ -1078,10 +1078,10 @@ def run_demo(text: str, sink, pipeline) -> None:
         llm.raise_if_cancelled()
         sink(event)
 
-    state1 = {"design_name": "Nurbs Demo", "bodies": [], "sketches": [],
+    state1 = {"design_name": "Athena Demo", "bodies": [], "sketches": [],
               "parameters": [], "timeline": []}
     state2 = {
-        "design_name": "Nurbs Demo",
+        "design_name": "Athena Demo",
         "bodies": [{"name": "Bracket", "volume_cm3": 12.4, "is_solid": True,
                     "face_count": 14, "edge_count": 24,
                     "bounding_box_mm": {"min": [0, 0, 0], "max": [40, 20, 5]}}],
@@ -2248,7 +2248,7 @@ def main(pipeline=None) -> None:
         import pipeline as pipeline_module
         pipeline = pipeline_module
 
-    parser = argparse.ArgumentParser(description="Nurbs — natural-language CAD")
+    parser = argparse.ArgumentParser(description="Athena — natural-language CAD")
     parser.add_argument("--demo", action="store_true",
                         help="scripted run — no NVIDIA key or Fusion needed")
     parser.add_argument("--verbose", "-v", action="store_true",

@@ -16,7 +16,7 @@ def main():
     tmp_path.write_text(json.dumps(SAMPLE_ACTIONS, indent=2), encoding="utf-8")
     tmp_path.replace(ACTIONS_PATH)
     print(f"Wrote {ACTIONS_PATH}")
-    print("If the Nurbs add-in is running in Fusion, it should create a cylinder.")
+    print("If the Athena add-in is running in Fusion, it should create a cylinder.")
 
 
 if __name__ == "__main__":

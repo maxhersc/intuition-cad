@@ -1,4 +1,4 @@
-# What Meta-Harness is actually offering, and which of it Nurbs can safely take
+# What Meta-Harness is actually offering, and which of it Athena can safely take
 
 Meta-Harness ([Lee et al., 2026](https://arxiv.org/abs/2603.28052)) searches
 over **harness code** — the code around a fixed base model that decides what to
@@ -94,9 +94,9 @@ CLAUDE.md strikes for `_state_block`, `explain_fusion_error`'s push half,
 `ONBOARDING.md` in the reference repo lists the properties that make a domain a
 good fit, and says outright: *"Meta-Harness is usually a poor fit when most of
 the gain would need to come from changing the base model or when solving a task
-that has no stable evaluation loop."* Nurbs against that list:
+that has no stable evaluation loop."* Athena against that list:
 
-| Property it wants | Nurbs |
+| Property it wants | Athena |
 |---|---|
 | Long-horizon, multi-step, so harness choices matter | **Yes.** Ten agents, 40-step builds. |
 | Repeated tasks or episodes | **Yes.** 58 logged runs. |

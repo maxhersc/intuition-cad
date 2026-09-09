@@ -107,7 +107,7 @@ MAX_BYTES        = 2_000_000   # refuse to read more of one response than this
 MAX_TEXT_CHARS   = 8_000       # of one page, after extraction, into the prompt
 MAX_REDIRECTS    = 4
 MAX_SEARCH_HITS  = 6
-USER_AGENT       = "Nurbs/1.0 (parametric CAD research; +https://build.nvidia.com)"
+USER_AGENT       = "Athena/1.0 (parametric CAD research; +https://build.nvidia.com)"
 
 #: Content types worth extracting text from. Anything else — a PDF, an image,
 #: an octet-stream — is refused with a note rather than fed to the extractor,
