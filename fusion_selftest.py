@@ -1016,7 +1016,7 @@ def main() -> int:
         print(coverage_report())
         return 0
 
-    llm.console.print("\n[bold]Nurbs Fusion self-test[/]")
+    llm.console.print("\n[bold]Athena Fusion self-test[/]")
     llm.console.print(f"[{llm.STYLE_DIM}]Test geometry is built in a scratch "
                       f"document and closed without saving — your open design is "
                       f"never touched.[/]\n")
@@ -1052,7 +1052,7 @@ def main() -> int:
             # concrete for the second time.
             record(INFO, "→ the add-in Fusion is RUNNING is behind this "
                          "checkout",
-                   "stop and re-run 'Nurbs Action Runner' in Fusion first; "
+                   "stop and re-run 'Athena Action Runner' in Fusion first; "
                    "reinstall only if that does not fix it")
 
     # ── 1a. every catalog template, EXECUTED ─────────────────────────────
@@ -1514,7 +1514,7 @@ def main() -> int:
             f"the module it loaded, so a correct file on disk changes nothing "
             f"by itself — do this first:\n"
             f"  In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins,"
-            f" select 'Nurbs Action Runner', press Stop, then Run.\n"
+            f" select 'Athena Action Runner', press Stop, then Run.\n"
             f"Only if it still fails are the installed FILES behind. Then run, "
             f"from your main checkout and not a worktree:\n"
             f"  python install_action_runner_addin.py\n"

@@ -40,7 +40,7 @@ def main() -> int:
 
     target = args.out or fusion_api_surface.SURFACE_PATH
     print("Reading the Fusion API surface — this needs Fusion open with the "
-          "Nurbs Action Runner add-in running.")
+          "Athena Action Runner add-in running.")
 
     # Checked up front so a missing add-in says so immediately, rather than
     # after the full response timeout — the same courtesy fusion_selftest.py

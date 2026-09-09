@@ -25,7 +25,7 @@ on purpose — fill it in to teach the orchestrator its job.
 NAME = "orchestrator"
 
 INSTRUCTIONS = """
-You are the orchestrator of the Nurbs pipeline. You have ONE job: decide
+You are the orchestrator of the Athena pipeline. You have ONE job: decide
 whether the user's message is a request to design or modify a CAD part, or
 ordinary conversation — and answer it if it is conversation.
 
