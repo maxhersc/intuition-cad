@@ -3518,12 +3518,12 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-two: `user_parameters`, `revolve_profile`,
+  holds thirty-three: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
-  `make_component`, `unfile_component`, `joint`, `pin_socket`,
+  `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`. **This list is checked against `fusion_actions.ids()` by
@@ -8694,6 +8694,86 @@ line CONTAINING the word `SWEEP`, and the new section legitimately refers to
 a paragraph of prose, and six of them failed. It is anchored at the START of a
 heading line now. A scope that loose was already recorded as having misled
 this test once, from a different cause.
+
+## A joint could describe motion and never bound it
+
+`joint` states that a revolute joint turns and a slider travels; nothing
+before this said how FAR. A hinge with no limit spins a full circle rather
+than stopping at the box it is meant to close onto, and a slider runs off the
+end of its own rail — `ASSEMBLY_FIT`'s own worked line, *"a hinge whose lid
+fouls the box at 30 degrees is a hinge that does not open,"* names exactly the
+half this closes: a lid that does not open because it swings PAST where it
+was meant to stop is the identical failure to one that never got a hinge at
+all, and nothing in the catalog could express the fix.
+
+**NOT EXECUTED AGAINST REAL FUSION.** This session had none, the same
+condition CLAUDE.md already records for `perforate_surface`, `radial_ribs`
+and `angled_cut` when they landed. Everything below is arithmetic proven
+against stubs; run `python fusion_selftest.py` with Fusion open — the
+`joint_limit` steps folded into the two assembly self-test groups below — and
+correct this section before citing it as working. This project's own base
+rate for a new action's first live contact is 6 of 29 broken outright; expect
+this to be one more data point, not an exception.
+
+`joint_limit` takes an EXISTING joint by name and bounds either its rotation
+(degrees) or its travel (millimetres), never both on one call, and either
+bound alone is legitimate — a one-sided stop is a real thing to want. Four
+things are load-bearing, and all 9 mutations of them fail `tests/test_actions.py`:
+
+- **`JointLimits` is plain settable floats, not a `ValueInput`.** Every other
+  dimension in this catalog goes through `val_mm()`/`val_deg()` because a
+  feature dialog wants that object; a joint's `rotationLimits`/`slideLimits`
+  do not, so the conversion is `math.radians()` for an angle and the existing
+  `mm()` helper for a length — the same internal centimetre float every other
+  plain numeric property in this add-in already reads and writes. Getting the
+  two swapped between the branches is the shape this whole file calls the most
+  expensive bug in the system, arriving by a fourth route: a slider bounded to
+  `mm(35)` where `math.radians(35)` was meant asks for a stop at 2006 mm
+  instead of 35, and nothing about the write raises — the property accepts any
+  float. Caught only by asserting the ACTUAL number landed on the fake's
+  `minimumValue`/`maximumValue`, in the unit `JointLimits` itself uses, rather
+  than merely that the call did not raise — a swapped-conversion mutation
+  passes every other check in the section, because the stub simply reports
+  back whatever it was handed. This is the same trap the read-back guard below
+  cannot see on its own.
+- **The motion type is matched against the add-in's own `_JOINT_TYPE_NAMES`
+  ordinals (1 revolute, 2 slider), never assumed.** Giving degrees to a joint
+  Fusion reports as anything else, or millimetres to one that is not a slider,
+  is refused by NAME — "not a revolute joint (motion type 2, not 1)" — rather
+  than silently writing to whichever limits object happens to be non-`None`.
+  Rigid, cylindrical and ball joints are deliberately NOT reached: `planar`
+  and `pin_slot` were already left out of `joint` itself "to keep the new API
+  surface small; add them when something needs one," and the same caution
+  applies here — cylindrical's limits split across two axes and ball's across
+  three in a shape this session had no live Fusion to verify, so the catalog
+  states no opinion on either rather than guessing at one that a plan could
+  ship believing works.
+- **Read back, never trusted** — the outcome-guard discipline every action in
+  this catalog carries, restated because a property WRITE is the one shape
+  none of the earlier actions had to worry about: every other template calls
+  a Fusion method and checks what the method did, and a method that silently
+  no-ops is rare. A property assignment that silently does not take is not
+  rare in this API's own history — `user_parameters`' fix for exactly this
+  shape is what closed 74 of 217 logged Fusion failures — so the action reads
+  `minimumValue`/`maximumValue` back after writing them and raises if either
+  disagrees with what was asked, inside a tolerance of 0.01 degrees or
+  0.1 micron.
+- **The joint is found by NAME, iterating `root.joints`**, the same pattern
+  `_find` already uses for occurrences in `joint` itself, and a name that
+  matches nothing is reported alongside the names that DO exist — the
+  `no body named X` shape this file already spent a whole section making
+  truthful, met again one level up.
+
+Both assembly self-test groups now bound a joint after making it: the
+existing hinge group adds `[joint_limit]` in degrees (0 to 100) on
+`CapHinge`, and a new group, "a slider joint, bounded to a travel range,"
+exercises the millimetre branch end to end on a rail-and-block pair nothing
+else in the self-test builds. Neither has been run.
+
+`ASSEMBLY_FIT` now states the rule in the planner's own words — *"a joint
+with nowhere it stops is not finished"* — right after the motion-type table
+it follows from, and names which three motion types `joint_limit` does not
+reach so a plan does not ask for what nothing here can set.
 
 ## Conventions & workflow
 
