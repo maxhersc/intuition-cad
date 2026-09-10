@@ -1681,10 +1681,20 @@ if faces_after <= faces_before:
     ),
     Action(
         id="hole",
-        purpose="Cut a round hole all the way through a body.",
-        planner_note="State the diameter and where the centre sits, as X and Y "
-                     "from the origin. For a screw, oversize the clearance by "
-                     "~0.3 on a printed part (holes print undersize).",
+        purpose="Cut a round hole straight down Z, all the way through a body.",
+        # 20260910_151335's third plan bored its X-axis hinge knuckles with
+        # [hole] "through the axis of 'Knuckle1_Body'", five steps of it. The
+        # template sketches on xY and so drills along Z — across a knuckle
+        # lying on its side rather than along it — and the note said nothing
+        # about which way it runs. Pinned against the template in test_actions.
+        planner_note="It drills VERTICALLY: the sketch is on XY, so the hole "
+                     "runs along Z whatever it passes through. A bore along X "
+                     "or Y — through a hinge knuckle lying on its side, into a "
+                     "side wall — is [rod] with operation `cut`; [hole] there "
+                     "cuts ACROSS the part instead of along it. State the "
+                     "diameter and where the centre sits, as X and Y from the "
+                     "origin. For a screw, oversize the clearance by ~0.3 on a "
+                     "printed part (holes print undersize).",
         expect="through_holes goes up by one; the volume drops",
         tags=("cut",),
         slots=(

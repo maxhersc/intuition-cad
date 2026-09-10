@@ -7382,4 +7382,21 @@ _items, _rec, _out, _exc = _run_rod({"body_name": "Nope", "operation": "cut"})
 check("a join or cut onto a body that does not exist says so",
       isinstance(_exc, ValueError) and "no body named" in str(_exc), f"{_exc}")
 
+section("hole drills down Z, and its note has to say so")
+# 20260910_151335's third plan bored its X-axis hinge knuckles with [hole]
+# "through the axis of 'Knuckle1_Body'" — five steps of it — while the template
+# sketches on xY and so drills along Z, across a knuckle lying on its side
+# rather than along it. The note said nothing about direction. Pinned against
+# the TEMPLATE, the way loft's and joint's notes are: while the template only
+# sketches on xY, the note must say the hole runs vertically and route a bore
+# along X or Y to the one action that can make it.
+_hole_action = fusion_actions.get("hole")
+check("hole's template sketches on xY only, so it drills along Z",
+      set(re.findall(r"(xY|xZ|yZ)ConstructionPlane", _hole_action.template))
+      == {"xY"})
+check("  ...so its note says it drills VERTICALLY",
+      "drills VERTICALLY" in _hole_action.planner_note)
+check("  ...and sends a bore along X or Y to [rod] cut",
+      "[rod] with operation `cut`" in _hole_action.planner_note)
+
 raise SystemExit(report(min_checks=1020))
