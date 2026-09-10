@@ -6471,7 +6471,75 @@ success fails the group. 5 mutations fail `test_actions`.
   vocabulary working as designed — a living hinge IS one body — so the fix
   went upstream into the knowledge instead of into the detector.
 
-<!-- live results appended below -->
+### What the build then did, and what measured none of it
+
+The gate's third rejection hit `MAX_DESIGN_REVISIONS` (2) and the builder built
+the last plan: a shelled base, a flat lid, a 0.8 mm web, unioned into one 'Box'.
+The plan was prose, and the builder prompt said — falsely since `20260821_121808`
+— that *"No plan in this system's logged history has ever written one"* marker,
+so it hand-wrote every operation the catalog covers. Two of those scripts
+reported success having built the wrong thing:
+
+- **The union fused nothing.** The plan gave the web no Y, so it was built
+  down the MIDDLE of the box, and at z 43.1–43.9 it sat 0.1 mm above a base
+  ending at 43.0 — touching only the lid. The script printed `Bodies after
+  union: 2 | Box | Base (1)`: the base alone had been renamed 'Box' and the lid
+  and web had become a second body that Fusion silently named 'Base (1)'.
+  `combine`'s count guard refuses exactly that.
+- **The fillet collapsed the part.** An R2 fillet on EVERY edge of a
+  2 mm-walled shell took 'Box' from 43 mm tall to **3.303 mm** and from 31.9
+  to 9.86 cm³, and printed `Fillet applied to Box`.
+
+**`check_geometry` on the final state returns 0 findings.** The floating lid
+held the combined bounding box at 45.2 mm, so the envelope matched; and the
+word "lid" silenced `_body_count_findings`, the one BLOCKING check that counts
+bodies — although the plan's own step 8 says *"combine 'Base', 'Lid', and
+'Hinge' into one body 'Box'"*. Replayed over the whole record, 5 of the 15
+multi-body plan-states were exempted by that vocabulary; the 2 whose steps
+union into one body are both real defects (this run and `20260905_205055`),
+and the 3 water bottles keep their lid as a separate solid. The exemption now
+stops at a plan that unions into one body, **advisory** because a mechanism
+whose parts are each built by joining sub-pieces "into one body" would read
+identically and be right. The stale claim is in `FALSE_CLAIMS`, and the
+builder is now told to use a covering action on an unmarked step.
+
+The build then stalled on its LAST step, a 0.5 mm bottom chamfer, and that is
+**the first time `_STRATEGY_LADDER` ever reached a live builder** — the prompt
+was reconstructed from the log and carries it. It did not help, and could not:
+`chamfer_edges` had said *"The distance is probably larger than an adjacent
+face — reduce it, or narrow `where`"*, and the escalation above the ladder said
+*"the problem is the API call itself, not the values"*, then asked four
+questions about taking a SHAPE apart. The builder re-sent the identical call
+twice, both refused, and the stall guard ended a build whose every other step
+had run. A failing script that calls `filletFeatures` or `chamferFeatures` now
+gets the size-or-edges ladder the builder's own rules 7 and 10 already state,
+with the rule-10 exit; every other failure keeps the strategy ladder. 5
+mutations fail `test_retry_escalation`, which drives the real `run_builder`.
+
+Cost, from `summary.txt`: 26 calls, 735,291 tokens, 2763 s working, ended
+cancelled at geometry. `designPlannerAgent` averaged **496 s a call** — three
+plans took 25 minutes of a run whose whole build took 14.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10
+
+`python fusion_selftest.py`, with the add-in installed from this checkout and
+loaded at Fusion's start. Every group passes except the 2 checks
+`pattern_rectangular` has always failed here (6 elements for a 2×1 request),
+and the two new groups pass on their first live run:
+
+- *"a hinge: a knuckle along an edge, a bore through it, a pin in it"* —
+  `rod` as a join, a cut and a new body, each `rod built`, and the group left
+  the **2 bodies** it declares: the leaf with its bored knuckle, and a pin
+  standing free in the bore at 0.35 per side.
+- *"a stacked vessel: a body, a neck standing on it, joined"* — `combine` with
+  `result_name: 'Vessel'`, then `shell_body` on 'Vessel', leaving **1 body**:
+  the renamed body is reachable by the next action, not merely reported.
+
+A discarded attempt at run 2, `20260910_151012`, is in the record: it was
+launched a moment before the builder-prompt fix landed, so its configuration
+was ambiguous, and it was stopped at the requirements stage.
+
+<!-- run 2 results appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
