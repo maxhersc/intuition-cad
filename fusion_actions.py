@@ -3865,6 +3865,155 @@ if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
 ''',
     ),
     Action(
+        id="rod",
+        purpose="A cylinder along X, Y or Z from a stated start point — a "
+                "hinge pin, a knuckle, an axle, a dowel, a bore through a side.",
+        # NOTHING ELSE HERE LIES ON ITS SIDE. Every other body-maker sketches
+        # on xY and runs up Z, or revolves about Z, so a hinge — knuckles
+        # along an edge and a pin through them — had no action at all, and
+        # 20260910_130331 is a hinged box whose plans could not name one.
+        planner_note="The one body-maker that can lie on its side: every "
+                     "other extrude runs up Z and every revolve turns about "
+                     "it. `new` makes its own body — a pin that must stay free "
+                     "of the knuckles it passes through. `join` fuses it onto "
+                     "a body — a knuckle along a hinge edge, a boss on a side. "
+                     "`cut` bores it into one — the hole a pin turns in, at "
+                     "the pin's diameter plus twice ASSEMBLY_FIT's clearance. "
+                     "State the axis, the centre of the START face, the length "
+                     "it runs in the POSITIVE direction of that axis, and the "
+                     "diameter.",
+        expect="`new` adds one body of exactly this length and diameter; "
+               "`join` and `cut` leave the body count unchanged and move the "
+               "target's volume the right way",
+        tags=("body", "join", "cut"),
+        slots=(
+            Slot("body_name", "name", "for `new`, the rod's own name; for "
+                 "`join`/`cut`, the body it fuses onto or bores into"),
+            Slot("axis", "enum", "the direction the rod runs",
+                 choices=("x", "y", "z")),
+            Slot("start_x_mm", "coord", "X of the centre of the rod's START face"),
+            Slot("start_y_mm", "coord", "Y of the centre of the START face"),
+            Slot("start_z_mm", "coord", "Z of the centre of the START face"),
+            Slot("length_mm", "mm", "how far it runs from the start, in the "
+                 "POSITIVE direction of its axis"),
+            Slot("dia_mm", "mm", "its diameter — a DIAMETER, halved here"),
+            Slot("operation", "enum", "new body, fused onto body_name, or "
+                 "bored into body_name", choices=("new", "join", "cut")),
+        ),
+        template='''\
+import math
+axis, op = {axis}, {operation}
+sx, sy, sz = {start_x_mm}, {start_y_mm}, {start_z_mm}
+L, d = {length_mm}, {dia_mm}
+base_plane, off, u = {{
+    "x": (root.yZConstructionPlane, sx, (1.0, 0.0, 0.0)),
+    "y": (root.xZConstructionPlane, sy, (0.0, 1.0, 0.0)),
+    "z": (root.xYConstructionPlane, sz, (0.0, 0.0, 1.0)),
+}}[axis]
+target = root.bRepBodies.itemByName({body_name})
+if op == "new" and target is not None:
+    raise ValueError(
+        f"a body named {body_name} already exists — a new rod needs a name of "
+        f"its own, or use operation 'join'/'cut' to act on that body")
+if op != "new" and target is None:
+    raise ValueError(f"no body named {body_name} to {{op}} the rod into")
+
+
+def _sketch_at(offset):
+    if abs(offset) < 1e-9:
+        return root.sketches.add(base_plane)
+    ci = root.constructionPlanes.createInput()
+    ci.setByOffset(base_plane, val_mm(offset))
+    return root.sketches.add(root.constructionPlanes.add(ci))
+
+
+# WHERE THE PLANE LANDS IS MEASURED, NOT ASSUMED. An offset runs along the
+# base plane's own normal and nothing here states which way that points for
+# yZ and xZ — the sketch-Y sign on xZ is this catalog's most expensive lesson.
+# The START point has to lie ON the sketch; if the offset went the other way it
+# sits 2 x off away, and the plane is rebuilt on the side that puts it there.
+sk = _sketch_at(off)
+if abs(sk.modelToSketchSpace(p3d(sx, sy, sz)).z) * 10.0 > 0.01:
+    sk.deleteMe()
+    sk = _sketch_at(-off)
+_start = sk.modelToSketchSpace(p3d(sx, sy, sz))
+if abs(_start.z) * 10.0 > 0.01:
+    raise ValueError(
+        f"could not put a sketch through the start point ({{sx}}, {{sy}}, "
+        f"{{sz}}): it lands {{_start.z * 10.0:.2f}} mm off every plane tried")
+sk.sketchCurves.sketchCircles.addByCenterRadius(_start, mm(d / 2.0))
+# WHICH WAY IS +AXIS IS MEASURED TOO — face_pocket's idiom, verified live: the
+# signed distance is whatever the sketch makes of the rod's far end.
+_end = sk.modelToSketchSpace(p3d(sx + u[0] * L, sy + u[1] * L, sz + u[2] * L))
+_reach = (_end.z - _start.z) * 10.0
+if abs(abs(_reach) - L) > 0.05:
+    raise ValueError(
+        f"the sketch plane is not square to the {{axis}} axis — a {{L}} mm rod "
+        f"measures {{_reach:.2f}} mm along it")
+bodies_before = root.bRepBodies.count
+seen = {{b.name for b in root.bRepBodies}}
+before = target.physicalProperties.volume * 1000 if target is not None else 0.0
+inp = root.features.extrudeFeatures.createInput(profile_of(sk), {{
+    "new": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
+    "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
+    "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
+}}[op])
+inp.setDistanceExtent(False, val_mm(_reach))
+if target is not None:
+    # SCOPED: an unscoped join or cut takes every body it passes through, and
+    # a bore through a knuckle would also bore the pin sitting in it.
+    inp.participantBodies = [target]
+root.features.extrudeFeatures.add(inp)
+full = math.pi / 4.0 * d * d * L
+if op == "new":
+    made = [b for b in root.bRepBodies if b.name not in seen]
+    if root.bRepBodies.count != bodies_before + 1 or len(made) != 1:
+        raise ValueError(
+            f"a new rod should add ONE body; the count went {{bodies_before}} "
+            f"-> {{root.bRepBodies.count}}")
+    rod = made[0]
+    rod.name = {body_name}
+    if rod.name != {body_name}:
+        raise ValueError(f"the rod came out named {{rod.name!r}}, not "
+                         f"{body_name} — Fusion disambiguated the name")
+    bb = rod.boundingBox
+    lo = (bb.minPoint.x * 10, bb.minPoint.y * 10, bb.minPoint.z * 10)
+    hi = (bb.maxPoint.x * 10, bb.maxPoint.y * 10, bb.maxPoint.z * 10)
+    k = "xyz".index(axis)
+    s0 = (sx, sy, sz)[k]
+    vol = rod.physicalProperties.volume * 1000
+    print(f"rod {body_name} along {{axis}}: {{lo[k]:.2f}} -> {{hi[k]:.2f}} mm, "
+          f"volume {{vol:.1f}} of {{full:.1f}} mm3")
+    if abs(lo[k] - s0) > 0.05 or abs(hi[k] - (s0 + L)) > 0.05:
+        raise ValueError(
+            f"the rod runs {{lo[k]:.2f}} -> {{hi[k]:.2f}} along {{axis}}, not "
+            f"{{s0}} -> {{s0 + L}} — it was built in the wrong direction")
+    if abs(vol - full) > 0.01 * full:
+        raise ValueError(
+            f"the rod weighs {{vol:.1f}} mm3 where a Ø{{d}} x {{L}} cylinder is "
+            f"{{full:.1f}} — the section is not the diameter asked for")
+else:
+    after = target.physicalProperties.volume * 1000
+    moved = after - before
+    print(f"rod {{op}} on {body_name} along {{axis}}: volume {{before:.1f}} -> "
+          f"{{after:.1f}} mm3 (a free rod is {{full:.1f}})")
+    if root.bRepBodies.count != bodies_before:
+        raise ValueError(
+            f"the body count went {{bodies_before}} -> "
+            f"{{root.bRepBodies.count}}: a {{op}} must leave it unchanged. "
+            f"A join that does not overlap {body_name} leaves the rod loose; a "
+            f"cut that crosses it severs it")
+    if op == "join" and not 0 < moved <= full * 1.001:
+        raise ValueError(
+            f"the join added {{moved:.1f}} mm3 — the rod does not overlap "
+            f"{body_name}, so nothing fused. Start it INSIDE the body")
+    if op == "cut" and not 0 < -moved <= full * 1.001:
+        raise ValueError(
+            f"the cut removed {{-moved:.1f}} mm3 — the rod does not pass through "
+            f"{body_name} where it was stated")
+''',
+    ),
+    Action(
         id="extrude_outline",
         purpose="Extrude an ARBITRARY closed outline — any run of straight "
                 "edges and arcs — into a solid.",

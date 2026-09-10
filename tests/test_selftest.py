@@ -1034,22 +1034,25 @@ _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}
 _FILES = {"make_component"}
 _UNFILES = {"unfile_component"}
+#: A body only when its `operation` says `new`; a join or a cut evolves the
+#: body it names in place.
+_BY_OPERATION = {"rod"}
 #: Everything else evolves a body in place — every cut, every finish, the swept
 #: handle (which joins into its target) and the three that state rather than
 #: build: `joint`, `joint_limit` and `user_parameters`.
 _NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
-            - _FILES - _UNFILES)
+            - _FILES - _UNFILES - _BY_OPERATION)
 
 check("every catalog action is classified by the model",
       (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES | _UNFILES
-       | _NEUTRAL) == set(_fa.ids()),
+       | _BY_OPERATION | _NEUTRAL) == set(_fa.ids()),
       "an unclassified action counts as neutral, which would let a wrong "
       "declared count agree with the model")
 check("  ...and the model names no action the catalog lacks",
       not (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-           | _UNFILES) - set(_fa.ids()),
+           | _UNFILES | _BY_OPERATION) - set(_fa.ids()),
       str(sorted((_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-                  | _UNFILES) - set(_fa.ids()))))
+                  | _UNFILES | _BY_OPERATION) - set(_fa.ids()))))
 
 
 def _loose_bodies(steps) -> int:
@@ -1058,6 +1061,8 @@ def _loose_bodies(steps) -> int:
     for action_id, args in steps:
         if action_id in _MAKES_A_BODY:
             total += 1
+        elif action_id in _BY_OPERATION:
+            total += args.get("operation") == "new"
         elif action_id in _CONSUMES_ONE:
             total -= 1
         elif action_id in _PATTERNS:

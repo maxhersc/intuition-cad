@@ -317,6 +317,25 @@ CATALOG_GROUPS = [
     # two solids that do not share a volume are two solids — and a join across
     # a single coincident face is exactly the case that leaves 2 bodies and
     # reports success.
+    # TWO, and the second is the point. A hinge is the one thing a lid needs
+    # that no other action could lie on its side to make (20260910_130331):
+    # a knuckle joined along the block's top back edge, a bore cut through it,
+    # and a pin standing free in the bore with 0.35 per side of clearance —
+    # so the pin must come out its OWN body, not fused to the knuckle it sits
+    # in. The block spans y -10..10, so a knuckle centred on y=10 overlaps it.
+    ("a hinge: a knuckle along an edge, a bore through it, a pin in it", 2, [
+        ("extrude_rectangle", {"body_name": "Leaf", "length_mm": 40,
+                               "width_mm": 20, "height_mm": 10}),
+        ("rod", {"body_name": "Leaf", "axis": "x", "start_x_mm": -20,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 40,
+                 "dia_mm": 8, "operation": "join"}),
+        ("rod", {"body_name": "Leaf", "axis": "x", "start_x_mm": -21,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+                 "dia_mm": 3.7, "operation": "cut"}),
+        ("rod", {"body_name": "HingePin", "axis": "x", "start_x_mm": -21,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+                 "dia_mm": 3, "operation": "new"}),
+    ]),
     ("a stacked vessel: a body, a neck standing on it, joined", 1, [
         ("revolve_profile", {"body_name": "Bottle", "rim_dia_mm": 60,
                              "foot_dia_mm": 60, "height_mm": 199.3}),

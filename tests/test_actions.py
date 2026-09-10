@@ -89,6 +89,9 @@ SAMPLE = {
                     "head_depth_mm": 4},
     "combine": {"target_body": "MugBody", "tool_body": "Handle",
                 "operation": "join"},
+    "rod": {"body_name": "HingePin", "axis": "x", "start_x_mm": -21,
+            "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+            "dia_mm": 3, "operation": "new"},
     "pattern_rectangular": {"body_name": "Boss", "count_x": 3,
                             "spacing_x_mm": 20, "count_y": 2,
                             "spacing_y_mm": 15},
@@ -7150,5 +7153,233 @@ for _bad in (None, {}, {"steps": "one block of prose"}, {"steps": None},
               _types.SimpleNamespace(plan=_bad),
               [{"tool": "run_script", "status": "success", "plan_step": 1}]) == [])
 
+
+section("rod — the one body-maker that can lie on its side")
+# 20260910_130331 is a hinged box, and a hinge is knuckles along an edge and a
+# pin through them: cylinders whose axis runs along X or Y. Every other
+# body-maker sketches on xY and runs up Z or revolves about Z, so no plan could
+# name one. EXECUTED against a stub that models the three things this template
+# refuses to assume: which way an offset plane's normal points (`flip` puts
+# the plane on the wrong side AND turns the extrude round, which is what one
+# normal pointing the other way does to both), which way Fusion then extrudes
+# (`backwards`, for a build that ignores the sign it was handed), and how thick
+# the section it builds actually is (`section`).
+_ROD_PLANES = {  # base plane -> (u, v, n) in world, sketch-Y on xZ runs DOWN
+    "yZ": ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
+    "xZ": ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
+    "xY": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+}
+
+
+def _run_rod(over=None, flip=False, backwards=False, section=1.0,
+             joined=0.75, sever=False, bodies=("Leaf",), disambiguate=False,
+             skew=0.0, stretch=1.0):
+    args = {**SAMPLE["rod"], **(over or {})}
+    record = {"deleted": 0, "participants": None, "planes": [], "op": None}
+    dot = lambda a, b: sum(a[i] * b[i] for i in range(3))  # noqa: E731
+
+    class Props:
+        def __init__(self, v):
+            self.volume = v
+
+    class Body:
+        def __init__(self, name, vol, box=None):
+            self._name, self.physicalProperties = name, Props(vol)
+            self.boundingBox = box
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, new):
+            self._name = new + " (1)" if disambiguate else new
+
+    items = [Body(n, 10.0) for n in bodies]
+
+    class Bodies:
+        @property
+        def count(self):
+            return len(items)
+
+        def itemByName(self, n):
+            return next((b for b in items if b._name == n), None)
+
+        def __iter__(self):
+            return iter(list(items))
+
+    class Plane:
+        def __init__(self, base, offset_cm):
+            u, v, n = _ROD_PLANES[base]
+            if flip:
+                v, n = tuple(-x for x in v), tuple(-x for x in n)
+            self.u, self.v, self.n = u, v, n
+            self.o = tuple(n[i] * (offset_cm + skew) for i in range(3))
+
+    class PlaneInput:
+        def setByOffset(self, base, dist_mm):
+            self.base, self.dist = base, dist_mm
+
+    class Planes:
+        def createInput(self):
+            return PlaneInput()
+
+        def add(self, ci):
+            record["planes"].append(ci.dist)
+            return Plane(ci.base.key, ci.dist / 10.0)
+
+    class Sketch:
+        def __init__(self, plane):
+            self.p = plane
+            self.circle = None
+            self.sketchCurves = types.SimpleNamespace(
+                sketchCircles=types.SimpleNamespace(
+                    addByCenterRadius=self._circle))
+
+        def _circle(self, centre, r_cm):
+            self.circle = (centre, r_cm)
+
+        def modelToSketchSpace(self, pt):
+            rel = tuple(pt[i] - self.p.o[i] for i in range(3))
+            return types.SimpleNamespace(x=dot(rel, self.p.u),
+                                         y=dot(rel, self.p.v),
+                                         z=dot(rel, self.p.n) * stretch)
+
+        def deleteMe(self):
+            record["deleted"] += 1
+
+    def _add_sketch(plane):
+        return Sketch(plane if isinstance(plane, Plane) else Plane(plane.key, 0))
+
+    class Input:
+        def __init__(self, op):
+            self.op, self.dist, self.participantBodies = op, None, None
+
+        def setDistanceExtent(self, _sym, dist_mm):
+            self.dist = dist_mm
+
+    class Extrudes:
+        def __init__(self):
+            self.sk = None
+
+        def createInput(self, prof, op):
+            self.sk = prof
+            return Input(op)
+
+        def add(self, inp):
+            record["op"], record["participants"] = inp.op, inp.participantBodies
+            sk = self.sk
+            (c, r) = sk.circle
+            p = sk.p
+            world = tuple(p.o[i] + p.u[i] * c.x + p.v[i] * c.y + p.n[i] * c.z
+                          for i in range(3))
+            reach = inp.dist / 10.0 * (-1 if backwards else 1)
+            end = tuple(world[i] + p.n[i] * reach for i in range(3))
+            r = r * section
+            vol = math.pi * r * r * abs(reach)
+            if inp.op == "new":
+                lo = [min(world[i], end[i]) - (0 if p.n[i] else r) for i in range(3)]
+                hi = [max(world[i], end[i]) + (0 if p.n[i] else r) for i in range(3)]
+                box = types.SimpleNamespace(
+                    minPoint=types.SimpleNamespace(x=lo[0], y=lo[1], z=lo[2]),
+                    maxPoint=types.SimpleNamespace(x=hi[0], y=hi[1], z=hi[2]))
+                items.append(Body(f"Body{len(items) + 1}", vol, box))
+                return
+            target = inp.participantBodies[0]
+            sign = 1 if inp.op == "join" else -1
+            target.physicalProperties.volume += sign * joined * vol
+            if sever:
+                items.append(Body("Sliver", 0.1))
+
+    base = {k: types.SimpleNamespace(key=k) for k in _ROD_PLANES}
+    extrudes = Extrudes()
+    root = types.SimpleNamespace(
+        bRepBodies=Bodies(),
+        yZConstructionPlane=base["yZ"], xZConstructionPlane=base["xZ"],
+        xYConstructionPlane=base["xY"], constructionPlanes=Planes(),
+        sketches=types.SimpleNamespace(add=_add_sketch),
+        features=types.SimpleNamespace(extrudeFeatures=extrudes))
+    ops = types.SimpleNamespace(NewBodyFeatureOperation="new",
+                                JoinFeatureOperation="join",
+                                CutFeatureOperation="cut")
+    printed = []
+    env = {"root": root,
+           "adsk": types.SimpleNamespace(
+               fusion=types.SimpleNamespace(FeatureOperations=ops)),
+           "p3d": lambda x, y, z=0.0: (x / 10.0, y / 10.0, z / 10.0),
+           "mm": lambda v: v / 10.0, "val_mm": lambda v: v,
+           "profile_of": lambda sk: sk,
+           "print": lambda *a: printed.append(" ".join(map(str, a)))}
+    script = fusion_actions.render(fusion_actions.get("rod"), args)
+    try:
+        exec(compile(script, "<rod>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return items, record, printed, exc
+    return items, record, printed, None
+
+
+_items, _rec, _out, _exc = _run_rod()
+check("a new rod along X builds, named, as one more body",
+      _exc is None and [b.name for b in _items] == ["Leaf", "HingePin"],
+      f"{[b.name for b in _items]} {_exc}")
+check("  ...and reports where it runs and what it weighs",
+      any("rod 'HingePin' along x: -21.00 -> 21.00 mm" in ln for ln in _out),
+      f"{_out}")
+for _axis, _st in (("x", {"start_x_mm": -21}), ("y", {"start_y_mm": -21}),
+                   ("z", {"start_z_mm": 5})):
+    _items, _rec, _out, _exc = _run_rod({"axis": _axis, **_st}, flip=True)
+    check(f"along {_axis}, with the plane's normal pointing the other way, it "
+          f"still lands and runs +{_axis}",
+          _exc is None and "HingePin" in [b.name for b in _items], f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(flip=True)
+check("  ...by rebuilding the plane on the side that holds the start point",
+      _rec["deleted"] == 1 and _rec["planes"] == [-21, 21], f"{_rec}")
+_items, _rec, _out, _exc = _run_rod({"start_x_mm": 0})
+check("a start on the base plane itself uses it, with no offset plane",
+      _exc is None and _rec["planes"] == [], f"{_rec} {_exc}")
+_items, _rec, _out, _exc = _run_rod(skew=0.5)
+check("a start point no plane can be put through is refused, not drawn off it",
+      isinstance(_exc, ValueError) and "could not put a sketch" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(stretch=0.9)
+check("a sketch plane not square to the axis is refused before extruding",
+      isinstance(_exc, ValueError) and "not square" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(backwards=True)
+check("a rod Fusion built the wrong way along its axis is refused",
+      isinstance(_exc, ValueError) and "wrong direction" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(section=0.5)
+check("a rod thinner than the diameter asked for is refused",
+      isinstance(_exc, ValueError) and "not the diameter" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(bodies=("Leaf", "HingePin"))
+check("a NEW rod may not take a name another body holds",
+      isinstance(_exc, ValueError) and "already exists" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(disambiguate=True)
+check("  ...and a name Fusion disambiguated is caught, not trusted",
+      isinstance(_exc, ValueError) and "disambiguated" in str(_exc), f"{_exc}")
+_JOIN = {"body_name": "Leaf", "operation": "join", "dia_mm": 8}
+_items, _rec, _out, _exc = _run_rod(_JOIN)
+check("a knuckle JOINED onto a body builds and leaves the count alone",
+      _exc is None and len(_items) == 1, f"{_exc}")
+check("  ...scoped to that body, so a bore cannot also bore the pin in it",
+      _rec["participants"] is not None
+      and [b.name for b in _rec["participants"]] == ["Leaf"], f"{_rec}")
+_items, _rec, _out, _exc = _run_rod(_JOIN, joined=0.0)
+check("  ...and a join that fused nothing is refused",
+      isinstance(_exc, ValueError) and "nothing fused" in str(_exc), f"{_exc}")
+_CUT = {"body_name": "Leaf", "operation": "cut", "dia_mm": 3.7}
+_items, _rec, _out, _exc = _run_rod(_CUT)
+check("a bore CUT into a body builds", _exc is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(_CUT, joined=0.0)
+check("  ...a cut that removed nothing is refused",
+      isinstance(_exc, ValueError) and "does not pass through" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(_CUT, sever=True)
+check("  ...and a cut that severed the body is refused",
+      isinstance(_exc, ValueError) and "count went" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod({"body_name": "Nope", "operation": "cut"})
+check("a join or cut onto a body that does not exist says so",
+      isinstance(_exc, ValueError) and "no body named" in str(_exc), f"{_exc}")
 
 raise SystemExit(report(min_checks=1020))
