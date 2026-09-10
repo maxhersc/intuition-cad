@@ -6710,6 +6710,20 @@ reports a `[joint]` or `[joint_limit]` before any `[make_component]`. Replayed
 over 88 plans it fires on that plan's two steps and nothing else. Advisory. 3
 mutations fail, one of them deleting the call site from `check_plan`.
 
+**The plan got shorter and worse across the replans: 17 → 15 → 12 steps,
+fully marked every time.** The rejections walked it off its knuckles — first
+the false finger-notch block, then the reviewer's objections that the pin had
+no axial retention and that a fillet overwrote the signature chamfer. The plan
+that was built has no knuckles at all. Its hinge is a tunnel cut through the
+rear walls for a Ø4 pin in a Ø3.8 hole, the reviewer's "light press-fit",
+placed at y = 1 inside a 2 mm wall and at z = 47, below a lid that starts at
+z = 49. And it has **no `[make_component]` step**, while still jointing the
+parts at steps 10 and 11. The current `check_plan` reports those two joints
+(`_joint_order_findings`); run 3's gate, on `3d1673c`, could not. Its signature
+had become *"a light press-fit hinge pin"* — the mechanism itself, which
+`SIGNATURE_MOVES` says is never a signature. That is one plan, so it is
+recorded here rather than given a check.
+
 <!-- run 3 build appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
