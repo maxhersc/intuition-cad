@@ -791,4 +791,97 @@ check("  ...and the first prompt of the build does not",
       "a build pays for this only once it is stuck")
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("a failing FINISHING operation gets the finishing ladder, not the "
+        "decomposition one")
+# ═════════════════════════════════════════════════════════════════════════════
+# 20260910_130331 — the first run the strategy ladder ever reached — reached it
+# on a bottom chamfer. chamfer_edges failed twice with its own diagnosis
+# ("reduce it, or narrow `where`") and the escalation said the problem was
+# "the API call itself, not the values" and asked four questions about taking
+# a SHAPE apart. The builder re-sent the identical call twice and the stall
+# guard ended the build on its last step. The error below is that run's own.
+_CHAMFER_ERR = tb(
+    "ValueError: the chamfer added no faces, so nothing was cut: 12 edges "
+    "were selected at 0.5 mm and the count stayed at 34. The distance is "
+    "probably larger than an adjacent face — reduce it, or narrow `where`", 44)
+_CHAMFER_SCRIPT = ("body = root.bRepBodies.itemByName('Box')\n"
+                   "ch = root.features.chamferFeatures\n")
+
+
+def _finish_fail(err=_CHAMFER_ERR, script=_CHAMFER_SCRIPT):
+    return {"tool": "run_script", "status": "failure", "error": err,
+            "script": script}
+
+
+_fin2 = pipeline._retry_block([ok(), _finish_fail(), _finish_fail()])
+check("a chamfer failing the SAME way twice gets the finishing ladder",
+      "THIS IS A FINISHING OPERATION" in _fin2, _fin2[-400:])
+check("  ...and is NOT told the problem is the call rather than the values",
+      "not the values" not in _fin2)
+check("  ...nor handed the shape-decomposition questions",
+      "THE APPROACH IS" not in _fin2 and "WHAT IS THE VOID" not in _fin2)
+check("  ...and is told the exit rule 10 gives it",
+      "call \"done\" naming the edges" in _fin2)
+_fil_script = "f = root.features.filletFeatures\n"
+_fin3 = pipeline._retry_block([
+    _finish_fail(tb("RuntimeError: 3 : fillet failed"), _fil_script),
+    _finish_fail(tb("ValueError: the fillet added no faces"), _fil_script),
+    _finish_fail(tb("AttributeError: 'BoundingBox3D' object has no attribute "
+                    "'minZ'"), _fil_script)])
+check(f"{STUCK} DIFFERENT failures on a fillet get the finishing ladder too",
+      "THIS IS A FINISHING OPERATION" in _fin3
+      and "You are guessing at the API" not in _fin3, _fin3[-300:])
+_cut2 = pipeline._retry_block([fail(tb("RuntimeError: 3 : No target body")),
+                               fail(tb("RuntimeError: 3 : No target body"))])
+check("a repeated failure on anything else still gets the strategy ladder",
+      "THE APPROACH IS" in _cut2 and "FINISHING OPERATION" not in _cut2)
+check("  ...judged off the SCRIPT'S collection, not the error's wording",
+      pipeline._finishing_failure("x = root.features.chamferFeatures")
+      and pipeline._finishing_failure("x = root.features.filletFeatures")
+      and not pipeline._finishing_failure("x = root.features.extrudeFeatures"))
+
+# And through the REAL builder, for the reason the section above gives.
+FIN_PROMPTS: list[str] = []
+_fin_seen = {"n": 0}
+_fin_bad = {"thought": "chamfer the base", "tool": "run_script",
+            "script": _CHAMFER_SCRIPT + "print(1)"}
+
+
+def _fin_vision(prompt, image_path=None, text_model=None):
+    FIN_PROMPTS.append(prompt)
+    _fin_seen["n"] += 1
+    return json.dumps(_fin_bad if _fin_seen["n"] <= 3 else _done)
+
+
+def _fin_fails(script):
+    return {"status": "failure", "error": _CHAMFER_ERR, "stdout": "",
+            "state": _STUCK_STATE, "render_updated": False}
+
+
+_saved = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+          pipeline.get_fusion_state)
+pipeline.call_vision_model = _fin_vision
+pipeline.run_script_in_fusion = _fin_fails
+pipeline.get_fusion_state = lambda: {"state": _STUCK_STATE,
+                                     "render_updated": False}
+try:
+    _ctx = pipeline.PipelineContext(brief="a box")
+    _ctx.requirements = {"part": "box", "process": "3d_print"}
+    _ctx.plan = {"parameters": [], "steps": ["1. box", "2. chamfer the base"],
+                 "design_intent": {"archetype": "Box"}}
+    _ctx.refresh_state()
+    pipeline.run_builder("geometryAgent", _ctx, "geometry", None,
+                         lambda *a, **k: None, max_steps=6)
+finally:
+    (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+     pipeline.get_fusion_state) = _saved
+
+check("the REAL builder prompt carries the finishing ladder on a stuck chamfer",
+      any("THIS IS A FINISHING OPERATION" in p for p in FIN_PROMPTS),
+      f"{len(FIN_PROMPTS)} prompts")
+check("  ...and never the decomposition ladder",
+      not any("WHAT IS THE VOID" in p.split("YOUR LAST ATTEMPT FAILED")[-1]
+              for p in FIN_PROMPTS[1:]))
+
 raise SystemExit(report(min_checks=118))
