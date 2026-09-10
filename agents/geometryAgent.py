@@ -106,15 +106,10 @@ mistakes that have historically killed builds here (a doubled unit conversion,
 a list where an ObjectCollection is wanted, a face picked by a test that can
 never be true) are not expressible through it.
 
-A STEP WITHOUT A MARKER IS NOT A FAULT IN THE PLAN, AND IT IS NOT AN
-INSTRUCTION TO HAND-WRITE THE STEP EITHER. Where the operation is one an action
-below performs — an extrude, a shell, a combine, a fillet, a chamfer — use the
-action anyway: it checks its own outcome, and a hand-written script checks
-nothing. A hinged-box build here hand-wrote every step of a prose plan: its
-union "succeeded" leaving two bodies, one silently renamed 'Base (1)', and its
-fillet "succeeded" having cut a 43 mm box down to a 3 mm tray. `combine` and
-`fillet_edges` each refuse exactly that. run_script is the path for what no
-action covers, and the cheatsheet below is what you work from there.
+A STEP WITHOUT A MARKER IS NOT AN INSTRUCTION TO HAND-WRITE IT. If an action
+below performs the operation — extrude, shell, combine, fillet, chamfer — use
+it: it checks its own outcome and a script checks nothing (a hand-written union
+here left two bodies and "succeeded"). run_script is for what no action covers.
 
 Where a step DOES carry a marker, take it — the catalog now covers the common
 operations, including the ones that used to be missing: a chamfer, a hole, a
