@@ -1151,6 +1151,25 @@ if body is None:
     raise ValueError(f"no body named {body_name}")
 before = body.physicalProperties.volume * 1000
 bodies_before = root.bRepBodies.count
+# A WALL AS THICK AS THE BODY LEAVES NO CAVITY. 20260910_181603 shelled a 2 mm
+# lid plate with a 2 mm wall, open at the bottom, and Fusion answered "Shell2 /
+# Compute Failed // ASM_RBI_INTERNAL" — nothing in it names the cause, and the
+# builder re-sent the identical call twice. Opened at a cap, a shell needs more
+# than one wall of height and more than two walls of width to leave anything.
+_bb = body.boundingBox
+_ext = ((_bb.maxPoint.x - _bb.minPoint.x) * 10.0,
+        (_bb.maxPoint.y - _bb.minPoint.y) * 10.0,
+        (_bb.maxPoint.z - _bb.minPoint.z) * 10.0)
+# 0.01 mm of slack, because the extent is read in cm and scaled: a plate exactly
+# as thick as its wall reads 2.000000000000002 mm, and `>=` alone lets it by.
+if ({wall_mm} >= _ext[2] - 0.01
+        or 2.0 * {wall_mm} >= min(_ext[0], _ext[1]) - 0.01):
+    raise ValueError(
+        f"a {wall_mm} mm wall leaves no cavity in {body_name}: it is "
+        f"{{_ext[0]:.1f}} x {{_ext[1]:.1f}} x {{_ext[2]:.1f}} mm, and shelling "
+        f"it open at the {open_face} needs more than one wall of height and "
+        f"more than two walls of width. Make the body thicker than its wall, "
+        f"or use a thinner wall — resending this cannot succeed")
 # THE FACE IS CHOSEN BY WHICH WAY IT LOOKS, NEVER BY HOW HIGH ITS BOX REACHES.
 # On a revolved body the lateral CYLINDER face and the top cap share a
 # maxPoint.z, so `max(body.faces, key=maxPoint.z)` returns whichever Fusion

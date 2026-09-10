@@ -7438,8 +7438,9 @@ section("a face is picked by the way it LOOKS — a plane's own normal is not th
 # normal points UP, with isParamReversed set; the add-in's own state export
 # already flips it (`_overhang`) and the three face-picking templates read the
 # plane's normal raw. Executed with faces reported the way Fusion reports them.
-def _run_shell(open_face, reversed_bottom=True):
+def _run_shell(open_face, reversed_bottom=True, thick_mm=6.0):
     removed, printed = [], []
+    lo = 4.0 - thick_mm / 10.0          # the plate's underside, in cm
 
     class Plane:
         def __init__(self, z):
@@ -7455,10 +7456,10 @@ def _run_shell(open_face, reversed_bottom=True):
                 maxPoint=types.SimpleNamespace(z=z[1]))
 
     faces = [Face("top", (4.0, 4.0), 1.0),
-             Face("bottom", (3.8, 3.8), 1.0 if reversed_bottom else -1.0,
+             Face("bottom", (lo, lo), 1.0 if reversed_bottom else -1.0,
                   rev=reversed_bottom),
-             Face("side", (3.8, 4.0), 0.0, planar=False)]
-    vols = iter([7.2, 1.9])
+             Face("side", (lo, 4.0), 0.0, planar=False)]
+    vols = iter([21.6, 9.0])
 
     class Body:
         name = "LidBlock"
@@ -7468,6 +7469,10 @@ def _run_shell(open_face, reversed_bottom=True):
             return types.SimpleNamespace(volume=next(vols))
 
     Body.faces = faces
+    # 60 x 60 x `thick_mm`: 6 mm by default, which a 2 mm wall can shell.
+    Body.boundingBox = types.SimpleNamespace(
+        minPoint=types.SimpleNamespace(x=0.0, y=0.0, z=lo),
+        maxPoint=types.SimpleNamespace(x=6.0, y=6.0, z=4.0))
     body = Body()
 
     class Bodies:
@@ -7511,6 +7516,17 @@ check("  ...and the top face still is, on the same plate",
 _rm, _out, _exc = _run_shell("bottom", reversed_bottom=False)
 check("  ...and a bottom that reports its own normal down is found as before",
       _exc is None and _rm == ["bottom"], f"{_rm} {_exc}")
+# A WALL AS THICK AS THE BODY LEAVES NO CAVITY. 20260910_181603 shelled a 2 mm
+# lid plate with a 2 mm wall; Fusion answered "Shell2 / Compute Failed //
+# ASM_RBI_INTERNAL", and the builder re-sent it twice. Refused before Fusion
+# is asked, naming the numbers.
+_rm, _out, _exc = _run_shell("bottom", thick_mm=2.0)
+check("a 2 mm plate shelled with a 2 mm wall is refused before Fusion is asked",
+      isinstance(_exc, ValueError) and "leaves no cavity" in str(_exc)
+      and _rm == [], f"{_rm} {_exc}")
+check("  ...naming the body's size and saying resending cannot help",
+      _exc is not None and "2.0 mm" in str(_exc) and "cannot succeed" in str(_exc),
+      f"{_exc}")
 _FP_REVERSED = {SAMPLE["face_pocket"]["face"]}
 _d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
 _FP_REVERSED = set()
