@@ -1151,16 +1151,46 @@ if body is None:
     raise ValueError(f"no body named {body_name}")
 before = body.physicalProperties.volume * 1000
 bodies_before = root.bRepBodies.count
+# A WALL AS THICK AS THE BODY LEAVES NO CAVITY. 20260910_181603 shelled a 2 mm
+# lid plate with a 2 mm wall, open at the bottom, and Fusion answered "Shell2 /
+# Compute Failed // ASM_RBI_INTERNAL" — nothing in it names the cause, and the
+# builder re-sent the identical call twice. Opened at a cap, a shell needs more
+# than one wall of height and more than two walls of width to leave anything.
+_bb = body.boundingBox
+_ext = ((_bb.maxPoint.x - _bb.minPoint.x) * 10.0,
+        (_bb.maxPoint.y - _bb.minPoint.y) * 10.0,
+        (_bb.maxPoint.z - _bb.minPoint.z) * 10.0)
+# 0.01 mm of slack, because the extent is read in cm and scaled: a plate exactly
+# as thick as its wall reads 2.000000000000002 mm, and `>=` alone lets it by.
+if ({wall_mm} >= _ext[2] - 0.01
+        or 2.0 * {wall_mm} >= min(_ext[0], _ext[1]) - 0.01):
+    raise ValueError(
+        f"a {wall_mm} mm wall leaves no cavity in {body_name}: it is "
+        f"{{_ext[0]:.1f}} x {{_ext[1]:.1f}} x {{_ext[2]:.1f}} mm, and shelling "
+        f"it open at the {open_face} needs more than one wall of height and "
+        f"more than two walls of width. Make the body thicker than its wall, "
+        f"or use a thinner wall — resending this cannot succeed")
 # THE FACE IS CHOSEN BY WHICH WAY IT LOOKS, NEVER BY HOW HIGH ITS BOX REACHES.
 # On a revolved body the lateral CYLINDER face and the top cap share a
 # maxPoint.z, so `max(body.faces, key=maxPoint.z)` returns whichever Fusion
 # happens to iterate first — the side. Measured on Fusion 2704.1.36 against a
 # Ø90 x 100 cylinder: it picked the Cylinder, and shelling that split the mug
 # into TWO 25446.9 mm3 discs while printing a cheerful success line.
+def _looks(f):
+    # A PLANE'S OWN NORMAL IS NOT THE WAY THE FACE LOOKS. An extrude's bottom
+    # face lies on its sketch plane, whose normal points UP, with the face's
+    # parameterisation reversed — so 20260910_151335 asked this action for a
+    # plate's 'bottom' face and was told it had none. The add-in's own state
+    # export already flips it (`_overhang`); the templates did not.
+    n = f.geometry.normal
+    s = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    return (s * n.x, s * n.y, s * n.z)
+
+
 up = 1.0 if {open_face} == "top" else -1.0
 flat = [f for f in body.faces
         if isinstance(f.geometry, adsk.core.Plane)
-        and f.geometry.normal.z * up > 0.0]
+        and _looks(f)[2] * up > 0.0]
 # A filter can come back empty where min/max cannot, so this says so rather
 # than falling through to a face that points the wrong way.
 if not flat:
@@ -1681,10 +1711,20 @@ if faces_after <= faces_before:
     ),
     Action(
         id="hole",
-        purpose="Cut a round hole all the way through a body.",
-        planner_note="State the diameter and where the centre sits, as X and Y "
-                     "from the origin. For a screw, oversize the clearance by "
-                     "~0.3 on a printed part (holes print undersize).",
+        purpose="Cut a round hole straight down Z, all the way through a body.",
+        # 20260910_151335's third plan bored its X-axis hinge knuckles with
+        # [hole] "through the axis of 'Knuckle1_Body'", five steps of it. The
+        # template sketches on xY and so drills along Z — across a knuckle
+        # lying on its side rather than along it — and the note said nothing
+        # about which way it runs. Pinned against the template in test_actions.
+        planner_note="It drills VERTICALLY: the sketch is on XY, so the hole "
+                     "runs along Z whatever it passes through. A bore along X "
+                     "or Y — through a hinge knuckle lying on its side, into a "
+                     "side wall — is [rod] with operation `cut`; [hole] there "
+                     "cuts ACROSS the part instead of along it. State the "
+                     "diameter and where the centre sits, as X and Y from the "
+                     "origin. For a screw, oversize the clearance by ~0.3 on a "
+                     "printed part (holes print undersize).",
         expect="through_holes goes up by one; the volume drops",
         tags=("cut",),
         slots=(
@@ -2750,7 +2790,10 @@ if after >= before:
         purpose="Join, cut or intersect two bodies that already exist.",
         planner_note="Only when there really are two separate bodies. An "
                      "extrude/sweep/revolve built with a join has ALREADY "
-                     "fused — there is nothing left to combine.",
+                     "fused — there is nothing left to combine. The result "
+                     "keeps the TARGET's name unless the step gives it a new "
+                     "one — write \"join 'Tool' into 'Target' as 'Result'\" "
+                     "and every later step must call it 'Result'.",
         expect="the body count drops by one for a join or a cut",
         tags=("boolean",),
         slots=(
@@ -2758,9 +2801,21 @@ if after >= before:
             Slot("tool_body", "name", "the body consumed by the operation"),
             Slot("operation", "enum", "what to do with the tool",
                  choices=("join", "cut", "intersect")),
+            # THE RESULT OF A COMBINE HAD NO NAME OF ITS OWN, and plans give it
+            # one. 13 of the 21 [combine] steps in the logged record write
+            # "join 'Base' and 'Cup' into one body 'BaseCup'", and 9 of those
+            # names are used by a later step — while the template leaves the
+            # survivor called 'Base'. 20260905_205055 batched exactly that
+            # combine with a clear_void on 'BaseCup', died on `no body named
+            # 'BaseCup'`, and spent its next step hand-writing a rename. The
+            # plan's phrasing is the natural one; the action is what was short.
+            Slot("result_name", "name", "rename the surviving body to this "
+                 "— the name the plan's later steps use for the result",
+                 required=False, default=None),
         ),
         template='''\
 op = {operation}
+result_name = {result_name}
 # Compared as NAMES, before either lookup, and NOT as fetched objects.
 # Fusion's SWIG bindings hand back a fresh Python wrapper on every property
 # read, so `itemByName(x) is itemByName(x)` compares two different wrapper
@@ -2833,6 +2888,27 @@ if op in ("cut", "intersect"):
             f"{{target_volume_after * 1000:.1f}} mm3, unchanged. {tool_body} "
             f"does not overlap it, so there was nothing to {{op}} away")
 print(f"{{op}} done: bodies {{bodies_before}} -> {{bodies_after}}")
+# THE RENAME IS READ BACK, NEVER ASSUMED. Fusion disambiguates a name that is
+# already taken — `MugBody` silently became `MugBody (1)` in 20260728_224517,
+# and the next step shelled the wrong body — so a rename that did not land
+# must stop here, not surface three steps later as `no body named X`, whose
+# obvious reading (the body was never built) is the wrong one. Refused BEFORE
+# assigning when another body already holds the name, for the same reason.
+if result_name is not None and result_name != {target_body}:
+    if root.bRepBodies.itemByName(result_name) is not None:
+        have = [b.name for b in root.bRepBodies]
+        raise ValueError(
+            f"cannot name the result {{result_name!r}}: another body already "
+            f"has that name ({{have}}). The {{op}} itself succeeded and the "
+            f"result is still called {target_body}")
+    survivor = root.bRepBodies.itemByName({target_body})
+    survivor.name = result_name
+    if survivor.name != result_name:
+        raise ValueError(
+            f"the result was renamed to {{survivor.name!r}}, not "
+            f"{{result_name!r}} — Fusion disambiguated the name. Later steps "
+            f"looking for {{result_name!r}} would not find it")
+    print(f"result named {{result_name!r}}")
 ''',
     ),
     Action(
@@ -3324,13 +3400,23 @@ if _gone:
         id="joint",
         purpose="Connect two parts with a stated MOTION — rigid, or a hinge, "
                 "slide, screw axis or ball.",
-        planner_note="This is the only way a design says a part MOVES. Two "
-                     "parts that merely touch are two parts that touch; a "
-                     "revolute joint is a hinge, a slider is a drawer, a "
-                     "cylindrical is a screw or a telescoping tube, rigid is "
-                     "two pieces bolted solid. State where the axis is and "
-                     "which way it points. Both parts must exist as "
-                     "components first — see `make_component`.",
+        # "a revolute joint is a hinge" was the note, and it is what a plan
+        # took at its word: 20260910_130331's first hinged-box plan filed a box
+        # and a flat lid, joined them revolute, and built no knuckle, no pin
+        # and no socket — the design gate rejected it for exactly that. This
+        # template adds construction points and a joint and NO body, so the
+        # note must not describe it as the hinge. `test_actions` pins the note
+        # against the template the way `loft`'s is pinned against its formula.
+        planner_note="This is the only way a design says a part MOVES — and "
+                     "it BUILDS NO MATERIAL. A revolute joint is the MOTION "
+                     "of a hinge, not the hinge: the knuckles, the pin and "
+                     "the socket it turns in are geometry the plan builds in "
+                     "its own steps, before the parts are filed. A slider is "
+                     "a drawer's motion, cylindrical a screw's or a "
+                     "telescoping tube's, rigid two pieces bolted solid. "
+                     "State where the axis is and which way it points. Both "
+                     "parts must exist as components first — see "
+                     "`make_component`.",
         expect="the joint appears in the state's joints list with this motion, "
                "and NEITHER part moves when it is added",
         tags=("assembly", "mechanism"),
@@ -3816,6 +3902,157 @@ if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
         f"the socket opened a hole clean through {socket_body} "
         f"({{sock_genus_before}} -> {{sock_genus_after}}) — it is a blind "
         f"pocket, not a bore. Shorten pin_length_mm")
+''',
+    ),
+    Action(
+        id="rod",
+        purpose="A cylinder along X, Y or Z from a stated start point — a "
+                "hinge pin, a knuckle, an axle, a dowel, a bore through a side.",
+        # NOTHING ELSE HERE LIES ON ITS SIDE. Every other body-maker sketches
+        # on xY and runs up Z, or revolves about Z, so a hinge — knuckles
+        # along an edge and a pin through them — had no action at all, and
+        # 20260910_130331 is a hinged box whose plans could not name one.
+        planner_note="The one body-maker that can lie on its side: every "
+                     "other extrude runs up Z and every revolve turns about "
+                     "it. `new` makes its own body — a pin that must stay free "
+                     "of the knuckles it passes through. `join` fuses it onto "
+                     "a body — a knuckle along a hinge edge, a boss on a side. "
+                     "`cut` bores it into one — the hole a pin turns in, at "
+                     "the pin's diameter plus twice ASSEMBLY_FIT's clearance. "
+                     "A knuckle is TWO rods: a `join` at its OUTER diameter, "
+                     "then a `cut` through it at the bore. "
+                     "State the axis, the centre of the START face, the length "
+                     "it runs in the POSITIVE direction of that axis, and the "
+                     "diameter.",
+        expect="`new` adds one body of exactly this length and diameter; "
+               "`join` and `cut` leave the body count unchanged and move the "
+               "target's volume the right way",
+        tags=("body", "join", "cut"),
+        slots=(
+            Slot("body_name", "name", "for `new`, the rod's own name; for "
+                 "`join`/`cut`, the body it fuses onto or bores into"),
+            Slot("axis", "enum", "the direction the rod runs",
+                 choices=("x", "y", "z")),
+            Slot("start_x_mm", "coord", "X of the centre of the rod's START face"),
+            Slot("start_y_mm", "coord", "Y of the centre of the START face"),
+            Slot("start_z_mm", "coord", "Z of the centre of the START face"),
+            Slot("length_mm", "mm", "how far it runs from the start, in the "
+                 "POSITIVE direction of its axis"),
+            Slot("dia_mm", "mm", "its diameter — a DIAMETER, halved here"),
+            Slot("operation", "enum", "new body, fused onto body_name, or "
+                 "bored into body_name", choices=("new", "join", "cut")),
+        ),
+        template='''\
+import math
+axis, op = {axis}, {operation}
+sx, sy, sz = {start_x_mm}, {start_y_mm}, {start_z_mm}
+L, d = {length_mm}, {dia_mm}
+base_plane, off, u = {{
+    "x": (root.yZConstructionPlane, sx, (1.0, 0.0, 0.0)),
+    "y": (root.xZConstructionPlane, sy, (0.0, 1.0, 0.0)),
+    "z": (root.xYConstructionPlane, sz, (0.0, 0.0, 1.0)),
+}}[axis]
+target = root.bRepBodies.itemByName({body_name})
+if op == "new" and target is not None:
+    raise ValueError(
+        f"a body named {body_name} already exists — a new rod needs a name of "
+        f"its own, or use operation 'join'/'cut' to act on that body")
+if op != "new" and target is None:
+    raise ValueError(f"no body named {body_name} to {{op}} the rod into")
+
+
+def _sketch_at(offset):
+    if abs(offset) < 1e-9:
+        return root.sketches.add(base_plane)
+    ci = root.constructionPlanes.createInput()
+    ci.setByOffset(base_plane, val_mm(offset))
+    return root.sketches.add(root.constructionPlanes.add(ci))
+
+
+# WHERE THE PLANE LANDS IS MEASURED, NOT ASSUMED. An offset runs along the
+# base plane's own normal and nothing here states which way that points for
+# yZ and xZ — the sketch-Y sign on xZ is this catalog's most expensive lesson.
+# The START point has to lie ON the sketch; if the offset went the other way it
+# sits 2 x off away, and the plane is rebuilt on the side that puts it there.
+sk = _sketch_at(off)
+if abs(sk.modelToSketchSpace(p3d(sx, sy, sz)).z) * 10.0 > 0.01:
+    sk.deleteMe()
+    sk = _sketch_at(-off)
+_start = sk.modelToSketchSpace(p3d(sx, sy, sz))
+if abs(_start.z) * 10.0 > 0.01:
+    raise ValueError(
+        f"could not put a sketch through the start point ({{sx}}, {{sy}}, "
+        f"{{sz}}): it lands {{_start.z * 10.0:.2f}} mm off every plane tried")
+sk.sketchCurves.sketchCircles.addByCenterRadius(_start, mm(d / 2.0))
+# WHICH WAY IS +AXIS IS MEASURED TOO — face_pocket's idiom, verified live: the
+# signed distance is whatever the sketch makes of the rod's far end.
+_end = sk.modelToSketchSpace(p3d(sx + u[0] * L, sy + u[1] * L, sz + u[2] * L))
+_reach = (_end.z - _start.z) * 10.0
+if abs(abs(_reach) - L) > 0.05:
+    raise ValueError(
+        f"the sketch plane is not square to the {{axis}} axis — a {{L}} mm rod "
+        f"measures {{_reach:.2f}} mm along it")
+bodies_before = root.bRepBodies.count
+seen = {{b.name for b in root.bRepBodies}}
+before = target.physicalProperties.volume * 1000 if target is not None else 0.0
+inp = root.features.extrudeFeatures.createInput(profile_of(sk), {{
+    "new": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
+    "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
+    "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
+}}[op])
+inp.setDistanceExtent(False, val_mm(_reach))
+if target is not None:
+    # SCOPED: an unscoped join or cut takes every body it passes through, and
+    # a bore through a knuckle would also bore the pin sitting in it.
+    inp.participantBodies = [target]
+root.features.extrudeFeatures.add(inp)
+full = math.pi / 4.0 * d * d * L
+if op == "new":
+    made = [b for b in root.bRepBodies if b.name not in seen]
+    if root.bRepBodies.count != bodies_before + 1 or len(made) != 1:
+        raise ValueError(
+            f"a new rod should add ONE body; the count went {{bodies_before}} "
+            f"-> {{root.bRepBodies.count}}")
+    rod = made[0]
+    rod.name = {body_name}
+    if rod.name != {body_name}:
+        raise ValueError(f"the rod came out named {{rod.name!r}}, not "
+                         f"{body_name} — Fusion disambiguated the name")
+    bb = rod.boundingBox
+    lo = (bb.minPoint.x * 10, bb.minPoint.y * 10, bb.minPoint.z * 10)
+    hi = (bb.maxPoint.x * 10, bb.maxPoint.y * 10, bb.maxPoint.z * 10)
+    k = "xyz".index(axis)
+    s0 = (sx, sy, sz)[k]
+    vol = rod.physicalProperties.volume * 1000
+    print(f"rod {body_name} along {{axis}}: {{lo[k]:.2f}} -> {{hi[k]:.2f}} mm, "
+          f"volume {{vol:.1f}} of {{full:.1f}} mm3")
+    if abs(lo[k] - s0) > 0.05 or abs(hi[k] - (s0 + L)) > 0.05:
+        raise ValueError(
+            f"the rod runs {{lo[k]:.2f}} -> {{hi[k]:.2f}} along {{axis}}, not "
+            f"{{s0}} -> {{s0 + L}} — it was built in the wrong direction")
+    if abs(vol - full) > 0.01 * full:
+        raise ValueError(
+            f"the rod weighs {{vol:.1f}} mm3 where a Ø{{d}} x {{L}} cylinder is "
+            f"{{full:.1f}} — the section is not the diameter asked for")
+else:
+    after = target.physicalProperties.volume * 1000
+    moved = after - before
+    print(f"rod {{op}} on {body_name} along {{axis}}: volume {{before:.1f}} -> "
+          f"{{after:.1f}} mm3 (a free rod is {{full:.1f}})")
+    if root.bRepBodies.count != bodies_before:
+        raise ValueError(
+            f"the body count went {{bodies_before}} -> "
+            f"{{root.bRepBodies.count}}: a {{op}} must leave it unchanged. "
+            f"A join that does not overlap {body_name} leaves the rod loose; a "
+            f"cut that crosses it severs it")
+    if op == "join" and not 0 < moved <= full * 1.001:
+        raise ValueError(
+            f"the join added {{moved:.1f}} mm3 — the rod does not overlap "
+            f"{body_name}, so nothing fused. Start it INSIDE the body")
+    if op == "cut" and not 0 < -moved <= full * 1.001:
+        raise ValueError(
+            f"the cut removed {{-moved:.1f}} mm3 — the rod does not pass through "
+            f"{body_name} where it was stated")
 ''',
     ),
     Action(
@@ -4308,10 +4545,20 @@ _axes = {{"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
           "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
           "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}}
 nx, ny, nz = _dirs[{face}]
+
+
+def _looks(f):
+    # The face's OUTWARD normal: a plane's own normal, flipped where the face's
+    # parameterisation is reversed — an extrude's bottom face lies on its
+    # sketch plane and reports +Z. See shell_body; the add-in already does this.
+    n = f.geometry.normal
+    s = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    return (s * n.x, s * n.y, s * n.z)
+
+
 flat = [f for f in body.faces
         if isinstance(f.geometry, adsk.core.Plane)
-        and (f.geometry.normal.x * nx + f.geometry.normal.y * ny
-             + f.geometry.normal.z * nz) > 0.9]
+        and (_looks(f)[0] * nx + _looks(f)[1] * ny + _looks(f)[2] * nz) > 0.9]
 # A filter can come back EMPTY where min/max cannot, and answering that by
 # falling back to the unfiltered pick is how the wrong face gets chosen with
 # no error at all.
@@ -4389,6 +4636,23 @@ if abs(abs(_reach) - {depth_mm}) > 0.05:
         f"the {face} face is not square to the direction it looks in — a "
         f"{depth_mm} mm cut into it measures {{_reach:.2f}} mm along the "
         f"sketch. This action cuts perpendicular to a flat face")
+
+
+# A POCKET CUT FROM A SURFACE CANNOT LEAVE A SEALED VOID. Probed live on
+# 2704.1.53: with the face picked by its raw plane normal, the self-test's
+# 'bottom' pocket on a block chose the front pocket's LOWER wall — a face
+# looking up, whose raw normal reads down — and cut a 60 x 30 cavity sealed
+# inside the part. It reported 99% of the volume, holes 0 -> 0 and one body,
+# and the real underside kept its full area. A void is an inner SHELL, and
+# that count is the one thing that tells the two apart. Unreadable -> skipped.
+def _shells(b):
+    try:
+        return b.shells.count
+    except Exception:
+        return None
+
+
+shells_before = _shells(body)
 inp = root.features.extrudeFeatures.createInput(
     prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
 inp.setDistanceExtent(False, val_mm(_reach))
@@ -4426,6 +4690,15 @@ if removed < 0.6 * expected:
         f"the pocket removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
         f"it describes, so most of it is cutting air — it hangs off the edge "
         f"of the {face} face. Shrink it or move it onto solid material")
+shells_after = _shells(body)
+if (isinstance(shells_before, int) and isinstance(shells_after, int)
+        and shells_after > shells_before):
+    raise ValueError(
+        f"the pocket left a SEALED void inside {body_name} (shells "
+        f"{{shells_before}} -> {{shells_after}}): it was cut from a face inside "
+        f"the material, not from the {face} surface, so the part measures as "
+        f"cut and nothing shows on the outside. Check which face looks {face} "
+        f"at ({center_x_mm}, {center_y_mm}, {center_z_mm})")
 ''',
     ),
     Action(
@@ -5388,7 +5661,11 @@ for f in after_body.faces:
     if not isinstance(f.geometry, adsk.core.Plane):
         continue
     nrm = f.geometry.normal
-    dot = (nrm.x * face_dir[0] + nrm.y * face_dir[1] + nrm.z * face_dir[2])
+    # The OUTWARD normal — a reversed face reports its plane's normal the other
+    # way round, and would read -1 against the face it is. See shell_body.
+    _rev = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    dot = _rev * (nrm.x * face_dir[0] + nrm.y * face_dir[1]
+                  + nrm.z * face_dir[2])
     if dot > best_dot:
         best, best_dot = f, dot
 if best is None:

@@ -3522,7 +3522,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-three: `user_parameters`, `revolve_profile`,
+  holds thirty-four: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3530,7 +3530,7 @@ be true and so "succeeded" having done nothing.
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`. **This list is checked against `fusion_actions.ids()` by
+  `angled_cut`, `rod`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -3939,9 +3939,18 @@ mentioned both, so a presence check passes on either wording.
   `profile_of` then refuses to guess — which is exactly right, and is why the
   action raised on all six directions. The projected curves are deleted before
   anything is drawn; the sketch then closes into the one profile the action
-  meant. All three faces of the self-test's block now cut at 100%, 100% and 99%
-  of their stated volume (the 99% is the corner rounding, which `area` does not
-  subtract).
+  meant. **The third of the self-test's three faces was not what it looked like,
+  and a live probe on 2026-09-10 found it.** The front and right pockets cut at
+  100% and 100%; the underside recess reported 99%, which this paragraph put
+  down to the corner rounding. The 99% is the rounding — but the recess was cut
+  into the WRONG FACE. The action picked faces by the raw plane normal, and an
+  extruded block's bottom face reports its plane's normal UP with
+  `isParamReversed` set, so the only face whose raw normal read down was the
+  front pocket's lower wall, which looks UP into the pocket. The recess was
+  sketched on that and cut a 60 × 30 cavity sealed inside the block: 99% of the
+  volume, holes 0 → 0, one body, and the real underside still at its full
+  6000 mm². See **What run 2's build met: a plate with no bottom** for the fix,
+  and the shell-count guard that now refuses a sealed void.
 - **`emboss_text` refused every label it was ever given.** A `SketchText` makes
   **no profiles at all** — after `texts.add` the sketch reports `profiles=0` and
   four curves, which are the boundary box of the multi-line placement rather
@@ -6348,6 +6357,435 @@ suite already applies to the constants CLAUDE.md quotes. A number written into
 a prompt goes stale silently, and this file already records a builder told the
 catalog *"covers six operations"* after it had thirteen. All three mutations
 fail `tests/test_contracts.py`.
+
+## The first assembly anyone asked for — 20260910_130331, "a small hinged box with a lid that opens"
+
+`CONSTRUCTION_STRATEGY` and `_STRATEGY_LADDER` landed 2026-09-05 and no run had
+ever exercised either on an object that needed taking apart: every plan in the
+record (80 of them, median 6 steps, range 3–12) is a vessel, a cube, a coaster
+or a lemon squeezer, and **none had ever named `[make_component]` or
+`[joint]`**. So this run was chosen to be the first, on the configuration the
+ledger already favours (`nvidia/nemotron-3-super-120b-a12b` +no_think), with
+the brief answered — when `requirementsAgent` paused for a size — as a user
+would: 80 × 60 × 45 mm, earrings and small jewellery, 3D printed.
+
+**The planner DID reach for the decomposition vocabulary**, which is the half
+of the question that had never been measured: its first plan filed a box and a
+lid as two components, joined them revolute, and bounded the joint at 120°.
+Three plans later it had built something else entirely, and every step of how
+it got there is a mechanism in this repo telling it something false or telling
+it nothing. Five causes, each found in the run's own log and each fixed at the
+root rather than at a threshold.
+
+### A joint builds no material, and the catalog said it was the hinge
+
+`joint`'s planner note read *"a revolute joint is a hinge"*. Its template adds
+two construction points and a Fusion joint and **no body**. The first plan took
+the note at its word: a box, a flat lid, a revolute joint — and no knuckle, no
+pin, no socket. The design gate's model half rejected it for exactly that
+(*"No hinge geometry is present"*), and **`check_plan` returned one advisory
+note about an empty `archetype` and nothing else.** This is the defect class
+this file already records for `revolve_curved_profile` and `loft` — a note
+promising more than its template builds, with no failure when the promise is
+taken up — found on the assembly side for the first time. The note and
+`ASSEMBLY_FIT` now say a joint is the MOTION and the hinge is geometry with its
+own steps, and `test_actions` pins the note against the template the way loft's
+is pinned against its frustum formula: while the template adds no body, the
+note may not claim one.
+
+### The planner's numbered order contradicted CONSTRUCTION_STRATEGY, and the gate enforced the wrong one
+
+`designPlannerAgent`'s MODELING ORDER — the list it is told to "follow" — ended
+at *"FINISHING — fillets and chamfers LAST"* and never mentioned filing a part.
+`CONSTRUCTION_STRATEGY` says *"file parts LAST OF ALL"*, because
+`make_component` moves a body out of the root where every fillet looks. The
+first plan followed the numbered list: filed at steps 6–7, filleted at 10 — a
+step that cannot run. Worse, `_step_findings`' D1 note read the literal last
+line of a plan, so a CORRECTLY ordered assembly plan (fillet, then file, joint,
+limit) was told to move its finishing after the filing, and since a replan now
+sees the gate's notes with the instruction to fix rather than weigh them, that
+advice would have been acted on. The order now carries a step 7 for assembly
+after finishing, and the note skips trailing steps that move no material —
+**derived from the catalog** (assembly-tagged actions whose templates call no
+feature collection), because the tag alone would include `pin_socket`, which
+extrudes a pin and bores a socket and so still has to come before the fillet.
+Prose steps are read too, and only ever to make the note quieter; a prose step
+that names a component and CUTS still counts as geometry. 5 mutations fail
+`test_design_checks`, including that last one, which was missed on the first
+pass.
+
+### Three agents reached for a printed living hinge, because nothing said how a printed hinge is made
+
+`requirementsAgent` chose *"a living hinge ... 0.8 mm (minimum printable)"*,
+the gate's first rejection offered it back as one of two fixes, and the replan
+fused the lid to the box on a 0.8 mm web — rejected the next round as a lid
+printed over air, and answered in the third plan by adding a print
+orientation to the stance while every step stayed the same design.
+`PROCESS_RULES`, which `requirementsAgent` reads, had no word about hinges; it
+now says a printed hinge is knuckles and a pin, and **invents no number** —
+pin Ø3–5 is the Hinge row's, 0.35 per side is `ASSEMBLY_FIT`'s free fit "for a
+hinge pin", and 3 : 2 knuckles is `SIGNATURE_MOVES`' hinge move.
+`test_knowledge_consistency` holds each to the figure it repeats; all 4
+mutations fail.
+
+### And nothing in the catalog could lie on its side
+
+Asking for knuckles and a pin is knowledge that asks a planner for something
+nothing can make, which this file calls worse than silence — **every
+body-maker sketched on xY and ran up Z, or revolved about Z**. `rod` is a
+cylinder along X, Y or Z from a stated start point, as a new body, a join or a
+cut: a hinge pin, a knuckle, an axle, a dowel, a bore through a side. It
+MEASURES the two things the catalog has paid for assuming — which side of the
+base plane an offset lands on (it rebuilds the plane on the side that holds the
+start point) and which way +axis runs along the sketch (`face_pocket`'s
+live-verified idiom) — and checks its own length, direction, section, name and
+body count. 14 mutations fail `test_actions`; the stub models an offset normal
+pointing the other way, a Fusion that extrudes backwards, and a thinner
+section than asked for, since a template guard no test can trip is a branch no
+test can fail on.
+
+### `combine` had no way to name its result, and plans always give it one
+
+Found in the record rather than this run, and it is decomposition's own
+failure: **13 of the 21 `[combine]` steps in the logged record** write "join
+'Base' and 'Cup' into one body 'BaseCup'", 9 of those names are used by a later
+step, and the template left the survivor called 'Base'. `20260905_205055`
+batched that combine with a `clear_void` on 'BaseCup', died on `no body named
+'BaseCup'`, and spent its next step hand-writing a rename; `20260827_133857`
+and `20260818_183101` hand-renamed too. `result_name` renames the survivor and
+reads the name back, refusing a name another body holds before assigning it,
+since Fusion disambiguates silently. The stacked-vessel self-test group now
+names its result and SHELLS it under that name, so a rename that only printed
+success fails the group. 5 mutations fail `test_actions`.
+
+### What the run showed and this did not fix
+
+- **The gate's model half did all the catching.** Two rejections, both real,
+  both beyond any arithmetic here — this file records 12 of 12 approvals
+  before the first rejection, and on the first assembly it found the missing
+  hinge and the overhang. What that says about the reviewer is one run; what
+  it says about `check_plan` is sharper: on a hinged box it has nothing to
+  measure.
+- **Every assembly check is scoped to marked steps, and the first assembly plan
+  carried no markers.** Eleven steps of prose, where every plan from
+  `20260821_121808` onward had marked every step. `_filing_order_findings`,
+  `_body_order_findings` and `_assembly_findings` were therefore silent on the
+  file-then-fillet ordering they exist to catch. Not changed: reading
+  "Make component: convert 'X'" out of prose is the vocabulary guess this file
+  has reverted before, and one unmarked plan is one plan.
+- **`_mechanism_findings` was silenced by the word "hinge" on a plan that
+  unions every piece into one body.** Plans 2 and 3 join base, lid and web into
+  'Box'; the brief asks for a lid that opens; `_DECOMPOSED` carries "hinge"
+  and "clearance", both in the plan. That is the wide-on-purpose silencing
+  vocabulary working as designed — a living hinge IS one body — so the fix
+  went upstream into the knowledge instead of into the detector.
+
+### What the build then did, and what measured none of it
+
+The gate's third rejection hit `MAX_DESIGN_REVISIONS` (2) and the builder built
+the last plan: a shelled base, a flat lid, a 0.8 mm web, unioned into one 'Box'.
+The plan was prose, and the builder prompt said — falsely since `20260821_121808`
+— that *"No plan in this system's logged history has ever written one"* marker,
+so it hand-wrote every operation the catalog covers. Two of those scripts
+reported success having built the wrong thing:
+
+- **The union fused nothing.** The plan gave the web no Y, so it was built
+  down the MIDDLE of the box, and at z 43.1–43.9 it sat 0.1 mm above a base
+  ending at 43.0 — touching only the lid. The script printed `Bodies after
+  union: 2 | Box | Base (1)`: the base alone had been renamed 'Box' and the lid
+  and web had become a second body that Fusion silently named 'Base (1)'.
+  `combine`'s count guard refuses exactly that.
+- **The fillet collapsed the part.** An R2 fillet on EVERY edge of a
+  2 mm-walled shell took 'Box' from 43 mm tall to **3.303 mm** and from 31.9
+  to 9.86 cm³, and printed `Fillet applied to Box`.
+
+**`check_geometry` on the final state returns 0 findings.** The floating lid
+held the combined bounding box at 45.2 mm, so the envelope matched; and the
+word "lid" silenced `_body_count_findings`, the one BLOCKING check that counts
+bodies — although the plan's own step 8 says *"combine 'Base', 'Lid', and
+'Hinge' into one body 'Box'"*. Replayed over the whole record, 5 of the 15
+multi-body plan-states were exempted by that vocabulary; the 2 whose steps
+union into one body are both real defects (this run and `20260905_205055`),
+and the 3 water bottles keep their lid as a separate solid. The exemption now
+stops at a plan that unions into one body, **advisory** because a mechanism
+whose parts are each built by joining sub-pieces "into one body" would read
+identically and be right. The stale claim is in `FALSE_CLAIMS`, and the
+builder is now told to use a covering action on an unmarked step.
+
+The build then stalled on its LAST step, a 0.5 mm bottom chamfer, and that is
+**the first time `_STRATEGY_LADDER` ever reached a live builder** — the prompt
+was reconstructed from the log and carries it. It did not help, and could not:
+`chamfer_edges` had said *"The distance is probably larger than an adjacent
+face — reduce it, or narrow `where`"*, and the escalation above the ladder said
+*"the problem is the API call itself, not the values"*, then asked four
+questions about taking a SHAPE apart. The builder re-sent the identical call
+twice, both refused, and the stall guard ended a build whose every other step
+had run. A failing script that calls `filletFeatures` or `chamferFeatures` now
+gets the size-or-edges ladder the builder's own rules 7 and 10 already state,
+with the rule-10 exit; every other failure keeps the strategy ladder. 5
+mutations fail `test_retry_escalation`, which drives the real `run_builder`.
+
+Cost, from `summary.txt`: 26 calls, 735,291 tokens, 2763 s working, ended
+cancelled at geometry. `designPlannerAgent` averaged **496 s a call** — three
+plans took 25 minutes of a run whose whole build took 14.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10
+
+`python fusion_selftest.py`, with the add-in installed from this checkout and
+loaded at Fusion's start. Every group passes except the 2 checks
+`pattern_rectangular` has always failed here (6 elements for a 2×1 request),
+and the two new groups pass on their first live run:
+
+- *"a hinge: a knuckle along an edge, a bore through it, a pin in it"* —
+  `rod` as a join, a cut and a new body, each `rod built`, and the group left
+  the **2 bodies** it declares: the leaf with its bored knuckle, and a pin
+  standing free in the bore at 0.35 per side.
+- *"a stacked vessel: a body, a neck standing on it, joined"* — `combine` with
+  `result_name: 'Vessel'`, then `shell_body` on 'Vessel', leaving **1 body**:
+  the renamed body is reachable by the next action, not merely reported.
+
+A discarded attempt at run 2, `20260910_151012`, is in the record: it was
+launched a moment before the builder-prompt fix landed, so its configuration
+was ambiguous, and it was stopped at the requirements stage.
+
+### Run 2 — the same brief on the fixed code, 20260910_151335
+
+Launched on `d11dbc1` with every fix above except the three this run then
+prompted. `requirementsAgent` did not pause this time and chose 60 × 60 × 40
+itself, so the size differs from run 1; the brief is identical.
+
+**The spec changed where the knowledge changed.** Run 1's spec had
+`features: []` and *"a living hinge ... 0.8 mm (minimum printable)"*. Run 2's
+lists `hinge_knuckle` (3, 10 long), `hinge_pin` (Ø4 × 30) and `lid_lip` 1.5,
+with the constraint *"pin clearance 0.35 mm per side in knuckles"* and the
+assumption *"3 on one side, 2 on the other"* — every figure the new
+`PROCESS_RULES` sentence states. That also arms a check run 1 left idle:
+`_dropped_requirement_findings` now has a hinge to hold the plan to.
+
+**The plan stopped being flat.** Three plans, and against the record's median
+of 6 steps and maximum of 12:
+
+| | steps | marked | gate arithmetic | gate verdict |
+|---|---|---|---|---|
+| plan 1 | 17 | 17/17 | `[join]` invented (BLOCK), two phantom bodies, geometry after finishing | 6 issues |
+| plan 2 | 25 | 25/25 | nothing, on run 2's code — see below | 5 issues |
+| plan 3 | 30 | 30/30 | nothing, on run 2's code — see below | 1 issue, built |
+
+All three reach for `[rod]` for the knuckles and the pin, file three parts
+after the geometry, joint them rigid and revolute, and bound the hinge at
+0–110°. Run 1's first plan, on the same brief, was 11 steps and marked none.
+`_body_order_findings` fired live for the first time, on plan 1's
+`pattern_rectangular` steps writing into 'BodyKnuckles' and 'LidKnuckles',
+which nothing makes — correctly.
+
+**Three defects no measurement caught, each fixed at its source:**
+
+- **The knuckle was drawn at its bore.** Every plan sized the knuckle at Ø4.7 —
+  the hole a Ø4 pin needs at 0.35 per side — as a solid rod. Plans 1 and 2 had
+  no bore at all; plan 3 cut one at the pin's own Ø4, leaving a 0.35 mm wall
+  and a pin that welds. The reviewer caught the missing hole in plan 2; nothing
+  arithmetic did. `PROCESS_RULES` now says a knuckle is a boss round the pin at
+  the boss rule's OD = 2 × its bore, joined to its part with the bore cut
+  through it, and `rod`'s note says a knuckle is two rods, a join at the OD and
+  a cut at the bore. Pinned to the boss rule the knowledge already states; 3
+  mutations fail. Landed after run 2 loaded its prompts.
+- **`[hole]` was asked to bore sideways.** Plan 3 bored its X-axis knuckles
+  with five `[hole]` steps *"through the axis of 'Knuckle1_Body'"*. The template
+  sketches on xY and drills along Z — across a knuckle lying on its side. The
+  note never said which way it runs. It now says so and routes a bore along X
+  or Y to `[rod]` cut, pinned against the template; 2 mutations fail.
+- **Finishing after filing, and the reviewer asked for it.** Plan 2 cut a
+  pocket and filleted "the body and lid" after filing all three parts at steps
+  18–20, and `_filing_order_findings` returned nothing — it read quoted names
+  only. The reviewer then told the planner to *"remove the fillet commands from
+  steps 4 and 6 and keep only the final filleting step 25"*, and plan 3 did:
+  its only fillet is step 30, after filing at 24–26. **The model half of the
+  gate gets the filing order backwards**, which is exactly why this has to be
+  arithmetic. A root-scoped geometry step after `make_component` that names no
+  body still in the root is now reported. Replayed over the record's 85 plans
+  it fires on run 2's plans 2 and 3 — three real steps — and nothing else.
+  Advisory, since only two assembly plans exist. 5 mutations fail, and the
+  `joint_limit` one was MISSED first: the test's joint_limit step quoted a
+  joint name and so passed on the unfiled-name exemption rather than the guard.
+
+### What run 2's build met: a plate with no bottom
+
+The builder took the 30-step plan as catalog actions from its first step —
+parameters, the body block, its shell, and the lid extruded at z 38–40 through
+`base_z_mm`, all four clean. Step 5, `shell_body` on the lid with `open_face:
+bottom`, answered *"'LidBlock' has no flat 'bottom' face to remove"*. The
+builder re-sent the identical action twice more, both refused as repeats, and
+the stall guard ended the build at 9 steps; the inspector then reported the
+lid sealed and the knuckles and pin never built — true, and all downstream of
+that one refusal. So none of the plan's six `[rod]` steps ran in the pipeline
+(the self-test had already run `rod` live, above). Cost, from `summary.txt`: 18
+calls, 487,444 tokens, 1596.8 s of model time, ended cancelled at geometry.
+
+**A plane's own normal is not the way a face looks**, and it took a live probe
+to say so rather than a guess. Two 60 × 60 × 2 plates in a scratch document on
+Fusion 2704.1.53, one sketched on xY and one off a z = 38 offset plane:
+
+| face | plane `normal.z` | `isParamReversed` | evaluator normal z |
+|---|---|---|---|
+| top | +1 | False | +1 |
+| bottom | **+1** | **True** | **−1** |
+
+The same on both plates. An extrude's bottom face lies on its sketch plane and
+keeps that plane's normal, pointing UP, with the face's parameterisation
+reversed — and the add-in's own state export had flipped it all along
+(`_overhang`), while `shell_body`, `face_pocket` and `angled_cut` read it raw
+and both cheatsheets taught the raw pick as RIGHT. `top` worked by luck: both
+caps then read +Z and the highest one is the top. All five now use the
+outward normal (plane normal, negated where `isParamReversed`), which the table
+shows is exactly Fusion's own evaluator normal. The stubs model a reversed
+face; each cheatsheet's taught `looks()` is executed on one rather than grepped
+for; 5 mutations fail.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10, on the final templates
+
+`python fusion_selftest.py` after every fix in this section: every group passes
+except the 2 checks `pattern_rectangular` has always failed on this
+installation. Three of the groups are this work's, and each is the case that
+used to fail:
+
+| group | declares | result |
+|---|---|---|
+| a lid plate extruded at `base_z_mm` 38, shelled from below — run 2's own failure | 1 body | pass |
+| a hinge: knuckle joined, bore cut, pin free in it — `rod` | 2 bodies | pass |
+| a stacked vessel, joined, renamed, then shelled under the new name — `result_name` | 1 body | pass |
+
+**And the Case group's underside recess, measured directly** in a scratch
+document, because the self-test only counts bodies. With the outward-normal
+pick, the real bottom face at z = 0 reads **4221.5 mm²** — 6000 less the
+recess's 1778.5 — the recess floor at z = 4 faces down, and the shell count is
+1. Under the old pick the same face read **6000.0** after the "99%" pocket.
+The volume removed was **7114.2 mm³ both times**, which is the whole reason
+nothing had ever noticed: the one number every cut guard reads is identical for
+a recess on the underside and a cavity sealed inside the part.
+
+### Run 3 — the same brief on the final code, 20260910_181603
+
+Launched on `3d1673c`, with every fix above except the three this run then
+prompted. `requirementsAgent` paused, and got run 1's answer word for word;
+it had asked for INTERNAL dimensions, so the box came out 84 × 64 × 49 outside.
+The spec carried `hinge_pin` Ø4 × 84 and knuckles 10 long, "per hinge rule".
+
+**The knowledge was in the prompt and was not followed.** Every sentence this
+work added reached `designPlannerAgent` — "A HINGE ON A PRINTED PART",
+"OD = 2 × its bore", "A knuckle is TWO rods", "A JOINT MAKES NOTHING YOU CAN
+PRINT", "7. ASSEMBLY" — in a 102,798-character prompt. Plan 1 still drew each
+knuckle at the BORE (`hole_dia`) as a solid rod, ran it along Y while the pin
+ran along X, and tried to "insert" the pin with a `combine`. Plan 2 dropped the
+knuckles and bored a Ø4 pin through a 2 mm wall. Across run 2's three plans and
+run 3's, the knuckle came out wrong five times and two different ways. A
+detector was considered and not built: each wrong knuckle was wrong in its own
+vocabulary, and a check keyed to one of them is the vocabulary guess this file
+has reverted before. What did reach the plans is the order (plan 1 filleted at
+step 13 and filed at 14) and the marking (17/17, 15/15).
+
+**Two of the gate's own findings were false, and one of them blocked.**
+
+- `_OPENING_PARAM` matched the bare word `finger`. Plan 1's signature was a
+  thumb notch — `finger_notch_radius` 2, `finger_notch_depth` 5 — and both came
+  back BLOCKING D3 against the 25 mm floor for an opening fingers pass
+  THROUGH. Replayed over the record, the pattern matched 8 parameters: 6 real
+  openings, all at or above the floor, and these two — the only blocking
+  firings in the record, both wrong. The reviewer then repeated it as an
+  instruction, *"increase ... finger_notch_depth to at least 25 mm"*, a 25 mm
+  notch in a 2 mm lid, and plan 2 dropped the notch. A finger word now counts
+  only with an opening noun attached (`finger_gap`, `finger_loop`, ...), the
+  narrowing **A grip is not a loop** records for `grip`. 2 mutations fail.
+- `_body_order_findings` read a `combine` step's RESULT — *"Join 'LidKnuckle'
+  into 'Lid' → body 'LidWithKnuckle'"* — as a body no step makes, which
+  `result_name` makes backwards. Fixing that exposed the same shape older in the
+  record: `20260820_170655` wrote *"-> hollow bottle 'Bottle'"* in both its
+  plans. A name after an arrow is now the step's result whatever words sit
+  between; after "as" the form stays tight, since "as well as 'Lid'" is not a
+  result. The check went from 4 firings in 88 plans, 2 of them false, to 2 —
+  run 2's real phantom knuckles. 4 mutations fail.
+
+**And one it missed.** Plan 2 jointed at steps 10–11 and filed at 14–15, though
+`joint` connects COMPONENTS and refuses loose bodies. `_joint_order_findings`
+reports a `[joint]` or `[joint_limit]` before any `[make_component]`. Replayed
+over 88 plans it fires on that plan's two steps and nothing else. Advisory. 3
+mutations fail, one of them deleting the call site from `check_plan`.
+
+**The plan got shorter and worse across the replans: 17 → 15 → 12 steps,
+fully marked every time.** The rejections walked it off its knuckles — first
+the false finger-notch block, then the reviewer's objections that the pin had
+no axial retention and that a fillet overwrote the signature chamfer. The plan
+that was built has no knuckles at all. Its hinge is a tunnel cut through the
+rear walls for a Ø4 pin in a Ø3.8 hole, the reviewer's "light press-fit",
+placed at y = 1 inside a 2 mm wall and at z = 47, below a lid that starts at
+z = 49. And it has **no `[make_component]` step**, while still jointing the
+parts at steps 10 and 11. The current `check_plan` reports those two joints
+(`_joint_order_findings`); run 3's gate, on `3d1673c`, could not. Its signature
+had become *"a light press-fit hinge pin"* — the mechanism itself, which
+`SIGNATURE_MOVES` says is never a signature. That is one plan, so it is
+recorded here rather than given a check.
+
+### What run 3's build met
+
+The build ran the final plan as catalog actions from its first step, and it
+is the most live evidence this work has.
+
+- **The face-orientation fix worked inside a pipeline run.** Step 5's
+  `shell_body` on the lid, open at the bottom, found the bottom face — the
+  step that stopped run 2 with "no flat 'bottom' face". Fusion then failed the
+  shell itself, *"Shell2 / Compute Failed // ASM_RBI_INTERNAL"*, because the
+  plan shelled a 2 mm plate with a 2 mm wall, which leaves no cavity at all.
+  Run 2's plans carried the same `lid_thickness 2`, `wall 2` pair. `shell_body`
+  now refuses that before Fusion is asked, naming the body's size, with
+  0.01 mm of slack: the stub's 2 mm plate read 2.000000000000002 mm, and a bare
+  `>=` let it through. 3 mutations fail. The builder, on the older template,
+  re-sent the identical shell and got the same opaque error back.
+- **`rod` built live inside a pipeline run for the first time**, twice —
+  'PinClear' along X, *"volume 952.7 of 952.7 mm3"*, and then the pin — and
+  the first live `combine` with `result_name` cut the clearance out of the base
+  as 'BaseWithHole'.
+- **`combine` refused the plan's geometry error in its own words.** The pin's
+  tunnel sat at z = 47, below a lid starting at z = 49, and the batched cut
+  into the lid came back *"the cut removed nothing: 'LidOuter' weighs 10752.0
+  mm3, unchanged. 'PinClear' does not overlap it"*. The batch stopped at that
+  element and kept the rod before it. That is the outcome guard earning its
+  place: a cut that removes nothing is this catalog's most expensive shape,
+  and here it was named on the spot rather than three steps later.
+
+**How it ended.** The builder went back to the impossible shell, and the stall
+guard stopped the build after 16 steps (15 scripts, 7 failures) on *"the same
+error came back 4 times"*. The inspector then reported 7 issues: no finishing,
+the lid "TOP SEALED", `disjoint_lumps = 4`, no flat base under the two rods, no
+joint in the timeline, and the built width at 126 mm against 84 declared. Every
+one is true, and every one is downstream of a lid shell that cannot exist.
+Cost, from `summary.txt`: 25 calls, 675,347 tokens, 1060.0 s of model time,
+ended cancelled at geometry. The planner averaged **58.8 s a call**, against
+run 1's 496 on the same brief — the free tier's spread, not a property of
+anything here, and exactly the 24x this file warns against reading into.
+
+**Across the three runs, none built a working hinged box, and the reason moved
+each time.** Run 1 stopped on a chamfer, after a union and a fillet had already
+broken the part silently. Run 2 stopped on a face the catalog could not find.
+Run 3 stopped on a shell that cannot exist. Each of those is now either fixed
+in the catalog (the face, the shell) or reported before the build (the union
+into one body, the filing and joint order). What is not fixed is the planner's
+hinge: it had the knowledge, did not use it, and the gate's rejections walked it
+further away each round.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10, the shell guard
+
+Run 3's own failure, reproduced in a scratch document and closed unsaved:
+
+| plate at z = 38 | shelled open at the bottom, wall 2 | result |
+|---|---|---|
+| 60 × 60 × 6 | builds | 21600.0 → 9056.0 mm³, 1 body — the bottom face found, the shell sound |
+| 60 × 60 × 2 | **refused by the template** | *"a 2.0 mm wall leaves no cavity in 'Plate': it is 60.0 x 60.0 x 2.0 mm ... resending this cannot succeed"* |
+
+The second is the call that came back from Fusion as *"Shell2 / Compute Failed //
+ASM_RBI_INTERNAL"* in run 3, four times over. Then `python fusion_selftest.py`
+on every template in its final state: 250 PASS lines, and the only failures
+are the 2 checks `pattern_rectangular` has always failed on this installation.
+The lid plate, the hinge, the renamed-then-shelled vessel and the Case group
+all pass, so the guard refuses nothing a real group asks for.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 

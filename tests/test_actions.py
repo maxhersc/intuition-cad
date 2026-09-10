@@ -89,6 +89,9 @@ SAMPLE = {
                     "head_depth_mm": 4},
     "combine": {"target_body": "MugBody", "tool_body": "Handle",
                 "operation": "join"},
+    "rod": {"body_name": "HingePin", "axis": "x", "start_x_mm": -21,
+            "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+            "dia_mm": 3, "operation": "new"},
     "pattern_rectangular": {"body_name": "Boss", "count_x": 3,
                             "spacing_x_mm": 20, "count_y": 2,
                             "spacing_y_mm": 15},
@@ -376,11 +379,18 @@ check("  ...it filters on PLANARITY first",
           and n.func.id == "isinstance"
           and "Plane" in ast.dump(n) for n in ast.walk(shell_tree)),
       "a revolved body's side is a Cylinder and ties on maxPoint.z")
+# The direction is read through `_looks(f)[2]` — the OUTWARD z, the plane's
+# normal flipped where `isParamReversed` is set — since 20260910_151335 found
+# that the raw `geometry.normal.z` gives an extruded plate no bottom at all.
 check("  ...and on which way the face LOOKS",
-      any(isinstance(n, ast.Attribute) and n.attr == "z"
-          and isinstance(n.value, ast.Attribute) and n.value.attr == "normal"
+      any(isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)
+          and isinstance(n.value.func, ast.Name) and n.value.func.id == "_looks"
+          and isinstance(n.slice, ast.Constant) and n.slice.value == 2
           for n in ast.walk(shell_tree)),
       "planarity alone still admits a vertical flat on a prism")
+check("  ...where the way it looks honours isParamReversed",
+      "isParamReversed" in shell and "geometry.normal" in shell,
+      "the plane's own normal points UP on an extrude's bottom face")
 
 # A filter CAN be empty where min/max cannot, and answering that by falling
 # back to the unfiltered pick would restore the bug behind a guard.
@@ -3008,6 +3018,127 @@ check("  ...and re-looks the target up by NAME after a cut",
       "itemByName" in _comb.split("comb.add(inp)")[1],
       "a cut can sever the target, and the old handle stops naming it")
 
+
+# ── combine can NAME its result, and the name is read back ───────────────────
+# 13 of the 21 [combine] steps in the logged record write "join 'Base' and
+# 'Cup' into one body 'BaseCup'" and 9 of those names are used by a later step,
+# while the template left the survivor called 'Base'. 20260905_205055 died on
+# `no body named 'BaseCup'` and spent its next step hand-writing a rename.
+# EXECUTED against a stub that disambiguates a taken name the way Fusion does
+# ('MugBody' -> 'MugBody (1)'), because a rename that merely printed success is
+# the shape this catalog keeps paying for.
+def _run_combine(args, names=("Base", "Cup"), disambiguate=False):
+    class _Props:
+        def __init__(self, v):
+            self.volume = v
+
+    class _Body:
+        def __init__(self, bodies, name, vol):
+            self._bodies, self._name = bodies, name
+            self.physicalProperties = _Props(vol)
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, new):
+            taken = any(b is not self and b._name == new
+                        for b in self._bodies._items)
+            self._name = new + " (1)" if (taken or disambiguate) else new
+
+    class _Bodies:
+        def __init__(self):
+            self._items = []
+
+        def itemByName(self, n):
+            return next((b for b in self._items if b._name == n), None)
+
+        @property
+        def count(self):
+            return len(self._items)
+
+        def __iter__(self):
+            return iter(list(self._items))
+
+    class _Coll:
+        def __init__(self):
+            self._items = []
+
+        def add(self, x):
+            self._items.append(x)
+
+    class _Input:
+        def __init__(self, target, tools):
+            self.target, self.tools = target, tools
+            self.operation = None
+            self.isKeepToolBodies = True
+
+    class _Combines:
+        def createInput(self, target, tools):
+            return _Input(target, tools)
+
+        def add(self, inp):
+            for t in inp.tools._items:
+                bodies._items.remove(t)
+                inp.target.physicalProperties.volume += (
+                    t.physicalProperties.volume
+                    if inp.operation == "join" else -1.0)
+
+    class _NS:
+        pass
+
+    bodies = _Bodies()
+    for n in names:
+        bodies._items.append(_Body(bodies, n, 10.0))
+    root = _NS()
+    root.bRepBodies = bodies
+    root.features = _NS()
+    root.features.combineFeatures = _Combines()
+    adsk = _NS()
+    adsk.core = _NS()
+    adsk.core.ObjectCollection = _NS()
+    adsk.core.ObjectCollection.create = staticmethod(_Coll)
+    adsk.fusion = _NS()
+    adsk.fusion.FeatureOperations = _NS()
+    for op in ("Join", "Cut", "Intersect"):
+        setattr(adsk.fusion.FeatureOperations, f"{op}FeatureOperation",
+                op.lower())
+    script = fusion_actions.render(fusion_actions.get("combine"), args)
+    printed = []
+    env = {"root": root, "adsk": adsk,
+           "print": lambda *a, **k: printed.append(" ".join(map(str, a)))}
+    try:
+        exec(compile(script, "<combine>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return [b._name for b in bodies], printed, exc
+    return [b._name for b in bodies], printed, None
+
+
+_JOIN = {"target_body": "Base", "tool_body": "Cup", "operation": "join"}
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "BaseCup"})
+check("combine with result_name leaves ONE body carrying the new name",
+      _exc is None and _names == ["BaseCup"], f"{_names} {_exc}")
+_names, _out, _exc = _run_combine(dict(_JOIN))
+check("  ...and without one, the survivor keeps the TARGET's name as before",
+      _exc is None and _names == ["Base"], f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "Lid"},
+                                  names=("Base", "Cup", "Lid"))
+check("  ...refuses a result name another body already holds",
+      isinstance(_exc, ValueError) and "already has that name" in str(_exc)
+      and "Base" in _names, f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "BaseCup"},
+                                  disambiguate=True)
+check("  ...and catches a rename Fusion disambiguated instead of trusting it",
+      isinstance(_exc, ValueError) and "disambiguated" in str(_exc),
+      f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "Base"})
+check("  ...and naming the result what it is already called is a no-op",
+      _exc is None and _names == ["Base"], f"{_names} {_exc}")
+check("  ...and the planner is told the result keeps the TARGET's name "
+      "unless the step gives it a new one",
+      "keeps the TARGET" in fusion_actions.get("combine").planner_note)
+
 _loft = _safe_render("loft")
 check("loft asserts the closed-form frustum volume",
       "expected" in _loft and "math.pi" in _loft
@@ -3833,6 +3964,28 @@ check("the joint's origin is converted into each part's own space",
       "- t.x" in _joint_code and "- t.y" in _joint_code and "- t.z" in _joint_code,
       "without subtracting the occurrence translation the two points do not "
       "coincide, and Fusion moves a part to make them")
+
+# A JOINT BUILDS NO MATERIAL, and the note has to say so. It read "a revolute
+# joint is a hinge", and 20260910_130331's first hinged-box plan took it at its
+# word: a box, a flat lid, a revolute joint, and no knuckle, pin or socket —
+# rejected by the design gate for having no hinge geometry at all. Pinned
+# against the TEMPLATE, the way loft's note is pinned against its own frustum
+# formula: while the template adds no body, the note must not claim one.
+from agents import design_knowledge  # noqa: E402
+_JOINT_MAKERS = ("extrudeFeatures", "revolveFeatures", "sweepFeatures",
+                 "loftFeatures", "combineFeatures", "patternFeatures")
+check("joint's template adds no body — construction points and a joint only",
+      not any(m in _joint_code for m in _JOINT_MAKERS),
+      "if it ever builds geometry, the note below may be relaxed")
+_jnote = fusion_actions.get("joint").planner_note
+check("  ...so its note says it BUILDS NO MATERIAL",
+      "BUILDS NO MATERIAL" in _jnote, _jnote[:120])
+check("  ...and no longer calls a revolute joint the hinge itself",
+      "revolute joint is a hinge" not in _jnote)
+check("  ...and ASSEMBLY_FIT, which planner and gate both read, says the same",
+      "A JOINT MAKES NOTHING YOU CAN PRINT" in design_knowledge.ASSEMBLY_FIT
+      and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_KNOWLEDGE
+      and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_REVIEW_RUBRIC)
 
 def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
     """Execute the template; `shift_mm` moves a part while the joint lands.
@@ -5182,8 +5335,14 @@ class _FaceList(list):
 
 def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
                      looks=("front", "top", "right"), flip_sketch=False,
-                     projected=4, projected_deletable=True, **over):
-    """Execute the template against a body whose faces look known ways."""
+                     projected=4, projected_deletable=True, void=False, **over):
+    """Execute the template against a body whose faces look known ways.
+
+    `void` leaves a SEALED cavity once the cut has run: one more shell, with
+    the genus unchanged — the live signature of a pocket cut into the wrong
+    face, which the volume, the genus and the body count all read as healthy.
+    """
+    _cut = {"done": False}
     args = {**SAMPLE["face_pocket"], **over}
     drawn = {"poly": [], "round": [], "circle": [], "reach": []}
     printed = []
@@ -5215,7 +5374,14 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             self.look = look
             n = dirs[look]
             geom = Plane if planar else Cylinder
-            self.geometry = geom(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+            # A face named in _FP_REVERSED reports its PLANE's normal the other
+            # way round with isParamReversed set — the way Fusion reports an
+            # extrude's bottom face, which lies on its sketch plane and points
+            # UP. It still LOOKS along `n`, so its box sits where it did.
+            reversed_ = look in globals().get("_FP_REVERSED", ())
+            gn = tuple(-c for c in n) if reversed_ else n
+            self.isParamReversed = reversed_
+            self.geometry = geom(types.SimpleNamespace(x=gn[0], y=gn[1], z=gn[2]))
             centre = tuple(c * out for c in n)
             self.boundingBox = types.SimpleNamespace(
                 minPoint=types.SimpleNamespace(
@@ -5241,11 +5407,18 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             # GENUS_FN reads vertices first, so the sequence is pulled here and
             # the vertex count solved backwards from the genus wanted:
             # 2s - (v - e + 2f - l) = 2g with s=1, l=f gives v = e + 2 - 2g - f.
+            # Solved with the LIVE shell count, so a void changes the shells
+            # and not the genus — or the genus guard would catch it first and
+            # the shell guard would be tested by nothing.
             want = next(genera)
-            return types.SimpleNamespace(count=12 + 2 - 2 * want - len(faces))
+            return types.SimpleNamespace(
+                count=12 + 2 * self.shells.count - 2 * want - len(faces))
 
         edges = types.SimpleNamespace(count=12)
-        shells = types.SimpleNamespace(count=1)
+
+        @property
+        def shells(self):
+            return types.SimpleNamespace(count=2 if (void and _cut["done"]) else 1)
 
     # Set on the instance rather than in the class body: a class body does not
     # see the enclosing function's locals, so `faces = faces` there is a
@@ -5331,6 +5504,7 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             return ExtrudeInput()
 
         def add(self, _inp):
+            _cut["done"] = True
             return _Stub()
 
     root = _Stub()
@@ -6583,7 +6757,7 @@ section("angled_cut — the slanted face nothing could reach")
 
 def _run_angled(args_over=None, *, box=(-30.0, 30.0, -20.0, 20.0, 0.0, 80.0),
                 volumes=(96000.0, 70000.0), bodies=(1, 1), face_off_deg=0.0,
-                planar=True, wedge_bodies=1):
+                planar=True, wedge_bodies=1, reversed_face=False):
     """Execute the rendered template against a stub Fusion.
 
     Returns (outlines, plane offsets, printed, error). The OUTLINE is what
@@ -6611,7 +6785,11 @@ def _run_angled(args_over=None, *, box=(-30.0, 30.0, -20.0, 20.0, 0.0, 80.0),
 
     class Face:
         def __init__(self):
-            self.geometry = (Plane(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+            # reversed_face: the plane's normal the other way round, with
+            # isParamReversed set — the face still LOOKS along n.
+            g = tuple(-c for c in n) if reversed_face else n
+            self.isParamReversed = reversed_face
+            self.geometry = (Plane(types.SimpleNamespace(x=g[0], y=g[1], z=g[2]))
                              if planar else _Stub())
 
     class Body:
@@ -7007,5 +7185,367 @@ for _bad in (None, {}, {"steps": "one block of prose"}, {"steps": None},
               _types.SimpleNamespace(plan=_bad),
               [{"tool": "run_script", "status": "success", "plan_step": 1}]) == [])
 
+
+section("rod — the one body-maker that can lie on its side")
+# 20260910_130331 is a hinged box, and a hinge is knuckles along an edge and a
+# pin through them: cylinders whose axis runs along X or Y. Every other
+# body-maker sketches on xY and runs up Z or revolves about Z, so no plan could
+# name one. EXECUTED against a stub that models the three things this template
+# refuses to assume: which way an offset plane's normal points (`flip` puts
+# the plane on the wrong side AND turns the extrude round, which is what one
+# normal pointing the other way does to both), which way Fusion then extrudes
+# (`backwards`, for a build that ignores the sign it was handed), and how thick
+# the section it builds actually is (`section`).
+_ROD_PLANES = {  # base plane -> (u, v, n) in world, sketch-Y on xZ runs DOWN
+    "yZ": ((0, 1, 0), (0, 0, 1), (1, 0, 0)),
+    "xZ": ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
+    "xY": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+}
+
+
+def _run_rod(over=None, flip=False, backwards=False, section=1.0,
+             joined=0.75, sever=False, bodies=("Leaf",), disambiguate=False,
+             skew=0.0, stretch=1.0):
+    args = {**SAMPLE["rod"], **(over or {})}
+    record = {"deleted": 0, "participants": None, "planes": [], "op": None}
+    dot = lambda a, b: sum(a[i] * b[i] for i in range(3))  # noqa: E731
+
+    class Props:
+        def __init__(self, v):
+            self.volume = v
+
+    class Body:
+        def __init__(self, name, vol, box=None):
+            self._name, self.physicalProperties = name, Props(vol)
+            self.boundingBox = box
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, new):
+            self._name = new + " (1)" if disambiguate else new
+
+    items = [Body(n, 10.0) for n in bodies]
+
+    class Bodies:
+        @property
+        def count(self):
+            return len(items)
+
+        def itemByName(self, n):
+            return next((b for b in items if b._name == n), None)
+
+        def __iter__(self):
+            return iter(list(items))
+
+    class Plane:
+        def __init__(self, base, offset_cm):
+            u, v, n = _ROD_PLANES[base]
+            if flip:
+                v, n = tuple(-x for x in v), tuple(-x for x in n)
+            self.u, self.v, self.n = u, v, n
+            self.o = tuple(n[i] * (offset_cm + skew) for i in range(3))
+
+    class PlaneInput:
+        def setByOffset(self, base, dist_mm):
+            self.base, self.dist = base, dist_mm
+
+    class Planes:
+        def createInput(self):
+            return PlaneInput()
+
+        def add(self, ci):
+            record["planes"].append(ci.dist)
+            return Plane(ci.base.key, ci.dist / 10.0)
+
+    class Sketch:
+        def __init__(self, plane):
+            self.p = plane
+            self.circle = None
+            self.sketchCurves = types.SimpleNamespace(
+                sketchCircles=types.SimpleNamespace(
+                    addByCenterRadius=self._circle))
+
+        def _circle(self, centre, r_cm):
+            self.circle = (centre, r_cm)
+
+        def modelToSketchSpace(self, pt):
+            rel = tuple(pt[i] - self.p.o[i] for i in range(3))
+            return types.SimpleNamespace(x=dot(rel, self.p.u),
+                                         y=dot(rel, self.p.v),
+                                         z=dot(rel, self.p.n) * stretch)
+
+        def deleteMe(self):
+            record["deleted"] += 1
+
+    def _add_sketch(plane):
+        return Sketch(plane if isinstance(plane, Plane) else Plane(plane.key, 0))
+
+    class Input:
+        def __init__(self, op):
+            self.op, self.dist, self.participantBodies = op, None, None
+
+        def setDistanceExtent(self, _sym, dist_mm):
+            self.dist = dist_mm
+
+    class Extrudes:
+        def __init__(self):
+            self.sk = None
+
+        def createInput(self, prof, op):
+            self.sk = prof
+            return Input(op)
+
+        def add(self, inp):
+            record["op"], record["participants"] = inp.op, inp.participantBodies
+            sk = self.sk
+            (c, r) = sk.circle
+            p = sk.p
+            world = tuple(p.o[i] + p.u[i] * c.x + p.v[i] * c.y + p.n[i] * c.z
+                          for i in range(3))
+            reach = inp.dist / 10.0 * (-1 if backwards else 1)
+            end = tuple(world[i] + p.n[i] * reach for i in range(3))
+            r = r * section
+            vol = math.pi * r * r * abs(reach)
+            if inp.op == "new":
+                lo = [min(world[i], end[i]) - (0 if p.n[i] else r) for i in range(3)]
+                hi = [max(world[i], end[i]) + (0 if p.n[i] else r) for i in range(3)]
+                box = types.SimpleNamespace(
+                    minPoint=types.SimpleNamespace(x=lo[0], y=lo[1], z=lo[2]),
+                    maxPoint=types.SimpleNamespace(x=hi[0], y=hi[1], z=hi[2]))
+                items.append(Body(f"Body{len(items) + 1}", vol, box))
+                return
+            target = inp.participantBodies[0]
+            sign = 1 if inp.op == "join" else -1
+            target.physicalProperties.volume += sign * joined * vol
+            if sever:
+                items.append(Body("Sliver", 0.1))
+
+    base = {k: types.SimpleNamespace(key=k) for k in _ROD_PLANES}
+    extrudes = Extrudes()
+    root = types.SimpleNamespace(
+        bRepBodies=Bodies(),
+        yZConstructionPlane=base["yZ"], xZConstructionPlane=base["xZ"],
+        xYConstructionPlane=base["xY"], constructionPlanes=Planes(),
+        sketches=types.SimpleNamespace(add=_add_sketch),
+        features=types.SimpleNamespace(extrudeFeatures=extrudes))
+    ops = types.SimpleNamespace(NewBodyFeatureOperation="new",
+                                JoinFeatureOperation="join",
+                                CutFeatureOperation="cut")
+    printed = []
+    env = {"root": root,
+           "adsk": types.SimpleNamespace(
+               fusion=types.SimpleNamespace(FeatureOperations=ops)),
+           "p3d": lambda x, y, z=0.0: (x / 10.0, y / 10.0, z / 10.0),
+           "mm": lambda v: v / 10.0, "val_mm": lambda v: v,
+           "profile_of": lambda sk: sk,
+           "print": lambda *a: printed.append(" ".join(map(str, a)))}
+    script = fusion_actions.render(fusion_actions.get("rod"), args)
+    try:
+        exec(compile(script, "<rod>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return items, record, printed, exc
+    return items, record, printed, None
+
+
+_items, _rec, _out, _exc = _run_rod()
+check("a new rod along X builds, named, as one more body",
+      _exc is None and [b.name for b in _items] == ["Leaf", "HingePin"],
+      f"{[b.name for b in _items]} {_exc}")
+check("  ...and reports where it runs and what it weighs",
+      any("rod 'HingePin' along x: -21.00 -> 21.00 mm" in ln for ln in _out),
+      f"{_out}")
+for _axis, _st in (("x", {"start_x_mm": -21}), ("y", {"start_y_mm": -21}),
+                   ("z", {"start_z_mm": 5})):
+    _items, _rec, _out, _exc = _run_rod({"axis": _axis, **_st}, flip=True)
+    check(f"along {_axis}, with the plane's normal pointing the other way, it "
+          f"still lands and runs +{_axis}",
+          _exc is None and "HingePin" in [b.name for b in _items], f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(flip=True)
+check("  ...by rebuilding the plane on the side that holds the start point",
+      _rec["deleted"] == 1 and _rec["planes"] == [-21, 21], f"{_rec}")
+_items, _rec, _out, _exc = _run_rod({"start_x_mm": 0})
+check("a start on the base plane itself uses it, with no offset plane",
+      _exc is None and _rec["planes"] == [], f"{_rec} {_exc}")
+_items, _rec, _out, _exc = _run_rod(skew=0.5)
+check("a start point no plane can be put through is refused, not drawn off it",
+      isinstance(_exc, ValueError) and "could not put a sketch" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(stretch=0.9)
+check("a sketch plane not square to the axis is refused before extruding",
+      isinstance(_exc, ValueError) and "not square" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(backwards=True)
+check("a rod Fusion built the wrong way along its axis is refused",
+      isinstance(_exc, ValueError) and "wrong direction" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(section=0.5)
+check("a rod thinner than the diameter asked for is refused",
+      isinstance(_exc, ValueError) and "not the diameter" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(bodies=("Leaf", "HingePin"))
+check("a NEW rod may not take a name another body holds",
+      isinstance(_exc, ValueError) and "already exists" in str(_exc)
+      and _rec["op"] is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(disambiguate=True)
+check("  ...and a name Fusion disambiguated is caught, not trusted",
+      isinstance(_exc, ValueError) and "disambiguated" in str(_exc), f"{_exc}")
+_JOIN = {"body_name": "Leaf", "operation": "join", "dia_mm": 8}
+_items, _rec, _out, _exc = _run_rod(_JOIN)
+check("a knuckle JOINED onto a body builds and leaves the count alone",
+      _exc is None and len(_items) == 1, f"{_exc}")
+check("  ...scoped to that body, so a bore cannot also bore the pin in it",
+      _rec["participants"] is not None
+      and [b.name for b in _rec["participants"]] == ["Leaf"], f"{_rec}")
+_items, _rec, _out, _exc = _run_rod(_JOIN, joined=0.0)
+check("  ...and a join that fused nothing is refused",
+      isinstance(_exc, ValueError) and "nothing fused" in str(_exc), f"{_exc}")
+_CUT = {"body_name": "Leaf", "operation": "cut", "dia_mm": 3.7}
+_items, _rec, _out, _exc = _run_rod(_CUT)
+check("a bore CUT into a body builds", _exc is None, f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(_CUT, joined=0.0)
+check("  ...a cut that removed nothing is refused",
+      isinstance(_exc, ValueError) and "does not pass through" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_rod(_CUT, sever=True)
+check("  ...and a cut that severed the body is refused",
+      isinstance(_exc, ValueError) and "count went" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_rod({"body_name": "Nope", "operation": "cut"})
+check("a join or cut onto a body that does not exist says so",
+      isinstance(_exc, ValueError) and "no body named" in str(_exc), f"{_exc}")
+
+section("hole drills down Z, and its note has to say so")
+# 20260910_151335's third plan bored its X-axis hinge knuckles with [hole]
+# "through the axis of 'Knuckle1_Body'" — five steps of it — while the template
+# sketches on xY and so drills along Z, across a knuckle lying on its side
+# rather than along it. The note said nothing about direction. Pinned against
+# the TEMPLATE, the way loft's and joint's notes are: while the template only
+# sketches on xY, the note must say the hole runs vertically and route a bore
+# along X or Y to the one action that can make it.
+_hole_action = fusion_actions.get("hole")
+check("hole's template sketches on xY only, so it drills along Z",
+      set(re.findall(r"(xY|xZ|yZ)ConstructionPlane", _hole_action.template))
+      == {"xY"})
+check("  ...so its note says it drills VERTICALLY",
+      "drills VERTICALLY" in _hole_action.planner_note)
+check("  ...and sends a bore along X or Y to [rod] cut",
+      "[rod] with operation `cut`" in _hole_action.planner_note)
+
+section("a face is picked by the way it LOOKS — a plane's own normal is not that")
+# 20260910_151335: shell_body was asked for 'LidBlock''s bottom face — a
+# 60 x 60 x 2 plate — and answered that it had none, three times over, until
+# the build stalled. An extrude's bottom face lies on its sketch plane, whose
+# normal points UP, with isParamReversed set; the add-in's own state export
+# already flips it (`_overhang`) and the three face-picking templates read the
+# plane's normal raw. Executed with faces reported the way Fusion reports them.
+def _run_shell(open_face, reversed_bottom=True, thick_mm=6.0):
+    removed, printed = [], []
+    lo = 4.0 - thick_mm / 10.0          # the plate's underside, in cm
+
+    class Plane:
+        def __init__(self, z):
+            self.normal = types.SimpleNamespace(x=0.0, y=0.0, z=z)
+
+    class Face:
+        def __init__(self, name, z, nz, rev=False, planar=True):
+            self.name = name
+            self.isParamReversed = rev
+            self.geometry = Plane(nz) if planar else _Stub()
+            self.boundingBox = types.SimpleNamespace(
+                minPoint=types.SimpleNamespace(z=z[0]),
+                maxPoint=types.SimpleNamespace(z=z[1]))
+
+    faces = [Face("top", (4.0, 4.0), 1.0),
+             Face("bottom", (lo, lo), 1.0 if reversed_bottom else -1.0,
+                  rev=reversed_bottom),
+             Face("side", (lo, 4.0), 0.0, planar=False)]
+    vols = iter([21.6, 9.0])
+
+    class Body:
+        name = "LidBlock"
+
+        @property
+        def physicalProperties(self):
+            return types.SimpleNamespace(volume=next(vols))
+
+    Body.faces = faces
+    # 60 x 60 x `thick_mm`: 6 mm by default, which a 2 mm wall can shell.
+    Body.boundingBox = types.SimpleNamespace(
+        minPoint=types.SimpleNamespace(x=0.0, y=0.0, z=lo),
+        maxPoint=types.SimpleNamespace(x=6.0, y=6.0, z=4.0))
+    body = Body()
+
+    class Bodies:
+        count = 1
+
+        def __iter__(self):
+            return iter([body])
+
+    class Shells:
+        def createInput(self, coll, _tangent):
+            removed.extend(f.name for f in coll)
+            return types.SimpleNamespace(insideThickness=None)
+
+        def add(self, _inp):
+            return _Stub()
+
+    root = types.SimpleNamespace(
+        bRepBodies=Bodies(),
+        features=types.SimpleNamespace(shellFeatures=Shells()))
+    adsk = types.SimpleNamespace(core=types.SimpleNamespace(
+        Plane=Plane,
+        ObjectCollection=types.SimpleNamespace(createWithArray=list)))
+    script = fusion_actions.render(fusion_actions.get("shell_body"),
+                                   {"body_name": "LidBlock", "wall_mm": 2.0,
+                                    "open_face": open_face})
+    env = {"root": root, "adsk": adsk, "val_mm": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(map(str, a)))}
+    try:
+        exec(compile(script, "<shell_body>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return removed, printed, exc
+    return removed, printed, None
+
+
+_rm, _out, _exc = _run_shell("bottom")
+check("an extruded plate's bottom face — plane normal UP, reversed — is found",
+      _exc is None and _rm == ["bottom"], f"{_rm} {_exc}")
+_rm, _out, _exc = _run_shell("top")
+check("  ...and the top face still is, on the same plate",
+      _exc is None and _rm == ["top"], f"{_rm} {_exc}")
+_rm, _out, _exc = _run_shell("bottom", reversed_bottom=False)
+check("  ...and a bottom that reports its own normal down is found as before",
+      _exc is None and _rm == ["bottom"], f"{_rm} {_exc}")
+# A WALL AS THICK AS THE BODY LEAVES NO CAVITY. 20260910_181603 shelled a 2 mm
+# lid plate with a 2 mm wall; Fusion answered "Shell2 / Compute Failed //
+# ASM_RBI_INTERNAL", and the builder re-sent it twice. Refused before Fusion
+# is asked, naming the numbers.
+_rm, _out, _exc = _run_shell("bottom", thick_mm=2.0)
+check("a 2 mm plate shelled with a 2 mm wall is refused before Fusion is asked",
+      isinstance(_exc, ValueError) and "leaves no cavity" in str(_exc)
+      and _rm == [], f"{_rm} {_exc}")
+check("  ...naming the body's size and saying resending cannot help",
+      _exc is not None and "2.0 mm" in str(_exc) and "cannot succeed" in str(_exc),
+      f"{_exc}")
+_FP_REVERSED = {SAMPLE["face_pocket"]["face"]}
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+_FP_REVERSED = set()
+check("face_pocket finds its face when Fusion reports it reversed",
+      _err is None, f"{_err}")
+_o, _off, _p, _err = _run_angled(reversed_face=True)
+check("angled_cut reads a reversed built face as the face it is",
+      _err is None, f"{_err}")
+
+# ...and a pocket cut into the WRONG face leaves a sealed void, which nothing
+# else here sees. Probed live on 2704.1.53: the raw-normal pick sent the
+# self-test's 'bottom' pocket into the front pocket's lower wall and cut a
+# 60 x 30 cavity inside the block — 99% of the volume, holes 0 -> 0, one body,
+# and the real underside untouched.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0), void=True)
+check("a pocket that leaves a SEALED void inside the part is refused",
+      isinstance(_err, ValueError) and "SEALED void" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+check("  ...and an ordinary pocket, same volume, still builds", _err is None,
+      f"{_err}")
 
 raise SystemExit(report(min_checks=1020))

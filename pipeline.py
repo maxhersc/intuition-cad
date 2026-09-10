@@ -1321,14 +1321,14 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         # not, so the section stays.
         frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
                    "pin_socket", "flute_band", "make_component", "joint",
-                   "radial_ribs"}),
+                   "radial_ribs", "rod"}),
         ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
          "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
          "overlap", "sweep", "loft", "graft", "mount")),
     # SEVERAL PARTS ARE SEVERAL PARTS.
     "assembly": (
         frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component"}),
+                   "unfile_component", "rod"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
          "press", "slip", "shaft", "knob", "screw", "thread", "limit",
@@ -1338,7 +1338,7 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
                    "face_pocket", "slot_cut", "groove", "flute_band",
                    "emboss_text", "shell_body", "pin_socket",
-                   "perforate_surface", "radial_ribs", "angled_cut"}),
+                   "perforate_surface", "radial_ribs", "angled_cut", "rod"}),
         ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
          "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
          "notch", "channel", "relief", "counterbore", "chamfer",
@@ -3603,6 +3603,46 @@ _STRATEGY_LADDER = (
 )
 
 
+#: ...and the one kind of stuck the ladder above is wrong for.
+#:
+#: 20260910_130331 is the first run the ladder ever reached, and it reached it
+#: on a BOTTOM CHAMFER: `chamfer_edges` failed twice with its own diagnosis —
+#: "the distance is probably larger than an adjacent face — reduce it, or
+#: narrow `where`" — and the escalation answered with "the problem is the API
+#: call itself, not the values" and four questions about taking a SHAPE apart.
+#: Both were false for the failure in hand. The builder re-sent the identical
+#: call twice, both refused, and the stall guard ended a build whose every
+#: other step had succeeded, on its last step. A finishing operation is not a
+#: shape anything decomposes; what fails is its SIZE or its EDGE SELECTION, and
+#: the builder's own rules 7 and 10 already say what to do about that. This is
+#: those rules, delivered at the point of decision instead of the ladder.
+_FINISHING_LADDER = (
+    "\n\nTHIS IS A FINISHING OPERATION, AND WHAT FAILS IN ONE IS ITS SIZE OR "
+    "ITS EDGES — NOT THE CALL, AND NOT THE SHAPE. Read the error's own "
+    "diagnosis and act on it:\n"
+    "  1. HALVE the radius or distance, or select FEWER edges (a narrower "
+    "`where`, or only the edges the plan names). A size larger than an "
+    "adjacent face is the usual cause, and a later fillet may have left "
+    "faces smaller than the plan assumed.\n"
+    "  2. If a smaller size fails too, a chamfer may take where a fillet "
+    "will not, or the other way round — try it once.\n"
+    "  3. If that fails, STOP on this edge set: finish the rest of the plan and "
+    "call \"done\" naming the edges you could not break and what the error "
+    "was. The part exists and is honest about what it lacks; another "
+    "variation of the same call is a step nothing else gets."
+)
+
+
+def _finishing_failure(script: str) -> bool:
+    """The failing script was breaking edges — a fillet or a chamfer.
+
+    Read off the Fusion collection the script calls, which is what every
+    catalog finishing template and every hand-written fillet or chamfer has in
+    common, rather than off the error text, which varies.
+    """
+    return any(m in (script or "") for m in ("filletFeatures", "chamferFeatures"))
+
+
 def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     """Tell the builder what to do differently after a failed script.
 
@@ -3676,7 +3716,11 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     repeated = sum(
         1 for f in failures if llm._condense_error(f.get("error") or "") == signature
     )
-    if repeated >= 2:
+    finishing = _finishing_failure(scripts[-1].get("script") or "")
+    if repeated >= 2 and finishing:
+        out += (f"\n\nYou have now hit this SAME error {repeated} times. "
+                "Re-sending it will fail again." + _FINISHING_LADDER)
+    elif repeated >= 2:
         out += (
             f"\n\nYou have now hit this SAME error {repeated} times. Re-sending a "
             "similar script will fail again — the problem is the API call itself, "
@@ -3685,6 +3729,9 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
             "already exists before writing more."
             + _STRATEGY_LADDER
         )
+    elif consecutive >= STUCK_AFTER_FAILURES and finishing:
+        out += (f"\n\nThat is {consecutive} failed scripts in a row."
+                + _FINISHING_LADDER)
     elif consecutive >= STUCK_AFTER_FAILURES:
         out += (
             f"\n\nThat is {consecutive} failed scripts in a row, each with a "

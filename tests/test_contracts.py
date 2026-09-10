@@ -421,6 +421,15 @@ FALSE_CLAIMS = {
         "no plan has ever carried a marker, so run_script is the ordinary path",
     "Reach for run_script only when":
         "same — run_script is the ordinary path, not the exception",
+    # ...and the zeros that line rested on went stale. 20260813_233134 marked
+    # every step of all three plans, and from 20260821_121808 every plan on
+    # record marked every step. geometryAgent went on telling the builder "No
+    # plan in this system's logged history has ever written one", and on the
+    # first prose plan since (20260910_130331) the builder hand-wrote every
+    # step: a union that left two bodies and a fillet that cut a 43 mm box to a
+    # 3 mm tray both "succeeded", where combine and fillet_edges refuse each.
+    "logged history has ever written one":
+        "plans have marked every step since 20260821_121808",
     # Both of these were LIVE in a shipped prompt after the catalog grew to
     # thirteen. The builder was told five actions it now has do not exist, so
     # it would hand-write a chamfer, a hole, a cut, a pattern and a loft rather

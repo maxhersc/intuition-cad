@@ -188,6 +188,11 @@ _HOLLOW = re.compile(
 _JOINED_STEP = re.compile(r"\bjoin(?:ed|ing)?\b|\bfuse[ds]?\b|\bweld(?:ed)?\b",
                           re.I)
 
+#: A step saying the plan unions its pieces into ONE body — which takes back
+#: whatever `_MULTI_BODY` language elsewhere in the plan says about a lid.
+_UNION_INTO_ONE = re.compile(
+    r"into\s+(?:a\s+single|one)\s+(?:\w+\s+)?(?:body|solid)", re.I)
+
 #: Language that makes more than one body a deliberate choice rather than D5.
 _MULTI_BODY = re.compile(
     r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
@@ -197,7 +202,16 @@ _MULTI_BODY = re.compile(
 #: "handle" and "clearance" are excluded on purpose — a handle_section is the
 #: rod's thickness, not its opening, and flagging it would be the exact
 #: misreading HUMAN_FACTORS warns about.
-_OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
+#: `finger` ALONE is not an opening, the lesson A GRIP IS NOT A LOOP records
+#: for `grip`: it names where a finger goes, and a notch or a thumb recess is a
+#: place a fingertip PRESSES rather than a gap fingers pass through. Replayed
+#: over the record, this pattern matched 8 parameters: 6 real openings, all at
+#: or above the floor, and run 20260910_181603's `finger_notch_radius` (2) and
+#: `finger_notch_depth` (5) — the only two BLOCKING firings in the record, both
+#: wrong. The gate then told the planner to cut that notch 25 mm deep into a
+#: 2 mm lid. A finger word counts only with an opening noun attached.
+_OPENING_PARAM = re.compile(
+    r"opening|finger_(?:gap|loop|hole|clear)|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Parameters naming the INSIDE of a vessel — the dimension that decides
 #: whether it works, and the one no logged plan has ever stated. An interior
@@ -1030,6 +1044,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _marker_coverage_findings(plan)
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
+    findings += _joint_order_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -1084,8 +1099,13 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     if not lines:
         return []
 
-    scoped = _root_scoped_actions()
+    # `joint_limit` carries a name slot, so it is root-scoped by the rule
+    # above — and it is exactly the step that SHOULD follow filing. The
+    # assembly actions that move no material are never geometry after filing.
+    scoped = _root_scoped_actions() - _moves_no_material()
+    not_bodies = _slot_value_words()
     filed: dict[str, int] = {}          # body name -> the step that filed it
+    first_filing: int | None = None
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
         named = fusion_actions.actions_named(line)
@@ -1104,12 +1124,35 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
             # quieter, which is the right direction to be wrong in for a check
             # whose whole risk is reporting a fault in a correct plan.
             filed.clear()
+            first_filing = None
             continue
         if "make_component" in named:
             for word in words:
                 filed.setdefault(word, index)
+            first_filing = first_filing or index
             continue
         if not (set(named) & scoped):
+            continue
+        # A GEOMETRY STEP AFTER FILING THAT NAMES NO BODY STILL IN THE ROOT.
+        # The quoted-name rule below is blind to "fillet the body and lid":
+        # 20260910_151335's second plan filed all three of its parts at steps
+        # 18-20 and then cut a pocket and filleted "the body" at 24-25, and
+        # this whole check returned nothing. Silent whenever the step quotes a
+        # body nothing filed, since that one may genuinely still be in the root.
+        unfiled = {w for w in words
+                   if w not in filed and w[:1].isupper()
+                   and w.lower() not in not_bodies}
+        if first_filing is not None and not (words & set(filed)) and not unfiled:
+            action = sorted(set(named) & scoped)[0]
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{action}] after step {first_filing} began "
+                f"filing the parts, and it names no body that is still in the "
+                f"root. Every geometry action finds its body in the ROOT and "
+                f"make_component moves them out, so this step has nothing to "
+                f"act on. Cut and break edges BEFORE the parts are filed, or add "
+                f"an [unfile_component] step first.",
+                blocking=False))
             continue
         for word in sorted(words & set(filed)):
             findings.append(Finding(
@@ -1122,6 +1165,42 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
                 f"been built. Do the geometry BEFORE the make_component step, "
                 f"or add an [unfile_component] step to bring the part's bodies "
                 f"back first.",
+                blocking=False))
+    return findings
+
+
+def _joint_order_findings(plan: dict | None) -> list[Finding]:
+    """A [joint] or [joint_limit] step before any part has been filed.
+
+    `joint` connects two COMPONENTS and `joint_limit` bounds a joint that
+    already exists, and both refuse while the parts are still loose bodies in
+    the root. 20260910_181603's second plan jointed the pin to the base and
+    the lid to the base at steps 10-11 and filed the parts at 14-15, and the
+    gate's arithmetic returned nothing on it. The claim is certain — it follows
+    from what the actions accept — and the tier is ADVISORY for the reason
+    every assembly check here is: two assembly runs are the whole record.
+    Scoped to marked steps, since only a marker says which action a step runs.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    filed = False
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if "make_component" in named:
+            filed = True
+            continue
+        early = sorted(named & {"joint", "joint_limit"})
+        if early and not filed:
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{early[0]}] before any part is filed. A "
+                f"joint connects two COMPONENTS, and every part is still a loose "
+                f"body in the root until a [make_component] step files it — so "
+                f"this step cannot run. File the parts first, then joint them, "
+                f"then bound the joint (MODELING ORDER step 7).",
                 blocking=False))
     return findings
 
@@ -1213,6 +1292,17 @@ def _slot_value_words() -> set[str]:
     return words
 
 
+#: A quoted name a step introduces as the body it PRODUCES. After an ARROW,
+#: whatever words sit between: the record writes "-> hollow bottle 'Bottle'"
+#: (20260820_170655), and a tighter form reported that as a body no step makes
+#: in both of that run's plans. After "as" it stays tight — "as" is ordinary
+#: English, and "as well as 'Lid'" is not a result.
+_STEP_RESULT = re.compile(
+    r"(?:→|->)[^'\"`\n]*['\"`]([A-Z][\w .\-]*)['\"`]"
+    r"|\bas\s+(?:(?:a|an|one|the|new|single|fixed|moving)\s+)*"
+    r"(?:body\s+|solid\s+)?['\"`]([A-Z][\w .\-]*)['\"`]", re.I)
+
+
 def _body_order_findings(plan: dict | None) -> list[Finding]:
     """A step that works on a body no earlier step ever mentions.
 
@@ -1292,8 +1382,14 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
             continue
         elsewhere = "\n".join(lines[:index - 1] + lines[index:])
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        # A name the step introduces as its RESULT — "join 'Tool' into
+        # 'Target' → body 'Result'", or "... as 'Result'" — is made by the
+        # step, not read by it. `combine` can name its result now, and
+        # 20260910_181603's first plan wrote exactly that for two joins that
+        # nothing used afterwards; this reported both as bodies no step made.
+        results = {arrow or as_ for arrow, as_ in _STEP_RESULT.findall(line)}
         for word in sorted(set(words)):
-            if word in elsewhere or word.lower() in not_bodies:
+            if word in elsewhere or word in results or word.lower() in not_bodies:
                 continue
             findings.append(Finding(
                 "D9",
@@ -2773,25 +2869,81 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
     return findings
 
 
+#: Catalog collections that put material on or take it off. An assembly action
+#: whose template touches none of them moves no material.
+_MATERIAL_FEATURES = ("extrudeFeatures", "revolveFeatures", "sweepFeatures",
+                      "loftFeatures", "combineFeatures", "shellFeatures",
+                      "filletFeatures", "chamferFeatures", "holeFeatures",
+                      "PatternFeatures", "patternFeatures")
+
+
+def _moves_no_material() -> set[str]:
+    """Assembly actions that file, joint or bound parts and build nothing.
+
+    DERIVED FROM THE CATALOG, the rule `_root_scoped_actions` follows: the
+    `assembly` tag alone is not enough, because `pin_socket` carries it and
+    extrudes a pin and bores a socket — finishing has to follow that one.
+    """
+    return {a.id for a in fusion_actions.ACTIONS
+            if "assembly" in a.tags
+            and not any(m in a.template for m in _MATERIAL_FEATURES)}
+
+
+#: The same steps written in PROSE: filing a part, stating a joint, bounding
+#: it. Read only on TRAILING lines after the last finishing step, and only to
+#: make the "not the last step" note QUIETER — so a word too many costs a note
+#: that would have told a correct plan to do the wrong thing, and a word too few
+#: leaves that note in place. `join` and `pin` are deliberately not read as
+#: geometry here: a joint step routinely says "about the pin axis".
+_ASSEMBLY_PROSE = re.compile(
+    r"\bmake[_ ]component\b|\bcomponent\b|\bjoint[_ ]limit\b"
+    r"|\b(?:revolute|slider|rigid|cylindrical|ball|hinge)\s+joint\b", re.I)
+_GEOMETRY_PROSE = re.compile(
+    r"\b(?:extrude|revolve|sweep|loft|shell|cut|hole|pocket|bore|combine|"
+    r"pattern|boss|groove|emboss)\w*", re.I)
+
+
+def _assembly_only(line: str) -> bool:
+    """A step that files, joints or bounds parts and puts no material down."""
+    named = set(fusion_actions.actions_named(line))
+    if named:
+        return named <= _moves_no_material()
+    return bool(_ASSEMBLY_PROSE.search(line)) and not _GEOMETRY_PROSE.search(line)
+
+
 def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     findings: list[Finding] = []
     if not steps.strip():
         return findings
 
+    # FINISHING IS LAST ON THE GEOMETRY, NOT LAST IN THE PLAN. Filing a part
+    # with make_component moves its bodies out of the root, where every fillet
+    # and chamfer action looks for them, so an assembly plan has to break its
+    # edges BEFORE it files, joints and bounds its parts. Reading the literal
+    # last line told exactly that plan to move its finishing after the filing —
+    # into a step that cannot run — and 20260910_130331's first hinged-box plan
+    # was written in that order. Trailing steps that move no material are
+    # skipped; one that does (a hole, a pin_socket) still has to come first.
+    lines = steps.strip().splitlines()
+    while len(lines) > 1 and _assembly_only(lines[-1]):
+        lines.pop()
+
     if not _FINISHING.search(steps):
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
-            "that a plan whose last step is not a finishing pass is incomplete, "
-            "and an all-sharp model is the loudest signal a part was machine-"
-            "generated. Add a final fillet/chamfer step naming edges and radii.",
+            "that a plan with no finishing pass is incomplete, and an "
+            "all-sharp model is the loudest signal a part was machine-"
+            "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif not _FINISHING.search(steps.strip().splitlines()[-1]):
+    elif not _FINISHING.search(lines[-1]):
         findings.append(Finding(
             "D1",
-            "The plan breaks edges, but not in its LAST step. Finishing runs "
-            "after every additive and subtractive feature or it is consumed by "
-            "the ones that follow it.",
+            "The plan breaks edges, but not in its last GEOMETRY step. "
+            "Finishing runs after every additive and subtractive feature or it "
+            "is consumed by the ones that follow it. (Filing parts, joints and "
+            "joint limits come AFTER it — they move no material, and a fillet "
+            "written after a part is filed cannot find its body.)",
             blocking=False))
 
     if fam is not None and fam.vessel and not _HOLLOW.search(steps):
@@ -4150,9 +4302,31 @@ def _body_count_findings(bodies, plan, requirements) -> list[Finding]:
         return []
     context = " ".join([_steps_text(plan), json.dumps((plan or {}).get("design_intent") or {}),
                         json.dumps(requirements or {}, default=str)])
-    if _MULTI_BODY.search(context):
-        return []      # a lid, an insert or an assembly is meant to be several
     names = ", ".join(str(b.get("name", "?")) for b in bodies)
+    if _MULTI_BODY.search(context):
+        # A lid, an insert or an assembly is meant to be several — UNLESS the
+        # plan's own step says it unions them into one. The word exempted the
+        # plan whatever its steps did: 20260910_130331 wrote "combine 'Base',
+        # 'Lid', and 'Hinge' into one body 'Box'", the union fused nothing, and
+        # "lid" silenced the one check that counts bodies. Replayed over the
+        # record, 5 of the 15 multi-body plan-states were exempted by the word;
+        # the 2 whose steps union into one body are both real defects (that run
+        # and 20260905_205055), the 3 water bottles keep a lid apart and stay
+        # silent. ADVISORY, because a mechanism whose parts are each built by
+        # joining sub-pieces "into one body" would read the same and be right.
+        union = next((ln.strip() for ln in _steps_text(plan).splitlines()
+                      if _UNION_INTO_ONE.search(ln)), None)
+        if union is None:
+            return []
+        return [Finding(
+            "D5",
+            f"{len(bodies)} separate bodies ({names}), and this plan's own step "
+            f"unions them into one — {union[:140]!r}. A lid or a separate part "
+            f"is a reason for two bodies only where the plan keeps them apart. "
+            f"Here it joined them and the join did not fuse: the pieces share no "
+            f"volume. Check the combine actually ran on the bodies it names and "
+            f"that they overlap.",
+            blocking=False)]
     # A JOIN THAT WAS ASKED FOR AND DID NOT HAPPEN NEEDS DIFFERENT ADVICE, and
     # the generic wording here was actively wrong for it. "Combine them
     # afterwards" is the fix when a feature was built with NewBody by mistake;

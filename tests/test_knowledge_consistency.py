@@ -1045,4 +1045,64 @@ for _fam, _ratio in (("Vase", NECKED[1]), ("Tumbler / cup", TALL[0])):
           not _lo * (1 - _margin) <= _ratio <= _hi * (1 + _margin))
 
 
+section("the planner's MODELING ORDER files parts after finishing, as "
+        "CONSTRUCTION_STRATEGY says")
+# The numbered order the planner is told to "follow" ended at "FINISHING —
+# fillets and chamfers LAST" and never mentioned filing a part, while
+# CONSTRUCTION_STRATEGY said "file parts LAST OF ALL". 20260910_130331's first
+# hinged-box plan followed the numbered list: it filed at steps 6-7 and
+# filleted at 10 — a step that cannot run, since make_component moves the body
+# out of the root where every fillet looks. Two statements of one rule, and
+# the one the planner was told to follow was the one that was wrong.
+from agents import designPlannerAgent as _dpa  # noqa: E402
+from agents.design_knowledge import CONSTRUCTION_STRATEGY as _CS  # noqa: E402
+_order = _dpa.INSTRUCTIONS[_dpa.INSTRUCTIONS.index("MODELING ORDER"):]
+check("MODELING ORDER carries an ASSEMBLY step",
+      "7. ASSEMBLY" in _order)
+check("  ...and it comes AFTER the finishing step",
+      "6. FINISHING" in _order
+      and _order.index("6. FINISHING") < _order.index("7. ASSEMBLY"))
+check("  ...which is the order CONSTRUCTION_STRATEGY states",
+      "file parts LAST OF ALL" in _CS and "break the edges LAST" in _CS)
+check("  ...and finishing is no longer called the literal last step of a plan",
+      "whose last step is not a finishing pass" not in _dpa.INSTRUCTIONS)
+
+section("a printed hinge, in PROCESS_RULES, uses the numbers the knowledge "
+        "already states")
+# 20260910_130331: requirementsAgent chose "a living hinge ... 0.8 mm (minimum
+# printable)", the gate suggested it back as a fix, and the replan fused the
+# lid to the box on a 0.8 mm web — rejected next round as a lid printed over
+# air. PROCESS_RULES, which requirementsAgent reads, said nothing about how a
+# printed hinge is made. The sentence added there invents no number: each one
+# is a second statement of a figure stated elsewhere, held to it here.
+from agents.design_knowledge import (  # noqa: E402
+    ASSEMBLY_FIT as _AFIT, PROCESS_RULES as _PR, PROPORTION_LIBRARY as _PL,
+    SIGNATURE_MOVES as _SMV)
+_hinge_rule = _PR[_PR.index("A HINGE ON A PRINTED PART"):]
+_hinge_rule = _hinge_rule[:_hinge_rule.index("  cnc")]
+check("PROCESS_RULES says how a printed hinge is made",
+      "KNUCKLES AND A PIN" in _hinge_rule and "SEPARATE parts" in _hinge_rule)
+check("  ...its pin Ø3–5 is the Hinge row's",
+      "pin Ø3–5" in _hinge_rule
+      and re.search(r"Hinge\s+pin Ø3–5", _PL) is not None)
+check("  ...its 0.35 per side is ASSEMBLY_FIT's free fit for a hinge pin",
+      "0.35 free" in _hinge_rule
+      and re.search(r"0\.35 mm\s+free fit — moves under load: a hinge pin", _AFIT)
+      is not None)
+check("  ...and its 3-and-2 knuckles are SIGNATURE_MOVES' 3 : 2",
+      "(3 on one, 2 on the other)" in _hinge_rule
+      and "knuckles alternating 3 : 2" in _SMV)
+# 20260910_151335's first plan drew its knuckles at Ø4.7 — the BORE a Ø4 pin
+# needs at 0.35 per side — as a solid rod, with no bore cut and no join to its
+# part, and neither the gate's arithmetic nor its reviewer noticed. A knuckle
+# is a boss round the pin, and the knowledge already states the boss rule.
+check("  ...and a knuckle is a boss at the boss rule's OD = 2 × its bore",
+      "OD = 2 × its bore, the boss rule" in _hinge_rule
+      and re.search(r"boss OD = 2 × ID", _PL) is not None)
+import fusion_actions as _fa  # noqa: E402
+check("  ...which rod's planner note builds as a join at the OD and a cut "
+      "at the bore",
+      "A knuckle is TWO rods: a `join` at its OUTER diameter, then a `cut` "
+      "through it at the bore" in _fa.get("rod").planner_note)
+
 raise SystemExit(report(min_checks=340))

@@ -317,14 +317,54 @@ CATALOG_GROUPS = [
     # two solids that do not share a volume are two solids — and a join across
     # a single coincident face is exactly the case that leaves 2 bodies and
     # reports success.
+    # TWO, and the second is the point. A hinge is the one thing a lid needs
+    # that no other action could lie on its side to make (20260910_130331):
+    # a knuckle joined along the block's top back edge, a bore cut through it,
+    # and a pin standing free in the bore with 0.35 per side of clearance —
+    # so the pin must come out its OWN body, not fused to the knuckle it sits
+    # in. The block spans y -10..10, so a knuckle centred on y=10 overlaps it.
+    ("a hinge: a knuckle along an edge, a bore through it, a pin in it", 2, [
+        ("extrude_rectangle", {"body_name": "Leaf", "length_mm": 40,
+                               "width_mm": 20, "height_mm": 10}),
+        ("rod", {"body_name": "Leaf", "axis": "x", "start_x_mm": -20,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 40,
+                 "dia_mm": 8, "operation": "join"}),
+        ("rod", {"body_name": "Leaf", "axis": "x", "start_x_mm": -21,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+                 "dia_mm": 3.7, "operation": "cut"}),
+        ("rod", {"body_name": "HingePin", "axis": "x", "start_x_mm": -21,
+                 "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
+                 "dia_mm": 3, "operation": "new"}),
+    ]),
+    # ONE. 20260910_151335 extruded its lid plate from an offset plane
+    # (base_z 38) and shell_body answered that it had no flat bottom face,
+    # three times, until the build stalled. Probed live on 2704.1.53, an
+    # extruded plate's bottom face reports its PLANE's normal as +Z with
+    # isParamReversed set — on xY and on an offset plane alike — so this is
+    # the case the raw-normal pick could never meet.
+    ("a lid plate, extruded off the ground and shelled from below", 1, [
+        ("extrude_rectangle", {"body_name": "LidPlate", "length_mm": 60,
+                               "width_mm": 60, "height_mm": 6,
+                               "base_z_mm": 38}),
+        ("shell_body", {"body_name": "LidPlate", "wall_mm": 2,
+                        "open_face": "bottom"}),
+    ]),
     ("a stacked vessel: a body, a neck standing on it, joined", 1, [
         ("revolve_profile", {"body_name": "Bottle", "rim_dia_mm": 60,
                              "foot_dia_mm": 60, "height_mm": 199.3}),
         ("revolve_profile", {"body_name": "Neck", "rim_dia_mm": 28,
                              "foot_dia_mm": 28, "height_mm": 25,
                              "base_z_mm": 195}),
+        # NAMED AS THE RESULT, then worked on under that name — the shape 13
+        # of the 21 logged [combine] steps are written in ("join 'Neck' into
+        # 'Bottle' as 'Vessel'"). The shell is the point: a rename that only
+        # PRINTED success would leave the next action answering `no body
+        # named 'Vessel'`, so the group ends on the operation that needs the
+        # renamed body to be genuinely reachable.
         ("combine", {"target_body": "Bottle", "tool_body": "Neck",
-                     "operation": "join"}),
+                     "operation": "join", "result_name": "Vessel"}),
+        ("shell_body", {"body_name": "Vessel", "wall_mm": 2.5,
+                        "open_face": "top"}),
     ]),
     # TWO, because these are two independent revolves and neither joins the
     # other. Both branches run here on purpose: the arc is the verified path,

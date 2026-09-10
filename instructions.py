@@ -401,9 +401,17 @@ root.features.shellFeatures.add(shellInput)
 
 # A BRepFace has NO `.normal` — that attribute does not exist and raises
 # AttributeError. A PLANAR face's normal lives on its geometry, and a revolved
-# body's side is a cylinder with no normal at all, so guard it:
+# body's side is a cylinder with no normal at all, so guard it. And it is the
+# PLANE's normal, not the way the face looks: an extrude's bottom face lies on
+# its sketch plane, which points UP, with isParamReversed set — flip it:
 #   WRONG:  f.normal.z < 0
-#   RIGHT:  isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z < 0
+#   WRONG:  f.geometry.normal.z < 0      # an extruded plate has no bottom
+def looks(f):
+    g = f.geometry
+    if not isinstance(g, adsk.core.Plane):
+        return (0.0, 0.0, 0.0)
+    s = -1.0 if f.isParamReversed else 1.0
+    return (s * g.normal.x, s * g.normal.y, s * g.normal.z)
 
 # Comparing a face's bounding box against the BODY's reads correctly and can
 # never be true — a face of the body cannot lie below the body — so the script
@@ -418,12 +426,10 @@ root.features.shellFeatures.add(shellInput)
 # CYLINDER, and shelling that splits the mug into two thin discs and prints a
 # success line. Filter to faces that LOOK the right way, then take the extreme:
 #   WRONG:  top_face = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
-caps = [f for f in body.faces
-        if isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z > 0]
+caps = [f for f in body.faces if looks(f)[2] > 0]
 print('cap faces', len(caps))          # 0 means there is no flat top at all
 top_face = max(caps, key=lambda f: f.boundingBox.maxPoint.z)
-floors = [f for f in body.faces
-          if isinstance(f.geometry, adsk.core.Plane) and f.geometry.normal.z < 0]
+floors = [f for f in body.faces if looks(f)[2] < 0]   # raw normal.z finds none
 bottom_face = min(floors, key=lambda f: f.boundingBox.minPoint.z)
 # A filter CAN come back empty where min/max cannot, so print the count and stop
 # if it is 0 — a silent empty result is the failure mode here. Never answer an

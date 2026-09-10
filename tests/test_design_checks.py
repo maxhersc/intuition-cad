@@ -259,6 +259,46 @@ mid = check_plan(plan(steps=["1. parameters", "2. revolve", "3. fillet the rim",
 check("finishing that is not the LAST step is a note, not a block",
       "D1" in advisory(mid) and "D1" not in blocking(mid))
 
+# FINISHING IS LAST ON THE GEOMETRY, NOT LAST IN THE PLAN. An assembly files
+# its parts after breaking their edges, because make_component moves a body
+# out of the root where every fillet looks. Reading the literal last line told
+# a correct assembly plan to move its fillet after the filing — into a step
+# that cannot run. 20260910_130331's first hinged-box plan was in that order.
+_finish = no_finish + ["4. [fillet_edges] fillet the rim R1"]
+_marked_asm = check_plan(plan(steps=_finish + [
+    "5. [make_component] file 'Lid' as part 'LidPart'",
+    "6. [joint] revolute joint between 'LidPart' and 'BoxPart' along X",
+    "7. [joint_limit] bound 'LidHinge' to 0-110 deg"]))
+check("filing, jointing and bounding AFTER the finishing pass is not a D1",
+      "D1" not in advisory(_marked_asm) + blocking(_marked_asm),
+      str([f.text[:80] for f in _marked_asm if f.code == "D1"]))
+# The run's own prose, verbatim in shape — no markers at all.
+_prose_asm = check_plan(plan(steps=_finish + [
+    "5. Make component: convert 'LidBody' to component 'LidComp'.",
+    "6. Create revolute joint: axis along X-axis through point (0, 0, 43) "
+    "connecting BaseComp and LidComp, allowing rotation about hinge line.",
+    "7. Apply joint limit: restrict revolute joint to 0 to 120 deg open."]))
+check("  ...and the same steps written in prose are not one either",
+      "D1" not in advisory(_prose_asm) + blocking(_prose_asm),
+      str([f.text[:80] for f in _prose_asm if f.code == "D1"]))
+_hole_after = check_plan(plan(steps=_finish + [
+    "5. [make_component] file 'Lid' as part 'LidPart'",
+    "6. [hole] drill a Ø4 hole through 'Lid'"]))
+check("  ...but GEOMETRY after the finishing pass still is, filed or not",
+      "D1" in advisory(_hole_after))
+_prose_geom = check_plan(plan(steps=_finish + [
+    "5. Cut a Ø4 hole through the lid component for the hinge pin."]))
+check("  ...and a prose step that names a component but CUTS still is",
+      "D1" in advisory(_prose_geom))
+_pin_after = check_plan(plan(steps=_finish + [
+    "5. [pin_socket] a Ø4 pin on 'Box' into a socket in 'Lid'"]))
+check("  ...and pin_socket is geometry, though it is tagged assembly",
+      "D1" in advisory(_pin_after))
+check("the no-material set is DERIVED, and excludes the one that builds",
+      design_checks._moves_no_material()
+      == {"make_component", "unfile_component", "joint", "joint_limit"},
+      str(sorted(design_checks._moves_no_material())))
+
 section("D4 — a vessel that no step hollows")
 check("a mug with no shell step is blocked", "D4" in blocking(check_plan(
     plan(steps=["1. parameters", "2. revolve", "3. fillet the rim"]))))
@@ -278,6 +318,18 @@ check("a 20 mm opening is blocked", "D3" in blocking(check_plan(
 # minimum on BOTH readings, so this case has to stay silent.
 check("a 35 mm opening is NOT blocked — it is a valid depth for two fingers",
       not blocking(check_plan(plan(params=[("handle_opening", 35)]))))
+# A FINGER NOTCH IS NOT AN OPENING. 20260910_181603's first plan carried
+# finger_notch_radius 2 and finger_notch_depth 5 — a thumb recess on the lid —
+# and the bare word `finger` read both as openings fingers pass through: the
+# only two BLOCKING firings of this check in the whole record, and the gate
+# then told the planner to cut the notch 25 mm deep into a 2 mm lid.
+for _name, _v in (("finger_notch_radius", 2), ("finger_notch_depth", 5),
+                  ("thumb_notch_depth", 3)):
+    check(f"a {_name} of {_v} mm is a recess, not an opening — no D3",
+          "D3" not in blocking(check_plan(plan(params=[(_name, _v)]))))
+for _name in ("finger_gap", "finger_loop_dia"):
+    check(f"  ...while a {_name} of 18 mm still is an opening, and blocks",
+          "D3" in blocking(check_plan(plan(params=[(_name, 18)]))))
 check("a handle SECTION is not mistaken for an opening",
       not blocking(check_plan(plan(params=[("handle_section", 11)]))))
 
@@ -1596,6 +1648,32 @@ check("a plan that describes a lid is not blocked for having two",
 check("nor is one whose spec calls it an assembly",
       "D5" not in blocking(check_geometry(plan(), two, {"part": "hinge assembly"})))
 
+# THE WORD "LID" EXEMPTED THE PLAN WHATEVER ITS STEPS DID. 20260910_130331
+# wrote "combine 'Base', 'Lid', and 'Hinge' into one body 'Box'", the union
+# fused nothing, and the lid in its own prose silenced the one check counting
+# bodies. Replayed over the record, 5 of 15 multi-body plan-states were
+# exempted by the word; the 2 whose steps union into one body are both real
+# defects and the 3 water bottles keep their lid apart. Advisory, not
+# blocking: a mechanism whose parts are each built by joining sub-pieces
+# "into one body" reads the same and is right.
+_union_lid = plan(steps=DEFAULT_STEPS + [
+    "5. Model lid: extrude rectangle -> body 'Lid'.",
+    "6. Union bodies: combine 'MugBody', 'Lid' into one body 'Box' (join)."])
+_ul = check_geometry(_union_lid, two)
+check("a lid plan whose own step unions everything into ONE body is noted",
+      "D5" in advisory(_ul) and "D5" not in blocking(_ul),
+      str([f.text[:90] for f in _ul if f.code == "D5"]))
+check("  ...quoting the step that said so",
+      any("into one body 'Box'" in f.text for f in _ul if f.code == "D5"))
+_fixed_body = plan(steps=DEFAULT_STEPS + [
+    "5. Join 'Boss' into one fixed body with 'MugBody'.",
+    "6. build the lid as a second body"])
+check("  ...and 'into one fixed body' reads as the same claim",
+      "D5" in advisory(check_geometry(_fixed_body, two)))
+check("the water-bottle shape — a lid kept apart, no union — stays silent",
+      "D5" not in advisory(check_geometry(lid, two))
+      + blocking(check_geometry(lid, two)))
+
 section("D5 built — ONE body, in pieces that do not touch")
 
 # The measured half of the same defect, and the stronger of the two: it needs
@@ -2557,6 +2635,97 @@ check("a single-part plan is untouched by it",
       not [f for f in check_plan(plan()) if "already filed" in f.text])
 check("it never blocks — the tier is set by the record, not by confidence",
       "D9" not in blocking(check_plan(order(BUILD, FILE_, EDIT))))
+
+# THE QUOTED-NAME RULE IS BLIND TO "the body and lid". 20260910_151335's second
+# plan filed all three parts at steps 18-20, then cut a pocket "on the bottom
+# face of the body" and filleted "the body and lid" at 24-25, and this check
+# returned nothing. Replayed over the record's 85 plans, the extension fires on
+# that run's two assembly plans only — three real steps, nothing else.
+_NO_NAME = "names no body that is still in the root"
+_blind = check_plan(order(
+    BUILD, FILE_,
+    "3. [cut_pocket] cut a pocket on the bottom face of the body",
+    "4. [fillet_edges] fillet all external vertical edges of the body and lid"))
+check("geometry after filing that quotes no body is reported too",
+      len([f for f in _blind if _NO_NAME in f.text]) == 2,
+      str([f.text[:70] for f in _blind if f.code == "D9"]))
+check("  ...advisory, like the rest of the filing checks",
+      all(not f.blocking for f in _blind if _NO_NAME in f.text))
+# The joint_limit step quotes NOTHING, the way 20260910_151335's own step 23
+# did ("Limit the revolute joint to ... 110°"). Quoting a joint name here made
+# this case pass on the unfiled-name exemption instead of the guard it exists
+# for — joint_limit carries a name slot, so it is root-scoped by the rule the
+# check starts from — and the mutation putting it back in scope was MISSED.
+_tail = check_plan(order(
+    BUILD, "2. [fillet_edges] round 'Base' R2", FILE_,
+    "3. [joint] revolute joint between 'BaseUnit' and 'LidUnit' along X",
+    "4. [joint_limit] limit the revolute joint to 0-110 deg"))
+check("a correct assembly tail — file, joint, joint_limit — stays silent",
+      not [f for f in _tail if _NO_NAME in f.text],
+      str([f.text[:70] for f in _tail if _NO_NAME in f.text]))
+check("  ...so is a step quoting a body nothing filed",
+      not [f for f in check_plan(order(
+          BUILD, FILE_, "3. [fillet_edges] round 'Lid' R1"))
+           if _NO_NAME in f.text])
+check("  ...and an unquoted edit after the part is unfiled again",
+      not [f for f in check_plan(order(
+          BUILD, FILE_, "3. [unfile_component] dissolve BaseUnit",
+          "4. [fillet_edges] round the top edges R2")) if _NO_NAME in f.text])
+
+# A COMBINE THAT NAMES ITS RESULT MAKES THAT BODY. 20260910_181603's first plan
+# wrote "[combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckle'" and
+# nothing used the result afterwards; _body_order_findings reported the RESULT
+# as a body no step makes, which is backwards — the gate's reviewer read the
+# same line correctly, as a result left dangling.
+_MAKE_LID = ["1. [extrude_rectangle] the lid slab -> body 'Lid'",
+             "2. [rod] the lid knuckle -> body 'LidKnuckle'"]
+_NOBODY = "no other step in this plan mentions one by that name"
+for _join in ("3. [combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckle'.",
+              "3. [combine] join 'LidKnuckle' into 'Lid' as 'Hinged'"):
+    _res = check_plan(plan(steps=_MAKE_LID + [_join]))
+    check(f"a combine's own RESULT is not a body no step makes: {_join[14:60]!r}",
+          not [f for f in _res if _NOBODY in f.text],
+          str([f.text[:90] for f in _res if _NOBODY in f.text]))
+# ...and a result named after a DESCRIPTION is one too. 20260820_170655 wrote
+# "[shell_body] Shell 'Outer' ... -> hollow bottle 'Bottle'" in both of its
+# plans, and a pattern that allowed only determiners between the arrow and the
+# name reported 'Bottle' as a body no step makes — the only two firings in the
+# record besides run 20260910_151335's real phantom knuckles.
+check("  ...nor is a result named after a description — the record's 'Bottle'",
+      not [f for f in check_plan(plan(steps=[
+          "1. [revolve_profile] the body -> body 'Outer'",
+          "2. [shell_body] Shell 'Outer' removing the top face -> hollow "
+          "bottle 'Bottle'."])) if _NOBODY in f.text])
+
+# A JOINT CONNECTS COMPONENTS, SO IT CANNOT COME BEFORE THE PARTS ARE FILED.
+# 20260910_181603's second plan jointed at steps 10-11 and filed at 14-15, and
+# the gate's arithmetic returned nothing. Driven through check_plan, so the
+# call site is part of what is tested.
+_EARLY = "before any part is filed"
+_jo = check_plan(plan(steps=_MAKE_LID + [
+    "3. [joint] rigid joint between 'HingePin' and 'Base'",
+    "4. [joint] revolute joint between 'Lid' and 'Base' along X",
+    "5. [make_component] file 'Base' as component 'BasePart'",
+    "6. [make_component] file 'Lid' as component 'LidPart'"]))
+check("a [joint] step before any part is filed is reported, once per step",
+      len([f for f in _jo if _EARLY in f.text]) == 2,
+      str([f.text[:80] for f in _jo if f.code == "D9"]))
+check("  ...advisory, like every assembly check",
+      all(not f.blocking for f in _jo if _EARLY in f.text))
+check("  ...and a [joint_limit] before filing is reported too",
+      any(_EARLY in f.text and "[joint_limit]" in f.text for f in check_plan(
+          plan(steps=_MAKE_LID + ["3. [joint_limit] limit the hinge to 110 deg",
+                                  "4. [make_component] file 'Lid' as 'LidPart'"]))))
+check("  ...while file, joint, joint_limit in that order is silent",
+      not [f for f in check_plan(plan(steps=_MAKE_LID + [
+          "3. [make_component] file 'Lid' as component 'LidPart'",
+          "4. [joint] revolute joint between 'LidPart' and 'BasePart'",
+          "5. [joint_limit] limit the revolute joint to 0-110 deg"]))
+           if _EARLY in f.text])
+
+check("  ...while a body no step makes, read by a step, still is",
+      any("'Ghost'" in f.text and _NOBODY in f.text for f in check_plan(plan(
+          steps=_MAKE_LID + ["3. [fillet_edges] round 'Ghost' R2"]))))
 # The action list is DERIVED from the catalog rather than written out here, so
 # an action added later is covered the day it lands and one renamed cannot
 # leave a stale name behind.

@@ -106,10 +106,10 @@ mistakes that have historically killed builds here (a doubled unit conversion,
 a list where an ObjectCollection is wanted, a face picked by a test that can
 never be true) are not expressible through it.
 
-MOST STEPS WILL NOT CARRY A MARKER, AND THAT IS NOT A FAULT IN THE PLAN. No
-plan in this system's logged history has ever written one, so run_script is the
-ordinary path and the cheatsheet below is what you work from. There is nothing
-wrong with a plan whose steps are plain prose.
+A STEP WITHOUT A MARKER IS NOT AN INSTRUCTION TO HAND-WRITE IT. If an action
+below performs the operation — extrude, shell, combine, fillet, chamfer — use
+it: it checks its own outcome and a script checks nothing (a hand-written union
+here left two bodies and "succeeded"). run_script is for what no action covers.
 
 Where a step DOES carry a marker, take it — the catalog now covers the common
 operations, including the ones that used to be missing: a chamfer, a hole, a
@@ -775,16 +775,19 @@ A CUT HAS TO LEAVE SOMETHING BEHIND, AND ONLY YOU KNOW WHAT
 
 <</topic>>
 PICKING A FACE BY WHICH WAY IT LOOKS
-  Three separate steps of one logged run were lost here, so use these exactly.
-
   A BRepFace has NO `.normal`. That attribute does not exist and raises
-  AttributeError. A PLANAR face's normal lives on its geometry:
+  AttributeError. A PLANAR face's normal is its PLANE's — an extrude's bottom
+  face reports UP with `isParamReversed` set — so flip it:
     WRONG:  f.normal.z < 0
-    RIGHT:  f.geometry.normal.z < 0        # only after checking it is planar
+    WRONG:  f.geometry.normal.z < 0        # an extruded plate has no bottom
+    RIGHT:  looks(f)[2] < 0
   Guard it, because a revolved body's side is a cylinder and has no normal:
-    def faces_down(f):
+    def looks(f):
         g = f.geometry
-        return isinstance(g, adsk.core.Plane) and g.normal.z < 0
+        if not isinstance(g, adsk.core.Plane):
+            return (0.0, 0.0, 0.0)
+        s = -1.0 if f.isParamReversed else 1.0
+        return (s * g.normal.x, s * g.normal.y, s * g.normal.z)
 
   Comparing a face's bounding box against the BODY's is the other trap. It
   reads correctly and can never be true — a face of the body cannot lie below
@@ -799,12 +802,10 @@ PICKING A FACE BY WHICH WAY IT LOOKS
   CYLINDER, and shelling that splits the mug into two thin discs and prints a
   success line. Filter to faces that LOOK the right way, then take the extreme:
     WRONG:  top = max(body.faces, key=lambda f: f.boundingBox.maxPoint.z)
-    RIGHT:  caps = [f for f in body.faces
-                    if isinstance(f.geometry, adsk.core.Plane)
-                    and f.geometry.normal.z > 0]
+    RIGHT:  caps = [f for f in body.faces if looks(f)[2] > 0]
             print('cap faces', len(caps))      # 0 means there is no flat top
             top = max(caps, key=lambda f: f.boundingBox.maxPoint.z)
-  Use `normal.z < 0` and `min(..., minPoint.z)` for the bottom.
+  Use `looks(f)[2] < 0` and `min(..., minPoint.z)` for the bottom.
   A filter CAN come back empty where min/max cannot, so print the count and
   stop if it is 0 — a silent empty result is the failure mode here. Do not
   answer an empty list by falling back to the unfiltered min/max: that is the

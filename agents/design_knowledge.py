@@ -379,6 +379,12 @@ assembled, however correct its shape.
         that merely touch have no stated relationship at all.
     Exactly ONE part is grounded — the base, the body, the frame. Everything
         else is positioned relative to it.
+    A JOINT MAKES NOTHING YOU CAN PRINT. It tells Fusion how two parts may
+        move; it adds no material. A hinged lid is a joint AND the hinge itself
+        — knuckles on each part and a pin through them, or a pin standing out
+        of one part into a socket in the other — and the hinge is geometry
+        with its own steps, sizes and clearance. A plan whose only hinge is a
+        [joint] step prints as a box and a loose flat lid.
 
 STATE THE MOTION, BECAUSE THE GEOMETRY CANNOT
 Two parts hinged together and two parts sitting next to each other are the
@@ -794,6 +800,16 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     Holes print 0.1–0.4 undersize: oversize a clearance hole by ~0.3.
     Bridging is reliable to ~10 span. Avoid features under 0.8.
     Give the part a flat face to sit on.
+    A HINGE ON A PRINTED PART IS KNUCKLES AND A PIN. A living hinge — a thin
+    web that flexes — is a moulded-polypropylene feature; printed, it is a
+    0.4–0.8 strip of layers that cracks along its lines, and a lid printed
+    closed on one is a flat plate overhanging air. Print the box and the lid
+    as SEPARATE parts: knuckles on each along the hinge edge, alternating
+    (3 on one, 2 on the other), a pin Ø3–5 through all of them with 0.35 free
+    fit per side in the bores, the lid printed flat on its own face. Each
+    knuckle is a boss round the pin — OD = 2 × its bore, the boss rule —
+    JOINED to its part, with the bore cut through it; a knuckle drawn at the
+    bore's own diameter has no wall and leaves nothing for the pin to turn in.
   cnc
     Every internal vertical corner needs a radius ≥ 3 (an end mill cannot cut
     a sharp inside corner) — designing one in is a manufacturing error.
