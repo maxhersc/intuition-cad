@@ -3008,6 +3008,127 @@ check("  ...and re-looks the target up by NAME after a cut",
       "itemByName" in _comb.split("comb.add(inp)")[1],
       "a cut can sever the target, and the old handle stops naming it")
 
+
+# ── combine can NAME its result, and the name is read back ───────────────────
+# 13 of the 21 [combine] steps in the logged record write "join 'Base' and
+# 'Cup' into one body 'BaseCup'" and 9 of those names are used by a later step,
+# while the template left the survivor called 'Base'. 20260905_205055 died on
+# `no body named 'BaseCup'` and spent its next step hand-writing a rename.
+# EXECUTED against a stub that disambiguates a taken name the way Fusion does
+# ('MugBody' -> 'MugBody (1)'), because a rename that merely printed success is
+# the shape this catalog keeps paying for.
+def _run_combine(args, names=("Base", "Cup"), disambiguate=False):
+    class _Props:
+        def __init__(self, v):
+            self.volume = v
+
+    class _Body:
+        def __init__(self, bodies, name, vol):
+            self._bodies, self._name = bodies, name
+            self.physicalProperties = _Props(vol)
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, new):
+            taken = any(b is not self and b._name == new
+                        for b in self._bodies._items)
+            self._name = new + " (1)" if (taken or disambiguate) else new
+
+    class _Bodies:
+        def __init__(self):
+            self._items = []
+
+        def itemByName(self, n):
+            return next((b for b in self._items if b._name == n), None)
+
+        @property
+        def count(self):
+            return len(self._items)
+
+        def __iter__(self):
+            return iter(list(self._items))
+
+    class _Coll:
+        def __init__(self):
+            self._items = []
+
+        def add(self, x):
+            self._items.append(x)
+
+    class _Input:
+        def __init__(self, target, tools):
+            self.target, self.tools = target, tools
+            self.operation = None
+            self.isKeepToolBodies = True
+
+    class _Combines:
+        def createInput(self, target, tools):
+            return _Input(target, tools)
+
+        def add(self, inp):
+            for t in inp.tools._items:
+                bodies._items.remove(t)
+                inp.target.physicalProperties.volume += (
+                    t.physicalProperties.volume
+                    if inp.operation == "join" else -1.0)
+
+    class _NS:
+        pass
+
+    bodies = _Bodies()
+    for n in names:
+        bodies._items.append(_Body(bodies, n, 10.0))
+    root = _NS()
+    root.bRepBodies = bodies
+    root.features = _NS()
+    root.features.combineFeatures = _Combines()
+    adsk = _NS()
+    adsk.core = _NS()
+    adsk.core.ObjectCollection = _NS()
+    adsk.core.ObjectCollection.create = staticmethod(_Coll)
+    adsk.fusion = _NS()
+    adsk.fusion.FeatureOperations = _NS()
+    for op in ("Join", "Cut", "Intersect"):
+        setattr(adsk.fusion.FeatureOperations, f"{op}FeatureOperation",
+                op.lower())
+    script = fusion_actions.render(fusion_actions.get("combine"), args)
+    printed = []
+    env = {"root": root, "adsk": adsk,
+           "print": lambda *a, **k: printed.append(" ".join(map(str, a)))}
+    try:
+        exec(compile(script, "<combine>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return [b._name for b in bodies], printed, exc
+    return [b._name for b in bodies], printed, None
+
+
+_JOIN = {"target_body": "Base", "tool_body": "Cup", "operation": "join"}
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "BaseCup"})
+check("combine with result_name leaves ONE body carrying the new name",
+      _exc is None and _names == ["BaseCup"], f"{_names} {_exc}")
+_names, _out, _exc = _run_combine(dict(_JOIN))
+check("  ...and without one, the survivor keeps the TARGET's name as before",
+      _exc is None and _names == ["Base"], f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "Lid"},
+                                  names=("Base", "Cup", "Lid"))
+check("  ...refuses a result name another body already holds",
+      isinstance(_exc, ValueError) and "already has that name" in str(_exc)
+      and "Base" in _names, f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "BaseCup"},
+                                  disambiguate=True)
+check("  ...and catches a rename Fusion disambiguated instead of trusting it",
+      isinstance(_exc, ValueError) and "disambiguated" in str(_exc),
+      f"{_names} {_exc}")
+_names, _out, _exc = _run_combine({**_JOIN, "result_name": "Base"})
+check("  ...and naming the result what it is already called is a no-op",
+      _exc is None and _names == ["Base"], f"{_names} {_exc}")
+check("  ...and the planner is told the result keeps the TARGET's name "
+      "unless the step gives it a new one",
+      "keeps the TARGET" in fusion_actions.get("combine").planner_note)
+
 _loft = _safe_render("loft")
 check("loft asserts the closed-form frustum volume",
       "expected" in _loft and "math.pi" in _loft

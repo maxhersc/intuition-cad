@@ -2750,7 +2750,10 @@ if after >= before:
         purpose="Join, cut or intersect two bodies that already exist.",
         planner_note="Only when there really are two separate bodies. An "
                      "extrude/sweep/revolve built with a join has ALREADY "
-                     "fused — there is nothing left to combine.",
+                     "fused — there is nothing left to combine. The result "
+                     "keeps the TARGET's name unless the step gives it a new "
+                     "one — write \"join 'Tool' into 'Target' as 'Result'\" "
+                     "and every later step must call it 'Result'.",
         expect="the body count drops by one for a join or a cut",
         tags=("boolean",),
         slots=(
@@ -2758,9 +2761,21 @@ if after >= before:
             Slot("tool_body", "name", "the body consumed by the operation"),
             Slot("operation", "enum", "what to do with the tool",
                  choices=("join", "cut", "intersect")),
+            # THE RESULT OF A COMBINE HAD NO NAME OF ITS OWN, and plans give it
+            # one. 13 of the 21 [combine] steps in the logged record write
+            # "join 'Base' and 'Cup' into one body 'BaseCup'", and 9 of those
+            # names are used by a later step — while the template leaves the
+            # survivor called 'Base'. 20260905_205055 batched exactly that
+            # combine with a clear_void on 'BaseCup', died on `no body named
+            # 'BaseCup'`, and spent its next step hand-writing a rename. The
+            # plan's phrasing is the natural one; the action is what was short.
+            Slot("result_name", "name", "rename the surviving body to this "
+                 "— the name the plan's later steps use for the result",
+                 required=False, default=None),
         ),
         template='''\
 op = {operation}
+result_name = {result_name}
 # Compared as NAMES, before either lookup, and NOT as fetched objects.
 # Fusion's SWIG bindings hand back a fresh Python wrapper on every property
 # read, so `itemByName(x) is itemByName(x)` compares two different wrapper
@@ -2833,6 +2848,27 @@ if op in ("cut", "intersect"):
             f"{{target_volume_after * 1000:.1f}} mm3, unchanged. {tool_body} "
             f"does not overlap it, so there was nothing to {{op}} away")
 print(f"{{op}} done: bodies {{bodies_before}} -> {{bodies_after}}")
+# THE RENAME IS READ BACK, NEVER ASSUMED. Fusion disambiguates a name that is
+# already taken — `MugBody` silently became `MugBody (1)` in 20260728_224517,
+# and the next step shelled the wrong body — so a rename that did not land
+# must stop here, not surface three steps later as `no body named X`, whose
+# obvious reading (the body was never built) is the wrong one. Refused BEFORE
+# assigning when another body already holds the name, for the same reason.
+if result_name is not None and result_name != {target_body}:
+    if root.bRepBodies.itemByName(result_name) is not None:
+        have = [b.name for b in root.bRepBodies]
+        raise ValueError(
+            f"cannot name the result {{result_name!r}}: another body already "
+            f"has that name ({{have}}). The {{op}} itself succeeded and the "
+            f"result is still called {target_body}")
+    survivor = root.bRepBodies.itemByName({target_body})
+    survivor.name = result_name
+    if survivor.name != result_name:
+        raise ValueError(
+            f"the result was renamed to {{survivor.name!r}}, not "
+            f"{{result_name!r}} — Fusion disambiguated the name. Later steps "
+            f"looking for {{result_name!r}} would not find it")
+    print(f"result named {{result_name!r}}")
 ''',
     ),
     Action(

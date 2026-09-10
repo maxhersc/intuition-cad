@@ -323,8 +323,16 @@ CATALOG_GROUPS = [
         ("revolve_profile", {"body_name": "Neck", "rim_dia_mm": 28,
                              "foot_dia_mm": 28, "height_mm": 25,
                              "base_z_mm": 195}),
+        # NAMED AS THE RESULT, then worked on under that name — the shape 13
+        # of the 21 logged [combine] steps are written in ("join 'Neck' into
+        # 'Bottle' as 'Vessel'"). The shell is the point: a rename that only
+        # PRINTED success would leave the next action answering `no body
+        # named 'Vessel'`, so the group ends on the operation that needs the
+        # renamed body to be genuinely reachable.
         ("combine", {"target_body": "Bottle", "tool_body": "Neck",
-                     "operation": "join"}),
+                     "operation": "join", "result_name": "Vessel"}),
+        ("shell_body", {"body_name": "Vessel", "wall_mm": 2.5,
+                        "open_face": "top"}),
     ]),
     # TWO, because these are two independent revolves and neither joins the
     # other. Both branches run here on purpose: the arc is the verified path,
