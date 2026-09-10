@@ -6539,7 +6539,67 @@ A discarded attempt at run 2, `20260910_151012`, is in the record: it was
 launched a moment before the builder-prompt fix landed, so its configuration
 was ambiguous, and it was stopped at the requirements stage.
 
-<!-- run 2 results appended below -->
+### Run 2 — the same brief on the fixed code, 20260910_151335
+
+Launched on `d11dbc1` with every fix above except the three this run then
+prompted. `requirementsAgent` did not pause this time and chose 60 × 60 × 40
+itself, so the size differs from run 1; the brief is identical.
+
+**The spec changed where the knowledge changed.** Run 1's spec had
+`features: []` and *"a living hinge ... 0.8 mm (minimum printable)"*. Run 2's
+lists `hinge_knuckle` (3, 10 long), `hinge_pin` (Ø4 × 30) and `lid_lip` 1.5,
+with the constraint *"pin clearance 0.35 mm per side in knuckles"* and the
+assumption *"3 on one side, 2 on the other"* — every figure the new
+`PROCESS_RULES` sentence states. That also arms a check run 1 left idle:
+`_dropped_requirement_findings` now has a hinge to hold the plan to.
+
+**The plan stopped being flat.** Three plans, and against the record's median
+of 6 steps and maximum of 12:
+
+| | steps | marked | gate arithmetic | gate verdict |
+|---|---|---|---|---|
+| plan 1 | 17 | 17/17 | `[join]` invented (BLOCK), two phantom bodies, geometry after finishing | 6 issues |
+| plan 2 | 25 | 25/25 | nothing, on run 2's code — see below | 5 issues |
+| plan 3 | 30 | 30/30 | nothing, on run 2's code — see below | 1 issue, built |
+
+All three reach for `[rod]` for the knuckles and the pin, file three parts
+after the geometry, joint them rigid and revolute, and bound the hinge at
+0–110°. Run 1's first plan, on the same brief, was 11 steps and marked none.
+`_body_order_findings` fired live for the first time, on plan 1's
+`pattern_rectangular` steps writing into 'BodyKnuckles' and 'LidKnuckles',
+which nothing makes — correctly.
+
+**Three defects no measurement caught, each fixed at its source:**
+
+- **The knuckle was drawn at its bore.** Every plan sized the knuckle at Ø4.7 —
+  the hole a Ø4 pin needs at 0.35 per side — as a solid rod. Plans 1 and 2 had
+  no bore at all; plan 3 cut one at the pin's own Ø4, leaving a 0.35 mm wall
+  and a pin that welds. The reviewer caught the missing hole in plan 2; nothing
+  arithmetic did. `PROCESS_RULES` now says a knuckle is a boss round the pin at
+  the boss rule's OD = 2 × its bore, joined to its part with the bore cut
+  through it, and `rod`'s note says a knuckle is two rods, a join at the OD and
+  a cut at the bore. Pinned to the boss rule the knowledge already states; 3
+  mutations fail. Landed after run 2 loaded its prompts.
+- **`[hole]` was asked to bore sideways.** Plan 3 bored its X-axis knuckles
+  with five `[hole]` steps *"through the axis of 'Knuckle1_Body'"*. The template
+  sketches on xY and drills along Z — across a knuckle lying on its side. The
+  note never said which way it runs. It now says so and routes a bore along X
+  or Y to `[rod]` cut, pinned against the template; 2 mutations fail.
+- **Finishing after filing, and the reviewer asked for it.** Plan 2 cut a
+  pocket and filleted "the body and lid" after filing all three parts at steps
+  18–20, and `_filing_order_findings` returned nothing — it read quoted names
+  only. The reviewer then told the planner to *"remove the fillet commands from
+  steps 4 and 6 and keep only the final filleting step 25"*, and plan 3 did:
+  its only fillet is step 30, after filing at 24–26. **The model half of the
+  gate gets the filing order backwards**, which is exactly why this has to be
+  arithmetic. A root-scoped geometry step after `make_component` that names no
+  body still in the root is now reported. Replayed over the record's 85 plans
+  it fires on run 2's plans 2 and 3 — three real steps — and nothing else.
+  Advisory, since only two assembly plans exist. 5 mutations fail, and the
+  `joint_limit` one was MISSED first: the test's joint_limit step quoted a
+  joint name and so passed on the unfiled-name exemption rather than the guard.
+
+<!-- run 2 build results appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
