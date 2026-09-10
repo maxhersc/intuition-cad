@@ -6663,7 +6663,54 @@ The volume removed was **7114.2 mm³ both times**, which is the whole reason
 nothing had ever noticed: the one number every cut guard reads is identical for
 a recess on the underside and a cavity sealed inside the part.
 
-<!-- run 3 results appended below -->
+### Run 3 — the same brief on the final code, 20260910_181603
+
+Launched on `3d1673c`, with every fix above except the three this run then
+prompted. `requirementsAgent` paused, and got run 1's answer word for word;
+it had asked for INTERNAL dimensions, so the box came out 84 × 64 × 49 outside.
+The spec carried `hinge_pin` Ø4 × 84 and knuckles 10 long, "per hinge rule".
+
+**The knowledge was in the prompt and was not followed.** Every sentence this
+work added reached `designPlannerAgent` — "A HINGE ON A PRINTED PART",
+"OD = 2 × its bore", "A knuckle is TWO rods", "A JOINT MAKES NOTHING YOU CAN
+PRINT", "7. ASSEMBLY" — in a 102,798-character prompt. Plan 1 still drew each
+knuckle at the BORE (`hole_dia`) as a solid rod, ran it along Y while the pin
+ran along X, and tried to "insert" the pin with a `combine`. Plan 2 dropped the
+knuckles and bored a Ø4 pin through a 2 mm wall. Across run 2's three plans and
+run 3's, the knuckle came out wrong five times and two different ways. A
+detector was considered and not built: each wrong knuckle was wrong in its own
+vocabulary, and a check keyed to one of them is the vocabulary guess this file
+has reverted before. What did reach the plans is the order (plan 1 filleted at
+step 13 and filed at 14) and the marking (17/17, 15/15).
+
+**Two of the gate's own findings were false, and one of them blocked.**
+
+- `_OPENING_PARAM` matched the bare word `finger`. Plan 1's signature was a
+  thumb notch — `finger_notch_radius` 2, `finger_notch_depth` 5 — and both came
+  back BLOCKING D3 against the 25 mm floor for an opening fingers pass
+  THROUGH. Replayed over the record, the pattern matched 8 parameters: 6 real
+  openings, all at or above the floor, and these two — the only blocking
+  firings in the record, both wrong. The reviewer then repeated it as an
+  instruction, *"increase ... finger_notch_depth to at least 25 mm"*, a 25 mm
+  notch in a 2 mm lid, and plan 2 dropped the notch. A finger word now counts
+  only with an opening noun attached (`finger_gap`, `finger_loop`, ...), the
+  narrowing **A grip is not a loop** records for `grip`. 2 mutations fail.
+- `_body_order_findings` read a `combine` step's RESULT — *"Join 'LidKnuckle'
+  into 'Lid' → body 'LidWithKnuckle'"* — as a body no step makes, which
+  `result_name` makes backwards. Fixing that exposed the same shape older in the
+  record: `20260820_170655` wrote *"-> hollow bottle 'Bottle'"* in both its
+  plans. A name after an arrow is now the step's result whatever words sit
+  between; after "as" the form stays tight, since "as well as 'Lid'" is not a
+  result. The check went from 4 firings in 88 plans, 2 of them false, to 2 —
+  run 2's real phantom knuckles. 4 mutations fail.
+
+**And one it missed.** Plan 2 jointed at steps 10–11 and filed at 14–15, though
+`joint` connects COMPONENTS and refuses loose bodies. `_joint_order_findings`
+reports a `[joint]` or `[joint_limit]` before any `[make_component]`. Replayed
+over 88 plans it fires on that plan's two steps and nothing else. Advisory. 3
+mutations fail, one of them deleting the call site from `check_plan`.
+
+<!-- run 3 build appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
