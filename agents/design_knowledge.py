@@ -800,6 +800,13 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     Holes print 0.1–0.4 undersize: oversize a clearance hole by ~0.3.
     Bridging is reliable to ~10 span. Avoid features under 0.8.
     Give the part a flat face to sit on.
+    A HINGE ON A PRINTED PART IS KNUCKLES AND A PIN. A living hinge — a thin
+    web that flexes — is a moulded-polypropylene feature; printed, it is a
+    0.4–0.8 strip of layers that cracks along its lines, and a lid printed
+    closed on one is a flat plate overhanging air. Print the box and the lid
+    as SEPARATE parts: knuckles on each along the hinge edge, alternating
+    (3 on one, 2 on the other), a pin Ø3–5 through all of them with 0.35 free
+    fit per side in the bores, the lid printed flat on its own face.
   cnc
     Every internal vertical corner needs a radius ≥ 3 (an end mill cannot cut
     a sharp inside corner) — designing one in is a manufacturing error.

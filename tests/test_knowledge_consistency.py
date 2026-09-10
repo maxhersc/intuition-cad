@@ -1067,4 +1067,30 @@ check("  ...which is the order CONSTRUCTION_STRATEGY states",
 check("  ...and finishing is no longer called the literal last step of a plan",
       "whose last step is not a finishing pass" not in _dpa.INSTRUCTIONS)
 
+section("a printed hinge, in PROCESS_RULES, uses the numbers the knowledge "
+        "already states")
+# 20260910_130331: requirementsAgent chose "a living hinge ... 0.8 mm (minimum
+# printable)", the gate suggested it back as a fix, and the replan fused the
+# lid to the box on a 0.8 mm web — rejected next round as a lid printed over
+# air. PROCESS_RULES, which requirementsAgent reads, said nothing about how a
+# printed hinge is made. The sentence added there invents no number: each one
+# is a second statement of a figure stated elsewhere, held to it here.
+from agents.design_knowledge import (  # noqa: E402
+    ASSEMBLY_FIT as _AFIT, PROCESS_RULES as _PR, PROPORTION_LIBRARY as _PL,
+    SIGNATURE_MOVES as _SMV)
+_hinge_rule = _PR[_PR.index("A HINGE ON A PRINTED PART"):]
+_hinge_rule = _hinge_rule[:_hinge_rule.index("  cnc")]
+check("PROCESS_RULES says how a printed hinge is made",
+      "KNUCKLES AND A PIN" in _hinge_rule and "SEPARATE parts" in _hinge_rule)
+check("  ...its pin Ø3–5 is the Hinge row's",
+      "pin Ø3–5" in _hinge_rule
+      and re.search(r"Hinge\s+pin Ø3–5", _PL) is not None)
+check("  ...its 0.35 per side is ASSEMBLY_FIT's free fit for a hinge pin",
+      "0.35 free" in _hinge_rule
+      and re.search(r"0\.35 mm\s+free fit — moves under load: a hinge pin", _AFIT)
+      is not None)
+check("  ...and its 3-and-2 knuckles are SIGNATURE_MOVES' 3 : 2",
+      "(3 on one, 2 on the other)" in _hinge_rule
+      and "knuckles alternating 3 : 2" in _SMV)
+
 raise SystemExit(report(min_checks=340))
