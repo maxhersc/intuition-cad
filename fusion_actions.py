@@ -3360,13 +3360,23 @@ if _gone:
         id="joint",
         purpose="Connect two parts with a stated MOTION — rigid, or a hinge, "
                 "slide, screw axis or ball.",
-        planner_note="This is the only way a design says a part MOVES. Two "
-                     "parts that merely touch are two parts that touch; a "
-                     "revolute joint is a hinge, a slider is a drawer, a "
-                     "cylindrical is a screw or a telescoping tube, rigid is "
-                     "two pieces bolted solid. State where the axis is and "
-                     "which way it points. Both parts must exist as "
-                     "components first — see `make_component`.",
+        # "a revolute joint is a hinge" was the note, and it is what a plan
+        # took at its word: 20260910_130331's first hinged-box plan filed a box
+        # and a flat lid, joined them revolute, and built no knuckle, no pin
+        # and no socket — the design gate rejected it for exactly that. This
+        # template adds construction points and a joint and NO body, so the
+        # note must not describe it as the hinge. `test_actions` pins the note
+        # against the template the way `loft`'s is pinned against its formula.
+        planner_note="This is the only way a design says a part MOVES — and "
+                     "it BUILDS NO MATERIAL. A revolute joint is the MOTION "
+                     "of a hinge, not the hinge: the knuckles, the pin and "
+                     "the socket it turns in are geometry the plan builds in "
+                     "its own steps, before the parts are filed. A slider is "
+                     "a drawer's motion, cylindrical a screw's or a "
+                     "telescoping tube's, rigid two pieces bolted solid. "
+                     "State where the axis is and which way it points. Both "
+                     "parts must exist as components first — see "
+                     "`make_component`.",
         expect="the joint appears in the state's joints list with this motion, "
                "and NEITHER part moves when it is added",
         tags=("assembly", "mechanism"),

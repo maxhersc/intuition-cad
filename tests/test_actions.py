@@ -3955,6 +3955,28 @@ check("the joint's origin is converted into each part's own space",
       "without subtracting the occurrence translation the two points do not "
       "coincide, and Fusion moves a part to make them")
 
+# A JOINT BUILDS NO MATERIAL, and the note has to say so. It read "a revolute
+# joint is a hinge", and 20260910_130331's first hinged-box plan took it at its
+# word: a box, a flat lid, a revolute joint, and no knuckle, pin or socket —
+# rejected by the design gate for having no hinge geometry at all. Pinned
+# against the TEMPLATE, the way loft's note is pinned against its own frustum
+# formula: while the template adds no body, the note must not claim one.
+from agents import design_knowledge  # noqa: E402
+_JOINT_MAKERS = ("extrudeFeatures", "revolveFeatures", "sweepFeatures",
+                 "loftFeatures", "combineFeatures", "patternFeatures")
+check("joint's template adds no body — construction points and a joint only",
+      not any(m in _joint_code for m in _JOINT_MAKERS),
+      "if it ever builds geometry, the note below may be relaxed")
+_jnote = fusion_actions.get("joint").planner_note
+check("  ...so its note says it BUILDS NO MATERIAL",
+      "BUILDS NO MATERIAL" in _jnote, _jnote[:120])
+check("  ...and no longer calls a revolute joint the hinge itself",
+      "revolute joint is a hinge" not in _jnote)
+check("  ...and ASSEMBLY_FIT, which planner and gate both read, says the same",
+      "A JOINT MAKES NOTHING YOU CAN PRINT" in design_knowledge.ASSEMBLY_FIT
+      and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_KNOWLEDGE
+      and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_REVIEW_RUBRIC)
+
 def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
     """Execute the template; `shift_mm` moves a part while the joint lands.
 
