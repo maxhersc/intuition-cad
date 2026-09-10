@@ -5335,8 +5335,14 @@ class _FaceList(list):
 
 def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
                      looks=("front", "top", "right"), flip_sketch=False,
-                     projected=4, projected_deletable=True, **over):
-    """Execute the template against a body whose faces look known ways."""
+                     projected=4, projected_deletable=True, void=False, **over):
+    """Execute the template against a body whose faces look known ways.
+
+    `void` leaves a SEALED cavity once the cut has run: one more shell, with
+    the genus unchanged — the live signature of a pocket cut into the wrong
+    face, which the volume, the genus and the body count all read as healthy.
+    """
+    _cut = {"done": False}
     args = {**SAMPLE["face_pocket"], **over}
     drawn = {"poly": [], "round": [], "circle": [], "reach": []}
     printed = []
@@ -5401,11 +5407,18 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             # GENUS_FN reads vertices first, so the sequence is pulled here and
             # the vertex count solved backwards from the genus wanted:
             # 2s - (v - e + 2f - l) = 2g with s=1, l=f gives v = e + 2 - 2g - f.
+            # Solved with the LIVE shell count, so a void changes the shells
+            # and not the genus — or the genus guard would catch it first and
+            # the shell guard would be tested by nothing.
             want = next(genera)
-            return types.SimpleNamespace(count=12 + 2 - 2 * want - len(faces))
+            return types.SimpleNamespace(
+                count=12 + 2 * self.shells.count - 2 * want - len(faces))
 
         edges = types.SimpleNamespace(count=12)
-        shells = types.SimpleNamespace(count=1)
+
+        @property
+        def shells(self):
+            return types.SimpleNamespace(count=2 if (void and _cut["done"]) else 1)
 
     # Set on the instance rather than in the class body: a class body does not
     # see the enclosing function's locals, so `faces = faces` there is a
@@ -5491,6 +5504,7 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             return ExtrudeInput()
 
         def add(self, _inp):
+            _cut["done"] = True
             return _Stub()
 
     root = _Stub()
@@ -7505,5 +7519,17 @@ check("face_pocket finds its face when Fusion reports it reversed",
 _o, _off, _p, _err = _run_angled(reversed_face=True)
 check("angled_cut reads a reversed built face as the face it is",
       _err is None, f"{_err}")
+
+# ...and a pocket cut into the WRONG face leaves a sealed void, which nothing
+# else here sees. Probed live on 2704.1.53: the raw-normal pick sent the
+# self-test's 'bottom' pocket into the front pocket's lower wall and cut a
+# 60 x 30 cavity inside the block — 99% of the volume, holes 0 -> 0, one body,
+# and the real underside untouched.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0), void=True)
+check("a pocket that leaves a SEALED void inside the part is refused",
+      isinstance(_err, ValueError) and "SEALED void" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+check("  ...and an ordinary pocket, same volume, still builds", _err is None,
+      f"{_err}")
 
 raise SystemExit(report(min_checks=1020))

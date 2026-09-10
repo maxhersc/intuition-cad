@@ -3939,9 +3939,18 @@ mentioned both, so a presence check passes on either wording.
   `profile_of` then refuses to guess — which is exactly right, and is why the
   action raised on all six directions. The projected curves are deleted before
   anything is drawn; the sketch then closes into the one profile the action
-  meant. All three faces of the self-test's block now cut at 100%, 100% and 99%
-  of their stated volume (the 99% is the corner rounding, which `area` does not
-  subtract).
+  meant. **The third of the self-test's three faces was not what it looked like,
+  and a live probe on 2026-09-10 found it.** The front and right pockets cut at
+  100% and 100%; the underside recess reported 99%, which this paragraph put
+  down to the corner rounding. The 99% is the rounding — but the recess was cut
+  into the WRONG FACE. The action picked faces by the raw plane normal, and an
+  extruded block's bottom face reports its plane's normal UP with
+  `isParamReversed` set, so the only face whose raw normal read down was the
+  front pocket's lower wall, which looks UP into the pocket. The recess was
+  sketched on that and cut a 60 × 30 cavity sealed inside the block: 99% of the
+  volume, holes 0 → 0, one body, and the real underside still at its full
+  6000 mm². See **What run 2's build met: a plate with no bottom** for the fix,
+  and the shell-count guard that now refuses a sealed void.
 - **`emboss_text` refused every label it was ever given.** A `SketchText` makes
   **no profiles at all** — after `texts.add` the sketch reports `profiles=0` and
   four curves, which are the boundary box of the multi-line placement rather
@@ -6599,7 +6608,40 @@ which nothing makes — correctly.
   `joint_limit` one was MISSED first: the test's joint_limit step quoted a
   joint name and so passed on the unfiled-name exemption rather than the guard.
 
-<!-- run 2 build results appended below -->
+### What run 2's build met: a plate with no bottom
+
+The builder took the 30-step plan as catalog actions from its first step —
+parameters, the body block, its shell, and the lid extruded at z 38–40 through
+`base_z_mm`, all four clean. Step 5, `shell_body` on the lid with `open_face:
+bottom`, answered *"'LidBlock' has no flat 'bottom' face to remove"*. The
+builder re-sent the identical action twice more, both refused as repeats, and
+the stall guard ended the build at 9 steps; the inspector then reported the
+lid sealed and the knuckles and pin never built — true, and all downstream of
+that one refusal. So none of the plan's six `[rod]` steps ran in the pipeline
+(the self-test had already run `rod` live, above). Cost, from `summary.txt`: 18
+calls, 487,444 tokens, 1596.8 s of model time, ended cancelled at geometry.
+
+**A plane's own normal is not the way a face looks**, and it took a live probe
+to say so rather than a guess. Two 60 × 60 × 2 plates in a scratch document on
+Fusion 2704.1.53, one sketched on xY and one off a z = 38 offset plane:
+
+| face | plane `normal.z` | `isParamReversed` | evaluator normal z |
+|---|---|---|---|
+| top | +1 | False | +1 |
+| bottom | **+1** | **True** | **−1** |
+
+The same on both plates. An extrude's bottom face lies on its sketch plane and
+keeps that plane's normal, pointing UP, with the face's parameterisation
+reversed — and the add-in's own state export had flipped it all along
+(`_overhang`), while `shell_body`, `face_pocket` and `angled_cut` read it raw
+and both cheatsheets taught the raw pick as RIGHT. `top` worked by luck: both
+caps then read +Z and the highest one is the top. All five now use the
+outward normal (plane normal, negated where `isParamReversed`), which the table
+shows is exactly Fusion's own evaluator normal. The stubs model a reversed
+face; each cheatsheet's taught `looks()` is executed on one rather than grepped
+for; 5 mutations fail.
+
+<!-- live verification appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 

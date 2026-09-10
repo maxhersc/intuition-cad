@@ -336,6 +336,19 @@ CATALOG_GROUPS = [
                  "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
                  "dia_mm": 3, "operation": "new"}),
     ]),
+    # ONE. 20260910_151335 extruded its lid plate from an offset plane
+    # (base_z 38) and shell_body answered that it had no flat bottom face,
+    # three times, until the build stalled. Probed live on 2704.1.53, an
+    # extruded plate's bottom face reports its PLANE's normal as +Z with
+    # isParamReversed set — on xY and on an offset plane alike — so this is
+    # the case the raw-normal pick could never meet.
+    ("a lid plate, extruded off the ground and shelled from below", 1, [
+        ("extrude_rectangle", {"body_name": "LidPlate", "length_mm": 60,
+                               "width_mm": 60, "height_mm": 6,
+                               "base_z_mm": 38}),
+        ("shell_body", {"body_name": "LidPlate", "wall_mm": 2,
+                        "open_face": "bottom"}),
+    ]),
     ("a stacked vessel: a body, a neck standing on it, joined", 1, [
         ("revolve_profile", {"body_name": "Bottle", "rim_dia_mm": 60,
                              "foot_dia_mm": 60, "height_mm": 199.3}),

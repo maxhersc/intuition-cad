@@ -4617,6 +4617,23 @@ if abs(abs(_reach) - {depth_mm}) > 0.05:
         f"the {face} face is not square to the direction it looks in — a "
         f"{depth_mm} mm cut into it measures {{_reach:.2f}} mm along the "
         f"sketch. This action cuts perpendicular to a flat face")
+
+
+# A POCKET CUT FROM A SURFACE CANNOT LEAVE A SEALED VOID. Probed live on
+# 2704.1.53: with the face picked by its raw plane normal, the self-test's
+# 'bottom' pocket on a block chose the front pocket's LOWER wall — a face
+# looking up, whose raw normal reads down — and cut a 60 x 30 cavity sealed
+# inside the part. It reported 99% of the volume, holes 0 -> 0 and one body,
+# and the real underside kept its full area. A void is an inner SHELL, and
+# that count is the one thing that tells the two apart. Unreadable -> skipped.
+def _shells(b):
+    try:
+        return b.shells.count
+    except Exception:
+        return None
+
+
+shells_before = _shells(body)
 inp = root.features.extrudeFeatures.createInput(
     prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
 inp.setDistanceExtent(False, val_mm(_reach))
@@ -4654,6 +4671,15 @@ if removed < 0.6 * expected:
         f"the pocket removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
         f"it describes, so most of it is cutting air — it hangs off the edge "
         f"of the {face} face. Shrink it or move it onto solid material")
+shells_after = _shells(body)
+if (isinstance(shells_before, int) and isinstance(shells_after, int)
+        and shells_after > shells_before):
+    raise ValueError(
+        f"the pocket left a SEALED void inside {body_name} (shells "
+        f"{{shells_before}} -> {{shells_after}}): it was cut from a face inside "
+        f"the material, not from the {face} surface, so the part measures as "
+        f"cut and nothing shows on the outside. Check which face looks {face} "
+        f"at ({center_x_mm}, {center_y_mm}, {center_z_mm})")
 ''',
     ),
     Action(
