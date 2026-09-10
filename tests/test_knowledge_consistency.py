@@ -1045,4 +1045,26 @@ for _fam, _ratio in (("Vase", NECKED[1]), ("Tumbler / cup", TALL[0])):
           not _lo * (1 - _margin) <= _ratio <= _hi * (1 + _margin))
 
 
+section("the planner's MODELING ORDER files parts after finishing, as "
+        "CONSTRUCTION_STRATEGY says")
+# The numbered order the planner is told to "follow" ended at "FINISHING —
+# fillets and chamfers LAST" and never mentioned filing a part, while
+# CONSTRUCTION_STRATEGY said "file parts LAST OF ALL". 20260910_130331's first
+# hinged-box plan followed the numbered list: it filed at steps 6-7 and
+# filleted at 10 — a step that cannot run, since make_component moves the body
+# out of the root where every fillet looks. Two statements of one rule, and
+# the one the planner was told to follow was the one that was wrong.
+from agents import designPlannerAgent as _dpa  # noqa: E402
+from agents.design_knowledge import CONSTRUCTION_STRATEGY as _CS  # noqa: E402
+_order = _dpa.INSTRUCTIONS[_dpa.INSTRUCTIONS.index("MODELING ORDER"):]
+check("MODELING ORDER carries an ASSEMBLY step",
+      "7. ASSEMBLY" in _order)
+check("  ...and it comes AFTER the finishing step",
+      "6. FINISHING" in _order
+      and _order.index("6. FINISHING") < _order.index("7. ASSEMBLY"))
+check("  ...which is the order CONSTRUCTION_STRATEGY states",
+      "file parts LAST OF ALL" in _CS and "break the edges LAST" in _CS)
+check("  ...and finishing is no longer called the literal last step of a plan",
+      "whose last step is not a finishing pass" not in _dpa.INSTRUCTIONS)
+
 raise SystemExit(report(min_checks=340))

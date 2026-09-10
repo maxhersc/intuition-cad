@@ -2773,25 +2773,81 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
     return findings
 
 
+#: Catalog collections that put material on or take it off. An assembly action
+#: whose template touches none of them moves no material.
+_MATERIAL_FEATURES = ("extrudeFeatures", "revolveFeatures", "sweepFeatures",
+                      "loftFeatures", "combineFeatures", "shellFeatures",
+                      "filletFeatures", "chamferFeatures", "holeFeatures",
+                      "PatternFeatures", "patternFeatures")
+
+
+def _moves_no_material() -> set[str]:
+    """Assembly actions that file, joint or bound parts and build nothing.
+
+    DERIVED FROM THE CATALOG, the rule `_root_scoped_actions` follows: the
+    `assembly` tag alone is not enough, because `pin_socket` carries it and
+    extrudes a pin and bores a socket — finishing has to follow that one.
+    """
+    return {a.id for a in fusion_actions.ACTIONS
+            if "assembly" in a.tags
+            and not any(m in a.template for m in _MATERIAL_FEATURES)}
+
+
+#: The same steps written in PROSE: filing a part, stating a joint, bounding
+#: it. Read only on TRAILING lines after the last finishing step, and only to
+#: make the "not the last step" note QUIETER — so a word too many costs a note
+#: that would have told a correct plan to do the wrong thing, and a word too few
+#: leaves that note in place. `join` and `pin` are deliberately not read as
+#: geometry here: a joint step routinely says "about the pin axis".
+_ASSEMBLY_PROSE = re.compile(
+    r"\bmake[_ ]component\b|\bcomponent\b|\bjoint[_ ]limit\b"
+    r"|\b(?:revolute|slider|rigid|cylindrical|ball|hinge)\s+joint\b", re.I)
+_GEOMETRY_PROSE = re.compile(
+    r"\b(?:extrude|revolve|sweep|loft|shell|cut|hole|pocket|bore|combine|"
+    r"pattern|boss|groove|emboss)\w*", re.I)
+
+
+def _assembly_only(line: str) -> bool:
+    """A step that files, joints or bounds parts and puts no material down."""
+    named = set(fusion_actions.actions_named(line))
+    if named:
+        return named <= _moves_no_material()
+    return bool(_ASSEMBLY_PROSE.search(line)) and not _GEOMETRY_PROSE.search(line)
+
+
 def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     findings: list[Finding] = []
     if not steps.strip():
         return findings
 
+    # FINISHING IS LAST ON THE GEOMETRY, NOT LAST IN THE PLAN. Filing a part
+    # with make_component moves its bodies out of the root, where every fillet
+    # and chamfer action looks for them, so an assembly plan has to break its
+    # edges BEFORE it files, joints and bounds its parts. Reading the literal
+    # last line told exactly that plan to move its finishing after the filing —
+    # into a step that cannot run — and 20260910_130331's first hinged-box plan
+    # was written in that order. Trailing steps that move no material are
+    # skipped; one that does (a hole, a pin_socket) still has to come first.
+    lines = steps.strip().splitlines()
+    while len(lines) > 1 and _assembly_only(lines[-1]):
+        lines.pop()
+
     if not _FINISHING.search(steps):
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
-            "that a plan whose last step is not a finishing pass is incomplete, "
-            "and an all-sharp model is the loudest signal a part was machine-"
-            "generated. Add a final fillet/chamfer step naming edges and radii.",
+            "that a plan with no finishing pass is incomplete, and an "
+            "all-sharp model is the loudest signal a part was machine-"
+            "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif not _FINISHING.search(steps.strip().splitlines()[-1]):
+    elif not _FINISHING.search(lines[-1]):
         findings.append(Finding(
             "D1",
-            "The plan breaks edges, but not in its LAST step. Finishing runs "
-            "after every additive and subtractive feature or it is consumed by "
-            "the ones that follow it.",
+            "The plan breaks edges, but not in its last GEOMETRY step. "
+            "Finishing runs after every additive and subtractive feature or it "
+            "is consumed by the ones that follow it. (Filing parts, joints and "
+            "joint limits come AFTER it — they move no material, and a fillet "
+            "written after a part is filed cannot find its body.)",
             blocking=False))
 
     if fam is not None and fam.vessel and not _HOLLOW.search(steps):

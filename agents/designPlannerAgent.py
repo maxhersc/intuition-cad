@@ -257,9 +257,14 @@ MODELING ORDER (follow this sequence)
    base body (a join-operation extrude, or a combine afterwards) so the part
    ends up as ONE body, not several touching ones.
 5. SUBTRACTIVE features — holes, slots, pockets, as cut-extrudes.
-6. FINISHING — fillets and chamfers LAST. This step is mandatory: state which
-   edges and what radii. A plan whose last step is not a finishing pass is an
-   incomplete plan.
+6. FINISHING — fillets and chamfers LAST ON THE GEOMETRY. This step is
+   mandatory: state which edges and what radii. A plan with no finishing pass
+   is an incomplete plan.
+7. ASSEMBLY — only for an object made of several parts, and only AFTER every
+   piece's geometry, including its finishing, is done: file each part with
+   [make_component], then [joint], then [joint_limit]. Filing moves a body out
+   of the root, where every geometry action looks for it, so a fillet or a cut
+   written after the part is filed is a step that cannot run.
 
 Do NOT plan materials — a later stage chooses and applies them.
 

@@ -259,6 +259,46 @@ mid = check_plan(plan(steps=["1. parameters", "2. revolve", "3. fillet the rim",
 check("finishing that is not the LAST step is a note, not a block",
       "D1" in advisory(mid) and "D1" not in blocking(mid))
 
+# FINISHING IS LAST ON THE GEOMETRY, NOT LAST IN THE PLAN. An assembly files
+# its parts after breaking their edges, because make_component moves a body
+# out of the root where every fillet looks. Reading the literal last line told
+# a correct assembly plan to move its fillet after the filing — into a step
+# that cannot run. 20260910_130331's first hinged-box plan was in that order.
+_finish = no_finish + ["4. [fillet_edges] fillet the rim R1"]
+_marked_asm = check_plan(plan(steps=_finish + [
+    "5. [make_component] file 'Lid' as part 'LidPart'",
+    "6. [joint] revolute joint between 'LidPart' and 'BoxPart' along X",
+    "7. [joint_limit] bound 'LidHinge' to 0-110 deg"]))
+check("filing, jointing and bounding AFTER the finishing pass is not a D1",
+      "D1" not in advisory(_marked_asm) + blocking(_marked_asm),
+      str([f.text[:80] for f in _marked_asm if f.code == "D1"]))
+# The run's own prose, verbatim in shape — no markers at all.
+_prose_asm = check_plan(plan(steps=_finish + [
+    "5. Make component: convert 'LidBody' to component 'LidComp'.",
+    "6. Create revolute joint: axis along X-axis through point (0, 0, 43) "
+    "connecting BaseComp and LidComp, allowing rotation about hinge line.",
+    "7. Apply joint limit: restrict revolute joint to 0 to 120 deg open."]))
+check("  ...and the same steps written in prose are not one either",
+      "D1" not in advisory(_prose_asm) + blocking(_prose_asm),
+      str([f.text[:80] for f in _prose_asm if f.code == "D1"]))
+_hole_after = check_plan(plan(steps=_finish + [
+    "5. [make_component] file 'Lid' as part 'LidPart'",
+    "6. [hole] drill a Ø4 hole through 'Lid'"]))
+check("  ...but GEOMETRY after the finishing pass still is, filed or not",
+      "D1" in advisory(_hole_after))
+_prose_geom = check_plan(plan(steps=_finish + [
+    "5. Cut a Ø4 hole through the lid component for the hinge pin."]))
+check("  ...and a prose step that names a component but CUTS still is",
+      "D1" in advisory(_prose_geom))
+_pin_after = check_plan(plan(steps=_finish + [
+    "5. [pin_socket] a Ø4 pin on 'Box' into a socket in 'Lid'"]))
+check("  ...and pin_socket is geometry, though it is tagged assembly",
+      "D1" in advisory(_pin_after))
+check("the no-material set is DERIVED, and excludes the one that builds",
+      design_checks._moves_no_material()
+      == {"make_component", "unfile_component", "joint", "joint_limit"},
+      str(sorted(design_checks._moves_no_material())))
+
 section("D4 — a vessel that no step hollows")
 check("a mug with no shell step is blocked", "D4" in blocking(check_plan(
     plan(steps=["1. parameters", "2. revolve", "3. fillet the rim"]))))
