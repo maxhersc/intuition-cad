@@ -3879,6 +3879,8 @@ if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
                      "a body — a knuckle along a hinge edge, a boss on a side. "
                      "`cut` bores it into one — the hole a pin turns in, at "
                      "the pin's diameter plus twice ASSEMBLY_FIT's clearance. "
+                     "A knuckle is TWO rods: a `join` at its OUTER diameter, "
+                     "then a `cut` through it at the bore. "
                      "State the axis, the centre of the START face, the length "
                      "it runs in the POSITIVE direction of that axis, and the "
                      "diameter.",

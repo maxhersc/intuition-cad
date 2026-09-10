@@ -1092,5 +1092,17 @@ check("  ...its 0.35 per side is ASSEMBLY_FIT's free fit for a hinge pin",
 check("  ...and its 3-and-2 knuckles are SIGNATURE_MOVES' 3 : 2",
       "(3 on one, 2 on the other)" in _hinge_rule
       and "knuckles alternating 3 : 2" in _SMV)
+# 20260910_151335's first plan drew its knuckles at Ø4.7 — the BORE a Ø4 pin
+# needs at 0.35 per side — as a solid rod, with no bore cut and no join to its
+# part, and neither the gate's arithmetic nor its reviewer noticed. A knuckle
+# is a boss round the pin, and the knowledge already states the boss rule.
+check("  ...and a knuckle is a boss at the boss rule's OD = 2 × its bore",
+      "OD = 2 × its bore, the boss rule" in _hinge_rule
+      and re.search(r"boss OD = 2 × ID", _PL) is not None)
+import fusion_actions as _fa  # noqa: E402
+check("  ...which rod's planner note builds as a join at the OD and a cut "
+      "at the bore",
+      "A knuckle is TWO rods: a `join` at its OUTER diameter, then a `cut` "
+      "through it at the bore" in _fa.get("rod").planner_note)
 
 raise SystemExit(report(min_checks=340))

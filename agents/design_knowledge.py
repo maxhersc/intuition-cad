@@ -806,7 +806,10 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     closed on one is a flat plate overhanging air. Print the box and the lid
     as SEPARATE parts: knuckles on each along the hinge edge, alternating
     (3 on one, 2 on the other), a pin Ø3–5 through all of them with 0.35 free
-    fit per side in the bores, the lid printed flat on its own face.
+    fit per side in the bores, the lid printed flat on its own face. Each
+    knuckle is a boss round the pin — OD = 2 × its bore, the boss rule —
+    JOINED to its part, with the bore cut through it; a knuckle drawn at the
+    bore's own diameter has no wall and leaves nothing for the pin to turn in.
   cnc
     Every internal vertical corner needs a radius ≥ 3 (an end mill cannot cut
     a sharp inside corner) — designing one in is a manufacturing error.
