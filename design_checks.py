@@ -1044,6 +1044,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _marker_coverage_findings(plan)
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
+    findings += _joint_order_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -1168,6 +1169,42 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     return findings
 
 
+def _joint_order_findings(plan: dict | None) -> list[Finding]:
+    """A [joint] or [joint_limit] step before any part has been filed.
+
+    `joint` connects two COMPONENTS and `joint_limit` bounds a joint that
+    already exists, and both refuse while the parts are still loose bodies in
+    the root. 20260910_181603's second plan jointed the pin to the base and
+    the lid to the base at steps 10-11 and filed the parts at 14-15, and the
+    gate's arithmetic returned nothing on it. The claim is certain — it follows
+    from what the actions accept — and the tier is ADVISORY for the reason
+    every assembly check here is: two assembly runs are the whole record.
+    Scoped to marked steps, since only a marker says which action a step runs.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    filed = False
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if "make_component" in named:
+            filed = True
+            continue
+        early = sorted(named & {"joint", "joint_limit"})
+        if early and not filed:
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{early[0]}] before any part is filed. A "
+                f"joint connects two COMPONENTS, and every part is still a loose "
+                f"body in the root until a [make_component] step files it — so "
+                f"this step cannot run. File the parts first, then joint them, "
+                f"then bound the joint (MODELING ORDER step 7).",
+                blocking=False))
+    return findings
+
+
 #: Actions that CREATE a solid, derived from the catalog's own tags rather than
 #: written out here — the rule `_root_scoped_actions` already follows, for its
 #: reason: an action added later is covered the day it lands, and one renamed
@@ -1255,10 +1292,14 @@ def _slot_value_words() -> set[str]:
     return words
 
 
-#: A quoted name a step introduces as the body it PRODUCES: after an arrow, or
-#: after "as", optionally through "body"/"solid" and a few determiners.
+#: A quoted name a step introduces as the body it PRODUCES. After an ARROW,
+#: whatever words sit between: the record writes "-> hollow bottle 'Bottle'"
+#: (20260820_170655), and a tighter form reported that as a body no step makes
+#: in both of that run's plans. After "as" it stays tight — "as" is ordinary
+#: English, and "as well as 'Lid'" is not a result.
 _STEP_RESULT = re.compile(
-    r"(?:→|->|\bas\b)\s*(?:(?:a|an|one|the|new|single|fixed|moving)\s+)*"
+    r"(?:→|->)[^'\"`\n]*['\"`]([A-Z][\w .\-]*)['\"`]"
+    r"|\bas\s+(?:(?:a|an|one|the|new|single|fixed|moving)\s+)*"
     r"(?:body\s+|solid\s+)?['\"`]([A-Z][\w .\-]*)['\"`]", re.I)
 
 
@@ -1346,7 +1387,7 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
         # step, not read by it. `combine` can name its result now, and
         # 20260910_181603's first plan wrote exactly that for two joins that
         # nothing used afterwards; this reported both as bodies no step made.
-        results = set(_STEP_RESULT.findall(line))
+        results = {arrow or as_ for arrow, as_ in _STEP_RESULT.findall(line)}
         for word in sorted(set(words)):
             if word in elsewhere or word in results or word.lower() in not_bodies:
                 continue

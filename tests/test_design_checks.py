@@ -2686,6 +2686,43 @@ for _join in ("3. [combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckl
     check(f"a combine's own RESULT is not a body no step makes: {_join[14:60]!r}",
           not [f for f in _res if _NOBODY in f.text],
           str([f.text[:90] for f in _res if _NOBODY in f.text]))
+# ...and a result named after a DESCRIPTION is one too. 20260820_170655 wrote
+# "[shell_body] Shell 'Outer' ... -> hollow bottle 'Bottle'" in both of its
+# plans, and a pattern that allowed only determiners between the arrow and the
+# name reported 'Bottle' as a body no step makes — the only two firings in the
+# record besides run 20260910_151335's real phantom knuckles.
+check("  ...nor is a result named after a description — the record's 'Bottle'",
+      not [f for f in check_plan(plan(steps=[
+          "1. [revolve_profile] the body -> body 'Outer'",
+          "2. [shell_body] Shell 'Outer' removing the top face -> hollow "
+          "bottle 'Bottle'."])) if _NOBODY in f.text])
+
+# A JOINT CONNECTS COMPONENTS, SO IT CANNOT COME BEFORE THE PARTS ARE FILED.
+# 20260910_181603's second plan jointed at steps 10-11 and filed at 14-15, and
+# the gate's arithmetic returned nothing. Driven through check_plan, so the
+# call site is part of what is tested.
+_EARLY = "before any part is filed"
+_jo = check_plan(plan(steps=_MAKE_LID + [
+    "3. [joint] rigid joint between 'HingePin' and 'Base'",
+    "4. [joint] revolute joint between 'Lid' and 'Base' along X",
+    "5. [make_component] file 'Base' as component 'BasePart'",
+    "6. [make_component] file 'Lid' as component 'LidPart'"]))
+check("a [joint] step before any part is filed is reported, once per step",
+      len([f for f in _jo if _EARLY in f.text]) == 2,
+      str([f.text[:80] for f in _jo if f.code == "D9"]))
+check("  ...advisory, like every assembly check",
+      all(not f.blocking for f in _jo if _EARLY in f.text))
+check("  ...and a [joint_limit] before filing is reported too",
+      any(_EARLY in f.text and "[joint_limit]" in f.text for f in check_plan(
+          plan(steps=_MAKE_LID + ["3. [joint_limit] limit the hinge to 110 deg",
+                                  "4. [make_component] file 'Lid' as 'LidPart'"]))))
+check("  ...while file, joint, joint_limit in that order is silent",
+      not [f for f in check_plan(plan(steps=_MAKE_LID + [
+          "3. [make_component] file 'Lid' as component 'LidPart'",
+          "4. [joint] revolute joint between 'LidPart' and 'BasePart'",
+          "5. [joint_limit] limit the revolute joint to 0-110 deg"]))
+           if _EARLY in f.text])
+
 check("  ...while a body no step makes, read by a step, still is",
       any("'Ghost'" in f.text and _NOBODY in f.text for f in check_plan(plan(
           steps=_MAKE_LID + ["3. [fillet_edges] round 'Ghost' R2"]))))
