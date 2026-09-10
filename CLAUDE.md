@@ -6641,7 +6641,29 @@ shows is exactly Fusion's own evaluator normal. The stubs model a reversed
 face; each cheatsheet's taught `looks()` is executed on one rather than grepped
 for; 5 mutations fail.
 
-<!-- live verification appended below -->
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10, on the final templates
+
+`python fusion_selftest.py` after every fix in this section: every group passes
+except the 2 checks `pattern_rectangular` has always failed on this
+installation. Three of the groups are this work's, and each is the case that
+used to fail:
+
+| group | declares | result |
+|---|---|---|
+| a lid plate extruded at `base_z_mm` 38, shelled from below — run 2's own failure | 1 body | pass |
+| a hinge: knuckle joined, bore cut, pin free in it — `rod` | 2 bodies | pass |
+| a stacked vessel, joined, renamed, then shelled under the new name — `result_name` | 1 body | pass |
+
+**And the Case group's underside recess, measured directly** in a scratch
+document, because the self-test only counts bodies. With the outward-normal
+pick, the real bottom face at z = 0 reads **4221.5 mm²** — 6000 less the
+recess's 1778.5 — the recess floor at z = 4 faces down, and the shell count is
+1. Under the old pick the same face read **6000.0** after the "99%" pocket.
+The volume removed was **7114.2 mm³ both times**, which is the whole reason
+nothing had ever noticed: the one number every cut guard reads is identical for
+a recess on the underside and a cavity sealed inside the part.
+
+<!-- run 3 results appended below -->
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
