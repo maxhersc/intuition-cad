@@ -6349,6 +6349,130 @@ a prompt goes stale silently, and this file already records a builder told the
 catalog *"covers six operations"* after it had thirteen. All three mutations
 fail `tests/test_contracts.py`.
 
+## The first assembly anyone asked for — 20260910_130331, "a small hinged box with a lid that opens"
+
+`CONSTRUCTION_STRATEGY` and `_STRATEGY_LADDER` landed 2026-09-05 and no run had
+ever exercised either on an object that needed taking apart: every plan in the
+record (80 of them, median 6 steps, range 3–12) is a vessel, a cube, a coaster
+or a lemon squeezer, and **none had ever named `[make_component]` or
+`[joint]`**. So this run was chosen to be the first, on the configuration the
+ledger already favours (`nvidia/nemotron-3-super-120b-a12b` +no_think), with
+the brief answered — when `requirementsAgent` paused for a size — as a user
+would: 80 × 60 × 45 mm, earrings and small jewellery, 3D printed.
+
+**The planner DID reach for the decomposition vocabulary**, which is the half
+of the question that had never been measured: its first plan filed a box and a
+lid as two components, joined them revolute, and bounded the joint at 120°.
+Three plans later it had built something else entirely, and every step of how
+it got there is a mechanism in this repo telling it something false or telling
+it nothing. Five causes, each found in the run's own log and each fixed at the
+root rather than at a threshold.
+
+### A joint builds no material, and the catalog said it was the hinge
+
+`joint`'s planner note read *"a revolute joint is a hinge"*. Its template adds
+two construction points and a Fusion joint and **no body**. The first plan took
+the note at its word: a box, a flat lid, a revolute joint — and no knuckle, no
+pin, no socket. The design gate's model half rejected it for exactly that
+(*"No hinge geometry is present"*), and **`check_plan` returned one advisory
+note about an empty `archetype` and nothing else.** This is the defect class
+this file already records for `revolve_curved_profile` and `loft` — a note
+promising more than its template builds, with no failure when the promise is
+taken up — found on the assembly side for the first time. The note and
+`ASSEMBLY_FIT` now say a joint is the MOTION and the hinge is geometry with its
+own steps, and `test_actions` pins the note against the template the way loft's
+is pinned against its frustum formula: while the template adds no body, the
+note may not claim one.
+
+### The planner's numbered order contradicted CONSTRUCTION_STRATEGY, and the gate enforced the wrong one
+
+`designPlannerAgent`'s MODELING ORDER — the list it is told to "follow" — ended
+at *"FINISHING — fillets and chamfers LAST"* and never mentioned filing a part.
+`CONSTRUCTION_STRATEGY` says *"file parts LAST OF ALL"*, because
+`make_component` moves a body out of the root where every fillet looks. The
+first plan followed the numbered list: filed at steps 6–7, filleted at 10 — a
+step that cannot run. Worse, `_step_findings`' D1 note read the literal last
+line of a plan, so a CORRECTLY ordered assembly plan (fillet, then file, joint,
+limit) was told to move its finishing after the filing, and since a replan now
+sees the gate's notes with the instruction to fix rather than weigh them, that
+advice would have been acted on. The order now carries a step 7 for assembly
+after finishing, and the note skips trailing steps that move no material —
+**derived from the catalog** (assembly-tagged actions whose templates call no
+feature collection), because the tag alone would include `pin_socket`, which
+extrudes a pin and bores a socket and so still has to come before the fillet.
+Prose steps are read too, and only ever to make the note quieter; a prose step
+that names a component and CUTS still counts as geometry. 5 mutations fail
+`test_design_checks`, including that last one, which was missed on the first
+pass.
+
+### Three agents reached for a printed living hinge, because nothing said how a printed hinge is made
+
+`requirementsAgent` chose *"a living hinge ... 0.8 mm (minimum printable)"*,
+the gate's first rejection offered it back as one of two fixes, and the replan
+fused the lid to the box on a 0.8 mm web — rejected the next round as a lid
+printed over air, and answered in the third plan by adding a print
+orientation to the stance while every step stayed the same design.
+`PROCESS_RULES`, which `requirementsAgent` reads, had no word about hinges; it
+now says a printed hinge is knuckles and a pin, and **invents no number** —
+pin Ø3–5 is the Hinge row's, 0.35 per side is `ASSEMBLY_FIT`'s free fit "for a
+hinge pin", and 3 : 2 knuckles is `SIGNATURE_MOVES`' hinge move.
+`test_knowledge_consistency` holds each to the figure it repeats; all 4
+mutations fail.
+
+### And nothing in the catalog could lie on its side
+
+Asking for knuckles and a pin is knowledge that asks a planner for something
+nothing can make, which this file calls worse than silence — **every
+body-maker sketched on xY and ran up Z, or revolved about Z**. `rod` is a
+cylinder along X, Y or Z from a stated start point, as a new body, a join or a
+cut: a hinge pin, a knuckle, an axle, a dowel, a bore through a side. It
+MEASURES the two things the catalog has paid for assuming — which side of the
+base plane an offset lands on (it rebuilds the plane on the side that holds the
+start point) and which way +axis runs along the sketch (`face_pocket`'s
+live-verified idiom) — and checks its own length, direction, section, name and
+body count. 14 mutations fail `test_actions`; the stub models an offset normal
+pointing the other way, a Fusion that extrudes backwards, and a thinner
+section than asked for, since a template guard no test can trip is a branch no
+test can fail on.
+
+### `combine` had no way to name its result, and plans always give it one
+
+Found in the record rather than this run, and it is decomposition's own
+failure: **13 of the 21 `[combine]` steps in the logged record** write "join
+'Base' and 'Cup' into one body 'BaseCup'", 9 of those names are used by a later
+step, and the template left the survivor called 'Base'. `20260905_205055`
+batched that combine with a `clear_void` on 'BaseCup', died on `no body named
+'BaseCup'`, and spent its next step hand-writing a rename; `20260827_133857`
+and `20260818_183101` hand-renamed too. `result_name` renames the survivor and
+reads the name back, refusing a name another body holds before assigning it,
+since Fusion disambiguates silently. The stacked-vessel self-test group now
+names its result and SHELLS it under that name, so a rename that only printed
+success fails the group. 5 mutations fail `test_actions`.
+
+### What the run showed and this did not fix
+
+- **The gate's model half did all the catching.** Two rejections, both real,
+  both beyond any arithmetic here — this file records 12 of 12 approvals
+  before the first rejection, and on the first assembly it found the missing
+  hinge and the overhang. What that says about the reviewer is one run; what
+  it says about `check_plan` is sharper: on a hinged box it has nothing to
+  measure.
+- **Every assembly check is scoped to marked steps, and the first assembly plan
+  carried no markers.** Eleven steps of prose, where every plan from
+  `20260821_121808` onward had marked every step. `_filing_order_findings`,
+  `_body_order_findings` and `_assembly_findings` were therefore silent on the
+  file-then-fillet ordering they exist to catch. Not changed: reading
+  "Make component: convert 'X'" out of prose is the vocabulary guess this file
+  has reverted before, and one unmarked plan is one plan.
+- **`_mechanism_findings` was silenced by the word "hinge" on a plan that
+  unions every piece into one body.** Plans 2 and 3 join base, lid and web into
+  'Box'; the brief asks for a lid that opens; `_DECOMPOSED` carries "hinge"
+  and "clearance", both in the plan. That is the wide-on-purpose silencing
+  vocabulary working as designed — a living hinge IS one body — so the fix
+  went upstream into the knowledge instead of into the detector.
+
+<!-- live results appended below -->
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I
