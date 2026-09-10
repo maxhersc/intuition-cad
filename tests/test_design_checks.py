@@ -318,6 +318,18 @@ check("a 20 mm opening is blocked", "D3" in blocking(check_plan(
 # minimum on BOTH readings, so this case has to stay silent.
 check("a 35 mm opening is NOT blocked — it is a valid depth for two fingers",
       not blocking(check_plan(plan(params=[("handle_opening", 35)]))))
+# A FINGER NOTCH IS NOT AN OPENING. 20260910_181603's first plan carried
+# finger_notch_radius 2 and finger_notch_depth 5 — a thumb recess on the lid —
+# and the bare word `finger` read both as openings fingers pass through: the
+# only two BLOCKING firings of this check in the whole record, and the gate
+# then told the planner to cut the notch 25 mm deep into a 2 mm lid.
+for _name, _v in (("finger_notch_radius", 2), ("finger_notch_depth", 5),
+                  ("thumb_notch_depth", 3)):
+    check(f"a {_name} of {_v} mm is a recess, not an opening — no D3",
+          "D3" not in blocking(check_plan(plan(params=[(_name, _v)]))))
+for _name in ("finger_gap", "finger_loop_dia"):
+    check(f"  ...while a {_name} of 18 mm still is an opening, and blocks",
+          "D3" in blocking(check_plan(plan(params=[(_name, 18)]))))
 check("a handle SECTION is not mistaken for an opening",
       not blocking(check_plan(plan(params=[("handle_section", 11)]))))
 
@@ -2659,6 +2671,24 @@ check("  ...and an unquoted edit after the part is unfiled again",
       not [f for f in check_plan(order(
           BUILD, FILE_, "3. [unfile_component] dissolve BaseUnit",
           "4. [fillet_edges] round the top edges R2")) if _NO_NAME in f.text])
+
+# A COMBINE THAT NAMES ITS RESULT MAKES THAT BODY. 20260910_181603's first plan
+# wrote "[combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckle'" and
+# nothing used the result afterwards; _body_order_findings reported the RESULT
+# as a body no step makes, which is backwards — the gate's reviewer read the
+# same line correctly, as a result left dangling.
+_MAKE_LID = ["1. [extrude_rectangle] the lid slab -> body 'Lid'",
+             "2. [rod] the lid knuckle -> body 'LidKnuckle'"]
+_NOBODY = "no other step in this plan mentions one by that name"
+for _join in ("3. [combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckle'.",
+              "3. [combine] join 'LidKnuckle' into 'Lid' as 'Hinged'"):
+    _res = check_plan(plan(steps=_MAKE_LID + [_join]))
+    check(f"a combine's own RESULT is not a body no step makes: {_join[14:60]!r}",
+          not [f for f in _res if _NOBODY in f.text],
+          str([f.text[:90] for f in _res if _NOBODY in f.text]))
+check("  ...while a body no step makes, read by a step, still is",
+      any("'Ghost'" in f.text and _NOBODY in f.text for f in check_plan(plan(
+          steps=_MAKE_LID + ["3. [fillet_edges] round 'Ghost' R2"]))))
 # The action list is DERIVED from the catalog rather than written out here, so
 # an action added later is covered the day it lands and one renamed cannot
 # leave a stale name behind.

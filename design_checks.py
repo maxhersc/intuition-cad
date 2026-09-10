@@ -202,7 +202,16 @@ _MULTI_BODY = re.compile(
 #: "handle" and "clearance" are excluded on purpose — a handle_section is the
 #: rod's thickness, not its opening, and flagging it would be the exact
 #: misreading HUMAN_FACTORS warns about.
-_OPENING_PARAM = re.compile(r"opening|finger|grip_gap|clear_gap", re.I)
+#: `finger` ALONE is not an opening, the lesson A GRIP IS NOT A LOOP records
+#: for `grip`: it names where a finger goes, and a notch or a thumb recess is a
+#: place a fingertip PRESSES rather than a gap fingers pass through. Replayed
+#: over the record, this pattern matched 8 parameters: 6 real openings, all at
+#: or above the floor, and run 20260910_181603's `finger_notch_radius` (2) and
+#: `finger_notch_depth` (5) — the only two BLOCKING firings in the record, both
+#: wrong. The gate then told the planner to cut that notch 25 mm deep into a
+#: 2 mm lid. A finger word counts only with an opening noun attached.
+_OPENING_PARAM = re.compile(
+    r"opening|finger_(?:gap|loop|hole|clear)|grip_gap|clear_gap", re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Parameters naming the INSIDE of a vessel — the dimension that decides
 #: whether it works, and the one no logged plan has ever stated. An interior
@@ -1246,6 +1255,13 @@ def _slot_value_words() -> set[str]:
     return words
 
 
+#: A quoted name a step introduces as the body it PRODUCES: after an arrow, or
+#: after "as", optionally through "body"/"solid" and a few determiners.
+_STEP_RESULT = re.compile(
+    r"(?:→|->|\bas\b)\s*(?:(?:a|an|one|the|new|single|fixed|moving)\s+)*"
+    r"(?:body\s+|solid\s+)?['\"`]([A-Z][\w .\-]*)['\"`]", re.I)
+
+
 def _body_order_findings(plan: dict | None) -> list[Finding]:
     """A step that works on a body no earlier step ever mentions.
 
@@ -1325,8 +1341,14 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
             continue
         elsewhere = "\n".join(lines[:index - 1] + lines[index:])
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        # A name the step introduces as its RESULT — "join 'Tool' into
+        # 'Target' → body 'Result'", or "... as 'Result'" — is made by the
+        # step, not read by it. `combine` can name its result now, and
+        # 20260910_181603's first plan wrote exactly that for two joins that
+        # nothing used afterwards; this reported both as bodies no step made.
+        results = set(_STEP_RESULT.findall(line))
         for word in sorted(set(words)):
-            if word in elsewhere or word.lower() in not_bodies:
+            if word in elsewhere or word in results or word.lower() in not_bodies:
                 continue
             findings.append(Finding(
                 "D9",
