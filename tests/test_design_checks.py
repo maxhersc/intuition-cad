@@ -2623,6 +2623,42 @@ check("a single-part plan is untouched by it",
       not [f for f in check_plan(plan()) if "already filed" in f.text])
 check("it never blocks — the tier is set by the record, not by confidence",
       "D9" not in blocking(check_plan(order(BUILD, FILE_, EDIT))))
+
+# THE QUOTED-NAME RULE IS BLIND TO "the body and lid". 20260910_151335's second
+# plan filed all three parts at steps 18-20, then cut a pocket "on the bottom
+# face of the body" and filleted "the body and lid" at 24-25, and this check
+# returned nothing. Replayed over the record's 85 plans, the extension fires on
+# that run's two assembly plans only — three real steps, nothing else.
+_NO_NAME = "names no body that is still in the root"
+_blind = check_plan(order(
+    BUILD, FILE_,
+    "3. [cut_pocket] cut a pocket on the bottom face of the body",
+    "4. [fillet_edges] fillet all external vertical edges of the body and lid"))
+check("geometry after filing that quotes no body is reported too",
+      len([f for f in _blind if _NO_NAME in f.text]) == 2,
+      str([f.text[:70] for f in _blind if f.code == "D9"]))
+check("  ...advisory, like the rest of the filing checks",
+      all(not f.blocking for f in _blind if _NO_NAME in f.text))
+# The joint_limit step quotes NOTHING, the way 20260910_151335's own step 23
+# did ("Limit the revolute joint to ... 110°"). Quoting a joint name here made
+# this case pass on the unfiled-name exemption instead of the guard it exists
+# for — joint_limit carries a name slot, so it is root-scoped by the rule the
+# check starts from — and the mutation putting it back in scope was MISSED.
+_tail = check_plan(order(
+    BUILD, "2. [fillet_edges] round 'Base' R2", FILE_,
+    "3. [joint] revolute joint between 'BaseUnit' and 'LidUnit' along X",
+    "4. [joint_limit] limit the revolute joint to 0-110 deg"))
+check("a correct assembly tail — file, joint, joint_limit — stays silent",
+      not [f for f in _tail if _NO_NAME in f.text],
+      str([f.text[:70] for f in _tail if _NO_NAME in f.text]))
+check("  ...so is a step quoting a body nothing filed",
+      not [f for f in check_plan(order(
+          BUILD, FILE_, "3. [fillet_edges] round 'Lid' R1"))
+           if _NO_NAME in f.text])
+check("  ...and an unquoted edit after the part is unfiled again",
+      not [f for f in check_plan(order(
+          BUILD, FILE_, "3. [unfile_component] dissolve BaseUnit",
+          "4. [fillet_edges] round the top edges R2")) if _NO_NAME in f.text])
 # The action list is DERIVED from the catalog rather than written out here, so
 # an action added later is covered the day it lands and one renamed cannot
 # leave a stale name behind.

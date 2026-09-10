@@ -1089,8 +1089,13 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     if not lines:
         return []
 
-    scoped = _root_scoped_actions()
+    # `joint_limit` carries a name slot, so it is root-scoped by the rule
+    # above — and it is exactly the step that SHOULD follow filing. The
+    # assembly actions that move no material are never geometry after filing.
+    scoped = _root_scoped_actions() - _moves_no_material()
+    not_bodies = _slot_value_words()
     filed: dict[str, int] = {}          # body name -> the step that filed it
+    first_filing: int | None = None
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
         named = fusion_actions.actions_named(line)
@@ -1109,12 +1114,35 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
             # quieter, which is the right direction to be wrong in for a check
             # whose whole risk is reporting a fault in a correct plan.
             filed.clear()
+            first_filing = None
             continue
         if "make_component" in named:
             for word in words:
                 filed.setdefault(word, index)
+            first_filing = first_filing or index
             continue
         if not (set(named) & scoped):
+            continue
+        # A GEOMETRY STEP AFTER FILING THAT NAMES NO BODY STILL IN THE ROOT.
+        # The quoted-name rule below is blind to "fillet the body and lid":
+        # 20260910_151335's second plan filed all three of its parts at steps
+        # 18-20 and then cut a pocket and filleted "the body" at 24-25, and
+        # this whole check returned nothing. Silent whenever the step quotes a
+        # body nothing filed, since that one may genuinely still be in the root.
+        unfiled = {w for w in words
+                   if w not in filed and w[:1].isupper()
+                   and w.lower() not in not_bodies}
+        if first_filing is not None and not (words & set(filed)) and not unfiled:
+            action = sorted(set(named) & scoped)[0]
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{action}] after step {first_filing} began "
+                f"filing the parts, and it names no body that is still in the "
+                f"root. Every geometry action finds its body in the ROOT and "
+                f"make_component moves them out, so this step has nothing to "
+                f"act on. Cut and break edges BEFORE the parts are filed, or add "
+                f"an [unfile_component] step first.",
+                blocking=False))
             continue
         for word in sorted(words & set(filed)):
             findings.append(Finding(
