@@ -450,6 +450,29 @@ section("both sheets teach the face-selection steps a real run lost")
 # passed to shellFeatures.createInput (twice, in two different runs), then
 # `f.normal` which does not exist on a BRepFace, then a bounding-box comparison
 # that can never be true and so SUCCEEDED having done nothing.
+import textwrap as _tw  # noqa: E402
+import types as _types  # noqa: E402
+
+
+class _LooksPlane:
+    """Stands in for adsk.core.Plane when a sheet's looks() is driven."""
+
+    def __init__(self, z):
+        self.normal = _types.SimpleNamespace(x=0.0, y=0.0, z=z)
+
+
+def _taught_looks(prompt):
+    """The sheet's own `def looks(f):` block, dedented, or None."""
+    lines = prompt.splitlines()
+    start = next((i for i, ln in enumerate(lines)
+                  if ln.strip() == "def looks(f):"), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start, len(lines))
+                if lines[i].strip().startswith("return (s")), None)
+    return None if end is None else _tw.dedent("\n".join(lines[start:end + 1]))
+
+
 for sheet in MIN_BLOCKS:
     prompt = prompt_for(sheet)
     # Same guard the nesting checks use: materialsAgent applies appearances and
@@ -465,6 +488,24 @@ for sheet in MIN_BLOCKS:
           re.search(r"no\s+`?\.?normal", prompt, re.I) is not None)
     check(f"  {sheet}: points at f.geometry.normal instead",
           "geometry.normal" in prompt)
+    # ...and that normal is the PLANE's, not the way the face looks: an
+    # extrude's bottom face lies on its sketch plane, which points UP, with
+    # isParamReversed set. Both sheets taught `f.geometry.normal.z < 0` as
+    # RIGHT, and shell_body, built on that idiom, told 20260910_151335 a 2 mm
+    # plate had no bottom face. DRIVEN, not grepped: the looks() each sheet
+    # teaches is executed on a reversed bottom face.
+    check(f"  {sheet}: marks the raw plane normal WRONG for the bottom",
+          re.search(r"WRONG:\s+f\.geometry\.normal\.z < 0", prompt) is not None)
+    _src = _taught_looks(prompt)
+    check(f"  {sheet}: teaches a looks() there is to drive", _src is not None)
+    if _src is not None:
+        _ns = {"adsk": _types.SimpleNamespace(
+            core=_types.SimpleNamespace(Plane=_LooksPlane))}
+        exec(_src, _ns)
+        _bottom = _types.SimpleNamespace(geometry=_LooksPlane(1.0),
+                                         isParamReversed=True)
+        check(f"  {sheet}: its looks() turns a reversed bottom face DOWN",
+              _ns["looks"](_bottom)[2] < 0)
     check(f"  {sheet}: warns the bbox comparison succeeds while doing nothing",
           re.search(r"never be true", prompt, re.I) is not None)
 

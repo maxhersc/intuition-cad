@@ -1157,10 +1157,21 @@ bodies_before = root.bRepBodies.count
 # happens to iterate first — the side. Measured on Fusion 2704.1.36 against a
 # Ø90 x 100 cylinder: it picked the Cylinder, and shelling that split the mug
 # into TWO 25446.9 mm3 discs while printing a cheerful success line.
+def _looks(f):
+    # A PLANE'S OWN NORMAL IS NOT THE WAY THE FACE LOOKS. An extrude's bottom
+    # face lies on its sketch plane, whose normal points UP, with the face's
+    # parameterisation reversed — so 20260910_151335 asked this action for a
+    # plate's 'bottom' face and was told it had none. The add-in's own state
+    # export already flips it (`_overhang`); the templates did not.
+    n = f.geometry.normal
+    s = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    return (s * n.x, s * n.y, s * n.z)
+
+
 up = 1.0 if {open_face} == "top" else -1.0
 flat = [f for f in body.faces
         if isinstance(f.geometry, adsk.core.Plane)
-        and f.geometry.normal.z * up > 0.0]
+        and _looks(f)[2] * up > 0.0]
 # A filter can come back empty where min/max cannot, so this says so rather
 # than falling through to a face that points the wrong way.
 if not flat:
@@ -4515,10 +4526,20 @@ _axes = {{"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
           "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
           "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}}
 nx, ny, nz = _dirs[{face}]
+
+
+def _looks(f):
+    # The face's OUTWARD normal: a plane's own normal, flipped where the face's
+    # parameterisation is reversed — an extrude's bottom face lies on its
+    # sketch plane and reports +Z. See shell_body; the add-in already does this.
+    n = f.geometry.normal
+    s = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    return (s * n.x, s * n.y, s * n.z)
+
+
 flat = [f for f in body.faces
         if isinstance(f.geometry, adsk.core.Plane)
-        and (f.geometry.normal.x * nx + f.geometry.normal.y * ny
-             + f.geometry.normal.z * nz) > 0.9]
+        and (_looks(f)[0] * nx + _looks(f)[1] * ny + _looks(f)[2] * nz) > 0.9]
 # A filter can come back EMPTY where min/max cannot, and answering that by
 # falling back to the unfiltered pick is how the wrong face gets chosen with
 # no error at all.
@@ -5595,7 +5616,11 @@ for f in after_body.faces:
     if not isinstance(f.geometry, adsk.core.Plane):
         continue
     nrm = f.geometry.normal
-    dot = (nrm.x * face_dir[0] + nrm.y * face_dir[1] + nrm.z * face_dir[2])
+    # The OUTWARD normal — a reversed face reports its plane's normal the other
+    # way round, and would read -1 against the face it is. See shell_body.
+    _rev = -1.0 if getattr(f, "isParamReversed", False) else 1.0
+    dot = _rev * (nrm.x * face_dir[0] + nrm.y * face_dir[1]
+                  + nrm.z * face_dir[2])
     if dot > best_dot:
         best, best_dot = f, dot
 if best is None:

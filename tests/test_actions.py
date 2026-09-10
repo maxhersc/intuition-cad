@@ -379,11 +379,18 @@ check("  ...it filters on PLANARITY first",
           and n.func.id == "isinstance"
           and "Plane" in ast.dump(n) for n in ast.walk(shell_tree)),
       "a revolved body's side is a Cylinder and ties on maxPoint.z")
+# The direction is read through `_looks(f)[2]` — the OUTWARD z, the plane's
+# normal flipped where `isParamReversed` is set — since 20260910_151335 found
+# that the raw `geometry.normal.z` gives an extruded plate no bottom at all.
 check("  ...and on which way the face LOOKS",
-      any(isinstance(n, ast.Attribute) and n.attr == "z"
-          and isinstance(n.value, ast.Attribute) and n.value.attr == "normal"
+      any(isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)
+          and isinstance(n.value.func, ast.Name) and n.value.func.id == "_looks"
+          and isinstance(n.slice, ast.Constant) and n.slice.value == 2
           for n in ast.walk(shell_tree)),
       "planarity alone still admits a vertical flat on a prism")
+check("  ...where the way it looks honours isParamReversed",
+      "isParamReversed" in shell and "geometry.normal" in shell,
+      "the plane's own normal points UP on an extrude's bottom face")
 
 # A filter CAN be empty where min/max cannot, and answering that by falling
 # back to the unfiltered pick would restore the bug behind a guard.
@@ -5361,7 +5368,14 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             self.look = look
             n = dirs[look]
             geom = Plane if planar else Cylinder
-            self.geometry = geom(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+            # A face named in _FP_REVERSED reports its PLANE's normal the other
+            # way round with isParamReversed set — the way Fusion reports an
+            # extrude's bottom face, which lies on its sketch plane and points
+            # UP. It still LOOKS along `n`, so its box sits where it did.
+            reversed_ = look in globals().get("_FP_REVERSED", ())
+            gn = tuple(-c for c in n) if reversed_ else n
+            self.isParamReversed = reversed_
+            self.geometry = geom(types.SimpleNamespace(x=gn[0], y=gn[1], z=gn[2]))
             centre = tuple(c * out for c in n)
             self.boundingBox = types.SimpleNamespace(
                 minPoint=types.SimpleNamespace(
@@ -6729,7 +6743,7 @@ section("angled_cut — the slanted face nothing could reach")
 
 def _run_angled(args_over=None, *, box=(-30.0, 30.0, -20.0, 20.0, 0.0, 80.0),
                 volumes=(96000.0, 70000.0), bodies=(1, 1), face_off_deg=0.0,
-                planar=True, wedge_bodies=1):
+                planar=True, wedge_bodies=1, reversed_face=False):
     """Execute the rendered template against a stub Fusion.
 
     Returns (outlines, plane offsets, printed, error). The OUTLINE is what
@@ -6757,7 +6771,11 @@ def _run_angled(args_over=None, *, box=(-30.0, 30.0, -20.0, 20.0, 0.0, 80.0),
 
     class Face:
         def __init__(self):
-            self.geometry = (Plane(types.SimpleNamespace(x=n[0], y=n[1], z=n[2]))
+            # reversed_face: the plane's normal the other way round, with
+            # isParamReversed set — the face still LOOKS along n.
+            g = tuple(-c for c in n) if reversed_face else n
+            self.isParamReversed = reversed_face
+            self.geometry = (Plane(types.SimpleNamespace(x=g[0], y=g[1], z=g[2]))
                              if planar else _Stub())
 
     class Body:
@@ -7398,5 +7416,94 @@ check("  ...so its note says it drills VERTICALLY",
       "drills VERTICALLY" in _hole_action.planner_note)
 check("  ...and sends a bore along X or Y to [rod] cut",
       "[rod] with operation `cut`" in _hole_action.planner_note)
+
+section("a face is picked by the way it LOOKS — a plane's own normal is not that")
+# 20260910_151335: shell_body was asked for 'LidBlock''s bottom face — a
+# 60 x 60 x 2 plate — and answered that it had none, three times over, until
+# the build stalled. An extrude's bottom face lies on its sketch plane, whose
+# normal points UP, with isParamReversed set; the add-in's own state export
+# already flips it (`_overhang`) and the three face-picking templates read the
+# plane's normal raw. Executed with faces reported the way Fusion reports them.
+def _run_shell(open_face, reversed_bottom=True):
+    removed, printed = [], []
+
+    class Plane:
+        def __init__(self, z):
+            self.normal = types.SimpleNamespace(x=0.0, y=0.0, z=z)
+
+    class Face:
+        def __init__(self, name, z, nz, rev=False, planar=True):
+            self.name = name
+            self.isParamReversed = rev
+            self.geometry = Plane(nz) if planar else _Stub()
+            self.boundingBox = types.SimpleNamespace(
+                minPoint=types.SimpleNamespace(z=z[0]),
+                maxPoint=types.SimpleNamespace(z=z[1]))
+
+    faces = [Face("top", (4.0, 4.0), 1.0),
+             Face("bottom", (3.8, 3.8), 1.0 if reversed_bottom else -1.0,
+                  rev=reversed_bottom),
+             Face("side", (3.8, 4.0), 0.0, planar=False)]
+    vols = iter([7.2, 1.9])
+
+    class Body:
+        name = "LidBlock"
+
+        @property
+        def physicalProperties(self):
+            return types.SimpleNamespace(volume=next(vols))
+
+    Body.faces = faces
+    body = Body()
+
+    class Bodies:
+        count = 1
+
+        def __iter__(self):
+            return iter([body])
+
+    class Shells:
+        def createInput(self, coll, _tangent):
+            removed.extend(f.name for f in coll)
+            return types.SimpleNamespace(insideThickness=None)
+
+        def add(self, _inp):
+            return _Stub()
+
+    root = types.SimpleNamespace(
+        bRepBodies=Bodies(),
+        features=types.SimpleNamespace(shellFeatures=Shells()))
+    adsk = types.SimpleNamespace(core=types.SimpleNamespace(
+        Plane=Plane,
+        ObjectCollection=types.SimpleNamespace(createWithArray=list)))
+    script = fusion_actions.render(fusion_actions.get("shell_body"),
+                                   {"body_name": "LidBlock", "wall_mm": 2.0,
+                                    "open_face": open_face})
+    env = {"root": root, "adsk": adsk, "val_mm": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(map(str, a)))}
+    try:
+        exec(compile(script, "<shell_body>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return removed, printed, exc
+    return removed, printed, None
+
+
+_rm, _out, _exc = _run_shell("bottom")
+check("an extruded plate's bottom face — plane normal UP, reversed — is found",
+      _exc is None and _rm == ["bottom"], f"{_rm} {_exc}")
+_rm, _out, _exc = _run_shell("top")
+check("  ...and the top face still is, on the same plate",
+      _exc is None and _rm == ["top"], f"{_rm} {_exc}")
+_rm, _out, _exc = _run_shell("bottom", reversed_bottom=False)
+check("  ...and a bottom that reports its own normal down is found as before",
+      _exc is None and _rm == ["bottom"], f"{_rm} {_exc}")
+_FP_REVERSED = {SAMPLE["face_pocket"]["face"]}
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
+_FP_REVERSED = set()
+check("face_pocket finds its face when Fusion reports it reversed",
+      _err is None, f"{_err}")
+_o, _off, _p, _err = _run_angled(reversed_face=True)
+check("angled_cut reads a reversed built face as the face it is",
+      _err is None, f"{_err}")
 
 raise SystemExit(report(min_checks=1020))
