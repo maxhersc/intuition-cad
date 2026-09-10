@@ -1636,6 +1636,32 @@ check("a plan that describes a lid is not blocked for having two",
 check("nor is one whose spec calls it an assembly",
       "D5" not in blocking(check_geometry(plan(), two, {"part": "hinge assembly"})))
 
+# THE WORD "LID" EXEMPTED THE PLAN WHATEVER ITS STEPS DID. 20260910_130331
+# wrote "combine 'Base', 'Lid', and 'Hinge' into one body 'Box'", the union
+# fused nothing, and the lid in its own prose silenced the one check counting
+# bodies. Replayed over the record, 5 of 15 multi-body plan-states were
+# exempted by the word; the 2 whose steps union into one body are both real
+# defects and the 3 water bottles keep their lid apart. Advisory, not
+# blocking: a mechanism whose parts are each built by joining sub-pieces
+# "into one body" reads the same and is right.
+_union_lid = plan(steps=DEFAULT_STEPS + [
+    "5. Model lid: extrude rectangle -> body 'Lid'.",
+    "6. Union bodies: combine 'MugBody', 'Lid' into one body 'Box' (join)."])
+_ul = check_geometry(_union_lid, two)
+check("a lid plan whose own step unions everything into ONE body is noted",
+      "D5" in advisory(_ul) and "D5" not in blocking(_ul),
+      str([f.text[:90] for f in _ul if f.code == "D5"]))
+check("  ...quoting the step that said so",
+      any("into one body 'Box'" in f.text for f in _ul if f.code == "D5"))
+_fixed_body = plan(steps=DEFAULT_STEPS + [
+    "5. Join 'Boss' into one fixed body with 'MugBody'.",
+    "6. build the lid as a second body"])
+check("  ...and 'into one fixed body' reads as the same claim",
+      "D5" in advisory(check_geometry(_fixed_body, two)))
+check("the water-bottle shape — a lid kept apart, no union — stays silent",
+      "D5" not in advisory(check_geometry(lid, two))
+      + blocking(check_geometry(lid, two)))
+
 section("D5 built — ONE body, in pieces that do not touch")
 
 # The measured half of the same defect, and the stronger of the two: it needs

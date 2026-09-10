@@ -188,6 +188,11 @@ _HOLLOW = re.compile(
 _JOINED_STEP = re.compile(r"\bjoin(?:ed|ing)?\b|\bfuse[ds]?\b|\bweld(?:ed)?\b",
                           re.I)
 
+#: A step saying the plan unions its pieces into ONE body — which takes back
+#: whatever `_MULTI_BODY` language elsewhere in the plan says about a lid.
+_UNION_INTO_ONE = re.compile(
+    r"into\s+(?:a\s+single|one)\s+(?:\w+\s+)?(?:body|solid)", re.I)
+
 #: Language that makes more than one body a deliberate choice rather than D5.
 _MULTI_BODY = re.compile(
     r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
@@ -4206,9 +4211,31 @@ def _body_count_findings(bodies, plan, requirements) -> list[Finding]:
         return []
     context = " ".join([_steps_text(plan), json.dumps((plan or {}).get("design_intent") or {}),
                         json.dumps(requirements or {}, default=str)])
-    if _MULTI_BODY.search(context):
-        return []      # a lid, an insert or an assembly is meant to be several
     names = ", ".join(str(b.get("name", "?")) for b in bodies)
+    if _MULTI_BODY.search(context):
+        # A lid, an insert or an assembly is meant to be several — UNLESS the
+        # plan's own step says it unions them into one. The word exempted the
+        # plan whatever its steps did: 20260910_130331 wrote "combine 'Base',
+        # 'Lid', and 'Hinge' into one body 'Box'", the union fused nothing, and
+        # "lid" silenced the one check that counts bodies. Replayed over the
+        # record, 5 of the 15 multi-body plan-states were exempted by the word;
+        # the 2 whose steps union into one body are both real defects (that run
+        # and 20260905_205055), the 3 water bottles keep a lid apart and stay
+        # silent. ADVISORY, because a mechanism whose parts are each built by
+        # joining sub-pieces "into one body" would read the same and be right.
+        union = next((ln.strip() for ln in _steps_text(plan).splitlines()
+                      if _UNION_INTO_ONE.search(ln)), None)
+        if union is None:
+            return []
+        return [Finding(
+            "D5",
+            f"{len(bodies)} separate bodies ({names}), and this plan's own step "
+            f"unions them into one — {union[:140]!r}. A lid or a separate part "
+            f"is a reason for two bodies only where the plan keeps them apart. "
+            f"Here it joined them and the join did not fuse: the pieces share no "
+            f"volume. Check the combine actually ran on the bodies it names and "
+            f"that they overlap.",
+            blocking=False)]
     # A JOIN THAT WAS ASKED FOR AND DID NOT HAPPEN NEEDS DIFFERENT ADVICE, and
     # the generic wording here was actively wrong for it. "Combine them
     # afterwards" is the fix when a feature was built with NewBody by mistake;
