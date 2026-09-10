@@ -6724,7 +6724,68 @@ had become *"a light press-fit hinge pin"* — the mechanism itself, which
 `SIGNATURE_MOVES` says is never a signature. That is one plan, so it is
 recorded here rather than given a check.
 
-<!-- run 3 build appended below -->
+### What run 3's build met
+
+The build ran the final plan as catalog actions from its first step, and it
+is the most live evidence this work has.
+
+- **The face-orientation fix worked inside a pipeline run.** Step 5's
+  `shell_body` on the lid, open at the bottom, found the bottom face — the
+  step that stopped run 2 with "no flat 'bottom' face". Fusion then failed the
+  shell itself, *"Shell2 / Compute Failed // ASM_RBI_INTERNAL"*, because the
+  plan shelled a 2 mm plate with a 2 mm wall, which leaves no cavity at all.
+  Run 2's plans carried the same `lid_thickness 2`, `wall 2` pair. `shell_body`
+  now refuses that before Fusion is asked, naming the body's size, with
+  0.01 mm of slack: the stub's 2 mm plate read 2.000000000000002 mm, and a bare
+  `>=` let it through. 3 mutations fail. The builder, on the older template,
+  re-sent the identical shell and got the same opaque error back.
+- **`rod` built live inside a pipeline run for the first time**, twice —
+  'PinClear' along X, *"volume 952.7 of 952.7 mm3"*, and then the pin — and
+  the first live `combine` with `result_name` cut the clearance out of the base
+  as 'BaseWithHole'.
+- **`combine` refused the plan's geometry error in its own words.** The pin's
+  tunnel sat at z = 47, below a lid starting at z = 49, and the batched cut
+  into the lid came back *"the cut removed nothing: 'LidOuter' weighs 10752.0
+  mm3, unchanged. 'PinClear' does not overlap it"*. The batch stopped at that
+  element and kept the rod before it. That is the outcome guard earning its
+  place: a cut that removes nothing is this catalog's most expensive shape,
+  and here it was named on the spot rather than three steps later.
+
+**How it ended.** The builder went back to the impossible shell, and the stall
+guard stopped the build after 16 steps (15 scripts, 7 failures) on *"the same
+error came back 4 times"*. The inspector then reported 7 issues: no finishing,
+the lid "TOP SEALED", `disjoint_lumps = 4`, no flat base under the two rods, no
+joint in the timeline, and the built width at 126 mm against 84 declared. Every
+one is true, and every one is downstream of a lid shell that cannot exist.
+Cost, from `summary.txt`: 25 calls, 675,347 tokens, 1060.0 s of model time,
+ended cancelled at geometry. The planner averaged **58.8 s a call**, against
+run 1's 496 on the same brief — the free tier's spread, not a property of
+anything here, and exactly the 24x this file warns against reading into.
+
+**Across the three runs, none built a working hinged box, and the reason moved
+each time.** Run 1 stopped on a chamfer, after a union and a fillet had already
+broken the part silently. Run 2 stopped on a face the catalog could not find.
+Run 3 stopped on a shell that cannot exist. Each of those is now either fixed
+in the catalog (the face, the shell) or reported before the build (the union
+into one body, the filing and joint order). What is not fixed is the planner's
+hinge: it had the knowledge, did not use it, and the gate's rejections walked it
+further away each round.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10, the shell guard
+
+Run 3's own failure, reproduced in a scratch document and closed unsaved:
+
+| plate at z = 38 | shelled open at the bottom, wall 2 | result |
+|---|---|---|
+| 60 × 60 × 6 | builds | 21600.0 → 9056.0 mm³, 1 body — the bottom face found, the shell sound |
+| 60 × 60 × 2 | **refused by the template** | *"a 2.0 mm wall leaves no cavity in 'Plate': it is 60.0 x 60.0 x 2.0 mm ... resending this cannot succeed"* |
+
+The second is the call that came back from Fusion as *"Shell2 / Compute Failed //
+ASM_RBI_INTERNAL"* in run 3, four times over. Then `python fusion_selftest.py`
+on every template in its final state: 250 PASS lines, and the only failures
+are the 2 checks `pattern_rectangular` has always failed on this installation.
+The lid plate, the hinge, the renamed-then-shelled vessel and the Case group
+all pass, so the guard refuses nothing a real group asks for.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
