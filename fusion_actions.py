@@ -1811,7 +1811,11 @@ if after >= before:
         id="cut_pocket",
         purpose="Cut a rectangular pocket into the top of a body, to a stated "
                 "depth.",
-        planner_note="For a recess, a battery bay, a lid rebate. State the "
+        planner_note="CUTS A RECTANGLE DOWN INTO THE TOP FACE, and nowhere "
+                     "else: a recess, a tray well, a battery bay opened from "
+                     "above. A pocket in the underside, a side or an end, or a "
+                     "ROUND one, is [face_pocket], which picks the face by "
+                     "which way it looks. State the "
                      "pocket's length, width, depth and where its centre sits. "
                      "A POCKET IS BLIND: it stops inside the part, and a depth "
                      "as deep as the body is tall is refused. An opening "
@@ -4824,7 +4828,11 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                      "right — and give the pocket's centre in ordinary world "
                      "coordinates; the action finds the face, converts the "
                      "point onto it and cuts INWARD. State a round shape for "
-                     "anything a cable or a fastener passes into.",
+                     "anything a cable or a fastener passes into. A POCKET "
+                     "IS BLIND: a depth as deep as the part is thick is "
+                     "refused. An opening THROUGH a part is [hole] if round, "
+                     "or its own [extrude_rectangle] body removed with "
+                     "[combine] cut.",
         expect="the body loses about the pocket's own volume, is still ONE "
                "body, and gains no hole through it — a pocket is blind",
         tags=("cut",),
@@ -5022,7 +5030,10 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
     raise ValueError(
         f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
         f"{body_name} ({{genus_before}} -> {{genus_after}}) — it came out of "
-        f"the far side. A pocket is blind: reduce depth_mm")
+        f"the far side. A pocket is blind, and resending this cannot "
+        f"succeed: reduce depth_mm below the part's thickness, or — if the "
+        f"opening is meant to go through — make it `hole` if round, or its "
+        f"own `extrude_rectangle` body removed with `combine` operation cut")
 if root.bRepBodies.count != bodies_before:
     raise ValueError(
         f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "

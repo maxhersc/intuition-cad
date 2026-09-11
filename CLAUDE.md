@@ -7476,6 +7476,52 @@ that failed before a later success is still sent: the design has moved since.
 `test_pipeline_flow` drives the real `run_builder` through that exact
 interleaving.
 
+### 2d. `[cut_pocket]` reaches only the top, and its note never said so
+
+Replaying the record for 2b turned up the bigger half of it. **Of the 35
+`[cut_pocket]` steps in the logged record (30 plans), 23 asked for something the
+action cannot make.** It sketches a rectangle on a plane below the body's top and cuts
+UP through that top, so it opens only into the top face. The steps asked for
+the base face (every recessed-foot mug from 20260820 to 20260826), the bottom
+face of a lid, a front face, the outer surface of a mug, and a dozen asked for
+a circle. The note invited it: *"For a recess, a battery bay, a lid rebate"*,
+and a lid rebate is on a lid's underside. Most of those plans predate
+`face_pocket` (2026-08-29) and had no other action to name. Five steps in four
+runs came after it and did not pick it: `20260910_151335`, `20260910_181603`,
+`20260910_192750` twice, and `20260911_143823`'s first plan.
+
+- The note leads with CUTS A RECTANGLE DOWN INTO THE TOP FACE, and nowhere else,
+  and sends the underside, a side, an end or a round pocket to `[face_pocket]`.
+  "Lid rebate" is gone. `face_pocket`'s note and its through-refusal gain the
+  same BLIND clause and the same routing for an opening that goes through.
+- **`_pocket_reach_findings`, BLOCKING:** a marked `[cut_pocket]` step naming
+  a face other than the top, or a circle. Two direct phrases only. Blocking on
+  `_action_findings`' footing: the step cannot make what it says. Replay:
+  **23 findings in 23 plans, every one a real wrong-face or round request**.
+  It is silent on the two genuine top-face pockets in the record
+  (`20260911_101623`, `20260911_131053`). It misses side slots stated only by
+  coordinates, on purpose.
+- **`_through_pocket_findings`, ADVISORY:** a `[cut_pocket]`, or a
+  `[face_pocket]` on the top or the underside, whose depth reaches the thickness
+  of the block a marked extrude made under that name. Both are read off the
+  plan's own words and resolved through its parameter table with
+  `_eval_coord`. The depth is "depth X", else the third of "A × B × C"; the
+  height is the maker's own triple, else "extrude upward X". **Only a chain of
+  three counts:** run `131053`'s maker says "length × width × lid_lip_depth ...
+  offset downward by wall", and reading the lone "by wall" as the height calls a
+  1.5 mm block 2 mm thick and passes the plan. A `[combine]` touching the block
+  in between, an unresolvable name, or a side face keeps it silent. Replay:
+  **5 findings**, run `131053`'s rim cuts in all three plans and run
+  `143823`'s first plan, all real.
+
+**Why this one is composition and 2a–2b were not.** `143823`'s first plan cut a
+`finger_notch_depth_mm` = 2 pocket into a `lid_thickness_mm` = 2 lid, and it
+did so with the BLIND sentence already in the prompt. The knowledge was there
+and the sum was not done. So the answer is the arithmetic at the gate, not a
+louder note. The same planner then moved the notch to the right face and cut
+its depth to 1 on its own in the next round, which is what a finding in hand
+is for.
+
 ### 3. The reviewer's "file before hinge": not fixed here, by design
 
 Run `131053`'s reviewer told the planner to file both parts before `[hinge]`,
@@ -7486,13 +7532,24 @@ is recorded in the live runs below.
 
 ### Mutation-checked
 
-All 17 mutations fail the suite: the move regex loosened, either new call site
-deleted from `check_plan`, either tier flipped, the ring lineage turned off or
-widened (`any` for `all`, a quoted neighbour read as made, `extrude_polygon`
-made square), the `STANDS_AT_LINE` append removed, the planner paragraph
-removed, the pocket slack removed, the repeat guard put back on the last entry,
-the groove note, the pocket note and the pocket message reverted, and the
-Enclosure move put back.
+All 29 mutations fail the suite. The first 17 cover 1–2c:
+- the move regex loosened;
+- either new call site deleted from `check_plan`, either tier flipped;
+- the ring lineage turned off or widened (`any` for `all`, a quoted neighbour
+  read as made, `extrude_polygon` made square);
+- the `STANDS_AT_LINE` append removed, the planner paragraph removed;
+- the pocket slack removed, the repeat guard put back on the last entry;
+- the groove note, the pocket note and the pocket message reverted, and the
+  Enclosure move put back.
+
+The other 12 cover 2d:
+- both pocket call sites deleted, both tiers flipped;
+- the wrong-face list narrowed to `bottom`, the round-shape test switched off;
+- the through-cut made strict (`>` for `>=`), the side-face guard removed, a
+  `[combine]` no longer clearing the block;
+- the two note changes reverted;
+- a non-list `parameters` iterated again, which is the crash the first
+  version of the check shipped with and the malformed-input case caught.
 
 **The cost is 2,682 characters on the planner prompt** (104,339 → 107,021),
 which is sent once or twice a run. None of it goes on the builder sheet that is

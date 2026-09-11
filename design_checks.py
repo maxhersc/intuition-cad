@@ -1048,6 +1048,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _pivot_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
+    findings += _pocket_reach_findings(plan)
+    findings += _through_pocket_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -1421,6 +1423,183 @@ def _ring_on_square_findings(plan: dict | None) -> list[Finding]:
                 square[word] = square[inputs[0]]
             else:
                 square.pop(word, None)
+    return findings
+
+
+#: A face [cut_pocket] cannot reach, or a shape it cannot draw. The template
+#: sketches a RECTANGLE on a plane below the body's top and cuts UP through
+#: the top, so the only face a pocket opens into is the top one.
+_POCKET_OTHER_FACE = re.compile(
+    r"\b(?:bottom|base|under|front|back|rear|side|end|outer)[\s-]*"
+    r"(?:face|surface)\b|\bunderside\b", re.I)
+_POCKET_ROUND = re.compile(r"\bcircle\b|\bcircular\b|\bround pocket\b", re.I)
+
+
+def _pocket_reach_findings(plan: dict | None) -> list[Finding]:
+    """A [cut_pocket] asked for a face other than the top, or for a circle.
+
+    THE NOTE INVITED IT. `cut_pocket`'s planner note read "For a recess, a
+    battery bay, a lid rebate" — and a lid rebate is on the lid's UNDERSIDE —
+    while the template cuts a rectangle down into the top face and nothing
+    else. Of the 35 [cut_pocket] steps in the logged record, 23 asked for the
+    base face, the bottom of a lid, a front face or the outer surface of a
+    mug, or for a circle. Five of them (four runs:
+    20260910_151335, 20260910_181603, 20260910_192750 twice,
+    20260911_143823) were written after `face_pocket` landed on 2026-08-29,
+    so the action that does it existed and was not chosen.
+
+    BLOCKING, because the claim is about the action, not a guess about the
+    part: a marked [cut_pocket] step asking for the underside gets a pocket
+    in the TOP, and one asking for a circle gets a rectangle. The step
+    cannot make what it says, which is `_action_findings`' footing. Two
+    phrases only, both direct: a named face other than the top, and a circle.
+    Replayed over the record before shipping; see CLAUDE.md.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        if "cut_pocket" not in fusion_actions.actions_named(line):
+            continue
+        face = _POCKET_OTHER_FACE.search(line)
+        round_ = _POCKET_ROUND.search(line)
+        if not (face or round_):
+            continue
+        asked = " and ".join(part for part in (
+            f"the {face.group(0).lower()}" if face else "",
+            "a round pocket" if round_ else "") if part)
+        findings.append(Finding(
+            "D9",
+            f"step {index} asks [cut_pocket] for {asked}. [cut_pocket] cuts a "
+            f"RECTANGLE down into the TOP face and nowhere else, so this step "
+            f"cannot make what it says: the pocket would land in the top, or "
+            f"come out square. A pocket in the underside, a side or an end, "
+            f"or a round one, is [face_pocket] — it picks the face by which "
+            f"way it looks (bottom, front, ...) and cuts inward, rectangular "
+            f"or round.",
+            blocking=True))
+    return findings
+
+
+#: One dimension in a step: a parenthesised expression, a parameter name or a
+#: number, with an optional unit.
+_DIM_TERM = r"(\([^()]*\)|[A-Za-z_]\w*|\d+(?:\.\d+)?)(?:\s*mm)?"
+#: Three dimensions in a row, "A x B x C" or "A by B by C". The third is the
+#: depth of a pocket and the height of a block. Only a chain of three counts —
+#: a lone "by" is prose ("offset downward by wall"), and reading it as a
+#: height gave the wrong answer on the very plan this check exists for.
+_DIM_TRIPLE = re.compile(
+    rf"{_DIM_TERM}\s*(?:×|\bx\b|\bby\b)\s*{_DIM_TERM}\s*(?:×|\bx\b|\bby\b)\s*"
+    rf"{_DIM_TERM}", re.I)
+_DEPTH_TERM = re.compile(rf"\bdepth\s*(?:=|:|of|to)?\s*{_DIM_TERM}", re.I)
+_EXTRUDE_TERM = re.compile(
+    rf"\bextrude[sd]?\s+(?:it\s+)?(?:upward\s+|up\s+)?(?:to\s+|by\s+)?"
+    rf"{_DIM_TERM}", re.I)
+_EXTRUDERS = frozenset({"extrude_rectangle", "extrude_outline",
+                        "extrude_ellipse", "extrude_polygon"})
+_TOP_OR_BOTTOM = re.compile(
+    r"\b(?:top|bottom|base|under)[\s-]*(?:face|surface)\b|\bunderside\b", re.I)
+
+
+def _through_pocket_findings(plan: dict | None) -> list[Finding]:
+    """A [cut_pocket] as deep as the block it is cut into is thick.
+
+    THE KNOWLEDGE WAS IN THE PROMPT AND THE SUM WAS NOT DONE. After the note
+    said in capitals that a pocket is blind and a depth as deep as the body
+    is refused, 20260911_143823's first plan still cut a
+    `finger_notch_depth_mm` = 2 pocket into a `lid_thickness_mm` = 2 lid.
+    20260911_131053's three plans cut `lid_lip_depth` into a block extruded
+    `lid_lip_depth` tall, and the builder spent five steps on it. So this is
+    arithmetic rather than more prose: both numbers are in the plan, the
+    action refuses the combination, and the planner can see neither fact
+    until a builder has paid for it.
+
+    Read off the plan's own words and its own parameter table, never
+    invented: the pocket's depth ("depth X", else the third of "A x B x C"),
+    the block's height from the marked extrude step that PRODUCES that name
+    ("extrude upward X", else its own triple), both resolved with
+    `_eval_coord`. Anything unreadable, a block some later [combine] may have
+    grown, or a name no extrude made keeps it silent.
+
+    ADVISORY: the claim about the action is certain, but the numbers come out
+    of prose, and a parse is not a measurement. The template refuses the cut
+    anyway, now in words that name the construction that works.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    raw = (plan or {}).get("parameters")
+    # A non-list here is a malformed plan, not an empty table: iterating an
+    # int raises, which is the bug `_parameters()` already paid for once.
+    params = {_dim_name(p.get("name")): p.get("value_mm")
+              for p in (raw if isinstance(raw, list) else [])
+              if isinstance(p, dict) and p.get("name")}
+
+    def value(term: str | None) -> float | None:
+        if not term:
+            return None
+        return _eval_coord(term.strip().strip("()"), params)
+
+    def third(line: str) -> str | None:
+        found = list(_DIM_TRIPLE.finditer(line))
+        return found[-1].group(3) if found else None
+
+    blocks: dict[str, tuple[int, str, float]] = {}  # name -> step, maker, height
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if not named:
+            continue
+        words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        pocket = sorted(named & {"cut_pocket", "face_pocket"})
+        # A [face_pocket] in a SIDE is measured against the block's width,
+        # not its height, so only the top and the underside are judged.
+        if pocket and (pocket[0] == "cut_pocket"
+                       or _TOP_OR_BOTTOM.search(line)):
+            depth_match = _DEPTH_TERM.search(line)
+            depth = value(depth_match.group(1) if depth_match else third(line))
+            for word in dict.fromkeys(words):
+                if word not in blocks or depth is None:
+                    continue
+                made_at, maker, height = blocks[word]
+                if depth >= height - 0.01:
+                    findings.append(Finding(
+                        "D9",
+                        f"step {index} cuts a {depth:g} mm [{pocket[0]}] into "
+                        f"'{word}', which step {made_at} made {height:g} mm "
+                        f"thick with [{maker}] — so it goes clean through, "
+                        f"and [{pocket[0]}] refuses that: a pocket is blind. "
+                        f"If the opening is meant to go through (a frame, a "
+                        f"window, a rim round an open middle), make the "
+                        f"opening its own [extrude_rectangle] body standing "
+                        f"through '{word}' and remove it with [combine] cut "
+                        f"([hole] if round). If it is a recess, make it "
+                        f"shallower than the part.",
+                        blocking=False))
+            continue
+        results = [m.group(1) or m.group(2)
+                   for m in _STEP_RESULT.finditer(line)]
+        if named & _EXTRUDERS:
+            extrude = _EXTRUDE_TERM.search(line)
+            height = value(third(line)) or value(
+                extrude.group(1) if extrude else None)
+            for word in results:
+                if height:
+                    blocks[word] = (index, sorted(named & _EXTRUDERS)[0],
+                                    height)
+                else:
+                    blocks.pop(word, None)
+            continue
+        # Anything else that touches a block may have changed its height —
+        # a join grows it — so what this step names is no longer known.
+        for word in words:
+            if "combine" in named:
+                blocks.pop(word, None)
+        for word in results:
+            blocks.pop(word, None)
     return findings
 
 

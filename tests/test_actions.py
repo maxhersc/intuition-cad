@@ -1048,6 +1048,16 @@ check("groove's note says it is for ROUND bodies and names what a box needs",
 check("cut_pocket's note says it is blind and how to cut THROUGH instead",
       "BLIND" in _blocks.get("cut_pocket", "")
       and "[combine] cut" in _blocks.get("cut_pocket", ""))
+# ...and that it reaches only the TOP, as a rectangle. The note used to offer
+# "a lid rebate", which is on a lid's underside, and 23 of the record's 35
+# [cut_pocket] steps asked for a face or a shape the template cannot make.
+check("  ...and that it cuts only into the TOP face, routing the rest away",
+      "TOP FACE" in _blocks.get("cut_pocket", "")
+      and "[face_pocket]" in _blocks.get("cut_pocket", "")
+      and "lid rebate" not in _blocks.get("cut_pocket", ""))
+check("face_pocket's note says it is blind too, and how to cut through",
+      "BLIND" in _blocks.get("face_pocket", "")
+      and "[combine] cut" in _blocks.get("face_pocket", ""))
 check("  ...but never that markers are mandatory",
       "MUST name" not in planner and "must name one of these" not in planner,
       "the gate does not require one, and the builder takes prose")

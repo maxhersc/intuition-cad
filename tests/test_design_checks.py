@@ -3803,4 +3803,113 @@ check("malformed steps degrade to silence",
       and design_checks._ring_on_square_findings(None) == [])
 
 
-raise SystemExit(report(min_checks=765))
+section("[cut_pocket] reaches only the top face, and only as a rectangle")
+# The record's own steps. Its note used to offer "a lid rebate" — which is on a
+# lid's UNDERSIDE — and 23 of its 35 logged steps asked for a face it cannot
+# reach, or for a circle.
+for _step, _asked in (
+        ("5. [cut_pocket] On the bottom face of 'LidPlate' (the face that "
+         "contacts the box), cut a rectangular pocket 8 by 12 by 2, centred at "
+         "X = 40, Y = 11", "bottom face"),                   # 20260911_143823
+        ("5. [cut_pocket] On the base face, sketch a Ø56 mm circle and cut it "
+         "1.5 mm into the body, leaving a foot ring", "base face"),  # 0825_004830
+        ("12. [cut_pocket] Finger notch: on the front face of the lid "
+         "(y=width), sketch a circle of radius 6, cut to depth 3 -> body "
+         "'LidNotched'", "front face"),                      # 20260910_181603
+        ("6. [cut_pocket] Cut a shallow circular pocket (base recess) centred "
+         "at (0,0,0), diameter 82 mm, depth 1.5 mm", "round pocket")):
+    _pr = design_checks._pocket_reach_findings({"steps": [_step]})
+    check(f"a [cut_pocket] asked for the {_asked} is reported",
+          len(_pr) == 1 and _asked in _pr[0].text, f"{_pr}")
+    check("  ...BLOCKING, and it names [face_pocket]",
+          _pr and _pr[0].blocking and "[face_pocket]" in _pr[0].text)
+for _fine in (
+        "6. [cut_pocket] Cut pocket on top face of 'Box': length 80mm (X), "
+        "width 2.4mm (Y), depth 1.5mm (Z), centre at (40, 1.2, 44.25)",
+        "5. [face_pocket] On the bottom face of 'Lid', cut a round pocket Ø10, "
+        "2 deep",
+        "5. Cut a round pocket in the bottom face of 'Lid'"):
+    check(f"  ...silent on {_fine[3:40]!r}",
+          design_checks._pocket_reach_findings({"steps": [_fine]}) == [])
+check("check_plan carries it, blocking",
+      any(f.blocking and "asks [cut_pocket]" in f.text for f in check_plan(
+          {"steps": ["1. [cut_pocket] a pocket in the underside of 'Lid'"]})),
+      "every unit check above passes with the call deleted from check_plan")
+
+
+section("a pocket as deep as the block is thick goes through it")
+# 20260911_131053's plans in their own words. The height is the THIRD of the
+# maker's "A x B x C" — the lone "by wall" later in the same step is prose, and
+# reading it would call a 1.5 mm block 2 mm thick and pass the plan.
+_LIP_PARAMS = [{"name": "length", "value_mm": 60},
+               {"name": "width", "value_mm": 40},
+               {"name": "wall", "value_mm": 2},
+               {"name": "lid_lip_depth", "value_mm": 1.5}]
+_LIP_MAKER = ("5. [extrude_rectangle] Extrude rectangle length × width × "
+              "lid_lip_depth, positioned with its top face flush with the "
+              "bottom face of 'LidPlate' (i.e., offset downward by wall) → "
+              "'LipBlank'.")
+_LIP_POCKET = ("6. [cut_pocket] From the top face of 'LipBlank', cut a "
+               "rectangular pocket: dimensions (length - 2×wall) × (width - "
+               "2×wall) × lid_lip_depth, centered on the face → leaves a "
+               "wall‑thick rim all around.")
+_tp = design_checks._through_pocket_findings(
+    {"parameters": _LIP_PARAMS, "steps": [_LIP_MAKER, _LIP_POCKET]})
+check("a pocket as deep as its block is reported, resolved through the table",
+      len(_tp) == 1 and "1.5 mm [cut_pocket] into 'LipBlank'" in _tp[0].text
+      and "1.5 mm thick" in _tp[0].text, f"{_tp}")
+check("  ...ADVISORY — the numbers come out of prose",
+      _tp and not _tp[0].blocking)
+check("  ...and it names the construction for an opening that goes through",
+      _tp and "[combine] cut" in _tp[0].text)
+check("  ...silent once the pocket is shallower than the block",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS + [{"name": "notch", "value_mm": 1.0}],
+           "steps": [_LIP_MAKER, _LIP_POCKET.replace(
+               "× lid_lip_depth, centered", "× notch, centered")]}) == [])
+check("  ...silent when a [combine] may have grown the block in between",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS, "steps": [
+              _LIP_MAKER,
+              "5b. [combine] join 'Rim' into 'LipBlank'", _LIP_POCKET]}) == [])
+check("  ...silent when a name the table does not carry is used",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS, "steps": [
+              _LIP_MAKER, _LIP_POCKET.replace("lid_lip_depth, centered",
+                                              "lip_lip_depth, centered")]})
+      == [])
+# 20260911_143823's two plans: the same 2 mm notch in a 2 mm lid, first as a
+# [cut_pocket], then — after the planner moved it to the right face — as a
+# [face_pocket] on the underside, still through.
+_NOTCH = {"parameters": [{"name": "lid_thickness_mm", "value_mm": 2},
+                         {"name": "finger_notch_length_mm", "value_mm": 8},
+                         {"name": "finger_notch_width_mm", "value_mm": 12},
+                         {"name": "finger_notch_depth_mm", "value_mm": 2}],
+          "steps": [
+              "4. [extrude_rectangle] Sketch a rectangle length_mm by width_mm "
+              "on the XY plane, extrude upward lid_thickness_mm to form the "
+              "lid plate -> solid 'Lid', positioned with its bottom face at Z "
+              "= 43",
+              "5. [face_pocket] On the bottom face of 'Lid' (the face that "
+              "contacts the box), cut a rectangular pocket "
+              "finger_notch_length_mm by finger_notch_width_mm by "
+              "finger_notch_depth_mm, centred at X = 40"]}
+_tn = design_checks._through_pocket_findings(_NOTCH)
+check("a [face_pocket] through the underside is reported the same way",
+      len(_tn) == 1 and "2 mm [face_pocket] into 'Lid'" in _tn[0].text,
+      f"{_tn}")
+check("  ...but not a [face_pocket] in a SIDE, measured against the width",
+      design_checks._through_pocket_findings(
+          {**_NOTCH, "steps": [_NOTCH["steps"][0],
+                               _NOTCH["steps"][1].replace("bottom", "front")]})
+      == [])
+check("check_plan carries it",
+      any("goes clean through" in f.text for f in check_plan(_NOTCH)),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed input degrades to silence",
+      design_checks._through_pocket_findings({"steps": 42}) == []
+      and design_checks._through_pocket_findings(None) == []
+      and design_checks._pocket_reach_findings(None) == [])
+
+
+raise SystemExit(report(min_checks=790))
