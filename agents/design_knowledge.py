@@ -384,7 +384,10 @@ assembled, however correct its shape.
         — knuckles on each part and a pin through them, or a pin standing out
         of one part into a socket in the other — and the hinge is geometry
         with its own steps, sizes and clearance. A plan whose only hinge is a
-        [joint] step prints as a box and a loose flat lid.
+        [joint] step prints as a box and a loose flat lid. A pin hinge is ONE
+        [hinge] step between the finished base and lid: its knuckles are
+        bosses round a bore over the pin, never pegs at the pin's own size
+        pushed into sockets — a peg across the hinge line cannot turn at all.
 
 STATE THE MOTION, BECAUSE THE GEOMETRY CANNOT
 Two parts hinged together and two parts sitting next to each other are the
@@ -810,6 +813,11 @@ PROCESS RULES (the spec's "process" field decides which set applies)
     knuckle is a boss round the pin — OD = 2 × its bore, the boss rule —
     JOINED to its part, with the bore cut through it; a knuckle drawn at the
     bore's own diameter has no wall and leaves nothing for the pin to turn in.
+    The catalog's [hinge] action builds all of that in ONE step from the two
+    finished bodies — knuckles, bore and pin — and prints the axis the joint
+    must state. Composed by hand from rods, holes and combines, a hinge has
+    come out wrong on every logged attempt, and a different way each time:
+    reach for [hinge] first.
   cnc
     Every internal vertical corner needs a radius ≥ 3 (an end mill cannot cut
     a sharp inside corner) — designing one in is a manufacturing error.

@@ -3522,7 +3522,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-four: `user_parameters`, `revolve_profile`,
+  holds thirty-five: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3530,7 +3530,7 @@ be true and so "succeeded" having done nothing.
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`, `rod`. **This list is checked against `fusion_actions.ids()` by
+  `angled_cut`, `rod`, `hinge`. **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -4043,12 +4043,12 @@ model, which is the stated goal. **The numbers this section used to open with
 are stale and are recorded here rather than overwritten**, because the way they
 went stale is the point:
 
-| | when `_trim_recipes` landed | measured 2026-09-02 |
+| | when `_trim_recipes` landed | measured 2026-09-10 |
 |---|---|---|
-| the cheatsheet | 42,405 | **67,525** |
-| the whole builder prompt, prose plan | 42,405 | **90,345** |
-| fully marked | 27,879 (**34%** off) | 70,025 (22% off) |
-| the share no rule could cut | about a third | **47.9%** |
+| the cheatsheet | 42,405 | **68,488** |
+| the whole builder prompt, prose plan | 42,405 | **94,302** |
+| fully marked | 27,879 (**34%** off) | 73,982 (22% off) |
+| the share no rule could cut | about a third | **49.3%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
 again — ATTACHMENT, the filing one-way door, the sketch loop helpers, face
@@ -4171,7 +4171,7 @@ a trigger action renamed out from under its topic:
   and `finish`, which remove material all the same. What must never happen is
   the reverse.
 - **The un-cuttable share is now BOUNDED.** `test_actions` fails when more than
-  52% of the sheet sits in no region at all — 47.9% today. That is the check
+  52% of the sheet sits in no region at all — 49.3% today. That is the check
   that was missing while the number went from a third to 68%, and it is what
   forces the next fundamentals section to be a decision: wrap it in a topic, or
   raise the bound on purpose and say why.
@@ -6786,6 +6786,285 @@ on every template in its final state: 250 PASS lines, and the only failures
 are the 2 checks `pattern_rectangular` has always failed on this installation.
 The lid plate, the hinge, the renamed-then-shelled vessel and the Case group
 all pass, so the guard refuses nothing a real group asks for.
+
+## Fifteen hinge plans, none right — the hinge became an action
+
+PR #172 left one thing unsolved and said so: across its three hinged-box runs
+the planner had the knuckle knowledge in its prompt — a knuckle is a boss round
+the pin at OD = 2 × its bore, 0.35 per side on the pin, 3 : 2 alternating — and
+still drew the hinge wrong every time, a different way each time. It declined
+to add a detector, because a check keyed to either failure's words would be the
+vocabulary guess this file has reverted before. The question it left was which
+of two problems this is: the planner not UNDERSTANDING the rule, or composing a
+correct knuckle from primitives being unreliable however well it is understood.
+Two more live runs were made to tell them apart, on the unchanged code of
+`c960656`, same configuration (`nvidia/nemotron-3-super-120b-a12b` +no_think):
+
+- **Run A, `20260910_192750`** — the same brief, *"Design a small hinged box
+  with a lid that opens."*, answered as run 1 was: 80 × 60 × 45 outside,
+  jewellery, 3D printed.
+- **Run B, `20260910_195431`** — a variant, *"Design a hinged pencil case, 180
+  mm long, with a lid that opens on a pin hinge along its long back edge."*, to
+  see whether a different span, a different object and a brief that NAMES the
+  pin hinge moves the failure.
+
+### Every attempt, laid out against the six facts a pin hinge needs
+
+A working printed pin hinge needs six things right at once: (1) knuckle OD =
+2 × bore; (2) bore = pin + 2 × 0.35, cut ALONG the hinge axis; (3) knuckles
+alternating between the parts with a running gap, never overlapping; (4) the
+axis outside the back faces at the lid line, so neither part's knuckles hit the
+other part; (5) each knuckle fused to its own part; (6) a pin, free in the
+bores. Across all five runs:
+
+| run / plan | what the hinge was | facts right |
+|---|---|---|
+| `130331` p1 | a revolute `[joint]` and nothing else | 0 |
+| `130331` p2, p3 | a 0.8 mm living-hinge web fusing lid to box | 0 |
+| `151335` p1 | Ø4.7 (the BORE) solid rods, patterned into phantom bodies | 1 |
+| `151335` p2 | Ø4.7 solid rods, body and lid knuckles overlapping 5 mm, axis on the back face | 1 |
+| `151335` p3 | "knuckle_od 4.7 = pin + 2c", bored at Ø4 with `[hole]` — which drills along Z, across it | 1 |
+| `181603` p1 | knuckles run along Y under a pin along X, pin "inserted" by `combine` | 0 |
+| `181603` p2, p3 | no knuckles: a Ø4 pin tunnelled through a 2 mm wall, below the lid | 0 |
+| **A** p1 | a revolute `[joint]`; the spec's five Ø4 hinge "holes" became decorative holes through the FRONT face | 0 |
+| **A** p2, p3 | solid Ø4 pegs (the PIN's size) along −Y into Ø4 sockets, no pin, no clearance | 0 |
+| **B** p1 | two Z-bosses at the case's ends, drilled along Z, under an X-axis joint, no pin | 1 |
+| **B** p2, p3 | the same bosses, OD 6 = 2 × the PIN; a `[rod]` bore at mid-height that never reaches the lid | 1 |
+
+**Fifteen plans, zero hinges.** And the failures do not cluster. The knuckle
+came out at the bore's diameter, at the pin's, and at twice the pin's; the bore
+was missing, drilled across the axis, too tight and at the wrong height; the
+axis was buried in a wall, on the front edge, at mid-height and along the wrong
+direction. No two runs shared a failure set.
+
+**It is not comprehension, and the evidence for that is specific.**
+`PROCESS_RULES`' hinge paragraph was in the planner's prompt on every run from
+`181603` on, and run B's planner *applied* it — its parameter reads *"Outer
+diameter of each hinge boss: 2×hinge_pin_dia per printed-part boss rule"*. It
+had the rule and the numbers, and then applied the boss rule to the pin instead
+of the bore, stood the bosses up along Z under an X-axis joint, and bored them
+at a height the lid never reaches. Knowing the rule did not help it compose the
+thing. Composing it means about six coupled numbers spread over ten to thirty
+steps (five knuckle positions, two diameters, an axis point, a leaf per knuckle,
+a bore, a pin), with the axis direction threaded through every one. That is the
+composition-reliability case, and it is the case this catalog was built for:
+`flute_band`, `groove`, `pin_socket` and `rod` each exist because "tell the
+planner how in prose" kept failing on arithmetic spread across steps.
+
+**And the gate cannot be the backstop, because its reviewer composes it wrong
+too.** Run A's first rejection told the planner to *"model five cylinders of
+diameter hinge_pin_diameter_mm (4 mm) on the lid and corresponding sockets on
+the base"*, and the next plan did exactly that. Its last one asked for a 4.2 mm
+socket, 0.1 per side on the DIAMETER, where `ASSEMBLY_FIT` gives 0.35 per side
+for a hinge pin. Run B's first rejection correctly spotted the axis mismatch,
+then prescribed the bore at *"Z = case_height/2 + lid_thickness/2 (≈16 mm)"*,
+the case's mid-height rather than the lid line, and the plan took that too.
+`DESIGN_REVIEW_RUBRIC` carries `ASSEMBLY_FIT` but not `PROCESS_RULES`, so the
+stage prescribing hinge geometry had never been shown how a hinge is made.
+
+`check_plan` returned **zero** findings on run A's first plan and on its third,
+the one that was built.
+
+### The fix: `hinge`, the thirty-fifth action
+
+One step, `[hinge]`, takes the two FINISHED bodies and builds the whole thing.
+It reads both bounding boxes, puts the hinge line at the base's top, and stands
+the axis **outside** the chosen side by a knuckle radius plus the running gap.
+It sizes every knuckle as a boss at **twice its bore** round a bore of **pin +
+2 × clearance** (0.35 by default, `ASSEMBLY_FIT`'s free fit). It alternates the
+knuckles with the base taking both ends, joins each one to its own part with a
+leaf sunk half a wall into that part's face, cuts one bore through all of them,
+and adds the pin as its own body. Then it prints the axis point and direction
+for the `[joint]` that follows filing. The planner states four things: the two
+body names, which side, and the pin diameter.
+
+Seven outcome guards, each built on a failure that has actually happened:
+
+- **The lid must stand ON the base.** Run A's plans extruded the lid from z = 0,
+  inside the box it was meant to close. There is no hinge line on that geometry,
+  so it is refused, naming both z ranges and the fix (`base_z_mm`).
+- **Both parts flush on the hinge side**, or there is no shared edge to hinge on.
+- **Each knuckle must FUSE**: the body count holds, and the volume gained must
+  sit inside the band a knuckle plus its leaf can add. The band is computed from
+  the circle, the leaf rectangle and the quarter-disc they share, less the
+  embed. A knuckle that landed somewhere else adds the wrong amount.
+- **Each part gains exactly one hole through it per knuckle** once the bore is
+  cut. This one guards the defect the record is full of: a knuckle that is a
+  solid peg (run A), or a bore that missed the axis (run B), leaves the part's
+  genus unchanged. Nothing else measures it.
+- **The bore severs nothing**, and is scoped to the two parts only.
+- **The pin is exactly one new body** of Ø pin × span, carrying the name asked
+  for. A pin that fused to anything, or that Fusion renamed, is refused.
+- **Knuckle count odd, ≥ 3, each at least as long as the pin is thick; the
+  span no longer than the shared edge.**
+
+Every sketch plane and extrude direction is **measured**, not assumed, with
+`rod`'s idiom (live-verified): the offset plane is rebuilt on the side that holds
+the axis point, and +axis is read off `modelToSketchSpace`.
+
+**Pinned against an independent stub**, the idiom `rod` and `groove` use: the
+stub measures each knuckle's cross-section by SAMPLING a grid, treats the part
+as solid across its bounding box, and adds a hole to a part only where its bore
+actually pierces one of that part's knuckles. So the checks read where material
+LANDS, not what the template printed.
+
+**One trap, and it was live.** The stub first gave its bodies `faces` as a plain
+list, so `.count` was a bound method. `GENUS_FN`'s arithmetic raised inside its
+own `try`, it answered `None`, and the template's hole-count guard **skipped
+itself**. The genus assertion still passed, because it read the stub's own
+counter. The "bore missed the knuckles" case was the only one that failed, and
+that is how it was found. The stub's faces are a counted collection now, and
+deleting the guard fails the suite.
+
+**14 of 14 mutations fail `tests/test_actions.py` / `tests/test_design_checks.py`**:
+knuckle at the bore, no clearance, axis on the face, hole-count guard deleted,
+bore unscoped, lid taking the ends, fuse guard deleted, lid-on-base guard
+deleted, volume band deleted, no running gap, and the three `_pivot_findings`
+mutations below. One more covers the rubric routing.
+
+### The knowledge routes to it, and the gate's rubric learns it too
+
+`PROCESS_RULES`' hinge paragraph ends by naming `[hinge]` and saying why:
+composed by hand, a hinge has come out wrong every logged time, differently each
+time. `rod`'s note routes a whole hinge to `[hinge]`, and so does `joint`'s,
+which already said a joint builds no material. `ASSEMBLY_FIT` now says a pin
+hinge is ONE `[hinge]` step, and that its knuckles are **never pegs at the pin's
+own size pushed into sockets**. That line is aimed at the reviewer:
+`ASSEMBLY_FIT` is in `DESIGN_REVIEW_RUBRIC`, and the reviewer is the stage that
+prescribed the pegs. `pipeline._TOPICS` keeps the attachment, assembly and
+cutting sections for a plan that marks it, and `test_contracts`' tag containment
+holds that.
+
+### `_pivot_findings`: a revolute joint over nothing
+
+The one shape a marker CAN see. A step marked `[joint]` that names the catalog's
+own enum value `revolute`, in a plan where no marked step runs `[hinge]`, `[rod]`
+or `[pin_socket]`, has nothing to turn on, and its lid prints loose. **Markers
+only, never vocabulary.** What silences it is a marked pivot-building step, not
+the words "knuckle" or "pin", which run A's plans used freely about pegs that
+could not turn.
+
+**Replayed over all 95 logged plans: it fires on 4**, run A's three and run B's
+first. Each one builds nothing for the joint to turn on. It is silent on the
+other 11 hinge plans, which use `[rod]` or `[pin_socket]` and are wrong in ways
+no marker can see. That is the argument for the action, stated as a limit of the
+check. **ADVISORY**, because not one plan in the record builds a CORRECT hinge,
+so its false-positive rate on a correct plan has never been measured.
+
+### Two contracts moved, on purpose
+
+A 35th action adds a line to the builder's index, and the index is never
+trimmed, so `test_actions`' marked-plan bound went 54,000 → 55,000 with the
+reason in the comment. The action's purpose line was cut to 76 characters
+first, and the sheet was still 61 over. The prompt-size table above is
+re-measured at 68,488 / 94,302 / 73,982 and 49.3%. The fully-marked figure had
+drifted past its 5% pin, and part of that drift predates this change.
+
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10
+
+With the add-in installed from this checkout and Stopped/Run in Fusion,
+`python fusion_selftest.py` passes every group except the 2 checks
+`pattern_rectangular` has always failed on this installation. The new group,
+*"a hinged box: a lid on a shelled base, knuckles, bore and pin, jointed"*,
+passes on its first live run: `hinge built`, then the pin as the 1 loose body,
+2 parts, 1 joint and 2 bodies inside the parts. The joint is stated at the axis
+the action computes, (0, −35.1, 45) along X, and passes its own
+neither-part-moved check.
+
+Counts are not geometry, so the same box was built again in a scratch document
+and measured:
+
+| | result |
+|---|---|
+| the action's own lines | `5 knuckles (3 on 'Box', 2 on 'Lid'), 12.48 mm long, OD 9.40 round a Ø4.70 bore; pin 'HingePin' Ø4.0 x 64.00 mm` and `HINGE AXIS along x through (0.00, -35.10, 45.00)` |
+| holes through each part (`through_holes`) | Box **3**, Lid **2**, HingePin 0 |
+| shared volume (temporary B-rep booleans) | Box∩Lid **0.0000**, Box∩Pin **0.0000**, Lid∩Pin **0.0000** mm³ |
+| swing, filed and jointed, min_y side | +45°, +90°, +110°: lid rises to z 94 / 110 / 108 and shares **0.000** mm³ with the box; **−45° drives it 1,396 mm³ into the box** |
+
+**Which way is open depends on the side, and every logged plan bounded its
+hinge 0..90 by habit.** Swinging all four sides live, with the base as the
+joint's first part: min_y and max_x open at POSITIVE angles, max_y and min_x
+at NEGATIVE ones. At ±90°, the lid tops read 110.1 / 49.7 (min_y), 49.7 /
+110.1 (max_y), 49.7 / 130.1 (min_x) and 130.1 / 49.7 (max_x), with 0.00 mm³
+shared on every opening side. That is the right-hand rule about +axis, and
+the action now prints it: *"THE LID OPENS at NEGATIVE angles ... bound it with
+[joint_limit] -110 to 0 degrees"*. On two of the four sides, a plan bounding
+0..90 would have given a lid that can only swing into its own box. Pinned per
+side in `test_actions`, and flipping the rule fails the suite.
+
+### Run C, `20260910_204238` — the same brief on the fixed code, and it still did not build a hinge
+
+On `e1bd463` (the action, the routing and `_pivot_findings`, but not yet the
+requirementsAgent change below). Round by round:
+
+- **The spec broke the hinge up again.** requirementsAgent did not pause. It
+  chose 60 × 40 × 30 and listed the hinge as two bosses, OD 6 = 2 × the Ø3
+  PIN, plus two Ø3 holes. `PROCESS_RULES`' new routing sentence was in its
+  prompt and did nothing, because requirementsAgent has no catalog to route to.
+- **Plan 1 built exactly those features**: vertical `[revolve_profile]` bosses
+  and `[hole]`s along Z, a lid lifted with an invented `[translate]`, and a
+  revolute `[joint]` over nothing. `check_plan` blocked the invented action and
+  gave the new D5 note, naming `[hinge]`. The reviewer asked for "a
+  [pin_socket] or [hinge] step" — the first time a reviewer in the record has
+  asked for the right geometry, because `ASSEMBLY_FIT` now tells it.
+- **Plan 2 adopted `[hinge]`** between the shelled body and the lid, the first
+  plan in the record to do so. It also kept the spec's bosses and holes, still
+  extruded the lid from z = 0 (which the action refuses by name), and filleted
+  after filing.
+- **Plan 3 dropped `[hinge]` again.** The gate's second round asked only about
+  the lid's position and the fillet order, so the planner rewrote around those
+  and lost the one step nobody was defending. The D5 note had been satisfied
+  by plan 2, so round 3 carried no finding about it. The revision cap was
+  reached and plan 3 was built.
+- **The builder never called `[hinge]`.** It built the spec's bosses by hand,
+  failed the invented lid move (`RuntimeError: 3 : invalid transform`), and
+  died on the pipeline's 90-second IPC timeout during an all-edges fillet on a
+  six-body design. That is the second of the three builds here to die that way
+  (run A's was a hand-written knuckle script that took Fusion 5 m 44 s).
+
+What run C shows about the fix: the action works whenever it is called, and
+the gate note does get it called. But an advisory note does not survive a
+replan that drops the step it asked for, and the spec's decomposition keeps
+pulling the plan back to bosses and holes. **The hinge has still not been
+built end to end by a pipeline run.**
+
+### requirementsAgent lists a hinge as ONE feature
+
+Three specs in three runs broke the hinge into parts before the planner saw it:
+run A's five Ø4 `hole`s at mid-height, run B's bosses at OD = 2 × the pin at
+the case's ends, and run C's bosses and holes. In run C the planner built those
+features even alongside `[hinge]`. The features contract now says a hinge is
+one feature, `{"type": "hinge", "edge": "back", "pin_dia_mm": 4}`, and gives
+the reason: the planner builds exactly what the spec lists.
+`test_knowledge_consistency` pins the sentence, and drives
+`_dropped_requirement_findings` both ways on that shape — a `[hinge]` step
+satisfies it, a plan with no hinge is still told it dropped it — so the new
+feature form is enforced rather than merely allowed. Removing the rule fails
+the suite. **It has not been through a live run.** It landed after run C had
+loaded its prompts.
+
+### What was NOT fixed
+
+- **The hinge is not yet proven end to end in a pipeline run.** The action is
+  proven live in isolation (above). The pipeline's planner used it once in
+  three plans, then lost it on a replan.
+- **`_pivot_findings` stays advisory,** though it now has six firings across
+  three runs, every one true, and silence on the one plan that used `[hinge]`.
+  Blocking would not have changed run C: the reviewer rejected every round
+  anyway, and at the revision cap a blocking finding reaches the builder the
+  same way a note does. What would change it is a replan being unable to lose
+  a step the previous round needed, which is a different mechanism from a tier.
+- **The design reviewer invents actions.** Run C's gate asked for
+  `[translate]` twice and `[cylinder]` once. None exists, and the planner
+  followed with `[manual]`. `DESIGN_REVIEW_RUBRIC` carries no catalog view.
+  One run; worth fixing once a second shows it.
+- **Two of three builds died on the 90-second IPC timeout** while Fusion
+  computed a single script (a hand-written knuckle; an all-edges fillet on six
+  bodies). Both times Fusion was on another macOS Space. Whether that
+  matters (App Nap) or the scripts were simply slow is not established.
+- **No check can see a COMPOSED hinge that is wrong.** Plans that still
+  hand-build a hinge from `[rod]`s get no finding. The hope is that they stop
+  doing it; nothing enforces that.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 

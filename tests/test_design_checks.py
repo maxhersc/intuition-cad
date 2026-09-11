@@ -3630,4 +3630,54 @@ check("  ...and passes the BRIEF through, not only the plan",
       "recording")
 
 
-raise SystemExit(report(min_checks=730))
+section("a revolute joint over nothing — the lid prints loose")
+# 20260910_192750's three plans, in their own words: a box, a lid, five
+# decorative holes, and a revolute [joint] as the whole of the hinge. The gate's
+# arithmetic returned nothing on the first of them.
+_JOINT_ONLY = [
+    "1. [extrude_rectangle] a rectangle 80 x 60, extruded 45 -> solid 'BaseBlock'",
+    "2. [shell_body] shell 'BaseBlock' 2 mm, removing the top face",
+    "3. [extrude_rectangle] a rectangle 80 x 60, extruded 2 -> solid 'LidBlock'",
+    "4. [fillet_edges] R1 on the outer edges of 'BaseBlock' and 'LidBlock'",
+    "5. [make_component] turn 'BaseBlock' into component 'BasePart'",
+    "6. [make_component] turn 'LidBlock' into component 'LidPart'",
+    "7. [joint] Revolute joint between LidPart and BasePart: axis along +X, "
+    "origin at (0,0,45)",
+    "8. [joint_limit] limit the revolute joint to 0 and 90 degrees",
+]
+_piv = design_checks._pivot_findings({"steps": _JOINT_ONLY})
+check("a revolute [joint] with nothing built to turn on is reported",
+      len(_piv) == 1 and _piv[0].code == "D5" and "step 7" in _piv[0].text,
+      f"{_piv}")
+check("  ...ADVISORY — no correct hinge in the record to measure it against",
+      _piv and not _piv[0].blocking)
+check("  ...and it names [hinge] as the step to add",
+      _piv and "[hinge]" in _piv[0].text)
+check("  ...and check_plan carries it, so the gate actually says it",
+      any(f.code == "D5" and "revolute [joint]" in f.text
+          for f in check_plan({"steps": _JOINT_ONLY})))
+for _pivot in ("[hinge] a pin hinge between 'BaseBlock' and 'LidBlock'",
+               "[rod] a knuckle along the back edge, joined to 'BaseBlock'",
+               "[pin_socket] a pin on 'BaseBlock' into 'LidBlock'"):
+    check(f"  ...silent once a marked step builds a pivot: {_pivot[:12]}",
+          not design_checks._pivot_findings(
+              {"steps": _JOINT_ONLY[:4] + [f"4b. {_pivot}"] + _JOINT_ONLY[4:]}))
+# MARKERS, NEVER VOCABULARY: 192750's plans said "knuckle" and "socket" about
+# pegs that could not turn, so prose naming a pivot must not silence it...
+check("prose saying 'knuckles and a pin' does not silence it",
+      len(design_checks._pivot_findings({"steps": _JOINT_ONLY[:4] + [
+          "4b. [extrude_outline] knuckles and a pin socket on the lid"]
+          + _JOINT_ONLY[4:]})) == 1)
+# ...and prose naming a revolute joint must not fire it without the marker.
+check("a revolute joint stated in prose, with no [joint] marker, is left alone",
+      not design_checks._pivot_findings({"steps": [
+          s.replace("[joint] ", "") for s in _JOINT_ONLY]}))
+check("a RIGID [joint] needs nothing to turn on, so it is silent",
+      not design_checks._pivot_findings({"steps": [
+          s.replace("Revolute", "Rigid") for s in _JOINT_ONLY]}))
+check("malformed steps degrade to silence",
+      design_checks._pivot_findings({"steps": 42}) == []
+      and design_checks._pivot_findings(None) == [])
+
+
+raise SystemExit(report(min_checks=741))

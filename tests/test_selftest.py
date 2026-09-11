@@ -1028,7 +1028,10 @@ section("the declared body counts agree with what the actions actually do")
 # declaration agree. A new action has to be a decision here.
 _MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
                  "extrude_rectangle", "extrude_polygon", "extrude_ellipse",
-                 "extrude_outline", "revolve_outline", "loft"}
+                 "extrude_outline", "revolve_outline", "loft",
+                 # its knuckles FUSE to the two parts and its bore cuts them,
+                 # so the one body it adds is the pin
+                 "hinge"}
 #: A boolean consumes its tool whichever operation it performs.
 _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}

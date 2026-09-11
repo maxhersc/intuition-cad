@@ -1105,4 +1105,28 @@ check("  ...which rod's planner note builds as a join at the OD and a cut "
       "A knuckle is TWO rods: a `join` at its OUTER diameter, then a `cut` "
       "through it at the bore" in _fa.get("rod").planner_note)
 
-raise SystemExit(report(min_checks=340))
+# 20260910_192750, _195431 and _204238: three specs, three hinges broken into
+# parts before the planner saw them — five Ø4 holes at mid-height, two bosses
+# at OD = 2 x the PIN at the ends, the same again with holes — and in the third
+# the planner built those bosses as well as calling [hinge]. The planner builds
+# what the spec lists, so the spec must list a hinge as one thing.
+import agents.requirementsAgent as _req  # noqa: E402
+import design_checks as _dc  # noqa: E402
+check("requirementsAgent lists a hinge as ONE feature, never its parts",
+      "A HINGE IS ONE FEATURE" in _req.INSTRUCTIONS
+      and '{"type": "hinge", "edge": "back", "pin_dia_mm": 4}'
+      in _req.INSTRUCTIONS)
+_HINGE_SPEC = {"part": "small hinged box", "dimensions_mm": {"length": 80},
+               "features": [{"type": "hinge", "edge": "back",
+                             "pin_dia_mm": 4}]}
+check("  ...and a plan whose [hinge] step builds it satisfies that feature",
+      not _dc._dropped_requirement_findings(
+          {"steps": ["1. [extrude_rectangle] the box -> 'Box'",
+                     "2. [hinge] a pin hinge between 'Box' and 'Lid' on the "
+                     "min_y side, pin Ø4"]}, _HINGE_SPEC))
+check("  ...while a plan with no hinge at all is still told it dropped it",
+      bool(_dc._dropped_requirement_findings(
+          {"steps": ["1. [extrude_rectangle] the box 80 x 60 -> 'Box'",
+                     "2. [shell_body] shell 'Box' 2 mm"]}, _HINGE_SPEC)))
+
+raise SystemExit(report(min_checks=343))

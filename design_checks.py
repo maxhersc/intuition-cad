@@ -1045,6 +1045,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _clearance_findings(plan)
     findings += _filing_order_findings(plan)
     findings += _joint_order_findings(plan)
+    findings += _pivot_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -1203,6 +1204,57 @@ def _joint_order_findings(plan: dict | None) -> list[Finding]:
                 f"then bound the joint (MODELING ORDER step 7).",
                 blocking=False))
     return findings
+
+
+#: The catalog actions that BUILD something a revolute joint can turn about.
+#: `rod` and `pin_socket` are here because a plan can compose a pivot out of
+#: them; whether it composed it WELL is not something a marker can say, and the
+#: record says it never has. `hinge` is the one that builds the whole of it.
+_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket"})
+
+
+def _pivot_findings(plan: dict | None) -> list[Finding]:
+    """A revolute [joint] with no step that builds anything to turn on.
+
+    A JOINT MAKES NOTHING YOU CAN PRINT — `ASSEMBLY_FIT` says it, the joint's
+    own planner note says it, and the plans still did it. 20260910_192750's
+    three plans each stated a revolute [joint] on the lid and built no
+    knuckle, no bore and no pin with any marked step, and this gate's
+    arithmetic returned nothing at all on the first of them; the pencil case
+    of 20260910_195431 stood two bosses up along Z under an X-axis joint and
+    built no pin. Every one of them prints as a box and a loose lid.
+
+    MARKERS ONLY, and that is what keeps it out of the vocabulary trap: the
+    trigger is a [joint] step naming the catalog's own enum value `revolute`,
+    and what silences it is a marked step running one of `_PIVOT_ACTIONS` —
+    not a word like "knuckle" or "pin" in the prose, which the plans above
+    used freely about pegs that could not turn.
+
+    ADVISORY. The claim is close to certain — a revolute joint over nothing
+    is a lid that is not attached — but no plan in the record builds a
+    CORRECT hinge, so the false-positive rate on a correct one has never been
+    measured, and the blocking tier is for defects with that behind them.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    named = [set(fusion_actions.actions_named(line)) for line in lines]
+    revolute = [index for index, (line, acts) in
+                enumerate(zip(lines, named), start=1)
+                if "joint" in acts and re.search(r"\brevolute\b", line, re.I)]
+    if not revolute or any(_PIVOT_ACTIONS & acts for acts in named):
+        return []
+    return [Finding(
+        "D5",
+        f"step {revolute[0]} states a revolute [joint], and no step builds "
+        f"anything for it to turn on — no [hinge], [rod] or [pin_socket]. A "
+        f"joint makes nothing you can print (ASSEMBLY_FIT), so this lid prints "
+        f"loose whatever the joint says. Add one [hinge] step between the two "
+        f"bodies after both are built and before the finishing pass: it builds "
+        f"the knuckles, the bore and the pin, and prints the axis the joint "
+        f"should state.",
+        blocking=False)]
 
 
 #: Actions that CREATE a solid, derived from the catalog's own tags rather than
