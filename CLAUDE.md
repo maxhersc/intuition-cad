@@ -7610,8 +7610,20 @@ also contradicted MODELING ORDER, which puts finishing (6) before assembly (7).
   The hinge's flush-side guard reads bounding boxes, which a fillet does not
   move, so it should pass. Read that as a prediction, not a measurement.
 
-The materials stage then ran: `materialsPlanningAgent` chose PLA, and
-`materialsAgent` searched the libraries for it. The analysis after the geometry
+**And the run finished: `ended: completed`, `reached: finished`**, the first
+hinged box in the record to do so. It left 3 bodies (base, lid, pin) in PLA.
+The end-of-build prompt was answered `accept` both times. The ledger row reads
+9 of 9 plan steps marked, 9 catalog actions, 14 labelled scripts, 20 scripts
+with 6 failures, 34 calls, 729,751 tokens, and 2,473 s working against 176 s
+waiting on the user. By agent: `geometryAgent` 16 calls at 52.5 s,
+`designReviewAgent` 3 at 233.4 s, `designPlannerAgent` 3 at 130.8 s.
+
+The materials stage ran: `materialsPlanningAgent` chose PLA, and
+`materialsAgent` searched the libraries for it. It was then stopped as
+"5 scripts in a row succeeded without changing the timeline". **Applying a
+material adds no timeline entry**, so `_no_progress_scripts` reads a materials
+build as a stall by construction. That is a guard gap in the materials phase,
+recorded here and not fixed in this round. The analysis after the geometry
 build came back degenerate: its repair pass looped one sentence dozens of times
 and called the lid "not standing" (a lid does not stand). That is
 `analysisAgent`, not the planner, and it is left for the reviewer round.
