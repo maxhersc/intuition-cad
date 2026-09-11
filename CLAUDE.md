@@ -7159,8 +7159,9 @@ the reason: the planner builds exactly what the spec lists.
 `_dropped_requirement_findings` both ways on that shape — a `[hinge]` step
 satisfies it, a plan with no hinge is still told it dropped it — so the new
 feature form is enforced rather than merely allowed. Removing the rule fails
-the suite. **It has not been through a live run.** It landed after run C had
-loaded its prompts.
+the suite. **It had not been through a live run when it landed** — it came
+after run C had loaded its prompts. **SUPERSEDED: it has now, twice, and it
+held** — see **The requirements change, tested live** below.
 
 ### What was NOT fixed
 
@@ -7184,6 +7185,185 @@ loaded its prompts.
 - **No check can see a COMPOSED hinge that is wrong.** Plans that still
   hand-build a hinge from `[rod]`s get no finding. The hope is that they stop
   doing it; nothing enforces that.
+
+### The requirements change, tested live — 2026-09-11
+
+PR #173's change to `requirementsAgent` had never run against the real model:
+it landed after run C had loaded its prompts. Two live runs on `bfabc83`
+(`main`, with PR #174's throttling and `messageBox` fixes merged), the same
+typed brief, the same configuration (`nvidia/nemotron-3-super-120b-a12b` +no_think):
+
+- **Run 1, `20260911_101623`** — *"Design a small hinged box with a lid that
+  opens."* `requirementsAgent` paused for internal dimensions and was answered
+  *"80 x 60 x 45 mm on the outside. It holds earrings and small jewellery, and
+  it will be 3D printed."*
+- **Run 2, `20260911_131053`** — the same brief typed, run with `caffeinate -i`.
+  The orchestrator's triage REWORDED it before any stage saw it: the ledger and
+  `summary.txt` carry *"Design a small hinged box consisting of a base and a lid
+  attached via a hinge, allowing the lid to open and close."* Run C's brief was
+  reworded the same way (*"... a lid that is attached via a hinge ..."*); run
+  1's was not. `requirementsAgent` did not pause: it chose 60 × 40 × 30 mm
+  itself, the size run C chose.
+
+**The spec held, every time it was asked.** Across the six hinge runs before
+the change, not one spec listed the hinge as a hinge:
+
+| run | what the spec listed for the hinge |
+|---|---|
+| `130331` | nothing at all (`features: []`) |
+| `151335` | `hinge_knuckle` ×3 and a `hinge_pin` |
+| `181603` | a `hinge_pin` only |
+| `192750` | a Ø4 `hole` |
+| `195431` | two `boss`es and two Ø3 `hole`s |
+| `204238` | a `boss` and a Ø3 `hole` |
+
+After it:
+
+| run | what the spec listed for the hinge |
+|---|---|
+| run 1 | `{"type": "hinge", "edge": "back", "pin_dia_mm": 4}` and nothing else hinge-shaped |
+| run 2 | `{"type": "hinge", "edge": "back", "pin_dia_mm": 4}`, with the assumption *"No internal bosses or mounting features required beyond the hinge"* |
+| 4 sampled specs, no Fusion | one `hinge` feature each (pin 4, 4, 3, 4) |
+
+The samples are supplementary, not a substitute for the runs: the exact prompt
+`stage_requirements` sends for this brief, rebuilt from the real
+`_instructions`, `_hr` and `_qa_block` (the brief triggers no research, so the
+research block is empty), called through `pipeline.get_agent_decision`.
+Three first-turn samples returned one spec and two pauses for dimensions;
+three second-turn samples, given run 1's own question and answer, returned
+three specs. **0 of 6 before, 6 of 6 after** (run 1, run 2, and the four
+specs the sampler drew).
+
+Run 2 against run C is the closest thing to a controlled comparison in the
+record: the same typed brief, reworded the same way by the orchestrator, the
+same configuration, the same 60 × 40 × 30 chosen without a pause — and run C, on the prompt before the change, listed two `boss`es at
+OD 6 = 2 × the Ø3 PIN plus two Ø3 `hole`s, where run 2 lists one hinge.
+
+**One caveat, and it cuts against the result rather than for it.** Most of
+those specs are the rule's worked example verbatim — `"edge": "back"`,
+`"pin_dia_mm": 4`. This is the transcription pattern this file records for
+`EXAMPLE_PLAN`. Here it is harmless, because the example is also a correct
+answer for this brief; one sample chose a 3 mm pin, so it is not purely a
+copy. A brief whose hinge belongs on a different edge would show which it is.
+
+### Downstream of a correct spec
+
+**Run 1's planner adopted `[hinge]` on its first plan and kept it through
+both replans**, which run C did not: the gate's three rejections were all
+about a front lip-and-groove (twice that the lip and groove did not meet, once
+its clearance) and a chamfer written as "45 mm × 45°", and none of them
+touched the hinge. `check_plan` returned one advisory on plan 1 (an unmarked
+step) and nothing on plans 2 and 3. So the thing PR #173's own run C flagged —
+a replan dropping `[hinge]` once nobody defends it — did not recur in either
+run.
+
+**Run 2 kept `[hinge]` through all three plans too, and its gate walked the
+order wrong before the arithmetic walked it back.**
+
+- **Plan 1** (11 steps) put `[hinge]` at step 9 and bounded it with
+  `[joint_limit]` 0–110°, but filed no part; `check_plan`'s one advisory said
+  so.
+- **The reviewer's fix was the wrong order**: *"add [make_component] for Base
+  and Lid after they are created, then perform [hinge], then [joint_limit]"*.
+  `[hinge]` fetches both bodies with `root.bRepBodies.itemByName` and refuses a
+  filed one by name, so that order cannot run.
+- **Plan 2** (13 steps) did exactly what it was told — `[make_component]` at
+  steps 4 and 10, `[hinge]` at 11 — and `_filing_order_findings` reported both
+  hinge bodies and the fillet after them as unreachable, advisory. Its fifth
+  finding, on step 8's `[cut_pocket]`, is a false positive: that step works on
+  'LipBlank', still in the root, but names it without quotes, so the check
+  sees no root body in it. Recorded, not changed.
+- **The reviewer then caught the order** (those findings reach it) and asked
+  for `[unfile_component]` round the hinge. **Plan 3** (14 steps, built at the
+  revision cap) ignored that and simply reordered: bodies, `[hinge]` at step 9,
+  fillet, `[make_component]` ×2, `[joint]`, `[joint_limit]` — the knowledge's
+  own MODELING ORDER. `check_plan` returned nothing on it.
+
+So on a spec that names the hinge, both runs' planners reached for `[hinge]`
+on the first plan and neither lost it. What still went wrong upstream of the
+build is the lid's height (below), and in run 2 a reviewer prescribing an
+order the arithmetic then had to reject.
+
+Four planner-level defects the arithmetic did not see in run 1, recorded and
+not fixed:
+
+- **The lid is extruded at z = 0, inside the box, and "positioned" by a prose
+  step** (`[manual]` on the replans). `extrude_rectangle` has `base_z_mm` for
+  this and `[hinge]` refuses a lid that does not stand on the base. Run C's
+  plans had the same defect, and so did all three of run 2's.
+- **`[groove]` — a ring turned about Z — was used to cut a lip on a flat front
+  face** (plans 1 and 2).
+- **Plan 3 asked for a shell "keeping all faces"**, a sealed box, which
+  `shell_body`'s `open_face` (`top` | `bottom`) cannot express.
+- **No run 1 plan filed a part or stated a joint.** `[hinge]` builds the
+  knuckles, bore and pin, but the lid still has to be filed and jointed to
+  open. Run 2's plan 3 did both, after the hinge.
+
+### What the build met, none of it the hinge
+
+**Run 1 never reached its `[hinge]` step.** The builder spent 43 steps (41
+scripts, 12 failures; 27 of its 43 decisions were hand-written scripts) on
+plan steps 2–7: a hollow box, a lid, and a front lip. The clock reserve then
+stopped the build at 1:03:54 of build time ("3 min of the run budget is
+left, and reviewing this part needs about 3 min"), so `analysisAgent` ran —
+the second time this project's record shows it reached — and failed the part
+on D1 (no fillet or chamfer in its 13-entry timeline). I answered the
+end-of-build prompt with `abort`; the ledger reads `ended: cancelled`,
+`reached` 4, 54 calls, 1.79 M tokens, 5241 s working. By then the lid did sit
+on the box (z 45–47, flush), which is the precondition `[hinge]` checks — it
+was three plan steps away.
+
+**Run 2 never reached its `[hinge]` step either, and stopped two steps short
+of it.** Its builder did what run 1's could not: plan 3 still extruded the
+lid plate from z = 0, and the builder put it on the base anyway with
+`extrude_rectangle`'s `base_z_mm` (z 30–32 on a base of 0–30), so `[hinge]`'s
+precondition held five steps early. It then stalled on plan step 7, the lid's
+lip: `[cut_pocket]` was asked for a pocket as deep as 'LipBlank' is thick,
+which is a through cut, and refused it three times (*"the pocket opened 1 new
+hole(s) through 'LipBlank' (0 -> 1)"*) — the genus guard doing its job on a
+wrong operation choice. Between those, `check_script` stopped the builder's
+hand-written lip script three times for the same misspelling
+(`lip_lip_depth` for `lid_lip_depth`). Five failed scripts in a row ended the
+build at 27:44 as `stalled`; `analysisAgent` ran and failed the part with 7
+issues; I answered `abort`. Ledger: `ended: cancelled`, 16 steps, 15 scripts,
+9 failures, 26 calls, 728 k tokens, 2098 s working. Across both runs' 59
+builder decisions, **no catalog `[hinge]` call and no hand-written hinge** —
+so the action itself is still proven only by `fusion_selftest.py`.
+
+
+- **The hand-written scripts put millimetres into `adsk.core.Point3D.create`,
+  which takes centimetres.** Step 4 built the lid 800 × 600 × 2 mm and printed
+  *"LidBlank created: 80.0 x 60.0 x 2.0 mm"*; the hollowing scripts built their
+  cutter at 760 × 560 × 410 mm. `llm.check_script` returns nothing on either:
+  the value reaches the call through a variable computed as `.value * 10.0`,
+  which no existing check follows. **Fixed in PR #175**, which cites this run —
+  see **And the reverse: the builder converted correctly, then handed Fusion
+  the millimetres** further down. The sibling
+  route IS covered, and fired live: step 37 read `box_height`'s `.value`
+  (4.5, centimetres) into `mm()`, which would have moved the lid 4.5 mm
+  instead of 45, and `_parameter_value_into_helper` rejected it before
+  Fusion saw it — a true positive on a real run.
+- **`except: ... print(...)` without a re-raise reported failures as
+  successes.** Step 5's lid move printed *"Failed: in method
+  'MoveFeatures_createInput' ..."* and was recorded `success`; so was a later
+  combine. Combined with deleting and rebuilding bodies (a shorter timeline
+  reads as progress), that loop is invisible to every guard in
+  `_stall_reason`.
+- **Twice a single body went where Fusion wants an `ObjectCollection`**
+  (`CombineFeatures.createInput`, `MoveFeatures.createInput`), and the builder
+  guessed at members that do not exist (`setStartExtent`, `ExtentOffsets`,
+  `ExtentStartDefinitions`).
+- **PR #174's dialog guard fired live:** step 3's `except` called
+  `ui.messageBox`, and stdout carries `[messageBox not shown: nobody watches
+  Fusion during a run]` instead of a frozen bridge.
+
+**The run was frozen twice by the laptop lid, not by the bridge.** `pmset -g
+log` shows `Clamshell Sleep` from 10:28:57 to 11:12:10 and again from 11:58:12
+(28 s after step 31) to 12:46:51, on battery. The pipeline sat at 0.1% CPU on a
+dead socket to the gateway and resumed on its own after the wake. The budget
+meter uses `time.monotonic()`, which stops during sleep on macOS, so the run
+did not blow its budget; it just waited. `caffeinate -i` covers idle sleep and
+not a closed lid.
 
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
