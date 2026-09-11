@@ -6992,14 +6992,76 @@ the action now prints it: *"THE LID OPENS at NEGATIVE angles ... bound it with
 0..90 would have given a lid that can only swing into its own box. Pinned per
 side in `test_actions`, and flipping the rule fails the suite.
 
+### Run C, `20260910_204238` — the same brief on the fixed code, and it still did not build a hinge
+
+On `e1bd463` (the action, the routing and `_pivot_findings`, but not yet the
+requirementsAgent change below). Round by round:
+
+- **The spec broke the hinge up again.** requirementsAgent did not pause. It
+  chose 60 × 40 × 30 and listed the hinge as two bosses, OD 6 = 2 × the Ø3
+  PIN, plus two Ø3 holes. `PROCESS_RULES`' new routing sentence was in its
+  prompt and did nothing, because requirementsAgent has no catalog to route to.
+- **Plan 1 built exactly those features**: vertical `[revolve_profile]` bosses
+  and `[hole]`s along Z, a lid lifted with an invented `[translate]`, and a
+  revolute `[joint]` over nothing. `check_plan` blocked the invented action and
+  gave the new D5 note, naming `[hinge]`. The reviewer asked for "a
+  [pin_socket] or [hinge] step" — the first time a reviewer in the record has
+  asked for the right geometry, because `ASSEMBLY_FIT` now tells it.
+- **Plan 2 adopted `[hinge]`** between the shelled body and the lid, the first
+  plan in the record to do so. It also kept the spec's bosses and holes, still
+  extruded the lid from z = 0 (which the action refuses by name), and filleted
+  after filing.
+- **Plan 3 dropped `[hinge]` again.** The gate's second round asked only about
+  the lid's position and the fillet order, so the planner rewrote around those
+  and lost the one step nobody was defending. The D5 note had been satisfied
+  by plan 2, so round 3 carried no finding about it. The revision cap was
+  reached and plan 3 was built.
+- **The builder never called `[hinge]`.** It built the spec's bosses by hand,
+  failed the invented lid move (`RuntimeError: 3 : invalid transform`), and
+  died on the pipeline's 90-second IPC timeout during an all-edges fillet on a
+  six-body design. That is the second of the three builds here to die that way
+  (run A's was a hand-written knuckle script that took Fusion 5 m 44 s).
+
+What run C shows about the fix: the action works whenever it is called, and
+the gate note does get it called. But an advisory note does not survive a
+replan that drops the step it asked for, and the spec's decomposition keeps
+pulling the plan back to bosses and holes. **The hinge has still not been
+built end to end by a pipeline run.**
+
+### requirementsAgent lists a hinge as ONE feature
+
+Three specs in three runs broke the hinge into parts before the planner saw it:
+run A's five Ø4 `hole`s at mid-height, run B's bosses at OD = 2 × the pin at
+the case's ends, and run C's bosses and holes. In run C the planner built those
+features even alongside `[hinge]`. The features contract now says a hinge is
+one feature, `{"type": "hinge", "edge": "back", "pin_dia_mm": 4}`, and gives
+the reason: the planner builds exactly what the spec lists.
+`test_knowledge_consistency` pins the sentence, and drives
+`_dropped_requirement_findings` both ways on that shape — a `[hinge]` step
+satisfies it, a plan with no hinge is still told it dropped it — so the new
+feature form is enforced rather than merely allowed. Removing the rule fails
+the suite. **It has not been through a live run.** It landed after run C had
+loaded its prompts.
+
 ### What was NOT fixed
 
-- **requirementsAgent degrades the hinge before the planner sees it.** Run A's
-  spec turned "five hinge knuckles" into five Ø4 `hole` features at mid-height.
-  Run B's put bosses at OD = 2 × the pin. The planner then transcribes the spec,
-  and `_dropped_requirement_findings` will hold it to those wrong holes. Not
-  changed here: `PROCESS_RULES` (which requirementsAgent reads) now routes to
-  `[hinge]`, and whether that reaches the spec is a question for a run.
+- **The hinge is not yet proven end to end in a pipeline run.** The action is
+  proven live in isolation (above). The pipeline's planner used it once in
+  three plans, then lost it on a replan.
+- **`_pivot_findings` stays advisory,** though it now has six firings across
+  three runs, every one true, and silence on the one plan that used `[hinge]`.
+  Blocking would not have changed run C: the reviewer rejected every round
+  anyway, and at the revision cap a blocking finding reaches the builder the
+  same way a note does. What would change it is a replan being unable to lose
+  a step the previous round needed, which is a different mechanism from a tier.
+- **The design reviewer invents actions.** Run C's gate asked for
+  `[translate]` twice and `[cylinder]` once. None exists, and the planner
+  followed with `[manual]`. `DESIGN_REVIEW_RUBRIC` carries no catalog view.
+  One run; worth fixing once a second shows it.
+- **Two of three builds died on the 90-second IPC timeout** while Fusion
+  computed a single script (a hand-written knuckle; an all-edges fillet on six
+  bodies). Both times Fusion was on another macOS Space. Whether that
+  matters (App Nap) or the scripts were simply slow is not established.
 - **No check can see a COMPOSED hinge that is wrong.** Plans that still
   hand-build a hinge from `[rod]`s get no finding. The hope is that they stop
   doing it; nothing enforces that.
