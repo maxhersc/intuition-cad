@@ -7736,6 +7736,20 @@ check("a hinge on the max_x side runs along Y, sketched square to it",
 check("  ...and three knuckles are two on the base and one on the lid",
       [j["owner"] for j in _rec["joins"]] == ["Box", "Lid", "Box"])
 
+# WHICH WAY OPENS, per side. Every logged plan bounded its hinge 0..90 by habit,
+# and on two of the four sides that swings the lid INTO the box. Measured live
+# on Fusion 2026-09-10 with the base as the joint's first part: min_y and max_x
+# open at positive angles, max_y and min_x at negative ones.
+for _edge, _sign, _bound in (("min_y", "POSITIVE", "0 to 110"),
+                             ("max_x", "POSITIVE", "0 to 110"),
+                             ("max_y", "NEGATIVE", "-110 to 0"),
+                             ("min_x", "NEGATIVE", "-110 to 0")):
+    _items, _rec, _out, _exc = _run_hinge({"edge": _edge})
+    check(f"a hinge on the {_edge} side says the lid opens at {_sign} angles",
+          _exc is None and any(f"THE LID OPENS at {_sign}" in ln
+                               and f"[joint_limit] {_bound} degrees" in ln
+                               for ln in _out), f"{_exc} {_out[-1:]}")
+
 # 192750 extruded its lid from z=0, INSIDE the box it was meant to close.
 _items, _rec, _out, _exc = _run_hinge(lid_box=((-40, -30, 0), (40, 30, 2)))
 check("a lid that does not stand ON the base is refused, saying where it is",

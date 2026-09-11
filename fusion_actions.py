@@ -4084,8 +4084,11 @@ else:
                      "line, sizes every knuckle at twice its bore (the boss "
                      "rule) round a bore 0.35 per side over the pin, gives "
                      "the base both end knuckles, and adds the pin as its own "
-                     "body. It PRINTS the axis: state the [joint] revolute "
-                     "at that point and in that direction after filing.",
+                     "body. It PRINTS the axis and which way the lid opens: "
+                     "after filing, state the [joint] revolute at that point, "
+                     "base first, and the [joint_limit] with the sign it "
+                     "gives — on two of the four sides the lid opens at "
+                     "NEGATIVE angles.",
         expect="each knuckle fuses to its own part and each part gains one "
                "hole through it per knuckle once the bore is cut; the pin is "
                "exactly one new body of the stated diameter and span",
@@ -4338,6 +4341,16 @@ print(f"hinge on the {{edge}} side: {{n}} knuckles ({{count['base']}} on "
       f"Ø{{pin_d}} x {{span:.2f}} mm")
 print(f"HINGE AXIS along {{ax}} through ({{o[0]:.2f}}, {{o[1]:.2f}}, "
       f"{{o[2]:.2f}}) — state the [joint] revolute there, axis {{ax}}")
+# WHICH WAY IS OPEN depends on the side, and every logged plan bounded its
+# hinge 0..90 by habit. Right-hand rule about +axis with the base as the joint's
+# first part: the lid lies inward of the axis, so about +x it rises for a
+# positive angle on the min_y side and a negative one on max_y, and about +y
+# the reverse. Measured live on all four sides (2026-09-10): the other sign
+# swings the lid into the box.
+opens_positive = (s < 0) if along == 0 else (s > 0)
+print(f"THE LID OPENS at {{'POSITIVE' if opens_positive else 'NEGATIVE'}} "
+      f"angles (joint base first, lid second): bound it with [joint_limit] "
+      f"{{'0 to 110' if opens_positive else '-110 to 0'}} degrees")
 ''',
     ),
     Action(
