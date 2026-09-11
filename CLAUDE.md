@@ -7713,6 +7713,22 @@ were: the lid "lacks a flat base", and the base is "lying on its side" (height
 28.7, which is the knuckles). That is `analysisAgent`, left for the reviewer
 round.
 
+**Run B finished too: `ended: completed`, `reached: finished`**, 3 bodies in
+ABS, after `accept` at both end-of-build prompts. The ledger row reads 11 of 11
+plan steps marked, 11 catalog actions, 1 batched turn, 14 labelled scripts, 29
+scripts with 9 failures, 41 calls, 858,917 tokens and 1,288 s working. Its
+7,274 s "waiting on the user" is the geometry prompt left unanswered for two
+hours while the session driving it was unavailable. That was the operator, not
+the run, and the budget meter correctly did not charge it.
+
+**Across both runs, against the three defects:** the lid was never built at z=0
+and no plan wrote a move step (six plans). `[groove]` never appeared; a wrong
+pocket appeared once (run A, plan 1) and the planner fixed it itself. The
+planner's own filing-before-hinge happened once (run A, plan 1). Its compliance
+with the reviewer was total in both runs, and in run B that compliance undid a
+plan that had every order right. Both builds reached `[hinge]`, and both runs
+finished, the first two hinged boxes in the record to do either.
+
 One mutation of that check was **MISSED** first. It changed `named[0] ==
 "hinge"` to `"hinge" in named`, and every case I had written contained a real
 `[hinge]` step, so both readings agreed. The case that decides it has no hinge
