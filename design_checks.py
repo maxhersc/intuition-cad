@@ -1255,7 +1255,8 @@ def _pivot_findings(plan: dict | None) -> list[Finding]:
         f"anything for it to turn on — no [hinge], [rod] or [pin_socket]. A "
         f"joint makes nothing you can print (ASSEMBLY_FIT), so this lid prints "
         f"loose whatever the joint says. Add one [hinge] step between the two "
-        f"bodies after both are built and before the finishing pass: it builds "
+        f"bodies after both are built and their edges broken, and before the "
+        f"parts are filed: it builds "
         f"the knuckles, the bore and the pin, and prints the axis the joint "
         f"should state.",
         blocking=False)]
@@ -3322,8 +3323,18 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     # into a step that cannot run — and 20260910_130331's first hinged-box plan
     # was written in that order. Trailing steps that move no material are
     # skipped; one that does (a hole, a pin_socket) still has to come first.
+    #
+    # [HINGE] IS THE ONE GEOMETRY STEP THAT BELONGS AFTER THE FINISHING PASS.
+    # 20260911_143823, the first pipeline run to build a hinge, filleted the
+    # base before it and the lid after it: the base's fillet held and the hinge
+    # still built on it, while the lid's — now carrying two knuckles and a
+    # bounding box that included them — failed four ways and stalled the
+    # build. Its knuckles are cylinders round a bore and want no fillet, so a
+    # trailing [hinge] is skipped like a filing step.
     lines = steps.strip().splitlines()
-    while len(lines) > 1 and _assembly_only(lines[-1]):
+    while len(lines) > 1 and (_assembly_only(lines[-1])
+                              or "hinge" in fusion_actions.actions_named(
+                                  lines[-1])):
         lines.pop()
 
     if not _FINISHING.search(steps):
@@ -3339,9 +3350,10 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "D1",
             "The plan breaks edges, but not in its last GEOMETRY step. "
             "Finishing runs after every additive and subtractive feature or it "
-            "is consumed by the ones that follow it. (Filing parts, joints and "
-            "joint limits come AFTER it — they move no material, and a fillet "
-            "written after a part is filed cannot find its body.)",
+            "is consumed by the ones that follow it. (A [hinge], filing parts, "
+            "joints and joint limits come AFTER it — a fillet after the hinge "
+            "has to run round its knuckles, and one written after a part is "
+            "filed cannot find its body.)",
             blocking=False))
 
     if fam is not None and fam.vessel and not _HOLLOW.search(steps):

@@ -1058,6 +1058,15 @@ check("  ...and that it cuts only into the TOP face, routing the rest away",
 check("face_pocket's note says it is blind too, and how to cut through",
       "BLIND" in _blocks.get("face_pocket", "")
       and "[combine] cut" in _blocks.get("face_pocket", ""))
+# 20260911_143823 built the hinge and then stalled on a lid fillet that had to
+# run round the knuckles; the note used to say to call [hinge] BEFORE the
+# finishing pass. It now says finish first, and the planner's MODELING ORDER
+# puts [hinge] at the head of the assembly steps, after finishing.
+check("hinge's note says to break the edges FIRST, then hinge, then file",
+      "BREAK BOTH PARTS' EDGES FIRST" in _blocks.get("hinge", "")
+      and "before the finishing" not in _blocks.get("hinge", ""))
+check("  ...and the planner's MODELING ORDER agrees",
+      "a pin hinge's [hinge]\n   step first, then file" in _dpa.INSTRUCTIONS)
 check("  ...but never that markers are mandatory",
       "MUST name" not in planner and "must name one of these" not in planner,
       "the gate does not require one, and the builder takes prose")

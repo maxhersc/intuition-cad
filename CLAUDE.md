@@ -7579,6 +7579,43 @@ The state after it reads **`through_holes` Base 3, Lid 2, HingePin 0**, the same
 counts the isolated live test of **Fifteen hinge plans** measured. So the
 action behaves in a real pipeline build exactly as it did alone.
 
+**Then the build stalled on the last step, and the hinge note is why.** Plan
+step 9 was "fillet all outside vertical edges of 'Lid'", after the hinge. The
+builder had already done the base's fillet out of order, before the hinge, and
+it held; the hinge built on the filleted base without complaint. The lid's
+failed four ways:
+- a script typo;
+- a hand-written edge search, which looked for corner edges spanning the
+  body's height. After `[hinge]` the lid's bounding box includes its knuckles
+  (z 38.3..47.7 instead of 43..45), so no 2 mm corner edge matched;
+- `fillet_edges` with `where: all` at R2 and then R1. Its `where` offers only
+  `all`, `top` and `bottom`, so "vertical edges" was not expressible, and
+  "all" now had to run round the knuckles.
+
+Five failed scripts ended the build as `stalled` at 15:10, with the hinge
+intact. **`[hinge]`'s own note had told the planner to call it "before the
+finishing pass"**, which put the finishing at the one moment it is hardest. It
+also contradicted MODELING ORDER, which puts finishing (6) before assembly (7).
+
+- The note now says BREAK BOTH PARTS' EDGES FIRST, then `[hinge]`, then file.
+  MODELING ORDER step 7 starts with the `[hinge]` step, and `_pivot_findings`'
+  message says the same.
+- `_step_findings`' D1 "finishing is not the last geometry step" note skips a
+  trailing `[hinge]` the way it skips filing steps, so the new order is not
+  told to move its fillet after the hinge. A hole after the fillet still earns
+  the note. Its knuckles are cylinders round a bore and want no fillet.
+- **Evidence for the new order is one run**: the base filleted before the hinge
+  and still hinged, and the lid failed to fillet after it. What has not been
+  shown live is a LID filleted before the hinge, whose top edge meets the leaf.
+  The hinge's flush-side guard reads bounding boxes, which a fillet does not
+  move, so it should pass. Read that as a prediction, not a measurement.
+
+The materials stage then ran: `materialsPlanningAgent` chose PLA, and
+`materialsAgent` searched the libraries for it. The analysis after the geometry
+build came back degenerate: its repair pass looped one sentence dozens of times
+and called the lid "not standing" (a lid does not stand). That is
+`analysisAgent`, not the planner, and it is left for the reviewer round.
+
 ### 3. The reviewer's "file before hinge": not fixed here, by design
 
 Run `131053`'s reviewer told the planner to file both parts before `[hinge]`,

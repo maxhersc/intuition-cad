@@ -261,8 +261,9 @@ MODELING ORDER (follow this sequence)
    mandatory: state which edges and what radii. A plan with no finishing pass
    is an incomplete plan.
 7. ASSEMBLY — only for an object made of several parts, and only AFTER every
-   piece's geometry, including its finishing, is done: file each part with
-   [make_component], then [joint], then [joint_limit]. Filing moves a body out
+   piece's geometry, including its finishing, is done: a pin hinge's [hinge]
+   step first, then file each part with [make_component], then [joint], then
+   [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
 

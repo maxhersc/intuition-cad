@@ -3912,4 +3912,38 @@ check("malformed input degrades to silence",
       and design_checks._pocket_reach_findings(None) == [])
 
 
-raise SystemExit(report(min_checks=790))
+section("[hinge] comes after the finishing pass, and D1 lets it")
+# 20260911_143823 — the first pipeline run to build a hinge — filleted the base
+# before [hinge] and the lid after it. The base's fillet held and the hinge
+# built on it; the lid's, round two knuckles, failed four ways and stalled the
+# build. So the order is finish, hinge, file, joint, and D1 must not tell a
+# plan written that way to move its finishing after the hinge.
+_HINGED_ORDER = ("1. [extrude_rectangle] the base block\n"
+                 "2. [shell_body] shell it, open at the top\n"
+                 "3. [extrude_rectangle] the lid, standing from z=43\n"
+                 "4. [fillet_edges] R2 on the outside edges of 'Base' and "
+                 "'Lid'\n"
+                 "5. [hinge] a pin hinge between 'Base' and 'Lid'\n"
+                 "6. [make_component] file 'Base'\n"
+                 "7. [make_component] file 'Lid'\n"
+                 "8. [joint] revolute, lid to base, at the axis [hinge] "
+                 "printed\n"
+                 "9. [joint_limit] -110 to 0 degrees")
+check("finish, then hinge, then file: no 'finishing is not last' note",
+      not [f for f in design_checks._step_findings(_HINGED_ORDER, None, None)
+           if f.code == "D1"])
+check("  ...while a HOLE after the fillet still earns it",
+      any(f.code == "D1" and "last GEOMETRY" in f.text
+          for f in design_checks._step_findings(
+              _HINGED_ORDER.replace("5. [hinge] a pin hinge between 'Base' "
+                                    "and 'Lid'",
+                                    "5. [hole] a Ø4 hole through 'Lid'"),
+              None, None)))
+check("  ...and the note names [hinge] among what comes after finishing",
+      any("A [hinge]" in f.text for f in design_checks._step_findings(
+          _HINGED_ORDER.replace("5. [hinge] a pin hinge between 'Base' "
+                                "and 'Lid'", "5. [hole] a Ø4 hole"),
+          None, None)))
+
+
+raise SystemExit(report(min_checks=793))
