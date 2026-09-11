@@ -6960,6 +6960,38 @@ first, and the sheet was still 61 over. The prompt-size table above is
 re-measured at 68,488 / 94,302 / 73,982 and 49.3%. The fully-marked figure had
 drifted past its 5% pin, and part of that drift predates this change.
 
+### EXECUTED AGAINST REAL FUSION — 2704.1.53, 2026-09-10
+
+With the add-in installed from this checkout and Stopped/Run in Fusion,
+`python fusion_selftest.py` passes every group except the 2 checks
+`pattern_rectangular` has always failed on this installation. The new group,
+*"a hinged box: a lid on a shelled base, knuckles, bore and pin, jointed"*,
+passes on its first live run: `hinge built`, then the pin as the 1 loose body,
+2 parts, 1 joint and 2 bodies inside the parts. The joint is stated at the axis
+the action computes, (0, −35.1, 45) along X, and passes its own
+neither-part-moved check.
+
+Counts are not geometry, so the same box was built again in a scratch document
+and measured:
+
+| | result |
+|---|---|
+| the action's own lines | `5 knuckles (3 on 'Box', 2 on 'Lid'), 12.48 mm long, OD 9.40 round a Ø4.70 bore; pin 'HingePin' Ø4.0 x 64.00 mm` and `HINGE AXIS along x through (0.00, -35.10, 45.00)` |
+| holes through each part (`through_holes`) | Box **3**, Lid **2**, HingePin 0 |
+| shared volume (temporary B-rep booleans) | Box∩Lid **0.0000**, Box∩Pin **0.0000**, Lid∩Pin **0.0000** mm³ |
+| swing, filed and jointed, min_y side | +45°, +90°, +110°: lid rises to z 94 / 110 / 108 and shares **0.000** mm³ with the box; **−45° drives it 1,396 mm³ into the box** |
+
+**Which way is open depends on the side, and every logged plan bounded its
+hinge 0..90 by habit.** Swinging all four sides live, with the base as the
+joint's first part: min_y and max_x open at POSITIVE angles, max_y and min_x
+at NEGATIVE ones. At ±90°, the lid tops read 110.1 / 49.7 (min_y), 49.7 /
+110.1 (max_y), 49.7 / 130.1 (min_x) and 130.1 / 49.7 (max_x), with 0.00 mm³
+shared on every opening side. That is the right-hand rule about +axis, and
+the action now prints it: *"THE LID OPENS at NEGATIVE angles ... bound it with
+[joint_limit] -110 to 0 degrees"*. On two of the four sides, a plan bounding
+0..90 would have given a lid that can only swing into its own box. Pinned per
+side in `test_actions`, and flipping the rule fails the suite.
+
 ### What was NOT fixed
 
 - **requirementsAgent degrades the hinge before the planner sees it.** Run A's

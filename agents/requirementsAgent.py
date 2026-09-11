@@ -53,6 +53,13 @@ WHAT THE SPEC MUST COVER
                 any inches / cm the user gives into mm.
 - features      each hole, slot, pocket, boss, fillet, chamfer, wall — with its
                 size and position in mm.
+                A HINGE IS ONE FEATURE, never its parts:
+                {"type": "hinge", "edge": "back", "pin_dia_mm": 4}. The
+                planner has one action that sizes the knuckles, the bore and
+                the pin from those two numbers and the parts' own shape.
+                Listed as bosses and holes they come out wrong — at the
+                pin's size, at mid-height, along the wrong axis — and the
+                planner builds exactly what you list.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
