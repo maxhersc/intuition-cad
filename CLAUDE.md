@@ -537,6 +537,94 @@ the vacuity this file keeps recording.
 Compare by NAME, or by a value Fusion computes ON the object in hand
 (`doc.isActive`) — never by identity.
 
+## Nobody is looking at Fusion during a run: macOS throttles it, and a dialog stops it
+
+Seven logged runs ended on `Timed out after 90s waiting for Fusion to respond`,
+including two of the three hinge runs, both with Fusion on another Space. The
+earlier diagnosis was App Nap, and it was a hypothesis. This is what
+measurement found. Two separate causes, one of them now proven and one still
+circumstantial, plus a gap in the log that made the second unprovable.
+
+**The add-in's own log says what the bridge could not.** It records when each
+script arrives and when it ends. Across all 1527 scripts in every add-in log
+on this machine, 1516 took 10 s or less, 3 took 11–20 s, 1 took 21–40 s, **none
+took 41–90 s**, and 7 took 118–2950 s. That is two populations rather than one
+slow tail, so the fix is not a larger timeout. `RESPONSE_TIMEOUT_SECONDS` is 90
+and stays 90: the heaviest deliberate workload measured here (400 holes, then a
+fillet on all 812 edges) takes 22 s round trip unthrottled, and a longer wait
+only makes a stuck run die later.
+
+**Cause 1, proven: macOS throttles a Fusion nobody is looking at.** Off-Space,
+Fusion's process sits at scheduling priority **4**, macOS's background band,
+while every other GUI app on the machine is at 46–61. It stays at 4 while it
+computes. Same workload, same process, Fusion 2704.1.53 on Apple silicon:
+
+| condition | in-script | round trip |
+|---|---|---|
+| priority 4 (off-Space) | **87.2 s**, 91.0 s | 97.0 s, 101.9 s: past the timeout |
+| priority 46 | 14.1 s | 22.0 s |
+| priority 4, holding an `NSProcessInfo` activity | 14.2 s | 22.1 s |
+
+Wall time equals CPU time in every row, so the thread was never waiting: every
+operation just cost six times the CPU. The add-in now holds an activity
+(`NSActivityUserInitiated | NSActivityLatencyCritical`, the measured pair) for
+each request, from pickup until the response is written (`begin_full_speed` /
+`end_full_speed`). The shipped code, lifted from the add-in and run inside the
+live Fusion, raised it from 4 to 46 within a second, `pmset -g assertions`
+listed the activity only while it was held, and the workload took 13.96 s.
+Three things are load-bearing:
+
+- **Per request, never for the add-in's lifetime.** Throttling an idle Fusion
+  on a laptop is correct. The activity is for work somebody is waiting on.
+- **Released in a `finally`**, so a request that raises cannot leave Fusion
+  pinned at full speed.
+- **An enhancement, never a dependency**, the bargain `keepawake.py` makes.
+  Off macOS, or wherever ctypes cannot reach the Objective-C runtime (Fusion
+  bundles no PyObjC), both calls do nothing and the request runs as before.
+  `defaults write com.autodesk.fusion360 NSAppSleepDisabled` was not used: it
+  needs a Fusion relaunch, it changes the user's app configuration for good,
+  and it was never measured. The activity needs neither.
+
+**Throttling does NOT explain the two runs that prompted this.** Run
+`20260910_204238`'s geometry was rebuilt from its 11 logged scripts and given
+the fillet its step 14 described. It took **0.16 s throttled**. A 6x factor
+does not turn that into the 712 s the add-in logged. Divided by six, four of
+the seven historical stalls still exceed 90 s (2950, 801, 712 and 548 s). So
+most of them were not slow at all: Fusion was stopped.
+
+**Cause 2, circumstantial: a dialog nobody can see.** `ui.messageBox` is modal.
+It stops Fusion's main thread until somebody clicks OK, and during a run nobody
+is there. Models write it from Fusion's own sample template,
+`except: ui.messageBox(traceback.format_exc())`: 63 calls in the 731 logged
+scripts, in 9 runs, and **6 of the 7 runs that timed out are among them**. Run
+`20260910_192750`'s fatal script was the resend of one ending in exactly that
+`except`. Run `204238`'s 12-minute stall ended at 21:14:16, 13 s after the
+display woke at 21:14:03, which is when somebody came back to the machine. The
+add-in now replaces `adsk.core.UserInterface.messageBox` for the length of each
+script, so the message goes to stdout marked
+`[messageBox not shown: nobody watches Fusion during a run]`, and restores the
+original in a `finally`. Replacing the class attribute covers `ui`,
+`app.userInterface` and `Application.get().userInterface`; all three were
+checked against the live Fusion and resolved to the replacement.
+**What is not proven:** that either specific stall was a `messageBox`. Both
+fatal scripts were never logged, and the modal block itself was not reproduced
+live in the session that wrote this, because the screen was locked and nothing
+could dismiss a dialog. Fusion's own dialogs still block, and nothing here can
+stop that.
+
+**The script that ended the run is now on record.** Every step was logged after
+its response arrived, so the one script that never got a response was the one
+the run log never kept. Both stalls above had to be pieced together from
+terminal scrollback and the add-in's log. `_execute` now logs the step with
+`status: bridge_error` and the script before re-raising; a Stop is not a
+`PipelineError` and is not recorded as one. And the timeout message no longer
+sends the user to check an add-in that was running fine: it names both
+readings, and says to bring Fusion forward to see which.
+
+`tests/test_unattended_fusion.py` covers all four, with the bridge-failure half
+driven through the real `run_builder`. All 11 mutations of these mechanisms fail
+it.
+
 ## The parametric fast path — the one edit shortcut a text editor cannot have
 
 **Every request this system received was built from nothing, including the

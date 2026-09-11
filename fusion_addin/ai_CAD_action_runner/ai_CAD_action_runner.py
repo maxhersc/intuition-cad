@@ -1143,6 +1143,58 @@ def _rollback_script_changes(design, timeline_before, param_names_before):
     return rollback_info
 
 
+#: What a suppressed dialog says in the script's stdout, so the builder reads
+#: the message it meant to show instead of hearing nothing.
+MESSAGE_BOX_NOTE = "messageBox not shown: nobody watches Fusion during a run"
+
+
+def _suppress_message_box(out):
+    """Make UserInterface.messageBox print into *out* for one script.
+
+    Returns what _restore_message_box() needs, or None when nothing was
+    replaced. Never raises: a script must run whether or not this works.
+
+    A message box is MODAL. It stops Fusion's main thread until somebody clicks
+    it, and during a run nobody is looking at Fusion: its window is on another
+    Space and the user is in the terminal. So the script never returns, no
+    response is written, and the pipeline dies on its 90 s timeout with a
+    message about the add-in not running. Models write
+    `except: ui.messageBox(traceback.format_exc())` out of Fusion's own sample
+    template: 63 calls in the logged scripts, in 9 runs, 6 of them runs that
+    ended on that timeout. Replacing the CLASS attribute covers every way a
+    script reaches it (`ui`, `app.userInterface`,
+    `Application.get().userInterface`); all three were checked against Fusion
+    2704.1.53, and all three resolved to the replacement.
+    """
+    try:
+        cls = adsk.core.UserInterface
+        real = cls.__dict__.get("messageBox")
+        if real is None:
+            return None
+        ok = getattr(getattr(adsk.core, "DialogResults", None), "DialogOK", 0)
+
+        def message_box(self, text, *args, **kwargs):
+            out.write(f"[{MESSAGE_BOX_NOTE}] {text}\n")
+            return ok
+
+        cls.messageBox = message_box
+        return cls, real
+    except Exception as exc:
+        log(f"messageBox guard: not installed ({exc})")
+        return None
+
+
+def _restore_message_box(saved):
+    """Put back what _suppress_message_box() replaced. None is a no-op."""
+    if not saved:
+        return
+    cls, real = saved
+    try:
+        cls.messageBox = real
+    except Exception as exc:
+        log(f"messageBox guard: could not restore ({exc})")
+
+
 def execute_user_script(script_str, design):
     """
     Execute *script_str* in a sandboxed environment that already contains
@@ -1734,6 +1786,9 @@ def execute_user_script(script_str, design):
     timeline_before = design.timeline.count
     param_names_before = _snapshot_param_names(design)
 
+    # Before the try, restored in its finally: a script that raises must not
+    # leave the class patched for whatever runs in Fusion next.
+    saved_message_box = _suppress_message_box(stdout_buf)
     try:
         # Compile first to get a useful SyntaxError if the script is bad
         code = compile(script_str, "<fusion_script>", "exec")
@@ -1744,6 +1799,8 @@ def execute_user_script(script_str, design):
         rollback_info = _rollback_script_changes(
             design, timeline_before, param_names_before
         )
+    finally:
+        _restore_message_box(saved_message_box)
 
     return stdout_buf.getvalue(), error_text, rollback_info
 
@@ -2007,6 +2064,130 @@ def handle_revert(request, design):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Full speed while a request runs — macOS throttles a Fusion nobody is looking at
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# MEASURED, NOT ASSUMED — Fusion 2704.1.53 on Apple silicon, 2026-09-10. With
+# its window on another Space, which is where it sits during an ordinary run
+# because the user is in the terminal, Fusion's process is held at scheduling
+# priority 4, macOS's background band, while every other GUI app sits at
+# 46-61. It stays at 4 while it computes. The same script (a plate with 400
+# holes, then a fillet on all 812 edges) took 87.2 s and 91.0 s in-script at
+# priority 4 and 14.1 s at priority 46, with wall time equal to CPU time every
+# time. So the thread was never waiting: each operation simply cost six times
+# the CPU. Beginning an NSProcessInfo activity inside Fusion raised it to 46
+# within a second and brought the same script to 14.2 s.
+#
+# That is what ended two of the last three live runs: `llm.RESPONSE_TIMEOUT_SECONDS`
+# is 90, and a script that needs 15 s of Fusion's time needs 90 s of it
+# throttled. Raising the timeout would only have made those runs wait out the
+# throttle instead.
+#
+# THE ACTIVITY IS HELD PER REQUEST, NOT FOR THE ADD-IN'S LIFETIME. The throttle
+# is right for an idle Fusion on a laptop; what must not be throttled is work
+# somebody is waiting on. NSActivityUserInitiated is Apple's documented way to
+# say that, and latency-critical is included because that pair is what was
+# measured. Both are held from the moment a request is picked up until its
+# response is written, including the state export and the render.
+#
+# AN ENHANCEMENT, NEVER A DEPENDENCY — the bargain `keepawake.py` makes on the
+# Python side. Off macOS, or wherever the Objective-C runtime cannot be reached
+# through ctypes, both calls do nothing and the request runs exactly as before.
+# Fusion bundles no PyObjC, so the runtime is called directly, and objc_msgSend
+# goes through a prototype of each method's exact signature because on arm64 it
+# is not variadic.
+
+#: NSActivityUserInitiated | NSActivityLatencyCritical — the pair measured above.
+FULL_SPEED_OPTIONS = 0x00FFFFFF | 0xFF00000000
+
+_objc = None        # the runtime pieces, once resolved; False when unavailable
+
+
+def _objc_runtime():
+    """What begin/end need from the Objective-C runtime, or None. Resolved once."""
+    global _objc
+    if _objc is None:
+        _objc = False
+        if sys.platform != "darwin":
+            return None
+        try:
+            import ctypes
+            import ctypes.util
+            lib = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+            ctypes.cdll.LoadLibrary(
+                "/System/Library/Frameworks/Foundation.framework/Foundation")
+            lib.objc_getClass.restype = ctypes.c_void_p
+            lib.objc_getClass.argtypes = [ctypes.c_char_p]
+            lib.sel_registerName.restype = ctypes.c_void_p
+            lib.sel_registerName.argtypes = [ctypes.c_char_p]
+            ptr = ctypes.c_void_p
+
+            def msg(restype, *argtypes):
+                return ctypes.CFUNCTYPE(restype, ptr, ptr, *argtypes)(
+                    ("objc_msgSend", lib))
+
+            sel = lib.sel_registerName
+            pinfo = msg(ptr)(lib.objc_getClass(b"NSProcessInfo"),
+                             sel(b"processInfo"))
+            if not pinfo:
+                raise RuntimeError("NSProcessInfo.processInfo returned nil")
+            _objc = {
+                "sel": sel,
+                "pinfo": pinfo,
+                "nsstring": lib.objc_getClass(b"NSString"),
+                "string": msg(ptr, ctypes.c_char_p),
+                "begin": msg(ptr, ctypes.c_uint64, ptr),
+                "retain": msg(ptr),
+                "end": msg(None, ptr),
+                "release": msg(None),
+            }
+        except Exception as exc:
+            log(f"full speed: unavailable, requests may run throttled ({exc})")
+    return _objc or None
+
+
+def begin_full_speed(reason):
+    """Ask macOS not to throttle Fusion until end_full_speed(). Never raises.
+
+    Returns the activity to pass back, or None when there is none to hold.
+    """
+    rt = _objc_runtime()
+    if rt is None:
+        return None
+    try:
+        sel = rt["sel"]
+        text = rt["string"](rt["nsstring"], sel(b"stringWithUTF8String:"),
+                            reason.encode("utf-8"))
+        token = rt["begin"](rt["pinfo"],
+                            sel(b"beginActivityWithOptions:reason:"),
+                            FULL_SPEED_OPTIONS, text)
+        if not token:
+            return None
+        # beginActivity hands back an autoreleased object; the main loop's pool
+        # would free it before the request finished.
+        rt["retain"](token, sel(b"retain"))
+        return token
+    except Exception as exc:
+        log(f"full speed: beginActivity failed ({exc})")
+        return None
+
+
+def end_full_speed(token):
+    """Release what begin_full_speed() returned. None is a no-op. Never raises."""
+    if not token:
+        return
+    rt = _objc_runtime()
+    if rt is None:
+        return
+    try:
+        sel = rt["sel"]
+        rt["end"](rt["pinfo"], sel(b"endActivity:"), token)
+        rt["release"](token, sel(b"release"))
+    except Exception as exc:
+        log(f"full speed: endActivity failed ({exc})")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # New-protocol Custom Event Handler
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -2021,6 +2202,9 @@ class HandleRequestEventHandler(adsk.core.CustomEventHandler):
         if request is None:
             return
 
+        # Held for the whole request — the script, the state export and the
+        # render — and released in the `finally` below. See begin_full_speed.
+        activity = begin_full_speed("Athena is running a request")
         try:
             design = adsk.fusion.Design.cast(app.activeProduct)
             if not design:
@@ -2052,6 +2236,8 @@ class HandleRequestEventHandler(adsk.core.CustomEventHandler):
                 )
             except Exception:
                 pass
+        finally:
+            end_full_speed(activity)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
