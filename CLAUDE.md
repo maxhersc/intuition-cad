@@ -606,11 +606,23 @@ script, so the message goes to stdout marked
 original in a `finally`. Replacing the class attribute covers `ui`,
 `app.userInterface` and `Application.get().userInterface`; all three were
 checked against the live Fusion and resolved to the replacement.
-**What is not proven:** that either specific stall was a `messageBox`. Both
-fatal scripts were never logged, and the modal block itself was not reproduced
-live in the session that wrote this, because the screen was locked and nothing
-could dismiss a dialog. Fusion's own dialogs still block, and nothing here can
-stop that.
+**The block itself was reproduced live on 2026-09-11**, through the add-in as
+it was before this fix, with Fusion's main window off-Space. A two-line script
+calling `ui.messageBox` got no response in 60 s. A `get_state` sent behind it
+got none in 20 s either: a modal freezes the whole bridge, not one request.
+Fusion meanwhile idled at about 2% CPU at priority 4, which is waiting, not
+working. Its log showed the script's start line and nothing after it, the same
+signature as the historical stalls. The dialog, titled `ai_CAD_action_runner`,
+opened on the current Space. It still reached nobody, because a run is exactly
+when nobody is at the screen. **Clicking it reproduced run `204238`'s log
+exactly:** the queued `get_state` was handled and logged three seconds BEFORE
+the stuck script's `execute_script succeeded`, the same inversion that run
+logged at 21:14:12 and 21:14:16. The script's own handler dispatches the
+queued request from `save_render`'s `adsk.doEvents()` once the dialog is gone.
+A slow computation leaves no such inversion; a dialog that sat unclicked does.
+**What is not proven:** that either specific historical stall was a
+`messageBox`. Both fatal scripts were never logged. Fusion's own dialogs still
+block, and nothing here can stop that.
 
 **The script that ended the run is now on record.** Every step was logged after
 its response arrived, so the one script that never got a response was the one
@@ -620,6 +632,25 @@ terminal scrollback and the add-in's log. `_execute` now logs the step with
 `PipelineError` and is not recorded as one. And the timeout message no longer
 sends the user to check an add-in that was running fine: it names both
 readings, and says to bring Fusion forward to see which.
+
+**Both fixes verified live after install, 2026-09-11**, through the real
+request handler with no fix code in the scripts. Fusion was hidden and at
+priority 4 when the request arrived. It went to 46, and `pmset` listed the
+add-in's `Athena is running a request` activity for exactly the request's
+lifetime, released within a second of the response. The 812-edge workload
+took 13.87 s in-script, against 87–91 s throttled. A `messageBox` script
+returned in 7.3 s with its text in stdout under the marker. The same request
+`29efd91a` had sat behind a real dialog for 54 s under the old add-in minutes
+earlier; replayed on the new add-in's startup, it came back in 7 s.
+
+Two traps from verifying this, both worth knowing. **The installer copies a
+snapshot.** Installed before the fix was written, Stop/Run loaded the old code,
+and the first "verification" measured nothing. Grep the installed copy for
+the change before trusting a live result. **Hiding Fusion is not the off-Space
+condition when a script creates a document.** `documents.add` can bring a
+hidden Fusion forward, which unthrottles it with no fix in place. The
+verification builds in the active document and raises at the end so the
+add-in's own rollback removes it.
 
 `tests/test_unattended_fusion.py` covers all four, with the bridge-failure half
 driven through the real `run_builder`. All 11 mutations of these mechanisms fail
