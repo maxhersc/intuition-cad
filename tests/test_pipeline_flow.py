@@ -691,6 +691,61 @@ check("  ...and told plainly why its resend was refused",
       any("EXACT script that just failed" in p for p in repeat_prompts_seen[1:]),
       repeat_prompts_seen[1] if len(repeat_prompts_seen) > 1 else "")
 
+# 20260911_131053 sent the same `cut_pocket` to Fusion THREE times — steps 18,
+# 20 and 23 — because a preflight-rejected script sat between each pair, and
+# the guard above compared against `_scripts(steps)[-1]`, which was the
+# rejected one. A script that never reached Fusion changed nothing, so the
+# comparison has to be with the last script that RAN. And a script that failed
+# before a later SUCCESS is not refused: the design has moved since.
+interleave_calls: list[str] = []
+
+
+def _interleave_fusion(script):
+    interleave_calls.append(script)
+    if script == "print('op1')":
+        return _repeat_fusion(script)
+    return {"status": "success", "stdout": "", "state": STATE, "error": None,
+            "render_updated": False}
+
+
+interleave_decisions = iter([
+    {"thought": "cut the rim", "tool": "run_script", "script": "print('op1')"},
+    {"thought": "by hand", "tool": "run_script", "script": "print(undefined_a)"},
+    {"thought": "back to the action", "tool": "run_script",
+     "script": "print('op1')"},
+    {"thought": "something else", "tool": "run_script", "script": "print('op3')"},
+    {"thought": "the rim again", "tool": "run_script", "script": "print('op1')"},
+    {"thought": "and again", "tool": "run_script", "script": "print('op1')"},
+])
+
+
+def _interleave_agent(agent, prompt, image_path=None, status=None):
+    return pipeline.parse_agent_output(json.dumps(next(interleave_decisions)),
+                                       agent)
+
+
+pipeline.get_agent_decision = _interleave_agent
+pipeline.run_script_in_fusion = _interleave_fusion
+interleave_ctx = pipeline.PipelineContext(brief="mug")
+interleave_ctx.plan = PLAN_V2
+interleave_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+interleave_ctx.state = STATE
+try:
+    pipeline.run_builder("geometryAgent", interleave_ctx, "geometry", None,
+                         lambda *a, **k: None, max_steps=6)
+except StopIteration:
+    pass
+pipeline.get_agent_decision = _repeat_saved_decision
+pipeline.run_script_in_fusion = _repeat_saved_run
+
+check("a preflight rejection in between does not let an identical resend "
+      "through",
+      "print(undefined_a)" not in interleave_calls
+      and interleave_calls.count("print('op1')") == 2, interleave_calls)
+check("  ...while the same script after a SUCCESS in between reaches Fusion",
+      interleave_calls[:3] == ["print('op1')", "print('op3')", "print('op1')"],
+      interleave_calls)
+
 section("a build whose scripts succeed and build nothing is stopped too")
 # End-to-end, because `_stall_reason` returning a sentence is not evidence that
 # run_builder acts on it — and this guard needs a baseline threaded from the

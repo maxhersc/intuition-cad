@@ -7365,6 +7365,417 @@ meter uses `time.monotonic()`, which stops during sleep on macOS, so the run
 did not blow its budget; it just waited. `caffeinate -i` covers idle sleep and
 not a closed lid.
 
+## The planner's three repeating mistakes were three things it was never shown — 2026-09-11
+
+Both runs above adopted `[hinge]` and kept it, and neither build got to it.
+What stopped them was the planner making the same few mistakes before the
+hinge step. Read against the text the planner actually receives, none of the
+three is a composition failure of the kind **Fifteen hinge plans** records,
+where the knowledge was in the prompt and the model could not put it together.
+**Each is something the planner was never told, or was told wrongly.** That
+changes the fix: this is knowledge and catalog text first, with a check behind
+it, not a new action.
+
+### 1. The lid at z=0: the planner cannot see slots, so it could not see `base_z_mm`
+
+`planner_view()` shows each action's purpose and `planner_note`, **never its
+slots**, by design (see **The action catalog**). `extrude_rectangle` has had
+`base_z_mm` since PR #172. Its note never mentioned it, and neither did
+`revolve_profile`'s, `extrude_outline`'s or `extrude_ellipse`'s. The only place
+the planner met the idea was one clause in `hinge`'s note ("its base_z at the
+base's top"), which is in a step that comes *after* the lid is made and names no
+action. So the planner built every lid from the origin and wrote a separate
+step to put it on the base, a step no action performs.
+
+**It is not only hinge plans.** Replayed over all 104 logged plans, **19 steps
+in 14 plans across 6 runs** make a body and then move it: a lid inside a bottle
+(`20260819_185559`, `20260820_170655`), a neck under its body, a juicer cup
+under its base (`20260905_205055`), and every hinged-box run. The builder then
+has to hand-write a `moveFeatures` call, and the record shows what that costs:
+`20260819_185559` spent five scripts on one move; `20260911_101623` six, two of
+them printing "Failed" and recorded as successes; `20260910_204238`'s died on
+`invalid transform`.
+
+- **`planner_view()` prints `fusion_actions.STANDS_AT_LINE` under every
+  body-maker with a `base_z_mm` slot**, derived from the slot so a body-maker
+  that gains one later is covered. `designPlannerAgent` gains a paragraph,
+  NOTHING HERE MOVES A BODY AFTER IT IS MADE, with the form a maker step should
+  take ("... standing from z=45 -> solid 'Lid'").
+- **`_move_step_findings`** is the backstop: a move verb followed by a quoted
+  body name. The verb has to be followed by the NAME. That is what keeps it
+  silent on "holes positioned 15 mm from the corner" and on "[rod] ... Position
+  its centreline". The record uses "positioned" in that sense constantly.
+  **ADVISORY:** a move is expensive, not impossible. The builder can write one,
+  and eventually has. Replay: fires on exactly the 19 move steps, every one
+  checked by hand, and on none of the other 90 plans.
+
+### 2a. `[groove]` on a box: its own note offered it for a box lid
+
+`groove` turns a ring about the Z axis at the body's diameter. Its note opened
+with *"The lip-and-groove joint that makes a lid self-locate"* and never said
+the body had to be round. `SIGNATURE_MOVES` then offered "a lip-and-groove
+joint" to the **Enclosure** family, which is a box. `20260911_101623`'s first
+two plans did what they were told: a `[groove]` cut into "the front face
+(Y = 0) of 'Box'" and a raised one on the lid. This is the defect class
+**A vase came out a lens** records for `revolve_curved_profile` and `loft`: a
+note that promises more than its template builds.
+
+- The note now leads with A RING TURNED ABOUT THE Z AXIS, says it is only ever
+  right on a round body, and names what a rectangular box needs instead: an
+  `[extrude_rectangle]` lip standing down from the lid, inset by the clearance,
+  joined with `[combine]`. `ASSEMBLY_FIT`'s lip-and-groove line says the same,
+  and the Enclosure move is now "an inset lip 1.5 deep standing down from the
+  lid". `test_knowledge_consistency`'s phrase-to-action table maps it to
+  `extrude_rectangle`.
+- **`_ring_on_square_findings`, BLOCKING.** It covers a `_ring_actions()` step
+  (derived: every action taking the body's surface DIAMETER, which today is
+  `groove`, `flute_band`, `radial_ribs` and `perforate_surface`) on a body whose
+  lineage traces to `extrude_rectangle`, `extrude_outline` or
+  `extrude_ellipse`. Lineage runs through a step that PRODUCES a new name from
+  square inputs only ("Shell 'BoxBase' → solid 'Box'"). A mixed or unknown
+  lineage is not square, and neither is a maker step that quotes a neighbour
+  without stating a result, so every doubt makes the check quieter.
+  `extrude_polygon` is deliberately not square: a twelve-sided knob is round
+  enough for a band. Blocking because the claim is certain: the template builds
+  a ring about Z and nothing else, so the step cannot make what it says. That is
+  `_action_findings`' footing. Replay: **4 findings, all in run `101623`'s
+  first two plans**, silent on `20260827_133857`'s correct label band on a
+  bottle and on every other plan.
+
+### 2b. `[cut_pocket]` through the part: the note never said a pocket is blind, and the guard had a float hole
+
+`20260911_131053`'s plans made the lid's lip as a 2 mm `LipBlank` and asked
+`[cut_pocket]` to cut a 2 mm pocket in it. The intent was a rim, which is a
+through cut. The note said only "for a recess, a battery bay, a lid rebate".
+Three things were wrong, and one was a bug:
+
+- **The height guard let the through cut past.** The plate stood at z 28..30,
+  and read back through floating point it is (3.0 − 2.8) × 10 =
+  **2.0000000000000018** mm tall. So a bare `depth >= span` judged a 2 mm
+  pocket *shallower* than the plate. It cut through and was refused by the
+  genus guard instead. `shell_body` already carries 0.01 mm of slack for the
+  same reason, and this guard now does too. The stub test puts the plate at
+  exactly 28..30, so the float is the real one.
+- **Both refusals routed a rectangular through-opening to `hole`**, which is
+  round, so the builder had no usable alternative. They now name the
+  construction that works: the opening as its own `extrude_rectangle` body,
+  removed with `combine` cut. They also say resending cannot succeed.
+- The note says A POCKET IS BLIND and gives the same construction.
+
+### 2c. And the builder sent the identical failing call three times
+
+The "EXACT script that just failed" guard compared against
+`_scripts(steps)[-1]`. In run `131053`, a preflight-rejected hand-written
+script sat between each resend (steps 18, 20, 23), so the last entry was never
+the identical one. The guard now compares against **the last script that
+reached Fusion**. A script check_script rejected, or one this guard refused,
+never ran and changed nothing, so the "nothing has changed" claim stays exact.
+A heuristic-rejected script is compared against the last script that RAN,
+which is never itself, so `PREFLIGHT_OVERRIDE_AFTER` stays reachable. A script
+that failed before a later success is still sent: the design has moved since.
+`test_pipeline_flow` drives the real `run_builder` through that exact
+interleaving.
+
+### 2d. `[cut_pocket]` reaches only the top, and its note never said so
+
+Replaying the record for 2b turned up the bigger half of it. **Of the 35
+`[cut_pocket]` steps in the logged record (30 plans), 23 asked for something the
+action cannot make.** It sketches a rectangle on a plane below the body's top and cuts
+UP through that top, so it opens only into the top face. The steps asked for
+the base face (every recessed-foot mug from 20260820 to 20260826), the bottom
+face of a lid, a front face, the outer surface of a mug, and a dozen asked for
+a circle. The note invited it: *"For a recess, a battery bay, a lid rebate"*,
+and a lid rebate is on a lid's underside. Most of those plans predate
+`face_pocket` (2026-08-29) and had no other action to name. Five steps in four
+runs came after it and did not pick it: `20260910_151335`, `20260910_181603`,
+`20260910_192750` twice, and `20260911_143823`'s first plan.
+
+- The note leads with CUTS A RECTANGLE DOWN INTO THE TOP FACE, and nowhere else,
+  and sends the underside, a side, an end or a round pocket to `[face_pocket]`.
+  "Lid rebate" is gone. `face_pocket`'s note and its through-refusal gain the
+  same BLIND clause and the same routing for an opening that goes through.
+- **`_pocket_reach_findings`, BLOCKING:** a marked `[cut_pocket]` step naming
+  a face other than the top, or a circle. Two direct phrases only. Blocking on
+  `_action_findings`' footing: the step cannot make what it says. Replay:
+  **23 findings in 23 plans, every one a real wrong-face or round request**.
+  It is silent on the two genuine top-face pockets in the record
+  (`20260911_101623`, `20260911_131053`). It misses side slots stated only by
+  coordinates, on purpose.
+- **`_through_pocket_findings`, ADVISORY:** a `[cut_pocket]`, or a
+  `[face_pocket]` on the top or the underside, whose depth reaches the thickness
+  of the block a marked extrude made under that name. Both are read off the
+  plan's own words and resolved through its parameter table with
+  `_eval_coord`. The depth is "depth X", else the third of "A × B × C"; the
+  height is the maker's own triple, else "extrude upward X". **Only a chain of
+  three counts:** run `131053`'s maker says "length × width × lid_lip_depth ...
+  offset downward by wall", and reading the lone "by wall" as the height calls a
+  1.5 mm block 2 mm thick and passes the plan. A `[combine]` touching the block
+  in between, an unresolvable name, or a side face keeps it silent. Replay:
+  **5 findings**, run `131053`'s rim cuts in all three plans and run
+  `143823`'s first plan, all real.
+
+**Why this one is composition and 2a–2b were not.** `143823`'s first plan cut a
+`finger_notch_depth_mm` = 2 pocket into a `lid_thickness_mm` = 2 lid, and it
+did so with the BLIND sentence already in the prompt. The knowledge was there
+and the sum was not done. So the answer is the arithmetic at the gate, not a
+louder note. The same planner then moved the notch to the right face and cut
+its depth to 1 on its own in the next round, which is what a finding in hand
+is for.
+
+### Run A, `20260911_143823`: the first pipeline run to build a hinge
+
+Run on `e4472f5` with the add-in Stopped/Run on this checkout (14:37:54), same
+configuration and brief as PR #176. `requirementsAgent` paused for a size and
+got run `101623`'s answer word for word (80 × 60 × 45 outside, jewellery, 3D
+printed). The spec listed the hinge as one feature,
+`{"type": "hinge", "edge": "back", "pin_dia_mm": 4}`. This run loaded the
+first commit's fixes only: the start-height line, the groove and pocket notes
+and the two checks from 1–2c. The 2d checks were written during it.
+
+**Against the three defects, plan by plan:**
+
+| plan | lid at z=0 / move step | wrong action | files before `[hinge]` | gate |
+|---|---|---|---|---|
+| 1 (10 steps, all marked) | no — "positioned with its bottom face at Z = height_mm − lid_thickness_mm" | `[cut_pocket]` on the lid's **bottom face**, 2 mm deep in a 2 mm lid | **yes, on its own** — steps 6–7 file, 8 hinges | rejected: the filing order (right) and a pin clearance `[hinge]` already applies (wrong) |
+| 2 (8 steps) | no | none: moved the notch to `[face_pocket]` and cut its depth to 1 | no; dropped filing entirely | rejected: the notch should be on the top face (a judgement) and its edges filleted |
+| 3 (9 steps) | no | none | no | **approved, no issues** — the first approval of a hinge plan on record |
+
+- **Defect 1 did not recur in any of the three plans**, and there was no move
+  step at all. The builder then built the lid with `base_z_mm` 43 on its first
+  call (z 43..45 on a base of 0..43). Before this, the builder had to work that
+  out alone, when it managed at all.
+- **Defect 2 recurred once, in a new form**: plan 1's `[cut_pocket]` on an
+  underside, as a through-cut. The running process could not see the 2d checks.
+  The planner fixed both itself in round 2, with nothing telling it to.
+- **Defect 3: plan 1 filed before `[hinge]` with no reviewer prompting.** It
+  had the hinge note ("before filing the parts") and MODELING ORDER step 7 in
+  front of it. The reviewer caught it correctly, and so did
+  `_filing_order_findings`, advisory. The planner then **complied with the
+  reviewer twice** where the reviewer was wrong: it wrote a "+0.4 mm bore" into
+  the `[hinge]` step, which the action ignores since it applies 0.35 per side
+  itself, and it moved the notch to the top face on the reviewer's reading of
+  the intent. No sign in this run of the planner pushing back on advice that
+  contradicts what it was told. In this run the wrong advice happened to be
+  harmless.
+
+**The build reached `[hinge]` at step 18 and it built**, which no pipeline run
+had done before. The builder ran:
+- steps 1–4 as catalog actions: parameters, an 80 × 60 × 43 block, the shell
+  open at the top, the lid at `base_z_mm` 43;
+- the notch as a `[face_pocket]`. The first try used the plan's corner-origin
+  coordinates on a body centred on the origin; the pocket's own
+  cutting-air guard caught it at 50%, and the second try cut 100%;
+- a hand-written rename of `BaseOuter` to `Base`, because `shell_body` keeps
+  the name and the plan's later steps used `Base`;
+- two fillets.
+
+Then `[hinge]` printed, verbatim:
+
+    hinge on the max_y side: 5 knuckles (3 on 'Base', 2 on 'Lid'), 12.48 mm long, OD 9.40 round a Ø4.70 bore; pin 'HingePin' Ø4.0 x 64.00 mm
+    HINGE AXIS along x through (0.00, 35.10, 43.00) — state the [joint] revolute there, axis x
+    THE LID OPENS at NEGATIVE angles (joint base first, lid second): bound it with [joint_limit] -110 to 0 degrees
+
+The state after it reads **`through_holes` Base 3, Lid 2, HingePin 0**, the same
+counts the isolated live test of **Fifteen hinge plans** measured. So the
+action behaves in a real pipeline build exactly as it did alone.
+
+**Then the build stalled on the last step, and the hinge note is why.** Plan
+step 9 was "fillet all outside vertical edges of 'Lid'", after the hinge. The
+builder had already done the base's fillet out of order, before the hinge, and
+it held; the hinge built on the filleted base without complaint. The lid's
+failed four ways:
+- a script typo;
+- a hand-written edge search, which looked for corner edges spanning the
+  body's height. After `[hinge]` the lid's bounding box includes its knuckles
+  (z 38.3..47.7 instead of 43..45), so no 2 mm corner edge matched;
+- `fillet_edges` with `where: all` at R2 and then R1. Its `where` offers only
+  `all`, `top` and `bottom`, so "vertical edges" was not expressible, and
+  "all" now had to run round the knuckles.
+
+Five failed scripts ended the build as `stalled` at 15:10, with the hinge
+intact. **`[hinge]`'s own note had told the planner to call it "before the
+finishing pass"**, which put the finishing at the one moment it is hardest. It
+also contradicted MODELING ORDER, which puts finishing (6) before assembly (7).
+
+- The note now says BREAK BOTH PARTS' EDGES FIRST, then `[hinge]`, then file.
+  MODELING ORDER step 7 starts with the `[hinge]` step, and `_pivot_findings`'
+  message says the same.
+- `_step_findings`' D1 "finishing is not the last geometry step" note skips a
+  trailing `[hinge]` the way it skips filing steps, so the new order is not
+  told to move its fillet after the hinge. A hole after the fillet still earns
+  the note. Its knuckles are cylinders round a bore and want no fillet.
+- **Evidence for the new order is one run**: the base filleted before the hinge
+  and still hinged, and the lid failed to fillet after it. What has not been
+  shown live is a LID filleted before the hinge, whose top edge meets the leaf.
+  The hinge's flush-side guard reads bounding boxes, which a fillet does not
+  move, so it should pass. Read that as a prediction, not a measurement.
+
+**And the run finished: `ended: completed`, `reached: finished`**, the first
+hinged box in the record to do so. It left 3 bodies (base, lid, pin) in PLA.
+The end-of-build prompt was answered `accept` both times. The ledger row reads
+9 of 9 plan steps marked, 9 catalog actions, 14 labelled scripts, 20 scripts
+with 6 failures, 34 calls, 729,751 tokens, and 2,473 s working against 176 s
+waiting on the user. By agent: `geometryAgent` 16 calls at 52.5 s,
+`designReviewAgent` 3 at 233.4 s, `designPlannerAgent` 3 at 130.8 s.
+
+The materials stage ran: `materialsPlanningAgent` chose PLA, and
+`materialsAgent` searched the libraries for it. It was then stopped as
+"5 scripts in a row succeeded without changing the timeline". **Applying a
+material adds no timeline entry**, so `_no_progress_scripts` reads a materials
+build as a stall by construction. That is a guard gap in the materials phase,
+recorded here and not fixed in this round. The analysis after the geometry
+build came back degenerate: its repair pass looped one sentence dozens of times
+and called the lid "not standing" (a lid does not stand). That is
+`analysisAgent`, not the planner, and it is left for the reviewer round.
+
+### Run B, `20260911_152344`: the planner complied with a reviewer the harness had misled
+
+Run on `d1b574c`: every fix above, including the pocket checks and the hinge
+order, but before the two below. Same configuration and typed brief.
+`requirementsAgent` did not pause and chose 54 × 34 × 26 mm itself, so the two
+runs are not size-matched. The spec again listed the hinge as one feature.
+
+**Plan 1 got all three defects right.** The lid starts at `Z=height_base`; there
+is no groove, no `cut_pocket` and no move step; all 11 steps are marked. And it
+used the order the notes now ask for: fillets (5–6), `[hinge]` (7), file (8–9),
+`[joint]` (10), `[joint_limit]` (11).
+
+**Then the gate walked it backwards, and the harness started it.** The joint
+step read "along the hinge axis (as generated by the [hinge] action)", which is
+the wording `hinge`'s note asks for. `_filing_order_findings` took every
+bracketed id in a step as that step's action, so it read the joint as a HINGE
+working on filed parts and reported it. The reviewer turned that false note into
+three instructions, all wrong:
+- move `[joint]` before `[make_component]`, which cannot run, because a joint
+  connects components;
+- fillet AFTER the hinge, the order that stalled run A;
+- add 0.35 mm of clearance, which `[hinge]` already builds in.
+
+**Plan 2 did all of it.** It jointed before filing and filleted after the hinge,
+with BREAK BOTH PARTS' EDGES FIRST in its own prompt. That is the clearest
+answer this investigation has to question 3: **no sign of the planner weighing
+an instruction against what it was told; pure compliance, including an
+instruction that makes a step impossible.**
+
+**Plan 3 then followed the arithmetic back.** `_joint_order_findings` flagged the
+joint-before-filing, and plan 3 filed before jointing again, while keeping the
+fillets after the hinge. The reviewer's last round repeated the false
+filing-order advice verbatim, since this run still carried the old check, and
+the revision cap sent plan 3 to the builder.
+
+Two changes came out of it, both mutation-checked:
+- **`_filing_order_findings` judges a step by its FIRST marker**, which is its
+  own action, never by a word in its prose. Replayed: 19 findings in the record
+  become 17, the 2 removed being run B's. The 17 left are geometry steps after
+  filing, all real.
+- **`_finish_after_hinge_findings`, ADVISORY:** a fillet or chamfer, judged by
+  first marker, on a body a `[hinge]` step has already put knuckles on. It is
+  the harness's own statement of the order, and it reaches the planner on a
+  replan beside whatever the reviewer says. Replayed: **34 findings in 11
+  plans**, every hinge plan in the record except the one that finished first.
+  Those plans followed the old note. Only run A's was ever built, and its lid
+  fillet failed.
+
+**The build reached `[hinge]` too: the second pipeline run to**, at builder
+step 15, after the base, its shell and the lid at `base_z_mm` 24. The builder
+hand-wrote a rename (`BaseExt` to `Base`) because `shell_body` keeps the name
+the plan changed; that is the same friction as run A, and it is open.
+`[hinge]` printed 5 knuckles, 10.48 mm long, OD 9.40 round a Ø4.70 bore, and a
+Ø4 × 54 pin. `through_holes` read Base 3, Lid 2, pin 0, the same shape as run A
+and the isolated live test.
+
+Then the builder did something no pipeline run had done: it **filed both parts
+and made the joint**. Batched `run_actions` gave `BasePart` and `LidPart` (with
+the pin), then `HingeJoint`, a revolute joint about x at (0, 22.1, 24.0), the
+axis `[hinge]` printed. Two defects came with it:
+- **The joint limit went in as [0, 90]**, the plan's figure. `[hinge]` had
+  printed that this side opens at NEGATIVE angles (−110 to 0), and the
+  planner's copy of the note says two of four sides do. A lid bounded to 0..90
+  on the max_y side swings only into its own box. The planner wrote the plan
+  before any hinge existed. The builder had the printed sign in hand and used
+  the plan's number anyway. Open: nothing compares a `[joint_limit]` to the
+  sign `[hinge]` printed.
+- **The builder ran the plan's filing (steps 8–11) before its fillets
+  (steps 6–7)**, so the fillet then could not find 'Base' ("Base body not
+  found"), which is the one-way door of **Filing a part** above, live. Four more
+  attempts failed:
+  - a `BRepEdge` put in a Python set;
+  - `occurrence.brepBodies`, a typo for `bRepBodies`;
+  - a bare-number fillet radius, which `_raw_fillet_radius` stopped before
+    Fusion, a live true positive of the 10x guard;
+  - Fusion's own fillet failure on the knuckled bodies.
+
+  The build stalled with the hinge, the parts and the joint all standing, and
+  no fillet anywhere.
+
+The analysis after it came back with 8 issues. Several are wrong the way run A's
+were: the lid "lacks a flat base", and the base is "lying on its side" (height
+28.7, which is the knuckles). That is `analysisAgent`, left for the reviewer
+round.
+
+**Run B finished too: `ended: completed`, `reached: finished`**, 3 bodies in
+ABS, after `accept` at both end-of-build prompts. The ledger row reads 11 of 11
+plan steps marked, 11 catalog actions, 1 batched turn, 14 labelled scripts, 29
+scripts with 9 failures, 41 calls, 858,917 tokens and 1,288 s working. Its
+7,274 s "waiting on the user" is the geometry prompt left unanswered for two
+hours while the session driving it was unavailable. That was the operator, not
+the run, and the budget meter correctly did not charge it.
+
+**Across both runs, against the three defects:** the lid was never built at z=0
+and no plan wrote a move step (six plans). `[groove]` never appeared; a wrong
+pocket appeared once (run A, plan 1) and the planner fixed it itself. The
+planner's own filing-before-hinge happened once (run A, plan 1). Its compliance
+with the reviewer was total in both runs, and in run B that compliance undid a
+plan that had every order right. Both builds reached `[hinge]`, and both runs
+finished, the first two hinged boxes in the record to do either.
+
+One mutation of that check was **MISSED** first. It changed `named[0] ==
+"hinge"` to `"hinge" in named`, and every case I had written contained a real
+`[hinge]` step, so both readings agreed. The case that decides it has no hinge
+step at all, only a `[joint]` that mentions one.
+
+### 3. The reviewer's "file before hinge": not fixed here, by design
+
+Run `131053`'s reviewer told the planner to file both parts before `[hinge]`,
+which cannot run, since the action reads its bodies from the root. The planner
+complied literally. That round is recorded under **Downstream of a correct
+spec** above. The reviewer is next round's work. What the planner did with it
+is recorded in the live runs below.
+
+### Mutation-checked
+
+Every mutation below fails the suite. The first 17 cover 1–2c:
+- the move regex loosened;
+- either new call site deleted from `check_plan`, either tier flipped;
+- the ring lineage turned off or widened (`any` for `all`, a quoted neighbour
+  read as made, `extrude_polygon` made square);
+- the `STANDS_AT_LINE` append removed, the planner paragraph removed;
+- the pocket slack removed, the repeat guard put back on the last entry;
+- the groove note, the pocket note and the pocket message reverted, and the
+  Enclosure move put back.
+
+The other 12 cover 2d:
+- both pocket call sites deleted, both tiers flipped;
+- the wrong-face list narrowed to `bottom`, the round-shape test switched off;
+- the through-cut made strict (`>` for `>=`), the side-face guard removed, a
+  `[combine]` no longer clearing the block;
+- the two note changes reverted;
+- a non-list `parameters` iterated again, which is the crash the first
+  version of the check shipped with and the malformed-input case caught.
+
+Seven more cover what the live runs found:
+- the hinge order: the D1 skip for a trailing `[hinge]`, the note's order and
+  MODELING ORDER each put back;
+- run B's two changes: the filing-order check reading any marker again, the
+  finish-after-hinge call site deleted, its tier flipped, and its hinge test
+  reading any marker. That last one was MISSED first; see Run B.
+
+36 in all, every one caught.
+
+**The cost is 2,682 characters on the planner prompt** (104,339 → 107,021),
+which is sent once or twice a run. None of it goes on the builder sheet that is
+resent every builder call.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I

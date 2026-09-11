@@ -3680,4 +3680,349 @@ check("malformed steps degrade to silence",
       and design_checks._pivot_findings(None) == [])
 
 
-raise SystemExit(report(min_checks=741))
+section("nothing moves a body — the lid is built where it goes")
+# 20260911_101623's plans in their own words: the lid extruded at z=0, inside
+# the base, then "positioned" by a step nothing in the catalog performs. The
+# record carries 19 such steps in 14 plans across six runs.
+_MOVED = [
+    "1. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 45 mm upward (+Z) → solid 'BoxBase'.",
+    "2. [shell_body] Shell 'BoxBase' with wall thickness 2 mm, opening the top "
+    "face → solid 'Box'.",
+    "3. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 2 mm upward (+Z) → solid 'LidBlank'.",
+    "4. [manual] Position 'LidBlank' so its bottom face coincides with the top "
+    "face of 'Box' (lid sits flush on box).",
+    "5. [hinge] Create a hinge between 'Box' and 'LidBlank' at the back edge, "
+    "pin diameter 4 mm.",
+]
+_mv = design_checks._move_step_findings({"steps": _MOVED})
+check("a step that positions a body after it is made is reported",
+      len(_mv) == 1 and "step 4" in _mv[0].text and "'LidBlank'" in _mv[0].text,
+      f"{_mv}")
+check("  ...ADVISORY — a move is expensive, not impossible",
+      _mv and not _mv[0].blocking)
+check("  ...and it names the lever: a start height on the step that makes it",
+      _mv and "base_z_mm" in _mv[0].text and "[extrude_rectangle]" in _mv[0].text)
+check("  ...naming every body-maker the CATALOG says takes one",
+      _mv and "revolve_profile" in design_checks._stands_at_actions()
+      and all(f"[{a}]" in _mv[0].text
+              for a in design_checks._stands_at_actions()))
+for _verb in ("Move 'LidBlank' up by 45 mm.",
+              "translate 'LidBlank' by (0, 0, 45) so it sits on the base.",
+              "Place the 'LidBlank' on top of 'Box'."):
+    check(f"  ...in any of the record's verbs: {_verb[:22]!r}",
+          len(design_checks._move_step_findings(
+              {"steps": _MOVED[:3] + [f"4. {_verb}"]})) == 1)
+# A placement stated in the step that MAKES the thing is exactly what is
+# wanted, and the record is full of "positioned" in that sense.
+for _fine in (
+        "3. [extrude_rectangle] a rectangle 80 x 60, 2 thick, standing from "
+        "z=45 -> solid 'Lid'",
+        "4. [hole] two Ø4 mounting holes positioned 15 mm from the corner of "
+        "'Plate'",
+        "7. [rod] Create a hinge knuckle cylinder along X. Position its "
+        "centreline at the back face (Y = -width/2)",
+        "5. [extrude_rectangle] Extrude rectangle 60 x 40 x 1.5, positioned "
+        "with its top face flush with the bottom face of 'LidPlate' -> "
+        "'LipBlank'"):
+    check(f"  ...silent on a placement made in the maker step: {_fine[3:30]!r}",
+          design_checks._move_step_findings({"steps": [_fine]}) == [])
+check("check_plan carries it, so the gate and the replan actually say it",
+      any("moves 'LidBlank'" in f.text for f in check_plan({"steps": _MOVED})),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed steps degrade to silence",
+      design_checks._move_step_findings({"steps": 42}) == []
+      and design_checks._move_step_findings(None) == [])
+
+
+section("a ring turned about Z is not a lip on a box")
+# 20260911_101623's first two plans, in their own words: a [groove] cut into the
+# FRONT FACE of a rectangular box and another raised on its lid. `groove` turns
+# a ring about Z, and its note used to offer "the lip-and-groove joint that
+# makes a lid self-locate" with no word about the body having to be round.
+_GROOVED = [
+    "1. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 45 mm upward (+Z) → solid 'BoxBase'.",
+    "2. [shell_body] Shell 'BoxBase' with wall thickness 2 mm, opening the top "
+    "face → solid 'Box'.",
+    "3. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 2 mm upward (+Z) → solid 'LidBlank'.",
+    "4. [groove] Cut a groove on the front face (Y = 0) of 'Box': centre "
+    "height 44.25 mm, width 2.4 mm, depth 1.5 mm, operation cut.",
+    "5. [groove] Raise a lip on the front face (Y = 0) of 'LidBlank': centre "
+    "height 1 mm, width 2 mm, height 1.5 mm, operation raise.",
+]
+_rg = design_checks._ring_on_square_findings({"steps": _GROOVED})
+check("a [groove] on a box and on its lid are both reported",
+      len(_rg) == 2 and "step 4" in _rg[0].text and "step 5" in _rg[1].text,
+      f"{_rg}")
+check("  ...BLOCKING — the step cannot make what it says",
+      all(f.blocking for f in _rg) and len(_rg) == 2)
+check("  ...the lineage carries through the shell's rename: 'Box' is step 1's",
+      _rg and "'Box', which step 1 made with [extrude_rectangle]" in _rg[0].text,
+      _rg[0].text[:120] if _rg else "")
+check("  ...and it names the construction that does work on a box",
+      _rg and "[extrude_rectangle] lip" in _rg[0].text)
+check("the ring actions are read off the catalog, not listed",
+      {"groove", "flute_band"} <= design_checks._ring_actions()
+      and "shell_body" not in design_checks._ring_actions())
+check("  ...so a [flute_band] on a box is reported too",
+      len(design_checks._ring_on_square_findings({"steps": _GROOVED[:2] + [
+          "3. [flute_band] eight flutes round 'Box' between 10 and 30 mm"]}))
+      == 1)
+# The false-positive direction: a band on a solid of revolution is the action
+# doing its job. 20260827_133857's bottle carries exactly this.
+check("silent on a groove round a REVOLVED body",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
+          "'Bottle'",
+          "2. [groove] cut a label band round 'Bottle' at 100 mm"]}) == [])
+check("silent when a square foot is JOINED to a round body (mixed lineage)",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the cup, Ø80 over 90 -> solid 'Cup'",
+          "2. [extrude_rectangle] a 90 x 90 x 5 foot -> solid 'Foot'",
+          "3. [combine] join 'Foot' into 'Cup' as 'Mug'",
+          "4. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
+check("silent on a maker that quotes a neighbour without naming a result",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the mug, Ø85 over 95 -> solid 'Mug'",
+          "2. [extrude_rectangle] a 20 x 20 x 3 foot block under 'Mug'",
+          "3. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
+check("silent on a many-sided polygon, which is round enough for a band",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [extrude_polygon] a 12-sided knob, 30 across, 20 tall -> solid "
+          "'Knob'",
+          "2. [flute_band] 12 flutes round 'Knob' between 4 and 16 mm"]}) == [])
+check("check_plan carries it, blocking",
+      any(f.blocking and "[groove] on 'Box'" in f.text
+          for f in check_plan({"steps": _GROOVED})),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed steps degrade to silence",
+      design_checks._ring_on_square_findings({"steps": 42}) == []
+      and design_checks._ring_on_square_findings(None) == [])
+
+
+section("[cut_pocket] reaches only the top face, and only as a rectangle")
+# The record's own steps. Its note used to offer "a lid rebate" — which is on a
+# lid's UNDERSIDE — and 23 of its 35 logged steps asked for a face it cannot
+# reach, or for a circle.
+for _step, _asked in (
+        ("5. [cut_pocket] On the bottom face of 'LidPlate' (the face that "
+         "contacts the box), cut a rectangular pocket 8 by 12 by 2, centred at "
+         "X = 40, Y = 11", "bottom face"),                   # 20260911_143823
+        ("5. [cut_pocket] On the base face, sketch a Ø56 mm circle and cut it "
+         "1.5 mm into the body, leaving a foot ring", "base face"),  # 0825_004830
+        ("12. [cut_pocket] Finger notch: on the front face of the lid "
+         "(y=width), sketch a circle of radius 6, cut to depth 3 -> body "
+         "'LidNotched'", "front face"),                      # 20260910_181603
+        ("6. [cut_pocket] Cut a shallow circular pocket (base recess) centred "
+         "at (0,0,0), diameter 82 mm, depth 1.5 mm", "round pocket")):
+    _pr = design_checks._pocket_reach_findings({"steps": [_step]})
+    check(f"a [cut_pocket] asked for the {_asked} is reported",
+          len(_pr) == 1 and _asked in _pr[0].text, f"{_pr}")
+    check("  ...BLOCKING, and it names [face_pocket]",
+          _pr and _pr[0].blocking and "[face_pocket]" in _pr[0].text)
+for _fine in (
+        "6. [cut_pocket] Cut pocket on top face of 'Box': length 80mm (X), "
+        "width 2.4mm (Y), depth 1.5mm (Z), centre at (40, 1.2, 44.25)",
+        "5. [face_pocket] On the bottom face of 'Lid', cut a round pocket Ø10, "
+        "2 deep",
+        "5. Cut a round pocket in the bottom face of 'Lid'"):
+    check(f"  ...silent on {_fine[3:40]!r}",
+          design_checks._pocket_reach_findings({"steps": [_fine]}) == [])
+check("check_plan carries it, blocking",
+      any(f.blocking and "asks [cut_pocket]" in f.text for f in check_plan(
+          {"steps": ["1. [cut_pocket] a pocket in the underside of 'Lid'"]})),
+      "every unit check above passes with the call deleted from check_plan")
+
+
+section("a pocket as deep as the block is thick goes through it")
+# 20260911_131053's plans in their own words. The height is the THIRD of the
+# maker's "A x B x C" — the lone "by wall" later in the same step is prose, and
+# reading it would call a 1.5 mm block 2 mm thick and pass the plan.
+_LIP_PARAMS = [{"name": "length", "value_mm": 60},
+               {"name": "width", "value_mm": 40},
+               {"name": "wall", "value_mm": 2},
+               {"name": "lid_lip_depth", "value_mm": 1.5}]
+_LIP_MAKER = ("5. [extrude_rectangle] Extrude rectangle length × width × "
+              "lid_lip_depth, positioned with its top face flush with the "
+              "bottom face of 'LidPlate' (i.e., offset downward by wall) → "
+              "'LipBlank'.")
+_LIP_POCKET = ("6. [cut_pocket] From the top face of 'LipBlank', cut a "
+               "rectangular pocket: dimensions (length - 2×wall) × (width - "
+               "2×wall) × lid_lip_depth, centered on the face → leaves a "
+               "wall‑thick rim all around.")
+_tp = design_checks._through_pocket_findings(
+    {"parameters": _LIP_PARAMS, "steps": [_LIP_MAKER, _LIP_POCKET]})
+check("a pocket as deep as its block is reported, resolved through the table",
+      len(_tp) == 1 and "1.5 mm [cut_pocket] into 'LipBlank'" in _tp[0].text
+      and "1.5 mm thick" in _tp[0].text, f"{_tp}")
+check("  ...ADVISORY — the numbers come out of prose",
+      _tp and not _tp[0].blocking)
+check("  ...and it names the construction for an opening that goes through",
+      _tp and "[combine] cut" in _tp[0].text)
+check("  ...silent once the pocket is shallower than the block",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS + [{"name": "notch", "value_mm": 1.0}],
+           "steps": [_LIP_MAKER, _LIP_POCKET.replace(
+               "× lid_lip_depth, centered", "× notch, centered")]}) == [])
+check("  ...silent when a [combine] may have grown the block in between",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS, "steps": [
+              _LIP_MAKER,
+              "5b. [combine] join 'Rim' into 'LipBlank'", _LIP_POCKET]}) == [])
+check("  ...silent when a name the table does not carry is used",
+      design_checks._through_pocket_findings(
+          {"parameters": _LIP_PARAMS, "steps": [
+              _LIP_MAKER, _LIP_POCKET.replace("lid_lip_depth, centered",
+                                              "lip_lip_depth, centered")]})
+      == [])
+# 20260911_143823's two plans: the same 2 mm notch in a 2 mm lid, first as a
+# [cut_pocket], then — after the planner moved it to the right face — as a
+# [face_pocket] on the underside, still through.
+_NOTCH = {"parameters": [{"name": "lid_thickness_mm", "value_mm": 2},
+                         {"name": "finger_notch_length_mm", "value_mm": 8},
+                         {"name": "finger_notch_width_mm", "value_mm": 12},
+                         {"name": "finger_notch_depth_mm", "value_mm": 2}],
+          "steps": [
+              "4. [extrude_rectangle] Sketch a rectangle length_mm by width_mm "
+              "on the XY plane, extrude upward lid_thickness_mm to form the "
+              "lid plate -> solid 'Lid', positioned with its bottom face at Z "
+              "= 43",
+              "5. [face_pocket] On the bottom face of 'Lid' (the face that "
+              "contacts the box), cut a rectangular pocket "
+              "finger_notch_length_mm by finger_notch_width_mm by "
+              "finger_notch_depth_mm, centred at X = 40"]}
+_tn = design_checks._through_pocket_findings(_NOTCH)
+check("a [face_pocket] through the underside is reported the same way",
+      len(_tn) == 1 and "2 mm [face_pocket] into 'Lid'" in _tn[0].text,
+      f"{_tn}")
+check("  ...but not a [face_pocket] in a SIDE, measured against the width",
+      design_checks._through_pocket_findings(
+          {**_NOTCH, "steps": [_NOTCH["steps"][0],
+                               _NOTCH["steps"][1].replace("bottom", "front")]})
+      == [])
+check("check_plan carries it",
+      any("goes clean through" in f.text for f in check_plan(_NOTCH)),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed input degrades to silence",
+      design_checks._through_pocket_findings({"steps": 42}) == []
+      and design_checks._through_pocket_findings(None) == []
+      and design_checks._pocket_reach_findings(None) == [])
+
+
+section("[hinge] comes after the finishing pass, and D1 lets it")
+# 20260911_143823 — the first pipeline run to build a hinge — filleted the base
+# before [hinge] and the lid after it. The base's fillet held and the hinge
+# built on it; the lid's, round two knuckles, failed four ways and stalled the
+# build. So the order is finish, hinge, file, joint, and D1 must not tell a
+# plan written that way to move its finishing after the hinge.
+_HINGED_ORDER = ("1. [extrude_rectangle] the base block\n"
+                 "2. [shell_body] shell it, open at the top\n"
+                 "3. [extrude_rectangle] the lid, standing from z=43\n"
+                 "4. [fillet_edges] R2 on the outside edges of 'Base' and "
+                 "'Lid'\n"
+                 "5. [hinge] a pin hinge between 'Base' and 'Lid'\n"
+                 "6. [make_component] file 'Base'\n"
+                 "7. [make_component] file 'Lid'\n"
+                 "8. [joint] revolute, lid to base, at the axis [hinge] "
+                 "printed\n"
+                 "9. [joint_limit] -110 to 0 degrees")
+check("finish, then hinge, then file: no 'finishing is not last' note",
+      not [f for f in design_checks._step_findings(_HINGED_ORDER, None, None)
+           if f.code == "D1"])
+check("  ...while a HOLE after the fillet still earns it",
+      any(f.code == "D1" and "last GEOMETRY" in f.text
+          for f in design_checks._step_findings(
+              _HINGED_ORDER.replace("5. [hinge] a pin hinge between 'Base' "
+                                    "and 'Lid'",
+                                    "5. [hole] a Ø4 hole through 'Lid'"),
+              None, None)))
+check("  ...and the note names [hinge] among what comes after finishing",
+      any("A [hinge]" in f.text for f in design_checks._step_findings(
+          _HINGED_ORDER.replace("5. [hinge] a pin hinge between 'Base' "
+                                "and 'Lid'", "5. [hole] a Ø4 hole"),
+          None, None)))
+
+
+section("a [joint] that mentions [hinge] is a joint, not a hinge")
+# 20260911_152344's first plan, in its own words — finish, hinge, file, joint,
+# the order the notes now ask for. The joint step quoted the [hinge] action
+# because `hinge`'s note tells it to, and `_filing_order_findings` read that as
+# a hinge step on filed parts; the reviewer then asked for the joint to move
+# before the filing, which cannot run.
+_JOINT_AFTER_FILING = {"steps": [
+    "5. [fillet_edges] Fillet all edges of 'Base' except those on the bottom "
+    "face with radius fillet_radius.",
+    "7. [hinge] Join 'Base' and 'Lid' with a hinge along the back edge, using "
+    "pin diameter hinge_pin_dia.",
+    "8. [make_component] File 'Base' as component 'BasePart'.",
+    "9. [make_component] File 'Lid' as component 'LidPart'.",
+    "10. [joint] Create a revolute joint between 'BasePart' and 'LidPart' "
+    "along the hinge axis (as generated by the [hinge] action), base first.",
+    "11. [joint_limit] Limit the revolute joint to a range of -110 to 0 "
+    "degrees."]}
+check("a [joint] step quoting [hinge] in its prose is not reported",
+      design_checks._filing_order_findings(_JOINT_AFTER_FILING) == [],
+      f"{design_checks._filing_order_findings(_JOINT_AFTER_FILING)}")
+check("  ...while a real [hinge] after the filing still is",
+      any("step 5 works on 'BasePart'" in f.text
+          for f in design_checks._filing_order_findings(
+              {"steps": _JOINT_AFTER_FILING["steps"][:4] + [
+                  "10. [hinge] a pin hinge between 'BasePart' and "
+                  "'LidPart'"]})))
+
+
+section("breaking the edges of a body after [hinge] put knuckles on it")
+# 20260911_143823's third plan in its own words: [hinge] at step 7, then both
+# parts filleted. The base's fillet ran before the hinge (the builder took it
+# out of order) and held; the lid's ran after and failed four ways. 11 of the
+# record's 12 hinge plans wrote this order, which the hinge note itself asked
+# for until this round.
+_FINISH_AFTER = {"steps": [
+    "4. [extrude_rectangle] the lid plate, standing from Z = height_mm - "
+    "lid_thickness_mm -> solid 'Lid'",
+    "7. [hinge] Create a pin hinge between 'Base' and 'Lid' along their mating "
+    "back edge.",
+    "8. [fillet_edges] Fillet all outside vertical edges of 'Base' with radius "
+    "fillet_radius_mm.",
+    "9. [fillet_edges] Fillet all outside vertical edges of 'Lid' with radius "
+    "fillet_radius_mm."]}
+_fa_h = design_checks._finish_after_hinge_findings(_FINISH_AFTER)
+check("a fillet on each hinged part after [hinge] is reported, once per step",
+      len(_fa_h) == 2 and "'Base'" in _fa_h[0].text
+      and "'Lid'" in _fa_h[1].text, f"{_fa_h}")
+check("  ...ADVISORY — one live failure is evidence, not a measurement",
+      _fa_h and not any(f.blocking for f in _fa_h))
+check("  ...and it says to break the edges BEFORE the hinge",
+      _fa_h and "BEFORE [hinge]" in _fa_h[0].text)
+check("silent on the order the notes ask for: finish, then hinge",
+      design_checks._finish_after_hinge_findings({"steps": [
+          _FINISH_AFTER["steps"][2], _FINISH_AFTER["steps"][3],
+          _FINISH_AFTER["steps"][1]]}) == [])
+check("silent on a fillet of a body the [hinge] does not name",
+      design_checks._finish_after_hinge_findings({"steps": [
+          _FINISH_AFTER["steps"][1],
+          "8. [fillet_edges] R1 on the edges of 'Knob'"]}) == [])
+check("silent on a [joint] after the hinge that merely quotes a part",
+      design_checks._finish_after_hinge_findings({"steps": [
+          _FINISH_AFTER["steps"][1],
+          "8. [joint] revolute between 'Base' and 'Lid' at the [hinge] "
+          "axis"]}) == [])
+check("check_plan carries it",
+      any("after step 2's [hinge]" in f.text for f in check_plan(_FINISH_AFTER)),
+      "every unit check above passes with the call deleted from check_plan")
+# The FIRST-MARKER rule, on the one case it decides: no [hinge] step at all,
+# only a [joint] whose prose mentions the action. Reading every bracketed word
+# would take that joint for a hinge and report the fillet after it. The case
+# above with a real [hinge] first cannot tell the two readings apart — that
+# mutation was MISSED until this was written.
+check("  ...and a [joint] that only MENTIONS [hinge] puts no knuckles on "
+      "anything",
+      design_checks._finish_after_hinge_findings({"steps": [
+          "7. [joint] revolute between 'Base' and 'Lid' at the [hinge] axis",
+          "8. [fillet_edges] R1 on the outside edges of 'Base'"]}) == [])
+
+
+raise SystemExit(report(min_checks=802))

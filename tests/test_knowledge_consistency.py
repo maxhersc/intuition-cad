@@ -664,7 +664,11 @@ for _phrase, _action in (
         ("grip band round the middle", "flute_band"),
         ("radial drainage flutes", "pattern_circular"),
         ("collar step", "groove"),
-        ("lip-and-groove joint", "groove"),
+        # An enclosure is a BOX, and `groove` turns a ring about Z — so the
+        # move this entry used to name ("a lip-and-groove joint") routed every
+        # enclosure plan to an action that cannot follow a square edge, and
+        # 20260911_101623's plans cut it into the front face of a box twice.
+        ("inset lip 1.5 deep", "extrude_rectangle"),
         ("shoulder at 0.7 x height", "revolve_outline"),
         ("rim flaring out 6", "revolve_outline"),
         ("waist narrowing", "revolve_curved_profile"),

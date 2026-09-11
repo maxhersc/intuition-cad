@@ -1007,6 +1007,66 @@ for action in fusion_actions.ACTIONS:
 # name claims more than its body tests is how a false claim survives review.
 check("the planner is told how to write a marker",
       "square brackets" in planner)
+
+# THE PLANNER IS SHOWN NO SLOTS, so `base_z_mm` — the one slot that decides
+# where a solid stands — was invisible to it, and every hinge plan on record
+# built its lid at z=0 inside the base. Asserted per action against the view's
+# own block for it, both ways: under every body-maker that takes a start
+# height, and under nothing else.
+_blocks = {}
+for _line in planner.splitlines():
+    _m = re.match(r"  \[(\w+)\] ", _line)
+    if _m:
+        _cur = _m.group(1)
+        _blocks[_cur] = ""
+    elif _line.startswith("      ") and _blocks:
+        _blocks[_cur] += _line
+_stands = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags
+           and any(s.name == "base_z_mm" for s in a.slots)}
+check("the start-height line is under every body-maker that takes one",
+      {"extrude_rectangle", "revolve_profile"} <= _stands
+      and all(fusion_actions.STANDS_AT_LINE in _blocks.get(a, "")
+              for a in _stands), sorted(_stands))
+check("  ...and under nothing else",
+      not any(fusion_actions.STANDS_AT_LINE in b for a, b in _blocks.items()
+              if a not in _stands))
+import agents.designPlannerAgent as _dpa  # noqa: E402
+check("  ...and it reaches the planner's actual prompt, once per such action",
+      _dpa.INSTRUCTIONS.count(fusion_actions.STANDS_AT_LINE) == len(_stands))
+check("the planner is told nothing moves a body, and how to say where it goes",
+      "NOTHING HERE MOVES A BODY" in _dpa.INSTRUCTIONS
+      and "standing from z=" in _dpa.INSTRUCTIONS)
+# groove turns a ring about Z. Its note offered "the lip-and-groove joint that
+# makes a lid self-locate" with no word about the body being round, and
+# 20260911_101623's first two plans cut it into the front face of a box.
+check("groove's note says it is for ROUND bodies and names what a box needs",
+      "ROUND body" in _blocks.get("groove", "")
+      and "RECTANGULAR box" in _blocks.get("groove", "")
+      and "[extrude_rectangle] lip" in _blocks.get("groove", ""))
+# cut_pocket's note never said a pocket is blind, and 20260911_131053's plans
+# asked it for a rim by cutting clean through a plate.
+check("cut_pocket's note says it is blind and how to cut THROUGH instead",
+      "BLIND" in _blocks.get("cut_pocket", "")
+      and "[combine] cut" in _blocks.get("cut_pocket", ""))
+# ...and that it reaches only the TOP, as a rectangle. The note used to offer
+# "a lid rebate", which is on a lid's underside, and 23 of the record's 35
+# [cut_pocket] steps asked for a face or a shape the template cannot make.
+check("  ...and that it cuts only into the TOP face, routing the rest away",
+      "TOP FACE" in _blocks.get("cut_pocket", "")
+      and "[face_pocket]" in _blocks.get("cut_pocket", "")
+      and "lid rebate" not in _blocks.get("cut_pocket", ""))
+check("face_pocket's note says it is blind too, and how to cut through",
+      "BLIND" in _blocks.get("face_pocket", "")
+      and "[combine] cut" in _blocks.get("face_pocket", ""))
+# 20260911_143823 built the hinge and then stalled on a lid fillet that had to
+# run round the knuckles; the note used to say to call [hinge] BEFORE the
+# finishing pass. It now says finish first, and the planner's MODELING ORDER
+# puts [hinge] at the head of the assembly steps, after finishing.
+check("hinge's note says to break the edges FIRST, then hinge, then file",
+      "BREAK BOTH PARTS' EDGES FIRST" in _blocks.get("hinge", "")
+      and "before the finishing" not in _blocks.get("hinge", ""))
+check("  ...and the planner's MODELING ORDER agrees",
+      "a pin hinge's [hinge]\n   step first, then file" in _dpa.INSTRUCTIONS)
 check("  ...but never that markers are mandatory",
       "MUST name" not in planner and "must name one of these" not in planner,
       "the gate does not require one, and the builder takes prose")
@@ -2716,7 +2776,7 @@ check("  ...and every template carrying it renders that same arithmetic",
 
 
 def _run_cut(action, args, genus=(0, 0), volumes=(96000.0, 90000.0),
-             z_span_mm=12.0, bodies=(1, 1)):
+             z_span_mm=12.0, bodies=(1, 1), z_lo_mm=0.0):
     """Execute a cut template far enough to reach its guards.
 
     Asserting that the template CONTAINS a genus call is the vacuity this
@@ -2731,8 +2791,8 @@ def _run_cut(action, args, genus=(0, 0), volumes=(96000.0, 90000.0),
 
     class Box:
         def __init__(self):
-            self.minPoint = Point(-5.0, -4.0, 0.0)
-            self.maxPoint = Point(5.0, 4.0, z_span_mm / 10.0)
+            self.minPoint = Point(-5.0, -4.0, z_lo_mm / 10.0)
+            self.maxPoint = Point(5.0, 4.0, (z_lo_mm + z_span_mm) / 10.0)
 
     vols = iter(list(volumes) + [volumes[-1]] * 8)
 
@@ -2820,6 +2880,26 @@ check("a pocket that opened a hole through the part is refused",
 check("  ...and one that changed nothing is not",
       _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0}, genus=(0, 0))[1]
       is None)
+# 20260911_131053: a 2 mm pocket in a 2 mm 'LipBlank' standing at z 28..30.
+# Read back through floating point the plate is (3.0 - 2.8) * 10 =
+# 2.0000000000000018 mm tall, so a bare `depth >= span` let it past, it cut
+# through, and the genus guard refused it three times with advice naming only
+# a round hole. The stub's plate sits at exactly that height so the float is
+# the real one, not a constructed one.
+_lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 2.0},
+                        z_lo_mm=28.0, z_span_mm=2.0)
+check("a pocket as deep as a plate that reads a hair TALLER is still refused",
+      isinstance(_err, ValueError) and "as deep as" in str(_err),
+      str(_err)[:150])
+check("  ...and the refusal routes a rectangular through-opening to a "
+      "separate body and a combine cut, not only to a round hole",
+      isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
+      and "`combine`" in str(_err) and "cannot succeed" in str(_err))
+_lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0},
+                        genus=(0, 1))
+check("the genus refusal routes the same way",
+      isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
+      and "`combine`" in str(_err), str(_err)[:150])
 
 # The MIRROR of the rule: a cut that is meant to go through must prove it did.
 HOLE = dict(SAMPLE["hole"])

@@ -353,7 +353,25 @@ def planner_view() -> str:
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.planner_note:
             lines.append(f"      {action.planner_note}")
+        # The planner is shown no slots, so the one slot that decides WHERE a
+        # solid stands was invisible to it — and every hinge plan on record
+        # built its lid at z=0, inside the base, then asked for it to be
+        # "positioned" by a step nothing in this catalog performs. Derived
+        # from the slot, so a body-maker that gains `base_z_mm` later is
+        # described the day it lands.
+        if "body" in action.tags and any(s.name == "base_z_mm"
+                                         for s in action.slots):
+            lines.append(f"      {STANDS_AT_LINE}")
     return "\n".join(lines)
+
+
+#: The sentence every body-maker with a `base_z_mm` slot carries into the
+#: planner's view. One constant, so the planner prompt, the tests and the
+#: gate's move-step finding quote the same text.
+STANDS_AT_LINE = ("STARTS AT A HEIGHT YOU STATE (base_z_mm), not only at z=0: "
+                  "a piece that sits ON another is built AT that piece's top, "
+                  "in the step that makes it. Nothing here moves a body after "
+                  "it is made.")
 
 
 def _slot_lines(action: Action) -> list[str]:
@@ -1793,8 +1811,19 @@ if after >= before:
         id="cut_pocket",
         purpose="Cut a rectangular pocket into the top of a body, to a stated "
                 "depth.",
-        planner_note="For a recess, a battery bay, a lid rebate. State the "
-                     "pocket's length, width, depth and where its centre sits.",
+        planner_note="CUTS A RECTANGLE DOWN INTO THE TOP FACE, and nowhere "
+                     "else: a recess, a tray well, a battery bay opened from "
+                     "above. A pocket in the underside, a side or an end, or a "
+                     "ROUND one, is [face_pocket], which picks the face by "
+                     "which way it looks. State the "
+                     "pocket's length, width, depth and where its centre sits. "
+                     "A POCKET IS BLIND: it stops inside the part, and a depth "
+                     "as deep as the body is tall is refused. An opening "
+                     "THROUGH a part — a frame, a window, a rim left round an "
+                     "open middle — is not a pocket: build the opening as its "
+                     "own [extrude_rectangle] body standing clean through the "
+                     "part and remove it with [combine] cut. A round one is "
+                     "[hole].",
         expect="the volume drops; the body is still ONE body",
         tags=("cut",),
         slots=(
@@ -1823,13 +1852,23 @@ genus_before = _genus_of(body)
 # sets, and left a rectangular hole. Checked against the body's own height, so
 # it needs nothing from the caller that could itself be wrong.
 _span_z = (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0
-if {depth_mm} >= _span_z:
+# WITH SLACK, because the height is read back through floating point: a 2 mm
+# plate standing at z 28..30 reads (3.0 - 2.8) * 10 = 2.0000000000000018 mm,
+# so a bare `depth >= span` says a 2 mm pocket is SHALLOWER than the plate.
+# 20260911_131053 asked for exactly that — a 2 mm pocket in a 2 mm 'LipBlank'
+# — and it got past this guard, cut through, and was refused by the genus
+# guard below instead, three times, with advice that only named a round hole.
+# The same 0.01 mm `shell_body` already allows, for the same reason.
+if {depth_mm} >= _span_z - 0.01:
     raise ValueError(
         f"a {depth_mm} mm pocket is as deep as {body_name} is tall "
         f"({{_span_z:.2f}} mm), so it would cut straight through and leave a "
         f"rectangular hole rather than a recess. A pocket is blind by "
-        f"definition. Reduce depth_mm, or use `hole` if what you want really "
-        f"does go through")
+        f"definition, and resending this cannot succeed. If the opening "
+        f"really does go through — a frame, a window, a rim round an open "
+        f"middle — build the opening as its own `extrude_rectangle` body "
+        f"standing clean through {body_name} and remove it with `combine` "
+        f"operation cut; a round one is `hole`. Otherwise reduce depth_mm")
 # A pocket is measured DOWN from the top, and an extrude on a standard plane
 # runs UP. Rather than extruding a negative distance, sketch on a plane offset
 # to (top - depth) and cut upward through the top: the direction is then never
@@ -1879,8 +1918,10 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
     raise ValueError(
         f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
         f"{body_name} ({{genus_before}} -> {{genus_after}}) — it broke out of "
-        f"the far side instead of stopping inside. A pocket is blind; reduce "
-        f"depth_mm, or use `hole` for something meant to go through")
+        f"the far side instead of stopping inside. A pocket is blind, and "
+        f"resending this cannot succeed: reduce depth_mm, or — if the opening "
+        f"is meant to go through — build it as its own `extrude_rectangle` "
+        f"body and remove it with `combine` operation cut (`hole` if round)")
 if removed < 0.6 * expected:
     raise ValueError(
         f"the pocket removed only {{removed:.1f}} mm3 of the "
@@ -2058,14 +2099,22 @@ if removed < 0.6 * expected:
         id="groove",
         purpose="Turn a ring around a body at a stated height — a groove cut "
                 "in, or a band raised out.",
-        planner_note="The lip-and-groove joint that makes a lid self-locate, "
-                     "a grip band, a collar step at the foot, a defined "
-                     "shoulder where the widest point steps in. State the "
-                     "height of the ring's CENTRE, how tall it is, how deep "
-                     "it goes, and whether it is cut or raised. Two calls at "
-                     "the same centre — one `cut` on the box, one `raise` on "
-                     "the lid, the raise a couple of tenths narrower and "
-                     "shallower for clearance — are the whole joint.",
+        planner_note="A RING TURNED ABOUT THE Z AXIS, so it is only ever right "
+                     "on a ROUND body — a solid of revolution standing on Z. "
+                     "On a rectangular box a ring cuts arcs through the "
+                     "corners and is never a lip round the edge. On a round "
+                     "body: a grip band, a collar step at the foot, a defined "
+                     "shoulder where the widest point steps in, and the "
+                     "lip-and-groove joint that makes a round lid "
+                     "self-locate — two calls at the same centre, one `cut` "
+                     "on the body and one `raise` on the lid, the raise a "
+                     "couple of tenths narrower and shallower for clearance. "
+                     "State the height of the ring's CENTRE, how tall it is, "
+                     "how deep it goes, and whether it is cut or raised. A "
+                     "lid that locates on a RECTANGULAR box is an "
+                     "[extrude_rectangle] lip standing down from the lid, "
+                     "inset inside the box's opening by the clearance per "
+                     "side and joined to the lid with [combine].",
         expect="the body COUNT is unchanged; the volume drops for a cut and "
                "rises for a raise",
         tags=("detail",),
@@ -4078,8 +4127,12 @@ else:
                      "and the only reliable way this system has to make one. "
                      "Build the base and the lid first, the lid STANDING ON "
                      "the base (its base_z at the base's top) and both flush "
-                     "on the hinge side, then call this before the finishing "
-                     "pass and before filing the parts. It reads both bodies, "
+                     "on the hinge side. BREAK BOTH PARTS' EDGES FIRST, then "
+                     "call this, then file the parts: once the knuckles are on, "
+                     "each body's bounding box includes them and an 'all "
+                     "edges' fillet has to run round them, which is where a "
+                     "live run's lid fillet failed four ways while the base's, "
+                     "done before the hinge, held. It reads both bodies, "
                      "stands the hinge axis just OUTSIDE that side at the lid "
                      "line, sizes every knuckle at twice its bore (the boss "
                      "rule) round a bore 0.35 per side over the pin, gives "
@@ -4779,7 +4832,11 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                      "right — and give the pocket's centre in ordinary world "
                      "coordinates; the action finds the face, converts the "
                      "point onto it and cuts INWARD. State a round shape for "
-                     "anything a cable or a fastener passes into.",
+                     "anything a cable or a fastener passes into. A POCKET "
+                     "IS BLIND: a depth as deep as the part is thick is "
+                     "refused. An opening THROUGH a part is [hole] if round, "
+                     "or its own [extrude_rectangle] body removed with "
+                     "[combine] cut.",
         expect="the body loses about the pocket's own volume, is still ONE "
                "body, and gains no hole through it — a pocket is blind",
         tags=("cut",),
@@ -4977,7 +5034,10 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
     raise ValueError(
         f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
         f"{body_name} ({{genus_before}} -> {{genus_after}}) — it came out of "
-        f"the far side. A pocket is blind: reduce depth_mm")
+        f"the far side. A pocket is blind, and resending this cannot "
+        f"succeed: reduce depth_mm below the part's thickness, or — if the "
+        f"opening is meant to go through — make it `hole` if round, or its "
+        f"own `extrude_rectangle` body removed with `combine` operation cut")
 if root.bRepBodies.count != bodies_before:
     raise ValueError(
         f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "

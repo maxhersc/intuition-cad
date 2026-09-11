@@ -261,8 +261,9 @@ MODELING ORDER (follow this sequence)
    mandatory: state which edges and what radii. A plan with no finishing pass
    is an incomplete plan.
 7. ASSEMBLY — only for an object made of several parts, and only AFTER every
-   piece's geometry, including its finishing, is done: file each part with
-   [make_component], then [joint], then [joint_limit]. Filing moves a body out
+   piece's geometry, including its finishing, is done: a pin hinge's [hinge]
+   step first, then file each part with [make_component], then [joint], then
+   [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
 
@@ -488,6 +489,15 @@ One solid with a line drawn on it measures identically to a lid that opens on
 every number this system can take, so nothing downstream will catch it: if the
 brief asks for something that hinges, unscrews, slides or lifts off, the plan
 is the only place that decision can be made.
+
+NOTHING HERE MOVES A BODY AFTER IT IS MADE. There is no move, translate or
+position action, so a step reading "position 'Lid' so its bottom face sits on
+'Box'" is left to a hand-written script, and in this system's record every one
+of those cost the build several failed steps. A piece that sits ON another is
+BUILT there: give the step that makes it the height its underside starts at —
+the body-makers below marked STARTS AT A HEIGHT YOU STATE take it — and for a
+lid that is the base's top. Say it in the maker step itself: "extrude a
+rectangle 80 x 60, 2 thick, standing from z=45 -> solid 'Lid'".
 
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS — what this system can actually make
