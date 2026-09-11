@@ -92,6 +92,12 @@ SAMPLE = {
     "rod": {"body_name": "HingePin", "axis": "x", "start_x_mm": -21,
             "start_y_mm": 10, "start_z_mm": 10, "length_mm": 42,
             "dia_mm": 3, "operation": "new"},
+    # Off the default on every optional slot it can be, and along X rather
+    # than Y, so a template that ignored a slot renders differently.
+    "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
+              "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
+              "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
+              "pin_name": "Axle"},
     "pattern_rectangular": {"body_name": "Boss", "count_x": 3,
                             "spacing_x_mm": 20, "count_y": 2,
                             "spacing_y_mm": 15},
@@ -1287,7 +1293,14 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # than the text. It was written at 1,297 characters and cut to 880 first,
 # because a protocol paragraph is resent on every one of up to
 # MAX_PHASE_BUILDER_STEPS calls.
-check("  ...and it is worth having", len(_straight) < 54_000,
+#
+# Raised to 55,000 on 2026-09-10, by 1,000, for the thirty-fifth action,
+# `hinge`. Every action carries a one-line entry in the builder's INDEX, and
+# the index is never trimmed — an action the builder cannot see is bounced as
+# `unknown_action` when the catalog can build it — so a new action is the one
+# thing that must grow this sheet. Its purpose line was cut to 76 characters
+# first; the sheet was 61 over.
+check("  ...and it is worth having", len(_straight) < 55_000,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -7413,6 +7426,391 @@ check("  ...and a cut that severed the body is refused",
 _items, _rec, _out, _exc = _run_rod({"body_name": "Nope", "operation": "cut"})
 check("a join or cut onto a body that does not exist says so",
       isinstance(_exc, ValueError) and "no body named" in str(_exc), f"{_exc}")
+
+section("hinge — the knuckles, the bore and the pin in one step")
+# Fifteen hinge plans across five live runs (20260910_130331, _151335, _181603,
+# _192750, _195431) composed a hinge from rods, holes, bosses and combines, and
+# not one came out right — each wrong on a different set of six facts. This
+# drives the template against a stub whose GEOMETRY is its own: the cross
+# section of every knuckle is measured by sampling a grid, the part is taken as
+# solid across its bounding box, and a bore adds a hole through a part only
+# where it actually pierces a knuckle of that part. So the checks below are
+# statements about where material lands, not about what the template printed.
+def _run_hinge(over=None, *, flip=False, lid_box=None, base_box=None,
+               loose=0, gain_scale=1.0, bore_shift_mm=0.0, pin_fuses=False,
+               present=("Box", "Lid"), disambiguate=False, sever=False):
+    args = {"base_body": "Box", "lid_body": "Lid", "edge": "min_y",
+            "pin_dia_mm": 4, **(over or {})}
+    record = {"joins": [], "cuts": [], "news": []}
+    dot = lambda a, b: sum(a[i] * b[i] for i in range(3))  # noqa: E731
+
+    def _ns(lo, hi):
+        return types.SimpleNamespace(
+            minPoint=types.SimpleNamespace(x=lo[0] / 10, y=lo[1] / 10,
+                                           z=lo[2] / 10),
+            maxPoint=types.SimpleNamespace(x=hi[0] / 10, y=hi[1] / 10,
+                                           z=hi[2] / 10))
+
+    class Body:
+        def __init__(self, name, vol_mm3, lo, hi):
+            self._name, self.lo, self.hi = name, lo, hi
+            self.physicalProperties = types.SimpleNamespace(
+                volume=vol_mm3 / 1000.0)
+            self.boundingBox = _ns(lo, hi)
+            self.genus = 0
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, new):
+            self._name = new + " (1)" if disambiguate else new
+
+        # GENUS_FN reads counts: one face, one loop, one shell, and a vertex
+        # count chosen so that 2S - (V - E + 2F - L) = 2g.
+        @property
+        def vertices(self):
+            return types.SimpleNamespace(count=1 - 2 * self.genus)
+
+        # A COLLECTION with a count, the shape Fusion hands back. A plain list
+        # here made `.count` a bound method, GENUS_FN's arithmetic raised
+        # inside its own try, it answered None, and the template's hole-count
+        # guard skipped itself — every genus check below passed vacuously.
+        class _Faces:
+            count = 1
+
+            def __iter__(self):
+                return iter([types.SimpleNamespace(
+                    loops=types.SimpleNamespace(count=1))])
+
+        edges = types.SimpleNamespace(count=0)
+        faces = _Faces()
+        shells = types.SimpleNamespace(count=1)
+
+    boxes = {"Box": base_box or ((-40, -30, 0), (40, 30, 45)),
+             "Lid": lid_box or ((-40, -30, 45), (40, 30, 47))}
+    items = [Body(n, 50000.0, *boxes[n]) for n in present if n in boxes]
+
+    class Bodies:
+        @property
+        def count(self):
+            return len(items)
+
+        def itemByName(self, n):
+            return next((b for b in items if b._name == n), None)
+
+        def __iter__(self):
+            return iter(list(items))
+
+    class Plane:
+        def __init__(self, base, offset_cm):
+            u, v, n = _ROD_PLANES[base]
+            if flip:
+                v, n = tuple(-x for x in v), tuple(-x for x in n)
+            self.u, self.v, self.n = u, v, n
+            self.o = tuple(n[i] * offset_cm for i in range(3))
+
+    class PlaneInput:
+        def setByOffset(self, base, dist_mm):
+            self.base, self.dist = base, dist_mm
+
+    class Sketch:
+        def __init__(self, plane):
+            self.p, self.circles, self.rects = plane, [], []
+            self.sketchCurves = types.SimpleNamespace(
+                sketchCircles=types.SimpleNamespace(
+                    addByCenterRadius=lambda c, r: self.circles.append((c, r))),
+                sketchLines=types.SimpleNamespace(
+                    addTwoPointRectangle=lambda a, b: self.rects.append((a, b))))
+            self.profiles = [self]
+
+        def modelToSketchSpace(self, pt):
+            rel = tuple(pt[i] - self.p.o[i] for i in range(3))
+            return types.SimpleNamespace(x=dot(rel, self.p.u),
+                                         y=dot(rel, self.p.v),
+                                         z=dot(rel, self.p.n))
+
+        def world(self, q):  # sketch point -> world mm
+            return tuple((self.p.o[i] + self.p.u[i] * q.x + self.p.v[i] * q.y
+                          + self.p.n[i] * q.z) * 10 for i in range(3))
+
+        def deleteMe(self):
+            pass
+
+    class Coll:
+        def __init__(self):
+            self.items = []
+
+        def add(self, x):
+            self.items.append(x)
+
+        @property
+        def count(self):
+            return len(self.items)
+
+    class Input:
+        def __init__(self, prof, op):
+            self.sk, self.op = prof.items[0], op
+            self.dist, self.participantBodies = None, None
+
+        def setDistanceExtent(self, _sym, dist_mm):
+            self.dist = dist_mm
+
+    class Extrudes:
+        def createInput(self, prof, op):
+            return Input(prof, op)
+
+        def add(self, inp):
+            sk, p = inp.sk, inp.sk.p
+            ax = [i for i in range(3) if p.n[i]][0]     # the extrude axis
+            side = [i for i in range(2) if i != ax][0]  # the other horizontal
+            a0 = sk.world(sk.circles[0][0])[ax]
+            a1 = a0 + p.n[ax] * inp.dist
+            span = (min(a0, a1), max(a0, a1))
+            circ = [(sk.world(c), r * 10) for c, r in sk.circles]
+            rect = [(sk.world(q1), sk.world(q2)) for q1, q2 in sk.rects]
+            names = [b.name for b in (inp.participantBodies or [])]
+            if inp.op == "join":
+                owner = inp.participantBodies[0]
+                (cw, r), = circ
+                (q1, q2), = rect
+                ylo, yhi = sorted((q1[side], q2[side]))
+                zlo, zhi = sorted((q1[2], q2[2]))
+                # the knuckle's cross section, SAMPLED: area of circle U leaf
+                # lying outside the part (the part is solid across its box)
+                y0, y1 = min(cw[side] - r, ylo), max(cw[side] + r, yhi)
+                z0, z1 = min(cw[2] - r, zlo), max(cw[2] + r, zhi)
+                steps, area = 240, 0.0
+                cell = (y1 - y0) / steps * (z1 - z0) / steps
+                for iy in range(steps):
+                    yy = y0 + (iy + 0.5) * (y1 - y0) / steps
+                    for iz in range(steps):
+                        zz = z0 + (iz + 0.5) * (z1 - z0) / steps
+                        inside = ((yy - cw[side]) ** 2 + (zz - cw[2]) ** 2 <= r * r
+                                  or (ylo <= yy <= yhi and zlo <= zz <= zhi))
+                        solid = (owner.lo[side] <= yy <= owner.hi[side]
+                                 and owner.lo[2] <= zz <= owner.hi[2])
+                        area += cell if inside and not solid else 0.0
+                owner.physicalProperties.volume += (
+                    area * (span[1] - span[0]) * gain_scale / 1000.0)
+                record["joins"].append({"owner": owner.name, "span": span,
+                                        "centre": (cw[side], cw[2]), "r": r,
+                                        "rect": ((ylo, zlo), (yhi, zhi)),
+                                        "participants": names})
+                if len(record["joins"]) <= loose:
+                    items.append(Body(f"Loose{len(items)}", 1.0,
+                                      (0, 0, 0), (1, 1, 1)))
+            elif inp.op == "cut":
+                (cw, r), = circ
+                c = (cw[side] + bore_shift_mm, cw[2])
+                record["cuts"].append({"span": span, "centre": c, "r": r,
+                                       "participants": names})
+                for part in inp.participantBodies:
+                    part.genus += sum(
+                        1 for j in record["joins"]
+                        if j["owner"] == part.name
+                        and span[0] <= j["span"][0] and j["span"][1] <= span[1]
+                        and math.dist(j["centre"], c) + r < j["r"])
+                if sever:
+                    items.append(Body("Sliver", 0.1, (0, 0, 0), (1, 1, 1)))
+            else:
+                (cw, r), = circ
+                record["news"].append({"span": span, "centre": (cw[side],
+                                                                cw[2]),
+                                       "r": r})
+                if not pin_fuses:
+                    lo = [0.0, 0.0, cw[2] - r]
+                    hi = [0.0, 0.0, cw[2] + r]
+                    lo[ax], hi[ax] = span
+                    lo[side], hi[side] = cw[side] - r, cw[side] + r
+                    items.append(Body(f"Body{len(items) + 1}",
+                                      math.pi * r * r * (span[1] - span[0]),
+                                      lo, hi))
+
+    planes_seen = []
+
+    class Planes:
+        def createInput(self):
+            return PlaneInput()
+
+        def add(self, ci):
+            planes_seen.append(ci.base.key)
+            return Plane(ci.base.key, ci.dist / 10.0)
+
+    def _add_sketch(plane):
+        return Sketch(plane if isinstance(plane, Plane)
+                      else Plane(plane.key, 0))
+
+    base = {k: types.SimpleNamespace(key=k) for k in _ROD_PLANES}
+    root = types.SimpleNamespace(
+        bRepBodies=Bodies(),
+        yZConstructionPlane=base["yZ"], xZConstructionPlane=base["xZ"],
+        xYConstructionPlane=base["xY"], constructionPlanes=Planes(),
+        sketches=types.SimpleNamespace(add=_add_sketch),
+        features=types.SimpleNamespace(extrudeFeatures=Extrudes()))
+    ops = types.SimpleNamespace(NewBodyFeatureOperation="new",
+                                JoinFeatureOperation="join",
+                                CutFeatureOperation="cut")
+    printed = []
+    env = {"root": root,
+           "adsk": types.SimpleNamespace(
+               fusion=types.SimpleNamespace(FeatureOperations=ops),
+               core=types.SimpleNamespace(
+                   ObjectCollection=types.SimpleNamespace(create=Coll))),
+           "p3d": lambda x, y, z=0.0: (x / 10.0, y / 10.0, z / 10.0),
+           "mm": lambda v: v / 10.0, "val_mm": lambda v: v,
+           "print": lambda *a: printed.append(" ".join(map(str, a)))}
+    script = fusion_actions.render(fusion_actions.get("hinge"), args)
+    record["planes"] = planes_seen
+    try:
+        exec(compile(script, "<hinge>", "exec"), env)
+    except Exception as exc:                                    # noqa: BLE001
+        return items, record, printed, exc
+    return items, record, printed, None
+
+
+_items, _rec, _out, _exc = _run_hinge()
+_names = sorted(b.name for b in _items)
+check("a hinge between a box and the lid standing on it builds",
+      _exc is None, f"{_exc}")
+check("  ...adding ONE body, the pin, beside the two parts",
+      _names == ["Box", "HingePin", "Lid"], f"{_names}")
+_owners = [j["owner"] for j in _rec["joins"]]
+check("  ...five knuckles alternating, the base holding both ends (3 : 2)",
+      _owners == ["Box", "Lid", "Box", "Lid", "Box"], f"{_owners}")
+# The first error the record shows, and the most frequent: a knuckle drawn at
+# the BORE's diameter (151335) or the PIN's (192750). Ø4 pin + 0.35 per side
+# is a Ø4.7 bore, and the boss rule makes the knuckle twice that.
+_bore = _rec["cuts"][0]["r"] * 2 if _rec["cuts"] else None
+check("  ...the bore is the pin plus the free fit on each side: Ø4.7",
+      _bore is not None and abs(_bore - 4.7) < 1e-6, f"{_bore}")
+check("  ...and every knuckle is a boss at TWICE its bore (the boss rule)",
+      _bore and all(abs(j["r"] * 2 - 2 * _bore) < 1e-6 for j in _rec["joins"]),
+      f"{[j['r'] * 2 for j in _rec['joins']]}")
+# 151335's second plan: body knuckles at +-L/4, lid knuckles at -L/3, 0, +L/3,
+# 10 long — two of them overlapping by 5 mm.
+_spans = sorted(j["span"] for j in _rec["joins"])
+check("  ...the knuckles never overlap along the axis, a running gap between",
+      all(b[0] - a[1] >= 0.4 - 1e-6 for a, b in zip(_spans, _spans[1:])),
+      f"{_spans}")
+# 151335 buried the axis in the back face; 181603 and 195431 put it at
+# mid-height. It belongs OUTSIDE the face by a knuckle radius and the gap, at
+# the base's top edge.
+check("  ...the axis stands OUTSIDE the min_y face, at the lid line",
+      all(abs(j["centre"][0] - (-30 - 4.7 - 0.4)) < 1e-6
+          and abs(j["centre"][1] - 45) < 1e-6 for j in _rec["joins"]),
+      f"{[j['centre'] for j in _rec['joins']]}")
+check("  ...each knuckle is joined to its own part and nothing else",
+      all(j["participants"] == [j["owner"]] for j in _rec["joins"]))
+check("  ...one bore through every knuckle, cutting only the two parts",
+      len(_rec["cuts"]) == 1
+      and sorted(_rec["cuts"][0]["participants"]) == ["Box", "Lid"]
+      and _rec["cuts"][0]["span"][0] < _spans[0][0]
+      and _rec["cuts"][0]["span"][1] > _spans[-1][1],
+      f"{_rec['cuts']}")
+check("  ...leaving one hole through each part per knuckle it holds",
+      {b.name: b.genus for b in _items} == {"Box": 3, "Lid": 2, "HingePin": 0},
+      f"{ {b.name: b.genus for b in _items} }")
+_pin = _rec["news"][0] if _rec["news"] else None
+check("  ...and the pin is Ø4 on the same axis, spanning the knuckles",
+      _pin is not None and abs(_pin["r"] * 2 - 4) < 1e-6
+      and _pin["centre"] == _rec["joins"][0]["centre"]
+      and abs(_pin["span"][0] - _spans[0][0]) < 1e-6
+      and abs(_pin["span"][1] - _spans[-1][1]) < 1e-6, f"{_pin}")
+check("  ...and it prints the axis the [joint] should state",
+      any("HINGE AXIS along x through (0.00, -35.10, 45.00)" in ln
+          for ln in _out), f"{_out}")
+
+_i2, _rec2, _o2, _e2 = _run_hinge(flip=True)
+check("a plane whose normal points the other way builds the SAME hinge",
+      _e2 is None and _rec2["joins"] == _rec["joins"]
+      and _rec2["cuts"] == _rec["cuts"], f"{_e2}")
+
+_items, _rec, _out, _exc = _run_hinge({"edge": "max_x", "knuckles": 3})
+check("a hinge on the max_x side runs along Y, sketched square to it",
+      _exc is None and set(_rec["planes"]) <= {"xZ"}
+      and all(abs(j["centre"][0] - (40 + 4.7 + 0.4)) < 1e-6
+              for j in _rec["joins"])
+      and any("HINGE AXIS along y" in ln for ln in _out), f"{_exc} {_out}")
+check("  ...and three knuckles are two on the base and one on the lid",
+      [j["owner"] for j in _rec["joins"]] == ["Box", "Lid", "Box"])
+
+# 192750 extruded its lid from z=0, INSIDE the box it was meant to close.
+_items, _rec, _out, _exc = _run_hinge(lid_box=((-40, -30, 0), (40, 30, 2)))
+check("a lid that does not stand ON the base is refused, saying where it is",
+      isinstance(_exc, ValueError) and "does not stand ON" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(lid_box=((-40, -20, 45), (40, 30, 47)))
+check("parts that are not flush on the hinge side are refused",
+      isinstance(_exc, ValueError) and "not flush" in str(_exc), f"{_exc}")
+for _bad in (4, 1, 2.5):
+    _items, _rec, _out, _exc = _run_hinge({"knuckles": _bad})
+    check(f"  ...and {_bad} knuckles is refused — odd and at least 3",
+          isinstance(_exc, ValueError) and "ODD" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge({"span_mm": 90})
+check("a span longer than the shared edge is refused",
+      isinstance(_exc, ValueError) and "does not fit" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge({"knuckles": 21})
+check("knuckles shorter than the pin is thick are refused",
+      isinstance(_exc, ValueError) and "shorter than the pin" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(loose=1)
+check("a knuckle that did not fuse to its part is refused",
+      isinstance(_exc, ValueError) and "did not fuse" in str(_exc), f"{_exc}")
+for _scale in (0.5, 1.6):
+    _items, _rec, _out, _exc = _run_hinge(gain_scale=_scale)
+    check(f"a knuckle that added {_scale}x its own volume is refused",
+          isinstance(_exc, ValueError) and "did not land" in str(_exc),
+          f"{_exc}")
+# A bore off the axis leaves the knuckles SOLID pegs — 192750's hinge exactly.
+_items, _rec, _out, _exc = _run_hinge(bore_shift_mm=3.0)
+check("a bore that missed the knuckles is refused by the hole count",
+      isinstance(_exc, ValueError) and "gained 0 hole" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(sever=True)
+check("a bore that severed a knuckle is refused",
+      isinstance(_exc, ValueError) and "severed" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(pin_fuses=True)
+check("a pin that fused to something is refused — it must be its own body",
+      isinstance(_exc, ValueError) and "ONE new body" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(disambiguate=True)
+check("a pin Fusion renamed is refused",
+      isinstance(_exc, ValueError) and "came out named" in str(_exc),
+      f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge(present=("Box",))
+check("a lid already filed into a part is named as out of reach",
+      isinstance(_exc, ValueError) and "BEFORE filing" in str(_exc), f"{_exc}")
+_items, _rec, _out, _exc = _run_hinge({"lid_body": "Box"})
+check("a hinge between a body and itself is refused",
+      isinstance(_exc, ValueError) and "TWO parts" in str(_exc), f"{_exc}")
+
+# The note may only promise what the template does. Pinned the way loft's note
+# is pinned against its frustum formula and joint's against its lack of one.
+_hinge = fusion_actions.get("hinge")
+check("hinge's template derives the bore as pin + 2 x clearance",
+      "bore = pin_d + 2.0 * c" in _hinge.template)
+check("  ...and the knuckle radius as the bore's diameter (OD = 2 x bore)",
+      re.search(r"^r = bore$", _hinge.template, re.M) is not None)
+check("  ...its clearance defaults to ASSEMBLY_FIT's free fit for a hinge pin",
+      _hinge.slot("clearance_mm").default == 0.35
+      and re.search(r"0\.35 mm\s+free fit — moves under load: a hinge pin",
+                    design_knowledge.ASSEMBLY_FIT) is not None)
+check("  ...so its note may say twice the bore and 0.35 per side",
+      "twice its bore" in _hinge.planner_note
+      and "0.35 per side" in _hinge.planner_note)
+check("PROCESS_RULES, rod, joint and ASSEMBLY_FIT all route a hinge to [hinge]",
+      "[hinge]" in design_knowledge.PROCESS_RULES
+      and "[hinge]" in fusion_actions.get("rod").planner_note
+      and "[hinge]" in fusion_actions.get("joint").planner_note
+      and "[hinge]" in design_knowledge.ASSEMBLY_FIT)
+# ASSEMBLY_FIT is the one of those the GATE reads. 192750's reviewer told the
+# planner to "model five cylinders of diameter hinge_pin_diameter_mm" and the
+# next plan did; its rubric had no word about how a hinge is made.
+check("  ...and the gate's rubric carries the routing, since the reviewer "
+      "prescribed pin-sized pegs",
+      design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_REVIEW_RUBRIC
+      and "never pegs at the pin's own size" in design_knowledge.ASSEMBLY_FIT)
 
 section("hole drills down Z, and its note has to say so")
 # 20260910_151335's third plan bored its X-axis hinge knuckles with [hole]

@@ -3411,7 +3411,8 @@ if _gone:
                      "it BUILDS NO MATERIAL. A revolute joint is the MOTION "
                      "of a hinge, not the hinge: the knuckles, the pin and "
                      "the socket it turns in are geometry the plan builds in "
-                     "its own steps, before the parts are filed. A slider is "
+                     "its own steps — [hinge] makes all three — before the "
+                     "parts are filed. A slider is "
                      "a drawer's motion, cylindrical a screw's or a "
                      "telescoping tube's, rigid two pieces bolted solid. "
                      "State where the axis is and which way it points. Both "
@@ -3919,6 +3920,7 @@ if (isinstance(sock_genus_before, int) and isinstance(sock_genus_after, int)
                      "a body — a knuckle along a hinge edge, a boss on a side. "
                      "`cut` bores it into one — the hole a pin turns in, at "
                      "the pin's diameter plus twice ASSEMBLY_FIT's clearance. "
+                     "A whole hinge between two parts is [hinge], not rods. "
                      "A knuckle is TWO rods: a `join` at its OUTER diameter, "
                      "then a `cut` through it at the bore. "
                      "State the axis, the centre of the START face, the length "
@@ -4053,6 +4055,289 @@ else:
         raise ValueError(
             f"the cut removed {{-moved:.1f}} mm3 — the rod does not pass through "
             f"{body_name} where it was stated")
+''',
+    ),
+    Action(
+        id="hinge",
+        purpose="A pin hinge between two parts: alternating knuckles, a "
+                "bore through them, a free pin.",
+        # FIFTEEN PLANS IN FIVE LIVE RUNS COMPOSED THIS FROM PRIMITIVES AND NOT
+        # ONE CAME OUT RIGHT (20260910_130331, _151335, _181603, _192750 and
+        # the pencil case of _195431). The knowledge was in the prompt
+        # every time — a knuckle is a boss at OD = 2 x its bore, 0.35 per side
+        # on the pin, 3 : 2 alternating — and each plan still got at least
+        # three of six independent facts wrong, a DIFFERENT three each time:
+        # the knuckle drawn at the bore or at the pin, the bore missing or
+        # drilled across the axis, knuckles overlapping along it, the axis
+        # buried in a wall or on the wrong side, no pin, no clearance. The
+        # design gate's reviewer prescribed the wrong geometry back as a fix.
+        # That is not a rule being misread; it is arithmetic spread over ten to
+        # thirty steps, so it lives here once, where it can be checked — the
+        # move `pin_socket`, `flute_band` and `rod` each already made.
+        planner_note="THE HINGE ITSELF — knuckles, bore and pin — in one step, "
+                     "and the only reliable way this system has to make one. "
+                     "Build the base and the lid first, the lid STANDING ON "
+                     "the base (its base_z at the base's top) and both flush "
+                     "on the hinge side, then call this before the finishing "
+                     "pass and before filing the parts. It reads both bodies, "
+                     "stands the hinge axis just OUTSIDE that side at the lid "
+                     "line, sizes every knuckle at twice its bore (the boss "
+                     "rule) round a bore 0.35 per side over the pin, gives "
+                     "the base both end knuckles, and adds the pin as its own "
+                     "body. It PRINTS the axis: state the [joint] revolute "
+                     "at that point and in that direction after filing.",
+        expect="each knuckle fuses to its own part and each part gains one "
+               "hole through it per knuckle once the bore is cut; the pin is "
+               "exactly one new body of the stated diameter and span",
+        tags=("body", "assembly", "mechanism", "join", "cut"),
+        slots=(
+            Slot("base_body", "name", "the part that STAYS; its top is the "
+                 "hinge line"),
+            Slot("lid_body", "name", "the part that SWINGS, standing on it"),
+            Slot("edge", "enum", "the side the hinge runs along: `min_y` is "
+                 "the parts' lowest-Y side",
+                 choices=("min_y", "max_y", "min_x", "max_x")),
+            Slot("pin_dia_mm", "mm", "the pin's diameter, Ø3–5 printed"),
+            Slot("knuckles", "num", "ODD, >= 3; the base takes both ends",
+                 required=False, default=5),
+            Slot("span_mm", "coord", "length of edge the knuckles occupy, "
+                 "centred; 0 takes 80%", required=False, default=0.0),
+            Slot("clearance_mm", "mm", "per SIDE between pin and bore",
+                 required=False, default=0.35),
+            Slot("gap_mm", "mm", "between knuckles, and knuckle to the other "
+                 "part", required=False, default=0.4),
+            Slot("wall_mm", "mm", "the wall on the hinge side; each leaf sinks "
+                 "half of it", required=False, default=2.0),
+            Slot("pin_name", "name", "name for the pin body",
+                 required=False, default="HingePin"),
+        ),
+        template='''\
+import math
+''' + GENUS_FN + '''\
+base = root.bRepBodies.itemByName({base_body})
+lid = root.bRepBodies.itemByName({lid_body})
+if base is None or lid is None:
+    have = [b.name for b in root.bRepBodies]
+    raise ValueError(
+        f"hinge needs both parts as bodies in the root; the design holds "
+        f"{{have}}. A body already filed with make_component cannot be reached "
+        f"from here — build the hinge BEFORE filing the parts")
+if {base_body} == {lid_body}:
+    raise ValueError(
+        f"the base and the lid are both {base_body} — a hinge joins TWO parts")
+if root.bRepBodies.itemByName({pin_name}) is not None:
+    raise ValueError(
+        f"a body named {pin_name} already exists — give the pin a name of its "
+        f"own")
+edge = {edge}
+pin_d, c, gap, wall = {pin_dia_mm}, {clearance_mm}, {gap_mm}, {wall_mm}
+n = {knuckles}
+if n != int(n) or n < 3 or int(n) % 2 == 0:
+    raise ValueError(
+        f"knuckles must be an ODD whole number, at least 3 — the base takes "
+        f"both ends, so the parts alternate 3 : 2 or 4 : 3; got {{n}}")
+n = int(n)
+# THE NUMBERS TWELVE PLANS GOT WRONG, derived once. The bore is the pin plus
+# the free fit on each side; the knuckle is a boss round that bore at twice its
+# diameter, so its RADIUS is the bore's diameter; each leaf sinks half a wall.
+bore = pin_d + 2.0 * c
+r = bore
+e = wall / 2.0
+
+
+def _box(b):
+    bb = b.boundingBox
+    return ((bb.minPoint.x * 10, bb.minPoint.y * 10, bb.minPoint.z * 10),
+            (bb.maxPoint.x * 10, bb.maxPoint.y * 10, bb.maxPoint.z * 10))
+
+
+b_lo, b_hi = _box(base)
+l_lo, l_hi = _box(lid)
+z_p = b_hi[2]
+# 20260910_192750's plans extruded the lid from z=0, INSIDE the box it was
+# meant to close. There is no hinge line to find on that geometry.
+if l_hi[2] <= z_p + 0.01 or l_lo[2] < (b_lo[2] + z_p) / 2.0:
+    raise ValueError(
+        f"{lid_body} does not stand ON {base_body}: the base's top is at "
+        f"z={{z_p:.1f}} and the lid spans z {{l_lo[2]:.1f}}..{{l_hi[2]:.1f}}. "
+        f"Build the lid on the base (extrude_rectangle's base_z_mm at the "
+        f"base's height) — the hinge line is the base's top edge")
+along = 0 if edge in ("min_y", "max_y") else 1
+perp = 1 - along
+s = -1.0 if edge.startswith("min") else 1.0
+face = (b_lo if s < 0 else b_hi)[perp]
+lid_face = (l_lo if s < 0 else l_hi)[perp]
+if abs(lid_face - face) > 1.0:
+    raise ValueError(
+        f"the parts are not flush on the {{edge}} side: {base_body}'s face is at "
+        f"{{face:.1f}} and {lid_body}'s at {{lid_face:.1f}}. A hinge runs along a "
+        f"side both parts share")
+a0, a1 = max(b_lo[along], l_lo[along]), min(b_hi[along], l_hi[along])
+shared = a1 - a0
+span = {span_mm} if {span_mm} > 0 else 0.8 * shared
+if span > shared + 1e-6:
+    raise ValueError(
+        f"a {{span:.1f}} mm hinge does not fit the {{shared:.1f}} mm the two "
+        f"parts share along that side")
+k_len = (span - (n - 1) * gap) / n
+if k_len < max(3.0, pin_d):
+    raise ValueError(
+        f"{{n}} knuckles in {{span:.1f}} mm are {{k_len:.1f}} mm long each — "
+        f"shorter than the pin is thick. Ask for fewer knuckles or a longer "
+        f"span")
+start = (a0 + a1) / 2.0 - span / 2.0
+# THE AXIS STANDS OUTSIDE THE FACE by a knuckle's radius and the running gap,
+# so one part's knuckles clear the OTHER part's face, closed and swinging.
+axis_p = face + s * (r + gap)
+h_base = min(r, z_p - b_lo[2])
+h_lid = min(r, l_hi[2] - z_p)
+
+
+def _w(a, p, z):
+    v = [0.0, 0.0, 0.0]
+    v[along], v[perp], v[2] = a, p, z
+    return p3d(v[0], v[1], v[2])
+
+
+base_plane = root.yZConstructionPlane if along == 0 else root.xZConstructionPlane
+
+
+def _plane_at(off):
+    if abs(off) < 1e-9:
+        return root.sketches.add(base_plane)
+    ci = root.constructionPlanes.createInput()
+    ci.setByOffset(base_plane, val_mm(off))
+    return root.sketches.add(root.constructionPlanes.add(ci))
+
+
+def _sketch_at(a):
+    # rod's idiom: which side of the base plane an offset lands on is
+    # MEASURED — the plane is rebuilt on the side that holds the axis point.
+    probe = _w(a, axis_p, z_p)
+    sk = _plane_at(a)
+    if abs(sk.modelToSketchSpace(probe).z) * 10.0 > 0.01:
+        sk.deleteMe()
+        sk = _plane_at(-a)
+    if abs(sk.modelToSketchSpace(probe).z) * 10.0 > 0.01:
+        raise ValueError(
+            f"could not put a sketch square to the hinge axis at {{a:.2f}} mm")
+    return sk
+
+
+def _extrude(sk, a, length, op, targets):
+    # ...and so is which way +axis runs along the sketch.
+    reach = (sk.modelToSketchSpace(_w(a + length, axis_p, z_p)).z
+             - sk.modelToSketchSpace(_w(a, axis_p, z_p)).z) * 10.0
+    if abs(abs(reach) - length) > 0.05:
+        raise ValueError(
+            f"the sketch is not square to the hinge axis — {{length:.2f}} mm "
+            f"measures {{reach:.2f}} mm along it")
+    profs = adsk.core.ObjectCollection.create()
+    for p in sk.profiles:
+        profs.add(p)
+    if profs.count == 0:
+        raise ValueError("a hinge sketch closed into no profile")
+    inp = root.features.extrudeFeatures.createInput(profs, op)
+    inp.setDistanceExtent(False, val_mm(reach))
+    if targets:
+        # SCOPED: an unscoped join or cut takes every body it passes through,
+        # and the bore must not reach the pin or anything else in the design.
+        inp.participantBodies = targets
+    root.features.extrudeFeatures.add(inp)
+
+
+def _union_area(h):
+    # circle of radius r, plus the leaf from the axis to e inside the face over
+    # a height h, less the quarter-disc band the two share
+    shared_ = (h / 2.0) * math.sqrt(max(r * r - h * h, 0.0)) \\
+        + (r * r / 2.0) * math.asin(min(h / r, 1.0))
+    return math.pi * r * r + (r + gap + e) * h - shared_
+
+
+ops = adsk.fusion.FeatureOperations
+bodies0 = root.bRepBodies.count
+g_base0, g_lid0 = _genus_of(base), _genus_of(lid)
+count = {{"base": 0, "lid": 0}}
+for i in range(n):
+    owner, key = (base, "base") if i % 2 == 0 else (lid, "lid")
+    a = start + i * (k_len + gap)
+    z_lo, z_hi = ((z_p - h_base, z_p) if key == "base"
+                  else (z_p, z_p + h_lid))
+    sk = _sketch_at(a)
+    sk.sketchCurves.sketchCircles.addByCenterRadius(
+        sk.modelToSketchSpace(_w(a, axis_p, z_p)), mm(r))
+    sk.sketchCurves.sketchLines.addTwoPointRectangle(
+        sk.modelToSketchSpace(_w(a, axis_p, z_lo)),
+        sk.modelToSketchSpace(_w(a, face - s * e, z_hi)))
+    before = owner.physicalProperties.volume * 1000
+    _extrude(sk, a, k_len, ops.JoinFeatureOperation, [owner])
+    if root.bRepBodies.count != bodies0:
+        raise ValueError(
+            f"knuckle {{i + 1}} did not fuse to its part: the body count went "
+            f"{{bodies0}} -> {{root.bRepBodies.count}}. Its leaf sinks {{e:.1f}} "
+            f"mm into the {{edge}} face — the part is not solid there")
+    gained = owner.physicalProperties.volume * 1000 - before
+    h = z_hi - z_lo
+    top = _union_area(h) * k_len
+    if not (_union_area(h) - e * h) * k_len * 0.97 <= gained <= top * 1.01:
+        raise ValueError(
+            f"knuckle {{i + 1}} added {{gained:.1f}} mm3 where a knuckle and "
+            f"its leaf are {{(_union_area(h) - e * h) * k_len:.1f}}-{{top:.1f}} "
+            f"— it did not land where the hinge axis is")
+    count[key] += 1
+
+# ONE BORE THROUGH EVERY KNUCKLE, a millimetre past each end, cutting only the
+# two parts. Bored, each knuckle is a ring on its leaf: one new hole through
+# its part per knuckle, which is what separates a knuckle the pin turns in from
+# a solid peg (20260910_192750) or a bore that missed the axis.
+a_b = start - 1.0
+sk = _sketch_at(a_b)
+sk.sketchCurves.sketchCircles.addByCenterRadius(
+    sk.modelToSketchSpace(_w(a_b, axis_p, z_p)), mm(bore / 2.0))
+_extrude(sk, a_b, span + 2.0, ops.CutFeatureOperation, [base, lid])
+if root.bRepBodies.count != bodies0:
+    raise ValueError(
+        f"the bore changed the body count {{bodies0}} -> "
+        f"{{root.bRepBodies.count}} — it severed a knuckle from its part")
+for part, g0, k, nm in ((base, g_base0, "base", {base_body}),
+                        (lid, g_lid0, "lid", {lid_body})):
+    g1 = _genus_of(part)
+    if g0 is not None and g1 is not None and g1 - g0 != count[k]:
+        raise ValueError(
+            f"{{nm}} gained {{g1 - g0}} hole(s) through it where its "
+            f"{{count[k]}} bored knuckle(s) should give {{count[k]}} — the bore "
+            f"missed a knuckle or broke into the part")
+
+# THE PIN, its own body: 0.35 per side of air all round, so nothing fuses it.
+seen = {{b.name for b in root.bRepBodies}}
+sk = _sketch_at(start)
+sk.sketchCurves.sketchCircles.addByCenterRadius(
+    sk.modelToSketchSpace(_w(start, axis_p, z_p)), mm(pin_d / 2.0))
+_extrude(sk, start, span, ops.NewBodyFeatureOperation, None)
+made = [b for b in root.bRepBodies if b.name not in seen]
+if root.bRepBodies.count != bodies0 + 1 or len(made) != 1:
+    raise ValueError(
+        f"the pin should be ONE new body; the count went {{bodies0}} -> "
+        f"{{root.bRepBodies.count}}")
+pin = made[0]
+pin.name = {pin_name}
+if pin.name != {pin_name}:
+    raise ValueError(f"the pin came out named {{pin.name!r}}, not {pin_name}")
+full = math.pi / 4.0 * pin_d * pin_d * span
+vol = pin.physicalProperties.volume * 1000
+if abs(vol - full) > 0.01 * full:
+    raise ValueError(
+        f"the pin weighs {{vol:.1f}} mm3 where a Ø{{pin_d}} x {{span:.1f}} pin "
+        f"is {{full:.1f}} — it was not built where the bore is")
+ax = "x" if along == 0 else "y"
+o = [0.0, 0.0, z_p]
+o[along], o[perp] = start + span / 2.0, axis_p
+print(f"hinge on the {{edge}} side: {{n}} knuckles ({{count['base']}} on "
+      f"{base_body}, {{count['lid']}} on {lid_body}), {{k_len:.2f}} mm long, "
+      f"OD {{2 * r:.2f}} round a Ø{{bore:.2f}} bore; pin {pin_name} "
+      f"Ø{{pin_d}} x {{span:.2f}} mm")
+print(f"HINGE AXIS along {{ax}} through ({{o[0]:.2f}}, {{o[1]:.2f}}, "
+      f"{{o[2]:.2f}}) — state the [joint] revolute there, axis {{ax}}")
 ''',
     ),
     Action(

@@ -464,6 +464,34 @@ CATALOG_GROUPS = [
         ("joint_limit", {"joint_name": "CapHinge", "min_angle_deg": 0,
                          "max_angle_deg": 100}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
+    # ONE loose body — the pin — and two parts. Fifteen hinge plans composed
+    # this from rods, holes and combines and none came out right, so [hinge]
+    # builds knuckles, bore and pin in one step off the two finished bodies.
+    # Box 80 x 60 spans y -30..30; a Ø4 pin at 0.35 per side is a Ø4.7 bore and
+    # a knuckle of radius 4.7, standing 0.4 off the min_y face, so the axis the
+    # action prints — and the joint states — is (0, -35.1, 45) along X. The
+    # joint then checks neither part moved, so a hinge whose axis is not where
+    # it says fails here rather than printing a plausible line.
+    ("a hinged box: a lid on a shelled base, knuckles, bore and pin, jointed",
+     1, [
+        ("extrude_rectangle", {"body_name": "Box", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 45}),
+        ("shell_body", {"body_name": "Box", "wall_mm": 2, "open_face": "top"}),
+        ("extrude_rectangle", {"body_name": "Lid", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 2,
+                               "base_z_mm": 45}),
+        ("hinge", {"base_body": "Box", "lid_body": "Lid", "edge": "min_y",
+                   "pin_dia_mm": 4}),
+        ("make_component", {"component_name": "BoxUnit", "body_names": "Box",
+                            "grounded": "yes"}),
+        ("make_component", {"component_name": "LidUnit", "body_names": "Lid"}),
+        ("joint", {"joint_name": "LidHinge", "component_one": "BoxUnit",
+                   "component_two": "LidUnit", "motion": "revolute",
+                   "origin_x_mm": 0, "origin_y_mm": -35.1, "origin_z_mm": 45,
+                   "axis": "x"}),
+        ("joint_limit", {"joint_name": "LidHinge", "min_angle_deg": 0,
+                         "max_angle_deg": 110}),
+    ], {"components": 2, "joints": 1, "component_bodies": 2}),
     # A SECOND joint kind, because `joint_limit` reads a different Fusion
     # object for a slider than for a revolute (`slideLimits` vs
     # `rotationLimits`) and converts a different unit (mm vs degrees) — the

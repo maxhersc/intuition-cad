@@ -1321,14 +1321,14 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         # not, so the section stays.
         frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
                    "pin_socket", "flute_band", "make_component", "joint",
-                   "radial_ribs", "rod"}),
+                   "radial_ribs", "rod", "hinge"}),
         ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
          "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
          "overlap", "sweep", "loft", "graft", "mount")),
     # SEVERAL PARTS ARE SEVERAL PARTS.
     "assembly": (
         frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component", "rod"}),
+                   "unfile_component", "rod", "hinge"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
          "press", "slip", "shaft", "knob", "screw", "thread", "limit",
@@ -1338,7 +1338,8 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
         frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
                    "face_pocket", "slot_cut", "groove", "flute_band",
                    "emboss_text", "shell_body", "pin_socket",
-                   "perforate_surface", "radial_ribs", "angled_cut", "rod"}),
+                   "perforate_surface", "radial_ribs", "angled_cut", "rod",
+                   "hinge"}),
         ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
          "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
          "notch", "channel", "relief", "counterbore", "chamfer",
