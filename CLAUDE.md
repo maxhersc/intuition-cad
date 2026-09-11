@@ -7676,6 +7676,43 @@ Two changes came out of it, both mutation-checked:
   Those plans followed the old note. Only run A's was ever built, and its lid
   fillet failed.
 
+**The build reached `[hinge]` too: the second pipeline run to**, at builder
+step 15, after the base, its shell and the lid at `base_z_mm` 24. The builder
+hand-wrote a rename (`BaseExt` to `Base`) because `shell_body` keeps the name
+the plan changed; that is the same friction as run A, and it is open.
+`[hinge]` printed 5 knuckles, 10.48 mm long, OD 9.40 round a Ø4.70 bore, and a
+Ø4 × 54 pin. `through_holes` read Base 3, Lid 2, pin 0, the same shape as run A
+and the isolated live test.
+
+Then the builder did something no pipeline run had done: it **filed both parts
+and made the joint**. Batched `run_actions` gave `BasePart` and `LidPart` (with
+the pin), then `HingeJoint`, a revolute joint about x at (0, 22.1, 24.0), the
+axis `[hinge]` printed. Two defects came with it:
+- **The joint limit went in as [0, 90]**, the plan's figure. `[hinge]` had
+  printed that this side opens at NEGATIVE angles (−110 to 0), and the
+  planner's copy of the note says two of four sides do. A lid bounded to 0..90
+  on the max_y side swings only into its own box. The planner wrote the plan
+  before any hinge existed. The builder had the printed sign in hand and used
+  the plan's number anyway. Open: nothing compares a `[joint_limit]` to the
+  sign `[hinge]` printed.
+- **The builder ran the plan's filing (steps 8–11) before its fillets
+  (steps 6–7)**, so the fillet then could not find 'Base' ("Base body not
+  found"), which is the one-way door of **Filing a part** above, live. Four more
+  attempts failed:
+  - a `BRepEdge` put in a Python set;
+  - `occurrence.brepBodies`, a typo for `bRepBodies`;
+  - a bare-number fillet radius, which `_raw_fillet_radius` stopped before
+    Fusion, a live true positive of the 10x guard;
+  - Fusion's own fillet failure on the knuckled bodies.
+
+  The build stalled with the hinge, the parts and the joint all standing, and
+  no fillet anywhere.
+
+The analysis after it came back with 8 issues. Several are wrong the way run A's
+were: the lid "lacks a flat base", and the base is "lying on its side" (height
+28.7, which is the knuckles). That is `analysisAgent`, left for the reviewer
+round.
+
 One mutation of that check was **MISSED** first. It changed `named[0] ==
 "hinge"` to `"hinge" in named`, and every case I had written contained a real
 `[hinge]` step, so both readings agreed. The case that decides it has no hinge
