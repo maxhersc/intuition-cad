@@ -892,6 +892,23 @@ check("a numeric slot that is not a length says nothing",
 check("a bool is not read as a number",
       _mismatch_lit("ext.setDistanceExtent(False, val_mm(3))") == [])
 
+# The same slot, reached by a VARIABLE that is provably millimetres rather than
+# by a literal — `_millimetres_into_raw_sink`'s half of this table. A literal
+# there is `_literal_in_typed_slot`'s; this is what a builder writes after it
+# has converted a parameter correctly and then forgotten the sketch API's unit.
+import ast as _ast_slot  # noqa: E402
+
+_slot_mm = check_script(
+    _TYPE_DEFS + "r = design.userParameters.itemByName('r').value * 10\n"
+    "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), r)")
+check("a MILLIMETRE variable in a slot the API calls a `radius` is rejected",
+      "`addByCenterRadius` is handed MILLIMETRES" in (_slot_mm or "")
+      and "mm(...)" in (_slot_mm or ""), (_slot_mm or "")[:200])
+check("  ...and wrapped in mm() it is not",
+      llm._millimetres_into_raw_sink(_ast_slot.parse(
+          "r = design.userParameters.itemByName('r').value * 10\n"
+          "x.addByCenterRadius(p3d(0, 0), mm(r))")) == [])
+
 _typed.cleanup()
 fusion_api_surface.SURFACE_PATH = _REAL_SURFACE
 fusion_api_surface.clear_cache()
@@ -1161,6 +1178,169 @@ accepts("the millimetre figure from the plan, which is what the sheet teaches",
         _PARAM_DEFS + "s.sketchCurves.sketchCircles.addByCenterRadius(p3d(0, 0), mm(30 / 2))")
 
 
+section("millimetres handed to a constructor that takes CENTIMETRES — the fifth route")
+# 20260911_101623, "Design a small hinged box with a lid that opens": the
+# builder converted its parameters CORRECTLY — `.value * 10.0`, inside a little
+# helper — and then handed the millimetres to adsk.core.Point3D.create, which
+# takes internal centimetres. Fusion built an 80 x 60 lid 800 x 600 mm and the
+# script printed `LidBlank created: 80.0 x 60.0 x 2.0 mm` — SUCCESS. Step 11 of
+# the same run did it with the wall and the cavity, and `20260825_231559` did
+# it with a handle's attachment points, then searched the mug for edges ten
+# times further out than it reaches, which is how it found none.
+#
+# Measured before shipping: 7 logged scripts across 3 runs, every one a real
+# mistake read by hand, two of them recorded by Fusion as SUCCESS. Zero of the
+# 97 known-good scripts in the corpus at the end of this module.
+import ast as _ast_raw  # noqa: E402
+
+
+def _raw(code):
+    return llm._millimetres_into_raw_sink(_ast_raw.parse(code))
+
+
+_READ = "design.userParameters.itemByName('{}').value"
+_LID = ("import adsk.core, adsk.fusion\n"
+        "def pmm(name):\n"
+        "    return design.userParameters.itemByName(name).value * 10.0\n"
+        "length = pmm('length')\n"
+        "width = pmm('width')\n"
+        "sketch = root.sketches.add(root.xYConstructionPlane)\n"
+        "lines = sketch.sketchCurves.sketchLines\n"
+        "p0 = adsk.core.Point3D.create(0, 0, 0)\n"
+        "p1 = adsk.core.Point3D.create(length, 0, 0)\n"
+        "p2 = adsk.core.Point3D.create(length, width, 0)\n"
+        "lines.addByTwoPoints(p0, p1)\n"
+        "lines.addByTwoPoints(p1, p2)\n"
+        "print('LidBlank created: {} x {} mm'.format(length, width))\n")
+rejects("the logged shape — `.value * 10` through a helper, into Point3D.create",
+        _LID, "`Point3D.create` is handed MILLIMETRES", "`length`", "`width`",
+        "what `pmm()` returns", "CENTIMETRES", "TEN TIMES", "p3d(")
+# One mistake, one paragraph — the rule `_double_conversions` already follows.
+check("  ...as ONE objection naming both arguments, not one per argument",
+      len(_raw(_LID)) == 1, str(_raw(_LID))[:200])
+rejects("the step before it — a SUM of two millimetre figures",
+        f"wall = {_READ.format('wall')} * 10\n"
+        f"inner = {_READ.format('inner')} * 10\n"
+        "p = adsk.core.Point3D.create(wall + inner, wall, 0.0)",
+        "`wall + inner`")
+rejects("a reading converted inline, with no variable in between",
+        f"p = adsk.core.Point3D.create({_READ.format('x')} * 10, 0, 0)",
+        "Point3D.create")
+rejects("half a millimetre figure is still millimetres",
+        f"d = {_READ.format('d')} * 10\n"
+        "r = d / 2\n"
+        "c = adsk.core.Point3D.create(r, 0, 0)", "`r`")
+rejects("into createByReal, which takes the same centimetres",
+        _PARAM_DEFS + f"h = {_READ.format('h')} * 10\n"
+        "ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(h))",
+        "`ValueInput.createByReal` is handed MILLIMETRES", "val_mm(")
+rejects("into Point2D.create",
+        f"x = {_READ.format('x')} * 10\np = adsk.core.Point2D.create(x, 0)",
+        "Point2D.create")
+rejects("reached through an alias for the class",
+        f"P = adsk.core.Point3D\nx = {_READ.format('x')} * 10\n"
+        "p = P.create(x, 0, 0)", "Point3D.create")
+rejects("reached through an import",
+        f"from adsk.core import Point3D\nx = {_READ.format('x')} * 10\n"
+        "p = Point3D.create(x, 0, 0)", "Point3D.create")
+rejects("and by keyword", f"x = {_READ.format('x')} * 10\n"
+        "p = adsk.core.Point3D.create(x=x, y=0, z=0)", "Point3D.create")
+
+# The second source, and it is weaker on purpose. A name the script hands to
+# p3d() is millimetres by the script's OWN statement, so using it raw as
+# centimetres as well means ONE of the two uses is wrong — and nothing here can
+# say which. The message says exactly that much. No logged run has hit it.
+_HELPER_IN = ("w = 80\n"
+              "s = root.sketches.add(root.xYConstructionPlane)\n"
+              "s.sketchCurves.sketchLines.addTwoPointRectangle("
+              "p3d(0, 0), p3d(w, 40))\n"
+              "corner = adsk.core.Point3D.create(w, 0, 0)\n")
+rejects("a name the script hands to p3d() is millimetres by its own statement",
+        _HELPER_IN, "`w` goes into `p3d()`", "One of the two uses")
+check("  ...and the message does NOT claim to know which use is wrong",
+      "TEN TIMES too big and" not in (check_script(_HELPER_IN) or ""),
+      (check_script(_HELPER_IN) or "")[:200])
+rejects("  ...and so is one inside a poly() point list",
+        "h = 97\ns = root.sketches.add(root.xZConstructionPlane)\n"
+        "poly(s, [(0, 0), (40, 0), (40, -h), (0, -h)])\n"
+        "top = adsk.core.Point3D.create(0, 0, h)\n", "`h` goes into `poly()`")
+rejects("  ...and one reaching the helper through a half, an offset, a factor",
+        "w = 80\nh = 30\nq = p3d(w / 2 + 5, 0, h * 0.5)\n"
+        "p = adsk.core.Point3D.create(w, 0, h)\n", "`w` goes into", "`h` goes into")
+rejects("a reading multiplied by ten on a LATER line is millimetres too",
+        f"x = {_READ.format('x')}\ny = x * 10\n"
+        "p = adsk.core.Point3D.create(y, 0, 0)", "`y`")
+rejects("a point on a circle — a length times a cosine is still that length",
+        "import math\n"
+        f"r = {_READ.format('r')} * 10\n"
+        "p = adsk.core.Point3D.create(r * math.cos(0.5), 0, 0)", "math.cos")
+# A function PARAMETER is a different variable from a module-level name that
+# happens to share it — the ordinary shape of a script with a helper in it.
+# Reading the two as one would report correct centimetre code.
+check("a parameter shadowing a millimetre name is a different variable",
+      _raw(f"x = {_READ.format('x')} * 10\n"
+           "def corner(x):\n"
+           "    return adsk.core.Point3D.create(x, 0, 0)\n"
+           "c = corner(mm(x))") == [],
+      str(_raw(f"x = {_READ.format('x')} * 10\n"
+               "def corner(x):\n"
+               "    return adsk.core.Point3D.create(x, 0, 0)\n"
+               "c = corner(mm(x))")))
+check("a script that binds its own `Point3D` to something else says nothing",
+      _raw("def make():\n    return None\n"
+           f"Point3D = make()\nx = {_READ.format('x')} * 10\n"
+           "p = Point3D.create(x, 0, 0)") == [])
+
+# THE CORRECTED FORMS ARE THE SHAPES THAT MUST NEVER BE REPORTED, and a script
+# writes every one of them. Each is a way of getting the unit right.
+accepts("p3d() with the millimetres, which is what the sheet teaches",
+        f"x = {_READ.format('x')} * 10\np = p3d(x, 0, 0)")
+accepts("Point3D.create with the millimetres divided by ten",
+        f"x = {_READ.format('x')} * 10\np = adsk.core.Point3D.create(x / 10, 0, 0)")
+accepts("  ...or multiplied by a tenth",
+        f"x = {_READ.format('x')} * 10\np = adsk.core.Point3D.create(x * 0.1, 0, 0)")
+accepts("  ...or a diameter halved and converted in one division",
+        f"d = {_READ.format('d')} * 10\np = adsk.core.Point3D.create(d / 20, 0, 0)")
+accepts("  ...or wrapped in mm()",
+        f"x = {_READ.format('x')} * 10\np = adsk.core.Point3D.create(mm(x), 0, 0)")
+accepts("the run's own extrude line, which divided by ten on the way in",
+        _PARAM_DEFS + f"t = {_READ.format('t')} * 10.0\n"
+        "ei.setDistanceExtent(False, adsk.core.ValueInput.createByReal(t / 10.0))")
+accepts("a raw `.value`, which is ALREADY centimetres, into Point3D.create",
+        f"x = {_READ.format('x')}\np = adsk.core.Point3D.create(x, 0, 0)")
+# A vector is as often a DIRECTION as a translation, and a direction has no
+# scale to get wrong — so Vector3D is not a sink.
+accepts("a vector, which may only be a direction",
+        f"x = {_READ.format('x')} * 10\nv = adsk.core.Vector3D.create(x, 0, 0)")
+accepts("a ratio of two millimetre figures, which has no unit at all",
+        f"a = {_READ.format('a')} * 10\nb = {_READ.format('b')} * 10\n"
+        "v = adsk.core.ValueInput.createByReal(a / b)")
+accepts("a coordinate read off Fusion's own geometry, which is centimetres",
+        "b = root.bRepBodies.item(0).boundingBox\n"
+        "p = adsk.core.Point3D.create(b.maxPoint.x, 0, 0)")
+# Only a name bound EXACTLY ONCE has a single value to reason about.
+accepts("a name bound twice — here converted back — says nothing",
+        f"x = {_READ.format('x')} * 10\nx = x / 10\n"
+        "p = adsk.core.Point3D.create(x, 0, 0)")
+accepts("a helper function that does not ALWAYS return millimetres says nothing",
+        "def f(n, raw):\n"
+        "    if raw:\n"
+        "        return design.userParameters.itemByName(n).value\n"
+        "    return design.userParameters.itemByName(n).value * 10\n"
+        "p = adsk.core.Point3D.create(f('x', True), 0, 0)")
+accepts("a zero handed to p3d(), which is the same length in every unit",
+        "z = 0\nq = p3d(10, 0, z)\np = adsk.core.Point3D.create(1, 0, z)")
+# A centimetre reading handed to a helper is `_parameter_value_into_helper`'s
+# to report, and it does. Reading that same name as "millimetres by the
+# script's own statement" would blame the correct Point3D.create line for the
+# helper's mistake.
+check("a centimetre reading handed to p3d() is left to the check that owns it",
+      _raw(f"d = {_READ.format('d')}\nc = p3d(d, 0)\n"
+           "p = adsk.core.Point3D.create(d, 0, 0)") == [],
+      str(_raw(f"d = {_READ.format('d')}\nc = p3d(d, 0)\n"
+               "p = adsk.core.Point3D.create(d, 0, 0)")))
+
+
 section("a script whose only fault is how the text was WRAPPED")
 # Ten logged rejections — 7 and 3 — were a whole agent call at the 50-1000 s
 # this endpoint measures, spent on an escaping artifact rather than on the
@@ -1295,7 +1475,8 @@ for _name, _text in (("geometryAgent", _geo.INSTRUCTIONS),
 _corpus.append(("FRESH_DOCUMENT_SCRIPT", llm.FRESH_DOCUMENT_SCRIPT))
 
 _NEW_CHECKS = (llm._raw_fillet_radius, llm._list_for_collection_add,
-               llm._open_sketch_loop, llm._parameter_value_into_helper)
+               llm._open_sketch_loop, llm._parameter_value_into_helper,
+               llm._millimetres_into_raw_sink)
 _false = []
 for _label, _code in _corpus:
     _hits = [m for _c in _NEW_CHECKS for m in _c(_ast.parse(_code))]
@@ -1317,4 +1498,4 @@ check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks"
 # vanish on every fresh clone without the floor noticing. Both numbers are
 # exact: lower either one and a check that stopped running stops being seen.
 raise SystemExit(report(
-    min_checks=195 if fusion_api_surface.load() is not None else 193))
+    min_checks=229 if fusion_api_surface.load() is not None else 227))

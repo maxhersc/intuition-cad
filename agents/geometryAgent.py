@@ -253,6 +253,16 @@ six more steps deleting and rebuilding the handle without ever finding the
 cause. Multiply by ten on the way out (`x = p.value * 10` is millimetres), or
 better: use the millimetre figure the PLAN gave you and never read it back.
 
+ONCE YOU HOLD MILLIMETRES, NEVER HAND THEM TO FUSION RAW. The raw constructors
+— adsk.core.Point3D.create, Point2D.create, ValueInput.createByReal — take
+internal centimetres, so a figure you multiplied by ten goes back in through a
+helper:
+  WRONG:  adsk.core.Point3D.create(design.userParameters.itemByName('w').value * 10, 0, 0)
+  RIGHT:  p3d(design.userParameters.itemByName('w').value * 10, 0)
+A logged build read its parameters back correctly as millimetres, handed them
+to Point3D.create, and built an 80 x 60 lid 800 x 600 mm while printing
+"LidBlank created: 80.0 x 60.0 x 2.0 mm" — SUCCESS again.
+
 mm() and val_mm() are NOT interchangeable — they return different TYPES, and
 picking the wrong one is a hard TypeError, not a wrong size:
   mm(v)      -> a plain float in cm. Use for RAW NUMBER arguments, which is
