@@ -8090,6 +8090,91 @@ nothing enforces. `instructions.py` also carried the comment
 `# Look up an existing parameter value (returns mm)` directly above a line
 saying `value is in cm`; that is corrected.
 
+### And the reverse: the builder converted correctly, then handed Fusion the millimetres — 20260911_101623
+
+`_parameter_value_into_helper` catches a centimetre reading handed to a helper
+that takes millimetres. The first live run after it shipped did the
+conversion RIGHT and made the opposite mistake:
+
+    def pmm(name):
+        return design.userParameters.itemByName(name).value * 10.0   # cm -> mm, correct
+    length = pmm('length'); width = pmm('width')
+    p1 = adsk.core.Point3D.create(length, 0, 0)                     # takes CENTIMETRES
+
+Fusion built an 80 × 60 lid **800 × 600 mm** (`LidBlank` bounding box max
+[800, 600, 2]) and the script printed `LidBlank created: 80.0 x 60.0 x 2.0 mm`
+— SUCCESS. Step 11 did the same with the wall and the cavity. **It is the
+FIFTH route into the silent 10x error, and none of the four checks before it
+could see it**: the value arrives through a variable, nothing is nested in a
+helper, there is no literal, and the call it lands in is not a helper at all.
+
+`_millimetres_into_raw_sink` is the check. Its sinks are `Point3D.create`,
+`Point2D.create` and `ValueInput.createByReal` however the class is reached
+(`adsk.core.X`, an alias, an import), plus — where the API table can decide
+it — any numeric slot the API itself names a length, which is the slot set
+`_literal_in_typed_slot` covers for literals. Five things are load-bearing,
+and all 28 mutations of them fail `tests/test_preflight.py` or
+`tests/test_cheatsheet.py`:
+
+- **Only a value PROVABLY millimetres is reported, and there are two proofs.**
+  A parameter's `.value * 10` — inline, through a name, through a local
+  function whose EVERY `return` is one (the logged `pmm()`), or through
+  arithmetic that cannot change a unit: a sum, a sign, a half, a cosine. And a
+  name the script itself hands to `p3d()`, `mm()`, `val_mm()` or a loop
+  helper's point list, which is millimetres by the script's own statement.
+- **The second proof is weaker, and the message says so.** A name that goes
+  into `p3d()` and also raw into `Point3D.create` means one of the two uses is
+  wrong, and nothing here can tell which, so the objection says "one of the
+  two uses builds at the wrong size" and never "ten times too big". It is
+  deliberately not followed through further assignments, so it never claims a
+  derived name was itself handed to a helper. **No logged run has hit this
+  half**; it is kept for `_literal_in_typed_slot`'s reason — the claim is
+  certain and the measured false-positive rate is zero.
+- **Every factor of ten ends the trail, in silence.** `x / 10`, `x * 0.1`,
+  `d / 20` (a diameter in mm to a radius in cm) and `mm(x)` are all correct
+  forms, and `_unit_factor` treats any multiple of ten, or of a tenth, as the
+  end of what can be said. Any call other than `cos`/`sin` ends it too.
+- **Only a name bound EXACTLY ONCE is followed.** `_BoundNames` now counts as
+  well as collects, so a reassignment, a loop target or a function parameter
+  shadowing a module-level name — the ordinary shape of a script with a helper
+  in it — has no single value, and the check goes quiet on it. Counting in the
+  same visitor rather than a second walker keeps both readings on one set of
+  binding forms.
+- **`Vector3D` is not a sink**, because a vector is as often a direction as a
+  translation and a direction has no scale to get wrong. A raw `.value` into
+  `Point3D.create` is centimetres into centimetres and silent; a centimetre
+  reading handed to `p3d()` is left to `_parameter_value_into_helper`, which
+  already reports it — reading that name as "millimetres by the script's own
+  statement" would blame the correct line for the helper's mistake.
+
+**Measured before shipping**: the 97 known-good scripts in `test_preflight`'s
+standing sweep (every catalog template through the self-test groups, every
+code block in both cheatsheets, `FRESH_DOCUMENT_SCRIPT`) — **0 rejected**. Over
+the 726 logged scripts on disk when this was written — **7 flagged, in 3 runs,
+every one a real mistake read by hand**: the lid (step 12) and its cavity
+(step 17) recorded as SUCCESS, two scripts of the same run that failed on
+something else first, one already preflight-rejected for an undefined name, and
+`20260825_231559`'s fillet step twice. That last one is the same error in a
+different costume: it put a handle's attachment points at millimetre
+coordinates in a centimetre space, searched the mug for edges near them, and
+failed with `No edges found near attachment points` — a search that finds
+nothing, rather than a part the wrong size.
+
+One objection per sink and cause, naming every argument it reached, so
+`Point3D.create(length, width, 0)` is one paragraph — the rule
+`_double_conversions` already follows. Both cheatsheets state it in the UNITS
+fundamentals, outside every region, as a WRONG/RIGHT pair; `test_cheatsheet`
+drives the WRONG line through the check and the RIGHT line directly under it
+through every unit check, so the sheet cannot warn about something nothing
+enforces.
+
+**What it does not reach.** A parameter object bound to a name first
+(`p = design.userParameters.itemByName('w'); w = p.value * 10`) is not traced,
+because `_reads_parameter_value` needs the collection in the same expression —
+the same limit `_parameter_value_into_helper` has, and the two should be
+widened together if a run shows it. Nor does it follow a value through a
+container, an attribute or any call but `cos`/`sin`.
+
 ### A list slot refused the only shape an agent naturally sends
 
 `namelist` and `numlist` did `str(value).split(",")`, so a JSON array

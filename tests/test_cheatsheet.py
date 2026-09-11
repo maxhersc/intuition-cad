@@ -445,6 +445,32 @@ for sheet in MIN_BLOCKS:
         check(f"  {sheet}: and accepts `{snippet[:52]}`", problems == [],
               "(does not parse)" if problems is None else "; ".join(problems)[:80])
 
+    # AND THE REVERSE: a builder that got `.value * 10` RIGHT holds millimetres,
+    # and the raw constructors take CENTIMETRES. 20260911_101623 built an
+    # 80 x 60 lid 800 x 600 mm that way and reported SUCCESS. Enforced, not
+    # decorative: the WRONG line must be rejected by the check that exists for
+    # it, and the RIGHT line directly under it must pass every unit check.
+    check(f"  {sheet}: says millimetres never go to Fusion raw",
+          "NEVER HAND THEM TO FUSION RAW" in prompt)
+    lines = prompt.splitlines()
+    raw_wrong = [i for i, ln in enumerate(lines)
+                 if _COUNTEREXAMPLE.match(ln) and "Point3D.create" in ln]
+    check(f"  {sheet}: shows millimetres into Point3D.create as a WRONG line",
+          len(raw_wrong) >= 1, f"{len(raw_wrong)} found")
+    for i in raw_wrong:
+        snippet = lines[i].split(":", 1)[1].strip()
+        check(f"  {sheet}: check_script rejects `{snippet[:52]}`",
+              bool(llm._millimetres_into_raw_sink(ast.parse(snippet))),
+              "(the sheet warns; nothing enforces it)")
+        below = lines[i + 1] if i + 1 < len(lines) else ""
+        check(f"  {sheet}: with the corrected form directly under it",
+              re.match(r"^\s*RIGHT\b", below) is not None, below[:60])
+        fixed = below.split(":", 1)[-1].strip()
+        check(f"  {sheet}: and accepts `{fixed[:52]}`",
+              nesting_problems(fixed) == []
+              and llm._millimetres_into_raw_sink(ast.parse(fixed)) == [],
+              str(nesting_problems(fixed))[:80])
+
 section("both sheets teach the face-selection steps a real run lost")
 # One logged build lost three of ten steps here, at 60-1000 s per call: a list
 # passed to shellFeatures.createInput (twice, in two different runs), then

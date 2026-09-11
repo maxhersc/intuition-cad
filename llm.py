@@ -22,6 +22,7 @@ knows what geometry exists.
 import ast
 import base64
 import builtins
+import collections
 import concurrent.futures
 import difflib
 import json
@@ -1346,33 +1347,42 @@ class _BoundNames(ast.NodeVisitor):
 
     def __init__(self):
         self.names: set[str] = set()
+        # How MANY times each name is bound, for the checks that need a name
+        # with a single value (`_binding_counts`). Counted here rather than in
+        # a second walker so both readings rest on one set of binding forms.
+        self.counts: collections.Counter = collections.Counter()
+
+    def _bind(self, name: str) -> None:
+        self.names.add(name)
+        self.counts[name] += 1
 
     def visit_Name(self, node):
         if isinstance(node.ctx, (ast.Store, ast.Del)):
-            self.names.add(node.id)
+            self._bind(node.id)
         self.generic_visit(node)
 
     def visit_arg(self, node):
-        self.names.add(node.arg)
+        self._bind(node.arg)
         self.generic_visit(node)
 
     def _visit_def(self, node):
-        self.names.add(node.name)
+        self._bind(node.name)
         self.generic_visit(node)
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _visit_def
 
     def visit_alias(self, node):
-        self.names.add((node.asname or node.name).split(".")[0])
+        self._bind((node.asname or node.name).split(".")[0])
         self.generic_visit(node)
 
     def visit_ExceptHandler(self, node):
         if node.name:
-            self.names.add(node.name)
+            self._bind(node.name)
         self.generic_visit(node)
 
     def _visit_scope_decl(self, node):
-        self.names.update(node.names)
+        for name in node.names:
+            self._bind(name)
         self.generic_visit(node)
 
     visit_Global = visit_Nonlocal = _visit_scope_decl
@@ -1392,7 +1402,7 @@ class _BoundNames(ast.NodeVisitor):
     def _visit_pattern_binding(self, node):
         name = getattr(node, "name", None) or getattr(node, "rest", None)
         if name:
-            self.names.add(name)
+            self._bind(name)
         self.generic_visit(node)
 
     visit_MatchAs = visit_MatchStar = visit_MatchMapping = _visit_pattern_binding
@@ -1707,6 +1717,323 @@ def _parameter_value_into_helper(tree: ast.AST) -> list[str]:
                 ] = None
                 break
     return list(problems)
+
+
+#: The raw constructors that take Fusion's INTERNAL CENTIMETRES as plain
+#: numbers, as (class, member). `Vector3D` is deliberately absent: a vector is
+#: as often a DIRECTION as a translation, and a direction has no scale for a
+#: millimetre figure to get wrong.
+_RAW_CM_SINKS = frozenset({
+    ("Point3D", "create"), ("Point2D", "create"), ("ValueInput", "createByReal"),
+})
+
+#: Helpers whose numeric inputs are, by definition, MILLIMETRES. `val_deg` is
+#: absent because its input is degrees; the loop helpers take a POINT LIST,
+#: which is read separately so a sketch or an axis name is never mistaken for
+#: a length.
+_MM_INPUT_HELPERS = frozenset({"mm", "p3d", "val_mm"})
+
+
+def _binding_counts(tree: ast.AST) -> collections.Counter:
+    """How many times each name is bound anywhere in the script.
+
+    Scope-insensitive like `_BoundNames`, and for the opposite reason: there a
+    name bound anywhere must count as defined, here a name bound more than once
+    — a reassignment, a loop target, a function parameter shadowing it — has no
+    single value to reason about, and every check reading this goes silent on
+    it. Every binding form `_BoundNames` knows is counted, by that visitor.
+    """
+    bound = _BoundNames()
+    bound.visit(tree)
+    return bound.counts
+
+
+def _is_number(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool))
+
+
+def _unit_factor(value: float) -> bool:
+    """True for a factor that could be a unit conversion: 10, 20, 0.1, 0.05...
+
+    Multiplying or dividing by one of these ENDS what can be said about a
+    value, because `dia / 20` is a diameter in millimetres turned into a radius
+    in centimetres — correct, and one division away from the raw figure. Zero
+    ends it too. What passes through is the plain geometry: a half, a third,
+    twice.
+    """
+    if value == 0:
+        return True
+    tens = value / 10
+    per_tenth = 1 / (value * 10)
+    return (abs(tens - round(tens)) < 1e-9
+            or abs(per_tenth - round(per_tenth)) < 1e-9)
+
+
+def _scale_free(node: ast.AST) -> bool:
+    """A factor that leaves a length a length in the same unit."""
+    if _is_number(node):
+        return not _unit_factor(node.value)
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = (func.attr if isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name) and func.value.id == "math"
+                else func.id if isinstance(func, ast.Name) else None)
+        return name in ("cos", "sin")
+    return False
+
+
+class _Millimetres:
+    """Which expressions in a script are PROVABLY millimetres, and why.
+
+    Two sources, and they are not equally strong. A parameter's `.value * 10`
+    is millimetres by arithmetic — `.value` is centimetres, and the cheatsheets
+    teach the multiplication as the conversion. A name the script hands to
+    `p3d()`, `mm()` or `val_mm()` is millimetres by the script's own statement,
+    and so a second use of it as centimetres means ONE of the two uses is
+    wrong without saying which; `ambiguous` holds the reasons of that kind, so
+    the message can say exactly that and no more. Those are deliberately not
+    propagated through further assignments, so a message never claims a
+    derived name was itself handed to a helper.
+
+    Only a name bound EXACTLY ONCE is followed, and a value reaches a use only
+    through arithmetic that cannot change its unit — a sum, a sign, a half, a
+    cosine. Anything else, including any call and any factor of ten, ends the
+    trail in silence.
+    """
+
+    def __init__(self, tree: ast.AST):
+        self.counts = _binding_counts(tree)
+        self.names: dict[str, str] = {}
+        self.funcs: dict[str, str] = {}
+        self.ambiguous: set[str] = set()   # reasons, not names
+        self.assigns = {
+            node.targets[0].id: node.value for node in ast.walk(tree)
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and self.counts[node.targets[0].id] == 1}
+        self.cm = {name for name, value in self.assigns.items()
+                   if _reads_parameter_value(value)}
+        self.defs = [node for node in ast.walk(tree)
+                     if isinstance(node, ast.FunctionDef)
+                     and self.counts[node.name] == 1]
+        self._propagate()
+        self._helper_inputs(tree)
+
+    def reason(self, node: ast.AST) -> str | None:
+        """Why this expression is millimetres, or None if that is not certain."""
+        if isinstance(node, ast.Name):
+            return self.names.get(node.id)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            return self.funcs.get(node.func.id)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return self.reason(node.operand)
+        if not isinstance(node, ast.BinOp):
+            return None
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            # A sum with one millimetre term is wrong in a centimetre slot
+            # whatever the other term is: millimetres too, or a mixed sum.
+            return self.reason(node.left) or self.reason(node.right)
+        pairs = ((node.left, node.right), (node.right, node.left))
+        if isinstance(node.op, ast.Mult):
+            for value, factor in pairs:
+                if (_is_number(factor) and factor.value in _CM_TO_MM
+                        and (_reads_parameter_value(value)
+                             or isinstance(value, ast.Name) and value.id in self.cm)):
+                    return "a parameter's `.value * 10`, which is millimetres"
+            for value, factor in pairs:
+                if _scale_free(factor) and self.reason(value):
+                    return self.reason(value)
+        if isinstance(node.op, ast.Div) and _scale_free(node.right):
+            return self.reason(node.left)
+        return None
+
+    def _propagate(self) -> None:
+        changed = True
+        while changed:
+            changed = False
+            for name, value in self.assigns.items():
+                if name not in self.names and (why := self.reason(value)):
+                    self.names[name] = why
+                    changed = True
+            for fn in self.defs:
+                if fn.name in self.funcs:
+                    continue
+                returned = _returned_values(fn)
+                reasons = [self.reason(v) if v is not None else None
+                           for v in returned]
+                if returned and all(reasons):
+                    self.funcs[fn.name] = (f"what `{fn.name}()` returns: "
+                                           + reasons[0])
+                    changed = True
+
+    def _leaves(self, node: ast.AST) -> list[str]:
+        """The names whose value reaches this expression unchanged in unit."""
+        if isinstance(node, ast.Name):
+            return [node.id]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return self._leaves(node.operand)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return [name for elt in node.elts for name in self._leaves(elt)]
+        if not isinstance(node, ast.BinOp):
+            return []
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return self._leaves(node.left) + self._leaves(node.right)
+        if isinstance(node.op, ast.Mult):
+            return [name for value, factor in ((node.left, node.right),
+                                               (node.right, node.left))
+                    if _scale_free(factor) for name in self._leaves(value)]
+        if isinstance(node.op, ast.Div) and _scale_free(node.right):
+            return self._leaves(node.left)
+        return []
+
+    def _helper_inputs(self, tree: ast.AST) -> None:
+        for node in ast.walk(tree):
+            helper = _called_name(node)
+            if helper in _MM_INPUT_HELPERS:
+                inputs = list(node.args) + [kw.value for kw in node.keywords]
+            elif helper in _LOOP_HELPERS and len(node.args) > 1:
+                inputs = [node.args[1]]
+            else:
+                continue
+            for arg in inputs:
+                for name in self._leaves(arg):
+                    value = self.assigns.get(name)
+                    # A centimetre reading handed to a helper is
+                    # `_parameter_value_into_helper`'s to report, and a zero is
+                    # the same length in every unit.
+                    if (value is None or name in self.names or name in self.cm
+                            or _is_number(value) and value.value == 0):
+                        continue
+                    why = (f"`{name}` goes into `{helper}()` elsewhere in this "
+                           f"script, which takes MILLIMETRES")
+                    self.names[name] = why
+                    self.ambiguous.add(why)
+
+
+def _returned_values(fn: ast.FunctionDef) -> list[ast.AST | None]:
+    """Every `return` value inside this function.
+
+    Nested functions' returns are included rather than skipped: the caller
+    needs EVERY value to be millimetres, so an extra one can only make it
+    quieter, which is the direction to be wrong in.
+    """
+    return [node.value for node in ast.walk(fn) if isinstance(node, ast.Return)]
+
+
+def _raw_sink_classes(tree: ast.AST, counts: collections.Counter) -> dict[str, str]:
+    """Names that stand for a Fusion class: `P = adsk.core.Point3D`, imports."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Attribute)
+                and counts[node.targets[0].id] == 1):
+            aliases[node.targets[0].id] = node.value.attr
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if counts[alias.asname or alias.name] == 1:
+                    aliases[alias.asname or alias.name] = alias.name
+    return aliases
+
+
+def _sink_class(receiver: ast.AST, aliases: dict[str, str],
+                counts: collections.Counter) -> str | None:
+    """The class a `<receiver>.create(...)` is called on, if it can be named.
+
+    `adsk.core.Point3D` names itself; an alias or an import resolves through
+    `aliases`; a bare `Point3D` the script never binds is the class. A bare
+    name the script binds to anything else is not, and says nothing.
+    """
+    if isinstance(receiver, ast.Attribute):
+        return receiver.attr
+    if isinstance(receiver, ast.Name):
+        if receiver.id in aliases:
+            return aliases[receiver.id]
+        return receiver.id if counts[receiver.id] == 0 else None
+    return None
+
+
+def _millimetres_into_raw_sink(tree: ast.AST) -> list[str]:
+    """A value that is provably MILLIMETRES handed to a constructor taking CM.
+
+    THE FIFTH ROUTE INTO THE SILENT 10x ERROR, and the mirror image of the
+    fourth. `_parameter_value_into_helper` catches a centimetre reading handed
+    to a helper that takes millimetres; this catches the builder that got that
+    conversion RIGHT and then handed the millimetres to Fusion raw.
+    `20260911_101623` step 12 wrote
+
+        def pmm(name):
+            return design.userParameters.itemByName(name).value * 10.0
+        length = pmm('length'); width = pmm('width')
+        p1 = adsk.core.Point3D.create(length, 0, 0)
+
+    and Fusion built an 80 x 60 lid 800 x 600 mm, while the script printed
+    `LidBlank created: 80.0 x 60.0 x 2.0 mm` and reported SUCCESS. Step 11 of
+    the same run did it with the wall and the cavity. `20260825_231559` did it
+    with a handle's attachment points and then searched a mug for edges ten
+    times further out than the mug reaches, which is how it found none.
+
+    Sinks are `adsk.core.Point3D.create`, `Point2D.create` and
+    `ValueInput.createByReal` however the class is reached (`adsk.core.X`, an
+    alias, an import), and — where the API table can decide it — any numeric
+    slot the API itself names a length. Only a value `_Millimetres` can PROVE
+    is millimetres is reported, so the corrected forms — `p3d(length, 0)`,
+    `Point3D.create(length / 10, 0, 0)`, `Point3D.create(mm(length), 0, 0)`,
+    or a raw `.value`, which is already centimetres — are never touched.
+    """
+    mm = _Millimetres(tree)
+    aliases = _raw_sink_classes(tree, mm.counts)
+    # One paragraph per sink and cause, naming every argument it reached.
+    # `Point3D.create(length, width, 0)` is one mistake, and a paragraph per
+    # argument buries whatever else is wrong with the script under it.
+    found: dict[tuple[str, str, str], list[str]] = {}
+
+    def report(where: str, arg: ast.AST, fix: str) -> None:
+        why = mm.reason(arg)
+        if why is not None:
+            shown = found.setdefault((where, why, fix), [])
+            if ast.unparse(arg) not in shown:
+                shown.append(ast.unparse(arg))
+
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        cls = _sink_class(node.func.value, aliases, mm.counts)
+        if (cls, node.func.attr) not in _RAW_CM_SINKS:
+            continue
+        where = f"{cls}.{node.func.attr}"
+        fix = ("use `val_mm(...)`, which takes millimetres and converts."
+               if node.func.attr == "createByReal" else
+               "use `p3d(...)`, which takes millimetres and converts, or "
+               "divide by ten on the way in (`x / 10`).")
+        for arg in list(node.args) + [kw.value for kw in node.keywords]:
+            report(where, arg, fix)
+    for member, _index, argument, wanted, name in _typed_slots(tree):
+        if wanted in _NUMERIC_TYPES and _LENGTH_PARAM.search(name or ""):
+            report(f"{member}", argument,
+                   f"wrap it in `mm(...)`, which converts — `{name}` is a "
+                   f"length in internal centimetres.")
+
+    problems = []
+    for (where, why, fix), shown in found.items():
+        names = ", ".join(f"`{text}`" for text in shown)
+        if why in mm.ambiguous:
+            problems.append(
+                f"{why}, and here {names} goes raw into `{where}`, which "
+                f"takes Fusion's INTERNAL CENTIMETRES. One of the two uses "
+                f"builds at the wrong size — ten times too big here, or a "
+                f"tenth there — and Fusion reports SUCCESS for both. If it is "
+                f"millimetres, {fix}")
+        else:
+            problems.append(
+                f"`{where}` is handed MILLIMETRES — {names} "
+                f"{'comes' if len(shown) == 1 else 'come'} from {why} — and it takes "
+                f"Fusion's INTERNAL CENTIMETRES, so this builds TEN TIMES too "
+                f"big and Fusion reports SUCCESS; nothing downstream catches "
+                f"it. {fix[0].upper()}{fix[1:]}")
+    return problems
 
 
 def _list_for_object_collection(tree: ast.AST) -> list[str]:
@@ -2442,6 +2769,7 @@ def check_script(script: str) -> str | None:
 
     problems += _double_conversions(tree)
     problems += _parameter_value_into_helper(tree)
+    problems += _millimetres_into_raw_sink(tree)
     problems += _raw_dimension_values(tree)
     problems += _list_for_object_collection(tree)
     problems += _properties_called(tree)
