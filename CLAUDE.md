@@ -7522,6 +7522,63 @@ louder note. The same planner then moved the notch to the right face and cut
 its depth to 1 on its own in the next round, which is what a finding in hand
 is for.
 
+### Run A, `20260911_143823`: the first pipeline run to build a hinge
+
+Run on `e4472f5` with the add-in Stopped/Run on this checkout (14:37:54), same
+configuration and brief as PR #176. `requirementsAgent` paused for a size and
+got run `101623`'s answer word for word (80 × 60 × 45 outside, jewellery, 3D
+printed). The spec listed the hinge as one feature,
+`{"type": "hinge", "edge": "back", "pin_dia_mm": 4}`. This run loaded the
+first commit's fixes only: the start-height line, the groove and pocket notes
+and the two checks from 1–2c. The 2d checks were written during it.
+
+**Against the three defects, plan by plan:**
+
+| plan | lid at z=0 / move step | wrong action | files before `[hinge]` | gate |
+|---|---|---|---|---|
+| 1 (10 steps, all marked) | no — "positioned with its bottom face at Z = height_mm − lid_thickness_mm" | `[cut_pocket]` on the lid's **bottom face**, 2 mm deep in a 2 mm lid | **yes, on its own** — steps 6–7 file, 8 hinges | rejected: the filing order (right) and a pin clearance `[hinge]` already applies (wrong) |
+| 2 (8 steps) | no | none: moved the notch to `[face_pocket]` and cut its depth to 1 | no; dropped filing entirely | rejected: the notch should be on the top face (a judgement) and its edges filleted |
+| 3 (9 steps) | no | none | no | **approved, no issues** — the first approval of a hinge plan on record |
+
+- **Defect 1 did not recur in any of the three plans**, and there was no move
+  step at all. The builder then built the lid with `base_z_mm` 43 on its first
+  call (z 43..45 on a base of 0..43). Before this, the builder had to work that
+  out alone, when it managed at all.
+- **Defect 2 recurred once, in a new form**: plan 1's `[cut_pocket]` on an
+  underside, as a through-cut. The running process could not see the 2d checks.
+  The planner fixed both itself in round 2, with nothing telling it to.
+- **Defect 3: plan 1 filed before `[hinge]` with no reviewer prompting.** It
+  had the hinge note ("before filing the parts") and MODELING ORDER step 7 in
+  front of it. The reviewer caught it correctly, and so did
+  `_filing_order_findings`, advisory. The planner then **complied with the
+  reviewer twice** where the reviewer was wrong: it wrote a "+0.4 mm bore" into
+  the `[hinge]` step, which the action ignores since it applies 0.35 per side
+  itself, and it moved the notch to the top face on the reviewer's reading of
+  the intent. No sign in this run of the planner pushing back on advice that
+  contradicts what it was told. In this run the wrong advice happened to be
+  harmless.
+
+**The build reached `[hinge]` at step 18 and it built**, which no pipeline run
+had done before. The builder ran:
+- steps 1–4 as catalog actions: parameters, an 80 × 60 × 43 block, the shell
+  open at the top, the lid at `base_z_mm` 43;
+- the notch as a `[face_pocket]`. The first try used the plan's corner-origin
+  coordinates on a body centred on the origin; the pocket's own
+  cutting-air guard caught it at 50%, and the second try cut 100%;
+- a hand-written rename of `BaseOuter` to `Base`, because `shell_body` keeps
+  the name and the plan's later steps used `Base`;
+- two fillets.
+
+Then `[hinge]` printed, verbatim:
+
+    hinge on the max_y side: 5 knuckles (3 on 'Base', 2 on 'Lid'), 12.48 mm long, OD 9.40 round a Ø4.70 bore; pin 'HingePin' Ø4.0 x 64.00 mm
+    HINGE AXIS along x through (0.00, 35.10, 43.00) — state the [joint] revolute there, axis x
+    THE LID OPENS at NEGATIVE angles (joint base first, lid second): bound it with [joint_limit] -110 to 0 degrees
+
+The state after it reads **`through_holes` Base 3, Lid 2, HingePin 0**, the same
+counts the isolated live test of **Fifteen hinge plans** measured. So the
+action behaves in a real pipeline build exactly as it did alone.
+
 ### 3. The reviewer's "file before hinge": not fixed here, by design
 
 Run `131053`'s reviewer told the planner to file both parts before `[hinge]`,
