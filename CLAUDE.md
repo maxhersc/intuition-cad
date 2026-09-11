@@ -7494,6 +7494,10 @@ removed, the pocket slack removed, the repeat guard put back on the last entry,
 the groove note, the pocket note and the pocket message reverted, and the
 Enclosure move put back.
 
+**The cost is 2,682 characters on the planner prompt** (104,339 → 107,021),
+which is sent once or twice a run. None of it goes on the builder sheet that is
+resent every builder call.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I
