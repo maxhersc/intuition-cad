@@ -429,7 +429,11 @@ HOW PARTS ARE HELD TOGETHER — PICK ONE AND SIZE IT
                      the pin is long so the parts close on their own faces
                      rather than on the pin's end.
     Lip and groove   a rim on one part sitting in a channel on the other.
-                     Seals and locates a whole perimeter at once.
+                     Seals and locates a whole perimeter at once. On a ROUND
+                     body it is two [groove] rings; on a RECTANGULAR box it is
+                     a lip standing down from the lid, inset inside the box's
+                     opening by the clearance per side — [groove] turns a
+                     ring about Z and cannot follow a square edge.
     Screw boss       a pillar with a pilot hole, for a real fastener. Boss
                      outer Ø = 2-2.5 x the screw, wall >= the part's own.
     Slot             the join that can be ADJUSTED after it is made. Width is
@@ -986,8 +990,9 @@ DIMENSION states for every other number you write.
                  8 radial drainage flutes 1 wide across the top face
   Knob           6-12 flutes for grip; a top face dished R1.5 x knob Ø for the
                  thumb; a collar step Ø +4 and 2 tall at the base
-  Enclosure      a lip-and-groove joint 1.5 deep with 0.2 clearance per side so
-                 the lid self-locates; a vent field of Ø3 holes on a 6 pitch
+  Enclosure      an inset lip 1.5 deep standing down from the lid, 0.2 clearance
+                 per side inside the opening, so the lid self-locates; a vent
+                 field of Ø3 holes on a 6 pitch
                  across one face; a 45 deg x 1 chamfered lead-in on the lid
   Phone stand    a 12 wide cable pass-through at the base of the cradle; a pad
                  recessed 1 in the cradle floor; an undercut ledge with the

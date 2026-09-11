@@ -7365,6 +7365,135 @@ meter uses `time.monotonic()`, which stops during sleep on macOS, so the run
 did not blow its budget; it just waited. `caffeinate -i` covers idle sleep and
 not a closed lid.
 
+## The planner's three repeating mistakes were three things it was never shown — 2026-09-11
+
+Both runs above adopted `[hinge]` and kept it, and neither build got to it.
+What stopped them was the planner making the same few mistakes before the
+hinge step. Read against the text the planner actually receives, none of the
+three is a composition failure of the kind **Fifteen hinge plans** records,
+where the knowledge was in the prompt and the model could not put it together.
+**Each is something the planner was never told, or was told wrongly.** That
+changes the fix: this is knowledge and catalog text first, with a check behind
+it, not a new action.
+
+### 1. The lid at z=0: the planner cannot see slots, so it could not see `base_z_mm`
+
+`planner_view()` shows each action's purpose and `planner_note`, **never its
+slots**, by design (see **The action catalog**). `extrude_rectangle` has had
+`base_z_mm` since PR #172. Its note never mentioned it, and neither did
+`revolve_profile`'s, `extrude_outline`'s or `extrude_ellipse`'s. The only place
+the planner met the idea was one clause in `hinge`'s note ("its base_z at the
+base's top"), which is in a step that comes *after* the lid is made and names no
+action. So the planner built every lid from the origin and wrote a separate
+step to put it on the base, a step no action performs.
+
+**It is not only hinge plans.** Replayed over all 104 logged plans, **19 steps
+in 14 plans across 6 runs** make a body and then move it: a lid inside a bottle
+(`20260819_185559`, `20260820_170655`), a neck under its body, a juicer cup
+under its base (`20260905_205055`), and every hinged-box run. The builder then
+has to hand-write a `moveFeatures` call, and the record shows what that costs:
+`20260819_185559` spent five scripts on one move; `20260911_101623` six, two of
+them printing "Failed" and recorded as successes; `20260910_204238`'s died on
+`invalid transform`.
+
+- **`planner_view()` prints `fusion_actions.STANDS_AT_LINE` under every
+  body-maker with a `base_z_mm` slot**, derived from the slot so a body-maker
+  that gains one later is covered. `designPlannerAgent` gains a paragraph,
+  NOTHING HERE MOVES A BODY AFTER IT IS MADE, with the form a maker step should
+  take ("... standing from z=45 -> solid 'Lid'").
+- **`_move_step_findings`** is the backstop: a move verb followed by a quoted
+  body name. The verb has to be followed by the NAME. That is what keeps it
+  silent on "holes positioned 15 mm from the corner" and on "[rod] ... Position
+  its centreline". The record uses "positioned" in that sense constantly.
+  **ADVISORY:** a move is expensive, not impossible. The builder can write one,
+  and eventually has. Replay: fires on exactly the 19 move steps, every one
+  checked by hand, and on none of the other 90 plans.
+
+### 2a. `[groove]` on a box: its own note offered it for a box lid
+
+`groove` turns a ring about the Z axis at the body's diameter. Its note opened
+with *"The lip-and-groove joint that makes a lid self-locate"* and never said
+the body had to be round. `SIGNATURE_MOVES` then offered "a lip-and-groove
+joint" to the **Enclosure** family, which is a box. `20260911_101623`'s first
+two plans did what they were told: a `[groove]` cut into "the front face
+(Y = 0) of 'Box'" and a raised one on the lid. This is the defect class
+**A vase came out a lens** records for `revolve_curved_profile` and `loft`: a
+note that promises more than its template builds.
+
+- The note now leads with A RING TURNED ABOUT THE Z AXIS, says it is only ever
+  right on a round body, and names what a rectangular box needs instead: an
+  `[extrude_rectangle]` lip standing down from the lid, inset by the clearance,
+  joined with `[combine]`. `ASSEMBLY_FIT`'s lip-and-groove line says the same,
+  and the Enclosure move is now "an inset lip 1.5 deep standing down from the
+  lid". `test_knowledge_consistency`'s phrase-to-action table maps it to
+  `extrude_rectangle`.
+- **`_ring_on_square_findings`, BLOCKING.** It covers a `_ring_actions()` step
+  (derived: every action taking the body's surface DIAMETER, which today is
+  `groove`, `flute_band`, `radial_ribs` and `perforate_surface`) on a body whose
+  lineage traces to `extrude_rectangle`, `extrude_outline` or
+  `extrude_ellipse`. Lineage runs through a step that PRODUCES a new name from
+  square inputs only ("Shell 'BoxBase' → solid 'Box'"). A mixed or unknown
+  lineage is not square, and neither is a maker step that quotes a neighbour
+  without stating a result, so every doubt makes the check quieter.
+  `extrude_polygon` is deliberately not square: a twelve-sided knob is round
+  enough for a band. Blocking because the claim is certain: the template builds
+  a ring about Z and nothing else, so the step cannot make what it says. That is
+  `_action_findings`' footing. Replay: **4 findings, all in run `101623`'s
+  first two plans**, silent on `20260827_133857`'s correct label band on a
+  bottle and on every other plan.
+
+### 2b. `[cut_pocket]` through the part: the note never said a pocket is blind, and the guard had a float hole
+
+`20260911_131053`'s plans made the lid's lip as a 2 mm `LipBlank` and asked
+`[cut_pocket]` to cut a 2 mm pocket in it. The intent was a rim, which is a
+through cut. The note said only "for a recess, a battery bay, a lid rebate".
+Three things were wrong, and one was a bug:
+
+- **The height guard let the through cut past.** The plate stood at z 28..30,
+  and read back through floating point it is (3.0 − 2.8) × 10 =
+  **2.0000000000000018** mm tall. So a bare `depth >= span` judged a 2 mm
+  pocket *shallower* than the plate. It cut through and was refused by the
+  genus guard instead. `shell_body` already carries 0.01 mm of slack for the
+  same reason, and this guard now does too. The stub test puts the plate at
+  exactly 28..30, so the float is the real one.
+- **Both refusals routed a rectangular through-opening to `hole`**, which is
+  round, so the builder had no usable alternative. They now name the
+  construction that works: the opening as its own `extrude_rectangle` body,
+  removed with `combine` cut. They also say resending cannot succeed.
+- The note says A POCKET IS BLIND and gives the same construction.
+
+### 2c. And the builder sent the identical failing call three times
+
+The "EXACT script that just failed" guard compared against
+`_scripts(steps)[-1]`. In run `131053`, a preflight-rejected hand-written
+script sat between each resend (steps 18, 20, 23), so the last entry was never
+the identical one. The guard now compares against **the last script that
+reached Fusion**. A script check_script rejected, or one this guard refused,
+never ran and changed nothing, so the "nothing has changed" claim stays exact.
+A heuristic-rejected script is compared against the last script that RAN,
+which is never itself, so `PREFLIGHT_OVERRIDE_AFTER` stays reachable. A script
+that failed before a later success is still sent: the design has moved since.
+`test_pipeline_flow` drives the real `run_builder` through that exact
+interleaving.
+
+### 3. The reviewer's "file before hinge": not fixed here, by design
+
+Run `131053`'s reviewer told the planner to file both parts before `[hinge]`,
+which cannot run, since the action reads its bodies from the root. The planner
+complied literally. That round is recorded under **Downstream of a correct
+spec** above. The reviewer is next round's work. What the planner did with it
+is recorded in the live runs below.
+
+### Mutation-checked
+
+All 17 mutations fail the suite: the move regex loosened, either new call site
+deleted from `check_plan`, either tier flipped, the ring lineage turned off or
+widened (`any` for `all`, a quoted neighbour read as made, `extrude_polygon`
+made square), the `STANDS_AT_LINE` append removed, the planner paragraph
+removed, the pocket slack removed, the repeat guard put back on the last entry,
+the groove note, the pocket note and the pocket message reverted, and the
+Enclosure move put back.
+
 ## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
 
 Reported as the mug coming out with a raised outer rim on its underside — *"I

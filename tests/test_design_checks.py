@@ -3680,4 +3680,127 @@ check("malformed steps degrade to silence",
       and design_checks._pivot_findings(None) == [])
 
 
-raise SystemExit(report(min_checks=741))
+section("nothing moves a body — the lid is built where it goes")
+# 20260911_101623's plans in their own words: the lid extruded at z=0, inside
+# the base, then "positioned" by a step nothing in the catalog performs. The
+# record carries 19 such steps in 14 plans across six runs.
+_MOVED = [
+    "1. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 45 mm upward (+Z) → solid 'BoxBase'.",
+    "2. [shell_body] Shell 'BoxBase' with wall thickness 2 mm, opening the top "
+    "face → solid 'Box'.",
+    "3. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 2 mm upward (+Z) → solid 'LidBlank'.",
+    "4. [manual] Position 'LidBlank' so its bottom face coincides with the top "
+    "face of 'Box' (lid sits flush on box).",
+    "5. [hinge] Create a hinge between 'Box' and 'LidBlank' at the back edge, "
+    "pin diameter 4 mm.",
+]
+_mv = design_checks._move_step_findings({"steps": _MOVED})
+check("a step that positions a body after it is made is reported",
+      len(_mv) == 1 and "step 4" in _mv[0].text and "'LidBlank'" in _mv[0].text,
+      f"{_mv}")
+check("  ...ADVISORY — a move is expensive, not impossible",
+      _mv and not _mv[0].blocking)
+check("  ...and it names the lever: a start height on the step that makes it",
+      _mv and "base_z_mm" in _mv[0].text and "[extrude_rectangle]" in _mv[0].text)
+check("  ...naming every body-maker the CATALOG says takes one",
+      _mv and "revolve_profile" in design_checks._stands_at_actions()
+      and all(f"[{a}]" in _mv[0].text
+              for a in design_checks._stands_at_actions()))
+for _verb in ("Move 'LidBlank' up by 45 mm.",
+              "translate 'LidBlank' by (0, 0, 45) so it sits on the base.",
+              "Place the 'LidBlank' on top of 'Box'."):
+    check(f"  ...in any of the record's verbs: {_verb[:22]!r}",
+          len(design_checks._move_step_findings(
+              {"steps": _MOVED[:3] + [f"4. {_verb}"]})) == 1)
+# A placement stated in the step that MAKES the thing is exactly what is
+# wanted, and the record is full of "positioned" in that sense.
+for _fine in (
+        "3. [extrude_rectangle] a rectangle 80 x 60, 2 thick, standing from "
+        "z=45 -> solid 'Lid'",
+        "4. [hole] two Ø4 mounting holes positioned 15 mm from the corner of "
+        "'Plate'",
+        "7. [rod] Create a hinge knuckle cylinder along X. Position its "
+        "centreline at the back face (Y = -width/2)",
+        "5. [extrude_rectangle] Extrude rectangle 60 x 40 x 1.5, positioned "
+        "with its top face flush with the bottom face of 'LidPlate' -> "
+        "'LipBlank'"):
+    check(f"  ...silent on a placement made in the maker step: {_fine[3:30]!r}",
+          design_checks._move_step_findings({"steps": [_fine]}) == [])
+check("check_plan carries it, so the gate and the replan actually say it",
+      any("moves 'LidBlank'" in f.text for f in check_plan({"steps": _MOVED})),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed steps degrade to silence",
+      design_checks._move_step_findings({"steps": 42}) == []
+      and design_checks._move_step_findings(None) == [])
+
+
+section("a ring turned about Z is not a lip on a box")
+# 20260911_101623's first two plans, in their own words: a [groove] cut into the
+# FRONT FACE of a rectangular box and another raised on its lid. `groove` turns
+# a ring about Z, and its note used to offer "the lip-and-groove joint that
+# makes a lid self-locate" with no word about the body having to be round.
+_GROOVED = [
+    "1. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 45 mm upward (+Z) → solid 'BoxBase'.",
+    "2. [shell_body] Shell 'BoxBase' with wall thickness 2 mm, opening the top "
+    "face → solid 'Box'.",
+    "3. [extrude_rectangle] Sketch a rectangle 80 mm × 60 mm on the XY plane "
+    "and extrude it 2 mm upward (+Z) → solid 'LidBlank'.",
+    "4. [groove] Cut a groove on the front face (Y = 0) of 'Box': centre "
+    "height 44.25 mm, width 2.4 mm, depth 1.5 mm, operation cut.",
+    "5. [groove] Raise a lip on the front face (Y = 0) of 'LidBlank': centre "
+    "height 1 mm, width 2 mm, height 1.5 mm, operation raise.",
+]
+_rg = design_checks._ring_on_square_findings({"steps": _GROOVED})
+check("a [groove] on a box and on its lid are both reported",
+      len(_rg) == 2 and "step 4" in _rg[0].text and "step 5" in _rg[1].text,
+      f"{_rg}")
+check("  ...BLOCKING — the step cannot make what it says",
+      all(f.blocking for f in _rg) and len(_rg) == 2)
+check("  ...the lineage carries through the shell's rename: 'Box' is step 1's",
+      _rg and "'Box', which step 1 made with [extrude_rectangle]" in _rg[0].text,
+      _rg[0].text[:120] if _rg else "")
+check("  ...and it names the construction that does work on a box",
+      _rg and "[extrude_rectangle] lip" in _rg[0].text)
+check("the ring actions are read off the catalog, not listed",
+      {"groove", "flute_band"} <= design_checks._ring_actions()
+      and "shell_body" not in design_checks._ring_actions())
+check("  ...so a [flute_band] on a box is reported too",
+      len(design_checks._ring_on_square_findings({"steps": _GROOVED[:2] + [
+          "3. [flute_band] eight flutes round 'Box' between 10 and 30 mm"]}))
+      == 1)
+# The false-positive direction: a band on a solid of revolution is the action
+# doing its job. 20260827_133857's bottle carries exactly this.
+check("silent on a groove round a REVOLVED body",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
+          "'Bottle'",
+          "2. [groove] cut a label band round 'Bottle' at 100 mm"]}) == [])
+check("silent when a square foot is JOINED to a round body (mixed lineage)",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the cup, Ø80 over 90 -> solid 'Cup'",
+          "2. [extrude_rectangle] a 90 x 90 x 5 foot -> solid 'Foot'",
+          "3. [combine] join 'Foot' into 'Cup' as 'Mug'",
+          "4. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
+check("silent on a maker that quotes a neighbour without naming a result",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [revolve_profile] the mug, Ø85 over 95 -> solid 'Mug'",
+          "2. [extrude_rectangle] a 20 x 20 x 3 foot block under 'Mug'",
+          "3. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
+check("silent on a many-sided polygon, which is round enough for a band",
+      design_checks._ring_on_square_findings({"steps": [
+          "1. [extrude_polygon] a 12-sided knob, 30 across, 20 tall -> solid "
+          "'Knob'",
+          "2. [flute_band] 12 flutes round 'Knob' between 4 and 16 mm"]}) == [])
+check("check_plan carries it, blocking",
+      any(f.blocking and "[groove] on 'Box'" in f.text
+          for f in check_plan({"steps": _GROOVED})),
+      "every unit check above passes with the call deleted from check_plan")
+check("malformed steps degrade to silence",
+      design_checks._ring_on_square_findings({"steps": 42}) == []
+      and design_checks._ring_on_square_findings(None) == [])
+
+
+raise SystemExit(report(min_checks=765))

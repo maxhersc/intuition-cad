@@ -489,6 +489,15 @@ every number this system can take, so nothing downstream will catch it: if the
 brief asks for something that hinges, unscrews, slides or lifts off, the plan
 is the only place that decision can be made.
 
+NOTHING HERE MOVES A BODY AFTER IT IS MADE. There is no move, translate or
+position action, so a step reading "position 'Lid' so its bottom face sits on
+'Box'" is left to a hand-written script, and in this system's record every one
+of those cost the build several failed steps. A piece that sits ON another is
+BUILT there: give the step that makes it the height its underside starts at —
+the body-makers below marked STARTS AT A HEIGHT YOU STATE take it — and for a
+lid that is the base's top. Say it in the maker step itself: "extrude a
+rectangle 80 x 60, 2 thick, standing from z=45 -> solid 'Lid'".
+
 ────────────────────────────────────────────────────────────
 BUILD ACTIONS — what this system can actually make
 ────────────────────────────────────────────────────────────

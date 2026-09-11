@@ -4204,10 +4204,23 @@ def run_builder(
         # way — it carries "preflight" (it never reached Fusion either) but
         # not "heuristic_reject", so a THIRD identical resend is caught again
         # instead of alternating between blocked and let-through.
-        prior_scripts = _scripts(steps)
-        if (prior_scripts and prior_scripts[-1].get("status") == "failure"
-                and not prior_scripts[-1].get("heuristic_reject")
-                and prior_scripts[-1].get("script") == script):
+        #
+        # "JUST FAILED" MEANS THE LAST SCRIPT THAT REACHED FUSION, not the last
+        # entry in the list. A script check_script rejected, or one this block
+        # refused, never ran and changed nothing — so reading only
+        # `_scripts(steps)[-1]` let an identical resend through whenever one of
+        # those sat in between. 20260911_131053 sent the same `cut_pocket` to
+        # Fusion three times that way (steps 18, 20, 23, with a preflight-
+        # rejected script and a get_state between), and it failed identically
+        # all three. Skipping only entries that never reached Fusion keeps the
+        # claim exact: nothing that ran has changed the design since the
+        # failure being compared against. And it keeps the heuristic override
+        # reachable, because a heuristic-rejected script is compared against
+        # the last script that RAN, which is never itself.
+        last_ran = next((s for s in reversed(_scripts(steps))
+                         if not s.get("preflight")), None)
+        if (last_ran is not None and last_ran.get("status") == "failure"
+                and last_ran.get("script") == script):
             message = (
                 "This is the EXACT script that just failed. Resending it "
                 "cannot produce a different result — Fusion is deterministic "

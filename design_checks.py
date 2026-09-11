@@ -1046,6 +1046,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _filing_order_findings(plan)
     findings += _joint_order_findings(plan)
     findings += _pivot_findings(plan)
+    findings += _move_step_findings(plan)
+    findings += _ring_on_square_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -1255,6 +1257,171 @@ def _pivot_findings(plan: dict | None) -> list[Finding]:
         f"the knuckles, the bore and the pin, and prints the axis the joint "
         f"should state.",
         blocking=False)]
+
+
+#: A step that MOVES a body some earlier step already made: the verb, then the
+#: body's quoted name. The verb has to be followed by the NAME, which is what
+#: separates "Position 'LidBlank' so its bottom face sits on 'Box'" (a move)
+#: from "two holes positioned 15 mm from the corner" and "[rod] ... Position
+#: its centreline at the back face" (a placement stated in the step that makes
+#: the thing, which is exactly what is wanted).
+_MOVE_STEP = re.compile(
+    r"\b(position|move|translate|relocate|shift|place)\w*\s+(?:the\s+)?"
+    r"['\"`]([A-Z][\w .\-]*)['\"`]", re.I)
+
+
+def _stands_at_actions() -> list[str]:
+    """The body-makers that build from a stated height — the lever this
+    finding names. Derived from the catalog, the rule `_root_scoped_actions`
+    follows, so the list in the sentence cannot go stale."""
+    return [a.id for a in fusion_actions.ACTIONS
+            if "body" in a.tags and any(s.name == "base_z_mm" for s in a.slots)]
+
+
+def _move_step_findings(plan: dict | None) -> list[Finding]:
+    """A step that moves, translates or positions a body after it is made.
+
+    NOTHING IN THE CATALOG MOVES A BODY, and the planner was never told so.
+    It is shown no slots, so `base_z_mm` — the one slot that decides where a
+    solid stands — was invisible to it, and 14 of the 104 logged plans (in six
+    runs) built a piece at z=0 and then wrote a step to put it somewhere else:
+    every hinge plan's lid inside its base, a neck under its body, a lid inside
+    its bottle. What that step costs is on record, because the builder has to
+    hand-write a `moveFeatures` call it keeps getting wrong:
+    20260819_185559 spent five scripts on one move, 20260911_101623 six (two
+    of them printing "Failed" and recorded as successes), 20260910_204238's
+    died on "invalid transform".
+
+    THE FIX IS UPSTREAM of this check — `fusion_actions.planner_view` now
+    prints STANDS_AT_LINE under every body-maker that takes a start height —
+    and this is the backstop that says so in the plan's own terms when the
+    planner writes one anyway.
+
+    ADVISORY. A move is expensive, not impossible: the builder can write one,
+    and has. The blocking tier is for a step that cannot run.
+
+    Replayed over the 104 logged plans before shipping: see CLAUDE.md for the
+    count and the hand check of every firing.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    findings: list[Finding] = []
+    makers = ", ".join(f"[{a}]" for a in _stands_at_actions())
+    for index, line in enumerate(lines, start=1):
+        match = _MOVE_STEP.search(line)
+        if not match:
+            continue
+        findings.append(Finding(
+            "D9",
+            f"step {index} moves '{match.group(2)}' after it is made "
+            f"(\"{match.group(1)} '{match.group(2)}'\"). Nothing in this "
+            f"catalog moves a body, so this is left to a hand-written script, "
+            f"and in the logged record those have cost builds several failed "
+            f"steps each. Build the piece where it goes: state the height its "
+            f"underside starts at in the step that MAKES it — {makers} take a "
+            f"start height (base_z_mm) — and for a piece that sits on another, "
+            f"that height is the other piece's top.",
+            blocking=False))
+    return findings
+
+
+#: Body-makers whose section is NOT a circle, so no feature turned about the Z
+#: axis can follow their side. `extrude_polygon` is deliberately absent: a
+#: twelve-sided knob is round enough for a grip band, and a word struck off
+#: here costs a catch where one too many costs a correct plan a round.
+_SQUARE_MAKERS = frozenset({"extrude_rectangle", "extrude_outline",
+                            "extrude_ellipse"})
+
+
+def _ring_actions() -> set[str]:
+    """Actions that turn their feature about the Z axis round a body and read
+    its outer DIAMETER to do it — `groove`, `flute_band`, `radial_ribs`,
+    `perforate_surface` today. Derived from that slot rather than listed, so an
+    action added later that takes the body's surface diameter is covered the
+    day it lands."""
+    return {a.id for a in fusion_actions.ACTIONS
+            if any(s.name in ("surface_dia_mm", "surface_dia_bottom_mm")
+                   for s in a.slots)}
+
+
+def _ring_on_square_findings(plan: dict | None) -> list[Finding]:
+    """A ring feature — [groove], [flute_band] — on a body with flat sides.
+
+    `groove` turns a ring about the Z axis at the body's own diameter. On a
+    solid of revolution that is a band round the side; on a rectangular box it
+    is a circle cutting arcs through the corners, and it is never a lip along
+    the edge. Its planner note said "the lip-and-groove joint that makes a lid
+    self-locate" and `SIGNATURE_MOVES` offered that joint to the Enclosure
+    family — a box — so 20260911_101623's first two plans cut a [groove] into
+    "the front face (Y = 0) of 'Box'" and raised another on the lid. Both
+    texts are corrected; this is the arithmetic behind them.
+
+    THE BODY'S LINEAGE IS READ OFF THE PLAN'S OWN MARKED STEPS: a name a
+    `_SQUARE_MAKERS` step produces is square, and a later step that produces a
+    new name from square inputs only ("Shell 'BoxBase' -> solid 'Box'") passes
+    it on. Anything mixed or unknown is NOT square — a round cup joined to a
+    square foot can legitimately carry a band round the cup — so every doubt
+    makes this quieter.
+
+    BLOCKING, because the claim is certain rather than likely: the action's
+    template builds a ring about Z and nothing else, so the step cannot make
+    what it says on a body with flat sides. That is `_action_findings`'
+    footing — a step that cannot run as written. Replayed over the record
+    before shipping; see CLAUDE.md.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    rings = _ring_actions()
+    not_bodies = _slot_value_words()
+    square: dict[str, tuple[int, str]] = {}     # name -> (step, maker action)
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        named = set(fusion_actions.actions_named(line))
+        if not named:
+            continue
+        words = [w for w in re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+                 if w.lower() not in not_bodies]
+        results = [m.group(1) or m.group(2)
+                   for m in _STEP_RESULT.finditer(line)]
+        on_ring = sorted(named & rings)
+        if on_ring:
+            for word in dict.fromkeys(words):
+                if word in square:
+                    made_at, maker = square[word]
+                    findings.append(Finding(
+                        "D9",
+                        f"step {index} runs [{on_ring[0]}] on '{word}', which "
+                        f"step {made_at} made with [{maker}] — a body with "
+                        f"flat sides. [{on_ring[0]}] turns its feature about "
+                        f"the Z axis at the body's diameter, so on this body "
+                        f"it cuts arcs through the corners and never follows "
+                        f"an edge. Use it only on a solid of revolution. A lid "
+                        f"that locates on a rectangular box is an "
+                        f"[extrude_rectangle] lip standing down from the lid, "
+                        f"inset inside the opening by the clearance per side "
+                        f"and joined to it with [combine].",
+                        blocking=True))
+            continue
+        makers = sorted(named & _SQUARE_MAKERS)
+        if makers and not (named - _SQUARE_MAKERS - {"combine"}):
+            # Only the name the step says it PRODUCES ("-> solid 'Box'"). A
+            # maker step that quotes a neighbour ("a foot block under 'Mug'")
+            # without stating a result would otherwise mark the neighbour
+            # square, and a later band round a revolved mug would be refused.
+            for word in results:
+                square[word] = (index, makers[0])
+            continue
+        inputs = [w for w in words if w not in results]
+        for word in results:
+            if inputs and all(w in square for w in inputs):
+                square[word] = square[inputs[0]]
+            else:
+                square.pop(word, None)
+    return findings
 
 
 #: Actions that CREATE a solid, derived from the catalog's own tags rather than
