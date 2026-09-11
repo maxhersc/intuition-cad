@@ -131,6 +131,28 @@ and explicitly warns against the corner-to-corner "fix".
   calling it made every rollback fail silently, so failed scripts left their
   partial work (usually an empty sketch) behind and each retry added another.
 
+## Nobody is looking at Fusion during a run
+
+During a run the user is in the terminal and Fusion's window is usually on
+another Space. Two things follow, and both used to end runs on the 90 s bridge
+timeout (`llm.RESPONSE_TIMEOUT_SECONDS`). See **Nobody is looking at Fusion
+during a run** in the root `CLAUDE.md` for the measurements.
+
+- **macOS throttles it.** Off-Space, Fusion's process sits at scheduling
+  priority 4 (the background band) and every operation costs about six times
+  the CPU. `HandleRequestEventHandler.notify` holds an `NSProcessInfo`
+  activity (`begin_full_speed` / `end_full_speed`, ctypes into the
+  Objective-C runtime, since Fusion bundles no PyObjC) from pickup until the
+  response is written. It is released in a `finally`, and it does nothing off
+  macOS or wherever the runtime cannot be reached.
+- **A modal dialog blocks it until somebody clicks.** A script calling
+  `ui.messageBox` (Fusion's sample template does, in its `except`) would stop
+  the main thread with nobody there to click OK. `execute_user_script`
+  replaces `adsk.core.UserInterface.messageBox` for the length of each script,
+  so the text goes to stdout with a `[messageBox not shown: ...]` prefix, and
+  puts the original back in a `finally`. Replacing the class attribute is what
+  covers `ui`, `app.userInterface` and `Application.get().userInterface` alike.
+
 ## `revert` — undoing a whole run, not one script
 
 `handle_revert` takes `{timeline_marker, param_names, design_name}` (a baseline

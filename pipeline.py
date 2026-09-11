@@ -4279,7 +4279,18 @@ def run_builder(
                                        "error": preflight})
             return False
 
-        response = run_script_in_fusion(script)
+        try:
+            response = run_script_in_fusion(script)
+        except PipelineError as exc:
+            # The run ends on this, so write the script down first. Every other
+            # step is logged after its response, which made the one script
+            # that never got a response the one script the log never kept:
+            # both live runs that died on the bridge timeout on 2026-09-10 had
+            # to be read back out of a terminal's scrollback. A cancel is not a
+            # PipelineError and passes straight through.
+            log(agent_name, decision, {"status": "bridge_error",
+                                       "error": str(exc), "script": script})
+            raise
         status      = response.get("status", "failure")
         stdout_text = response.get("stdout", "")
         error_text  = response.get("error")

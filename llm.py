@@ -552,9 +552,17 @@ def _wait_for_response(request_id: str) -> dict:
                 pass
         time.sleep(0.4)
 
+    # Two different faults end here and the message has to name both, because
+    # nothing on this side can tell them apart: the add-in never saw the
+    # request, or Fusion took it and has not finished. The second is the one
+    # the record is full of (a script stuck behind a dialog nobody could see,
+    # or one throttled by macOS while Fusion sat on another Space), and the
+    # old message sent the user to check an add-in that was running fine.
     raise PipelineError(
         f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
-        "Make sure the Athena Action Runner add-in is running and a design is open."
+        "Either the Athena Action Runner add-in is not running (or no design is "
+        "open), or Fusion is still busy with the script, or waiting on a dialog. "
+        "Bring Fusion to the front to see which."
     )
 
 
