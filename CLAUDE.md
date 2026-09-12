@@ -10577,6 +10577,31 @@ reason this file gives everywhere, the free tier moves 24x on identical work,
 and a reviewer that approves on round 3 has not been shown to build a better
 part — only to give advice the harness stops contradicting.
 
+### AND NEITHER BUILD WORKED, which is the honest end of it
+
+Both runs reached `finished`, and neither produced a part:
+
+| | run 1 | run 2 |
+|---|---|---|
+| gate | 3 rounds, rejected at the cap | 3 rounds, **approved** |
+| geometry | **stalled** — 33 steps, 16 failures | attempt 1 `done`, rebuild **stalled** — 56 steps, 9 failures |
+| what went wrong | `ConstructionPlane.isVisible` has no setter; `createByReal` in centimetres | **built at 628 x 420 x 320 mm against a declared 60 x 40 x 32** — the silent 10x again, and a Ø40 hinge pin for a stated Ø4 |
+| calls / tokens | 51 / 1.56 M | 87 / 2.68 M |
+| working | 4017 s | 4521 s |
+
+So the reviewer got better and the part did not. Every failure in both builds
+is a UNIT or API mistake in hand-written script, which is the bottleneck this
+file has measured since the beginning — `geometryAgent` spent 34 and 65 of the
+runs' 51 and 87 calls. **Nothing in this round touches that**, and a reviewer
+that approves a plan the builder then botches is worth exactly as much as the
+builder. Do not read "the gate approved" as progress toward a working box.
+
+Two things did earn their place in the builds, neither from this round:
+`_raw_dimension_values` refused a `createByReal(2)` before Fusion saw it,
+naming the 10x, and `_parameter_value_into_helper` and the repeat-detection
+guard both fired. Run 2 also reached `critiqueAgent`, which this file records
+as reached twice in the whole history.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
