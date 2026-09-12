@@ -21,6 +21,7 @@ from _harness import ROOT, check, report, section
 import agents.designPlannerAgent
 import design_checks
 import llm
+import fusion_actions
 import pipeline
 import research
 
@@ -644,4 +645,83 @@ check("  ...so one gate call settles it", CALLS.count("designReviewAgent") == 1,
       f"{CALLS.count('designReviewAgent')} gate calls")
 
 
-raise SystemExit(report(min_checks=85))
+section("the gate is shown the action catalog")
+# THE CALL-SITE TRAP, the one this file records for the settled-row chip at
+# `_settle`: every check written against `reviewer_view()` passes with the
+# block left out of `stage_design_gate`'s prompt. These read the prompt the
+# fake reviewer was actually handed.
+_GATE = "\n".join(PROMPTS.get("designReviewAgent") or [])
+check("a real gate prompt carries the catalog heading",
+      "THE ACTION CATALOG — WHAT THIS SYSTEM CAN BUILD" in _GATE,
+      "the block is not wired into stage_design_gate")
+check("  ...and every action in it", all(
+      f"[{a.id}]" in _GATE for a in fusion_actions.ACTIONS),
+      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _GATE]))
+check("  ...and what [hinge] already applies, the number three verdicts "
+      "asked a correct plan to add",
+      "clearance_mm=0.35" in _GATE)
+check("  ...and that [joint] works on FILED parts",
+      "[joint] (part)" in _GATE)
+check("  ...and it reaches the reviewer BEFORE the plan it judges",
+      _GATE.index("THE ACTION CATALOG") < _GATE.index("THE PLAN UNDER REVIEW"))
+
+
+section("a review that asks for an action this system lacks is answered")
+check("no note when every action named is real",
+      pipeline._invented_action_note(
+          ["Move the [joint] after [make_component]"]) == [])
+check("no note when the review names no action at all",
+      pipeline._invented_action_note(["The wall is too thin"]) == [])
+_NOTE = pipeline._invented_action_note(
+    ["Add a [translate] step", "and a [cylinder] boss, then [join] them"])
+check("a note when one does not exist", len(_NOTE) == 1)
+check("  ...naming every invented action, once each",
+      all(f"[{a}]" in _NOTE[0] for a in ("translate", "cylinder", "join"))
+      and _NOTE[0].count("[translate]") == 1)
+check("  ...and saying it is the HARNESS, not the review",
+      _NOTE[0].startswith("FROM THE HARNESS"))
+check("  ...and that the rest of the review still stands",
+      "still stands" in _NOTE[0])
+# THE NEAR MISS IS OFFERED ONLY WHEN IT IS NEAR. join->joint scores 0.89 and
+# is worth printing; cylinder->combine scores 0.53 and would have the planner
+# add a boolean it does not need.
+check("a close near-miss is offered", "did the review mean [joint]?" in _NOTE[0])
+check("  ...and a distant one is not", "[combine]" not in _NOTE[0])
+# IT CAN NEVER ADD A ROUND: an issue list is only non-empty on a round that is
+# already reworking, and `passed` is computed before this runs.
+check("it is never reached with an empty issue list",
+      pipeline._invented_action_note([]) == [])
+# THE CALL SITE, and the half that matters: the note must reach the PLANNER
+# and must NOT come back to the reviewer next round as its own words.
+_SEEN = {"planner": False, "reviewer": False}
+_real_plan = pipeline.stage_plan
+
+
+def _watch_plan(c, feedback=None, log=None, findings=None, **kw):
+    if any(str(f).startswith("FROM THE HARNESS") for f in (feedback or [])):
+        _SEEN["planner"] = True
+    return _real_plan(c, feedback=feedback, log=log, findings=findings, **kw)
+
+
+CALLS.clear(); PROMPTS.clear()
+SCRIPT["designReviewAgent"] = [
+    {"thought": "needs a move", "tool": "verdict", "pass": False,
+     "issues": ["Add a [translate] step to position the lid"]}]
+SCRIPT["designPlannerAgent"] = [vary(PLAN, 11), vary(PLAN, 12), vary(PLAN, 13)]
+pipeline.stage_plan = _watch_plan
+try:
+    _c = pipeline.PipelineContext(brief="mug")
+    _c.requirements = {"part": "mug"}
+    _c.plan = json.loads(json.dumps(PLAN))
+    pipeline.stage_design_gate(_c, lambda *a, **k: None)
+finally:
+    pipeline.stage_plan = _real_plan
+check("the replan is told the action does not exist", _SEEN["planner"],
+      "the note is not wired into stage_design_gate's feedback")
+check("  ...and the reviewer is never shown it as its own objection",
+      not any("FROM THE HARNESS" in p for p in
+              PROMPTS.get("designReviewAgent", [])),
+      "the harness's words came back attributed to the reviewer")
+
+
+raise SystemExit(report(min_checks=101))
