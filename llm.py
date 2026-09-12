@@ -977,7 +977,13 @@ def format_state_for_prompt(state: dict | None) -> str:
     if bodies:
         lines.append(f"Bodies ({len(bodies)}):")
         for b in bodies:
-            bb    = b.get("bounding_box_mm", {})
+            # `or {}` rather than a default, because the add-in can send the
+            # key with a NULL value where the read failed — and `.get(k, {})`
+            # returns that None, which then raises on `.get("min")`. The same
+            # normalisation `check_geometry` already uses for a malformed
+            # `design_intent`, and the D0 rule applied to the formatter: a
+            # could-not-measure must not take the whole prompt down with it.
+            bb    = b.get("bounding_box_mm") or {}
             lo    = bb.get("min", [0, 0, 0])
             hi    = bb.get("max", [0, 0, 0])
             dims  = [f"{hi[i] - lo[i]:.1f}" for i in range(3)]

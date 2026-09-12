@@ -176,6 +176,20 @@ _body_line = llm.format_state_for_prompt({"bodies": [_full]})
 # Both halves of that one field, asserted separately: a reader needs the SIZE to
 # judge proportion and the POSITION to find an edge, and rendering either alone
 # was the defect.
+# A NULL bounding box must not take the whole prompt down. The add-in can send the
+# key with a null value where the read failed, and `.get(k, {})` hands that None
+# straight on to `.get("min")` — which raised on origin/main. The D0 rule applied
+# to the formatter: a could-not-measure is reported, never fatal.
+for _shape in ({}, {"bounding_box_mm": None},
+               {"bounding_box_mm": {"min": [0, 0, 0]}}):
+    try:
+        _ok = "BB" in llm.format_state_for_prompt(
+            {"bodies": [{"name": "X", **_shape}]})
+    except Exception as _exc:
+        _ok = f"raised {type(_exc).__name__}"
+    check(f"a body whose bounding box is {_shape or 'absent'} still renders",
+          _ok is True, str(_ok))
+
 check("the bounding box renders its SIZE",
       "42.0×44.0×95.0" in _body_line, _body_line[:300])
 check("  ...and WHERE IT IS, on all three axes",
@@ -1935,4 +1949,4 @@ for _mod, _fn in _SENDERS.items():
           "here instead of run")
 
 
-raise SystemExit(report(min_checks=457))
+raise SystemExit(report(min_checks=460))
