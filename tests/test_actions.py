@@ -8078,12 +8078,24 @@ check("  ...and names the four reviews have invented",
                              "[extrude_cylinder]", "[join]")))
 check("  ...and says a prose step is not a defect",
       "NOT a defect" in _RV)
-# THE BOUND, the convention the builder sheet sets at 55,000. This one is
-# small because it carries no planner notes (17,399 characters for the
-# catalog) and no slot detail: what the record shows a reviewer getting wrong
-# is what EXISTS, WHERE an action looks and what it ALREADY DOES, and those
-# are the three things here. Raise it deliberately, for an action added or a
-# fact the record shows is missing — not to fit prose.
-check("  ...and it stays small", len(_RV) < 8_000, f"{len(_RV):,}")
+# THE LIMITS, which is what every wrong verdict in the record turned on. A
+# purpose line says what an action is FOR; what it CANNOT do is in the note,
+# and several notes were rewritten specifically to LEAD with the limitation.
+# Both of 20260912_002353's wrong verdicts needed one — [cut_pocket] on a
+# front face, and filleting after [hinge] — and the second fact appears in no
+# purpose line at all.
+check("[cut_pocket] carries its top-face-only limit",
+      "and nowhere else" in _RV)
+check("[hinge] carries the order that stalled the first live hinge",
+      "BREAK BOTH PARTS' EDGES FIRST" in _RV)
+check("  ...and every action with a note has it",
+      all((a.planner_note or "") in _RV for a in fusion_actions.ACTIONS))
+# THE BOUND, the convention the builder sheet sets at 55,000. This view is
+# sent ONCE or twice a run, against that sheet's up-to-MAX_PHASE_BUILDER_STEPS
+# times, so the notes are affordable here in a way slot detail is not. Raised
+# from 8,000 to 26,000 on 2026-09-12 for the notes, deliberately and with two
+# live verdicts behind it — not to fit prose.
+check("  ...and it stays within the gate's budget", len(_RV) < 26_000,
+      f"{len(_RV):,}")
 
-raise SystemExit(report(min_checks=1034))
+raise SystemExit(report(min_checks=1037))

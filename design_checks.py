@@ -1248,31 +1248,52 @@ def _finish_after_hinge_findings(plan: dict | None) -> list[Finding]:
              else [s for s in steps if isinstance(s, str)]
              if isinstance(steps, list) else [])
     hinged: dict[str, int] = {}          # body name -> the [hinge] step
+    hinge_at: int | None = None          # the first [hinge] step, named or not
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        named = fusion_actions.actions_named(line)
-        if not named:
+        performs = fusion_actions.step_action(line)
+        if performs is None:
             continue
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
-        if named[0] == "hinge":
+        if performs == "hinge":
+            hinge_at = hinge_at or index
             for word in words:
                 hinged.setdefault(word, index)
             continue
-        if named[0] not in ("fillet_edges", "chamfer_edges"):
+        if performs not in ("fillet_edges", "chamfer_edges") or hinge_at is None:
             continue
-        for word in dict.fromkeys(words):
-            if word not in hinged:
-                continue
-            findings.append(Finding(
-                "D1",
-                f"step {index} breaks the edges of '{word}' after step "
-                f"{hinged[word]}'s [hinge] put knuckles on it. Break both "
-                f"parts' edges BEFORE [hinge]: afterwards the body's bounding "
-                f"box includes its knuckles and an 'all edges' fillet has to "
-                f"run round them, which is where the first live hinge's lid "
-                f"fillet failed four ways. The knuckles are cylinders round "
-                f"a bore and need no fillet of their own.",
-                blocking=False))
+        # ONE FINDING PER FILLET STEP, and the body name is used when the plan
+        # QUOTES one and dropped when it does not.
+        #
+        # THE NAMES WERE LOAD-BEARING AND SHOULD NOT HAVE BEEN. This read only
+        # quoted, capitalised tokens, so it went silent on a planner that
+        # writes "Fillet all outside vertical edges of Base" without quotes —
+        # which is what 20260912_002353's third plan did, on the very round it
+        # had just been told by the reviewer to move its fillets after the
+        # hinge. The check existed, the defect was there, and nothing spoke.
+        # Replayed over all 113 logged plans: the name-free form fires on
+        # every plan the quoted form did, adds the two it missed entirely
+        # (20260910_204238 and that run), and drops the duplicate finding a
+        # step naming three bodies used to produce — 34 findings become 25.
+        hit = next((w for w in dict.fromkeys(words) if w in hinged), None)
+        # A step that names a DIFFERENT body stays silent, the guard the
+        # quoted form already had: filleting a part the hinge never touched
+        # after the hinge is not this defect. What changes is the step that
+        # names NO body, which used to be silent for want of a quote rather
+        # than for want of a defect.
+        if hit is None and words:
+            continue
+        whose = f"the edges of '{hit}'" if hit else "edges"
+        after = hinged[hit] if hit else hinge_at
+        findings.append(Finding(
+            "D1",
+            f"step {index} breaks {whose} after step {after}'s [hinge] put "
+            f"knuckles on it. Break both parts' edges BEFORE [hinge]: "
+            f"afterwards the body's bounding box includes its knuckles and an "
+            f"'all edges' fillet has to run round them, which is where the "
+            f"first live hinge's lid fillet failed four ways. The knuckles "
+            f"are cylinders round a bore and need no fillet of their own.",
+            blocking=False))
     return findings
 
 

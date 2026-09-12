@@ -4161,4 +4161,23 @@ check("a trailing [hole] citing [hinge] is still geometry, so D1 speaks",
           "Enclosure", None) if f.code == "D1"])
 
 
-raise SystemExit(report(min_checks=823))
+# A PLANNER THAT DOES NOT QUOTE ITS BODY NAMES. 20260912_002353's third plan
+# wrote "Fillet all outside vertical edges of Base" — no quotes — on the very
+# round the reviewer had told it to move its fillets after the [hinge]. The
+# check existed, the defect was there, and it went silent for want of a quote.
+_UNQUOTED_HINGE = {"steps": [
+    "7. [hinge] Hinge Base Lid: knuckles, a bore and a free pin",
+    "8. [fillet_edges] Fillet all outside vertical edges of Base, R1"]}
+check("a fillet after [hinge] speaks even when no body name is quoted",
+      advisory(design_checks._finish_after_hinge_findings(_UNQUOTED_HINGE)))
+check("  ...one finding per fillet step, not one per body named",
+      len(design_checks._finish_after_hinge_findings({"steps": [
+          "7. [hinge] Hinge 'Base' to 'Lid', Ø4 pin",
+          "8. [fillet_edges] Fillet 'Base' and 'Lid' R1"]})) == 1)
+check("  ...and check_plan carries it",
+      any("after step 1's [hinge]" in f.text
+          for f in check_plan(_UNQUOTED_HINGE)),
+      "the unquoted case passes with the call deleted from check_plan")
+
+
+raise SystemExit(report(min_checks=826))

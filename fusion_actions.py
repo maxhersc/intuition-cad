@@ -465,13 +465,32 @@ def reviewer_view() -> str:
     this can go stale — the bargain `planner_view` and `PROPORTION_BANDS`
     already make. There is no new hand-maintained field.
 
-    NO PLANNER NOTES, and that is a size decision with a reason. The notes are
-    17,399 characters for the catalog and about 3,000 for a typical plan's own
-    actions, against 5,100 for everything here; none of the six wrong verdicts
-    in the record needed one, because each was wrong about what EXISTS, about
-    WHERE an action looks, or about what it ALREADY DOES, and those are what
-    this carries. Add them when a verdict is wrong in a way a note would have
-    answered, not before.
+    THE PLANNER NOTES ARE HERE, AND THEY WERE NOT AT FIRST. This shipped
+    without them on a size argument — 17,155 characters against 6,122 for
+    everything else — with the stated condition "add them when a verdict is
+    wrong in a way a note would have answered, not before". The first live run
+    on this view (20260912_002353) met that condition TWICE in two rounds, so
+    they are in:
+
+      - Round 1 asked for "[cut_pocket] (or [slot_cut]) on the Lid front face
+        (Y = 0)". `cut_pocket`'s PURPOSE says "into the top of a body" — the
+        fact was there and read straight past; its NOTE says "CUTS A RECTANGLE
+        DOWN INTO THE TOP FACE, and nowhere else" in capitals and routes to
+        [face_pocket]. The planner complied, `_pocket_reach_findings` blocked
+        the plan, and the round was spent.
+      - Round 2 asked to "move the [fillet_edges] steps to after the hinge",
+        which is the order the first live hinge stalled on. That fact is in
+        `hinge`'s note — "BREAK BOTH PARTS' EDGES FIRST" — and appears NOWHERE
+        in a purpose line, so this view could not have prevented it at all.
+
+    So the sizing rule this reversed is worth stating: a one-line purpose says
+    what an action IS FOR, and every wrong verdict here turned on what an
+    action CANNOT DO. Those live in the notes, which is also where this
+    project has been careful to put them — several notes were rewritten
+    specifically to LEAD with the limitation.
+
+    THE GATE NOW SEES WHAT THE PLANNER SAW, plus the two things the planner
+    does not need: the scope tag and the defaults. That is the shape to keep.
     """
     lines = [
         "These are the ONLY actions this system has. A plan step names one in "
@@ -496,6 +515,10 @@ def reviewer_view() -> str:
     for action in ACTIONS:
         lines.append(f"  [{action.id}] ({action_scope(action)}) "
                      f"{action.purpose}")
+        # THE LIMITS LIVE HERE, not in the purpose line — see the docstring
+        # for the two verdicts in 20260912_002353 that turned on exactly that.
+        if action.planner_note:
+            lines.append(f"      {action.planner_note}")
         applied = _applied_defaults(action)
         if applied:
             lines.append(f"      already applies: {applied}")
