@@ -10463,6 +10463,77 @@ ORDER backwards either. And whether a reviewer that can see the catalog gives
 better advice is a question for real runs; see below for what this round could
 and could not measure.
 
+## The first live run on the reviewer's catalog view — 20260912_002353
+
+The view above shipped WITHOUT the catalog's planner notes, on a size
+argument, with the condition stated in its own docstring: *add them when a
+verdict is wrong in a way a note would have answered, not before.* **The first
+live run met that condition in its first two gate rounds**, so this is the
+record of what a catalog-aware reviewer did and did not fix.
+
+Same brief as the PR #177 runs — *"Design a small hinged box with a lid that
+opens."* — on `nvidia/nemotron-3-super-120b-a12b` +no_think.
+`requirementsAgent` did not pause and chose 60 x 40 x 30, the size run C chose.
+
+### What the view fixed
+
+**No invented action, anywhere.** Across all three verdicts the reviewer named
+an action **7 times and every one exists** — `cut_pocket`, `slot_cut`,
+`face_pocket`, `fillet_edges`. The historical baseline is **6 of 36 mentions
+invented** across 104 verdicts. One run and small numbers, so read it as
+consistent-with rather than proof; what it does show is that the failure the
+view was built for did not occur.
+
+### What it did NOT fix, and why
+
+Both remaining failures turned on **what an action CANNOT do**, and a purpose
+line says what an action is FOR:
+
+| round | the verdict | where the fact lives |
+|---|---|---|
+| 1 | *"Add a [cut_pocket] (or [slot_cut]) on the Lid front face (Y = 0)"* | `cut_pocket`'s PURPOSE says "into the top of a body" — **in the view, and read straight past**. Its NOTE says "CUTS A RECTANGLE DOWN INTO THE TOP FACE, **and nowhere else**" and routes to `[face_pocket]`. |
+| 2 | *"Move the [fillet_edges] steps to after the hinge"* | `hinge`'s NOTE — "BREAK BOTH PARTS' EDGES FIRST". **No purpose line states it**, so the view could not have prevented it at all. |
+
+That second row is the sharper one: the fact was not weakly present, it was
+absent. So the notes are in, the view is 23,522 characters — about the size of
+`planner_view` — and the rule to keep is **the gate sees what the planner saw,
+plus the scope tag and the defaults the planner does not need**.
+
+### The loop closed once, and cost a round each time
+
+Round 1's wrong remedy is the shape this whole file is about, and it ran to
+completion inside one run:
+
+1. the reviewer asks for `[cut_pocket]` on a front face;
+2. **the planner complies** — plan 2's step 6, verbatim;
+3. `_pocket_reach_findings` **BLOCKS** it;
+4. the measured finding reaches the reviewer, and **round 2 corrects itself** —
+   *"Replace it with a [face_pocket]"*, which is right.
+
+So the arithmetic does recover from the reviewer's bad advice, and the price
+is one full gate round at the 138-700 s a planner call this file measures.
+That is the argument for the reviewer being right the first time rather than
+for the backstop being enough.
+
+### And the backstop was SILENT on the advisory half
+
+Round 2's other instruction — fillet after `[hinge]` — was also complied with,
+in plan 3, and `_finish_after_hinge_findings` **said nothing**. It read only
+QUOTED, capitalised body names, and that plan writes `Fillet all outside
+vertical edges of Base` with no quotes. The check existed, the defect was
+there, and it went silent on the one round it was written for.
+
+It now speaks when a step names **no** body and stays silent when it names a
+**different** one — PR #177's guard kept, since filleting a part the hinge
+never touched is not this defect. Replayed over all 113 logged plans: **24
+findings across the 5 hinged-box runs**, adding this one, and the duplicate
+finding a step naming three bodies used to produce is gone.
+
+**The general lesson is the one this file keeps paying for**: a check that
+depends on a formatting convention the planner is never told to follow is a
+check that fires only when the planner happens to cooperate. Quoted names are
+a convention, not a contract.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
