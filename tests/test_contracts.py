@@ -145,7 +145,13 @@ _full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
          "max_overhang_deg": 52.5, "disjoint_lumps": 2,
          "tangent_edges": 6}
 _shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
-          "bounding_box_mm": "42.0", "face_count": "7 faces",
+          # THE POSITION, not a number that appears by coincidence. "42.0" is
+          # max[1] AND dims[0] here, so the old probe passed whether or not the
+          # box's placement was rendered at all — and for a long time it was
+          # not, which is what left 20260912_133121's builder hunting corner
+          # edges at (0,0)..(80,60) on a block centred on the origin. Only the
+          # position rendering can produce "x -1.0..41.0".
+          "bounding_box_mm": "x -1.0..41.0", "face_count": "7 faces",
           "edge_count": "19 edges", "bbox_fill": "43.2%",
           "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
           "top_opening_mm2": "2463", "through_holes": "1 hole",
@@ -167,6 +173,15 @@ _DESCRIPTIVE = {"name", "volume_cm3", "is_solid", "bounding_box_mm",
 check("the descriptive set is a strict subset of what is emitted",
       _DESCRIPTIVE < _emitted, sorted(_DESCRIPTIVE - _emitted))
 _body_line = llm.format_state_for_prompt({"bodies": [_full]})
+# Both halves of that one field, asserted separately: a reader needs the SIZE to
+# judge proportion and the POSITION to find an edge, and rendering either alone
+# was the defect.
+check("the bounding box renders its SIZE",
+      "42.0×44.0×95.0" in _body_line, _body_line[:300])
+check("  ...and WHERE IT IS, on all three axes",
+      all(a in _body_line for a in
+          ("x -1.0..41.0", "y -2.0..42.0", "z 0.0..95.0")),
+      _body_line[:300])
 for _field, _want in sorted(_shown.items()):
     check(f"`{_field}` is printed", _want in _body_line, _body_line[:400])
     check(f"  ...and something downstream is told to read `{_field}`",
@@ -1920,4 +1935,4 @@ for _mod, _fn in _SENDERS.items():
           "here instead of run")
 
 
-raise SystemExit(report(min_checks=455))
+raise SystemExit(report(min_checks=457))

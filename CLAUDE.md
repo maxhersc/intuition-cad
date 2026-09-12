@@ -8924,6 +8924,55 @@ assertions it was written for; and dropping the arity guard was **MISSED**
 until a case with exactly two arguments existed, because every other snippet in
 the section had either one argument or four.
 
+### The state said how BIG every body was and never WHERE — 20260912_133121
+
+Found live, in the run made to test the fix above. Its step 5 is
+`[fillet_edges] Fillet the four exterior vertical edges of 'Base'`, and the
+builder's own thought says why it hand-wrote it: *"The fillet_edges action does
+not support selecting only exterior vertical edges, so we write a script to..."*
+— the third capability gap below, stated in the first person. Both attempts then
+failed, and the reason is a separate defect:
+
+    if (abs(x-0) < tol or abs(x-80) < tol) and (abs(y-0) < tol or abs(y-60) < tol):
+    ...
+    Exception: Expected 4 edges, found 0
+
+It hunted for corner edges at `(0,0)..(80,60)`, read off the plan's
+`length base_length, width base_width`. `extrude_rectangle` **centres its block
+on the origin**, so they are at `(±40, ±30)`. Two steps, both found zero, and
+five consecutive failures then stalled the build before it ever reached
+`[hinge]`.
+
+**Nothing anywhere in the state could have told it.** The add-in exports
+`bounding_box_mm` as `{min, max}` — the full extents — and
+`format_state_for_prompt` rendered `BB 80.0×60.0×43.0 mm`, the SIZE, throwing the
+position away. So the one number every hand-written script needs in order to
+find an edge, a face or a position was exported, and half of it was dropped on
+the way to the prompt.
+
+That is the `top_opening_mm2` failure in its worst form. There, a field the
+reviewers were told to read was never printed. Here the field IS printed and
+**half of it is discarded**, which is why the derived key sweep in
+`test_contracts` never noticed: `bounding_box_mm` is in the required set, it is
+rendered, and the probe for it was the string `"42.0"` — which in that fixture is
+`max[1]` AND `dims[0]`, so it matched whether or not the placement was rendered
+at all. The probe is `"x -1.0..41.0"` now, which only the position can produce,
+and both halves are asserted separately: a reader needs the SIZE to judge
+proportion and the POSITION to find an edge, and rendering either alone was the
+defect.
+
+The line now reads `BB 80.0×60.0×43.0 mm at x -40.0..40.0  y -30.0..30.0
+z 0.0..43.0`, and both cheatsheets say to read min/max for where the body is
+rather than guessing a corner from the sizes that were asked for. It is the
+`run_script` path that needs it, so it goes in the fundamentals — which put the
+builder sheet 57 over its bound, and the paragraph was folded into the
+`Read sizes` line it supersedes rather than raising the bound a second time in
+one change.
+
+One trap worth keeping: the first version named the local `span`, which is
+already taken by `base_span_mm` twenty-six lines further down, and the state
+rendered `BB 80.0×60.0×43.0 mm at 80.0`. It is `extents` now.
+
 ### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
 
 Asked separately from the 10x bug: `geometryAgent` takes the large majority of

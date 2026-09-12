@@ -981,6 +981,26 @@ def format_state_for_prompt(state: dict | None) -> str:
             lo    = bb.get("min", [0, 0, 0])
             hi    = bb.get("max", [0, 0, 0])
             dims  = [f"{hi[i] - lo[i]:.1f}" for i in range(3)]
+            # WHERE THE BODY IS, not only how big it is. The add-in exports the
+            # bounding box as {min, max} and this rendered only the SIZE, which
+            # threw the position away — so nothing in the whole state said where
+            # a body actually sits. `extrude_rectangle` centres its block on the
+            # origin, and 20260912_133121's builder read "length base_length,
+            # width base_width" off the plan, hunted for corner edges at
+            # (0,0)..(80,60), and found ZERO twice in a row; they are at
+            # (±40,±30). The same shape cost 20260825_231559 a fillet step,
+            # which searched a mug for edges near points it had placed wrongly
+            # and reported "No edges found near attachment points".
+            #
+            # Every hand-written script that has to find an edge, a face or a
+            # position needs this, and `run_script` is the ordinary path. It is
+            # the `top_opening_mm2` failure in its worst form: not a field the
+            # formatter forgot, but half of a field it prints.
+            # NOT `span` — that name is taken by base_span_mm a few lines down,
+            # and the first version of this shadowed it and rendered "80.0".
+            extents = "  ".join(
+                f"{ax} {lo[i]:.1f}..{hi[i]:.1f}"
+                for i, ax in enumerate("xyz"))
             solid = "solid" if b.get("is_solid") else "surface"
             # bbox_fill and base_footprint are what make "is it the right
             # shape?" and "can it stand?" answerable from state alone — a
@@ -1096,7 +1116,7 @@ def format_state_for_prompt(state: dict | None) -> str:
             lines.append(
                 f"  • {b.get('name', '?')} ({solid}): "
                 f"{b.get('volume_cm3', 0):.2f} cm³  "
-                f"BB {dims[0]}×{dims[1]}×{dims[2]} mm  "
+                f"BB {dims[0]}×{dims[1]}×{dims[2]} mm at {extents}  "
                 f"{b.get('face_count', 0)} faces / {b.get('edge_count', 0)} edges"
                 f"{extra}{where}"
             )

@@ -816,6 +816,11 @@ Reading bounding-box dimensions from the state:
   depth  = bounding_box_mm.max[1] - bounding_box_mm.min[1]
   height = bounding_box_mm.max[2] - bounding_box_mm.min[2]
 
+AND READ min/max FOR WHERE THE BODY IS, not only how big it is.  A block drawn
+centred on the origin spans x -40..40, y -30..30 — NOT 0..80, 0..60.  Never
+guess a corner from the dimensions you asked for: one build hunted for corner
+edges at (0,0)..(80,60) twice and found zero both times.
+
 Two fields tell you the SHAPE, which a bounding box cannot — a mug and a cone
 can share an envelope:
   bbox_fill            fraction of its own bounding box the body fills.

@@ -1015,7 +1015,11 @@ DESIGN STATE (returned after every run_script / get_state)
                "profile_areas_mm2": [1686.44]}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
-Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
+min/max give SIZE and POSITION both: width = max[0]-min[0], and where it IS is
+min/max themselves — the state prints `BB ... at x -40.0..40.0 ...`. Body-makers
+CENTRE on the origin: an 80x60 block spans x -40..40, NOT 0..80. Never guess a
+corner from sizes you asked for — a build hunted edges at (0,0)..(80,60) twice
+and found zero.
 
 Four fields tell you the SHAPE, which the bounding box cannot — a mug and a
 cone can share an envelope:
