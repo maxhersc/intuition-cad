@@ -8808,6 +8808,16 @@ hand-written, read `body_height`, multiplied by ten **entirely correctly**, and
 landed at z=300. Read the lid script on its own and there is nothing wrong with
 it.
 
+**PROVED BY REPLAY, not by reading.** Step 57's arithmetic run against both
+tables: on step 54's table it gives a plane at z=300 and a 596 x 398 rectangle
+extruded 20 — the observed body, to the millimetre — and on step 09's it gives a
+plane at z=30 and a 59.6 x 39.8 rectangle extruded 2, which is exactly the lid
+the plan asked for. So that script is correct in every respect and the only
+defect in the run is the table. It is also, incidentally, the clearest evidence
+for the fourth capability gap below: what it hand-writes is a rectangle inset
+0.2 on three sides and FLUSH at the back for the hinge, which is the one thing
+`extrude_rectangle` cannot express.
+
 **Every existing check was blind to it, each for its own reason**, and the
 reasons are worth keeping because they are what scopes the new one:
 `_raw_dimension_values` is scoped to the distance and angle SINKS and `add` is
