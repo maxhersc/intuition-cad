@@ -1201,15 +1201,18 @@ def _joint_order_findings(plan: dict | None) -> list[Finding]:
     filed = False
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        named = set(fusion_actions.actions_named(line))
-        if "make_component" in named:
+        # WHAT THE STEP PERFORMS, never every action it mentions — see
+        # `fusion_actions.step_action`. A joint step routinely cites the
+        # [hinge] that built its axis, and a filing step can cite the
+        # [fillet_edges] pass it has to follow.
+        performs = fusion_actions.step_action(line)
+        if performs == "make_component":
             filed = True
             continue
-        early = sorted(named & {"joint", "joint_limit"})
-        if early and not filed:
+        if performs in ("joint", "joint_limit") and not filed:
             findings.append(Finding(
                 "D9",
-                f"step {index} is a [{early[0]}] before any part is filed. A "
+                f"step {index} is a [{performs}] before any part is filed. A "
                 f"joint connects two COMPONENTS, and every part is still a loose "
                 f"body in the root until a [make_component] step files it — so "
                 f"this step cannot run. File the parts first, then joint them, "
@@ -1306,10 +1309,17 @@ def _pivot_findings(plan: dict | None) -> list[Finding]:
     lines = ([steps] if isinstance(steps, str)
              else [s for s in steps if isinstance(s, str)]
              if isinstance(steps, list) else [])
+    # THE TRIGGER READS WHAT EACH STEP PERFORMS and the SILENCER reads every
+    # action mentioned. The asymmetry is deliberate and both halves point the
+    # same way: a step that merely cites [joint] must not be read as stating
+    # one, while a plan that mentions a pivot-builder anywhere is given the
+    # benefit of the doubt, because going quiet costs a note and firing
+    # wrongly costs a correct plan a round.
+    performs = [fusion_actions.step_action(line) for line in lines]
     named = [set(fusion_actions.actions_named(line)) for line in lines]
-    revolute = [index for index, (line, acts) in
-                enumerate(zip(lines, named), start=1)
-                if "joint" in acts and re.search(r"\brevolute\b", line, re.I)]
+    revolute = [index for index, (line, act) in
+                enumerate(zip(lines, performs), start=1)
+                if act == "joint" and re.search(r"\brevolute\b", line, re.I)]
     if not revolute or any(_PIVOT_ACTIONS & acts for acts in named):
         return []
     return [Finding(
@@ -1446,23 +1456,27 @@ def _ring_on_square_findings(plan: dict | None) -> list[Finding]:
     square: dict[str, tuple[int, str]] = {}     # name -> (step, maker action)
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        named = set(fusion_actions.actions_named(line))
-        if not named:
+        # WHAT THE STEP PERFORMS. This finding BLOCKS, so reading a mention
+        # as a use is the worst shape it could have: the remedy it prints is
+        # "use an [extrude_rectangle] lip instead", and a plan that takes that
+        # advice and says why ("[groove] cannot follow a rectangular edge")
+        # would be blocked by the very check that asked for it.
+        performs = fusion_actions.step_action(line)
+        if performs is None:
             continue
         words = [w for w in re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
                  if w.lower() not in not_bodies]
         results = [m.group(1) or m.group(2)
                    for m in _STEP_RESULT.finditer(line)]
-        on_ring = sorted(named & rings)
-        if on_ring:
+        if performs in rings:
             for word in dict.fromkeys(words):
                 if word in square:
                     made_at, maker = square[word]
                     findings.append(Finding(
                         "D9",
-                        f"step {index} runs [{on_ring[0]}] on '{word}', which "
+                        f"step {index} runs [{performs}] on '{word}', which "
                         f"step {made_at} made with [{maker}] — a body with "
-                        f"flat sides. [{on_ring[0]}] turns its feature about "
+                        f"flat sides. [{performs}] turns its feature about "
                         f"the Z axis at the body's diameter, so on this body "
                         f"it cuts arcs through the corners and never follows "
                         f"an edge. Use it only on a solid of revolution. A lid "
@@ -1472,14 +1486,13 @@ def _ring_on_square_findings(plan: dict | None) -> list[Finding]:
                         f"and joined to it with [combine].",
                         blocking=True))
             continue
-        makers = sorted(named & _SQUARE_MAKERS)
-        if makers and not (named - _SQUARE_MAKERS - {"combine"}):
+        if performs in _SQUARE_MAKERS:
             # Only the name the step says it PRODUCES ("-> solid 'Box'"). A
             # maker step that quotes a neighbour ("a foot block under 'Mug'")
             # without stating a result would otherwise mark the neighbour
             # square, and a later band round a revolved mug would be refused.
             for word in results:
-                square[word] = (index, makers[0])
+                square[word] = (index, performs)
             continue
         inputs = [w for w in words if w not in results]
         for word in results:
@@ -1525,7 +1538,10 @@ def _pocket_reach_findings(plan: dict | None) -> list[Finding]:
              if isinstance(steps, list) else [])
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        if "cut_pocket" not in fusion_actions.actions_named(line):
+        # WHAT THE STEP PERFORMS. Blocking, and its own remedy is "use
+        # [face_pocket]" — so a step that does exactly that and names the
+        # action it rejected would otherwise be blocked for complying.
+        if fusion_actions.step_action(line) != "cut_pocket":
             continue
         face = _POCKET_OTHER_FACE.search(line)
         round_ = _POCKET_ROUND.search(line)
@@ -1614,15 +1630,17 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
     blocks: dict[str, tuple[int, str, float]] = {}  # name -> step, maker, height
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        named = set(fusion_actions.actions_named(line))
-        if not named:
+        # WHAT THE STEP PERFORMS, never every action it mentions — see
+        # `fusion_actions.step_action`.
+        performs = fusion_actions.step_action(line)
+        if performs is None:
             continue
+        named = {performs}
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
-        pocket = sorted(named & {"cut_pocket", "face_pocket"})
         # A [face_pocket] in a SIDE is measured against the block's width,
         # not its height, so only the top and the underside are judged.
-        if pocket and (pocket[0] == "cut_pocket"
-                       or _TOP_OR_BOTTOM.search(line)):
+        if performs in ("cut_pocket", "face_pocket") and (
+                performs == "cut_pocket" or _TOP_OR_BOTTOM.search(line)):
             depth_match = _DEPTH_TERM.search(line)
             depth = value(depth_match.group(1) if depth_match else third(line))
             for word in dict.fromkeys(words):
@@ -1632,10 +1650,10 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
                 if depth >= height - 0.01:
                     findings.append(Finding(
                         "D9",
-                        f"step {index} cuts a {depth:g} mm [{pocket[0]}] into "
+                        f"step {index} cuts a {depth:g} mm [{performs}] into "
                         f"'{word}', which step {made_at} made {height:g} mm "
                         f"thick with [{maker}] — so it goes clean through, "
-                        f"and [{pocket[0]}] refuses that: a pocket is blind. "
+                        f"and [{performs}] refuses that: a pocket is blind. "
                         f"If the opening is meant to go through (a frame, a "
                         f"window, a rim round an open middle), make the "
                         f"opening its own [extrude_rectangle] body standing "
@@ -1712,7 +1730,11 @@ def plan_bodies(plan: dict | None) -> list[str]:
     not_bodies = _slot_value_words()
     out: list[str] = []
     for line in lines:
-        if not (set(fusion_actions.actions_named(line)) & makers):
+        # WHAT THE STEP PERFORMS: a step that merely cites a maker ("joint the
+        # parts [extrude_rectangle] built") makes no body, and listing its
+        # quoted names as pieces would tell the builder to expect solids the
+        # plan never asked for.
+        if fusion_actions.step_action(line) not in makers:
             continue
         for word in re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line):
             if word.lower() in not_bodies or word in out:
@@ -1839,8 +1861,9 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
 
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
-        named = set(fusion_actions.actions_named(line))
-        if not named or not (named & consumers) or (named & makers):
+        # WHAT THE STEP PERFORMS, never every action it mentions.
+        performs = fusion_actions.step_action(line)
+        if performs not in consumers:
             continue
         elsewhere = "\n".join(lines[:index - 1] + lines[index:])
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
@@ -2116,8 +2139,16 @@ def _action_findings(plan: dict | None) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[str] = set()
     for line in lines:
-        for action_id in fusion_actions.actions_named(line):
-            if (action_id in seen or action_id == fusion_actions.MANUAL_MARKER
+        # THE ACTION THE STEP RUNS, not one it mentions. This BLOCKS, so a
+        # plan naming a rejected action to say it is NOT using it ("no
+        # [translate] action exists, so the lid is built at base_z_mm")
+        # must not be refused for the mention. Measured before scoping it:
+        # all 4 invented actions in the logged record are their step's own
+        # first marker, and none appears only in a later position, so this
+        # gives up nothing the record can show.
+        for action_id in [fusion_actions.step_action(line)]:
+            if (action_id is None or action_id in seen
+                    or action_id == fusion_actions.MANUAL_MARKER
                     or fusion_actions.get(action_id) is not None):
                 continue
             seen.add(action_id)
@@ -3367,9 +3398,12 @@ _GEOMETRY_PROSE = re.compile(
 
 def _assembly_only(line: str) -> bool:
     """A step that files, joints or bounds parts and puts no material down."""
-    named = set(fusion_actions.actions_named(line))
-    if named:
-        return named <= _moves_no_material()
+    # WHAT THE STEP PERFORMS. Reading every mention made 20260911_152344's
+    # trailing "[joint] ... (as generated by the [hinge] action)" look like a
+    # step that puts material down, so the D1 note below stopped skipping it.
+    performs = fusion_actions.step_action(line)
+    if performs is not None:
+        return performs in _moves_no_material()
     return bool(_ASSEMBLY_PROSE.search(line)) and not _GEOMETRY_PROSE.search(line)
 
 
@@ -3396,8 +3430,8 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     # trailing [hinge] is skipped like a filing step.
     lines = steps.strip().splitlines()
     while len(lines) > 1 and (_assembly_only(lines[-1])
-                              or "hinge" in fusion_actions.actions_named(
-                                  lines[-1])):
+                              or fusion_actions.step_action(lines[-1])
+                              == "hinge"):
         lines.pop()
 
     if not _FINISHING.search(steps):
@@ -4392,7 +4426,11 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
              else [s for s in steps if isinstance(s, str)]
              if isinstance(steps, list) else [])
     for line in lines:
-        wanted.update(fusion_actions.actions_named(line))
+        # WHAT EACH STEP PERFORMS: a plan that merely cites [make_component]
+        # while filing nothing has not declared an assembly, and reading the
+        # mention as a declaration reports a single-piece part as an
+        # undivided lump.
+        wanted.add(fusion_actions.step_action(line))
     if not ({"make_component", "joint"} & wanted):
         return []
 
