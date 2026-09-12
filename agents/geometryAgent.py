@@ -212,6 +212,15 @@ that exact line — and Fusion reported success, so nothing caught it.
 createByReal(360) as an angle is 360 RADIANS — 57 revolutions, not one.
 createByReal is only correct for a UNITLESS COUNT, such as a pattern quantity.
 
+A USER PARAMETER'S 'mm' ARGUMENT ONLY SETS HOW IT IS DISPLAYED. It converts
+nothing, so createByReal is still centimetres there:
+  WRONG:  params.add('body_height', adsk.core.ValueInput.createByReal(30), 'mm', '')
+  RIGHT:  params.add('body_height', val_mm(30), 'mm', '')
+The WRONG line stores 300 mm, and the state prints it back as '300.00 mm' — a
+faithful report of the wrong number, so nothing downstream catches it and every
+later step that reads the parameter builds ten times too big. Use
+[user_parameters] rather than writing this by hand: it reads every value back.
+
 EACH run_script RUNS IN A FRESH NAMESPACE. Nothing you assign survives into
 your next script — only the names above are pre-injected, plus whatever is now
 in the Fusion DOCUMENT. So do not reach for a variable from an earlier step:

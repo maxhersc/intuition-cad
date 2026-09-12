@@ -1360,7 +1360,20 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # `unknown_action` when the catalog can build it — so a new action is the one
 # thing that must grow this sheet. Its purpose line was cut to 76 characters
 # first; the sheet was 61 over.
-check("  ...and it is worth having", len(_straight) < 55_000,
+# Raised to 55,500 on 2026-09-12, by 500, for the sixth silent-10x route: a
+# user parameter whose `units` argument is 'mm' while its value is a
+# createByReal, which Fusion reads as centimetres. 20260912_013504 wrote nine of
+# those in one hand-written script, and the run ended with a right-sized box
+# under a ten-times lid whose own script contained no mistake at all.
+#
+# It has to be a FUNDAMENTAL rather than a <<recipe:user_parameters>> line, and
+# that is the same argument PR #175 already made for the sibling `.value` rule
+# one paragraph up: a plan that MARKS the action is the plan whose recipe gets
+# trimmed, and it is exactly the plan whose builder may still hand-write the
+# table on a rebuild. That is not hypothetical — in the run above, step 09 used
+# the catalog action and step 54 hand-wrote all nine parameters anyway.
+# Cut from 13 lines to 9 first; the sheet was still 245 over.
+check("  ...and it is worth having", len(_straight) < 55_500,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",

@@ -26,6 +26,7 @@ import collections
 import concurrent.futures
 import difflib
 import json
+import math
 import os
 import re
 import shutil
@@ -1300,6 +1301,56 @@ _DISTANCE_ATTRS = frozenset({
 #: Same, for angles. createByReal takes RADIANS here — createByReal(360) is 57
 #: revolutions — which both cheatsheets already warn about in prose.
 _ANGLE_SINKS = frozenset({"setAngleExtent", "setAngleValue"})
+
+#: The two Fusion members that take a `ValueInput` AND a `units: str` beside it.
+#: Read out of a real surface table (Fusion 2704.1.53, 23,268 members): a scan
+#: for a signature carrying both returns EXACTLY these two, and nothing else in
+#: the whole API. The int is where the ValueInput sits; the units string is the
+#: argument after it.
+#:
+#:   fusion.UserParameters.add(name, value: ValueInput, units: str, comment: str)
+#:   fusion.CustomFeatureInput.addCustomParameter(
+#:       id, label, value: ValueInput, units: str, isVisible: bool = True)
+#:
+#: Hand-written rather than read from the table at import, the choice
+#: `_DISTANCE_SINKS` already makes: the generated table is gitignored, so it is
+#: ABSENT on a fresh clone, and a check that goes quiet without it would be
+#: silent in the ordinary case. `test_preflight` asserts this list against the
+#: table WHEN one is present, so the two statements of the fact cannot drift.
+_UNIT_DECLARING_VALUE_SLOTS = {"add": 1, "addCustomParameter": 2}
+
+#: How many parameters one objection names before it says "and N more". Bounded
+#: for the same reason the objection is grouped at all: the whole message has to
+#: survive `_condense_error`'s front-truncation at `ERROR_PREVIEW_CHARS`.
+_UNIT_OBJECTION_NAMES = 4
+
+#: How many of the DECLARED unit there are in one INTERNAL unit. Fusion's
+#: internal length is the centimetre and its internal angle the radian, so a
+#: `createByReal` literal is already correct for `cm` and for `rad` and for a
+#: unitless parameter — those are silent. Anything not listed is silent too: a
+#: unit string this does not recognise could be mass, time or temperature, and
+#: guessing at a factor would be worse than saying nothing.
+_UNITS_PER_INTERNAL: dict[str, tuple[str, float]] = {
+    # length, per centimetre
+    "mm": ("length", 10.0), "millimeter": ("length", 10.0),
+    "millimeters": ("length", 10.0), "millimetre": ("length", 10.0),
+    "millimetres": ("length", 10.0),
+    "cm": ("length", 1.0), "centimeter": ("length", 1.0),
+    "centimeters": ("length", 1.0), "centimetre": ("length", 1.0),
+    "centimetres": ("length", 1.0),
+    "m": ("length", 0.01), "meter": ("length", 0.01),
+    "meters": ("length", 0.01), "metre": ("length", 0.01),
+    "metres": ("length", 0.01),
+    "in": ("length", 1.0 / 2.54), "inch": ("length", 1.0 / 2.54),
+    "inches": ("length", 1.0 / 2.54),
+    "ft": ("length", 1.0 / 30.48), "foot": ("length", 1.0 / 30.48),
+    "feet": ("length", 1.0 / 30.48),
+    # angle, per radian
+    "deg": ("angle", 180.0 / math.pi), "degree": ("angle", 180.0 / math.pi),
+    "degrees": ("angle", 180.0 / math.pi),
+    "rad": ("angle", 1.0), "radian": ("angle", 1.0),
+    "radians": ("angle", 1.0),
+}
 
 #: Fusion API members that are PROPERTIES, not methods. Calling one raises
 #: `TypeError: '<X>' object is not callable`, which names the type the property
@@ -2611,6 +2662,113 @@ def _raw_dimension_values(tree: ast.AST) -> list[str]:
     return problems
 
 
+def _unit_declared_raw_value(tree: ast.AST) -> list[str]:
+    """`createByReal(<literal>)` in a parameter whose `units` argument says mm.
+
+    THE SIXTH SILENT 10x ERROR, and the most expensive shape of it yet, because
+    what it gets wrong is not one feature but the PARAMETER TABLE every later
+    step reads.
+
+    `20260912_013504` step 54 wrote nine of these:
+
+        params.add('body_length', adsk.core.ValueInput.createByReal(60),
+                   'mm', 'Outer length of the box body along X')
+
+    `createByReal` takes Fusion's INTERNAL CENTIMETRES and the `'mm'` argument
+    only sets how the parameter is DISPLAYED — it converts nothing. So the
+    parameter came out 60 cm, Fusion reported success, and the state then
+    printed it back as `600.00 mm`, which is a faithful report of the wrong
+    number. `body_height` became 300, `hinge_pin_dia` became 40.
+
+    Every check that already exists was blind to it, and each for its own
+    reason. `_raw_dimension_values` is scoped to the distance and angle SINKS
+    and `add` is not one of them. `_literal_in_typed_slot` wants a bare number
+    in a slot the API names a length, and this slot is named `value` and holds
+    a real `ValueInput`. `_millimetres_into_raw_sink` does treat `createByReal`
+    as a sink, but only fires on a value PROVABLY millimetres — a parameter's
+    own `.value * 10`, or a name the script hands to a helper — and a bare
+    literal is neither.
+
+    It is also the one route whose damage outlives its own step. The body was
+    built by a catalog action from literal slot values and came out correctly
+    60 x 40 x 30; the lid was built by a hand-written script that read
+    `body_height` and correctly multiplied by ten, and landed at z=300. So the
+    run ended with a right-sized box under a ten-times lid, and the script that
+    built the lid contains no mistake at all.
+
+    THE CLAIM IS CERTAIN RATHER THAN HEURISTIC. The units argument states, in
+    the author's own hand, which unit they believe they are writing; Fusion
+    honours it for display and not for the value. A literal paired with a
+    declared unit that is not the internal one is therefore provably not the
+    number that was meant, and the factor is exact. Silent for `cm`, for `rad`
+    and for a unitless parameter, since `createByReal` is already right there —
+    which is the unitless-count case `_raw_dimension_values` is careful about,
+    met again one member over.
+
+    LITERALS ONLY, the bargain `_literal_in_typed_slot` makes: a variable or a
+    computed value may legitimately already be in centimetres.
+    """
+    # ONE OBJECTION PER (member, unit), naming every parameter it reached —
+    # the rule `_double_conversions` already follows, and here it is load
+    # bearing rather than tidy. A parameter table is written in one call, so
+    # this fires nine times on the observed script; nine near-identical bullets
+    # run past `ERROR_PREVIEW_CHARS`, and `_condense_error` truncates from the
+    # FRONT (a Fusion traceback carries its meaning at the end, and a harness
+    # message carries it at the start). The builder would be handed the tail of
+    # the last bullet and none of the diagnosis — which is exactly what growing
+    # the catalog did to the unknown-action message.
+    grouped: dict[tuple[str, str, str, float], list[tuple[str, float]]] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        idx = _UNIT_DECLARING_VALUE_SLOTS.get(node.func.attr)
+        if idx is None or len(node.args) <= idx + 1:
+            continue
+        value = _raw_value_input(node.args[idx])
+        if value is None:
+            continue
+        unit_node = node.args[idx + 1]
+        if not (isinstance(unit_node, ast.Constant)
+                and isinstance(unit_node.value, str)):
+            continue
+        declared = unit_node.value.strip()
+        kind_factor = _UNITS_PER_INTERNAL.get(declared.lower())
+        if kind_factor is None:
+            continue
+        kind, per_internal = kind_factor
+        if abs(per_internal - 1.0) < 1e-12:
+            continue                      # cm, or rad — createByReal is right
+        # Name the parameter when the call says what it is: the objection is
+        # about entries in a table, and "which ones" is most of the fix.
+        name = ""
+        if node.args and isinstance(node.args[0], ast.Constant) \
+                and isinstance(node.args[0].value, str):
+            name = node.args[0].value
+        grouped.setdefault(
+            (node.func.attr, declared, kind, per_internal), []).append((name, value))
+
+    problems = []
+    for (member, declared, kind, per_internal), found in grouped.items():
+        internal = "CENTIMETRES" if kind == "length" else "RADIANS"
+        helper = "val_mm" if kind == "length" else "val_deg"
+        shown = found[:_UNIT_OBJECTION_NAMES]
+        listed = ", ".join(
+            f"{n or '?'} {v:g}->{v * per_internal:g}" for n, v in shown)
+        if len(found) > len(shown):
+            listed += f", and {len(found) - len(shown)} more"
+        first, value = found[0]
+        problems.append(
+            f"`{member}(... createByReal(N), '{declared}' ...)` stores "
+            f"{per_internal:g}x what was written — createByReal takes Fusion's "
+            f"INTERNAL {internal}, and the '{declared}' argument only sets how "
+            f"the parameter is DISPLAYED, converting nothing. "
+            f"{len(found)} parameter(s) in {declared}: {listed}. "
+            f"Write {helper}({value:g}) for {value:g} {declared}. Fusion "
+            f"reports success, so nothing downstream catches it."
+        )
+    return problems
+
+
 def _unescape_newlines(script: str) -> str:
     """A script that arrived with its newlines still written as `\\n`."""
     return (script.replace("\\r\\n", "\n")
@@ -2771,6 +2929,7 @@ def check_script(script: str) -> str | None:
     problems += _parameter_value_into_helper(tree)
     problems += _millimetres_into_raw_sink(tree)
     problems += _raw_dimension_values(tree)
+    problems += _unit_declared_raw_value(tree)
     problems += _list_for_object_collection(tree)
     problems += _properties_called(tree)
     problems += _unknown_adsk_members(tree)
