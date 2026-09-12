@@ -71,6 +71,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 """
 
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -1933,6 +1934,70 @@ def _gate_history_block(previous_plan: dict | None,
     return "\n\n".join(lines)
 
 
+def _invented_action_note(issues: list[str]) -> list[str]:
+    """The harness answering a review that asks for an action this system lacks.
+
+    `reviewer_view` tells the gate what exists; this is what happens when it
+    asks anyway, and by this project's own rule the prompt alone is not
+    enforcement. Measured over the 104 designReviewAgent verdicts in the
+    record: a verdict names an action 36 times and 6 of those name one that
+    does not exist — [translate] twice, [cylinder] twice, [extrude_cylinder],
+    [join]. 20260910_204238's gate asked for [translate] twice and [cylinder]
+    once, and the planner answered with a [manual] step.
+
+    THE COST OF THE INVENTION IS PAID BY THE PLANNER, WHICH IS WHY THIS EXISTS.
+    The planner follows the advice, `_action_findings` then BLOCKS the plan for
+    naming an action that is not real, and the round is spent — at the 138-700 s
+    a planner call this file measures — on a defect the reviewer introduced.
+
+    IT CAN NEVER ADD A ROUND. It reads the issue list, and an issue list is
+    only non-empty on a round that is already going to rework, so the note
+    travels with a replan that was happening anyway; `passed` is computed
+    before this and never sees it.
+
+    CERTAIN, not a vocabulary guess: `fusion_actions.get` either has the id or
+    does not. That is `_action_findings`' own footing, applied to the stage
+    that suggested the action rather than the one that wrote it down.
+
+    IT IS THE HARNESS SPEAKING AND SAYS SO, the rule `_run_research`'s refusal
+    already follows — and it is deliberately kept OUT of `previous_issues`, so
+    `_gate_history_block` cannot hand it back to the reviewer next round as
+    something the reviewer itself said. That misattribution is the bug this
+    file already records for the measured findings.
+    """
+    named: list[str] = []
+    for issue in issues:
+        for action_id in fusion_actions.STEP_ACTION.findall(str(issue or "")):
+            if (action_id != fusion_actions.MANUAL_MARKER
+                    and fusion_actions.get(action_id) is None
+                    and action_id not in named):
+                named.append(action_id)
+    if not named:
+        return []
+    parts = []
+    for action_id in named:
+        # A NEAR MISS IS ONLY OFFERED WHEN IT IS ACTUALLY NEAR, and the floor
+        # is read off the record's own four inventions rather than chosen:
+        # join -> joint scores 0.89, extrude_cylinder -> extrude_outline 0.77,
+        # translate matches nothing at all, and cylinder -> COMBINE scores
+        # 0.53 — a suggestion that would have the planner add a boolean it
+        # does not need. 0.6 sits in that gap. `fusion_actions.suggest`'s own
+        # 0.5 is left alone: it is shared with `_action_findings`, where a
+        # loose guess costs nothing because the planner is being told its
+        # named action does not exist either way.
+        near = [n for n in fusion_actions.suggest(action_id)
+                if difflib.SequenceMatcher(None, action_id, n).ratio() >= 0.6]
+        parts.append(f"[{action_id}]" + (f" (did the review mean [{near[0]}]?)"
+                                         if near else ""))
+    return [f"FROM THE HARNESS, not from the review: the review above asks for "
+            f"{', '.join(parts)}, which this system does not have. Do NOT put "
+            f"that name in a step — the design gate blocks a plan naming an "
+            f"action that does not exist, and the round is spent. Either use a "
+            f"real action from the catalog, or write the step in plain prose "
+            f"with no brackets, which the builder builds by hand and which is "
+            f"not a defect. Everything else in the review still stands."]
+
+
 def _drop_settled(issues: list[str], settled: list[str]) -> list[str]:
     """Retract a measured finding the arithmetic has since cleared.
 
@@ -2819,7 +2884,12 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
 
         previous_plan, previous_issues = ctx.plan, issues
         previous_measured = measured
-        stage_plan(ctx, feedback=issues, log=log, findings=findings)
+        # The harness's own answer to an invented action travels with the
+        # feedback and NOT in `previous_issues` above, so next round's
+        # `_gate_history_block` cannot report it back to the reviewer as one of
+        # the reviewer's own objections.
+        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
+                   log=log, findings=findings)
         substance = _plan_substance(ctx.plan)
         if substance in seen_substance:
             ctx.design_notes = issues

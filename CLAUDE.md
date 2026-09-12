@@ -10423,12 +10423,45 @@ assert the catalog arrives BEFORE the plan it judges. One was MISSED: asserting
 the invented NAMES passed with the instruction above them gutted, because the
 names sit in the same sentence.
 
-**What this does NOT do.** It is prompt work with arithmetic behind only part
-of it: nothing detects a reviewer asking for something an action already does,
-and `_action_findings` still blocks the PLANNER rather than the reviewer that
-suggested the invented action. Whether a reviewer that can see the catalog
-gives better advice is a question for real runs, and this round did not get
-one — see below.
+### And the prompt alone is not enforcement
+
+`reviewer_view` tells the gate what exists. By this file's own standing
+verdict a rule only a model reads is a rule nothing enforces, so
+`_invented_action_note` is the arithmetic beside it: the harness reads the
+issue list, and an issue naming an id `fusion_actions.get` does not have is
+answered in the replan's feedback.
+
+Four things are load-bearing, and all 6 mutations fail
+`tests/test_design_gate.py`:
+
+- **IT CAN NEVER ADD A ROUND.** It reads the ISSUE LIST, which is only
+  non-empty on a round already going to rework, and `passed` is computed
+  before it runs. So it travels with a replan that was happening anyway.
+- **CERTAIN, not a vocabulary guess.** `fusion_actions.get` either has the id
+  or does not — `_action_findings`' own footing, applied to the stage that
+  SUGGESTED the action rather than the one that wrote it down. That asymmetry
+  is the whole point: today the planner is blocked for a defect the reviewer
+  introduced.
+- **KEPT OUT OF `previous_issues`.** `_gate_history_block` hands that list back
+  to the reviewer as "you rejected it for exactly these reasons", and a harness
+  note in there is the misattribution this file already records costing a round
+  when the measured findings went in that way. The note goes to `stage_plan`'s
+  feedback and nowhere else, and that mutation fails the suite.
+- **A near miss is offered only when it is NEAR**, and the floor is read off
+  the record's own four inventions rather than chosen: `join` → `joint` scores
+  0.89, `extrude_cylinder` → `extrude_outline` 0.77, `translate` matches
+  nothing, and `cylinder` → **`combine`** scores 0.53 — a suggestion that would
+  have the planner add a boolean it does not need. 0.6 sits in that gap.
+  `fusion_actions.suggest`'s own 0.5 is left alone, since there a loose guess
+  costs nothing.
+
+**What this does NOT do.** Nothing detects a reviewer asking for something an
+action already DOES — that would mean matching free-text advice against slot
+defaults, which is the vocabulary guess this file has reverted before, and the
+view is the only answer to it for now. Nothing detects a reviewer getting the
+ORDER backwards either. And whether a reviewer that can see the catalog gives
+better advice is a question for real runs; see below for what this round could
+and could not measure.
 
 ## Conventions & workflow
 
