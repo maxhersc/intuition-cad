@@ -8783,9 +8783,12 @@ contains no mistake at all.**
 
 The run's final state is a `BoxBody` at a correct 60 x 40 x 30 and a `Lid` at
 **596 x 398 x 20, standing at z=300** — exactly ten times the plan's
-59.6 x 39.8 x 2 at z=30. Tracing the state back, the parameter table itself
-went 10x at **step 54**, and step 53 is why: it wiped the document, parameters
-included, and step 54 rewrote the table by hand.
+59.6 x 39.8 x 2 at z=30. (The 628 x 420 x 320 the report gives is those two
+together: the box is centred on the origin and the lid runs x 2..598, so the
+combined box is -30..598 by -20..400 by 0..320. Both figures are the same
+defect; the per-body one is where it can be read.) Tracing the state back, the
+parameter table itself went 10x at **step 54**, and step 53 is why: it wiped the
+document, parameters included, and step 54 rewrote the table by hand.
 
     params.add('body_length', adsk.core.ValueInput.createByReal(60), 'mm', '')
 
@@ -8866,6 +8869,25 @@ exactly the plan whose builder may still hand-write the table on a rebuild.
 hand-wrote all nine parameters anyway.** That took the builder sheet 245 over
 its 55,000 bound after the paragraph was already cut from 13 lines to 9, so the
 bound is raised to 55,500 with the reason recorded beside it.
+
+**THE STATED LIMIT: `PREFLIGHT_OVERRIDE_AFTER` (2) CAN STILL LET IT THROUGH.**
+Raise the same objection twice and the third identical script is sent to Fusion
+regardless, because `check_script` is a heuristic and Fusion is the ground
+truth — so a builder that insists on `createByReal` three times gets the 10x
+table anyway. There is a real argument for exempting this one: the
+byte-identical-resend refusal a few lines above it is already unconditional, on
+the stated grounds that it "is not a judgement about the code at all... so there
+is no false-positive direction to guard against", and that is exactly true here
+too — literals only, recognised units only, internal units excluded, and the
+objection names a correct form (`val_mm`) that always exists, so it cannot
+dead-end a build the way a stale API table can.
+
+It was NOT exempted, for two reasons. PR #175 did not touch the override and
+"the same way PR #175 did" is the shape this fix was asked for; and **the
+observed run wrote the table exactly once**, at step 54, so nothing has ever
+approached the override on this path and changing a shared guard for it would be
+the spend-on-a-hypothesis this file refuses everywhere else. Exempt it when a
+run shows a builder pushing through, and not before.
 
 17 mutations, all caught. Three were fixed on the way in and each is a trap
 this file already records in another form: the vacuity case **RAISED** instead
