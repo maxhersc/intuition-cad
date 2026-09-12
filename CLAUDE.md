@@ -1495,10 +1495,18 @@ were pinned by nothing.
 
 `test_contracts` derives the list rather than holding one: every ALL-CAPS name
 this file writes in backticks that resolves to a NUMBER on one of the eight
-modules is checked against every figure stated for it — **14 claims across 12
+modules is checked against every figure stated for it — **21 claims across 16
 constants** today. A constant added later is covered the day it is first
 mentioned here, which is the property the hand-written lists in this suite
 kept failing to have.
+
+**A LEADING UNDERSCORE IS STILL A CONSTANT**, and for a long time it was not
+scanned: the pattern required the name to start with `A-Z`, so every private
+constant this file quotes a figure for was silently unpinned — the staleness
+this section exists to stop, hiding in the scanner rather than in the prose.
+Widening it found no drift, which is the good outcome and not a reason it was
+safe to leave: the figures in these two sentences were themselves stale by
+seven claims and four constants when it was widened, and nothing had noticed.
 
 Only two claim shapes are matched, `` `NAME` is 5 `` and `` `NAME` (5) ``, and
 that narrowness is deliberate: this file is full of derived arithmetic
@@ -8765,6 +8773,181 @@ because `_reads_parameter_value` needs the collection in the same expression —
 the same limit `_parameter_value_into_helper` has, and the two should be
 widened together if a run shows it. Nor does it follow a value through a
 container, an attribute or any call but `cos`/`sin`.
+
+### And a parameter's `'mm'` argument only DISPLAYS it — the sixth route, 20260912_013504
+
+Reported as the 10x bug recurring after PR #175 closed it, with that PR's own
+stated gap as the lead: a parameter bound to an intermediate name before the
+`.value * 10`. **It is not that, and the script that built the wrong geometry
+contains no mistake at all.**
+
+The run's final state is a `BoxBody` at a correct 60 x 40 x 30 and a `Lid` at
+**596 x 398 x 20, standing at z=300** — exactly ten times the plan's
+59.6 x 39.8 x 2 at z=30. Tracing the state back, the parameter table itself
+went 10x at **step 54**, and step 53 is why: it wiped the document, parameters
+included, and step 54 rewrote the table by hand.
+
+    params.add('body_length', adsk.core.ValueInput.createByReal(60), 'mm', '')
+
+`createByReal` takes Fusion's INTERNAL CENTIMETRES, and the `'mm'` argument
+**only sets how the parameter is DISPLAYED** — it converts nothing. So the
+table came out `body_length = 600`, `body_height = 300`, `hinge_pin_dia = 40`;
+Fusion reported success; and `format_state_for_prompt` printed them back as
+`600.00 mm`, which is a **faithful report of the wrong number**. That is why
+nothing downstream said a word.
+
+**The damage outlives its own step, and that is what makes this the most
+expensive route of the six.** Every other one spoils a feature. This one
+corrupts the shared table every later script reads, and the two halves of the
+run then disagree for a reason no reader could see: `BoxBody` was built by a
+catalog action from literal slot values and is correct, while the `Lid` was
+hand-written, read `body_height`, multiplied by ten **entirely correctly**, and
+landed at z=300. Read the lid script on its own and there is nothing wrong with
+it.
+
+**Every existing check was blind to it, each for its own reason**, and the
+reasons are worth keeping because they are what scopes the new one:
+`_raw_dimension_values` is scoped to the distance and angle SINKS and `add` is
+not one of them; `_literal_in_typed_slot` wants a bare number in a slot the API
+NAMES a length, and this slot is named `value` and holds a real `ValueInput`;
+and `_millimetres_into_raw_sink` does treat `createByReal` as a sink but only
+fires on a value PROVABLY millimetres — a parameter's own `.value * 10`, or a
+name handed to a helper — and a bare literal is neither.
+
+`_unit_declared_raw_value` is the check. Five things are load-bearing:
+
+- **THE CLAIM IS CERTAIN RATHER THAN HEURISTIC.** The `units` argument states,
+  in the author's own hand, which unit they believe they are writing, and
+  Fusion honours it for display and not for the value. A literal paired with a
+  declared unit that is not the internal one is therefore provably not the
+  number that was meant, and the factor is exact.
+- **Silent for `cm`, for `rad`, and for a unitless parameter**, because
+  `createByReal` is already right there — which is the unitless-count case
+  `_raw_dimension_values` is careful about, met one member over. An
+  unrecognised unit string is silent too: it could be mass, time or
+  temperature, and guessing at a factor is worse than saying nothing.
+- **LITERALS ONLY**, the bargain `_literal_in_typed_slot` makes: a variable or
+  a computed value may legitimately already be in centimetres.
+- **EXACTLY TWO members in the whole Fusion API pair a `ValueInput` with a
+  `units: str`** — `UserParameters.add` and
+  `CustomFeatureInput.addCustomParameter` — read out of a real surface table
+  (2704.1.53, 23,268 members) by scanning for a signature carrying both. That
+  is what makes a member named `add` safe to key on at all, and the guard is
+  the whole conjunction: the right arity, a `createByReal` LITERAL in the value
+  slot, and a recognised unit STRING in the argument after it. Hand-written
+  rather than read from the table at import, the choice `_DISTANCE_SINKS`
+  already makes — the generated table is gitignored and so ABSENT on a fresh
+  clone, and a check keyed on it would be silent in the ordinary case — with
+  `test_preflight` asserting the list against the table WHEN one is present, so
+  the two statements of the fact cannot drift.
+- **ONE objection for one mistake made nine times**, naming every parameter it
+  reached and bounded at `_UNIT_OBJECTION_NAMES` (4). A parameter table is
+  written in a single call, so this fires nine times on the observed script —
+  and nine near-identical bullets run past `ERROR_PREVIEW_CHARS`, which
+  `_condense_error` truncates from the **FRONT** (a Fusion traceback carries
+  its meaning at the end; a harness message carries it at the start). The
+  builder would be handed the tail of the last bullet and none of the
+  diagnosis, which is exactly what growing the catalog did to the
+  unknown-action message. The whole rejection is 535 characters against a 600
+  limit, and that PROPERTY is what the test asserts rather than the wording.
+
+**MEASURED BEFORE SHIPPING**, the standard this file sets: **0 of the 97
+known-good scripts** in the standing corpus (every catalog template through the
+self-test groups, every code block in both cheatsheets, `FRESH_DOCUMENT_SCRIPT`)
+and **1 of the 922 scripts that parse in the whole logged record** — step 54,
+which Fusion recorded as `success`.
+
+Both sheets state it in the UNITS **fundamentals** as an enforced WRONG/RIGHT
+pair, and it has to be a fundamental rather than a `<<recipe:user_parameters>>`
+line for the argument PR #175 already made about the sibling `.value` rule: a
+plan that MARKS the action is the plan whose recipe gets trimmed, and it is
+exactly the plan whose builder may still hand-write the table on a rebuild.
+**Not hypothetical — in this run step 09 used the catalog action and step 54
+hand-wrote all nine parameters anyway.** That took the builder sheet 245 over
+its 55,000 bound after the paragraph was already cut from 13 lines to 9, so the
+bound is raised to 55,500 with the reason recorded beside it.
+
+17 mutations, all caught. Three were fixed on the way in and each is a trap
+this file already records in another form: the vacuity case **RAISED** instead
+of failing, which aborts the module and silently stops every check below it;
+the grouping mutation crashed on tuple arity instead of exercising the width
+assertions it was written for; and dropping the arity guard was **MISSED**
+until a case with exactly two arguments existed, because every other snippet in
+the section had either one argument or four.
+
+### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
+
+Asked separately from the 10x bug: `geometryAgent` takes the large majority of
+every run's calls, so why is it still writing raw script when the planner is
+now marking every step? Both recent runs had **100% marker coverage** — 13 of
+13 and 11 of 11 — and both still hand-wrote about half their scripts:
+
+| | 20260912_002353 | 20260912_013504 |
+|---|---|---|
+| plan steps marked | 13/13 | 11/11 |
+| `run_script` decisions | 14 | 35 |
+| `run_action` / batched elements | 18 | 29 + 14 |
+
+**The builder is not ignoring the markers.** Classifying all 629 hand-written
+`geometryAgent` scripts in the record by what their only mutating effect is:
+
+| | scripts | share |
+|---|---|---|
+| builds something | 418 | 66% |
+| delete-then-rebuild in one script | 94 | 15% |
+| PURE TEARDOWN — `deleteMe`, creates nothing | 43 | 7% |
+| PURE INSPECTION — reads and prints, mutates nothing | 35 | 6% |
+| PURE RENAME — `.name =` only | 11 | 2% |
+
+Four concrete capability gaps fall out of that, and each was confirmed against
+`fusion_actions.ids()` rather than assumed:
+
+- **NOTHING IN THE CATALOG REMOVES ANYTHING.** All 35 actions add or modify
+  material; `unfile_component` deletes an empty occurrence as a tidy-up and
+  that is the whole of it. So a builder that has built the wrong body has no
+  action to undo it, and **137 of 629 hand-written scripts (22%) delete
+  something**. This is the largest single gap and it is upstream of the 10x
+  bug: step 53's hand-written cleanup is the **only script in the entire
+  record** that deletes a user parameter (AST-verified, 1 of 942), and
+  destroying that table is what forced the hand-written re-creation the new
+  check now catches.
+- **NOTHING RENAMES A BODY.** Only `combine.result_name` exists, added in
+  PR #172 for its own reason. 11 pure renames, and this file already records
+  the friction twice — a builder hand-wrote `BaseExt` to `Base` because
+  `shell_body` keeps the name the plan changed.
+- **`fillet_edges.where` is `('all', 'top', 'bottom')`**, so "fillet all
+  external VERTICAL edges" — which is what both these plans asked for — is not
+  expressible. This file already records that exact gap stalling PR #177's
+  first finished hinge; it recurred here and cost four more hand-written
+  attempts.
+- **`extrude_rectangle` is centred on the origin.** It has `base_z_mm` but no
+  x/y placement, so a lid inset by a clearance on three sides and flush at the
+  back — which is the ordinary hinged-box shape, because the hinge needs the
+  back flush — cannot be asked for. That is what the 16 hand-written lid
+  attempts in `20260912_013504` were doing.
+
+**NOTHING WAS BUILT FOR ANY OF THE FOUR, deliberately.** Each is a new action
+or a new slot, and this file's own base rate for a catalog action's first
+contact with real Fusion is **6 of 29 broken outright** — so four unverified
+capabilities bundled beside a measured preflight fix would make one PR's claims
+uneven in exactly the way this record keeps warning about. The teardown gap is
+the one with both the highest frequency and a traceable causal link to the
+reported bug, and it is the one to do next.
+
+**And do NOT answer it with a preflight check.** "Deleting a user parameter is
+wrong" was considered and refused: it is a JUDGEMENT, not a certain claim — a
+parameter nothing drives can reasonably be deleted — and the new check beside it
+blocks only because its claim is exact. One observed case is not grounds for
+blocking on a judgement, which is the tiering rule this file applies everywhere
+else.
+
+**What the classification does NOT say** is how much of the hand-written half
+is recovery from a defect rather than a missing capability. In
+`20260912_013504` most of it plainly is: 28 of its 35 hand-written scripts come
+after step 54 and are attempts to fix the 10x lid, so the preflight fix should
+remove most of that run's hand-written load on its own. Re-measure the split on
+a run that does not start from a corrupted table before reading these shares as
+a standing property of the builder.
 
 ### A list slot refused the only shape an agent naturally sends
 

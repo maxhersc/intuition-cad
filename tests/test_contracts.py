@@ -1737,7 +1737,11 @@ section("the budget constants CLAUDE.md states are the ones the code has")
 _CLAUDE_DOC = (ROOT / "CLAUDE.md").read_text()
 _CONST_MODULES = (pipeline, llm, design_checks, budget, lessons, research,
                   ledger, _catalog)
-_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
+# A LEADING UNDERSCORE IS STILL A CONSTANT. The pattern used to require the
+# name to start with A-Z, so every private one this file quotes a figure for
+# was silently unpinned — which is the staleness this whole section exists to
+# stop, hiding in the scanner rather than in the prose.
+_named = set(re.findall(r"`(_?[A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
 _resolved = {}
 for _n in sorted(_named):
     for _mod in _CONST_MODULES:
@@ -1749,6 +1753,14 @@ check("CLAUDE.md still names constants this can resolve",
       len(_resolved) >= 10,
       f"{len(_resolved)} of {len(_named)} — an extractor that finds nothing "
       f"asserts nothing")
+# And that the widening above is LIVE, not merely written. Narrowing the pattern
+# back to `[A-Z]...` leaves every other check here green — the claim floor is
+# still met by the public names — so the property has to be asserted directly or
+# the private ones go quiet again with nothing failing.
+check("...including the ones whose name starts with an underscore",
+      any(_n.startswith("_") for _n in _resolved),
+      f"{sorted(_resolved)} — a private constant is still a constant, and a "
+      f"figure stated for one has to be pinned like any other")
 # Two claim shapes, and only these two: "`NAME` is 5" and "`NAME` (5)".
 # Deliberately NOT a scan for any number near the name — the file is full of
 # derived arithmetic ("90 x 50.8 = 4572"), and matching those would report a
@@ -1908,4 +1920,4 @@ for _mod, _fn in _SENDERS.items():
           "here instead of run")
 
 
-raise SystemExit(report(min_checks=454))
+raise SystemExit(report(min_checks=455))
