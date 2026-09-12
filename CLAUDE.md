@@ -4998,9 +4998,26 @@ Three answers, at three different costs, and the order is deliberate:
   prose, and there is no reliable way to tell which quoted word is a part and
   which is one of its bodies — clearing everything can only make the check
   quieter, which is the right direction to be wrong in.
-  Advisory like every other assembly check. The ordering claim itself is
-  certain — it follows from where the actions look — but the tier is set by
-  the record and no logged run has ever built an assembly.
+  **TWO BRANCHES, TWO TIERS, and the split is the tiering.** The NAMED branch
+  BLOCKS: the step quotes a body a specific earlier step filed, so there is no
+  inference in it — the plan itself says which body and which step, and an
+  `[unfile_component]` clears the record wholesale. Replayed over 125 logged
+  plans it fires **16 times across 4 runs** and every one is a step that
+  cannot run. The INFERRED branch — a geometry step after filing that names no
+  body still in the root — stays ADVISORY, because it reasons from an ABSENCE
+  and that has a measured false positive: `20260911_131053`'s step 8 cuts a
+  pocket in `'LipBlank'`, which IS still in the root, and names it without
+  quotes. 7 findings over 3 runs, 1 of them wrong.
+  **Promoted 2026-09-12, on the condition this entry itself used to state.** It
+  read *"the tier is set by the record and no logged run has ever built an
+  assembly"* — and that stopped being true: PR #177 finished two hinged boxes,
+  and `20260912_133121` then built a plan this check had **already diagnosed as
+  unbuildable at step 10**, because the finding was advisory and
+  `MAX_DESIGN_REVISIONS` was already spent. That is the whole argument, and it
+  is the answer to "why does the build not get further" for an assembly.
+  **Blocking cannot dead-end a build here**: at the revision cap
+  `stage_design_gate` falls through with the findings handed to the builder,
+  so the worst case is the rounds it already spends.
 
 Both cheatsheets carry it as a fundamentals section, outside any `<<recipe:>>`
 region, because `run_script` is the ordinary path and a rebuild is exactly
