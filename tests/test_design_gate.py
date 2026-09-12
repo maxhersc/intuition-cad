@@ -21,6 +21,7 @@ from _harness import ROOT, check, report, section
 import agents.designPlannerAgent
 import design_checks
 import llm
+import fusion_actions
 import pipeline
 import research
 
@@ -644,4 +645,25 @@ check("  ...so one gate call settles it", CALLS.count("designReviewAgent") == 1,
       f"{CALLS.count('designReviewAgent')} gate calls")
 
 
-raise SystemExit(report(min_checks=85))
+section("the gate is shown the action catalog")
+# THE CALL-SITE TRAP, the one this file records for the settled-row chip at
+# `_settle`: every check written against `reviewer_view()` passes with the
+# block left out of `stage_design_gate`'s prompt. These read the prompt the
+# fake reviewer was actually handed.
+_GATE = "\n".join(PROMPTS.get("designReviewAgent") or [])
+check("a real gate prompt carries the catalog heading",
+      "THE ACTION CATALOG — WHAT THIS SYSTEM CAN BUILD" in _GATE,
+      "the block is not wired into stage_design_gate")
+check("  ...and every action in it", all(
+      f"[{a.id}]" in _GATE for a in fusion_actions.ACTIONS),
+      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _GATE]))
+check("  ...and what [hinge] already applies, the number three verdicts "
+      "asked a correct plan to add",
+      "clearance_mm=0.35" in _GATE)
+check("  ...and that [joint] works on FILED parts",
+      "[joint] (part)" in _GATE)
+check("  ...and it reaches the reviewer BEFORE the plan it judges",
+      _GATE.index("THE ACTION CATALOG") < _GATE.index("THE PLAN UNDER REVIEW"))
+
+
+raise SystemExit(report(min_checks=90))

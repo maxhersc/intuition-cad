@@ -8040,4 +8040,50 @@ _d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
 check("  ...and an ordinary pocket, same volume, still builds", _err is None,
       f"{_err}")
 
-raise SystemExit(report(min_checks=1020))
+section("reviewer_view — what the design gate is shown")
+_RV = fusion_actions.reviewer_view()
+# DERIVED, so a new action is covered the day it lands. The builder's INDEX is
+# held to the same rule for the same reason: an action the reader cannot see
+# is one it either invents around or refuses to credit.
+check("every action is in it",
+      all(f"[{a.id}]" in _RV for a in fusion_actions.ACTIONS),
+      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _RV]))
+check("  ...each with a scope tag",
+      all(f"[{a.id}] ({fusion_actions.action_scope(a)})" in _RV
+          for a in fusion_actions.ACTIONS))
+# THE THREE SCOPES THE RECORD SHOWS A REVIEWER GETTING WRONG. All three of
+# 20260911_152344's verdicts turned on one of them.
+for _id, _want in (("joint", "part"), ("joint_limit", "joint"),
+                   ("make_component", "door"), ("unfile_component", "door"),
+                   ("fillet_edges", "root"), ("extrude_rectangle", "new")):
+    check(f"[{_id}] is scoped ({_want})",
+          fusion_actions.action_scope(fusion_actions.get(_id)) == _want,
+          fusion_actions.action_scope(fusion_actions.get(_id)))
+check("the order rule says a (root) action runs before the filing",
+      "must run BEFORE" in _RV and "must run AFTER" in _RV)
+# WHAT AN ACTION ALREADY DOES. `hinge`'s clearance_mm defaults to 0.35, and
+# all three verdicts in that run told the planner to "add 0.35 mm clearance
+# per side" to a plan that already had it.
+check("[hinge] states the clearance it applies for itself",
+      "clearance_mm=0.35" in _RV)
+check("a default of ZERO is left out — it means the action does nothing",
+      "base_z_mm=0.0" not in _RV and "corner_r_mm=0.0" not in _RV)
+check("it forbids asking for an action that is not on the list",
+      "DO NOT ASK FOR AN ACTION THAT IS NOT ON THIS LIST" in _RV)
+# The NAMES as well as the rule: a bare prohibition is abstract, and these are
+# the four a reviewer has actually asked for. Asserting only the names passed
+# with the instruction above gutted — that mutation was MISSED.
+check("  ...and names the four reviews have invented",
+      all(w in _RV for w in ("[translate]", "[cylinder]",
+                             "[extrude_cylinder]", "[join]")))
+check("  ...and says a prose step is not a defect",
+      "NOT a defect" in _RV)
+# THE BOUND, the convention the builder sheet sets at 55,000. This one is
+# small because it carries no planner notes (17,399 characters for the
+# catalog) and no slot detail: what the record shows a reviewer getting wrong
+# is what EXISTS, WHERE an action looks and what it ALREADY DOES, and those
+# are the three things here. Raise it deliberately, for an action added or a
+# fact the record shows is missing — not to fit prose.
+check("  ...and it stays small", len(_RV) < 8_000, f"{len(_RV):,}")
+
+raise SystemExit(report(min_checks=1034))

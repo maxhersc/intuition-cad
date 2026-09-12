@@ -2595,6 +2595,35 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+def _reviewer_catalog_block() -> str:
+    """What the gate can and cannot ask a plan to do.
+
+    THE ONE STAGE THAT JUDGES A PLAN HAD NEVER SEEN THE CATALOG. It reads the
+    plan's `[markers]` and writes advice naming actions, with no list of what
+    exists, no statement of where an action looks for its body and no
+    statement of what an action already does for itself — while `planner_view`
+    went to the planner and `builder_view` to the builder.
+
+    All five distinct issues 20260911_152344's three verdicts raised were
+    wrong, and each was wrong about one of those three facts: "move the
+    [joint] and [joint_limit] steps before the [make_component] steps" (a
+    joint connects COMPONENTS and cannot run before filing), "create the hinge
+    first, then fillet" (the order the first live hinge stalled on), and "the
+    hinge is created with no clearance ... add 0.35 mm per side" (`hinge`'s
+    own `clearance_mm` slot defaults to 0.35). The planner complied with all
+    of them.
+
+    UNSCOPED, unlike `builder_view(focus)`. The whole view is 6,122
+    characters against the builder sheet's 55,000 bound, and it is sent ONCE
+    or twice a run rather than on every one of up to MAX_PHASE_BUILDER_STEPS
+    calls — so focusing it would save little and would hide exactly the
+    actions a reviewer invents, which are by definition the ones the plan does
+    not name.
+    """
+    return (_hr("THE ACTION CATALOG — WHAT THIS SYSTEM CAN BUILD") + "\n"
+            + fusion_actions.reviewer_view())
+
+
 # Stage: designReviewAgent — the design gate, before anything is built
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -2715,6 +2744,7 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
                 + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
                 + _brief_block(ctx)
                 + _research_block(ctx, "reviewer")
+                + _reviewer_catalog_block()
                 + _hr("THE PLAN UNDER REVIEW") + "\n" + json.dumps(ctx.plan, indent=2)
                 + _plan_check_block(_findings)
                 + _gate_history_block(_prev_plan, _prev_issues,

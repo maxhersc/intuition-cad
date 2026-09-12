@@ -397,6 +397,111 @@ def _slot_lines(action: Action) -> list[str]:
     return lines
 
 
+#: Where an action looks for the thing it works on, derived from its own
+#: template rather than declared. `make_component` moves a body out of the
+#: root, so an action reading `root.bRepBodies` has to run BEFORE the filing
+#: and one reading `occurrences` has to run after — which is the fact
+#: 20260911_152344's reviewer had backwards twice, telling the planner to
+#: "move the [joint] and [joint_limit] steps before the [make_component]
+#: steps" when a joint connects components and can do no such thing.
+_SCOPE_LEGEND = (
+    "  (new)    builds a body from nothing — no existing body needed\n"
+    "  (root)   finds its body LOOSE IN THE ROOT, so it must run BEFORE the\n"
+    "           [make_component] step that files that body\n"
+    "  (part)   works on FILED parts, so it must run AFTER [make_component]\n"
+    "  (joint)  works on a joint some earlier step already made\n"
+    "  (door)   moves bodies between the root and a part\n")
+
+
+def action_scope(action: "Action") -> str:
+    """`new` / `root` / `part` / `joint` / `door` — read off the template."""
+    if action.id in ("make_component", "unfile_component"):
+        return "door"
+    template = action.template
+    if "occurrences" in template:
+        return "part"
+    if "root.joints" in template or "joints.add" in template:
+        return "joint"
+    if "root.bRepBodies" in template:
+        return "root"
+    return "new"
+
+
+def _applied_defaults(action: "Action") -> str:
+    """The optional slots this action fills in for itself, as `name=value`.
+
+    A DEFAULT IS EXACTLY "WHAT THE ACTION ALREADY DOES FOR YOU", which is the
+    one thing a reviewer kept asking a planner to add by hand. All three of
+    20260911_152344's verdicts objected that "the hinge is created with no
+    clearance ... add a 0.35 mm clearance per side", and `hinge`'s own
+    `clearance_mm` slot defaults to 0.35 — the same number. The planner
+    complied twice on a plan that was already correct.
+
+    A DEFAULT OF ZERO IS LEFT OUT, and that is the point rather than a
+    filter: `base_z_mm=0.0`, `corner_r_mm=0.0`, `rotate_deg=0.0` all mean the
+    action does NOTHING unless asked, so listing them would say the opposite
+    of what this line is for and add sixteen entries of noise.
+    """
+    shown = [f"{s.name}={s.default}" for s in action.slots
+             if not s.required and s.default not in (None, "", 0.0)]
+    return ", ".join(shown)
+
+
+def reviewer_view() -> str:
+    """What the DESIGN GATE is shown: what exists, where it looks, what it
+    already does.
+
+    THE REVIEWER HAD NEVER SEEN THE CATALOG. It reads the plan — markers and
+    all — and judges it, while `planner_view` and `builder_view` went to the
+    other two stages and nothing went to this one. Measured over the 104
+    designReviewAgent verdicts in the logged record: they name an action 36
+    times, and 6 of those name an action that does not exist — [translate]
+    twice, [cylinder] twice, [extrude_cylinder], [join]. The planner follows
+    that advice, and `_action_findings` then BLOCKS the plan for the invented
+    marker, so an invented action costs a whole gate round.
+
+    DERIVED, never declared. Purpose, scope and defaults all come off the
+    action itself, so a new action is covered the day it lands and none of
+    this can go stale — the bargain `planner_view` and `PROPORTION_BANDS`
+    already make. There is no new hand-maintained field.
+
+    NO PLANNER NOTES, and that is a size decision with a reason. The notes are
+    17,399 characters for the catalog and about 3,000 for a typical plan's own
+    actions, against 5,100 for everything here; none of the six wrong verdicts
+    in the record needed one, because each was wrong about what EXISTS, about
+    WHERE an action looks, or about what it ALREADY DOES, and those are what
+    this carries. Add them when a verdict is wrong in a way a note would have
+    answered, not before.
+    """
+    lines = [
+        "These are the ONLY actions this system has. A plan step names one in "
+        "brackets — `2. [shell_body] Shell the body, wall 3.5 mm`.",
+        "",
+        "DO NOT ASK FOR AN ACTION THAT IS NOT ON THIS LIST. Past reviews have "
+        "asked for [translate], [cylinder], [extrude_cylinder] and [join], and "
+        "none of them exists; the planner followed the advice and the plan was "
+        "then refused for naming an action that is not real. If a step needs an "
+        "operation this list does not cover, say so in plain words and leave "
+        "the brackets off — a step in prose is built by hand and is NOT a "
+        "defect.",
+        "",
+        "DO NOT ASK FOR SOMETHING AN ACTION ALREADY DOES. The `already "
+        "applies` line under an action is what it fills in for itself when the "
+        "plan says nothing, so asking the plan to add it by hand is asking for "
+        "a change that alters nothing.",
+        "",
+        "ORDER IS DECIDED BY WHERE AN ACTION LOOKS:",
+        _SCOPE_LEGEND,
+    ]
+    for action in ACTIONS:
+        lines.append(f"  [{action.id}] ({action_scope(action)}) "
+                     f"{action.purpose}")
+        applied = _applied_defaults(action)
+        if applied:
+            lines.append(f"      already applies: {applied}")
+    return "\n".join(lines)
+
+
 def builder_view(focus: "Iterable[str] | None" = None) -> str:
     """What the BUILDER is shown: an index, plus slots for what it will use.
 
