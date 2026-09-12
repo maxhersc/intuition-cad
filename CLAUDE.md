@@ -8973,6 +8973,34 @@ One trap worth keeping: the first version named the local `span`, which is
 already taken by `base_span_mm` twenty-six lines further down, and the state
 rendered `BB 80.0×60.0×43.0 mm at 80.0`. It is `extents` now.
 
+### FOUND AND NOT FIXED: a SyntaxError is reported at line 1 of the escaped text
+
+`20260912_133121`'s materials builder sent a script whose newlines were still
+the two characters `\n`, and `check_script` answered:
+
+    SyntaxError at line 1: unexpected character after line continuation character
+
+`normalise_script` was right to decline: unescaped, the script has a GENUINE
+indentation error at line 32 — `found = True` and then a deeper `break` — so the
+repaired text does not parse either, and the guard keeps only a repair that does.
+That is the contract working ("nothing here fixes a missing colon...").
+
+**What is wrong is the message.** It reports the error from the RAW text, which
+fails at line 1 because the whole script IS line 1, so the builder is told to
+look at a line where nothing is wrong while the real fault is 31 lines down.
+That is the *"Fusion's own wording is why several errors were retried instead of
+fixed"* class, arriving from the harness's own mouth.
+
+The fix is to report the error from the best-normalised form and say the
+newlines arrived escaped, so the line number refers to the unescaped text. It
+was NOT built here: it is a fourth mechanism in a round that already carries
+three, and the phase it fired in stalls by construction anyway (applying a
+material adds no timeline entry, so `_no_progress_scripts` reads a materials
+build as a stall — a guard gap this file already records). Careful if you do
+build it: `_unescape_newlines` rewrites `\n` inside string literals too, so the
+unescaped form is not always what the author meant, and the message must name
+both readings rather than asserting one.
+
 ### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
 
 Asked separately from the 10x bug: `geometryAgent` takes the large majority of
