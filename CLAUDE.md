@@ -10534,6 +10534,49 @@ depends on a formatting convention the planner is never told to follow is a
 check that fires only when the planner happens to cooperate. Quoted names are
 a convention, not a contract.
 
+### Run 2, with the notes in — 20260912_013504
+
+Same brief, same 60 x 40 x 30 answered at the same pause, same model and
+switches. The ONLY difference from run 1 is that the reviewer's view now
+carries the catalog's planner notes. Three gate rounds:
+
+| round | what the reviewer said | backed by arithmetic? |
+|---|---|---|
+| 1 | `[hinge]` makes no body called `'HingedBox'` — "it modifies 'BoxBody' and 'Lid' and adds a pin body" | **no** |
+| 1 | the plan is missing `[joint]`/`[joint_limit]`, and they go "**after** filing the lid and body as components" | **no** |
+| 1 | the `[fillet_edges]` step runs after `[hinge]` — fillet **before** it | yes, it cites the D1 note |
+| 2 | "Joint limit set to 0° to 90°, but hinge action on back edge causes positive rotation to move lid downward; change to -90° to 0°" | **no — `check_plan` returned ZERO findings on that plan** |
+| 3 | **pass, 0 issues** | — |
+
+**The round-2 issue is the one that matters, and its attribution is clean.**
+No check in `design_checks.py` compares a `[joint_limit]` to the sign `[hinge]`
+prints — this file records that gap as open, in those words — and `check_plan`
+returned nothing at all on that plan. The fact lives in ONE place: `hinge`'s
+own planner note, *"on two of the four sides the lid opens at NEGATIVE
+angles"*. **That is the defect PR #177's run B shipped into its build**, where
+the builder had the printed sign in hand and used the plan's 0..90 anyway.
+
+So the notes bought a catch that no arithmetic here can make. That is the
+strongest single result of this round, and it is one run.
+
+**The ordering advice reversed, too.** On the fillet-vs-hinge question the
+reviewer said *"move the [fillet_edges] steps to after the hinge"* in run 1
+and in run B, and *"apply the filleting BEFORE the hinge action"* in run 2 —
+though that one cites the measured D1 note, so read it as the reviewer
+agreeing with the harness rather than as the notes alone. On the
+joint-vs-filing question there is no such caveat: run B said *"move the
+[joint] and [joint_limit] steps before the [make_component] steps"*, which
+cannot run, and run 2 said the opposite with no finding either way. That is
+the scope tag.
+
+**Invented actions: 0 of 5 mentions**, after 0 of 7 in run 1, against 6 of 36
+in the 104 verdicts logged before the view existed.
+
+**Read the whole thing as two runs.** `MIN_RUNS_PER_CONFIG` is 2 for the
+reason this file gives everywhere, the free tier moves 24x on identical work,
+and a reviewer that approves on round 3 has not been shown to build a better
+part — only to give advice the harness stops contradicting.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
