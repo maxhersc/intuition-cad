@@ -212,6 +212,15 @@ that exact line — and Fusion reported success, so nothing caught it.
 createByReal(360) as an angle is 360 RADIANS — 57 revolutions, not one.
 createByReal is only correct for a UNITLESS COUNT, such as a pattern quantity.
 
+A USER PARAMETER'S 'mm' ARGUMENT ONLY SETS HOW IT IS DISPLAYED. It converts
+nothing, so createByReal is still centimetres there:
+  WRONG:  params.add('body_height', adsk.core.ValueInput.createByReal(30), 'mm', '')
+  RIGHT:  params.add('body_height', val_mm(30), 'mm', '')
+The WRONG line stores 300 mm, and the state prints it back as '300.00 mm' — a
+faithful report of the wrong number, so nothing downstream catches it and every
+later step that reads the parameter builds ten times too big. Use
+[user_parameters] rather than writing this by hand: it reads every value back.
+
 EACH run_script RUNS IN A FRESH NAMESPACE. Nothing you assign survives into
 your next script — only the names above are pre-injected, plus whatever is now
 in the Fusion DOCUMENT. So do not reach for a variable from an earlier step:
@@ -1006,7 +1015,11 @@ DESIGN STATE (returned after every run_script / get_state)
                "profile_areas_mm2": [1686.44]}],
  "parameters": [{"name": "width", "value_mm": 100.0}],
  "timeline": [{"index": 0, "name": "Sketch1", "entity_type": "Sketch"}]}
-Read sizes: width = max[0]-min[0], depth = max[1]-min[1], height = max[2]-min[2].
+min/max give SIZE and POSITION both: width = max[0]-min[0], and where it IS is
+min/max themselves — the state prints `BB ... at x -40.0..40.0 ...`. Body-makers
+CENTRE on the origin: an 80x60 block spans x -40..40, NOT 0..80. Never guess a
+corner from sizes you asked for — a build hunted edges at (0,0)..(80,60) twice
+and found zero.
 
 Four fields tell you the SHAPE, which the bounding box cannot — a mug and a
 cone can share an envelope:

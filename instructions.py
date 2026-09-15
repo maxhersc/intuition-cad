@@ -96,6 +96,17 @@ on that exact line — and Fusion reported success, so nothing caught it.
 createByReal(360) as an angle is 360 RADIANS — 57 revolutions, not one.
 createByReal is only correct for a UNITLESS COUNT, such as a pattern quantity.
 
+A USER PARAMETER'S 'mm' ARGUMENT ONLY SETS HOW IT IS DISPLAYED.  It converts
+nothing, so createByReal is still centimetres there and this is the same 10x
+mistake wearing a unit label:
+  WRONG:  params.add('body_height', adsk.core.ValueInput.createByReal(30), 'mm', '')
+  RIGHT:  params.add('body_height', val_mm(30), 'mm', '')
+The WRONG line stores 300 mm.  A real build wrote nine of those in one script,
+Fusion reported success, and the state printed them back as '300.00 mm' — a
+faithful report of the wrong number, so nothing downstream said a word.  The
+box it then built from literal sizes was right; the lid it built by reading
+body_height, converting correctly, landed ten times too high.
+
 EACH run_script RUNS IN A FRESH NAMESPACE.  Nothing you assign survives into
 your next script — only the names above are pre-injected, plus whatever is now
 in the Fusion DOCUMENT.  Never reach for a variable from an earlier step;
@@ -804,6 +815,11 @@ Reading bounding-box dimensions from the state:
   width  = bounding_box_mm.max[0] - bounding_box_mm.min[0]
   depth  = bounding_box_mm.max[1] - bounding_box_mm.min[1]
   height = bounding_box_mm.max[2] - bounding_box_mm.min[2]
+
+AND READ min/max FOR WHERE THE BODY IS, not only how big it is.  A block drawn
+centred on the origin spans x -40..40, y -30..30 — NOT 0..80, 0..60.  Never
+guess a corner from the dimensions you asked for: one build hunted for corner
+edges at (0,0)..(80,60) twice and found zero both times.
 
 Two fields tell you the SHAPE, which a bounding box cannot — a mug and a cone
 can share an envelope:

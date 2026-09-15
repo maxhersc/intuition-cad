@@ -1429,6 +1429,160 @@ check("  ...and the same holds for the indented shape",
                                 "b = a.itemByName('w')\nprint(b)\n")))
 
 
+section("a parameter declared 'mm' and written in createByReal — the sixth route")
+# 20260912_013504, "Create a small hinged box with a lid that opens". Its step
+# 53 wiped the document and its step 54 rewrote the whole parameter table by
+# hand, nine lines of:
+#
+#     params.add('body_length', adsk.core.ValueInput.createByReal(60),
+#                'mm', 'Outer length of the box body along X')
+#
+# createByReal takes Fusion's INTERNAL CENTIMETRES and the 'mm' argument only
+# sets how the parameter is DISPLAYED. So the table came out `body_length =
+# 600 mm`, `body_height = 300`, `hinge_pin_dia = 40`, Fusion reported success,
+# and the state printed those back FAITHFULLY — a correct report of the wrong
+# numbers, which is why nothing downstream said a word.
+#
+# What makes it the most expensive route yet is that the damage outlives its
+# own step. `BoxBody` was built by a catalog action from literal slot values
+# and came out correctly 60 x 40 x 30; the Lid was built by a hand-written
+# script that read `body_height` and multiplied by ten ENTIRELY CORRECTLY, and
+# landed 596 x 398 x 20 at z=300. The script that built the wrong lid contains
+# no mistake at all.
+#
+# Measured before shipping: 1 script in the 922 that parse in the whole logged
+# record — that one, which Fusion recorded as `success`. Zero of the 97
+# known-good scripts in the corpus at the end of this module.
+import ast as _ast_u  # noqa: E402
+
+
+def _unit(code):
+    return llm._unit_declared_raw_value(_ast_u.parse(code))
+
+
+_ADD = "params.add('{}', adsk.core.ValueInput.createByReal({}), '{}', 'c')"
+rejects("the logged shape — a 'mm' parameter written in createByReal",
+        _ADD.format("body_length", 60, "mm"),
+        "createByReal(N), 'mm'", "10x what was written",
+        "INTERNAL CENTIMETRES", "only sets how the parameter is DISPLAYED",
+        "body_length 60->600", "val_mm(60)")
+# ONE objection for one mistake made nine times, because `_condense_error`
+# truncates from the FRONT: nine bullets would hand the builder the tail of the
+# last one and none of the diagnosis. The rule `_double_conversions` follows.
+_NINE = "\n".join(
+    _ADD.format(n, v, "mm") for n, v in
+    (("body_length", 60), ("body_width", 40), ("body_height", 30),
+     ("wall_thickness", 2), ("lid_clearance", 0.2), ("lid_length", 59.6),
+     ("lid_width", 39.8), ("lid_thickness", 2), ("hinge_pin_dia", 4)))
+_nine = _unit(_NINE)
+check("  ...as ONE objection for all nine, not one per parameter",
+      len(_nine) == 1, f"{len(_nine)} objections")
+check("  ...naming how many it found, and the first few by name",
+      len(_nine) == 1 and "9 parameter(s) in mm" in _nine[0]
+      and "body_length 60->600" in _nine[0] and "and 5 more" in _nine[0],
+      (_nine[0][:200] if _nine else "(no objection at all)"))
+# The property, not the wording: the whole rejection has to survive
+# `ERROR_PREVIEW_CHARS`, or the builder is handed the tail of it. This is what
+# growing the catalog did to the unknown-action message.
+_nine_msg = check_script(_NINE)
+check("  ...and the whole rejection fits inside ERROR_PREVIEW_CHARS",
+      _nine_msg is not None and len(_nine_msg) <= llm.ERROR_PREVIEW_CHARS,
+      f"{len(_nine_msg or '')} chars against {llm.ERROR_PREVIEW_CHARS}")
+rejects("an angle parameter is the same mistake in radians",
+        _ADD.format("lid_swing", 45, "deg"),
+        "INTERNAL RADIANS", "val_deg(45)")
+rejects("a metre parameter, so the factor is not hardcoded at ten",
+        _ADD.format("span", 2, "m"), "0.01x what was written")
+rejects("addCustomParameter, the only other member of this shape",
+        "inp.addCustomParameter('d', 'Depth', "
+        "adsk.core.ValueInput.createByReal(12), 'mm', True)",
+        "createByReal(N), 'mm'", "val_mm(12)")
+
+section("...and it stays silent wherever createByReal is already right")
+# createByReal IS the internal unit, so a parameter declared in it is correct
+# and must not be reported. This is the unitless-count case
+# `_raw_dimension_values` is careful about, met one member over.
+#
+# Driven through the real check_script rather than the check alone, so every
+# one of these is asserted to reach Fusion — which means each snippet carries
+# the binding it needs, or the undefined-name scan would reject it for an
+# unrelated reason and the case would pass for the wrong one.
+_P = "params = design.userParameters\n"
+accepts("a 'cm' parameter — createByReal is already centimetres",
+        _P + _ADD.format("body_length", 6, "cm"))
+accepts("a 'rad' parameter — createByReal is already radians",
+        _P + _ADD.format("swing", 1.57, "rad"))
+accepts("a UNITLESS parameter, which is what createByReal is for",
+        _P + _ADD.format("teeth", 24, ""))
+accepts("the CORRECT form: val_mm does the converting",
+        _P + "params.add('body_length', val_mm(60), 'mm', 'c')")
+accepts("createByString, which states its own unit",
+        _P + "params.add('body_length', "
+        "adsk.core.ValueInput.createByString('60 mm'), 'mm', 'c')")
+accepts("createByReal(mm(60)) — mm() has already converted",
+        _P + "params.add('body_length', "
+        "adsk.core.ValueInput.createByReal(mm(60)), 'mm', 'c')")
+# LITERALS ONLY, the bargain `_literal_in_typed_slot` makes: a variable may
+# legitimately already hold centimetres, and rejecting those blocks valid work.
+accepts("a VARIABLE, which cannot be judged from the source",
+        _P + "v = 6.0\n"
+        "params.add('body_length', adsk.core.ValueInput.createByReal(v), "
+        "'mm', 'c')")
+accepts("a unit string this does not recognise — it could be mass or time",
+        _P + _ADD.format("load", 5, "kg"))
+accepts("a unit given by a VARIABLE, so nothing is declared in the source",
+        _P + "u = 'mm'\n"
+        "params.add('body_length', adsk.core.ValueInput.createByReal(60), "
+        "u, 'c')")
+# `add` is one of the commonest member names in this API. The check needs the
+# whole conjunction — the right arity, a createByReal LITERAL in the value
+# slot, and a recognised unit STRING right after it — so no ordinary `add`
+# anywhere in either cheatsheet can trip it.
+accepts("root.sketches.add(plane) — one argument, no unit anywhere",
+        "sk = root.sketches.add(root.xYConstructionPlane)")
+accepts("an extrude add, which takes no unit string",
+        "sk = root.sketches.add(root.xYConstructionPlane)\n"
+        "ext = root.features.extrudeFeatures\n"
+        "inp = ext.createInput(profile_of(sk), "
+        "adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
+        "feat = ext.add(inp)")
+accepts("a THIRD argument that is a string but not a unit",
+        _P + "params.add('x', adsk.core.ValueInput.createByReal(60), "
+        "'not a unit', 'c')")
+# NO unit argument at all, so nothing is declared and nothing is provable. This
+# is the case that holds the arity guard honest: without it the check reaches
+# past the end of the argument list, and every other snippet here has either one
+# argument (skipped) or four (in range), so the mutation was MISSED until a call
+# with exactly two existed.
+accepts("an add with no unit argument at all — nothing is declared",
+        _P + "params.add('x', adsk.core.ValueInput.createByReal(60))")
+
+
+# TWO INDEPENDENT STATEMENTS OF ONE FACT, the idiom test_knowledge_consistency
+# uses for the family table. The sink list is hand-written, because the
+# generated surface table is gitignored and so ABSENT on a fresh clone — a
+# check keyed on it would be silent in the ordinary case, which is the whole
+# reason `_DISTANCE_SINKS` is hand-written too. When a real table IS present it
+# has to agree: a scan of every member for a signature carrying BOTH a
+# ValueInput and a `units:` string returns exactly these two and nothing else.
+# Read off the raw table rather than through Surface, because that scan is what
+# established the fact in the first place.
+if _REAL_SURFACE.exists():
+    import json as _json_u
+    import re as _re_u
+    _detail = _json_u.loads(_REAL_SURFACE.read_text()).get("member_detail") or {}
+    _pairs = sorted({
+        k.rsplit(".", 1)[1] for k, v in _detail.items()
+        if isinstance(v, str) and "ValueInput" in v
+        and _re_u.search(r"\bunits\s*:", v)
+    })
+    check("the hand-written sink list matches what a real API table says",
+          _pairs == sorted(llm._UNIT_DECLARING_VALUE_SLOTS),
+          f"table says {_pairs}, code says "
+          f"{sorted(llm._UNIT_DECLARING_VALUE_SLOTS)} "
+          f"({len(_detail)} members scanned)")
+
+
 section("the three new checks over known-good code: the false-positive rate")
 
 # The standard this project sets for any new check, and the only reason a
@@ -1476,7 +1630,7 @@ _corpus.append(("FRESH_DOCUMENT_SCRIPT", llm.FRESH_DOCUMENT_SCRIPT))
 
 _NEW_CHECKS = (llm._raw_fillet_radius, llm._list_for_collection_add,
                llm._open_sketch_loop, llm._parameter_value_into_helper,
-               llm._millimetres_into_raw_sink)
+               llm._millimetres_into_raw_sink, llm._unit_declared_raw_value)
 _false = []
 for _label, _code in _corpus:
     _hits = [m for _c in _NEW_CHECKS for m in _c(_ast.parse(_code))]
@@ -1498,4 +1652,4 @@ check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks"
 # vanish on every fresh clone without the floor noticing. Both numbers are
 # exact: lower either one and a check that stopped running stops being seen.
 raise SystemExit(report(
-    min_checks=229 if fusion_api_surface.load() is not None else 227))
+    min_checks=250 if fusion_api_surface.load() is not None else 247))

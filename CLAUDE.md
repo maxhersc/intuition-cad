@@ -1495,10 +1495,18 @@ were pinned by nothing.
 
 `test_contracts` derives the list rather than holding one: every ALL-CAPS name
 this file writes in backticks that resolves to a NUMBER on one of the eight
-modules is checked against every figure stated for it — **14 claims across 12
+modules is checked against every figure stated for it — **21 claims across 16
 constants** today. A constant added later is covered the day it is first
 mentioned here, which is the property the hand-written lists in this suite
 kept failing to have.
+
+**A LEADING UNDERSCORE IS STILL A CONSTANT**, and for a long time it was not
+scanned: the pattern required the name to start with `A-Z`, so every private
+constant this file quotes a figure for was silently unpinned — the staleness
+this section exists to stop, hiding in the scanner rather than in the prose.
+Widening it found no drift, which is the good outcome and not a reason it was
+safe to leave: the figures in these two sentences were themselves stale by
+seven claims and four constants when it was widened, and nothing had noticed.
 
 Only two claim shapes are matched, `` `NAME` is 5 `` and `` `NAME` (5) ``, and
 that narrowness is deliberate: this file is full of derived arithmetic
@@ -4990,9 +4998,26 @@ Three answers, at three different costs, and the order is deliberate:
   prose, and there is no reliable way to tell which quoted word is a part and
   which is one of its bodies — clearing everything can only make the check
   quieter, which is the right direction to be wrong in.
-  Advisory like every other assembly check. The ordering claim itself is
-  certain — it follows from where the actions look — but the tier is set by
-  the record and no logged run has ever built an assembly.
+  **TWO BRANCHES, TWO TIERS, and the split is the tiering.** The NAMED branch
+  BLOCKS: the step quotes a body a specific earlier step filed, so there is no
+  inference in it — the plan itself says which body and which step, and an
+  `[unfile_component]` clears the record wholesale. Replayed over 125 logged
+  plans it fires **16 times across 4 runs** and every one is a step that
+  cannot run. The INFERRED branch — a geometry step after filing that names no
+  body still in the root — stays ADVISORY, because it reasons from an ABSENCE
+  and that has a measured false positive: `20260911_131053`'s step 8 cuts a
+  pocket in `'LipBlank'`, which IS still in the root, and names it without
+  quotes. 7 findings over 3 runs, 1 of them wrong.
+  **Promoted 2026-09-12, on the condition this entry itself used to state.** It
+  read *"the tier is set by the record and no logged run has ever built an
+  assembly"* — and that stopped being true: PR #177 finished two hinged boxes,
+  and `20260912_133121` then built a plan this check had **already diagnosed as
+  unbuildable at step 10**, because the finding was advisory and
+  `MAX_DESIGN_REVISIONS` was already spent. That is the whole argument, and it
+  is the answer to "why does the build not get further" for an assembly.
+  **Blocking cannot dead-end a build here**: at the revision cap
+  `stage_design_gate` falls through with the findings handed to the builder,
+  so the worst case is the rounds it already spends.
 
 Both cheatsheets carry it as a fundamentals section, outside any `<<recipe:>>`
 region, because `run_script` is the ordinary path and a rebuild is exactly
@@ -8765,6 +8790,456 @@ because `_reads_parameter_value` needs the collection in the same expression —
 the same limit `_parameter_value_into_helper` has, and the two should be
 widened together if a run shows it. Nor does it follow a value through a
 container, an attribute or any call but `cos`/`sin`.
+
+### And a parameter's `'mm'` argument only DISPLAYS it — the sixth route, 20260912_013504
+
+Reported as the 10x bug recurring after PR #175 closed it, with that PR's own
+stated gap as the lead: a parameter bound to an intermediate name before the
+`.value * 10`. **It is not that, and the script that built the wrong geometry
+contains no mistake at all.**
+
+The run's final state is a `BoxBody` at a correct 60 x 40 x 30 and a `Lid` at
+**596 x 398 x 20, standing at z=300** — exactly ten times the plan's
+59.6 x 39.8 x 2 at z=30. (The 628 x 420 x 320 the report gives is those two
+together: the box is centred on the origin and the lid runs x 2..598, so the
+combined box is -30..598 by -20..400 by 0..320. Both figures are the same
+defect; the per-body one is where it can be read.) Tracing the state back, the
+parameter table itself went 10x at **step 54**, and step 53 is why: it wiped the
+document, parameters included, and step 54 rewrote the table by hand.
+
+    params.add('body_length', adsk.core.ValueInput.createByReal(60), 'mm', '')
+
+`createByReal` takes Fusion's INTERNAL CENTIMETRES, and the `'mm'` argument
+**only sets how the parameter is DISPLAYED** — it converts nothing. So the
+table came out `body_length = 600`, `body_height = 300`, `hinge_pin_dia = 40`;
+Fusion reported success; and `format_state_for_prompt` printed them back as
+`600.00 mm`, which is a **faithful report of the wrong number**. That is why
+nothing downstream said a word.
+
+**The damage outlives its own step, and that is what makes this the most
+expensive route of the six.** Every other one spoils a feature. This one
+corrupts the shared table every later script reads, and the two halves of the
+run then disagree for a reason no reader could see: `BoxBody` was built by a
+catalog action from literal slot values and is correct, while the `Lid` was
+hand-written, read `body_height`, multiplied by ten **entirely correctly**, and
+landed at z=300. Read the lid script on its own and there is nothing wrong with
+it.
+
+**PROVED BY REPLAY, not by reading.** Step 57's arithmetic run against both
+tables: on step 54's table it gives a plane at z=300 and a 596 x 398 rectangle
+extruded 20 — the observed body, to the millimetre — and on step 09's it gives a
+plane at z=30 and a 59.6 x 39.8 rectangle extruded 2, which is exactly the lid
+the plan asked for. So that script is correct in every respect and the only
+defect in the run is the table. It is also, incidentally, the clearest evidence
+for the fourth capability gap below: what it hand-writes is a rectangle inset
+0.2 on three sides and FLUSH at the back for the hinge, which is the one thing
+`extrude_rectangle` cannot express.
+
+**Every existing check was blind to it, each for its own reason**, and the
+reasons are worth keeping because they are what scopes the new one:
+`_raw_dimension_values` is scoped to the distance and angle SINKS and `add` is
+not one of them; `_literal_in_typed_slot` wants a bare number in a slot the API
+NAMES a length, and this slot is named `value` and holds a real `ValueInput`;
+and `_millimetres_into_raw_sink` does treat `createByReal` as a sink but only
+fires on a value PROVABLY millimetres — a parameter's own `.value * 10`, or a
+name handed to a helper — and a bare literal is neither.
+
+`_unit_declared_raw_value` is the check. Five things are load-bearing:
+
+- **THE CLAIM IS CERTAIN RATHER THAN HEURISTIC.** The `units` argument states,
+  in the author's own hand, which unit they believe they are writing, and
+  Fusion honours it for display and not for the value. A literal paired with a
+  declared unit that is not the internal one is therefore provably not the
+  number that was meant, and the factor is exact.
+- **Silent for `cm`, for `rad`, and for a unitless parameter**, because
+  `createByReal` is already right there — which is the unitless-count case
+  `_raw_dimension_values` is careful about, met one member over. An
+  unrecognised unit string is silent too: it could be mass, time or
+  temperature, and guessing at a factor is worse than saying nothing.
+- **LITERALS ONLY**, the bargain `_literal_in_typed_slot` makes: a variable or
+  a computed value may legitimately already be in centimetres.
+- **EXACTLY TWO members in the whole Fusion API pair a `ValueInput` with a
+  `units: str`** — `UserParameters.add` and
+  `CustomFeatureInput.addCustomParameter` — read out of a real surface table
+  (2704.1.53, 23,268 members) by scanning for a signature carrying both. That
+  is what makes a member named `add` safe to key on at all, and the guard is
+  the whole conjunction: the right arity, a `createByReal` LITERAL in the value
+  slot, and a recognised unit STRING in the argument after it. Hand-written
+  rather than read from the table at import, the choice `_DISTANCE_SINKS`
+  already makes — the generated table is gitignored and so ABSENT on a fresh
+  clone, and a check keyed on it would be silent in the ordinary case — with
+  `test_preflight` asserting the list against the table WHEN one is present, so
+  the two statements of the fact cannot drift.
+- **ONE objection for one mistake made nine times**, naming every parameter it
+  reached and bounded at `_UNIT_OBJECTION_NAMES` (4). A parameter table is
+  written in a single call, so this fires nine times on the observed script —
+  and nine near-identical bullets run past `ERROR_PREVIEW_CHARS`, which
+  `_condense_error` truncates from the **FRONT** (a Fusion traceback carries
+  its meaning at the end; a harness message carries it at the start). The
+  builder would be handed the tail of the last bullet and none of the
+  diagnosis, which is exactly what growing the catalog did to the
+  unknown-action message. The whole rejection is 535 characters against a 600
+  limit, and that PROPERTY is what the test asserts rather than the wording.
+
+**MEASURED BEFORE SHIPPING**, the standard this file sets: **0 of the 97
+known-good scripts** in the standing corpus (every catalog template through the
+self-test groups, every code block in both cheatsheets, `FRESH_DOCUMENT_SCRIPT`)
+and **1 of the 922 scripts that parse in the whole logged record** — step 54,
+which Fusion recorded as `success`.
+
+Both sheets state it in the UNITS **fundamentals** as an enforced WRONG/RIGHT
+pair, and it has to be a fundamental rather than a `<<recipe:user_parameters>>`
+line for the argument PR #175 already made about the sibling `.value` rule: a
+plan that MARKS the action is the plan whose recipe gets trimmed, and it is
+exactly the plan whose builder may still hand-write the table on a rebuild.
+**Not hypothetical — in this run step 09 used the catalog action and step 54
+hand-wrote all nine parameters anyway.** That took the builder sheet 245 over
+its 55,000 bound after the paragraph was already cut from 13 lines to 9, so the
+bound is raised to 55,500 with the reason recorded beside it.
+
+**THE STATED LIMIT: `PREFLIGHT_OVERRIDE_AFTER` (2) CAN STILL LET IT THROUGH.**
+Raise the same objection twice and the third identical script is sent to Fusion
+regardless, because `check_script` is a heuristic and Fusion is the ground
+truth — so a builder that insists on `createByReal` three times gets the 10x
+table anyway. There is a real argument for exempting this one: the
+byte-identical-resend refusal a few lines above it is already unconditional, on
+the stated grounds that it "is not a judgement about the code at all... so there
+is no false-positive direction to guard against", and that is exactly true here
+too — literals only, recognised units only, internal units excluded, and the
+objection names a correct form (`val_mm`) that always exists, so it cannot
+dead-end a build the way a stale API table can.
+
+It was NOT exempted, for two reasons. PR #175 did not touch the override and
+"the same way PR #175 did" is the shape this fix was asked for; and **the
+observed run wrote the table exactly once**, at step 54, so nothing has ever
+approached the override on this path and changing a shared guard for it would be
+the spend-on-a-hypothesis this file refuses everywhere else. Exempt it when a
+run shows a builder pushing through, and not before.
+
+17 mutations, all caught. Three were fixed on the way in and each is a trap
+this file already records in another form: the vacuity case **RAISED** instead
+of failing, which aborts the module and silently stops every check below it;
+the grouping mutation crashed on tuple arity instead of exercising the width
+assertions it was written for; and dropping the arity guard was **MISSED**
+until a case with exactly two arguments existed, because every other snippet in
+the section had either one argument or four.
+
+### The state said how BIG every body was and never WHERE — 20260912_133121
+
+Found live, in the run made to test the fix above. Its step 5 is
+`[fillet_edges] Fillet the four exterior vertical edges of 'Base'`, and the
+builder's own thought says why it hand-wrote it: *"The fillet_edges action does
+not support selecting only exterior vertical edges, so we write a script to..."*
+— the third capability gap below, stated in the first person. Both attempts then
+failed, and the reason is a separate defect:
+
+    if (abs(x-0) < tol or abs(x-80) < tol) and (abs(y-0) < tol or abs(y-60) < tol):
+    ...
+    Exception: Expected 4 edges, found 0
+
+It hunted for corner edges at `(0,0)..(80,60)`, read off the plan's
+`length base_length, width base_width`. `extrude_rectangle` **centres its block
+on the origin**, so they are at `(±40, ±30)`. Two steps, both found zero, and
+five consecutive failures then stalled the build before it ever reached
+`[hinge]`.
+
+**Nothing anywhere in the state could have told it.** The add-in exports
+`bounding_box_mm` as `{min, max}` — the full extents — and
+`format_state_for_prompt` rendered `BB 80.0×60.0×43.0 mm`, the SIZE, throwing the
+position away. So the one number every hand-written script needs in order to
+find an edge, a face or a position was exported, and half of it was dropped on
+the way to the prompt.
+
+That is the `top_opening_mm2` failure in its worst form. There, a field the
+reviewers were told to read was never printed. Here the field IS printed and
+**half of it is discarded**, which is why the derived key sweep in
+`test_contracts` never noticed: `bounding_box_mm` is in the required set, it is
+rendered, and the probe for it was the string `"42.0"` — which in that fixture is
+`max[1]` AND `dims[0]`, so it matched whether or not the placement was rendered
+at all. The probe is `"x -1.0..41.0"` now, which only the position can produce,
+and both halves are asserted separately: a reader needs the SIZE to judge
+proportion and the POSITION to find an edge, and rendering either alone was the
+defect.
+
+The line now reads `BB 80.0×60.0×43.0 mm at x -40.0..40.0  y -30.0..30.0
+z 0.0..43.0`, and both cheatsheets say to read min/max for where the body is
+rather than guessing a corner from the sizes that were asked for. It is the
+`run_script` path that needs it, so it goes in the fundamentals — which put the
+builder sheet 57 over its bound, and the paragraph was folded into the
+`Read sizes` line it supersedes rather than raising the bound a second time in
+one change.
+
+One trap worth keeping: the first version named the local `span`, which is
+already taken by `base_span_mm` twenty-six lines further down, and the state
+rendered `BB 80.0×60.0×43.0 mm at 80.0`. It is `extents` now.
+
+### The second "10x" was not a unit error: a finishing pass consumed the part — 20260912_142100
+
+Run 2 of this round, made to test the preflight fix above, ended with a `Box`
+**70 x 50 x 3.3 mm** against a planned 33 mm height. That reads as the same
+ten-times error in the other direction, and it is not one.
+
+The parameter table was correct from the first step to the last (`height`
+33.0 throughout). What happened is in step 82, a batched
+`[fillet_edges] body 'Box', radius 2, where all` on a box shelled to a 2 mm
+wall: the two R2 rounds on either face of the wall meet across its 2 mm and
+remove it, and Fusion keeps the floor. **Volume 21.4 -> 7.2 cm3, height 33 ->
+3.303 mm, the top opening gone, faces 11 -> 34 — and the action printed
+`filleted 24 edges at 2.0 mm` and reported success**, because its only
+outcome guard was that the face count went up, which a collapsed part
+satisfies easily. The hinge `[hinge]` had built correctly at step 39 (Box 3
+holes, lid 2, pin 0) was already gone by then, in a delete-and-rebuild the
+teardown gap below forces; step 58's fillet had collapsed the rebuilt box the
+same way.
+
+**`20260910_130331` met the identical collapse by hand, to the same 3.303 mm**,
+and this file recorded it at the time as *"The fillet collapsed the part"*
+without anything guarding the catalog action against it.
+
+Both `fillet_edges` and `chamfer_edges` now compare the body's bounding box
+before and after and refuse — which makes the add-in roll the whole script
+back, walls included — when an axis shrinks by **more than 4x the radius AND
+more than a quarter of that axis**. A sound pass leaves every extreme face in
+place; only a knife-edge extreme may pull in, by a few radii at most, which is
+why both bounds have to be exceeded before it speaks. The message names the
+collapse, the cause (a size at or over half the thinnest wall) and that
+resending cannot succeed.
+
+**Measured over the record before trusting the bound:** every catalog-era run
+(112) replayed, 20 successful `fillet_edges`/`chamfer_edges` actions with state on
+both sides. The body's extents shrank at all in exactly **2** — run 2's step 56
+and step 82, 29.7 mm each — and held in the other 18. So the guard fires on
+precisely the defects and on nothing else in the record.
+
+Executed against a stub rather than grepped, since an AST check that finds a
+comparison is satisfied by a guard that never fires: the logged collapse is
+refused on both actions; a pass that holds every extent, a 6 mm knife-edge
+pull-in at R2, a shrink past 4x the size but under a quarter of the axis, and
+one past a quarter of a small axis but under 4x the size are all silent. All
+three mutations fail the suite — the raise deleted, AND weakened to OR, and
+the size bound dropped.
+
+### FOUND AND NOT FIXED: a SyntaxError is reported at line 1 of the escaped text
+
+`20260912_133121`'s materials builder sent a script whose newlines were still
+the two characters `\n`, and `check_script` answered:
+
+    SyntaxError at line 1: unexpected character after line continuation character
+
+`normalise_script` was right to decline: unescaped, the script has a GENUINE
+indentation error at line 32 — `found = True` and then a deeper `break` — so the
+repaired text does not parse either, and the guard keeps only a repair that does.
+That is the contract working ("nothing here fixes a missing colon...").
+
+**What is wrong is the message.** It reports the error from the RAW text, which
+fails at line 1 because the whole script IS line 1, so the builder is told to
+look at a line where nothing is wrong while the real fault is 31 lines down.
+That is the *"Fusion's own wording is why several errors were retried instead of
+fixed"* class, arriving from the harness's own mouth.
+
+The fix is to report the error from the best-normalised form and say the
+newlines arrived escaped, so the line number refers to the unescaped text. It
+was NOT built here: it is a fourth mechanism in a round that already carries
+three, and the phase it fired in stalls by construction anyway (applying a
+material adds no timeline entry, so `_no_progress_scripts` reads a materials
+build as a stall — a guard gap this file already records). Careful if you do
+build it: `_unescape_newlines` rewrites `\n` inside string literals too, so the
+unescaped form is not always what the author meant, and the message must name
+both readings rather than asserting one.
+
+### Fusion updated itself, and its startup document refuses a second component — 20260915_164001
+
+Between this round's runs Fusion auto-updated from **2704.1.53 to 2705.1.15**,
+and 2705 gives every design an INTENT: Part, Assembly or Hybrid. Run 4 planned a
+correct hinged box — fillets, then `[hinge]`, then filing, then joints — and its
+step 14 `[make_component]` failed with:
+
+    RuntimeError: 3 : Failed to create component: Part Design documents can only
+    contain one component
+
+That is every filed part, every joint and every hinge assembly this system can
+build, and on 2704 the same action filed parts without trouble
+(`20260911_152344`'s `LidPart:1`). The builder diagnosed it correctly in its own
+`unknown_action` — *"We are in a Part Design document and cannot create multiple
+components"* — which is the bounce working as designed, with nothing any plan
+could do about it.
+
+**Measured live, and the obvious reading was wrong.** A document made through
+the API with `documents.add` is **Hybrid** by default; bodies, two components and
+filing all work in it. What is **Part** is the blank document Fusion opens at
+STARTUP. `start_in_clean_document` creates a new document only when the open one
+holds something, so a run that finds the startup document empty builds straight
+into it. Runs `20260915_162934` and `20260915_164001` both did exactly that:
+neither printed a fresh-document line, and the one document open afterwards was
+`Untitled`, Part, holding run 4's `BaseSolid` and `LidSolid`.
+
+`HYBRID_INTENT_SCRIPT` switches a Part design to Hybrid and reads it back, and it
+runs in both places a build can land: appended to `FRESH_DOCUMENT_SCRIPT`, and on
+its own when `start_in_clean_document` finds the document empty — an empty
+document is still left in place, since a new tab per attempt is what that branch
+exists to avoid. Four things are load-bearing:
+
+- **HYBRID, never Assembly.** Measured on 2705: an Assembly design refuses
+  `moveToComponent` outright — *"Cannot copy a body into this component. The
+  target document is an Assembly design, which cannot contain bodies"* — and every
+  body-maker here builds a body in the root and files it afterwards.
+- **Part -> Hybrid is the documented, supported change**, and the switch is READ
+  BACK: a set that did not take is reported, because a Part design then refuses the
+  first `make_component` forty minutes into the run.
+- **An enhancement, never a dependency.** A Fusion with no `designIntent` at all
+  (2704 and older) is silent, and a set Fusion refuses is caught and reported
+  rather than raising out of a script whose real job is the document move.
+- **Existing stdout markers are untouched**, byte for byte — `MOVED TO A NEW
+  DOCUMENT`, `COULD NOT ACTIVATE THE NEW DOCUMENT`, `ALREADY EMPTY` — since
+  `start_in_clean_document` is keyed on them. The user is told when the design was
+  switched, and warned when it could not be.
+
+Executed against fakes rather than grepped (the lesson `HELPER_PROBE` records):
+a Part design switches, Hybrid and Assembly are left alone and silent, a set that
+does not take and a set that raises are both reported, and a Fusion with no intent
+API is silent. The pipeline half drives the real `start_in_clean_document` on an
+empty document and asserts the intent script is sent, no document is created, and
+the note reaches the user. Seven mutations were run and all fail the suite; one of
+them (catching only `ZeroDivisionError` instead of every exception) fails by the
+test module crashing rather than by a named check.
+
+**EXECUTED AGAINST REAL FUSION — 2705.1.15, 2026-09-15.** In a scratch document
+set to Part, a component was refused with run 4's own error; the SHIPPED
+`HYBRID_INTENT_SCRIPT` text, executed inside Fusion, printed `DESIGN INTENT: Part ->
+Hybrid`; the design read back Hybrid; and two components were then created and a
+body filed into one (root bodies 0). The scratch document was closed unsaved.
+
+### FOUND AND NOT FIXED: a planner answer that fails to parse is thrown away — 20260915_162934
+
+That run died at the plan stage on `designPlannerAgent failed to produce valid
+output after repair`, both attempts `Expecting ',' delimiter` (line 44 col 22,
+then line 32 col 22). The endpoint answered a probe in 0.6 s minutes later, so
+this is the model's output, not an outage.
+
+**The text that failed to parse is recorded nowhere.** The run directory holds
+the two `requirementsAgent` steps and the summary, and nothing of either planner
+answer — `log` is written once a turn has produced a decision, and a turn that
+never parses produces none. So whether this is a one-off or a repeatable escaping
+defect (an unescaped quote inside a step string is the usual shape of that error
+at that column) cannot be answered from the record, which is this file's primary
+debugging tool. The fix is to write the raw text beside the `PipelineError` before
+re-raising, the device `_execute` already uses for a bridge failure. Not built
+here: one run, and a round that already carries its fixes.
+
+### Five live runs on the fixed code, and what stopped each build — 2026-09-12 to 09-15
+
+Same brief — *"Design a small hinged box with a lid that opens."* — and the same
+configuration (`nvidia/nemotron-3-super-120b-a12b` +no_think) throughout, with the
+dimension pause answered *80 x 60 x 45 mm on the outside ... 3D printed* when asked.
+
+| run | code | reached / ended | what stopped the build |
+|---|---|---|---|
+| `20260912_133121` | preflight + position rendering + filing tier | finished / completed | plan step 5: `fillet_edges` cannot select vertical edges; the hand-written fillet hunted corners at (0,0)..(80,60) on a centred block |
+| `20260912_142100` | same | killed by an OS reboot, no summary | **`[hinge]` built at step 39** (Box 3 holes, lid 2, pin 0), lost to delete-and-rebuild; then the R2 fillet collapse |
+| `20260915_162934` | + fillet guard | plan / failed (PipelineError) | the planner returned unparseable JSON twice |
+| `20260915_164001` | + fillet guard | stopped by hand | `[make_component]` on Fusion 2705's Part-intent startup document |
+| `20260915_172014` | + design intent | finished / completed (1 body) | plan step 4, the lid: an off-centre rectangle `extrude_rectangle` cannot place, hand-written on the invented `setStartExtent` three times |
+
+Four things come out of the five, read together:
+
+- **The 10x did not recur in any of them.** The one ten-times-looking result, the
+  3.3 mm box, is the fillet collapse above rather than a unit error.
+- **The new preflight check never fired live**, and the honest reason is that no
+  builder hand-wrote a parameter table in these runs: every one used
+  `[user_parameters]`. It is insurance against the route `20260912_013504` took,
+  not the reason these runs were clean.
+- **No build produced a working hinged box, and the capability gaps are why.**
+  Both builds that ran to the end (runs 1 and 5) stopped on a step the catalog
+  cannot express — vertical-edge fillets in run 1, an off-centre lid in run 5 —
+  hand-written instead and failing on API guesses. That is the first of the
+  four gaps below measured as the live bottleneck rather than as a share of the
+  record, and it is the thing to build next: an x/y placement slot on
+  `extrude_rectangle` and a `where` that selects vertical edges.
+- **The harness changed twice under the runs.** An OS reboot killed run 2, and
+  Fusion auto-updated from 2704.1.53 to 2705.1.15, which is what surfaced the
+  design-intent defect. `fusion_api_surface.json` was probed on 2704 and this
+  worktree has none at all, so `_unknown_member_names` was silent on
+  `setStartExtent` — re-probe on 2705 before relying on that check.
+
+`python fusion_selftest.py` on Fusion **2705.1.15**, on the final code (2026-09-15): **262 PASS,
+3 FAIL**, and none of the three is this work — `pattern_rectangular`'s 6-for-a-2×1 (both lines) and
+the vision model no longer listed on this account. Every `fillet_edges` and `chamfer_edges` group
+passes, so the consumed-part guard refuses nothing a real group asks for, and the hinge and
+hinged-box groups pass on the first Fusion 2705 run of either.
+
+### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
+
+Asked separately from the 10x bug: `geometryAgent` takes the large majority of
+every run's calls, so why is it still writing raw script when the planner is
+now marking every step? Both recent runs had **100% marker coverage** — 13 of
+13 and 11 of 11 — and both still hand-wrote about half their scripts:
+
+| | 20260912_002353 | 20260912_013504 |
+|---|---|---|
+| plan steps marked | 13/13 | 11/11 |
+| `run_script` decisions | 14 | 35 |
+| `run_action` / batched elements | 18 | 29 + 14 |
+
+**The builder is not ignoring the markers.** Classifying all 629 hand-written
+`geometryAgent` scripts in the record by what their only mutating effect is:
+
+| | scripts | share |
+|---|---|---|
+| builds something | 418 | 66% |
+| delete-then-rebuild in one script | 94 | 15% |
+| PURE TEARDOWN — `deleteMe`, creates nothing | 43 | 7% |
+| PURE INSPECTION — reads and prints, mutates nothing | 35 | 6% |
+| PURE RENAME — `.name =` only | 11 | 2% |
+
+Four concrete capability gaps fall out of that, and each was confirmed against
+`fusion_actions.ids()` rather than assumed:
+
+- **NOTHING IN THE CATALOG REMOVES ANYTHING.** All 35 actions add or modify
+  material; `unfile_component` deletes an empty occurrence as a tidy-up and
+  that is the whole of it. So a builder that has built the wrong body has no
+  action to undo it, and **137 of 629 hand-written scripts (22%) delete
+  something**. This is the largest single gap and it is upstream of the 10x
+  bug: step 53's hand-written cleanup is the **only script in the entire
+  record** that deletes a user parameter (AST-verified, 1 of 942), and
+  destroying that table is what forced the hand-written re-creation the new
+  check now catches.
+- **NOTHING RENAMES A BODY.** Only `combine.result_name` exists, added in
+  PR #172 for its own reason. 11 pure renames, and this file already records
+  the friction twice — a builder hand-wrote `BaseExt` to `Base` because
+  `shell_body` keeps the name the plan changed.
+- **`fillet_edges.where` is `('all', 'top', 'bottom')`**, so "fillet all
+  external VERTICAL edges" — which is what both these plans asked for — is not
+  expressible. This file already records that exact gap stalling PR #177's
+  first finished hinge; it recurred here and cost four more hand-written
+  attempts.
+- **`extrude_rectangle` is centred on the origin.** It has `base_z_mm` but no
+  x/y placement, so a lid inset by a clearance on three sides and flush at the
+  back — which is the ordinary hinged-box shape, because the hinge needs the
+  back flush — cannot be asked for. That is what the 16 hand-written lid
+  attempts in `20260912_013504` were doing.
+
+**NOTHING WAS BUILT FOR ANY OF THE FOUR, deliberately.** Each is a new action
+or a new slot, and this file's own base rate for a catalog action's first
+contact with real Fusion is **6 of 29 broken outright** — so four unverified
+capabilities bundled beside a measured preflight fix would make one PR's claims
+uneven in exactly the way this record keeps warning about. The teardown gap is
+the one with both the highest frequency and a traceable causal link to the
+reported bug, and it is the one to do next.
+
+**And do NOT answer it with a preflight check.** "Deleting a user parameter is
+wrong" was considered and refused: it is a JUDGEMENT, not a certain claim — a
+parameter nothing drives can reasonably be deleted — and the new check beside it
+blocks only because its claim is exact. One observed case is not grounds for
+blocking on a judgement, which is the tiering rule this file applies everywhere
+else.
+
+**What the classification does NOT say** is how much of the hand-written half
+is recovery from a defect rather than a missing capability. In
+`20260912_013504` most of it plainly is: 28 of its 35 hand-written scripts come
+after step 54 and are attempts to fix the 10x lid, so the preflight fix should
+remove most of that run's hand-written load on its own. Re-measure the split on
+a run that does not start from a corrupted table before reading these shares as
+a standing property of the builder.
 
 ### A list slot refused the only shape an agent naturally sends
 

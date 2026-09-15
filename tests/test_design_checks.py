@@ -2611,7 +2611,7 @@ FILE_ = "2. [make_component] file 'Base' into the part BaseUnit"
 EDIT = "3. [fillet_edges] round the top edges of 'Base' R2"
 
 check("a step that edits a body already filed is reported",
-      "D9" in advisory(check_plan(order(BUILD, FILE_, EDIT))))
+      "D9" in blocking(check_plan(order(BUILD, FILE_, EDIT))))
 check("  ...naming both steps, so the fix is obvious",
       any("step 3" in f.text and "step 2" in f.text
           for f in check_plan(order(BUILD, FILE_, EDIT))),
@@ -2633,8 +2633,18 @@ check("a plan with no markers is never asked about filing order",
            if "already filed" in f.text])
 check("a single-part plan is untouched by it",
       not [f for f in check_plan(plan()) if "already filed" in f.text])
-check("it never blocks — the tier is set by the record, not by confidence",
-      "D9" not in blocking(check_plan(order(BUILD, FILE_, EDIT))))
+# TWO BRANCHES, TWO TIERS. The NAMED branch blocks: the plan itself says which
+# body and which step filed it, so there is no inference to be wrong about, and
+# `unfile_component` clears the record wholesale. Promoted 2026-09-12 on the
+# condition the docstring used to state — "no logged run has ever built an
+# assembly" stopped being true, and 20260912_133121 built a plan this check had
+# already diagnosed as unbuildable at step 10. Replayed over 125 logged plans:
+# 16 blocking findings in 4 runs, every one a step that cannot run.
+check("naming a filed body BLOCKS — the claim has no inference in it",
+      "D9" in blocking(check_plan(order(BUILD, FILE_, EDIT))))
+# And blocking cannot dead-end a build: at MAX_DESIGN_REVISIONS the gate falls
+# through with the findings handed to the builder, so the worst case is the
+# rounds it already spends.
 
 # THE QUOTED-NAME RULE IS BLIND TO "the body and lid". 20260910_151335's second
 # plan filed all three parts at steps 18-20, then cut a pocket "on the bottom
@@ -2649,8 +2659,22 @@ _blind = check_plan(order(
 check("geometry after filing that quotes no body is reported too",
       len([f for f in _blind if _NO_NAME in f.text]) == 2,
       str([f.text[:70] for f in _blind if f.code == "D9"]))
-check("  ...advisory, like the rest of the filing checks",
+# The INFERRED branch stays ADVISORY, and this is the case that decides it:
+# it reasons from an ABSENCE, and that inference has a measured false positive —
+# 20260911_131053's step 8 cuts a pocket in 'LipBlank', which IS still in the
+# root, and names it without quotes. 7 findings over 3 runs, 1 of them wrong.
+check("  ...but only ADVISORY: an absence is not evidence",
       all(not f.blocking for f in _blind if _NO_NAME in f.text))
+# THE REAL FALSE POSITIVE, from the record, as its own case: a step working on a
+# body that was never filed, named without quotes, after filing has begun. It
+# must not block, or a correct plan is refused.
+_REAL_FP = check_plan(order(
+    BUILD, FILE_,
+    "3. [extrude_rectangle] build the lip blank LipBlank",
+    "4. [cut_pocket] cut a rectangular pocket in the top face of LipBlank"))
+check("the record's own false positive is never blocking",
+      not [f for f in _REAL_FP if f.blocking and f.code == "D9"],
+      str([f.text[:80] for f in _REAL_FP if f.blocking]))
 # The joint_limit step quotes NOTHING, the way 20260910_151335's own step 23
 # did ("Limit the revolute joint to ... 110°"). Quoting a joint name here made
 # this case pass on the unfiled-name exemption instead of the guard it exists

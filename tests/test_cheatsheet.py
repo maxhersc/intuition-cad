@@ -471,6 +471,37 @@ for sheet in MIN_BLOCKS:
               and llm._millimetres_into_raw_sink(ast.parse(fixed)) == [],
               str(nesting_problems(fixed))[:80])
 
+    # AND THE THIRD WAY IN: a user parameter's `'mm'` argument looks like it
+    # handles the unit and only sets how Fusion DISPLAYS the value.
+    # 20260912_013504 step 54 hand-wrote nine of these, the table came out
+    # `body_height = 300 mm`, and the state printed that back faithfully — so
+    # its lid, built by a script that read the parameter and converted
+    # correctly, landed at z=300 under a box that was right. Enforced the same
+    # way: the WRONG line must be rejected by the check that exists for it, and
+    # the RIGHT line directly under it must pass every unit check.
+    check(f"  {sheet}: says the parameter's unit argument only DISPLAYS",
+          "ONLY SETS HOW IT IS DISPLAYED" in prompt)
+    unit_wrong = [i for i, ln in enumerate(lines)
+                  if _COUNTEREXAMPLE.match(ln) and "createByReal" in ln
+                  and re.search(r"\.add\(", ln)]
+    check(f"  {sheet}: shows a 'mm' parameter in createByReal as WRONG",
+          len(unit_wrong) >= 1, f"{len(unit_wrong)} found")
+    for i in unit_wrong:
+        snippet = lines[i].split(":", 1)[1].strip()
+        check(f"  {sheet}: check_script rejects `{snippet[:52]}`",
+              bool(llm._unit_declared_raw_value(ast.parse(snippet))),
+              "(the sheet warns; nothing enforces it)")
+        below = lines[i + 1] if i + 1 < len(lines) else ""
+        check(f"  {sheet}: with the corrected form directly under it",
+              re.match(r"^\s*RIGHT\b", below) is not None, below[:60])
+        fixed = below.split(":", 1)[-1].strip()
+        check(f"  {sheet}: and accepts `{fixed[:52]}`",
+              nesting_problems(fixed) == []
+              and llm._unit_declared_raw_value(ast.parse(fixed)) == []
+              and llm._millimetres_into_raw_sink(ast.parse(fixed)) == [],
+              str(nesting_problems(fixed))[:80])
+
+
 section("both sheets teach the face-selection steps a real run lost")
 # One logged build lost three of ten steps here, at 60-1000 s per call: a list
 # passed to shellFeatures.createInput (twice, in two different runs), then
@@ -992,4 +1023,4 @@ for _label, _probe in _PARITY:
               if not present) + f" (probe {_probe!r})")
 
 
-raise SystemExit(report(min_checks=269))
+raise SystemExit(report(min_checks=279))

@@ -1031,6 +1031,36 @@ check("  ...and an empty state reports no leftovers",
 check("leftovers are named for the user, since a new tab needs explaining",
       llm.document_leftovers(STATE) == ["1 body", "6 timeline features"])
 
+# EMPTY IS NOT THE SAME AS USABLE. Fusion 2705 opens its startup document with
+# Part intent, which refuses a second component; 20260915_164001 found it empty,
+# made no new document, and make_component failed "Part Design documents can only
+# contain one component". So an empty document is still left in place — no new
+# tab — but its design intent is checked, and a Part design is switched to Hybrid.
+_sent = []
+_saved_intent_run = pipeline.run_script_in_fusion
+pipeline.run_script_in_fusion = lambda script: (_sent.append(script) or {
+    "status": "success", "stdout": "DESIGN INTENT: Part -> Hybrid, so parts can be filed",
+    "state": {}, "error": None})
+_switched = pipeline.start_in_clean_document(pipeline.PipelineContext(brief="x"))
+check("an empty document still gets its design intent checked",
+      _sent == [llm.HYBRID_INTENT_SCRIPT], [sc[:60] for sc in _sent])
+check("  ...without creating a new document for it",
+      not any("app.documents.add" in sc for sc in _sent))
+check("  ...and a Part -> Hybrid switch is told to the user",
+      "Part to Hybrid" in _switched, _switched)
+pipeline.run_script_in_fusion = lambda script: {
+    "status": "success",
+    "stdout": "DESIGN INTENT STILL PART -- this document cannot hold a second component",
+    "state": {}, "error": None}
+_stuck = pipeline.start_in_clean_document(pipeline.PipelineContext(brief="x"))
+check("a switch that did not take WARNS that filing parts will fail",
+      "could not be switched" in _stuck and "will fail" in _stuck, _stuck)
+pipeline.run_script_in_fusion = lambda script: {
+    "status": "success", "stdout": "", "state": {}, "error": None}
+check("  ...and a design that needed nothing says nothing",
+      pipeline.start_in_clean_document(pipeline.PipelineContext(brief="x")) == "")
+pipeline.run_script_in_fusion = _saved_intent_run
+
 # documents.add() is not always synchronous — found live, against a real
 # Fusion build: the identical call activated immediately on some runs and
 # not on others, seconds apart. FRESH_DOCUMENT_SCRIPT now retries with a

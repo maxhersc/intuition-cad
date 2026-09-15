@@ -145,7 +145,13 @@ _full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
          "max_overhang_deg": 52.5, "disjoint_lumps": 2,
          "tangent_edges": 6}
 _shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
-          "bounding_box_mm": "42.0", "face_count": "7 faces",
+          # THE POSITION, not a number that appears by coincidence. "42.0" is
+          # max[1] AND dims[0] here, so the old probe passed whether or not the
+          # box's placement was rendered at all — and for a long time it was
+          # not, which is what left 20260912_133121's builder hunting corner
+          # edges at (0,0)..(80,60) on a block centred on the origin. Only the
+          # position rendering can produce "x -1.0..41.0".
+          "bounding_box_mm": "x -1.0..41.0", "face_count": "7 faces",
           "edge_count": "19 edges", "bbox_fill": "43.2%",
           "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
           "top_opening_mm2": "2463", "through_holes": "1 hole",
@@ -167,6 +173,29 @@ _DESCRIPTIVE = {"name", "volume_cm3", "is_solid", "bounding_box_mm",
 check("the descriptive set is a strict subset of what is emitted",
       _DESCRIPTIVE < _emitted, sorted(_DESCRIPTIVE - _emitted))
 _body_line = llm.format_state_for_prompt({"bodies": [_full]})
+# Both halves of that one field, asserted separately: a reader needs the SIZE to
+# judge proportion and the POSITION to find an edge, and rendering either alone
+# was the defect.
+# A NULL bounding box must not take the whole prompt down. The add-in can send the
+# key with a null value where the read failed, and `.get(k, {})` hands that None
+# straight on to `.get("min")` — which raised on origin/main. The D0 rule applied
+# to the formatter: a could-not-measure is reported, never fatal.
+for _shape in ({}, {"bounding_box_mm": None},
+               {"bounding_box_mm": {"min": [0, 0, 0]}}):
+    try:
+        _ok = "BB" in llm.format_state_for_prompt(
+            {"bodies": [{"name": "X", **_shape}]})
+    except Exception as _exc:
+        _ok = f"raised {type(_exc).__name__}"
+    check(f"a body whose bounding box is {_shape or 'absent'} still renders",
+          _ok is True, str(_ok))
+
+check("the bounding box renders its SIZE",
+      "42.0×44.0×95.0" in _body_line, _body_line[:300])
+check("  ...and WHERE IT IS, on all three axes",
+      all(a in _body_line for a in
+          ("x -1.0..41.0", "y -2.0..42.0", "z 0.0..95.0")),
+      _body_line[:300])
 for _field, _want in sorted(_shown.items()):
     check(f"`{_field}` is printed", _want in _body_line, _body_line[:400])
     check(f"  ...and something downstream is told to read `{_field}`",
@@ -1737,7 +1766,11 @@ section("the budget constants CLAUDE.md states are the ones the code has")
 _CLAUDE_DOC = (ROOT / "CLAUDE.md").read_text()
 _CONST_MODULES = (pipeline, llm, design_checks, budget, lessons, research,
                   ledger, _catalog)
-_named = set(re.findall(r"`([A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
+# A LEADING UNDERSCORE IS STILL A CONSTANT. The pattern used to require the
+# name to start with A-Z, so every private one this file quotes a figure for
+# was silently unpinned — which is the staleness this whole section exists to
+# stop, hiding in the scanner rather than in the prose.
+_named = set(re.findall(r"`(_?[A-Z][A-Z0-9_]{3,})`", _CLAUDE_DOC))
 _resolved = {}
 for _n in sorted(_named):
     for _mod in _CONST_MODULES:
@@ -1749,6 +1782,14 @@ check("CLAUDE.md still names constants this can resolve",
       len(_resolved) >= 10,
       f"{len(_resolved)} of {len(_named)} — an extractor that finds nothing "
       f"asserts nothing")
+# And that the widening above is LIVE, not merely written. Narrowing the pattern
+# back to `[A-Z]...` leaves every other check here green — the claim floor is
+# still met by the public names — so the property has to be asserted directly or
+# the private ones go quiet again with nothing failing.
+check("...including the ones whose name starts with an underscore",
+      any(_n.startswith("_") for _n in _resolved),
+      f"{sorted(_resolved)} — a private constant is still a constant, and a "
+      f"figure stated for one has to be pinned like any other")
 # Two claim shapes, and only these two: "`NAME` is 5" and "`NAME` (5)".
 # Deliberately NOT a scan for any number near the name — the file is full of
 # derived arithmetic ("90 x 50.8 = 4572"), and matching those would report a
@@ -1908,4 +1949,4 @@ for _mod, _fn in _SENDERS.items():
           "here instead of run")
 
 
-raise SystemExit(report(min_checks=454))
+raise SystemExit(report(min_checks=460))

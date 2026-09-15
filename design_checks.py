@@ -1090,10 +1090,30 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     measured 50-1000 s plus whatever the duplicate then confuses. That is the
     same argument `_action_findings` makes for checking action ids here.
 
-    ADVISORY, like every other assembly check, and for the same reason: no
-    logged run has ever built an assembly, so there is no observed case behind
-    it. The ordering claim itself is certain — it follows from where the
-    actions look — but the tier is set by the record, not by confidence.
+    TWO BRANCHES, TWO TIERS, and the split is the whole of the tiering here.
+
+    The NAMED branch is BLOCKING: the step quotes a body a specific earlier
+    step filed, so there is no inference in it at all — the plan itself says
+    which body and which step, and `unfile_component` clears the record
+    wholesale, so nothing can make the claim wrong. Replayed over 125 logged
+    plans it fires 16 times across 4 runs and every one is a step that cannot
+    run. That is the bar this module sets: the defect caught, every correct
+    plan silent.
+
+    The INFERRED branch stays ADVISORY, because it reasons from an ABSENCE —
+    a geometry step after filing that names no body still in the root — and
+    that inference has a measured false positive: 20260911_131053's step 8
+    cuts a pocket in 'LipBlank', which IS still in the root, and names it
+    without quotes. 7 findings across 3 runs, 1 of them wrong. An absence is
+    not evidence, and blocking on it would refuse a correct plan.
+
+    Promoted on 2026-09-12, which is the condition this docstring used to
+    state: it read "no logged run has ever built an assembly, so there is no
+    observed case behind it", and that stopped being true — PR #177 finished
+    two hinged boxes and 20260912_133121 built a plan this check had already
+    diagnosed as unbuildable at step 10. BLOCKING CANNOT DEAD-END A BUILD
+    here: at `MAX_DESIGN_REVISIONS` the gate falls through with the findings
+    handed to the builder, so the worst case is the rounds it already spends.
 
     Scoped to plans that mark their steps, so it can only ever speak about a
     plan that has said outright which action each step performs.
@@ -1178,7 +1198,7 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
                 f"been built. Do the geometry BEFORE the make_component step, "
                 f"or add an [unfile_component] step to bring the part's bodies "
                 f"back first.",
-                blocking=False))
+                blocking=True))
     return findings
 
 
