@@ -9005,6 +9005,12 @@ why both bounds have to be exceeded before it speaks. The message names the
 collapse, the cause (a size at or over half the thinnest wall) and that
 resending cannot succeed.
 
+**Measured over the record before trusting the bound:** every catalog-era run
+(112) replayed, 20 successful `fillet_edges`/`chamfer_edges` actions with state on
+both sides. The body's extents shrank at all in exactly **2** — run 2's step 56
+and step 82, 29.7 mm each — and held in the other 18. So the guard fires on
+precisely the defects and on nothing else in the record.
+
 Executed against a stub rather than grepped, since an AST check that finds a
 comparison is satisfied by a guard that never fires: the logged collapse is
 refused on both actions; a pass that holds every extent, a 6 mm knife-edge
@@ -9040,6 +9046,68 @@ build as a stall — a guard gap this file already records). Careful if you do
 build it: `_unescape_newlines` rewrites `\n` inside string literals too, so the
 unescaped form is not always what the author meant, and the message must name
 both readings rather than asserting one.
+
+### Fusion updated itself, and its startup document refuses a second component — 20260915_164001
+
+Between this round's runs Fusion auto-updated from **2704.1.53 to 2705.1.15**,
+and 2705 gives every design an INTENT: Part, Assembly or Hybrid. Run 4 planned a
+correct hinged box — fillets, then `[hinge]`, then filing, then joints — and its
+step 14 `[make_component]` failed with:
+
+    RuntimeError: 3 : Failed to create component: Part Design documents can only
+    contain one component
+
+That is every filed part, every joint and every hinge assembly this system can
+build, and on 2704 the same action filed parts without trouble
+(`20260911_152344`'s `LidPart:1`). The builder diagnosed it correctly in its own
+`unknown_action` — *"We are in a Part Design document and cannot create multiple
+components"* — which is the bounce working as designed, with nothing any plan
+could do about it.
+
+**Measured live, and the obvious reading was wrong.** A document made through
+the API with `documents.add` is **Hybrid** by default; bodies, two components and
+filing all work in it. What is **Part** is the blank document Fusion opens at
+STARTUP. `start_in_clean_document` creates a new document only when the open one
+holds something, so a run that finds the startup document empty builds straight
+into it. Runs `20260915_162934` and `20260915_164001` both did exactly that:
+neither printed a fresh-document line, and the one document open afterwards was
+`Untitled`, Part, holding run 4's `BaseSolid` and `LidSolid`.
+
+`HYBRID_INTENT_SCRIPT` switches a Part design to Hybrid and reads it back, and it
+runs in both places a build can land: appended to `FRESH_DOCUMENT_SCRIPT`, and on
+its own when `start_in_clean_document` finds the document empty — an empty
+document is still left in place, since a new tab per attempt is what that branch
+exists to avoid. Four things are load-bearing:
+
+- **HYBRID, never Assembly.** Measured on 2705: an Assembly design refuses
+  `moveToComponent` outright — *"Cannot copy a body into this component. The
+  target document is an Assembly design, which cannot contain bodies"* — and every
+  body-maker here builds a body in the root and files it afterwards.
+- **Part -> Hybrid is the documented, supported change**, and the switch is READ
+  BACK: a set that did not take is reported, because a Part design then refuses the
+  first `make_component` forty minutes into the run.
+- **An enhancement, never a dependency.** A Fusion with no `designIntent` at all
+  (2704 and older) is silent, and a set Fusion refuses is caught and reported
+  rather than raising out of a script whose real job is the document move.
+- **Existing stdout markers are untouched**, byte for byte — `MOVED TO A NEW
+  DOCUMENT`, `COULD NOT ACTIVATE THE NEW DOCUMENT`, `ALREADY EMPTY` — since
+  `start_in_clean_document` is keyed on them. The user is told when the design was
+  switched, and warned when it could not be.
+
+Executed against fakes rather than grepped (the lesson `HELPER_PROBE` records):
+a Part design switches, Hybrid and Assembly are left alone and silent, a set that
+does not take and a set that raises are both reported, and a Fusion with no intent
+API is silent. The pipeline half drives the real `start_in_clean_document` on an
+empty document and asserts the intent script is sent, no document is created, and
+the note reaches the user. Seven mutations were run and all fail the suite; one of
+them (catching only `ZeroDivisionError` instead of every exception) fails by the
+test module crashing rather than by a named check.
+
+**EXECUTED AGAINST REAL FUSION — 2705.1.15, 2026-09-15.** In a scratch document
+set to Part, a component was refused with run 4's own error; the SHIPPED
+`HYBRID_INTENT_SCRIPT` text, executed inside Fusion, printed `DESIGN INTENT: Part ->
+Hybrid`; the design read back Hybrid; and two components were then created and a
+body filed into one (root bodies 0). The scratch document was closed unsaved.
 
 ### FOUND AND NOT FIXED: a planner answer that fails to parse is thrown away — 20260915_162934
 

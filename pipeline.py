@@ -2999,7 +2999,13 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
         return ""
     leftovers = llm.document_leftovers(ctx.state)
     if not leftovers:
-        return ""
+        # EMPTY IS NOT THE SAME AS USABLE. Fusion 2705 opens its startup document
+        # with Part intent, which refuses a second component, and a run that found
+        # it empty used to build straight into it: 20260915_164001's make_component
+        # failed "Part Design documents can only contain one component", taking
+        # every hinge, filed part and joint with it. The switch costs one bridge
+        # round trip and says nothing when the design is already fine.
+        return _intent_note(run_script_in_fusion(llm.HYBRID_INTENT_SCRIPT))
 
     response = run_script_in_fusion(llm.FRESH_DOCUMENT_SCRIPT)
     if response.get("status") != "success":
@@ -3025,9 +3031,31 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
     # The add-in exports state from the design handle it captured BEFORE the
     # script ran, so this response still describes the old document. Re-read.
     ctx.refresh_state()
-    return (f"Started a new Fusion document: the open one already held "
+    note = (f"Started a new Fusion document: the open one already held "
             f"{', '.join(leftovers)}, and building on top of that collides "
             f"with its parameter and body names. Nothing there was deleted.")
+    extra = _intent_note(response)
+    return note + (" " + extra if extra else "")
+
+
+def _intent_note(response: dict) -> str:
+    """What the design-intent switch did, for the user — or "" when nothing needed saying.
+
+    Silent when the design was already Hybrid or Assembly, or on a Fusion with no
+    design intent at all. A switch that did not take is reported, because a Part
+    design then refuses the first `make_component` forty minutes into the run.
+    """
+    out = (response or {}).get("stdout") or ""
+    if "DESIGN INTENT: Part -> Hybrid" in out:
+        return ("Switched the design from Part to Hybrid intent, so parts can be "
+                "filed and jointed.")
+    if "DESIGN INTENT STILL PART" in out or "DESIGN INTENT NOT CHANGED" in out:
+        return ("This document has Part design intent and could not be switched to "
+                "Hybrid — filing parts or adding joints will fail in it. Open a new "
+                "design and run again.")
+    if (response or {}).get("status") not in (None, "success"):
+        return ""
+    return ""
 
 
 # ═══════════════════════════════════════════════════════════════════════════

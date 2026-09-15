@@ -888,6 +888,77 @@ check("a `.name`-based probe DOES miss the move when two documents share a name"
       "if this still reads True, same_name proves nothing about the fix — "
       + name_style.replace("\n", " | "))
 
+section("a Part-intent design is switched to Hybrid, and the switch is read back")
+# Fusion 2705 opens its STARTUP document with Part intent, which refuses a second
+# component; 20260915_164001 built into it (it was empty, so no fresh document was
+# made) and make_component failed "Part Design documents can only contain one
+# component". HYBRID, never Assembly: measured live, an Assembly design refuses to
+# hold bodies in a component, and every body-maker here builds a body and files it.
+# EXECUTED, the lesson HELPER_PROBE records: canned stdout never runs the script.
+
+_PART, _ASSEMBLY, _HYBRID = 0, 1, 2
+
+
+class _IntentDesign:
+    def __init__(self, intent, sticks=True, raises=None):
+        self._intent, self._sticks, self._raises = intent, sticks, raises
+
+    @property
+    def designIntent(self):
+        return self._intent
+
+    @designIntent.setter
+    def designIntent(self, value):
+        if self._raises:
+            raise RuntimeError(self._raises)
+        if self._sticks:
+            self._intent = value
+
+
+def run_intent_script(design, with_api=True, script=None):
+    fusion_ns = types.SimpleNamespace(
+        Design=types.SimpleNamespace(cast=lambda p: p))
+    if with_api:
+        fusion_ns.DesignIntentTypes = types.SimpleNamespace(
+            PartDesignIntentType=_PART, AssemblyDesignIntentType=_ASSEMBLY,
+            HybridDesignIntentType=_HYBRID)
+    env = {"adsk": types.SimpleNamespace(fusion=fusion_ns),
+           "app": types.SimpleNamespace(activeProduct=design)}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(script or llm.HYBRID_INTENT_SCRIPT, env)   # noqa: S102
+    return buf.getvalue()
+
+
+_d = _IntentDesign(_PART)
+_out = run_intent_script(_d)
+check("a Part design is switched to Hybrid",
+      _d.designIntent == _HYBRID and "DESIGN INTENT: Part -> Hybrid" in _out, _out)
+_d = _IntentDesign(_HYBRID)
+check("  ...a Hybrid design is left alone, and says nothing",
+      _d.designIntent == _HYBRID and _out.strip() == "" if (_out := run_intent_script(_d)) is not None else False, _out)
+_d = _IntentDesign(_ASSEMBLY)
+check("  ...an Assembly design is left alone too — the user chose it",
+      run_intent_script(_d).strip() == "" and _d.designIntent == _ASSEMBLY)
+check("  ...it never picks Assembly, which refuses bodies in a component",
+      _IntentDesign(_PART).designIntent != _ASSEMBLY
+      and "AssemblyDesignIntentType" not in llm.HYBRID_INTENT_SCRIPT.split(
+          "_des.designIntent = ")[1].split("\n")[0])
+_d = _IntentDesign(_PART, sticks=False)
+_out = run_intent_script(_d)
+check("a switch that did not take is REPORTED, not assumed",
+      "DESIGN INTENT STILL PART" in _out and "Part -> Hybrid" not in _out, _out)
+_d = _IntentDesign(_PART, raises="3 : not supported")
+_out = run_intent_script(_d)
+check("a switch Fusion refuses is reported and does not raise out of the script",
+      "DESIGN INTENT NOT CHANGED" in _out and "not supported" in _out, _out)
+check("an older Fusion with no design intent API is silent, not a crash",
+      run_intent_script(_IntentDesign(_PART), with_api=False).strip() == "")
+check("FRESH_DOCUMENT_SCRIPT carries the switch too, exactly once",
+      llm.FRESH_DOCUMENT_SCRIPT.count("A PART DESIGN CANNOT HOLD") == 1
+      and llm.FRESH_DOCUMENT_SCRIPT.endswith(llm.HYBRID_INTENT_SCRIPT))
+
+
 section("FRESH_DOCUMENT_SCRIPT retries a slow activation, and reports honestly when it never lands")
 # `documents.add()` is not always synchronous — found live, against a real
 # Fusion build: the IDENTICAL call activated immediately on some runs and not

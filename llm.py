@@ -651,6 +651,42 @@ else:
     print("ALREADY EMPTY")
 '''
 
+#: Switch a Part-intent design to Hybrid. Its own constant because it has to run
+#: in BOTH places a run can end up building: the fresh document
+#: FRESH_DOCUMENT_SCRIPT creates, and the already-empty document
+#: `start_in_clean_document` otherwise leaves alone -- which is exactly where
+#: 20260915_162934 and 20260915_164001 built, since Fusion's STARTUP document
+#: was empty and Part intent.
+HYBRID_INTENT_SCRIPT = '''\
+# A PART DESIGN CANNOT HOLD A SECOND COMPONENT. Fusion 2705 gave every design an
+# intent -- Part, Assembly or Hybrid -- and the blank document it opens at STARTUP
+# is Part, while one made by documents.add() is Hybrid. So a run that found the
+# startup document empty built into it, and 20260915_164001's make_component
+# failed with "Part Design documents can only contain one component": every
+# hinge, every filed part, every joint. HYBRID, never Assembly -- measured live:
+# an Assembly design refuses to hold bodies in a component ("Cannot copy a body
+# into this component"), and every body-maker here builds bodies and files them.
+# Part -> Hybrid is a documented, supported change. An enhancement, never a
+# dependency: an older Fusion has no designIntent at all, and that is silent.
+try:
+    _dit = getattr(adsk.fusion, "DesignIntentTypes", None)
+    _des = adsk.fusion.Design.cast(app.activeProduct)
+    if _dit is not None and _des is not None and hasattr(_des, "designIntent"):
+        if _des.designIntent == _dit.PartDesignIntentType:
+            _des.designIntent = _dit.HybridDesignIntentType
+            if _des.designIntent == _dit.HybridDesignIntentType:
+                print("DESIGN INTENT: Part -> Hybrid, so parts can be filed")
+            else:
+                print("DESIGN INTENT STILL PART -- this document cannot hold "
+                      "a second component")
+except Exception as _exc:
+    print("DESIGN INTENT NOT CHANGED -- " + str(_exc)[:160])
+'''
+
+# Appended rather than inlined, so the two can never disagree about the rule.
+FRESH_DOCUMENT_SCRIPT = FRESH_DOCUMENT_SCRIPT + HYBRID_INTENT_SCRIPT
+
+
 
 def document_leftovers(state: dict | None) -> list[str]:
     """What an open document already holds that a fresh run would collide with.
