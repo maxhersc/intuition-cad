@@ -9126,6 +9126,47 @@ debugging tool. The fix is to write the raw text beside the `PipelineError` befo
 re-raising, the device `_execute` already uses for a bridge failure. Not built
 here: one run, and a round that already carries its fixes.
 
+### Five live runs on the fixed code, and what stopped each build — 2026-09-12 to 09-15
+
+Same brief — *"Design a small hinged box with a lid that opens."* — and the same
+configuration (`nvidia/nemotron-3-super-120b-a12b` +no_think) throughout, with the
+dimension pause answered *80 x 60 x 45 mm on the outside ... 3D printed* when asked.
+
+| run | code | reached / ended | what stopped the build |
+|---|---|---|---|
+| `20260912_133121` | preflight + position rendering + filing tier | finished / completed | plan step 5: `fillet_edges` cannot select vertical edges; the hand-written fillet hunted corners at (0,0)..(80,60) on a centred block |
+| `20260912_142100` | same | killed by an OS reboot, no summary | **`[hinge]` built at step 39** (Box 3 holes, lid 2, pin 0), lost to delete-and-rebuild; then the R2 fillet collapse |
+| `20260915_162934` | + fillet guard | plan / failed (PipelineError) | the planner returned unparseable JSON twice |
+| `20260915_164001` | + fillet guard | stopped by hand | `[make_component]` on Fusion 2705's Part-intent startup document |
+| `20260915_172014` | + design intent | finished / completed (1 body) | plan step 4, the lid: an off-centre rectangle `extrude_rectangle` cannot place, hand-written on the invented `setStartExtent` three times |
+
+Four things come out of the five, read together:
+
+- **The 10x did not recur in any of them.** The one ten-times-looking result, the
+  3.3 mm box, is the fillet collapse above rather than a unit error.
+- **The new preflight check never fired live**, and the honest reason is that no
+  builder hand-wrote a parameter table in these runs: every one used
+  `[user_parameters]`. It is insurance against the route `20260912_013504` took,
+  not the reason these runs were clean.
+- **No build produced a working hinged box, and the capability gaps are why.**
+  Both builds that ran to the end (runs 1 and 5) stopped on a step the catalog
+  cannot express — vertical-edge fillets in run 1, an off-centre lid in run 5 —
+  hand-written instead and failing on API guesses. That is the first of the
+  four gaps below measured as the live bottleneck rather than as a share of the
+  record, and it is the thing to build next: an x/y placement slot on
+  `extrude_rectangle` and a `where` that selects vertical edges.
+- **The harness changed twice under the runs.** An OS reboot killed run 2, and
+  Fusion auto-updated from 2704.1.53 to 2705.1.15, which is what surfaced the
+  design-intent defect. `fusion_api_surface.json` was probed on 2704 and this
+  worktree has none at all, so `_unknown_member_names` was silent on
+  `setStartExtent` — re-probe on 2705 before relying on that check.
+
+`python fusion_selftest.py` on Fusion **2705.1.15**, on the final code (2026-09-15): **262 PASS,
+3 FAIL**, and none of the three is this work — `pattern_rectangular`'s 6-for-a-2×1 (both lines) and
+the vision model no longer listed on this account. Every `fillet_edges` and `chamfer_edges` group
+passes, so the consumed-part guard refuses nothing a real group asks for, and the hinge and
+hinged-box groups pass on the first Fusion 2705 run of either.
+
 ### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
 
 Asked separately from the 10x bug: `geometryAgent` takes the large majority of
