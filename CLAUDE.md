@@ -8973,6 +8973,46 @@ One trap worth keeping: the first version named the local `span`, which is
 already taken by `base_span_mm` twenty-six lines further down, and the state
 rendered `BB 80.0×60.0×43.0 mm at 80.0`. It is `extents` now.
 
+### The second "10x" was not a unit error: a finishing pass consumed the part — 20260912_142100
+
+Run 2 of this round, made to test the preflight fix above, ended with a `Box`
+**70 x 50 x 3.3 mm** against a planned 33 mm height. That reads as the same
+ten-times error in the other direction, and it is not one.
+
+The parameter table was correct from the first step to the last (`height`
+33.0 throughout). What happened is in step 82, a batched
+`[fillet_edges] body 'Box', radius 2, where all` on a box shelled to a 2 mm
+wall: the two R2 rounds on either face of the wall meet across its 2 mm and
+remove it, and Fusion keeps the floor. **Volume 21.4 -> 7.2 cm3, height 33 ->
+3.303 mm, the top opening gone, faces 11 -> 34 — and the action printed
+`filleted 24 edges at 2.0 mm` and reported success**, because its only
+outcome guard was that the face count went up, which a collapsed part
+satisfies easily. The hinge `[hinge]` had built correctly at step 39 (Box 3
+holes, lid 2, pin 0) was already gone by then, in a delete-and-rebuild the
+teardown gap below forces; step 58's fillet had collapsed the rebuilt box the
+same way.
+
+**`20260910_130331` met the identical collapse by hand, to the same 3.303 mm**,
+and this file recorded it at the time as *"The fillet collapsed the part"*
+without anything guarding the catalog action against it.
+
+Both `fillet_edges` and `chamfer_edges` now compare the body's bounding box
+before and after and refuse — which makes the add-in roll the whole script
+back, walls included — when an axis shrinks by **more than 4x the radius AND
+more than a quarter of that axis**. A sound pass leaves every extreme face in
+place; only a knife-edge extreme may pull in, by a few radii at most, which is
+why both bounds have to be exceeded before it speaks. The message names the
+collapse, the cause (a size at or over half the thinnest wall) and that
+resending cannot succeed.
+
+Executed against a stub rather than grepped, since an AST check that finds a
+comparison is satisfied by a guard that never fires: the logged collapse is
+refused on both actions; a pass that holds every extent, a 6 mm knife-edge
+pull-in at R2, a shrink past 4x the size but under a quarter of the axis, and
+one past a quarter of a small axis but under 4x the size are all silent. All
+three mutations fail the suite — the raise deleted, AND weakened to OR, and
+the size bound dropped.
+
 ### FOUND AND NOT FIXED: a SyntaxError is reported at line 1 of the escaped text
 
 `20260912_133121`'s materials builder sent a script whose newlines were still

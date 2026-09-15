@@ -1790,6 +1790,9 @@ if not picked:
         f"no edges matched where={where} on {body_name} — nothing was "
         f"filleted. The body has {{len(list(body.edges))}} edges in total")
 faces_before = body.faces.count
+_ext_before = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
+               (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
+               (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0)
 edges = adsk.core.ObjectCollection.createWithArray(picked)
 inp = root.features.filletFeatures.createInput()
 inp.addConstantRadiusEdgeSet(edges, val_mm({radius_mm}), True)
@@ -1809,6 +1812,30 @@ if faces_after <= faces_before:
         f"edges were selected at {radius_mm} mm and the count stayed at "
         f"{{faces_before}}. The radius is probably larger than an adjacent "
         f"face — reduce it, or narrow `where`")
+
+# A FINISHING PASS ROUNDS EDGES AND NEVER REMOVES THE PART. The face-count guard
+# above cannot see this: 20260912_142100 step 82 filleted every edge of a box
+# shelled to a 2 mm wall at R2 — two R2 rounds meet across a 2 mm wall and
+# consume it — and Fusion kept the floor. Faces went 11 -> 34 and the step
+# printed success, while the box went from 33 mm tall to 3.303 mm and from
+# 21.4 to 7.2 cm3, taking the hinge built twenty steps earlier with it.
+# 20260910_130331 met the identical collapse, to the same 3.303 mm, by hand.
+# A sound fillet leaves every extreme face in place, so the bounding box holds;
+# only a knife-edge extreme may pull in, and by a few radius at most. Both
+# bounds have to be exceeded before this speaks. Raising makes the add-in roll
+# the whole script back, so the walls come back with it.
+_ext_after = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
+              (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
+              (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0)
+for _axis, _b, _a in zip("xyz", _ext_before, _ext_after):
+    if _b - _a > max(4.0 * {radius_mm}, 0.25 * _b):
+        raise ValueError(
+            f"the fillet CONSUMED the part: {{body.name}} went from "
+            f"{{_b:.1f}} to {{_a:.1f}} mm along {{_axis}}. Rounding edges does not "
+            f"shrink a body; at {radius_mm} mm the rounds on the two faces of a "
+            f"thin wall meet and remove it. Use a radius under half the "
+            f"thinnest wall, or narrow `where` to the outer edges — "
+            f"resending this cannot succeed")
 ''',
     ),
     Action(
@@ -1862,6 +1889,9 @@ if not picked:
         f"no edges matched where={where} on {body_name} — nothing was "
         f"chamfered. The body has {{len(list(body.edges))}} edges in total")
 faces_before = body.faces.count
+_ext_before = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
+               (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
+               (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0)
 edges = adsk.core.ObjectCollection.createWithArray(picked)
 # createInput takes the edges and a tangent-chain flag, then ONE call to say
 # how big it is. setToEqualDistance is the 45 degree case PROCESS_RULES asks
@@ -1886,6 +1916,30 @@ if faces_after <= faces_before:
         f"edges were selected at {distance_mm} mm and the count stayed at "
         f"{{faces_before}}. The distance is probably larger than an adjacent "
         f"face — reduce it, or narrow `where`")
+
+# A FINISHING PASS ROUNDS EDGES AND NEVER REMOVES THE PART. The face-count guard
+# above cannot see this: 20260912_142100 step 82 filleted every edge of a box
+# shelled to a 2 mm wall at R2 — two R2 rounds meet across a 2 mm wall and
+# consume it — and Fusion kept the floor. Faces went 11 -> 34 and the step
+# printed success, while the box went from 33 mm tall to 3.303 mm and from
+# 21.4 to 7.2 cm3, taking the hinge built twenty steps earlier with it.
+# 20260910_130331 met the identical collapse, to the same 3.303 mm, by hand.
+# A sound chamfer leaves every extreme face in place, so the bounding box holds;
+# only a knife-edge extreme may pull in, and by a few distance at most. Both
+# bounds have to be exceeded before this speaks. Raising makes the add-in roll
+# the whole script back, so the walls come back with it.
+_ext_after = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
+              (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
+              (body.boundingBox.maxPoint.z - body.boundingBox.minPoint.z) * 10.0)
+for _axis, _b, _a in zip("xyz", _ext_before, _ext_after):
+    if _b - _a > max(4.0 * {distance_mm}, 0.25 * _b):
+        raise ValueError(
+            f"the chamfer CONSUMED the part: {{body.name}} went from "
+            f"{{_b:.1f}} to {{_a:.1f}} mm along {{_axis}}. Chamfering edges does not "
+            f"shrink a body; at {distance_mm} mm the cuts on the two faces of a "
+            f"thin wall meet and remove it. Use a distance under half the "
+            f"thinnest wall, or narrow `where` to the outer edges — "
+            f"resending this cannot succeed")
 ''',
     ),
     Action(

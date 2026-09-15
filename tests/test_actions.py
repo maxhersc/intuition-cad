@@ -2999,6 +2999,88 @@ check("  ...and asserts the fillet actually rounded something",
           for n in ast.walk(_ftree)),
       "a fillet that took always widens the face count")
 
+# ── a finishing pass that CONSUMED the part, executed rather than grepped ─────
+section("a fillet or chamfer that consumes a thin wall is refused, not reported")
+# 20260912_142100 step 82: `fillet_edges` where=all R2 on a box shelled to a 2 mm
+# wall. The two rounds on the wall's faces met and removed it, Fusion kept the
+# floor, faces went 11 -> 34 so the face guard above passed, and the step printed
+# success with the box at 3.303 mm tall against 33. 20260910_130331 met the same
+# collapse by hand, to the same 3.303 mm. EXECUTED against a stub, because an AST
+# check that finds a comparison is satisfied by a guard that can never fire.
+
+
+class _BBP:
+    def __init__(self, x, y, z):
+        self.x, self.y, self.z = x, y, z
+
+
+class _BB:
+    def __init__(self, ext_mm):
+        self.minPoint = _BBP(0.0, 0.0, 0.0)
+        self.maxPoint = _BBP(*(v / 10.0 for v in ext_mm))
+
+
+class _Count(list):
+    @property
+    def count(self):
+        return len(self)
+
+
+def _finish_run(aid, amount_key, amount, before_mm, after_mm):
+    """Execute a rendered fillet/chamfer template; the feature call swaps the
+    body's bounding box and adds faces, the way a real Fusion call would."""
+    body = types.SimpleNamespace(name="Box")
+    body.boundingBox = _BB(before_mm)
+    edge = types.SimpleNamespace(boundingBox=_BB((1.0, 1.0, 1.0)))
+    body.edges = _Count([edge])
+    body.faces = _Count([object()] * 11)
+
+    def _add(_inp):
+        body.boundingBox = _BB(after_mm)
+        body.faces = _Count([object()] * 34)
+
+    feats = types.SimpleNamespace(
+        createInput=lambda *a, **k: types.SimpleNamespace(
+            addConstantRadiusEdgeSet=lambda *a, **k: None,
+            setToEqualDistance=lambda *a, **k: None),
+        add=_add)
+    root = types.SimpleNamespace(
+        bRepBodies=_Count([body]),
+        features=types.SimpleNamespace(filletFeatures=feats,
+                                       chamferFeatures=feats))
+    adsk_ = types.SimpleNamespace(core=types.SimpleNamespace(
+        ObjectCollection=types.SimpleNamespace(
+            createWithArray=lambda xs: xs)))
+    code = fusion_actions.render(fusion_actions.get(aid),
+                                 {"body_name": "Box", amount_key: amount,
+                                  "where": "all"})
+    g = {"root": root, "adsk": adsk_, "val_mm": lambda v: v, "mm": lambda v: v / 10.0,
+         "print": lambda *a, **k: None}
+    try:
+        exec(code, g)
+        return None
+    except ValueError as exc:
+        return str(exc)
+
+
+for _aid, _key in (("fillet_edges", "radius_mm"), ("chamfer_edges", "distance_mm")):
+    _err = _finish_run(_aid, _key, 2, (70, 50, 33), (70, 50, 3.303))
+    check(f"{_aid}: the logged collapse (33 -> 3.303 mm) is refused",
+          _err is not None and "CONSUMED" in _err and "3.3" in _err, str(_err))
+    check(f"  ...{_aid} says it cannot be fixed by resending",
+          _err is not None and "resending this cannot succeed" in _err, str(_err))
+    check(f"{_aid}: a sound pass that holds every extent is silent",
+          _finish_run(_aid, _key, 2, (70, 50, 33), (70, 50, 33)) is None)
+    # A knife-edge extreme may legitimately pull in by a few radii: the bound is
+    # 4x the size AND a quarter of the axis, and only exceeding BOTH speaks.
+    check(f"{_aid}: a knife-edge pull-in of 6 mm at R2 is not a collapse",
+          _finish_run(_aid, _key, 2, (70, 50, 33), (70, 50, 27)) is None)
+    check(f"{_aid}: past 4x the size but under a quarter of the axis is silent",
+          _finish_run(_aid, _key, 2, (70, 50, 200), (70, 50, 180)) is None)
+    check(f"{_aid}: past a quarter of a SMALL axis but under 4x the size is silent",
+          _finish_run(_aid, _key, 2, (70, 50, 4), (70, 50, 1)) is None)
+
+
 # ── EVERY action must check its own outcome, which is what run_actions rests on
 section("no action reports success without reading something back")
 
