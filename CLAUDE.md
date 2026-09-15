@@ -9041,6 +9041,23 @@ build it: `_unescape_newlines` rewrites `\n` inside string literals too, so the
 unescaped form is not always what the author meant, and the message must name
 both readings rather than asserting one.
 
+### FOUND AND NOT FIXED: a planner answer that fails to parse is thrown away — 20260915_162934
+
+That run died at the plan stage on `designPlannerAgent failed to produce valid
+output after repair`, both attempts `Expecting ',' delimiter` (line 44 col 22,
+then line 32 col 22). The endpoint answered a probe in 0.6 s minutes later, so
+this is the model's output, not an outage.
+
+**The text that failed to parse is recorded nowhere.** The run directory holds
+the two `requirementsAgent` steps and the summary, and nothing of either planner
+answer — `log` is written once a turn has produced a decision, and a turn that
+never parses produces none. So whether this is a one-off or a repeatable escaping
+defect (an unescaped quote inside a step string is the usual shape of that error
+at that column) cannot be answered from the record, which is this file's primary
+debugging tool. The fix is to write the raw text beside the `PipelineError` before
+re-raising, the device `_execute` already uses for a bridge failure. Not built
+here: one run, and a round that already carries its fixes.
+
 ### Half the builder's scripts are hand-written on a FULLY MARKED plan, and four missing capabilities are why
 
 Asked separately from the 10x bug: `geometryAgent` takes the large majority of
