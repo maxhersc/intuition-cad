@@ -726,6 +726,93 @@ def _arc_geometry(a, b, bulge):
     return mid, centre, radius
 """
 
+#: Which edges a finishing pass rounds or chamfers, shared by `fillet_edges`
+#: and `chamfer_edges` so the two cannot drift on a rule they both state.
+#:
+#: `all`, `top` and `bottom` are unchanged, byte for byte, including the fact
+#: that `bottom` also picks every VERTICAL edge — a vertical edge's
+#: `minPoint.z` is the body's own low water mark, so it has always matched.
+#: That is over-inclusive for the word, and it is deliberately left alone: it
+#: is the behaviour every live self-test run has passed, and changing it is a
+#: behaviour change bundled into a capability addition, which is the thing this
+#: record keeps warning about. It is also exactly why `bottom` was never the
+#: answer to "round the vertical edges" — it rounds the whole base with them.
+#:
+#: TWO NEW VALUES, and the second is the one every stalled plan asked for.
+#: `vertical` is every edge running along Z, which is certain: an edge parallel
+#: to Z has extent in z and none in x or y, read off the same `boundingBox`
+#: surface this pick has always used, so it adds no API the record has not
+#: already executed. `outer_vertical` is those at the greatest distance from
+#: the body's own axis.
+#:
+#: THE SPLIT IS NOT DECORATION. On a SHELLED body `vertical` picks the cavity's
+#: corners too, and a 2 mm wall carries an outer and an inner corner 2 mm
+#: apart: round both at R2 and the two rounds MEET and consume the corner —
+#: which is the collapse 20260912_142100 logged at step 82, the one the
+#: consumed-part guard below exists for. So on the shape this was built for,
+#: `outer_vertical` is the safe value and `vertical` is the dangerous one.
+#: `fillet_edges`' own collapse message has been telling builders to "narrow
+#: `where` to the outer edges" since PR #179, naming a value that did not
+#: exist — the note-promises-what-the-template-cannot-build defect this file
+#: records for `revolve_curved_profile` and `loft`, in an error string.
+#:
+#: OUTER IS DECIDED BY DISTANCE FROM THE AXIS, which is exact for the
+#: rectangular and round bodies this catalog makes — a cavity's corners are
+#: strictly nearer the axis than the outside's. It is NOT exact for a body
+#: whose outer corners sit at different radii (an L-bracket), where it picks
+#: only the farthest. That under-selects, which is the safe direction: fewer
+#: edges are rounded, the empty-selection and face-count guards still hold,
+#: and the printed line names how many of how many were taken so a wrong pick
+#: is visible in the log rather than silent.
+#:
+#: Squared distances, compared without a square root, so this needs no `import
+#: math` in a template that would otherwise not have one; the report takes the
+#: root only to print a number a person reads.
+EDGE_PICK_FN = """\
+def _edge_span(_e):
+    _bb = _e.boundingBox
+    return ((_bb.maxPoint.x - _bb.minPoint.x) * 10.0,
+            (_bb.maxPoint.y - _bb.minPoint.y) * 10.0,
+            (_bb.maxPoint.z - _bb.minPoint.z) * 10.0)
+
+
+def _pick_edges(_body, _where):
+    _all = list(_body.edges)
+    _zs = [e.boundingBox.minPoint.z for e in _all]
+    _lo, _hi = (min(_zs), max(_zs)) if _zs else (0.0, 0.0)
+    if _where == "all":
+        return _all, "every edge"
+    if _where == "top":
+        return ([e for e in _all if e.boundingBox.minPoint.z >= _hi - 1e-6],
+                "the top edges")
+    if _where == "bottom":
+        return ([e for e in _all if e.boundingBox.minPoint.z <= _lo + 1e-6],
+                "the bottom edges")
+    _vert = []
+    for e in _all:
+        _dx, _dy, _dz = _edge_span(e)
+        if _dz > 1e-4 and _dx < 1e-4 and _dy < 1e-4:
+            _vert.append(e)
+    if _where == "vertical" or not _vert:
+        return _vert, "the vertical edges (%d of %d edges)" % (len(_vert),
+                                                               len(_all))
+    _bb = _body.boundingBox
+    _cx = (_bb.maxPoint.x + _bb.minPoint.x) / 2.0
+    _cy = (_bb.maxPoint.y + _bb.minPoint.y) / 2.0
+    _r2 = []
+    for e in _vert:
+        _eb = e.boundingBox
+        _ex = (_eb.maxPoint.x + _eb.minPoint.x) / 2.0 - _cx
+        _ey = (_eb.maxPoint.y + _eb.minPoint.y) / 2.0 - _cy
+        _r2.append(_ex * _ex + _ey * _ey)
+    _far = max(_r2)
+    # 0.05 mm of slack, in the SQUARED units the radii are held in.
+    _keep = [e for e, r in zip(_vert, _r2) if r >= _far - 0.0005]
+    return (_keep, "the outermost vertical edges (%d of %d vertical, at "
+                   "r=%.1f mm from the axis)"
+                   % (len(_keep), len(_vert), (_far ** 0.5) * 10.0))
+"""
+
 #: The EXACT volume of a closed sketch loop revolved about the sketch's y axis.
 #:
 #: Every revolve template in this catalog asserts its own outcome against a
@@ -1102,7 +1189,12 @@ if (delta > 0) != (bulge > 0):
                      "asks for every outside vertical corner to be rounded, and "
                      "rounding the footprint here draws the curve INTO the "
                      "profile instead of leaving four tall sharp edges for a "
-                     "finishing pass to find. R = 0.05-0.12 x the shorter side.",
+                     "finishing pass to find. R = 0.05-0.12 x the shorter side. "
+                     "IT NEED NOT BE CENTRED ON THE ORIGIN: state "
+                     "center_x_mm/center_y_mm to place it, which is how a lid "
+                     "sits flush at the hinge edge and inset by a clearance on "
+                     "the other three. Nothing here moves a body after it is "
+                     "made, so place it in the step that makes it.",
         expect="one new solid body of exactly those outside dimensions, with "
                "rounded vertical corners when corner_r_mm is given",
         tags=("body",),
@@ -1127,9 +1219,28 @@ if (delta > 0) != (bulge > 0):
                  "height the BOTTOM of this block sits at. 0 for a part "
                  "standing on the origin; for a lid resting on a 10 mm box, 10",
                  required=False, default=0.0),
+            # EVERY BLOCK THIS CATALOG MAKES WAS CENTRED ON THE ORIGIN, so a
+            # lid inset by a clearance on three sides and flush at the back —
+            # the ordinary hinged-box shape, because the hinge needs the back
+            # flush — could not be asked for at all. 20260915_172014 stalled
+            # hand-writing exactly that and invented `setStartExtent` three
+            # times. `center_x_mm`/`center_y_mm` are the names `hole`,
+            # `cut_pocket` and `counterbore` already use for a position in
+            # this plane, and `coord` rather than `mm` for `base_z_mm`'s
+            # reason: 0 is the ordinary value and `mm` refuses it. At 0 the
+            # arithmetic below is byte for byte what it has always been.
+            Slot("center_x_mm", "coord",
+                 "X the block's CENTRE sits at. 0 centres it on the origin, "
+                 "which is where every block in this catalog has stood until "
+                 "now; for a block spanning x=-39.5..39.5, 0, and for one "
+                 "spanning y=-29.5..30, 0.25",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord",
+                 "Y the block's CENTRE sits at", required=False, default=0.0),
         ),
         template='''\
 hx, hy = {length_mm} / 2.0, {width_mm} / 2.0
+cx, cy = {center_x_mm}, {center_y_mm}
 r = {corner_r_mm}
 # VALIDATE BEFORE TOUCHING FUSION. A radius that cannot fit should not leave a
 # stray sketch behind for the next step to trip over, and checking first means
@@ -1154,7 +1265,8 @@ if {base_z_mm}:
     sk = root.sketches.add(root.constructionPlanes.add(_pin))
 else:
     sk = root.sketches.add(root.xYConstructionPlane)
-poly(sk, [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)])
+poly(sk, [(cx - hx, cy - hy), (cx + hx, cy - hy),
+          (cx + hx, cy + hy), (cx - hx, cy + hy)])
 if r > 0:
     # A ROUNDED CORNER IS DRAWN, NOT ADDED AFTERWARDS. Filleting four tall
     # vertical edges in 3D means finding them again once the part has holes,
@@ -1197,21 +1309,44 @@ body = feat.bodies.item(0)
 body.name = {body_name}
 bb = body.boundingBox
 _z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+_x_lo, _x_hi = bb.minPoint.x * 10.0, bb.maxPoint.x * 10.0
+_y_lo, _y_hi = bb.minPoint.y * 10.0, bb.maxPoint.y * 10.0
 print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
       f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
       f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm footprint, "
-      f"corner R{corner_r_mm}, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
+      f"corner R{corner_r_mm}, x {{_x_lo:.1f}}..{{_x_hi:.1f}}, "
+      f"y {{_y_lo:.1f}}..{{_y_hi:.1f}}, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
 # CHECKED, not merely printed — `revolve_profile`'s own lesson, which cost a
 # water bottle built inside out. A block that landed somewhere other than
 # where it was asked to stand builds cleanly and reports success, and on a
 # single part nothing downstream can see it; the moment a second part stacks
 # on this one it is the difference between an assembly and two solids
 # occupying each other.
+#
+# ALL THREE AXES, and the two new ones are not symmetry with the first. A
+# rounded corner is TANGENT to both sides, so it stays inside the corner and
+# moves no extent: the box of this block is exactly its footprint about its
+# centre, whatever corner_r_mm is, which makes this an identity rather than a
+# tolerance. And it is the only thing that can see the sketch plane's own
+# orientation. A CENTRED rectangle is symmetric about both axes, so a plane
+# whose sketch-x ran the other way, or whose axes were swapped, drew the
+# identical loop and nothing could tell — which is how `sweep_handle` and
+# `revolve_profile` each shipped a sign defect on a plane that had "worked"
+# for a symmetric case. The moment a centre is off-origin the mistake has
+# somewhere to show, and this is where it shows.
 if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
     raise ValueError(
         f"{body_name} was asked to stand z {base_z_mm}.."
         f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
         f"{{_z_hi:.1f}} mm")
+if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
+        or abs(_y_lo - (cy - hy)) > 0.05 or abs(_y_hi - (cy + hy)) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked for x {{cx - hx:.1f}}..{{cx + hx:.1f}}, "
+        f"y {{cy - hy:.1f}}..{{cy + hy:.1f}} mm and landed x {{_x_lo:.1f}}.."
+        f"{{_x_hi:.1f}}, y {{_y_lo:.1f}}..{{_y_hi:.1f}} mm — the footprint is "
+        f"the right size and in the wrong place, so the sketch plane's axes "
+        f"are not the world's")
 ''',
     ),
     Action(
@@ -1756,17 +1891,27 @@ print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
         id="fillet_edges",
         purpose="Round the edges of a body — the finishing pass that stops a "
                 "part reading as machine-made.",
-        planner_note="State the radius. Every part needs a finishing step.",
+        planner_note="State the radius. Every part needs a finishing step. "
+                     "`where` picks the edges: `all`, `top`, `bottom`, "
+                     "`vertical` (every edge running up the part) or "
+                     "`outer_vertical` (only the outside corners). ON A "
+                     "SHELLED PART ASK FOR `outer_vertical`: `vertical` takes "
+                     "the cavity's corners too, and two rounds meeting across "
+                     "a thin wall consume it. Note `bottom` also takes the "
+                     "vertical edges, so it is not the way to ask for them.",
         expect="a FilletFeature in the timeline with that radius",
         tags=("finish",),
         slots=(
             Slot("body_name", "name", "the body to finish"),
             Slot("radius_mm", "mm", "fillet radius"),
+            # `vertical` and `outer_vertical` are new; see EDGE_PICK_FN for
+            # why the split matters and why `bottom` was never the answer to
+            # "round the vertical edges" (it rounds the whole base with them).
             Slot("where", "enum", "which edges to round",
-                 choices=("all", "top", "bottom"), required=False,
-                 default="all"),
+                 choices=("all", "top", "bottom", "vertical", "outer_vertical"),
+                 required=False, default="all"),
         ),
-        template='''\
+        template=EDGE_PICK_FN + '''\
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -1774,21 +1919,14 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-zs = [e.boundingBox.minPoint.z for e in body.edges]
-lo, hi = (min(zs), max(zs)) if zs else (0.0, 0.0)
-picked = []
-for e in body.edges:
-    z = e.boundingBox.minPoint.z
-    if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
-            or ({where} == "bottom" and z <= lo + 1e-6):
-        picked.append(e)
+picked, _desc = _pick_edges(body, {where})
 # AN EMPTY SELECTION IS NOT A FINISHING PASS. Picking nothing and filleting it
 # is the never-true guard this codebase has already paid for twice: the feature
 # is skipped, the part keeps its sharp edges, and the step reports success.
 if not picked:
     raise ValueError(
-        f"no edges matched where={where} on {body_name} — nothing was "
-        f"filleted. The body has {{len(list(body.edges))}} edges in total")
+        f"no edges matched where={where} ({{_desc}}) on {body_name} — nothing "
+        f"was filleted. The body has {{len(list(body.edges))}} edges in total")
 faces_before = body.faces.count
 _ext_before = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
                (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
@@ -1804,7 +1942,7 @@ root.features.filletFeatures.add(inp)
 # actually rounds becomes a new face, so a fillet that took always widens the
 # count, and one that silently did nothing never does.
 faces_after = body.faces.count
-print(f"filleted {{len(picked)}} edges at {radius_mm} mm; "
+print(f"filleted {{len(picked)}} edges at {radius_mm} mm — {{_desc}}; "
       f"faces {{faces_before}} -> {{faces_after}}")
 if faces_after <= faces_before:
     raise ValueError(
@@ -1861,10 +1999,10 @@ for _axis, _b, _a in zip("xyz", _ext_before, _ext_after):
             # default of "all" would chamfer the rim of a mug — where
             # PROCESS_RULES asks for a fillet — on any plan that omitted it.
             Slot("where", "enum", "which edges to chamfer",
-                 choices=("all", "top", "bottom"), required=False,
-                 default="bottom"),
+                 choices=("all", "top", "bottom", "vertical", "outer_vertical"),
+                 required=False, default="bottom"),
         ),
-        template='''\
+        template=EDGE_PICK_FN + '''\
 body = None
 for b in root.bRepBodies:
     if b.name == {body_name}:
@@ -1872,22 +2010,15 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-zs = [e.boundingBox.minPoint.z for e in body.edges]
-lo, hi = (min(zs), max(zs)) if zs else (0.0, 0.0)
-picked = []
-for e in body.edges:
-    z = e.boundingBox.minPoint.z
-    if {where} == "all" or ({where} == "top" and z >= hi - 1e-6) \\
-            or ({where} == "bottom" and z <= lo + 1e-6):
-        picked.append(e)
+picked, _desc = _pick_edges(body, {where})
 # AN EMPTY SELECTION IS NOT A FINISHING PASS — the same guard fillet_edges
 # carries, and this action is the one MORE likely to hit it: `where` defaults
 # to "bottom" here, so a body whose lowest edges do not match leaves `picked`
 # empty, chamfers nothing, and prints a cheerful count of zero.
 if not picked:
     raise ValueError(
-        f"no edges matched where={where} on {body_name} — nothing was "
-        f"chamfered. The body has {{len(list(body.edges))}} edges in total")
+        f"no edges matched where={where} ({{_desc}}) on {body_name} — nothing "
+        f"was chamfered. The body has {{len(list(body.edges))}} edges in total")
 faces_before = body.faces.count
 _ext_before = ((body.boundingBox.maxPoint.x - body.boundingBox.minPoint.x) * 10.0,
                (body.boundingBox.maxPoint.y - body.boundingBox.minPoint.y) * 10.0,
@@ -1908,7 +2039,7 @@ root.features.chamferFeatures.add(inp)
 # edge that actually cuts becomes a new face, so a chamfer that took always
 # widens the count and one that silently did nothing never does.
 faces_after = body.faces.count
-print(f"chamfered {{len(picked)}} edges at {distance_mm} mm; "
+print(f"chamfered {{len(picked)}} edges at {distance_mm} mm — {{_desc}}; "
       f"faces {{faces_before}} -> {{faces_after}}")
 if faces_after <= faces_before:
     raise ValueError(

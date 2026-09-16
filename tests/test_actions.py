@@ -1373,7 +1373,19 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # table on a rebuild. That is not hypothetical — in the run above, step 09 used
 # the catalog action and step 54 hand-wrote all nine parameters anyway.
 # Cut from 13 lines to 9 first; the sheet was still 245 over.
-check("  ...and it is worth having", len(_straight) < 55_500,
+#
+# Raised to 56,000 on 2026-09-16, by 500, for the two capability slots that
+# closed the live bottleneck: `fillet_edges`/`chamfer_edges` gained `vertical`
+# and `outer_vertical`, and `extrude_rectangle` gained center_x_mm/center_y_mm.
+# These are SLOTS on actions that already exist, so nothing here is the index
+# growing; it is the slot detail the builder needs in order to use them, and
+# it is trimmed with its action for a plan that does not mark one. The two
+# runs this bound is measured against — 20260912_133121 and 20260915_172014 —
+# both ran to the end and both stopped on a step that had to be hand-written
+# because these slots did not exist, so the sheet paying 449 characters to
+# stop that is the trade this bound exists to make deliberately rather than
+# silently.
+check("  ...and it is worth having", len(_straight) < 56_000,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -3081,6 +3093,220 @@ for _aid, _key in (("fillet_edges", "radius_mm"), ("chamfer_edges", "distance_mm
           _finish_run(_aid, _key, 2, (70, 50, 4), (70, 50, 1)) is None)
 
 
+# ── which edges a finishing pass takes, EXECUTED rather than grepped ─────────
+section("fillet_edges / chamfer_edges can ask for the vertical edges")
+# "Fillet the four exterior vertical edges of 'Base'" is what both stalled
+# plans asked for -- 20260912_133121 step 5 and 20260911_143823's last step --
+# and `where` was ('all', 'top', 'bottom'), so neither could be expressed. Both
+# were hand-written instead and both failed on API guesses. EXECUTED against a
+# stub carrying real edge geometry, because an AST check that finds a
+# comparison is satisfied by a selection that picks the wrong edges.
+
+
+class _EBB:
+    """An edge or body bounding box, stated in mm and held in Fusion's cm."""
+
+    def __init__(self, lo, hi):
+        self.minPoint = _BBP(*(v / 10.0 for v in lo))
+        self.maxPoint = _BBP(*(v / 10.0 for v in hi))
+
+
+def _edge(lo, hi):
+    return types.SimpleNamespace(boundingBox=_EBB(lo, hi))
+
+
+def _box_edges(hx, hy, z0, z1):
+    """The 12 edges of one axis-aligned box: 8 horizontal, 4 vertical."""
+    out = []
+    for z in (z0, z1):
+        out.append(_edge((-hx, -hy, z), (hx, -hy, z)))
+        out.append(_edge((-hx, hy, z), (hx, hy, z)))
+        out.append(_edge((-hx, -hy, z), (-hx, hy, z)))
+        out.append(_edge((hx, -hy, z), (hx, hy, z)))
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            out.append(_edge((sx * hx, sy * hy, z0), (sx * hx, sy * hy, z1)))
+    return out
+
+
+def _box_edges_at(cx, cy, hx, hy, z0, z1):
+    """The same twelve edges, about a centre that is not the origin."""
+    return [_edge((lo[0] + cx, lo[1] + cy, lo[2]),
+                  (hi[0] + cx, hi[1] + cy, hi[2]))
+            for lo, hi in [((e.boundingBox.minPoint.x * 10.0,
+                             e.boundingBox.minPoint.y * 10.0,
+                             e.boundingBox.minPoint.z * 10.0),
+                            (e.boundingBox.maxPoint.x * 10.0,
+                             e.boundingBox.maxPoint.y * 10.0,
+                             e.boundingBox.maxPoint.z * 10.0))
+                           for e in _box_edges(hx, hy, z0, z1)]]
+
+
+def _pick_run(aid, where, edges, lo=(-40, -30, 0), hi=(40, 30, 43), amount=2):
+    """Run the real template and report WHICH edges it selected."""
+    body = types.SimpleNamespace(name="Box")
+    body.boundingBox = _EBB(lo, hi)
+    body.edges = _Count(edges)
+    body.faces = _Count([object()] * 11)
+
+    def _add(_inp):
+        body.faces = _Count([object()] * 34)      # a fillet that took
+
+    feats = types.SimpleNamespace(
+        createInput=lambda *a, **k: types.SimpleNamespace(
+            addConstantRadiusEdgeSet=lambda *a, **k: None,
+            setToEqualDistance=lambda *a, **k: None),
+        add=_add)
+    root = types.SimpleNamespace(
+        bRepBodies=_Count([body]),
+        features=types.SimpleNamespace(filletFeatures=feats,
+                                       chamferFeatures=feats))
+    adsk_ = types.SimpleNamespace(core=types.SimpleNamespace(
+        ObjectCollection=types.SimpleNamespace(createWithArray=lambda xs: xs)))
+    key = "radius_mm" if aid == "fillet_edges" else "distance_mm"
+    printed = []
+    code = fusion_actions.render(
+        fusion_actions.get(aid),
+        {"body_name": "Box", key: amount, "where": where})
+    g = {"root": root, "adsk": adsk_, "val_mm": lambda v: v,
+         "mm": lambda v: v / 10.0,
+         "print": lambda *a, **k: printed.append(" ".join(str(x) for x in a))}
+    try:
+        exec(code, g)
+    except ValueError as exc:
+        return None, None, printed, str(exc)
+    return g.get("picked"), g.get("_desc"), printed, None
+
+
+def _xy(e):
+    """An edge's centre in the plan, in mm, for identifying which one it is."""
+    b = e.boundingBox
+    return (round((b.minPoint.x + b.maxPoint.x) * 5.0, 3),
+            round((b.minPoint.y + b.maxPoint.y) * 5.0, 3))
+
+
+def _runs_in_z(e):
+    b = e.boundingBox
+    return (b.maxPoint.z - b.minPoint.z > 1e-9
+            and abs(b.maxPoint.x - b.minPoint.x) < 1e-9
+            and abs(b.maxPoint.y - b.minPoint.y) < 1e-9)
+
+
+_PLAIN = _box_edges(40, 30, 0, 43)
+# A SHELLED box: the cavity carries four more vertical corners, nearer the
+# axis. This is the shape both stalled plans were working on and the shape the
+# split exists for -- rounding the inner and outer corner of a thin wall at the
+# same radius makes the two rounds meet and consume it.
+_SHELLED = _PLAIN + _box_edges(37, 27, 3, 43)
+
+for _aid in ("fillet_edges", "chamfer_edges"):
+    _picked, _desc, _out, _err = _pick_run(_aid, "vertical", _PLAIN)
+    check(f"{_aid}: `vertical` takes the four verticals of a plain box",
+          _err is None and _picked is not None and len(_picked) == 4
+          and sorted(_xy(e) for e in _picked)
+          == [(-40.0, -30.0), (-40.0, 30.0), (40.0, -30.0), (40.0, 30.0)],
+          f"{_err or (_picked and [_xy(e) for e in _picked])}")
+    check(f"  ...{_aid}: and every one of them really runs along Z",
+          _picked is not None and all(_runs_in_z(e) for e in _picked))
+
+    _picked, _desc, _out, _err = _pick_run(_aid, "vertical", _SHELLED)
+    check(f"{_aid}: `vertical` on a SHELLED box takes the cavity's four too",
+          _err is None and _picked is not None and len(_picked) == 8,
+          f"{_err or (_picked and len(_picked))}")
+
+    _picked, _desc, _out, _err = _pick_run(_aid, "outer_vertical", _SHELLED)
+    check(f"{_aid}: `outer_vertical` takes ONLY the outside four",
+          _err is None and _picked is not None and len(_picked) == 4
+          and sorted(_xy(e) for e in _picked)
+          == [(-40.0, -30.0), (-40.0, 30.0), (40.0, -30.0), (40.0, 30.0)],
+          f"{_err or (_picked and sorted(_xy(e) for e in _picked))}")
+    check(f"  ...{_aid}: and says how many of how many it took",
+          _desc is not None and "4 of 8 vertical" in _desc, str(_desc))
+    check(f"  ...{_aid}: and the printed line carries that description",
+          any("4 of 8 vertical" in ln for ln in _out), str(_out))
+
+    # THE NEW VALUES NEVER TAKE A HORIZONTAL. That is the failure with a run
+    # behind it -- 20260912_133121's hand-written version hunted corner edges
+    # and found zero -- and it is the one an AST check cannot see.
+    for _w in ("vertical", "outer_vertical"):
+        _picked, _, _, _err = _pick_run(_aid, _w, _SHELLED)
+        check(f"  ...{_aid}: `{_w}` takes no horizontal edge",
+              _err is None and _picked is not None
+              and all(_runs_in_z(e) for e in _picked))
+
+    # A body with no vertical edge at all -- a revolve -- must REFUSE rather
+    # than fillet nothing and report success, the guard this pair already has.
+    _picked, _, _, _err = _pick_run(_aid, "vertical", _box_edges(40, 30, 0, 0))
+    check(f"{_aid}: `vertical` on a body with none is refused, not silent",
+          _err is not None and "no edges matched" in _err, str(_err))
+    # ASSERT ON WHAT ONLY _desc CAN PRODUCE. Written as `"vertical" in _err`
+    # this passed with the description dropped from the message outright,
+    # because the refusal interpolates `where=vertical` anyway -- the vacuity
+    # this file keeps recording, caught by mutating rather than by reading.
+    check(f"  ...{_aid}: and the refusal says how many of how many it found",
+          _err is not None and "0 of 12 edges" in _err, str(_err))
+
+    # THE THREE OLD VALUES ARE UNCHANGED, and `bottom` is pinned as it IS
+    # rather than as its name reads: a vertical edge's minPoint.z is the body's
+    # own low water mark, so `bottom` has always taken the verticals with the
+    # base. That is why `bottom` was never the way to ask for them, and it is
+    # deliberately left alone -- changing it is a behaviour change bundled into
+    # a capability addition, and it is what every live self-test run has passed.
+    _picked, _, _, _err = _pick_run(_aid, "all", _PLAIN)
+    check(f"{_aid}: `all` still takes every edge", _err is None
+          and _picked is not None and len(_picked) == 12, str(_err))
+    _picked, _, _, _err = _pick_run(_aid, "top", _PLAIN)
+    check(f"{_aid}: `top` still takes the four top edges", _err is None
+          and _picked is not None and len(_picked) == 4
+          and not any(_runs_in_z(e) for e in _picked), str(_err))
+    _picked, _, _, _err = _pick_run(_aid, "bottom", _PLAIN)
+    check(f"{_aid}: `bottom` still takes the base AND the verticals, as before",
+          _err is None and _picked is not None and len(_picked) == 8
+          and sum(_runs_in_z(e) for e in _picked) == 4, str(_err))
+
+# A BODY THAT IS NOT CENTRED ON THE ORIGIN, which is the case every fixture
+# above is blind to: on a centred box the origin IS the body's axis, so
+# measuring the radius from either gives the same answer and "measure from the
+# origin" passed everything. It is also no longer hypothetical -- center_x_mm
+# and center_y_mm are what put a block here in the first place.
+_OFFSET = (_box_edges_at(100, 50, 40, 30, 0, 43)
+           + _box_edges_at(100, 50, 37, 27, 3, 43))
+for _aid in ("fillet_edges", "chamfer_edges"):
+    _picked, _desc, _, _err = _pick_run(_aid, "outer_vertical", _OFFSET,
+                                        lo=(60, 20, 0), hi=(140, 80, 43))
+    check(f"{_aid}: `outer_vertical` works on a block placed off the origin",
+          _err is None and _picked is not None and len(_picked) == 4
+          and sorted(_xy(e) for e in _picked)
+          == [(60.0, 20.0), (60.0, 80.0), (140.0, 20.0), (140.0, 80.0)],
+          f"{_err or (_picked and sorted(_xy(e) for e in _picked))}")
+
+
+# ONE PICKER, NOT TWO COPIES. The pair has drifted before -- chamfer_edges
+# shipped without the empty-selection guard its sibling had -- so the rule they
+# both state is one constant, and this asserts they really do share it rather
+# than that each happens to say the same thing today.
+_fil_t = ast.parse(_safe_render("fillet_edges"))
+_cha_t = ast.parse(_safe_render("chamfer_edges"))
+
+
+def _picker_src(tree):
+    return [ast.dump(n) for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "_pick_edges"]
+
+
+check("fillet_edges and chamfer_edges share ONE edge picker",
+      _picker_src(_fil_t) and _picker_src(_fil_t) == _picker_src(_cha_t),
+      "the pair has drifted before")
+
+# The collapse message has been telling builders to "narrow `where` to the
+# outer edges" since PR #179, naming a value that did not exist -- the
+# note-promises-what-the-template-cannot-build defect, in an error string.
+check("the collapse message now names a `where` value that EXISTS",
+      all(w in fusion_actions.get(a).slot("where").choices
+          for a in ("fillet_edges", "chamfer_edges")
+          for w in ("vertical", "outer_vertical")))
+
+
 # ── EVERY action must check its own outcome, which is what run_actions rests on
 section("no action reports success without reading something back")
 
@@ -4486,16 +4712,26 @@ section("extrude_rectangle can stand a block on another block")
 # success, and on a single part nothing downstream can see it.
 
 
-def _run_rect(landed=None, **over):
+def _run_rect(landed=None, landed_xy=None, **over):
     """Execute the template. Where the block LANDS is derived from the plane
-    the template actually sketched on, not from the arguments — a fake that
-    reads the landing off the args cannot tell a template that honours
-    `base_z_mm` from one that ignores it, and that mutation was MISSED until
-    this simulated Fusion instead of assuming it.
+    the template actually sketched on and from the loop it actually DREW, not
+    from the arguments — a fake that reads the landing off the args cannot
+    tell a template that honours `base_z_mm` from one that ignores it, and
+    that mutation was MISSED until this simulated Fusion instead of assuming
+    it. `center_x_mm`/`center_y_mm` get the same treatment for the same
+    reason: the footprint's placement comes from the points handed to `poly`.
+
+    `landed_xy` overrides that to stand in for the thing only real Fusion can
+    do wrong — a sketch plane whose axes are not the world's, so a correctly
+    drawn loop still lands somewhere else.
     """
     args = {**SAMPLE["extrude_rectangle"], **over}
-    planes, printed = [], []
+    planes, printed, drawn = [], [], []
     offset = {"z": 0.0}          # what plane the sketch was actually made on
+
+    def _drawn(i):
+        vals = [pt[i] for pt in drawn]
+        return (min(vals), max(vals)) if vals else (0.0, 0.0)
 
     body = _Stub()
     body.name = ""
@@ -4514,10 +4750,13 @@ def _run_rect(landed=None, **over):
             self.pick = pick
 
         def __getattr__(self, axis):
-            if axis != "z":
-                return 0.0 if self.pick == "min" else 1.0
-            lo, hi = (landed if landed
-                      else (offset["z"], offset["z"] + args["height_mm"]))
+            if axis == "z":
+                lo, hi = (landed if landed
+                          else (offset["z"], offset["z"] + args["height_mm"]))
+            elif axis == "x":
+                lo, hi = landed_xy[0] if landed_xy else _drawn(0)
+            else:
+                lo, hi = landed_xy[1] if landed_xy else _drawn(1)
             return (lo if self.pick == "min" else hi) / 10.0
 
     body.boundingBox.minPoint = Z("min")
@@ -4526,7 +4765,47 @@ def _run_rect(landed=None, **over):
     feat.bodies.item = lambda _i: body
     root = _Stub()
     root.features.extrudeFeatures.add = lambda _inp: feat
-    root.sketches.add = lambda plane: (planes.append(plane), _Stub())[1]
+
+    # THE ROUNDED-CORNER LOOP HAD NEVER BEEN EXECUTED HERE. `_Stub` answers
+    # `arcs.count` with another stub, which is never 4, so every call with
+    # corner_r_mm set raised "produced N arcs, not 4" and the whole branch was
+    # unreachable. It matters now: a tangent arc stays inside its corner and
+    # moves no extent, which is the premise that lets the placement check below
+    # be an identity rather than a tolerance. If that premise were wrong the
+    # new x/y guard would fire on every rounded block.
+    class _Geo:
+        def __init__(self, xy):
+            self.xy = xy
+
+        def distanceTo(self, other):
+            return ((self.xy[0] - other.xy[0]) ** 2
+                    + (self.xy[1] - other.xy[1]) ** 2) ** 0.5
+
+    class _Line:
+        def __init__(self, a, b):
+            self.startSketchPoint = types.SimpleNamespace(geometry=_Geo(a))
+            self.endSketchPoint = types.SimpleNamespace(geometry=_Geo(b))
+
+    class _Arcs:
+        def __init__(self):
+            self.n = 0
+
+        @property
+        def count(self):
+            return self.n
+
+        def addFillet(self, *_a):
+            self.n += 1
+            return object()
+
+    sketch = _Stub()
+    sketch.sketchCurves.sketchArcs = _Arcs()
+    root.sketches.add = lambda plane: (planes.append(plane), sketch)[1]
+
+    def _poly(_sk, pts):
+        drawn.extend(pts)
+        _sk.sketchCurves.sketchLines = [
+            _Line(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
 
     class Planes:
         def createInput(self):
@@ -4538,7 +4817,7 @@ def _run_rect(landed=None, **over):
             return _Stub()
 
     root.constructionPlanes = Planes()
-    env = {"root": root, "adsk": _Stub(), "poly": lambda _sk, p: None,
+    env = {"root": root, "adsk": _Stub(), "poly": _poly,
            "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
            "mm": lambda v: v / 10.0,
            "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
@@ -4571,6 +4850,56 @@ check("  ...and so is one that landed below the origin entirely",
       _err is not None and "asked to stand" in str(_err), f"{_err}")
 check("a block that landed where it was asked to raises nothing",
       _run_rect(base_z_mm=25)[2] is None)
+
+
+# ── a rectangle that is not centred on the origin ────────────────────────────
+section("extrude_rectangle can place its block off-centre")
+# 20260915_172014 stalled on plan step 4, the lid: inset by a clearance on
+# three sides and flush at the back, which is the ordinary hinged-box shape
+# because the hinge needs the back flush. `extrude_rectangle` centred every
+# block on the origin, so it was hand-written on the invented `setStartExtent`
+# three times and the build ended there.
+
+_pl, _l, _err = _run_rect(length_mm=79, width_mm=59.5, center_y_mm=0.25,
+                          base_z_mm=43, height_mm=2)
+check("a lid inset on three sides and flush at the back builds", _err is None,
+      f"{_err}")
+check("  ...and reports where it actually landed in x and y",
+      any("-39.5..39.5" in ln and "-29.5..30.0" in ln for ln in _l), f"{_l}")
+
+# AT (0, 0) THE LOOP IS BYTE FOR BYTE THE CENTRED ONE, so every existing call
+# keeps the exact arithmetic that has executed against real Fusion.
+_pl_a, _l_a, _e_a = _run_rect(length_mm=60, width_mm=40)
+_pl_b, _l_b, _e_b = _run_rect(length_mm=60, width_mm=40,
+                              center_x_mm=0.0, center_y_mm=0.0)
+check("stating a centre of 0,0 is identical to not stating one",
+      _e_a is None and _e_b is None and _l_a == _l_b, f"{_e_a} {_e_b}")
+
+# THE GUARD IS THE ONLY THING THAT CAN SEE A SKETCH PLANE'S ORIENTATION. A
+# centred rectangle is symmetric about both axes, so a plane whose axes were
+# swapped or reversed drew the identical loop and nothing could tell --
+# `sweep_handle` and `revolve_profile` each shipped exactly that defect on a
+# plane that had "worked" for a symmetric case.
+_pl, _l, _err = _run_rect(length_mm=79, width_mm=59.5, center_y_mm=0.25,
+                          landed_xy=((-29.75, 29.75), (-39.5, 39.5)))
+check("a block whose plane SWAPPED its axes is refused", _err is not None
+      and "the sketch plane's axes are not the world's" in str(_err), f"{_err}")
+_pl, _l, _err = _run_rect(length_mm=79, width_mm=59.5, center_y_mm=0.25,
+                          landed_xy=((-39.5, 39.5), (-30.0, 29.5)))
+check("  ...and so is one whose sketch-y ran the other way", _err is not None
+      and "wrong place" in str(_err), f"{_err}")
+check("a block that landed where it was asked to raises nothing in x/y",
+      _run_rect(length_mm=79, width_mm=59.5, center_x_mm=-3,
+                center_y_mm=0.25)[2] is None)
+
+# A ROUNDED CORNER MOVES NO EXTENT -- the arc is tangent to both sides, so it
+# stays inside the corner. That is what makes the placement check an identity
+# rather than a tolerance, and it has to hold with corner_r_mm set.
+check("  ...and a rounded footprint still lands on its stated extents",
+      _run_rect(length_mm=79, width_mm=59.5, center_y_mm=0.25,
+                corner_r_mm=4)[2] is None)
+
+
 
 
 # ═════════════════════════════════════════════════════════════════════════════
