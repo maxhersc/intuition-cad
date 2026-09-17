@@ -9383,6 +9383,59 @@ never reveal; and r=49.5 is measured from the LID's own axis at y=0.25 rather
 than from the origin, which is the distinction the origin-measuring mutation
 tests.
 
+#### And the builder REACHED FOR IT, live — 20260916_205543
+
+The self-test proves the template executes. What it cannot show is whether a
+builder asks for the thing, which is the whole question, since both gaps were
+measured as the live bottleneck rather than as a share of the record. Run
+`20260916_205543`, same brief and configuration as PR #179's five, step 32:
+
+    thought: Step 5: Fillet the outer vertical edges of 'Base' with radius
+             fillet_radius (1.5 mm). Use the fillet_edges action with
+             where='outer_vertical'.
+    stdout:  filleted 4 edges at 1.5 mm — the outermost vertical edges
+             (4 of 8 vertical, at r=36.1 mm from the axis); faces 11 -> 15
+
+**4 of 8 on a shelled box** — the outer four taken and the cavity's four left
+alone, which is the whole reason the two values are separate. `r=36.1` is
+`sqrt(30^2 + 20^2)` for a 60 x 40 box, so it is measured from that body's own
+axis. This is the same plan step that `20260912_133121` hand-wrote, where the
+script hunted corner edges at (0,0)..(80,60) on a centred block, found zero,
+and stalled the build.
+
+**Both `extrude_rectangle` calls passed `center_x_mm`/`center_y_mm`
+explicitly**, at their defaults, from the builder's first body-maker call — so
+the slots are visible and used even where this particular plan needs no
+offset. The new placement line is in the live output too:
+
+    BasePlate volume 7200.0 mm3, 60.0 x 40.0 mm footprint, corner R0.0,
+      x -30.0..30.0, y -20.0..20.0, z 0.0..3.0 mm
+
+**A THIRD GAP IS WHAT THIS RUN ACTUALLY FOUGHT, and it is not either of
+these.** Plan step 4 asks to shell a block "removing the top and bottom faces"
+— a tube — and `shell_body.open_face` is a single enum. The builder said so
+itself, in the first person, the way `20260912_133121` did about vertical
+edges:
+
+    Step 4: Shell WallBlock, removing top and bottom faces ... note it only
+    removes one face. We need to remove both top and bottom. We'll call the
+    action twice
+
+Calling it twice fails, because the second shell meets an already-hollow body.
+That cost **seven turns** (steps 11, 12, 16, 17, 20, 21, 22) plus a delete and
+a rebuild, before the builder escaped it at step 24 with `extrude_rectangle` +
+`combine` — CONSTRUCTION_STRATEGY's own SUBTRACT THE NEGATIVE, reached without
+being told. Read that as the fourth capability gap arriving on schedule rather
+than as a defect in this work, and as the reason a gap costs a build even when
+the builder eventually routes around it.
+
+**One gate finding in that run was junk and was acted on.** Its last round
+demanded `thumb_notch_depth` be raised to "at least 25mm" on a 3 mm lid — the
+finger-clearance floor applied to a notch rather than to an opening fingers
+pass through, which is the narrowing PR #178 already made for the bare word
+`finger`. Step 28 spent a turn setting it and failed. Not this work's, and not
+fixed here.
+
 **The `outer_vertical` tolerance is LINEAR, and it was not at first.** Held as
 a squared radius the `0.0005` slack read in cm-squared, which at a 50 mm corner
 is five ten-thousandths of a millimetre — far tighter than the comment beside
