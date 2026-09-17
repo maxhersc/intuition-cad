@@ -9339,6 +9339,58 @@ reason recorded beside it: these are SLOTS on actions that already exist, so
 nothing here is the index growing, and they are trimmed with their action for a
 plan that does not mark one.
 
+#### EXECUTED AGAINST REAL FUSION — 2705.1.15, 2026-09-16
+
+`python fusion_selftest.py` with the add-in stopped and re-run from this
+checkout: **279 PASS, 2 FAIL**, and neither failure is this work — both are
+`pattern_rectangular`'s 6-elements-for-a-2x1, the quirk this file has recorded
+since it was found and deliberately refuses to fudge. Both new groups pass on
+their first live run, with no template change:
+
+| group | declares | result |
+|---|---|---|
+| a shelled box: only the OUTER vertical corners rounded | 1 body | pass |
+| a lid placed off-centre: inset three sides, flush at the back | 2 bodies | pass |
+
+**A body count is not the whole of the proof here, so both were measured
+directly** in a scratch document, closed again. On a shelled 80 x 60 x 43 box
+with a 3 mm wall — 24 edges, 11 faces:
+
+| `where` | edges taken | what it said |
+|---|---|---|
+| `all` | 24 | every edge |
+| `top` | 8 | the top edges |
+| **`bottom`** | **8** | **the base loop AND the four outer verticals** |
+| `vertical` | 8 | 8 of 24 edges — the outer four and the cavity's four |
+| `outer_vertical` | **4** | 4 of 8 vertical, at **r=50.0 mm** from the axis |
+
+`r = sqrt(40^2 + 30^2)` is exactly 50.0, and the `bottom` row is the
+over-inclusion this section describes, confirmed live rather than reasoned
+about: it is why `bottom` was never the way to ask for the vertical edges.
+
+The lid, on the same bridge:
+
+    Lid volume 9401.0 mm3, 79.0 x 59.5 mm footprint, corner R0.0,
+      x -39.5..39.5, y -29.5..30.0, z 43.0..45.0 mm
+    filleted 4 edges at 1.0 mm — the outermost vertical edges
+      (4 of 4 vertical, at r=49.5 mm from the axis); faces 6 -> 10
+
+Inset 0.5 on three sides and **flush at the back at y=30.0**, standing on a box
+that ends at 43 — the shape a hinge needs, landed to the millimetre. Two things
+that could only be settled here: the placement guard did NOT fire, so the
+offset construction plane's axes ARE the world's, which a centred rectangle can
+never reveal; and r=49.5 is measured from the LID's own axis at y=0.25 rather
+than from the origin, which is the distinction the origin-measuring mutation
+tests.
+
+**The `outer_vertical` tolerance is LINEAR, and it was not at first.** Held as
+a squared radius the `0.0005` slack read in cm-squared, which at a 50 mm corner
+is five ten-thousandths of a millimetre — far tighter than the comment beside
+it claimed, and a tolerance whose real size depends on how far out the corner
+happens to be is not one anybody can reason about. Found by re-reading the
+rendered template rather than by a test, because every fixture is symmetric
+enough that both readings agree.
+
 ### The dead vision model was a `.env` override, not the default — 2026-09-16
 
 PR #179 recorded `NVIDIA_VISION_MODEL` failing the self-test because

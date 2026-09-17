@@ -799,18 +799,22 @@ def _pick_edges(_body, _where):
     _bb = _body.boundingBox
     _cx = (_bb.maxPoint.x + _bb.minPoint.x) / 2.0
     _cy = (_bb.maxPoint.y + _bb.minPoint.y) / 2.0
-    _r2 = []
+    _rad = []
     for e in _vert:
         _eb = e.boundingBox
         _ex = (_eb.maxPoint.x + _eb.minPoint.x) / 2.0 - _cx
         _ey = (_eb.maxPoint.y + _eb.minPoint.y) / 2.0 - _cy
-        _r2.append(_ex * _ex + _ey * _ey)
-    _far = max(_r2)
-    # 0.05 mm of slack, in the SQUARED units the radii are held in.
-    _keep = [e for e, r in zip(_vert, _r2) if r >= _far - 0.0005]
+        _rad.append(((_ex * _ex + _ey * _ey) ** 0.5) * 10.0)
+    _far = max(_rad)
+    # 0.05 mm, and it is a LINEAR slack on purpose. Held as a squared radius
+    # this read 0.0005 in cm-squared, which at a 50 mm corner is five ten-
+    # thousandths of a millimetre — far tighter than the comment beside it
+    # claimed, and a tolerance whose real size depends on how far out the
+    # corner happens to be is not one anybody can reason about.
+    _keep = [e for e, r in zip(_vert, _rad) if r >= _far - 0.05]
     return (_keep, "the outermost vertical edges (%d of %d vertical, at "
                    "r=%.1f mm from the axis)"
-                   % (len(_keep), len(_vert), (_far ** 0.5) * 10.0))
+                   % (len(_keep), len(_vert), _far))
 """
 
 #: The EXACT volume of a closed sketch loop revolved about the sketch's y axis.
