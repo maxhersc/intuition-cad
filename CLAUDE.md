@@ -9241,6 +9241,104 @@ remove most of that run's hand-written load on its own. Re-measure the split on
 a run that does not start from a corrupted table before reading these shares as
 a standing property of the builder.
 
+### Two of the four gaps, built — and `bottom` was never the answer to either
+
+The section above names four capability gaps and says plainly that NOTHING was
+built for any of them, because this file's base rate for a catalog action's
+first contact with real Fusion is **6 of 29 broken outright** and four
+unverified capabilities beside a measured preflight fix would make one PR's
+claims uneven. Two of the four are built here, on their own, and they are the
+two the five-run table measures as the LIVE bottleneck rather than as a share
+of the record: **both builds that ran to the end stopped on a step the catalog
+could not express**, hand-wrote it, and died on an API guess.
+
+**`where` gains `vertical` and `outer_vertical`.** It was `('all', 'top',
+'bottom')`, so *"fillet the four exterior vertical edges of 'Base'"* —
+`20260912_133121` step 5, and `20260911_143823`'s last step before it — could
+not be asked for at all.
+
+**`bottom` was never the answer, and the reason is worth knowing because it
+reads like one.** A vertical edge's `minPoint.z` IS the body's own low water
+mark, so `bottom` has always matched every vertical edge along with the base
+loop. It is over-inclusive for the word, and it is **deliberately left alone**:
+it is the behaviour every live self-test run has passed, and changing it would
+be a behaviour change bundled into a capability addition, which is the thing
+this record keeps warning about. It is pinned as it IS rather than as its name
+reads, so the next person to notice finds a test saying so instead of a bug.
+
+**THE SPLIT BETWEEN THE TWO NEW VALUES IS NOT DECORATION.** On a SHELLED body
+`vertical` takes the cavity's corners too, and a 2 mm wall carries an outer and
+an inner corner 2 mm apart: round both at R2 and the two rounds MEET and
+consume the corner — which is the collapse `20260912_142100` logged at step 82
+and the reason the consumed-part guard exists. So on the shape this was built
+for, `outer_vertical` is the safe value and `vertical` is the dangerous one.
+That guard's own message has been telling builders to *"narrow `where` to the
+outer edges"* since PR #179, **naming a value that did not exist** — the
+note-promises-what-the-template-cannot-build defect this file records for
+`revolve_curved_profile` and `loft`, arriving in an error string.
+
+Four things are load-bearing:
+
+- **OUTER IS DISTANCE FROM THE BODY'S OWN AXIS, never from the origin.** A
+  cavity's corners are strictly nearer the axis than the outside's, which is
+  exact for the rectangular and round bodies this catalog makes. It is NOT
+  exact for a body whose outer corners sit at different radii (an L-bracket),
+  where it takes only the farthest — and that under-selects, which is the safe
+  direction: fewer edges are rounded, the empty-selection and face-count guards
+  still hold, and the printed line names how many of how many were taken so a
+  wrong pick is visible in the log rather than silent.
+- **ONE PICKER, NOT TWO COPIES.** `EDGE_PICK_FN` is shared by `fillet_edges`
+  and `chamfer_edges` because the pair has drifted before — `chamfer_edges`
+  shipped without the empty-selection guard its sibling had, on the MORE
+  requested of the two. The test asserts they share it rather than that each
+  happens to say the same thing today.
+- **Squared distances, compared without a square root**, so this needs no
+  `import math` in a template that would otherwise not have one.
+- **It reads `boundingBox` and nothing else** — the same surface this pick has
+  always used, so it adds no API the record has not already executed.
+
+**`extrude_rectangle` gains `center_x_mm` / `center_y_mm`**, the names `hole`,
+`cut_pocket` and `counterbore` already use for a position in this plane. Every
+block this catalog made was centred on the origin, so a lid inset by a
+clearance on three sides and flush at the back — the ordinary hinged-box shape,
+because the hinge needs the back flush — could not be asked for.
+`20260915_172014` stalled hand-writing exactly that on the invented
+`setStartExtent`, three times. At 0 the arithmetic is byte for byte what it has
+always been, which is what keeps every existing call on the path that has
+executed against real Fusion.
+
+**Its placement guard now covers x and y, and that is not symmetry with z.** A
+CENTRED rectangle is symmetric about both axes, so a sketch plane whose axes
+were swapped or reversed drew the IDENTICAL loop and nothing could tell —
+`sweep_handle` and `revolve_profile` each shipped exactly that defect on a
+plane that had "worked" for a symmetric case. The moment a centre is off-origin
+the mistake has somewhere to show. A rounded corner is tangent to both sides
+and so moves no extent, which makes the check an identity rather than a
+tolerance.
+
+**Executed rather than grepped**, and 17 of 17 mutations fail the suite.
+`_pick_run` drives the real templates over stub edges carrying real geometry
+and reports WHICH edges were taken, because an AST check that finds a
+comparison is satisfied by a selection that takes the wrong ones. **Two were
+MISSED first and both were the check being vacuous rather than the code being
+wrong** — every fixture box was centred on the origin, so "measure the radius
+from the origin" agreed with "from the body's axis" on all of them; and the
+refusal check matched `where=vertical`, which the message interpolates anyway,
+so it passed with the description dropped outright. The first is fixed by a
+box placed at (100, 50), which `center_x_mm` is what makes buildable.
+
+**And the `extrude_rectangle` stub had never executed the rounded-corner branch
+at all.** `_Stub` answers `arcs.count` with another stub, which is never 4, so
+every call with `corner_r_mm` set raised *"produced N arcs, not 4"* and the
+whole branch was unreachable. It matters now, because a tangent arc moving no
+extent is the premise the placement check rests on: if that were wrong the new
+guard would fire on every rounded block.
+
+**The builder sheet's bound goes 55,500 -> 56,000**, deliberately and with the
+reason recorded beside it: these are SLOTS on actions that already exist, so
+nothing here is the index growing, and they are trimmed with their action for a
+plan that does not mark one.
+
 ### A list slot refused the only shape an agent naturally sends
 
 `namelist` and `numlist` did `str(value).split(",")`, so a JSON array
