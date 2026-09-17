@@ -9339,6 +9339,48 @@ reason recorded beside it: these are SLOTS on actions that already exist, so
 nothing here is the index growing, and they are trimmed with their action for a
 plan that does not mark one.
 
+### The dead vision model was a `.env` override, not the default — 2026-09-16
+
+PR #179 recorded `NVIDIA_VISION_MODEL` failing the self-test because
+`nvidia/nemotron-nano-12b-v2-vl` "is not currently listed on this account", and
+called it a local configuration fact rather than a code defect. Measured, that
+is exactly right and worth stating precisely, because the two halves sit in
+different files:
+
+| | |
+|---|---|
+| `llm.py`'s DEFAULT | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` |
+| the MAIN checkout's `.env` | `NVIDIA_VISION_MODEL=nvidia/nemotron-nano-12b-v2-vl` |
+| that model, on `client.models.list()` | **NOT LISTED** (82 models are) |
+
+So the shipped default is already a model this account can reach, and the
+degradation comes from a gitignored override that pins the model the default
+moved away from. **Nothing in the repository needs changing**, which is the
+answer this bench exists to be able to give with evidence rather than by
+reading the catalogue.
+
+`python model_bench.py --vision`, on a real 387 KB ISO render, one sample each:
+
+| model | ok | seconds |
+|---|---|---|
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (the default) | yes | **10.9** |
+| `meta/llama-3.2-11b-vision-instruct` | yes | 11.8 |
+| `google/gemma-3-12b-it` | NO | 0.1 (404) |
+| `nvidia/llama-3.1-nemotron-nano-vl-8b-v1` | — | NOT LISTED |
+
+Two things to carry forward. There is a **working alternate 0.9 s behind the
+default**, which is the useful half of the table — somewhere to go without
+re-running anything. And `google/gemma-3-12b-it` returned **404 while being
+listed**, which is the third time this file has recorded that shape: being in
+the catalogue is still not being enabled for the account, and the probe remains
+what decides.
+
+`--candidates` was deliberately NOT used: two of that shortlist,
+`meta/llama-3.2-90b-vision-instruct` and `google/gemma-4-31b-it`, are already
+measured here at **1513 s** apiece — the full `max_retries=4, timeout=300.0`
+budget — so re-probing them would have cost most of an hour to reconfirm a
+number this file already carries.
+
 ### A list slot refused the only shape an agent naturally sends
 
 `namelist` and `numlist` did `str(value).split(",")`, so a JSON array
