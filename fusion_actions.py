@@ -729,14 +729,22 @@ def _arc_geometry(a, b, bulge):
 #: Which edges a finishing pass rounds or chamfers, shared by `fillet_edges`
 #: and `chamfer_edges` so the two cannot drift on a rule they both state.
 #:
-#: `all`, `top` and `bottom` are unchanged, byte for byte, including the fact
-#: that `bottom` also picks every VERTICAL edge — a vertical edge's
-#: `minPoint.z` is the body's own low water mark, so it has always matched.
-#: That is over-inclusive for the word, and it is deliberately left alone: it
-#: is the behaviour every live self-test run has passed, and changing it is a
-#: behaviour change bundled into a capability addition, which is the thing this
-#: record keeps warning about. It is also exactly why `bottom` was never the
-#: answer to "round the vertical edges" — it rounds the whole base with them.
+#: `bottom` MEANS THE BASE PLANE, and it did not use to. A vertical edge's
+#: `minPoint.z` is the body's own low water mark, so testing the low end
+#: matched every vertical along with the base: measured live on a shelled
+#: 80x60x43 box, `bottom` returned 8 edges, four of them the outer corners.
+#: PR #180 left that alone on the grounds that changing a value every live
+#: self-test had passed did not belong in a PR adding two others — and then
+#: run 20260916_220103 showed what it COSTS. Its builder sent `where=bottom`
+#: and then `where=outer_vertical` on the same body, which is a sensible
+#: finishing pair, and the second came back FILLET_NO_EDGE_FOUND because the
+#: first had already taken the verticals. So the test is the edge's maxPoint
+#: now, and the description carries a COUNT: this is the one value whose
+#: selection has moved, so the log has to show what it really took.
+#:
+#: `all` and `top` are unchanged, byte for byte, and `top` never had the same
+#: bug: it tests `minPoint.z >= max(minPoint.z)`, and a vertical edge's
+#: minPoint sits at the BOTTOM, so it has never matched.
 #:
 #: TWO NEW VALUES, and the second is the one every stalled plan asked for.
 #: `vertical` is every edge running along Z, which is certain: an edge parallel
@@ -786,8 +794,16 @@ def _pick_edges(_body, _where):
         return ([e for e in _all if e.boundingBox.minPoint.z >= _hi - 1e-6],
                 "the top edges")
     if _where == "bottom":
-        return ([e for e in _all if e.boundingBox.minPoint.z <= _lo + 1e-6],
-                "the bottom edges")
+        # THE WHOLE EDGE, not merely an end of it. A vertical edge's
+        # minPoint.z IS the body's low water mark, so testing the low end
+        # took every vertical along with the base. Testing the HIGH end
+        # asks that the edge lie in the base plane, which is what the word
+        # says. A body with no flat base -- a cone on its apex -- now
+        # matches nothing and is refused by the guard below, where before
+        # it silently chamfered a lateral seam.
+        _base = [e for e in _all if e.boundingBox.maxPoint.z <= _lo + 1e-6]
+        return (_base, "the edges in the base plane (%d of %d edges)"
+                       % (len(_base), len(_all)))
     _vert = []
     for e in _all:
         _dx, _dy, _dz = _edge_span(e)
@@ -1901,16 +1917,16 @@ print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
                      "`outer_vertical` (only the outside corners). ON A "
                      "SHELLED PART ASK FOR `outer_vertical`: `vertical` takes "
                      "the cavity's corners too, and two rounds meeting across "
-                     "a thin wall consume it. Note `bottom` also takes the "
-                     "vertical edges, so it is not the way to ask for them.",
+                     "a thin wall consume it. `bottom` is the base plane "
+                     "alone, so it is not the way to reach the corners.",
         expect="a FilletFeature in the timeline with that radius",
         tags=("finish",),
         slots=(
             Slot("body_name", "name", "the body to finish"),
             Slot("radius_mm", "mm", "fillet radius"),
-            # `vertical` and `outer_vertical` are new; see EDGE_PICK_FN for
-            # why the split matters and why `bottom` was never the answer to
-            # "round the vertical edges" (it rounds the whole base with them).
+            # See EDGE_PICK_FN for why the `vertical`/`outer_vertical`
+            # split matters on a shelled part, and why `bottom` is the base
+            # plane alone rather than everything that reaches down to it.
             Slot("where", "enum", "which edges to round",
                  choices=("all", "top", "bottom", "vertical", "outer_vertical"),
                  required=False, default="all"),
@@ -2018,7 +2034,9 @@ picked, _desc = _pick_edges(body, {where})
 # AN EMPTY SELECTION IS NOT A FINISHING PASS — the same guard fillet_edges
 # carries, and this action is the one MORE likely to hit it: `where` defaults
 # to "bottom" here, so a body whose lowest edges do not match leaves `picked`
-# empty, chamfers nothing, and prints a cheerful count of zero.
+# empty, chamfers nothing, and prints a cheerful count of zero. Likelier again
+# now that "bottom" means the base PLANE: a body with no flat base reaches this
+# instead of chamfering whatever happened to hang down to the low water mark.
 if not picked:
     raise ValueError(
         f"no edges matched where={where} ({{_desc}}) on {body_name} — nothing "

@@ -9260,11 +9260,14 @@ not be asked for at all.
 **`bottom` was never the answer, and the reason is worth knowing because it
 reads like one.** A vertical edge's `minPoint.z` IS the body's own low water
 mark, so `bottom` has always matched every vertical edge along with the base
-loop. It is over-inclusive for the word, and it is **deliberately left alone**:
-it is the behaviour every live self-test run has passed, and changing it would
-be a behaviour change bundled into a capability addition, which is the thing
-this record keeps warning about. It is pinned as it IS rather than as its name
-reads, so the next person to notice finds a test saying so instead of a bug.
+loop. It is over-inclusive for the word, and **this round left it alone**: it
+was the behaviour every live self-test run had passed, and changing it would
+have been a behaviour change bundled into a capability addition, which is the
+thing this record keeps warning about. It was pinned as it WAS rather than as
+its name reads, so the next person to notice would find a test saying so
+instead of a bug. Run 2 below then measured what that costs, and the round
+after narrowed it — see **`bottom` now means the base plane**. Read this
+paragraph as the decision that round took, not as the behaviour today.
 
 **THE SPLIT BETWEEN THE TWO NEW VALUES IS NOT DECORATION.** On a SHELLED body
 `vertical` takes the cavity's corners too, and a 2 mm wall carries an outer and
@@ -9504,10 +9507,12 @@ the same body — is a sensible finishing sequence and it cannot work, because
 `bottom` has ALREADY taken the four verticals. The first call rounded 8 edges
 (faces 11 -> 23) and the second came back
 `FILLET_NO_EDGE_FOUND - No fillet edge found`, having nothing left to round.
-Recorded rather than fixed: narrowing `bottom` is a behaviour change to code
-every live self-test has passed, and this round is scoped to adding values
-rather than changing one. It is now a measured argument rather than a naming
-quibble, which is what a future round would need.
+Recorded, and fixed in the round after. Narrowing `bottom` is a behaviour
+change to code every live self-test had passed, so it did not belong in a round
+whose whole argument was that it only ADDED values. What this run supplied is
+the measured case a later round would need — a naming quibble does not earn a
+behaviour change and a blocked finishing pass does. See **`bottom` now means
+the base plane** below.
 
 **It finished.** `ended: completed`, `reached: finished`, 5 bodies in ABS —
 build attempt 1 `done` at 27 steps / 24 scripts / 5 failures, the rebuild
@@ -9548,6 +9553,118 @@ it claimed, and a tolerance whose real size depends on how far out the corner
 happens to be is not one anybody can reason about. Found by re-reading the
 rendered template rather than by a test, because every fixture is symmetric
 enough that both readings agree.
+
+### `bottom` now means the base plane — 2026-09-17
+
+The round above added `vertical` and `outer_vertical` and deliberately did not
+touch `bottom`, on the stated grounds that it only ADDED values. It also left
+the argument for narrowing on the record, and this is that change: **one
+clause**, from the edge's low end to its high one.
+
+```python
+# was: every edge that REACHES the bottom
+[e for e in _all if e.boundingBox.minPoint.z <= _lo + 1e-6]
+# now: every edge that LIES in the base plane
+[e for e in _all if e.boundingBox.maxPoint.z <= _lo + 1e-6]
+```
+
+**A vertical edge's `minPoint.z` IS the body's own low water mark**, so the old
+test matched all four corners along with the base loop. Measured live on a
+shelled 80 x 60 x 43 box, `bottom` returned **8** edges where the word names 4.
+
+**What made it worth changing is a cost, not a naming quibble**, and that is
+the whole bar this file sets for touching working code. `20260916_220103`'s
+builder was refused by the collapse guard, took its advice, and sent
+`where=bottom` and then `where=outer_vertical` on the same body — a sensible
+finishing sequence. The first rounded 8 edges (faces 11 -> 23) and the second
+came back `FILLET_NO_EDGE_FOUND`, with nothing left to round. A value whose
+over-inclusion silently eats the next step's work is a defect rather than a
+misnomer, and **`chamfer_edges` defaults to `bottom`**, so this is the most
+exercised path in the pair rather than a corner of it.
+
+Four things are load-bearing:
+
+- **THE HIGH END IS THE WHOLE TEST.** `maxPoint.z <= _lo` implies the low end
+  is there too, so it states "this edge lies at the bottom" in one comparison
+  and needs no second clause to go stale against.
+- **`top` NEVER HAD THE SAME BUG**, and is untouched byte for byte. It tests
+  `minPoint.z >= max(minPoint.z)`, and a vertical edge's minPoint sits at the
+  BOTTOM, so it has never matched one. The asymmetry in the old pair was real
+  and only ever ran one way.
+- **A BODY WITH NO FLAT BASE IS NOW REFUSED RATHER THAN GUESSED AT.** A cone on
+  its apex has no edge in its base plane, and the old test picked its lateral
+  seam — an edge that reaches the low water mark and is not a base edge by any
+  reading. It reaches the empty-selection guard instead, which names `where`,
+  the description and the body's total edge count. That is the direction this
+  file always takes: a refusal that says what it looked for beats a finishing
+  pass on whatever happened to hang down.
+- **THE DESCRIPTION CARRIES A COUNT**, alone among the five values, and the
+  reason is this round rather than symmetry: `bottom` is the one value whose
+  selection has MOVED, so a log has to show what it really took. It reads
+  `the edges in the base plane (4 of 12 edges)`, which states the rule in the
+  line a builder gets back.
+
+**EXECUTED rather than grepped**, on the stub that carries real edge geometry
+and reports which edges came out — the same harness the two new values use,
+because an AST check that finds a comparison is satisfied by a selection that
+takes the wrong edges. Twelve new assertions across the pair: the base plane
+and not the verticals, every picked edge really AT the base, the count in the
+description, a shelled box still yielding only the outer base (its cavity floor
+stands a wall above the base plane), the no-flat-base refusal, and the run-2
+pairing as the property it actually is — **the two selections are disjoint and
+neither is empty**.
+
+**All 4 mutations fail the suite**: the old `minPoint` test put back, the count
+dropped from the description, the comparison made against the high water mark,
+and the tolerance widened to a millimetre.
+
+`fusion_selftest.py` gains the group that proves the remedy live — *"a
+finishing pair: the base plane, then the outer corners"*, a shelled box
+filleted `bottom` and then `outer_vertical`, declaring **1 body**. The body
+count is not what makes it worth running: against the old picker the SECOND
+step raises, so the group is red for the exact reason run 2 was.
+
+#### EXECUTED AGAINST REAL FUSION — 2705.1.15, 2026-09-17
+
+`python fusion_selftest.py` with the add-in running and no reinstall — the
+picker is client-side, so it travels over the bridge with each request and the
+installed add-in never holds a copy of it. **288 PASS, 2 FAIL**, and neither
+failure is this work: both are `pattern_rectangular`'s 6-elements-for-a-2x1,
+the quirk this file has recorded since it was found and deliberately refuses to
+fudge. The new group, *"a finishing pair: the base plane, then the outer
+corners"*, passes on its first live run and leaves the 1 body it declares.
+
+**A body count is not the proof here, so all five values were re-measured
+directly** on a shelled 80 x 60 x 43 box, wall 3, in a scratch document closed
+unsaved — 24 edges, 11 faces:
+
+| `where` | 2026-09-16 | now | |
+|---|---|---|---|
+| `all` | 24 | 24 | |
+| `top` | 8 | 8 | |
+| **`bottom`** | **8** | **4** | and **none of them vertical** |
+| `vertical` | 8 | 8 | |
+| `outer_vertical` | 4 | 4 | at r=50.0 mm from the axis |
+
+The `bottom` row is the change, measured rather than reasoned about: `4 of 24`
+against the 8 the same box returned the day before. The other four rows are
+byte-identical behaviour and read identically.
+
+**And the pairing run 20260916_220103 could not make**, on that same geometry,
+both calls at R1:
+
+```
+filleted 4 edges at 1.0 mm — the edges in the base plane (4 of 24 edges); faces 11 -> 15
+filleted 4 edges at 1.0 mm — the outermost vertical edges (4 of 8 vertical, at r=50.0 mm from the axis); faces 15 -> 23
+FINAL bodies=1  faces=23  z 0.0..43.0 mm
+```
+
+**It lands on the same 23 faces run 2's FIRST call reached alone**, from the
+same 11 — a different box by a couple of millimetres, and the same topology, so
+the counts are comparable. That is the whole point rather than a coincidence:
+the same eight edges get rounded either way. The old picker did all eight in the first call
+and left the second nothing to find; the new one does four and four, which is
+what the builder asked for. The body is still 43 mm tall, so nothing collapsed.
 
 ### The dead vision model was a `.env` override, not the default — 2026-09-16
 
