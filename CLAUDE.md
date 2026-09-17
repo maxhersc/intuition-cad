@@ -9241,6 +9241,356 @@ remove most of that run's hand-written load on its own. Re-measure the split on
 a run that does not start from a corrupted table before reading these shares as
 a standing property of the builder.
 
+### Two of the four gaps, built — and `bottom` was never the answer to either
+
+The section above names four capability gaps and says plainly that NOTHING was
+built for any of them, because this file's base rate for a catalog action's
+first contact with real Fusion is **6 of 29 broken outright** and four
+unverified capabilities beside a measured preflight fix would make one PR's
+claims uneven. Two of the four are built here, on their own, and they are the
+two the five-run table measures as the LIVE bottleneck rather than as a share
+of the record: **both builds that ran to the end stopped on a step the catalog
+could not express**, hand-wrote it, and died on an API guess.
+
+**`where` gains `vertical` and `outer_vertical`.** It was `('all', 'top',
+'bottom')`, so *"fillet the four exterior vertical edges of 'Base'"* —
+`20260912_133121` step 5, and `20260911_143823`'s last step before it — could
+not be asked for at all.
+
+**`bottom` was never the answer, and the reason is worth knowing because it
+reads like one.** A vertical edge's `minPoint.z` IS the body's own low water
+mark, so `bottom` has always matched every vertical edge along with the base
+loop. It is over-inclusive for the word, and it is **deliberately left alone**:
+it is the behaviour every live self-test run has passed, and changing it would
+be a behaviour change bundled into a capability addition, which is the thing
+this record keeps warning about. It is pinned as it IS rather than as its name
+reads, so the next person to notice finds a test saying so instead of a bug.
+
+**THE SPLIT BETWEEN THE TWO NEW VALUES IS NOT DECORATION.** On a SHELLED body
+`vertical` takes the cavity's corners too, and a 2 mm wall carries an outer and
+an inner corner 2 mm apart: round both at R2 and the two rounds MEET and
+consume the corner — which is the collapse `20260912_142100` logged at step 82
+and the reason the consumed-part guard exists. So on the shape this was built
+for, `outer_vertical` is the safe value and `vertical` is the dangerous one.
+That guard's own message has been telling builders to *"narrow `where` to the
+outer edges"* since PR #179, **naming a value that did not exist** — the
+note-promises-what-the-template-cannot-build defect this file records for
+`revolve_curved_profile` and `loft`, arriving in an error string.
+
+Four things are load-bearing:
+
+- **OUTER IS DISTANCE FROM THE BODY'S OWN AXIS, never from the origin.** A
+  cavity's corners are strictly nearer the axis than the outside's, which is
+  exact for the rectangular and round bodies this catalog makes. It is NOT
+  exact for a body whose outer corners sit at different radii (an L-bracket),
+  where it takes only the farthest — and that under-selects, which is the safe
+  direction: fewer edges are rounded, the empty-selection and face-count guards
+  still hold, and the printed line names how many of how many were taken so a
+  wrong pick is visible in the log rather than silent.
+- **ONE PICKER, NOT TWO COPIES.** `EDGE_PICK_FN` is shared by `fillet_edges`
+  and `chamfer_edges` because the pair has drifted before — `chamfer_edges`
+  shipped without the empty-selection guard its sibling had, on the MORE
+  requested of the two. The test asserts they share it rather than that each
+  happens to say the same thing today.
+- **Squared distances, compared without a square root**, so this needs no
+  `import math` in a template that would otherwise not have one.
+- **It reads `boundingBox` and nothing else** — the same surface this pick has
+  always used, so it adds no API the record has not already executed.
+
+**`extrude_rectangle` gains `center_x_mm` / `center_y_mm`**, the names `hole`,
+`cut_pocket` and `counterbore` already use for a position in this plane. Every
+block this catalog made was centred on the origin, so a lid inset by a
+clearance on three sides and flush at the back — the ordinary hinged-box shape,
+because the hinge needs the back flush — could not be asked for.
+`20260915_172014` stalled hand-writing exactly that on the invented
+`setStartExtent`, three times. At 0 the arithmetic is byte for byte what it has
+always been, which is what keeps every existing call on the path that has
+executed against real Fusion.
+
+**Its placement guard now covers x and y, and that is not symmetry with z.** A
+CENTRED rectangle is symmetric about both axes, so a sketch plane whose axes
+were swapped or reversed drew the IDENTICAL loop and nothing could tell —
+`sweep_handle` and `revolve_profile` each shipped exactly that defect on a
+plane that had "worked" for a symmetric case. The moment a centre is off-origin
+the mistake has somewhere to show. A rounded corner is tangent to both sides
+and so moves no extent, which makes the check an identity rather than a
+tolerance.
+
+**Executed rather than grepped**, and 17 of 17 mutations fail the suite.
+`_pick_run` drives the real templates over stub edges carrying real geometry
+and reports WHICH edges were taken, because an AST check that finds a
+comparison is satisfied by a selection that takes the wrong ones. **Two were
+MISSED first and both were the check being vacuous rather than the code being
+wrong** — every fixture box was centred on the origin, so "measure the radius
+from the origin" agreed with "from the body's axis" on all of them; and the
+refusal check matched `where=vertical`, which the message interpolates anyway,
+so it passed with the description dropped outright. The first is fixed by a
+box placed at (100, 50), which `center_x_mm` is what makes buildable.
+
+**And the `extrude_rectangle` stub had never executed the rounded-corner branch
+at all.** `_Stub` answers `arcs.count` with another stub, which is never 4, so
+every call with `corner_r_mm` set raised *"produced N arcs, not 4"* and the
+whole branch was unreachable. It matters now, because a tangent arc moving no
+extent is the premise the placement check rests on: if that were wrong the new
+guard would fire on every rounded block.
+
+**The builder sheet's bound goes 55,500 -> 56,000**, deliberately and with the
+reason recorded beside it: these are SLOTS on actions that already exist, so
+nothing here is the index growing, and they are trimmed with their action for a
+plan that does not mark one.
+
+#### EXECUTED AGAINST REAL FUSION — 2705.1.15, 2026-09-16
+
+`python fusion_selftest.py` with the add-in stopped and re-run from this
+checkout: **279 PASS, 2 FAIL**, and neither failure is this work — both are
+`pattern_rectangular`'s 6-elements-for-a-2x1, the quirk this file has recorded
+since it was found and deliberately refuses to fudge. Both new groups pass on
+their first live run, with no template change:
+
+| group | declares | result |
+|---|---|---|
+| a shelled box: only the OUTER vertical corners rounded | 1 body | pass |
+| a lid placed off-centre: inset three sides, flush at the back | 2 bodies | pass |
+
+**A body count is not the whole of the proof here, so both were measured
+directly** in a scratch document, closed again. On a shelled 80 x 60 x 43 box
+with a 3 mm wall — 24 edges, 11 faces:
+
+| `where` | edges taken | what it said |
+|---|---|---|
+| `all` | 24 | every edge |
+| `top` | 8 | the top edges |
+| **`bottom`** | **8** | **the base loop AND the four outer verticals** |
+| `vertical` | 8 | 8 of 24 edges — the outer four and the cavity's four |
+| `outer_vertical` | **4** | 4 of 8 vertical, at **r=50.0 mm** from the axis |
+
+`r = sqrt(40^2 + 30^2)` is exactly 50.0, and the `bottom` row is the
+over-inclusion this section describes, confirmed live rather than reasoned
+about: it is why `bottom` was never the way to ask for the vertical edges.
+
+The lid, on the same bridge:
+
+    Lid volume 9401.0 mm3, 79.0 x 59.5 mm footprint, corner R0.0,
+      x -39.5..39.5, y -29.5..30.0, z 43.0..45.0 mm
+    filleted 4 edges at 1.0 mm — the outermost vertical edges
+      (4 of 4 vertical, at r=49.5 mm from the axis); faces 6 -> 10
+
+Inset 0.5 on three sides and **flush at the back at y=30.0**, standing on a box
+that ends at 43 — the shape a hinge needs, landed to the millimetre. Two things
+that could only be settled here: the placement guard did NOT fire, so the
+offset construction plane's axes ARE the world's, which a centred rectangle can
+never reveal; and r=49.5 is measured from the LID's own axis at y=0.25 rather
+than from the origin, which is the distinction the origin-measuring mutation
+tests.
+
+#### And the builder REACHED FOR IT, live — 20260916_205543
+
+The self-test proves the template executes. What it cannot show is whether a
+builder asks for the thing, which is the whole question, since both gaps were
+measured as the live bottleneck rather than as a share of the record. Run
+`20260916_205543`, same brief and configuration as PR #179's five, step 32:
+
+    thought: Step 5: Fillet the outer vertical edges of 'Base' with radius
+             fillet_radius (1.5 mm). Use the fillet_edges action with
+             where='outer_vertical'.
+    stdout:  filleted 4 edges at 1.5 mm — the outermost vertical edges
+             (4 of 8 vertical, at r=36.1 mm from the axis); faces 11 -> 15
+
+**4 of 8 on a shelled box** — the outer four taken and the cavity's four left
+alone, which is the whole reason the two values are separate. `r=36.1` is
+`sqrt(30^2 + 20^2)` for a 60 x 40 box, so it is measured from that body's own
+axis. This is the same plan step that `20260912_133121` hand-wrote, where the
+script hunted corner edges at (0,0)..(80,60) on a centred block, found zero,
+and stalled the build.
+
+**Both `extrude_rectangle` calls passed `center_x_mm`/`center_y_mm`
+explicitly**, at their defaults, from the builder's first body-maker call — so
+the slots are visible and used even where this particular plan needs no
+offset. The new placement line is in the live output too:
+
+    BasePlate volume 7200.0 mm3, 60.0 x 40.0 mm footprint, corner R0.0,
+      x -30.0..30.0, y -20.0..20.0, z 0.0..3.0 mm
+
+**THE BUILD COMPLETED ITS WHOLE PLAN, which no run on this brief had done.**
+Step 39 is `done` after all fourteen steps — base, side walls, lid, thumb
+notch, both fillets, `[hinge]`, two `[make_component]`s, `[joint]` and
+`[joint_limit]` — 31 scripts with 8 failures in 32 minutes. `summary.txt`
+records `build attempts: 1. geometry done`. The run itself then ended
+`failed (PipelineError)` in the REBUILD, for a reason that is none of this
+work's: see the teardown below.
+
+**The reviewers are fast now, and that is the vision default rather than
+anything here.** `analysisAgent` cost **12.4 s** and `critiqueAgent` **13.8
+s** in this run, against the **1646.8 s** and **1553.3 s** this file records
+for `20260813_233134` — the run that motivated `model_bench.py --vision`.
+Both stages ran; neither degraded to text-only.
+
+**And what the inspector said was mostly wrong.** It failed the part on D6 for
+"no flat base (base 0 mm2)" — the bodies are inside components by then — on D9
+for an H/D ratio "outside the **Coffee mug** family band" on a hinged box, and
+on the claim that "critical steps (11-14) were never reached", which the
+logged responses show succeeded. That is the same shape this file already
+records for `20260911_143823` ("the lid not standing") and `20260910_181603`
+("the base lying on its side"), now on a working vision model, so it is the
+stage's judgement rather than a degraded call.
+
+**THE REBUILD DIED ON THE TEARDOWN GAP, which is the one this file already
+names as next.** The critique's fixes sent the builder back, and its first
+move was a hand-written script whose own thought reads *"Starting from
+scratch: clear existing geometry to ensure a clean build per the approved
+plan"* — deleting every occurrence, every body, all **16 sketches** and every
+user parameter. On a parametric design each `deleteMe()` forces a recompute,
+and Fusion sat at **171-173% CPU for over five minutes** without returning,
+so the bridge timed out at 90 s and the run ended. Measured, not inferred: the
+add-in logged the request and never logged a result, and Fusion was busy
+rather than idle, which rules out the dialog and the App Nap causes this file
+documents. It is the "NOTHING IN THE CATALOG REMOVES ANYTHING" gap — 22% of
+all hand-written scripts — arriving as a wall-clock failure rather than as a
+wrong part, and it is also the script class this file warns destroys the
+parameter table.
+
+**A THIRD GAP IS WHAT THIS RUN ACTUALLY FOUGHT, and it is not either of
+these.** Plan step 4 asks to shell a block "removing the top and bottom faces"
+— a tube — and `shell_body.open_face` is a single enum. The builder said so
+itself, in the first person, the way `20260912_133121` did about vertical
+edges:
+
+    Step 4: Shell WallBlock, removing top and bottom faces ... note it only
+    removes one face. We need to remove both top and bottom. We'll call the
+    action twice
+
+Calling it twice fails, because the second shell meets an already-hollow body.
+That cost **seven turns** (steps 11, 12, 16, 17, 20, 21, 22) plus a delete and
+a rebuild, before the builder escaped it at step 24 with `extrude_rectangle` +
+`combine` — CONSTRUCTION_STRATEGY's own SUBTRACT THE NEGATIVE, reached without
+being told. Read that as the fourth capability gap arriving on schedule rather
+than as a defect in this work, and as the reason a gap costs a build even when
+the builder eventually routes around it.
+
+**One gate finding in that run was junk and was acted on.** Its last round
+demanded `thumb_notch_depth` be raised to "at least 25mm" on a 3 mm lid — the
+finger-clearance floor applied to a notch rather than to an opening fingers
+pass through, which is the narrowing PR #178 already made for the bare word
+`finger`. Step 28 spent a turn setting it and failed. Not this work's, and not
+fixed here.
+
+#### Run 2 reached it by a different route, and found what `bottom` costs — 20260916_220103
+
+Same brief, same configuration, answered 80 x 60 x 45. Its plan shells only the
+TOP face, so it never met run 1's tube problem, and its build also finished:
+`done` at step 36 in 24:51, with base, lid, hinge pin and joint.
+
+**The collapse guard fired live, on the exact geometry the split exists for.**
+The gate talked the planner out of `outer_vertical` and into `where=all` after
+the hinge (see below), the builder sent it at R2 on a 2 mm wall, and:
+
+    ValueError: the fillet CONSUMED the part: Base went from 43.0 to 3.3 mm
+    along z ... Use a radius under half the thinnest wall, or narrow `where`
+    to the outer edges — resending this cannot succeed
+
+**3.3 mm** is the same number `20260912_142100` step 82 and `20260910_130331`
+each reached, here refused instead of reported as success. The discrimination
+is right too: the identical `where=all` R2 call SUCCEEDED on `LidBlock`, a
+solid 2 mm plate with no cavity, and was refused on the shelled `Base`.
+
+**And the builder then took the remedy, which this PR is what makes
+followable.** Its next thought: *"Perform fillet on Base and LidBlock with
+radius 1.5mm, targeting bottom and outer_vertical edges"*. Before these values
+existed, "narrow `where` to the outer edges" named nothing.
+
+**THE FIRST EVIDENCE THAT `bottom`'S OVER-INCLUSION IS HARMFUL AND NOT MERELY
+MISNAMED.** That pair of calls — `where=bottom` then `where=outer_vertical` on
+the same body — is a sensible finishing sequence and it cannot work, because
+`bottom` has ALREADY taken the four verticals. The first call rounded 8 edges
+(faces 11 -> 23) and the second came back
+`FILLET_NO_EDGE_FOUND - No fillet edge found`, having nothing left to round.
+Recorded rather than fixed: narrowing `bottom` is a behaviour change to code
+every live self-test has passed, and this round is scoped to adding values
+rather than changing one. It is now a measured argument rather than a naming
+quibble, which is what a future round would need.
+
+**It finished.** `ended: completed`, `reached: finished`, 5 bodies in ABS —
+build attempt 1 `done` at 27 steps / 24 scripts / 5 failures, the rebuild
+stalled, and the materials phase "stalled" on the no-progress guard, which is
+the standing artifact of applying a material adding no timeline entry. 51
+calls, 1,304,656 tokens, 2615.7 s of model time. Both of this round's runs
+therefore got a build through, and the ledger now reads 4 runs on this
+configuration, 3 completed.
+
+**The gate is what removed `outer_vertical` from this plan.** Its first round
+objected that step 6 filleted *before* the hinge and demanded the fillet be
+moved after it — the opposite of what run 1's gate said, and the opposite of
+the order `_finish_after_hinge_findings` and `[hinge]`'s own note ask for. The
+planner complied, putting `where=all` after both the hinge AND
+`make_component`, at which point `_filing_order_findings` blocked it as
+unreachable. The third round then corrected itself, naming the right fix —
+*"fillet only outer_vertical edges before hinge"* — but the revision cap had
+been reached and the plan built as it stood. So the arithmetic protected the
+run from its own reviewer, twice, and the reviewer's advice cost the plan the
+safe value.
+
+**Two harness guards fired correctly on the way**, both refusing rather than
+truncating: `run_actions` was sent **8 actions** and answered *"8 actions is
+more than the 5 one call may run. Send the first 5 and the rest next."*, and
+every gate round's blocking findings were the arithmetic's rather than the
+reviewer's.
+
+**One shape defect worth a future round:** this reviewer emitted its `issues`
+as a list of DICTS (`{'issue': ..., 'fix': ...}`), which reaches the planner's
+feedback as a Python repr. `AGENT_OPTIONAL_FIELDS` types `issues` as a list and
+does not check the ELEMENT type, so a list of dicts passes the boundary exactly
+as a list of strings does.
+
+**The `outer_vertical` tolerance is LINEAR, and it was not at first.** Held as
+a squared radius the `0.0005` slack read in cm-squared, which at a 50 mm corner
+is five ten-thousandths of a millimetre — far tighter than the comment beside
+it claimed, and a tolerance whose real size depends on how far out the corner
+happens to be is not one anybody can reason about. Found by re-reading the
+rendered template rather than by a test, because every fixture is symmetric
+enough that both readings agree.
+
+### The dead vision model was a `.env` override, not the default — 2026-09-16
+
+PR #179 recorded `NVIDIA_VISION_MODEL` failing the self-test because
+`nvidia/nemotron-nano-12b-v2-vl` "is not currently listed on this account", and
+called it a local configuration fact rather than a code defect. Measured, that
+is exactly right and worth stating precisely, because the two halves sit in
+different files:
+
+| | |
+|---|---|
+| `llm.py`'s DEFAULT | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` |
+| the MAIN checkout's `.env` | `NVIDIA_VISION_MODEL=nvidia/nemotron-nano-12b-v2-vl` |
+| that model, on `client.models.list()` | **NOT LISTED** (82 models are) |
+
+So the shipped default is already a model this account can reach, and the
+degradation comes from a gitignored override that pins the model the default
+moved away from. **Nothing in the repository needs changing**, which is the
+answer this bench exists to be able to give with evidence rather than by
+reading the catalogue.
+
+`python model_bench.py --vision`, on a real 387 KB ISO render, one sample each:
+
+| model | ok | seconds |
+|---|---|---|
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (the default) | yes | **10.9** |
+| `meta/llama-3.2-11b-vision-instruct` | yes | 11.8 |
+| `google/gemma-3-12b-it` | NO | 0.1 (404) |
+| `nvidia/llama-3.1-nemotron-nano-vl-8b-v1` | — | NOT LISTED |
+
+Two things to carry forward. There is a **working alternate 0.9 s behind the
+default**, which is the useful half of the table — somewhere to go without
+re-running anything. And `google/gemma-3-12b-it` returned **404 while being
+listed**, which is the third time this file has recorded that shape: being in
+the catalogue is still not being enabled for the account, and the probe remains
+what decides.
+
+`--candidates` was deliberately NOT used: two of that shortlist,
+`meta/llama-3.2-90b-vision-instruct` and `google/gemma-4-31b-it`, are already
+measured here at **1513 s** apiece — the full `max_retries=4, timeout=300.0`
+budget — so re-probing them would have cost most of an hour to reconfirm a
+number this file already carries.
+
 ### A list slot refused the only shape an agent naturally sends
 
 `namelist` and `numlist` did `str(value).split(",")`, so a JSON array

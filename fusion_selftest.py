@@ -174,6 +174,42 @@ def _indent(text, prefix):
 # CERTAIN rather than estimated — a join leaves one, a 2x1 pattern leaves two —
 # so it can be asserted without a measurement anybody has to trust.
 CATALOG_GROUPS = [
+    # THE TWO CAPABILITY GAPS THAT STOPPED THE LAST TWO FINISHED RUNS, each
+    # built the way the plan that stalled on it asked. 20260912_133121 step 5
+    # wanted "the four exterior vertical edges of 'Base'" on a shelled box and
+    # `where` could not say it; 20260915_172014 step 4 wanted a lid inset by a
+    # clearance on three sides and flush at the back, and every block this
+    # catalog made was centred on the origin. Both were hand-written instead
+    # and both died on API guesses.
+    #
+    # ONE BODY, and on this group that count is not the whole of the proof: at
+    # R2 on a 3 mm wall the outer and inner rounds of a corner MEET, so a pick
+    # that took the cavity's four verticals as well would either collapse the
+    # wall — which the consumed-part guard refuses — or fail in Fusion. A group
+    # that passes has therefore taken the outside four and only those.
+    ("a shelled box: only the OUTER vertical corners rounded", 1, [
+        ("extrude_rectangle", {"body_name": "Base", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 43}),
+        ("shell_body", {"body_name": "Base", "wall_mm": 3,
+                        "open_face": "top"}),
+        ("fillet_edges", {"body_name": "Base", "radius_mm": 2,
+                          "where": "outer_vertical"}),
+    ]),
+    # TWO BODIES: a base and a lid standing on it, the lid inset 0.5 on three
+    # sides and flush at the back where a hinge would go. The lid's own
+    # placement check is what makes this worth running against real Fusion at
+    # all — it is the only thing that can see whether the offset construction
+    # plane's axes are the world's, which a CENTRED rectangle can never reveal
+    # because it draws the same loop either way.
+    ("a lid placed off-centre: inset three sides, flush at the back", 2, [
+        ("extrude_rectangle", {"body_name": "Box", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 43}),
+        ("extrude_rectangle", {"body_name": "Lid", "length_mm": 79,
+                               "width_mm": 59.5, "height_mm": 2,
+                               "base_z_mm": 43, "center_y_mm": 0.25}),
+        ("fillet_edges", {"body_name": "Lid", "radius_mm": 1,
+                          "where": "outer_vertical"}),
+    ]),
     ("a plate: parameters, finishing, then the three cuts", 2, [
         ("user_parameters", {"names": "plate_len, plate_wid, wall",
                              "values_mm": "100, 80, 3.5"}),
