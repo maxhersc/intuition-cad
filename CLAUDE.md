@@ -9411,6 +9411,44 @@ offset. The new placement line is in the live output too:
     BasePlate volume 7200.0 mm3, 60.0 x 40.0 mm footprint, corner R0.0,
       x -30.0..30.0, y -20.0..20.0, z 0.0..3.0 mm
 
+**THE BUILD COMPLETED ITS WHOLE PLAN, which no run on this brief had done.**
+Step 39 is `done` after all fourteen steps — base, side walls, lid, thumb
+notch, both fillets, `[hinge]`, two `[make_component]`s, `[joint]` and
+`[joint_limit]` — 31 scripts with 8 failures in 32 minutes. `summary.txt`
+records `build attempts: 1. geometry done`. The run itself then ended
+`failed (PipelineError)` in the REBUILD, for a reason that is none of this
+work's: see the teardown below.
+
+**The reviewers are fast now, and that is the vision default rather than
+anything here.** `analysisAgent` cost **12.4 s** and `critiqueAgent` **13.8
+s** in this run, against the **1646.8 s** and **1553.3 s** this file records
+for `20260813_233134` — the run that motivated `model_bench.py --vision`.
+Both stages ran; neither degraded to text-only.
+
+**And what the inspector said was mostly wrong.** It failed the part on D6 for
+"no flat base (base 0 mm2)" — the bodies are inside components by then — on D9
+for an H/D ratio "outside the **Coffee mug** family band" on a hinged box, and
+on the claim that "critical steps (11-14) were never reached", which the
+logged responses show succeeded. That is the same shape this file already
+records for `20260911_143823` ("the lid not standing") and `20260910_181603`
+("the base lying on its side"), now on a working vision model, so it is the
+stage's judgement rather than a degraded call.
+
+**THE REBUILD DIED ON THE TEARDOWN GAP, which is the one this file already
+names as next.** The critique's fixes sent the builder back, and its first
+move was a hand-written script whose own thought reads *"Starting from
+scratch: clear existing geometry to ensure a clean build per the approved
+plan"* — deleting every occurrence, every body, all **16 sketches** and every
+user parameter. On a parametric design each `deleteMe()` forces a recompute,
+and Fusion sat at **171-173% CPU for over five minutes** without returning,
+so the bridge timed out at 90 s and the run ended. Measured, not inferred: the
+add-in logged the request and never logged a result, and Fusion was busy
+rather than idle, which rules out the dialog and the App Nap causes this file
+documents. It is the "NOTHING IN THE CATALOG REMOVES ANYTHING" gap — 22% of
+all hand-written scripts — arriving as a wall-clock failure rather than as a
+wrong part, and it is also the script class this file warns destroys the
+parameter table.
+
 **A THIRD GAP IS WHAT THIS RUN ACTUALLY FOUGHT, and it is not either of
 these.** Plan step 4 asks to shell a block "removing the top and bottom faces"
 — a tube — and `shell_body.open_face` is a single enum. The builder said so
