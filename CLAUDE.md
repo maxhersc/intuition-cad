@@ -9509,6 +9509,14 @@ every live self-test has passed, and this round is scoped to adding values
 rather than changing one. It is now a measured argument rather than a naming
 quibble, which is what a future round would need.
 
+**It finished.** `ended: completed`, `reached: finished`, 5 bodies in ABS —
+build attempt 1 `done` at 27 steps / 24 scripts / 5 failures, the rebuild
+stalled, and the materials phase "stalled" on the no-progress guard, which is
+the standing artifact of applying a material adding no timeline entry. 51
+calls, 1,304,656 tokens, 2615.7 s of model time. Both of this round's runs
+therefore got a build through, and the ledger now reads 4 runs on this
+configuration, 3 completed.
+
 **The gate is what removed `outer_vertical` from this plan.** Its first round
 objected that step 6 filleted *before* the hinge and demanded the fillet be
 moved after it — the opposite of what run 1's gate said, and the opposite of
