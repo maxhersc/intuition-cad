@@ -9474,6 +9474,65 @@ pass through, which is the narrowing PR #178 already made for the bare word
 `finger`. Step 28 spent a turn setting it and failed. Not this work's, and not
 fixed here.
 
+#### Run 2 reached it by a different route, and found what `bottom` costs — 20260916_220103
+
+Same brief, same configuration, answered 80 x 60 x 45. Its plan shells only the
+TOP face, so it never met run 1's tube problem, and its build also finished:
+`done` at step 36 in 24:51, with base, lid, hinge pin and joint.
+
+**The collapse guard fired live, on the exact geometry the split exists for.**
+The gate talked the planner out of `outer_vertical` and into `where=all` after
+the hinge (see below), the builder sent it at R2 on a 2 mm wall, and:
+
+    ValueError: the fillet CONSUMED the part: Base went from 43.0 to 3.3 mm
+    along z ... Use a radius under half the thinnest wall, or narrow `where`
+    to the outer edges — resending this cannot succeed
+
+**3.3 mm** is the same number `20260912_142100` step 82 and `20260910_130331`
+each reached, here refused instead of reported as success. The discrimination
+is right too: the identical `where=all` R2 call SUCCEEDED on `LidBlock`, a
+solid 2 mm plate with no cavity, and was refused on the shelled `Base`.
+
+**And the builder then took the remedy, which this PR is what makes
+followable.** Its next thought: *"Perform fillet on Base and LidBlock with
+radius 1.5mm, targeting bottom and outer_vertical edges"*. Before these values
+existed, "narrow `where` to the outer edges" named nothing.
+
+**THE FIRST EVIDENCE THAT `bottom`'S OVER-INCLUSION IS HARMFUL AND NOT MERELY
+MISNAMED.** That pair of calls — `where=bottom` then `where=outer_vertical` on
+the same body — is a sensible finishing sequence and it cannot work, because
+`bottom` has ALREADY taken the four verticals. The first call rounded 8 edges
+(faces 11 -> 23) and the second came back
+`FILLET_NO_EDGE_FOUND - No fillet edge found`, having nothing left to round.
+Recorded rather than fixed: narrowing `bottom` is a behaviour change to code
+every live self-test has passed, and this round is scoped to adding values
+rather than changing one. It is now a measured argument rather than a naming
+quibble, which is what a future round would need.
+
+**The gate is what removed `outer_vertical` from this plan.** Its first round
+objected that step 6 filleted *before* the hinge and demanded the fillet be
+moved after it — the opposite of what run 1's gate said, and the opposite of
+the order `_finish_after_hinge_findings` and `[hinge]`'s own note ask for. The
+planner complied, putting `where=all` after both the hinge AND
+`make_component`, at which point `_filing_order_findings` blocked it as
+unreachable. The third round then corrected itself, naming the right fix —
+*"fillet only outer_vertical edges before hinge"* — but the revision cap had
+been reached and the plan built as it stood. So the arithmetic protected the
+run from its own reviewer, twice, and the reviewer's advice cost the plan the
+safe value.
+
+**Two harness guards fired correctly on the way**, both refusing rather than
+truncating: `run_actions` was sent **8 actions** and answered *"8 actions is
+more than the 5 one call may run. Send the first 5 and the rest next."*, and
+every gate round's blocking findings were the arithmetic's rather than the
+reviewer's.
+
+**One shape defect worth a future round:** this reviewer emitted its `issues`
+as a list of DICTS (`{'issue': ..., 'fix': ...}`), which reaches the planner's
+feedback as a Python repr. `AGENT_OPTIONAL_FIELDS` types `issues` as a list and
+does not check the ELEMENT type, so a list of dicts passes the boundary exactly
+as a list of strings does.
+
 **The `outer_vertical` tolerance is LINEAR, and it was not at first.** Held as
 a squared radius the `0.0005` slack read in cm-squared, which at a 50 mm corner
 is five ten-thousandths of a millimetre — far tighter than the comment beside
