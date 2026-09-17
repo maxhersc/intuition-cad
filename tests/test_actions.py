@@ -3246,12 +3246,9 @@ for _aid in ("fillet_edges", "chamfer_edges"):
     check(f"  ...{_aid}: and the refusal says how many of how many it found",
           _err is not None and "0 of 12 edges" in _err, str(_err))
 
-    # THE THREE OLD VALUES ARE UNCHANGED, and `bottom` is pinned as it IS
-    # rather than as its name reads: a vertical edge's minPoint.z is the body's
-    # own low water mark, so `bottom` has always taken the verticals with the
-    # base. That is why `bottom` was never the way to ask for them, and it is
-    # deliberately left alone -- changing it is a behaviour change bundled into
-    # a capability addition, and it is what every live self-test run has passed.
+    # `all` AND `top` ARE UNCHANGED, byte for byte. `top` never had `bottom`'s
+    # bug: it tests minPoint.z against max(minPoint.z), and a vertical edge's
+    # minPoint sits at the BOTTOM, so it has never matched one.
     _picked, _, _, _err = _pick_run(_aid, "all", _PLAIN)
     check(f"{_aid}: `all` still takes every edge", _err is None
           and _picked is not None and len(_picked) == 12, str(_err))
@@ -3259,10 +3256,54 @@ for _aid in ("fillet_edges", "chamfer_edges"):
     check(f"{_aid}: `top` still takes the four top edges", _err is None
           and _picked is not None and len(_picked) == 4
           and not any(_runs_in_z(e) for e in _picked), str(_err))
-    _picked, _, _, _err = _pick_run(_aid, "bottom", _PLAIN)
-    check(f"{_aid}: `bottom` still takes the base AND the verticals, as before",
-          _err is None and _picked is not None and len(_picked) == 8
-          and sum(_runs_in_z(e) for e in _picked) == 4, str(_err))
+
+    # `bottom` IS THE BASE PLANE, and until this round it was not: a vertical
+    # edge's minPoint.z is the body's own low water mark, so testing the low
+    # end took all four verticals with the base -- 8 edges on a plain box,
+    # measured live at 8 on a shelled one too.
+    _picked, _desc, _, _err = _pick_run(_aid, "bottom", _PLAIN)
+    check(f"{_aid}: `bottom` takes the base plane and NOT the verticals",
+          _err is None and _picked is not None and len(_picked) == 4
+          and not any(_runs_in_z(e) for e in _picked),
+          f"{_err or (_picked and len(_picked))}")
+    check(f"  ...{_aid}: and every one of them lies AT the base",
+          _picked is not None
+          and all(abs(e.boundingBox.maxPoint.z) < 1e-9 for e in _picked))
+    check(f"  ...{_aid}: and says how many of how many it took",
+          _desc is not None and "4 of 12 edges" in _desc, str(_desc))
+
+    # A SHELLED body's cavity floor is NOT the base plane -- it stands a wall
+    # above it -- so the count stays four out of twenty-four rather than
+    # collecting the inner rectangle as well.
+    _picked, _, _, _err = _pick_run(_aid, "bottom", _SHELLED)
+    check(f"{_aid}: `bottom` on a shelled box is still only the outer base",
+          _err is None and _picked is not None and len(_picked) == 4
+          and not any(_runs_in_z(e) for e in _picked),
+          f"{_err or (_picked and len(_picked))}")
+
+    # THE PAIRING RUN 20260916_220103 COULD NOT MAKE. Its builder answered the
+    # collapse guard with `where=bottom` and then `where=outer_vertical` on the
+    # same body, which is a sensible finishing sequence, and the second came
+    # back FILLET_NO_EDGE_FOUND -- the first had already rounded the verticals.
+    # Nothing about a body changes between two picks, so the test is that the
+    # two selections are DISJOINT and neither is empty.
+    _first, _, _, _e1 = _pick_run(_aid, "bottom", _SHELLED)
+    _second, _, _, _e2 = _pick_run(_aid, "outer_vertical", _SHELLED)
+    check(f"{_aid}: `bottom` then `outer_vertical` leaves the second work",
+          _e1 is None and _e2 is None and _first and _second
+          and not ({id(e) for e in _first} & {id(e) for e in _second}),
+          f"{_e1 or _e2 or (len(_first or []), len(_second or []))}")
+
+    # A BODY WITH NO FLAT BASE -- four verticals and a top, the shape a cone on
+    # its apex leaves -- used to chamfer whatever hung down to the low water
+    # mark. It reaches the empty-selection guard now, which names what it
+    # looked for instead of quietly finishing the wrong edges.
+    _no_base = [e for e in _box_edges(40, 30, 0, 43)
+                if e.boundingBox.maxPoint.z > 1e-9]
+    _picked, _, _, _err = _pick_run(_aid, "bottom", _no_base)
+    check(f"{_aid}: `bottom` on a body with no flat base is refused",
+          _err is not None and "no edges matched" in _err
+          and "0 of 8 edges" in _err, str(_err))
 
 # A BODY THAT IS NOT CENTRED ON THE ORIGIN, which is the case every fixture
 # above is blind to: on a centred box the origin IS the body's axis, so

@@ -195,6 +195,24 @@ CATALOG_GROUPS = [
         ("fillet_edges", {"body_name": "Base", "radius_mm": 2,
                           "where": "outer_vertical"}),
     ]),
+    # ONE BODY, and the group exists for a SEQUENCE rather than for a shape.
+    # 20260916_220103's builder answered the collapse guard with `where=bottom`
+    # and then `where=outer_vertical` on the same body -- a sensible finishing
+    # pair -- and the second came back FILLET_NO_EDGE_FOUND, because `bottom`
+    # tested the edge's LOW end and a vertical edge's low end is the body's own
+    # low water mark, so the first call had already rounded all four corners.
+    # `bottom` is the base PLANE now, so the two picks are disjoint and both
+    # find work. Run this against the old picker and the second step raises.
+    ("a finishing pair: the base plane, then the outer corners", 1, [
+        ("extrude_rectangle", {"body_name": "Case", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 43}),
+        ("shell_body", {"body_name": "Case", "wall_mm": 3,
+                        "open_face": "top"}),
+        ("fillet_edges", {"body_name": "Case", "radius_mm": 1,
+                          "where": "bottom"}),
+        ("fillet_edges", {"body_name": "Case", "radius_mm": 1,
+                          "where": "outer_vertical"}),
+    ]),
     # TWO BODIES: a base and a lid standing on it, the lid inset 0.5 on three
     # sides and flush at the back where a hinge would go. The lid's own
     # placement check is what makes this worth running against real Fusion at
