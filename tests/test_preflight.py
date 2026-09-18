@@ -1718,5 +1718,26 @@ check("a delete with no while at all is untouched",
 check("the check is reached through check_script, not only defined",
       bool(check_script("c = root.bRepBodies\nwhile c.count > 0:\n"
                         "    c.item(0).deleteMe()\n")))
+# A `break` IS A SECOND EXIT, so the loop is bounded whatever Fusion answers.
+# Found as a live false positive on the ordinary "delete until" idiom, by
+# re-reading the check rather than by any case that existed.
+check("a loop with its own `break` is left alone",
+      not check_script("bodies = root.bRepBodies\n"
+                       "while bodies.count > 0:\n"
+                       "    b = bodies.item(0)\n"
+                       "    if b.name == 'Keep':\n"
+                       "        break\n"
+                       "    b.deleteMe()\n"),
+      "`while ...: if keep: break; b.deleteMe()` terminates")
+# ...but a `break` belonging to a NESTED loop does not exit this one, which is
+# why the walk stops at a nested loop instead of using ast.walk.
+check("  ...and a break in a NESTED loop does not excuse it",
+      bool(check_script("bodies = root.bRepBodies\n"
+                        "while bodies.count > 0:\n"
+                        "    for f in bodies.item(0).faces:\n"
+                        "        break\n"
+                        "    bodies.item(0).deleteMe()\n")),
+      "that break exits the for, and the while still spins")
+
 raise SystemExit(report(
-    min_checks=261 if fusion_api_surface.load() is not None else 258))
+    min_checks=263 if fusion_api_surface.load() is not None else 260))

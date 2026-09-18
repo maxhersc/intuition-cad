@@ -2944,6 +2944,25 @@ def normalise_script(script: str) -> tuple[str, str | None]:
     return script, None
 
 
+def _breaks_out(loop: ast.While) -> bool:
+    """Does *loop* contain a `break` or `return` of its OWN?
+
+    A break inside a nested `for`/`while` belongs to that one and leaves this
+    loop spinning, so the walk stops at a nested loop rather than using
+    `ast.walk`.
+    """
+    stack = list(loop.body) + list(loop.orelse)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Break, ast.Return)):
+            return True
+        if isinstance(node, (ast.For, ast.While, ast.AsyncFor,
+                             ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue                      # its own `break` is not ours
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
 def _unbounded_delete_loop(tree: ast.AST) -> list[str]:
     """`while <collection>.count > 0: <collection>.item(0).deleteMe()`.
 
@@ -2991,6 +3010,14 @@ def _unbounded_delete_loop(tree: ast.AST) -> list[str]:
             continue
         # ...and NOTHING may advance an index, which is the other way out.
         if any(isinstance(n, ast.AugAssign) for n in ast.walk(node)):
+            continue
+        # A `break` is a second exit, so the loop is bounded whatever Fusion
+        # answers. Found by a walk that does NOT descend into a nested loop,
+        # because a break in one of those exits the inner loop and leaves this
+        # one spinning. Caught as a false positive on
+        # `while c.count > 0: ... if keep: break; b.deleteMe()`, which is an
+        # ordinary "delete until" idiom.
+        if _breaks_out(node):
             continue
         # The Boolean IS read when the loop tests it — `if not x.deleteMe():`
         # inside is a script that already handles the refusal.

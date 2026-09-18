@@ -11544,6 +11544,176 @@ naming the 10x, and `_parameter_value_into_helper` and the repeat-detection
 guard both fired. Run 2 also reached `critiqueAgent`, which this file records
 as reached twice in the whole history.
 
+## Nothing in the catalog removed anything, and a hand-written teardown HUNG a run
+
+Every other capability gap this file records costs a slower path: the builder
+hand-writes what the catalog cannot express, and the run goes on. This one took
+a run down. `20260916_205543` step 42 is the whole of it, and its own `thought`
+says what it was doing — *"Starting from scratch: clear existing geometry to
+ensure a clean build per the approved plan."*
+
+```python
+occs = root.occurrences
+while occs.count > 0:
+    occs.item(0).deleteMe()
+bodies = root.bRepBodies
+while bodies.count > 0:
+    bodies.item(0).deleteMe()
+# ...and the same again for sketches and for user parameters
+```
+
+**`deleteMe()` RETURNS A BOOLEAN, and the loop discards it.** When Fusion
+declines, the count never moves, `item(0)` hands back the same object for ever,
+and nothing raises. Fusion sat at **170% CPU** until the 90 s bridge timeout
+ended the run, and the document still held **3 bodies and 51 features** — so
+the loop made no progress whatever for the whole hang. The step is on record
+only because PR #174 made `_execute` log the script that never came back; it
+reads `status: bridge_error`.
+
+Measured over the whole record: **224 of 923 hand-written scripts (24%) delete
+something**, bodies in 199 of them, sketches in 145, parameters in 149. Six
+unbounded delete loops across **two** runs — the four above, and
+`20260912_013504`'s `while fillets.count > 0` twice — so the shape is not a
+one-off.
+
+### `delete_bodies`, and why the answer is not a bigger cap
+
+The obvious fix is a bound on that loop. The right fix is that **there is no
+loop over a mutating collection at all**: the action walks a FIXED list of
+names the caller stated, looks each one up fresh by NAME, and reports a refusal
+instead of retrying it. `MAX_DELETE_BODIES` (64) is the second line, not the
+first — the list is finite by construction, and what the cap catches is a
+caller that has lost track of what it is removing.
+
+Seven guards, and each answers something the hand-written version got wrong:
+
+- **Every name is resolved BEFORE anything is deleted**, so a step naming one
+  body that is not there removes none of the others — the preflight bargain
+  `run_actions` already makes for a batch. A missing name is refused with what
+  the root DOES hold, and a body that has been filed is named with the
+  component it went into and pointed at `[unfile_component]`, the one-way door
+  this file already makes `explain_fusion_error` tell the truth about.
+- **The Boolean is checked**, which is the defect itself. A `False` is reported
+  on the spot, in its own words, saying that resending cannot succeed.
+- **...and then the COLLECTION is checked, because the Boolean is only a
+  claim.** A Fusion that answers True and leaves the body there would otherwise
+  read as a clean teardown — the silent-wrong-success shape this catalog keeps
+  paying for, from `shell_body`'s thirteen cheerful failures onward.
+- **The root count must drop by exactly the number named**, so a delete that
+  took another body with it is caught even when every named body did go.
+- **A duplicated name is refused**, because it is a step that does not know
+  what it is removing and it would make the count check wrong.
+- **Bodies only, and that is a scope decision rather than an oversight.**
+  Bodies are 199 of the 224 deleting scripts; a teardown that empties the root
+  is expressible by naming them all, and the other two collections do not need
+  it — `user_parameters` ASSIGNS rather than adds, so a stale table is
+  overwritten, and a leftover sketch is debris `_sketch_debris_findings`
+  already reports. Deleting parameters is what destroyed the table in
+  `20260912_013504` and caused the 10x bug; making that easier is not a gap
+  worth closing.
+- **`teardown` is its own tag**, not `cut`. A cut removes material FROM a body
+  and has to leave something behind, which is the whole subject of the
+  `cutting` topic; this removes the body itself and a plan that deletes one
+  needs none of that section.
+
+### And the preflight refuses the loop itself, which is the only place it CAN be caught
+
+Every other objection in `check_script` saves a Fusion round trip. This one is
+different in kind: **once the loop is running there is no error to report and
+nothing to retry, only the timeout** — so the loop has to be refused before it
+is sent. `_unbounded_delete_loop` rejects the exact script that hung the run.
+
+The claim is CERTAIN rather than heuristic, which is what lets it speak: the
+loop's only exit is the collection emptying, the only thing that empties it is
+a call Fusion may decline, and the refusal is a return value the loop throws
+away. Whether Fusion happens to decline on this document is not the point.
+
+**ONE OBJECTION FOR ONE MISTAKE MADE FOUR TIMES**, and that was not the first
+version. Four copies of the paragraph come to **2,114 characters against an
+`ERROR_PREVIEW_CHARS` of 600** — which `_condense_error` truncates from the
+FRONT, because a Fusion traceback carries its meaning at the end. The builder
+would have been handed the tail of the last bullet and none of the diagnosis,
+which is exactly what growing the catalog once did to the unknown-action
+message. It is 555 characters now, names every offending line, and the test
+asserts the PROPERTY rather than the wording.
+
+Three shapes it leaves alone, each a real one: a loop that walks an index DOWN
+(that is the fifth loop in the same logged script, and it terminates whatever
+Fusion answers), a loop that READS the Boolean, and the `for` over a snapshot
+it advises. **The stated limit is `PREFLIGHT_OVERRIDE_AFTER` (2)**: raise the
+same objection twice and the third identical script goes to Fusion regardless.
+Nothing has approached that on this path, so it was not exempted — the same
+call `_unit_declared_raw_value` made, and the same reason.
+
+## The builder sends `0..110` out of habit, and it is right half the time
+
+`[hinge]` prints which way the lid opens, in as many words. Both of PR #180's
+runs sent `[joint_limit] 0..110` anyway, and the outcome differed only because
+the side did:
+
+| run | edge | `[hinge]` printed | `[joint_limit]` sent | |
+|---|---|---|---|---|
+| `20260916_220103` | `min_y` | opens POSITIVE, "0 to 110" | 0..110 | correct |
+| `20260916_205543` | `max_y` | opens **NEGATIVE**, "**-110 to 0**" | 0..110 | **wrong** |
+
+**One run looks fine and hides the defect in the other**, which is why this has
+to be arithmetic rather than a reading of the logs. A lid bounded to the wrong
+side can only swing into the box it closes onto.
+
+**The defect originates in the PLAN**, not in the builder: `205543`'s own step
+14 reads *"to 0° minimum and 110° maximum"*, and the builder executed it
+faithfully. So the gate is where it costs no agent call and no build step.
+
+The sign is a pure function of the side, so a plan written before anything is
+built can still be judged. `fusion_actions.hinge_opens_positive` is that rule,
+and it is the SECOND statement of a fact the template also makes —
+`test_actions` executes the rendered `hinge` template on all four sides and
+requires the two to agree, so they cannot drift.
+
+**ADVISORY, and the reason is specific rather than a default.** The underlying
+arithmetic is certain; what is inferred is the SIDE, read from the step's
+prose. This project has reverted a prose-vocabulary check before — the
+landmark check in **A vase came out a lens** — after a replay that looked
+exactly this clean, and the false positive here is unusually harmful: telling a
+planner to flip a correct sign INTRODUCES the defect rather than wasting a
+round. Promote it when a second run's worth of readable sides comes back
+silent.
+
+Replayed over **148 logged plans**: 51 mark a `[hinge]`, 12 state a side this
+can read, and it fires **twice — both in `20260916_205543`**, on the two plans
+that shipped the wrong limit. **0 false positives.** Every one of the 12
+readable sides was checked by hand, and two were confirmed against ground
+truth: the builder's own `hinge` call carried `edge: max_y` and `edge: min_y`
+respectively, matching what the parser read out of the prose.
+
+Every doubt makes it quieter: an unreadable side, an unreadable angle, a range
+that STRADDLES zero (a two-way stop is never this defect), two hinges on
+different sides, no hinge step, no limit step. `_dash_normal` earned its place
+immediately — `220103`'s own plans write "the –Y side" with U+2013 and "the −Y
+side" with U+2212, so an ASCII-only reading would have gone silent on one of
+the two runs this exists for.
+
+### Verified against real Fusion 2705.1.15
+
+`python fusion_selftest.py` with the add-in stopped and re-run from this
+checkout: **306 PASS**, and the only 2 failures are `pattern_rectangular`'s
+6-elements-for-a-2x1, which this file has recorded since it was found and
+deliberately refuses to fudge. Both new groups pass on their first live run,
+with no template change:
+
+| group | declares | result |
+|---|---|---|
+| a teardown: two scratch bodies deleted, the keeper untouched | 1 body | pass |
+| an emptied root: every body deleted by name | 0 bodies | pass |
+
+**A body count is not the whole proof for the first of those, so it ends on a
+FILLET.** A delete that reported success while leaving the bodies would pass a
+count taken before it, and one that took the wrong body would leave nothing for
+the fillet to find — the device the `unfile_component` group already uses.
+Measured directly in a scratch document as well: `deleted 2: ['Scrap1',
+'Scrap2']; root bodies 3 -> 1`, the survivor reading back as `['Keep']`, and a
+name the root lacks refused as `no body in the root named ['Nope']`.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
