@@ -364,6 +364,41 @@ class Bridge:
             # The exact line, not `bRepBodies.count` — several TEMPLATES print
             # that themselves, so a loose marker is true even for a script that
             # has stopped asking, and the mutation goes undetected.
+            # A HINGE-DIRECTION script is not a catalog GROUP. It builds one
+            # side and then DRIVES the joint, so what it reports is a physical
+            # direction rather than a body count, and CATALOG_GROUPS has no
+            # entry to look it up by.
+            #
+            # `reversed` is the defect this check exists for and the reason it
+            # had to drive something: a hinge whose lid swings into its own
+            # box. Every count stays healthy — the parts are the right shapes
+            # in the right places — so nothing but the driven direction can
+            # see it, which is exactly how it shipped.
+            if "OPENS_POSITIVE" in script:
+                import fusion_actions as _fa
+                _edge = next((e for e in _fa.HINGE_EDGES
+                              if "edge = '%s'" % e in script), None)
+                _opens = _fa.hinge_opens_positive(_edge)
+                if self.flavour == "reversed":
+                    _opens = not _opens
+                lines.append("MOVER LidUnit:1")
+                # `unmeasured` is the probe failing rather than the hinge being
+                # wrong — a bounding box that read back as zero, which is what
+                # the FIRST read after creating the joint actually does on this
+                # Fusion. Scoring that as a direction is how this check once
+                # reported two good sides as reversed.
+                if self.flavour == "unmeasured":
+                    lines.append("TOPS 0.00 49.66 rest 0.00")
+                    lines.append("HINGE_UNMEASURED a bounding box read back "
+                                 "as zero or absent")
+                else:
+                    lines.append(
+                        "TOPS %.2f %.2f rest 47.71"
+                        % ((92.37, 49.66) if _opens else (49.66, 92.37)))
+                    lines.append("OPENS_POSITIVE " + str(bool(_opens)))
+                lines.append("SCRATCH CLOSED active=UsersOwnDesign")
+                return {"status": "success", "stdout": "\n".join(lines),
+                        "state": {}, "error": None}
             if "print('BODIES '" in script and self.flavour != "nocount":
                 group = next(g for g in _groups()
                              if [a for a, _ in g[2]] == ids)
@@ -776,6 +811,51 @@ check("a group that reports no body count at all FAILS",
       "left no body count" in nocount_out, nocount_out[-400:])
 check("  ...rather than passing on the silence",
       "left 1 body" not in nocount_out, nocount_out[-400:])
+
+# ── the hinge opens the way the sign says, DRIVEN ──────────────────────────
+# `hinge_opens_positive` and the `hinge` template print the same expression,
+# and `test_actions` asserts the two agree — which they do whatever the
+# expression says, because it is one rule written twice. A hinge that opened
+# backwards therefore passed every check this project had until a person
+# watched a lid swing into its own box (2026-09-18). The only thing that can
+# see it is turning the joint and measuring where the lid went.
+hinge_out = run_selftest("healthy")[1]
+check("the selftest DRIVES a hinge on every side",
+      all(f"{e}: opens at" in hinge_out for e in _fa.HINGE_EDGES),
+      hinge_out[-400:])
+check("  ...and reports the direction it measured, not one it computed",
+      "lid top at +45/-45" in hinge_out, hinge_out[-400:])
+
+# THE MUTATION THIS EXISTS FOR. Every count stays healthy — the parts are the
+# right shapes in the right places — so a reversed hinge is invisible to the
+# body, component and joint counts that every other group rests on.
+reversed_out = run_selftest("reversed")[1]
+check("reversed: a hinge driven the WRONG way FAILS",
+      "swings into the box" in reversed_out, reversed_out[-600:])
+# Every side, because the sign is stated per side: a fix that corrected one
+# and left the other three would otherwise pass. Counted as "each edge is
+# named AND the reversal is reported", rather than by totting up the phrase —
+# it appears both on the record line and again in the failure summary, so a
+# raw count is 2 per side and says nothing about coverage.
+check("  ...on every side, since the sign is per-side",
+      all(f"{e}: opens at" in reversed_out for e in _fa.HINGE_EDGES)
+      and reversed_out.count("swings into the box") >= len(_fa.HINGE_EDGES),
+      f"named {[e for e in _fa.HINGE_EDGES if f'{e}: opens at' in reversed_out]}")
+check("  ...even though every action reported success",
+      "ACTION FAIL" not in reversed_out,
+      "the assembly builds perfectly; only the direction is wrong")
+
+# A PROBE THAT COULD NOT READ THE LID BACK SAYS SO. The first bounding-box
+# read after the joint is created returns 0.0 on this Fusion, and scoring that
+# as a height reported two perfectly good sides as reversed — a measurement
+# that could not be taken being read as a verdict, which is the D0 rule broken
+# by the check written to enforce it.
+unmeasured_out = run_selftest("unmeasured")[1]
+check("a hinge that could not be measured FAILS as a probe failure",
+      "could not be measured" in unmeasured_out, unmeasured_out[-400:])
+check("  ...and does NOT claim the hinge is reversed",
+      "swings into the box" not in unmeasured_out,
+      "an unreadable box is not evidence about the direction")
 
 # ── the ASSEMBLY outcome, which a body count cannot see ─────────────────────
 # Zero root bodies is what a finished assembly looks like AND what a group that
