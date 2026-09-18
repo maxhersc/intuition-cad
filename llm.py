@@ -2944,6 +2944,111 @@ def normalise_script(script: str) -> tuple[str, str | None]:
     return script, None
 
 
+def _breaks_out(loop: ast.While) -> bool:
+    """Does *loop* contain a `break` or `return` of its OWN?
+
+    A break inside a nested `for`/`while` belongs to that one and leaves this
+    loop spinning, so the walk stops at a nested loop rather than using
+    `ast.walk`.
+    """
+    stack = list(loop.body) + list(loop.orelse)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Break, ast.Return)):
+            return True
+        if isinstance(node, (ast.For, ast.While, ast.AsyncFor,
+                             ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue                      # its own `break` is not ours
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _unbounded_delete_loop(tree: ast.AST) -> list[str]:
+    """`while <collection>.count > 0: <collection>.item(0).deleteMe()`.
+
+    THE ONE PREFLIGHT OBJECTION THAT STOPS A HANG RATHER THAN A WRONG RESULT.
+    `20260916_205543` step 42 wrote four of these — occurrences, bodies,
+    sketches and user parameters — to clear the document before rebuilding.
+    `deleteMe()` returns a BOOLEAN. Something declined, the count never moved,
+    `item(0)` kept handing back the same object, and Fusion sat at 170% CPU
+    until the 90 s bridge timeout ended the run with all three bodies and 51
+    features still in place: no progress at all for the whole hang. A second
+    run, `20260912_013504`, wrote `while fillets.count > 0` twice.
+
+    Every other check here saves a Fusion round trip. This one is the only
+    place the defect can be caught AT ALL: once the script is running there is
+    no error to report and nothing to retry, only the timeout — so the loop
+    has to be refused before it is sent.
+
+    THE CLAIM IS CERTAIN RATHER THAN HEURISTIC, which is what lets it speak.
+    The loop's only exit is the collection emptying, the only thing that
+    empties it is a `deleteMe()` that Fusion may refuse, and the refusal is a
+    return value the loop discards. Whether Fusion happens to refuse on this
+    document is not the point: a loop whose termination depends on an
+    unchecked Boolean is one this project has already watched hang.
+
+    SCOPED to a `while` whose test reads a `.count` and whose body deletes,
+    with no index moving. A loop that walks an index down (`i = n - 1` ...
+    `i -= 1`) terminates whatever Fusion answers and is left alone — that is
+    the fifth loop in the same logged script, and it is not this defect.
+    """
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.While):
+            continue
+        # the TEST has to be about how many are left
+        counts = [n for n in ast.walk(node.test)
+                  if isinstance(n, ast.Attribute) and n.attr == "count"]
+        if not counts:
+            continue
+        # ...the BODY has to delete...
+        deletes = [n for n in ast.walk(node)
+                   if isinstance(n, ast.Call)
+                   and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "deleteMe"]
+        if not deletes:
+            continue
+        # ...and NOTHING may advance an index, which is the other way out.
+        if any(isinstance(n, ast.AugAssign) for n in ast.walk(node)):
+            continue
+        # A `break` is a second exit, so the loop is bounded whatever Fusion
+        # answers. Found by a walk that does NOT descend into a nested loop,
+        # because a break in one of those exits the inner loop and leaves this
+        # one spinning. Caught as a false positive on
+        # `while c.count > 0: ... if keep: break; b.deleteMe()`, which is an
+        # ordinary "delete until" idiom.
+        if _breaks_out(node):
+            continue
+        # The Boolean IS read when the loop tests it — `if not x.deleteMe():`
+        # inside is a script that already handles the refusal.
+        guarded = any(isinstance(n, ast.If) and any(
+            isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+            and c.func.attr == "deleteMe" for c in ast.walk(n.test))
+            for n in ast.walk(node))
+        if guarded:
+            continue
+        problems.append(node.lineno)
+    if not problems:
+        return []
+    # ONE OBJECTION FOR ONE MISTAKE MADE N TIMES. The script that motivated
+    # this wrote FOUR of these loops, and four copies of the paragraph below
+    # come to 2,114 characters against an `ERROR_PREVIEW_CHARS` of 600 —
+    # which `_condense_error` truncates from the FRONT, because a Fusion
+    # traceback carries its meaning at the end. The builder would have been
+    # handed the tail of the last bullet and none of the diagnosis, which is
+    # what growing the catalog once did to the unknown-action message.
+    where = (f"line {problems[0]}" if len(problems) == 1
+             else f"lines {', '.join(str(n) for n in problems)}")
+    return [
+        f"`while ... .count > 0:` around a `deleteMe()` ({where}) is an "
+        f"UNBOUNDED loop. deleteMe() returns a Boolean; when Fusion declines "
+        f"the count never moves and it spins for ever — this exact shape hung "
+        f"Fusion until the 90 s bridge timeout killed the run, having deleted "
+        f"nothing. Use the `delete_bodies` action: it walks a FIXED list and "
+        f"reports a refusal. By hand, snapshot first — "
+        f"`for b in list(coll): b.deleteMe()`."]
+
+
 def check_script(script: str) -> str | None:
     """Reject a script that cannot possibly run, before Fusion is involved.
 
@@ -3000,6 +3105,7 @@ def check_script(script: str) -> str | None:
     problems += _literal_in_typed_slot(tree)
     problems += _raw_fillet_radius(tree)
     problems += _list_for_collection_add(tree)
+    problems += _unbounded_delete_loop(tree)
     problems += _open_sketch_loop(tree)
 
     bound = _BoundNames()

@@ -1651,5 +1651,93 @@ check(f"none of {len(_corpus)} known-good scripts is rejected by the new checks"
 # old split was 169/161, and the 161 branch is what let those eight checks
 # vanish on every fresh clone without the floor noticing. Both numbers are
 # exact: lower either one and a check that stopped running stops being seen.
+
+section("an unbounded delete loop is the one defect that HANGS rather than fails")
+# Every other objection in this file saves a Fusion round trip. This one is the
+# only place the defect can be caught at all: once the loop is running there is
+# no error and nothing to retry, only the 90 s timeout. 20260916_205543 step 42
+# wrote four of them, Fusion sat at 170% CPU, and the run ended with all three
+# bodies and 51 features still in place — no progress for the whole hang.
+
+_HUNG = """\
+root = design.rootComponent
+occs = root.occurrences
+while occs.count > 0:
+    occs.item(0).deleteMe()
+bodies = root.bRepBodies
+while bodies.count > 0:
+    bodies.item(0).deleteMe()
+"""
+
+_out = check_script(_HUNG)
+check("the script that hung a run is refused", bool(_out) and "UNBOUNDED" in _out,
+      str(_out)[:200])
+check("  ...and it names the action to use instead",
+      _out and "delete_bodies" in _out, str(_out)[:200])
+check("  ...and the hand-written form that is safe",
+      _out and "list(coll)" in _out, str(_out)[:200])
+
+# ONE OBJECTION FOR ONE MISTAKE MADE FOUR TIMES. `_condense_error` truncates
+# from the FRONT, so four copies of the paragraph would hand the builder the
+# tail of the last one and none of the diagnosis — the defect this codebase
+# already records for the unknown-action message.
+check("one objection, not one per loop", _out.count("•") == 1,
+      f"{_out.count(chr(8226))} bullets")
+check("  ...and it fits the error preview budget", len(_out) <= llm.ERROR_PREVIEW_CHARS,
+      f"{len(_out)} > {llm.ERROR_PREVIEW_CHARS}")
+check("  ...while still naming every loop", "3" in _out and "6" in _out,
+      _out)
+
+# WHAT IT LEAVES ALONE, and each is a real shape rather than a hypothetical.
+check("an index that walks DOWN is not this defect",
+      not check_script("planes = root.constructionPlanes\n"
+                       "i = planes.count - 1\n"
+                       "while i >= 0:\n"
+                       "    planes.item(i).deleteMe()\n"
+                       "    i -= 1\n"),
+      "that loop terminates whatever Fusion answers — it is the fifth loop in "
+      "the same logged script and it is fine")
+check("a loop that READS the Boolean is not this defect",
+      not check_script("bodies = root.bRepBodies\n"
+                       "while bodies.count > 0:\n"
+                       "    if not bodies.item(0).deleteMe():\n"
+                       "        raise ValueError('refused')\n"),
+      "a script that already handles the refusal has no unbounded path")
+check("a `for` over a snapshot is the advised form and passes",
+      not check_script("for b in list(root.bRepBodies):\n    b.deleteMe()\n"))
+# Defined names only: `consume(sk)` was written here first and the
+# undefined-name scan fired, so the case passed on a DIFFERENT objection and
+# said nothing about this one.
+check("a while-count loop that does not delete is untouched",
+      not check_script("while root.bRepBodies.count > 0:\n    break\n"))
+check("a delete with no while at all is untouched",
+      not check_script("root.bRepBodies.itemByName('Scrap').deleteMe()\n"))
+
+# THE SCANNER WOULD SEE THE DEFECT IT EXISTS FOR — proved against the real
+# thing rather than asserted, the rule this suite applies to every sweep.
+check("the check is reached through check_script, not only defined",
+      bool(check_script("c = root.bRepBodies\nwhile c.count > 0:\n"
+                        "    c.item(0).deleteMe()\n")))
+# A `break` IS A SECOND EXIT, so the loop is bounded whatever Fusion answers.
+# Found as a live false positive on the ordinary "delete until" idiom, by
+# re-reading the check rather than by any case that existed.
+check("a loop with its own `break` is left alone",
+      not check_script("bodies = root.bRepBodies\n"
+                       "while bodies.count > 0:\n"
+                       "    b = bodies.item(0)\n"
+                       "    if b.name == 'Keep':\n"
+                       "        break\n"
+                       "    b.deleteMe()\n"),
+      "`while ...: if keep: break; b.deleteMe()` terminates")
+# ...but a `break` belonging to a NESTED loop does not exit this one, which is
+# why the walk stops at a nested loop instead of using ast.walk.
+check("  ...and a break in a NESTED loop does not excuse it",
+      bool(check_script("bodies = root.bRepBodies\n"
+                        "while bodies.count > 0:\n"
+                        "    for f in bodies.item(0).faces:\n"
+                        "        break\n"
+                        "    bodies.item(0).deleteMe()\n")),
+      "that break exits the for, and the while still spins")
+
 raise SystemExit(report(
-    min_checks=250 if fusion_api_surface.load() is not None else 247))
+    min_checks=263 if fusion_api_surface.load() is not None else 260))

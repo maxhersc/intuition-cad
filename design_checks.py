@@ -1047,6 +1047,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _joint_order_findings(plan)
     findings += _finish_after_hinge_findings(plan)
     findings += _pivot_findings(plan)
+    findings += _joint_limit_sign_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
     findings += _pocket_reach_findings(plan)
@@ -1313,6 +1314,154 @@ def _finish_after_hinge_findings(plan: dict | None) -> list[Finding]:
             f"'all edges' fillet has to run round them, which is where the "
             f"first live hinge's lid fillet failed four ways. The knuckles "
             f"are cylinders round a bore and need no fillet of their own.",
+            blocking=False))
+    return findings
+
+
+#: The four sides, as a plan is likely to WRITE them rather than as the slot
+#: spells them. Every pattern has to pin BOTH an axis and a sign, because the
+#: whole finding turns on which of the two the lid swings away from.
+#:
+#: Deliberately narrow. A side this cannot read makes the check SILENT, which
+#: costs a catch; a side it reads WRONGLY inverts a correct plan's limit and
+#: is the false positive that matters, so nothing here guesses from "back",
+#: "front" or "rear" — those name a side of the OBJECT, not an axis, and which
+#: axis they mean depends on how the plan happened to orient the part.
+_HINGE_SIDE_PATTERNS: tuple[tuple[str, str], ...] = (
+    # the slot's own spelling, which a marked plan may quote outright
+    (r"\b(min|max)[_ ]([xy])\b", "slot"),
+    # "the -Y side", "+X side"
+    (r"([+\-])\s*([xy])\s+side\b", "sign"),
+    # "Y = +width/2", "at Y=-external_width/2"
+    (r"\b([xy])\s*=\s*([+\-])", "axis"),
+)
+
+#: "about 80 degrees" is a magnitude, never a stated stop. Anchored at the END
+#: so it only ever describes the number that follows it.
+_APPROXIMATE = re.compile(r"(?:~|\bapprox(?:\.|imately)?\b|\babout\b|"
+                          r"\broughly\b)\s*$")
+
+#: An angle a `[joint_limit]` step states, with its sign. `°` or the word.
+_LIMIT_ANGLE = re.compile(r"([+\-]?\s*\d+(?:\.\d+)?)\s*(?:°|deg\b|degree)",
+                          re.I)
+
+
+def _dash_normal(text: str) -> str:
+    """En-dash and Unicode minus read as a hyphen.
+
+    20260916_220103's own plan writes "the –Y side" with U+2013, so a check
+    that only knew the ASCII hyphen would have gone silent on one of the two
+    runs it was written for.
+    """
+    return text.replace("–", "-").replace("—", "-").replace(
+        "−", "-")
+
+
+def _hinge_side(line: str) -> str | None:
+    """The `min_y`/`max_y`/`min_x`/`max_x` a hinge step names, or None.
+
+    None whenever two patterns disagree, which is the safe direction: a step
+    that says two different things about its own side is exactly the one this
+    must not rule on.
+    """
+    text = _dash_normal(line).lower()
+    found: set[str] = set()
+    for pattern, kind in _HINGE_SIDE_PATTERNS:
+        for one, two in re.findall(pattern, text):
+            if kind == "slot":
+                found.add(f"{one}_{two}")
+            elif kind == "sign":
+                found.add(f"{'max' if one == '+' else 'min'}_{two}")
+            else:
+                found.add(f"{'max' if two == '+' else 'min'}_{one}")
+    return found.pop() if len(found) == 1 else None
+
+
+def _limit_side(line: str) -> str | None:
+    """"positive", "negative", or None for a limit that straddles zero.
+
+    A range on BOTH sides of zero is a two-way stop and is never this defect,
+    so it is silent. So is a limit with no angle in it — a slider's travel is
+    stated in millimetres and has no sign to be wrong about here.
+    """
+    text = _dash_normal(line)
+    angles = []
+    for hit in _LIMIT_ANGLE.finditer(text):
+        # AN APPROXIMATION IS NOT A BOUND, and reading one as a bound is what
+        # made this silent on the first real plan that had every step it needs.
+        # 20260918_094710 wrote "-80 deg ... 0 deg (lid opens upward ~80 deg)":
+        # the range is correct and NEGATIVE, and the parenthetical magnitude
+        # made it look like it straddled zero. Measured over the record: 2 of
+        # the 46 logged [joint_limit] steps carry a tilde and both are that
+        # run's, so this can only make the check SPEAK where it was silent.
+        if _APPROXIMATE.search(text[:hit.start()]):
+            continue
+        # Strip EVERY kind of space, not just the ASCII one: that plan wrote
+        # its range with U+202F narrow no-break spaces.
+        angles.append(float(re.sub(r"\s", "", hit.group(1))))
+    if not angles:
+        return None
+    if all(a >= 0 for a in angles) and any(a > 0 for a in angles):
+        return "positive"
+    if all(a <= 0 for a in angles) and any(a < 0 for a in angles):
+        return "negative"
+    return None
+
+
+def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
+    """A `[joint_limit]` bounded on the side the `[hinge]` does NOT open.
+
+    THE BUILDER SENDS 0..110 OUT OF HABIT AND IT IS RIGHT HALF THE TIME. Both
+    of PR #180's runs sent exactly that. 20260916_220103 hinged on `min_y`,
+    which opens at POSITIVE angles, and 0..110 was correct. 20260916_205543
+    hinged on `max_y`, where `[hinge]` printed in as many words — "THE LID
+    OPENS at NEGATIVE angles ... bound it with [joint_limit] -110 to 0
+    degrees" — and the plan said 0° to 110° anyway, so the lid can only swing
+    into its own box. One run looks fine and hides the defect in the other,
+    which is why this has to be arithmetic rather than a reading of the logs.
+
+    The sign is a pure function of the SIDE (`fusion_actions.
+    hinge_opens_positive`), so the gate can run it on a plan written before
+    anything has been built — which is where the defect originates: the
+    planner wrote 0°..110° and the builder faithfully executed it.
+
+    EVERY DOUBT MAKES IT QUIETER. An unreadable side, an unreadable angle, a
+    range that straddles zero, no hinge step, no limit step: all silent.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    side: str | None = None
+    hinge_at: int | None = None
+    findings: list[Finding] = []
+    for index, line in enumerate(lines, start=1):
+        # WHAT THE STEP PERFORMS, never every action it names — a limit step
+        # routinely cites the [hinge] that made the axis.
+        performs = fusion_actions.step_action(line)
+        if performs == "hinge":
+            if hinge_at is not None:          # two hinges, two sides
+                return []
+            hinge_at, side = index, _hinge_side(line)
+            continue
+        if performs != "joint_limit" or side is None:
+            continue
+        opens_positive = fusion_actions.hinge_opens_positive(side)
+        bounded = _limit_side(line)
+        if opens_positive is None or bounded is None:
+            continue
+        if bounded == ("positive" if opens_positive else "negative"):
+            continue
+        wanted = "0 to 110" if opens_positive else "-110 to 0"
+        way = "POSITIVE" if opens_positive else "NEGATIVE"
+        findings.append(Finding(
+            "D9",
+            f"step {index} bounds the hinge on the {bounded} side, and step "
+            f"{hinge_at}'s [hinge] is on the {side} edge, where the lid opens "
+            f"at {way} angles. Bound it {wanted} degrees instead. A lid "
+            f"limited to the other side can only swing into the box it "
+            f"closes onto — and the [hinge] action prints which way it opens, "
+            f"so the build cannot discover this for itself.",
             blocking=False))
     return findings
 

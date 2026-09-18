@@ -526,6 +526,44 @@ CATALOG_GROUPS = [
     # action prints — and the joint states — is (0, -35.1, 45) along X. The
     # joint then checks neither part moved, so a hinge whose axis is not where
     # it says fails here rather than printing a plausible line.
+    # THE CAPABILITY THAT TOOK A RUN DOWN BY ITS ABSENCE. 20260916_205543 step
+    # 42 hand-wrote a teardown — four `while collection.count > 0:
+    # item(0).deleteMe()` loops — because nothing in the catalog removed
+    # anything. `deleteMe()` returns a Boolean, one of them came back False,
+    # the count never moved, and Fusion sat at 170% CPU until the 90 s bridge
+    # timeout ended the run with all three bodies and 51 features still there.
+    #
+    # ONE BODY, and the count is not the whole proof: the FILLET at the end is.
+    # A delete that reported success while leaving the bodies would pass a
+    # count taken before it, and a delete that took the wrong body with it
+    # would leave nothing for the fillet to find — so the group ends on the
+    # operation that needs the survivor to be intact and reachable, the device
+    # the `unfile_component` group already uses.
+    ("a teardown: two scratch bodies deleted, the keeper untouched", 1, [
+        ("extrude_rectangle", {"body_name": "Keep", "length_mm": 40,
+                               "width_mm": 40, "height_mm": 10}),
+        ("extrude_rectangle", {"body_name": "Scrap1", "length_mm": 20,
+                               "width_mm": 20, "height_mm": 10,
+                               "center_x_mm": 60}),
+        ("extrude_rectangle", {"body_name": "Scrap2", "length_mm": 20,
+                               "width_mm": 20, "height_mm": 10,
+                               "center_x_mm": -60}),
+        ("delete_bodies", {"body_names": ["Scrap1", "Scrap2"]}),
+        ("fillet_edges", {"body_name": "Keep", "radius_mm": 2,
+                          "where": "outer_vertical"}),
+    ]),
+    # ZERO BODIES, which is the teardown the hanging script was actually
+    # trying to perform: empty the root and rebuild. A separate group because
+    # deleting every body is the case where a `while count > 0` loop looks
+    # most reasonable and where the collection empties underneath the caller.
+    ("an emptied root: every body deleted by name", 0, [
+        ("extrude_rectangle", {"body_name": "First", "length_mm": 30,
+                               "width_mm": 30, "height_mm": 10}),
+        ("extrude_rectangle", {"body_name": "Second", "length_mm": 30,
+                               "width_mm": 30, "height_mm": 10,
+                               "center_x_mm": 50}),
+        ("delete_bodies", {"body_names": ["First", "Second"]}),
+    ]),
     ("a hinged box: a lid on a shelled base, knuckles, bore and pin, jointed",
      1, [
         ("extrude_rectangle", {"body_name": "Box", "length_mm": 80,
