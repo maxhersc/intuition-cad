@@ -11714,6 +11714,74 @@ Measured directly in a scratch document as well: `deleted 2: ['Scrap1',
 'Scrap2']; root bodies 3 -> 1`, the survivor reading back as `['Keep']`, and a
 name the root lacks refused as `no body in the root named ['Nope']`.
 
+### Two live runs, and the builder reached for it — 20260917_204626, 20260918_094710
+
+Same brief and configuration as PR #180's, on Fusion 2705.1.15.
+
+**Run 1 died on the gateway, not on anything here.** `ended: failed
+(PipelineError)`, `Error code: 503 - Service temporarily overloaded`, 26
+minutes in. Its build ran six catalog actions clean and then had one
+hand-written fillet script REFUSED by the preflight for
+`addConstantRadiusEdgeSet(... createByReal(1) ...)` — a live true positive for
+`_raw_dimension_values`, on the 10x route that reports success. It never
+reached a rebuild, so it had no occasion to tear anything down.
+
+**Run 2 is the first plan in the whole record to carry `[hinge]`, `[joint]`
+AND `[joint_limit]` together**, and it did two useful things.
+
+**It exposed a false silence in the new sign check**, which is recorded above:
+its limit reads `-80 deg ... 0 deg (lid opens upward ~80 deg)` and the
+parenthetical MAGNITUDE made the range look like it straddled zero. Fixed, and
+the fix is one-directional.
+
+**And its REBUILD reached for `[delete_bodies]` rather than hand-writing a
+teardown loop** — twice, at steps 36 and 37, its own thought reading *"Delete
+incorrect bodies MugBody and LidOuter"*. That is the question this work was
+built to answer, and it is answered: given the action, the builder used it.
+
+Both calls were REFUSED, by the action's own guards, and both refusals are the
+designed behaviour rather than a defect:
+
+| step | what it asked | what it got back |
+|---|---|---|
+| 36 | delete `MugBody` **and** `LidOuter` | `no body in the root named ['LidOuter']. The root holds ['MugBody'].` |
+| 37 | delete `MugBody` | `the root went from 1 to 1 bodies where deleting 1 should have left 0` |
+
+The first is the resolve-every-name-before-deleting guard doing exactly what it
+exists for: one bad name in the list, and **nothing was deleted** — the batch
+was refused with the root's real contents named, rather than half-emptying the
+design. The second is the count guard, and **it is not fully explained by the
+log**: the document was already in a confused state (a `MugBody` belongs to no
+step of this plan) and read completely empty two steps later. What the guard
+did is the point — it refused rather than reporting a success it could not
+substantiate, which is the whole of *"the Boolean is only a claim"*.
+
+**The action itself was re-verified live against that exact shape afterwards**,
+on a PARAMETRIC design, since that is the one thing the self-test's fresh
+documents do not prove: one body named `MugBody`, `deleted 1: ['MugBody']; root
+bodies 1 -> 0`, body gone and the timeline 2 -> 1. So the refusals were about
+the document, not the template.
+
+**Build attempt 1 reached `done`** — 21 steps, 18 scripts, 1 failure, through
+`[hinge]` (step 23), `[joint]` (26) and `[joint_limit]` (27) — and BOTH
+reviewers ran, `analysisAgent` at 8.4 s and `critiqueAgent` at 18.8 s. The run
+then died at step 40 on a 90 s bridge timeout, on a parameter-table script that
+is **not** a teardown and whose `createByReal(value / 10.0)` is correctly
+converted. 39 calls, 1,144,774 tokens, 2441 s working.
+
+**THE PREFLIGHT CHECK NEVER FIRED LIVE, and the reason is the honest one:
+neither run hand-wrote a delete loop.** It is insurance against the route
+`20260916_205543` took, not a mechanism these two runs exercised. What they did
+exercise is the other half of the same fix — the builder had an action to reach
+for, and reached for it.
+
+Two things stayed broken and are not fixed here. The hinge SIDE is still
+unreadable on real plans (`the face at y = width`, and a first draft's
+`y = 60 mm` with no sign), so the sign check is silent on run 2 — correctly, as
+it happens, since a `max_y` hinge does open negative and `-80..0` is right. And
+`face_pocket` refused a call for a missing `center_z_mm`, which cost a step and
+a `lookup_api` before the builder supplied it.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
