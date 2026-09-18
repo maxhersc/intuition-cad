@@ -1098,6 +1098,153 @@ def list_models(key: str) -> set:
     return {m.id for m in client.models.list().data}
 
 
+#: Where a `hinge` on each side puts its axis, for the box this check builds:
+#: an 80 x 60 x 43 base with a Ø4 pin, so the knuckle OD is 2 x (4 + 2 x 0.35)
+#: = 9.4 and the axis stands (OD / 2 + gap) = 5.1 outside the face it runs
+#: along. The origin is NOT read back out of the template's own printed line:
+#: a wrong one here is caught anyway, because `joint` refuses a joint whose
+#: two geometries do not coincide ("neither part may have moved").
+HINGE_SIDES = {
+    "min_y": ("x", (0.0, -35.1, 43.0), 70.0),
+    "max_y": ("x", (0.0, 35.1, 43.0), 70.0),
+    "min_x": ("y", (-45.1, 0.0, 43.0), 50.0),
+    "max_x": ("y", (45.1, 0.0, 43.0), 50.0),
+}
+
+#: Drive the joint and report where the LID actually went.
+#:
+#: The whole point is that it MOVES something. Every earlier check of the
+#: opening sign compared `hinge_opens_positive` with the identical expression
+#: inside the `hinge` template and called the agreement a verification — so a
+#: reversed hinge passed every test this project had, and was found by a
+#: person watching a lid swing into its own box.
+HINGE_DRIVE_TAIL = """    import math as _math
+    _j = root.joints.item(0)
+    _m = _j.jointMotion
+    _lid = root.occurrences.itemByName('LidUnit:1')
+    print('MOVER ' + _j.occurrenceOne.name)
+
+    def _top():
+        # Re-fetched every time. A joint moves the occurrence's TRANSFORM, and
+        # a handle taken once does not necessarily report the new box.
+        adsk.doEvents()
+        _o = root.occurrences.itemByName('LidUnit:1')
+        _b = _o.boundingBox
+        return (_b.maxPoint.z * 10) if _b else 0.0
+
+    # THE FIRST READ IS DISCARDED, and that is a measured fact rather than a
+    # superstition. The first bounding-box read taken straight after the joint
+    # is created comes back 0.0 on this Fusion, on all four sides (measured
+    # 2026-09-18) — and scored as a height it means "the lid did not rise", so
+    # every side reported the same direction and two of four good sides were
+    # called reversed. That is a measurement that could not be taken being
+    # read as a verdict: the D0 rule, broken by the check written to enforce
+    # it. One throwaway read settles it; everything after it is real.
+    _ = _top()
+    _rest = _top()
+    _m.rotationValue = _math.radians(45)
+    _pos = _top()
+    _m.rotationValue = _math.radians(-45)
+    _neg = _top()
+    _m.rotationValue = 0.0
+    print('TOPS %.2f %.2f rest %.2f' % (_pos, _neg, _rest))
+    # UNMEASURED IS ITS OWN ANSWER, never a direction. A zero or absent box,
+    # or a lid that did not move at all, says the probe failed — not that the
+    # hinge opens the other way.
+    if _rest <= 0.0 or _pos <= 0.0 or _neg <= 0.0:
+        print('HINGE_UNMEASURED a bounding box read back as zero or absent')
+    elif abs(_pos - _neg) < 1.0:
+        print('HINGE_UNMEASURED the lid did not move: +45 and -45 agree')
+    else:
+        print('OPENS_POSITIVE ' + str(_pos > _neg))
+"""
+
+
+def hinge_direction_steps(edge):
+    """The catalog calls that build a hinged box on *edge*, LID NAMED FIRST."""
+    axis, origin, span = HINGE_SIDES[edge]
+    return [
+        ("extrude_rectangle", {"body_name": "Box", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 43}),
+        ("shell_body", {"body_name": "Box", "wall_mm": 3,
+                        "open_face": "top"}),
+        ("extrude_rectangle", {"body_name": "Lid", "length_mm": 80,
+                               "width_mm": 60, "height_mm": 4,
+                               "base_z_mm": 43}),
+        ("hinge", {"base_body": "Box", "lid_body": "Lid", "edge": edge,
+                   "pin_dia_mm": 4, "knuckles": 5, "span_mm": span,
+                   "clearance_mm": 0.35, "gap_mm": 0.4, "wall_mm": 3,
+                   "pin_name": "Pin"}),
+        ("make_component", {"component_name": "BoxUnit", "body_names": "Box",
+                            "grounded": "yes"}),
+        ("make_component", {"component_name": "LidUnit", "body_names": "Lid"}),
+        # THE LID IS NAMED FIRST, which is what `hinge` now prints and what
+        # makes its sign true. Fusion turns a revolute joint's first part, so
+        # naming the base first inverts the direction on every side — measured
+        # 2026-09-18, 4 of 4 both ways.
+        ("joint", {"joint_name": "LidHinge", "component_one": "LidUnit",
+                   "component_two": "BoxUnit", "motion": "revolute",
+                   "origin_x_mm": origin[0], "origin_y_mm": origin[1],
+                   "origin_z_mm": origin[2], "axis": axis}),
+    ]
+
+
+def check_hinge_direction() -> None:
+    """A hinge opens the way the printed sign says — DRIVEN, not asserted.
+
+    `hinge_opens_positive(edge)` is what `_joint_limit_sign_findings` judges a
+    plan's `[joint_limit]` against, and what the `hinge` template prints for
+    the builder. Until this existed, nothing had ever turned one of these
+    joints: the two statements of the rule were the same expression, so they
+    agreed with each other whatever they said.
+    """
+    llm.console.print("\n[bold]A hinge opens the way the sign says[/]")
+    for edge in fusion_actions.HINGE_EDGES:
+        claimed = fusion_actions.hinge_opens_positive(edge)
+        script = catalog_script(hinge_direction_steps(edge))
+        # The driving tail runs INSIDE the same try, before the scratch
+        # document is closed, so it sees the assembly the steps just built.
+        script = script.replace("    print('BODIES '",
+                                HINGE_DRIVE_TAIL + "    print('BODIES '")
+        ok, response = run(script, f"hinge on {edge}: build and drive it")
+        if not ok:
+            continue
+        out = response.get("stdout", "")
+        failed = [ln for ln in out.splitlines() if ln.startswith("ACTION FAIL")]
+        if failed:
+            record(FAIL, f"{edge}: the assembly did not build", failed[0][:150])
+            continue
+        line = next((ln for ln in out.splitlines()
+                     if ln.startswith("OPENS_POSITIVE")), "")
+        tops = next((ln for ln in out.splitlines()
+                     if ln.startswith("TOPS")), "")
+        mover = next((ln for ln in out.splitlines()
+                      if ln.startswith("MOVER")), "")
+        # UNMEASURED IS REPORTED, NEVER SCORED. A probe that could not read the
+        # lid back says so; treating its silence as a direction is what made
+        # this check report two sides as reversed when nothing was wrong with
+        # them (2026-09-18).
+        unmeasured = next((ln for ln in out.splitlines()
+                           if ln.startswith("HINGE_UNMEASURED")), "")
+        if unmeasured:
+            record(FAIL, f"{edge}: the hinge could not be measured",
+                   unmeasured[len("HINGE_UNMEASURED "):]
+                   + " — this says the probe failed, NOT that the hinge is "
+                     "reversed")
+            continue
+        if not line:
+            record(FAIL, f"{edge}: the joint could not be driven",
+                   "no OPENS_POSITIVE line — the joint or the lid was not found")
+            continue
+        measured = line.split()[1] == "True"
+        record(PASS if measured == claimed else FAIL,
+               f"{edge}: opens at {'POSITIVE' if claimed else 'NEGATIVE'} "
+               f"angles, as hinge_opens_positive says",
+               f"{mover}; lid top at +45/-45 = {tops[5:]}"
+               + ("" if measured == claimed else
+                  "  ← DRIVEN THE OTHER WAY: the lid swings into the box"))
+
+
 def check_provider(lister=None) -> None:
     """Confirm a key is set and the three configured models still exist."""
     lister = lister or list_models
@@ -1220,6 +1367,13 @@ def main() -> int:
     # poly(), profile_of() or val_mm() — so a missing helper explains a catalog
     # failure and reading them the other way round wastes the diagnosis.
     check_catalog()
+
+    # ── 1a-ii. and the hinge opens the way its printed sign says ─────────
+    # Immediately after the catalog, because it reuses the same scratch-document
+    # machinery and a broken `hinge` explains a failure here. This is the only
+    # check in the suite that DRIVES a joint rather than counting what a script
+    # built — see its docstring for the reversed hinge that made it necessary.
+    check_hinge_direction()
 
     # ── 1b. a run starts from a clean sheet ──────────────────────────────
     # Building on the previous run's leftovers is the largest error class in

@@ -651,6 +651,12 @@ HINGE_EDGES = ("min_y", "max_y", "min_x", "max_x")
 def hinge_opens_positive(edge: str) -> bool | None:
     """Does a `hinge` on *edge* open at POSITIVE joint angles?
 
+    TRUE ONLY IF THE LID IS THE JOINT'S FIRST PART, and that precondition is
+    the whole of what went wrong here. Fusion turns a revolute joint's FIRST
+    geometry relative to its second, so the sign is a function of the edge AND
+    of which part moves — not of the edge alone, which is how this was stated
+    for months. `hinge` therefore tells the builder to name the lid first.
+
     THE SECOND STATEMENT OF A FACT THE TEMPLATE ALSO MAKES, and deliberately
     so. The `hinge` template computes `opens_positive = (s < 0) if along == 0
     else (s > 0)` and prints it for the builder to act on; nothing could
@@ -659,8 +665,18 @@ def hinge_opens_positive(edge: str) -> bool | None:
     gate can run — and `test_actions` EXECUTES the rendered template on all
     four sides and requires the two to agree, so they cannot drift.
 
-    Measured live on 2026-09-10, all four sides, with the base as the joint's
-    first part: the other sign swings the lid into the box.
+    THAT AGREEMENT IS NOT EVIDENCE, and mistaking it for evidence is how a
+    reversed hinge shipped. Both statements are the same expression, so the
+    check only ever proved the expression equals itself; no test drove a
+    joint. The note here used to read "measured live on 2026-09-10, all four
+    sides, with the base as the joint's first part" — and a joint built that
+    way inverts every one of these four answers.
+
+    Measured live 2026-09-18 by DRIVING the joint and reading the lid's own
+    bounding box, all four sides, both orders: lid-first agrees with this
+    function 4 of 4, base-first contradicts it 4 of 4. `fusion_selftest.py`'s
+    "a hinge that opens the way the sign says" group is that measurement, kept
+    as a standing check.
 
     `None` for anything that is not one of the four sides, so a caller that
     could not tell which side a plan meant says nothing at all.
@@ -4081,9 +4097,17 @@ count_before = root.joints.count
 # not move." Exactly one part of an assembly is grounded by design — that is
 # what `make_component`'s `grounded` slot is for, and an assembly with nothing
 # fixed floats — so naming the grounded part first is the ORDINARY case and
-# not a mistake to report. Neither part moves either way: both points are put
-# at the same world position above, so which one Fusion would have moved is
-# immaterial and the swap costs nothing.
+# not a mistake to report.
+#
+# THE SWAP DOES NOT COST NOTHING, and this comment said for a long time that
+# it did. Neither part MOVES either way — both points are put at the same
+# world position above, so the swap is immaterial to where the parts sit, and
+# that much was right. What it is NOT immaterial to is the SIGN OF THE
+# ROTATION: a revolute joint turns its FIRST geometry relative to its second,
+# so swapping them reverses which way a positive angle drives the assembly.
+# Measured live 2026-09-18 on all four hinge sides. That is why the mover is
+# printed below rather than left to be inferred — a silent swap silently
+# inverts every [joint_limit] the plan wrote.
 _one_fixed = bool(getattr(one, "isGrounded", False))
 _two_fixed = bool(getattr(two, "isGrounded", False))
 if _one_fixed and _two_fixed:
@@ -4128,6 +4152,16 @@ after_one, after_two = _translation(one), _translation(two)
 print(f"joint {joint_name}: {component_one} <-{motion}-> {component_two} "
       f"about {axis} at ({origin_x_mm}, {origin_y_mm}, {origin_z_mm}); "
       f"joints {{count_before}} -> {{root.joints.count}}")
+# WHICH PART A POSITIVE VALUE DRIVES, said outright. For a motion with a sign
+# this decides the physical direction, and the grounded swap above can change
+# it without the caller having asked for anything — so it is reported rather
+# than left to be inferred from a rule somebody would have to remember.
+_mover = {component_two} if _one_fixed else {component_one}
+if motion in ("revolute", "slider", "cylindrical"):
+    print(f"  A POSITIVE {motion} value drives {{_mover}} (Fusion turns the "
+          f"joint's first part). State [joint_limit] about {{_mover}}"
+          + (" — SWAPPED from the order given, because the part named first "
+             "is grounded and cannot move" if _one_fixed else ""))
 if root.joints.count <= count_before:
     raise ValueError(
         "the joint was not added — the parts are unrelated and nothing "
@@ -4900,15 +4934,29 @@ print(f"hinge on the {{edge}} side: {{n}} knuckles ({{count['base']}} on "
       f"Ø{{pin_d}} x {{span:.2f}} mm")
 print(f"HINGE AXIS along {{ax}} through ({{o[0]:.2f}}, {{o[1]:.2f}}, "
       f"{{o[2]:.2f}}) — state the [joint] revolute there, axis {{ax}}")
-# WHICH WAY IS OPEN depends on the side, and every logged plan bounded its
-# hinge 0..90 by habit. Right-hand rule about +axis with the base as the joint's
-# first part: the lid lies inward of the axis, so about +x it rises for a
+# WHICH WAY IS OPEN depends on the side AND on WHICH PART FUSION TURNS, which
+# is the joint's FIRST geometry. Right-hand rule about +axis with the LID as
+# that first part: the lid lies inward of the axis, so about +x it rises for a
 # positive angle on the min_y side and a negative one on max_y, and about +y
-# the reverse. Measured live on all four sides (2026-09-10): the other sign
-# swings the lid into the box.
+# the reverse.
+#
+# NAMING THE LID FIRST IS LOAD-BEARING, not a preference. `joints.add` turns
+# the FIRST geometry relative to the second, so with the BASE first a positive
+# angle turns the base and the lid is seen to swing the OTHER way — every sign
+# here inverts. This arithmetic was stated for years as a function of the edge
+# alone, and the precondition it needs was never written down or checked:
+# `test_actions` only ever asserted this expression against the identical
+# expression in `hinge_opens_positive`, so the pair agreed with each other and
+# neither had been compared with a joint anybody had actually driven.
+# Measured live on all four sides, both orders (2026-09-18): lid-first matches
+# this arithmetic 4 of 4, base-first inverts it 4 of 4. `20260918_094710`
+# named the base first with nothing grounded, and its lid swung down THROUGH
+# the box — at -60 deg the lid's underside sat below the base's own floor.
 opens_positive = (s < 0) if along == 0 else (s > 0)
 print(f"THE LID OPENS at {{'POSITIVE' if opens_positive else 'NEGATIVE'}} "
-      f"angles (joint base first, lid second): bound it with [joint_limit] "
+      f"angles. State the [joint] with the LID's component FIRST and the "
+      f"base's SECOND — Fusion turns the first one, and naming them the "
+      f"other way round reverses this sign. Then bound it with [joint_limit] "
       f"{{'0 to 110' if opens_positive else '-110 to 0'}} degrees")
 ''',
     ),

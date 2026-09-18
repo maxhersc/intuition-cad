@@ -11782,6 +11782,115 @@ it happens, since a `max_y` hinge does open negative and `-80..0` is right. And
 `face_pocket` refused a call for a missing `center_z_mm`, which cost a step and
 a `lookup_api` before the builder supplied it.
 
+## The hinge opened backwards, and the sign had only ever been checked against itself
+
+Reported from the screen: the lid swings the wrong way. It does.
+`20260918_094710`'s hinge, driven in its own document and measured by the
+lid's bounding box rather than by anything printed:
+
+| rotationValue | lid z-range | |
+|---|---|---|
+| 0 | 38.29 .. 47.71 | closed, sitting on the base |
+| **-20 deg** | **16.31** .. 49.04 | underside drops INTO the box |
+| **-60 deg** | **-15.74** .. 49.43 | underside is BELOW the base's own floor |
+| +60 deg | 36.57 .. **101.74** | opens |
+| +110 deg | 36.96 .. **105.79** | fully open, swung back over the hinge |
+
+That run's `[joint_limit]` is **-80..0**, so the only motion the plan allowed
+is the one that buries the lid. `[hinge]` printed `THE LID OPENS at NEGATIVE
+angles` and `hinge_opens_positive("max_y")` returns `False`; both are wrong.
+
+### The arithmetic is right and its precondition was never stated
+
+Fusion turns a revolute joint's **FIRST geometry relative to its second**. The
+template's reasoning — *"the lid lies inward of the axis, so about +x it rises
+for a positive angle on the min_y side"* — is correct **for the lid turning by
++theta**. Pass the BASE first and a positive angle turns the base, so the lid
+is seen to move the other way and every sign inverts.
+
+Measured live 2026-09-18 by driving the joint on all four sides in both
+orders, a fresh scratch document each time, the shipped templates throughout:
+
+| the joint's first part | agreement with `hinge_opens_positive` |
+|---|---|
+| **lid first** | **4 of 4 correct** |
+| **base first** | **4 of 4 inverted** |
+
+The numbers mirror exactly — `min_y` and `max_y` swap the same pair of lid
+tops (49.66 / 92.37), as do `min_x` and `max_x` (49.66 / 106.51) — which is
+what a one-frame sign error looks like and not what four independent mistakes
+would look like.
+
+### Why nothing caught it, which is the part worth keeping
+
+**`hinge_opens_positive` and the template's print are the same expression**,
+and `test_actions` executes the rendered template on all four sides and
+requires the two to agree. That check passed throughout. It could not have
+failed: it compares a copy of a rule with the rule. **Two statements of one
+fact agreeing is not evidence about the world** — and this file had recorded
+that idiom as a strength (*"a second, independent statement of the same
+fact"*) without noticing that here the second statement is not independent,
+it is the same arithmetic pasted twice. No test had ever driven a joint.
+
+**And the live self-test passed for a reason that is worse than not testing
+it.** Its hinged-box group names the base first AND grounds it — so
+`joint`'s grounded swap fires, the lid becomes the moving part, and the sign
+comes out right BY ACCIDENT. `20260918_094710` named the base first and
+grounded nothing, so no swap happened, the base stayed first, and the lid
+swung backwards. The self-test was green on a configuration no real run
+produces.
+
+**The grounded swap was documented as free, and it is not.** `joint`'s own
+comment read *"which one Fusion would have moved is immaterial and the swap
+costs nothing"*. That is true of POSITION — both points are put at the same
+world coordinates, so nothing moves either way — and false of the ROTATION
+SIGN, which it silently reverses. A claim that is right about one property
+and wrong about another is exactly the shape this file keeps paying for.
+
+### The fix, and why it is the order rather than the sign
+
+Negating the arithmetic was the obvious repair and is wrong: it would be
+correct for a run that grounds nothing and wrong for a properly grounded
+assembly, where `joint` already swaps to lid-first. `ASSEMBLY_FIT` requires
+exactly one grounded part, so the well-formed case is the one negation would
+break.
+
+So the convention is made explicit instead, in the direction that is already
+true whenever the assembly is well formed:
+
+- **`hinge` tells the builder to name the LID first** and says why — Fusion
+  turns the first part, and the other order reverses the sign. The arithmetic
+  is then correct as written, in both the grounded and the ungrounded case,
+  because the lid is never the grounded part.
+- **`joint` prints which part a positive value drives**, and says outright
+  when it swapped the order it was given. A swap that reverses every
+  `[joint_limit]` in the plan must not be silent.
+- **`hinge_opens_positive`'s docstring states the precondition** and records
+  that the pair-agreement check is not evidence.
+
+`_joint_limit_sign_findings` and `hinge_opens_positive` are unchanged
+arithmetically — the bug was never in the expression.
+
+### The standing guard DRIVES the joint
+
+`fusion_selftest.py`'s **"A hinge opens the way the sign says"** builds a
+hinged box on each of the four sides, joints it lid-first, sets
+`rotationValue` to +45 and -45 deg, and reads the lid's own bounding box back.
+It asserts the lid is HIGHER at the sign `hinge_opens_positive` claims. A
+printed claim about a sign is what let this through, so the check moves
+something and measures it.
+
+### What this does NOT do
+
+It does not stop a plan naming the base first with nothing grounded — that
+build now gets a printed warning naming the mover, and nothing refuses it.
+Enforcing the order at the gate would mean reading the `[joint]` step's
+component order out of prose and predicting the grounded state, which is the
+vocabulary guess this file has reverted before. And the four sides are
+measured on ONE box geometry; the sign is a function of the side and the
+joint order, both of which are exercised, but not of every shape a hinge can
+be asked for.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
