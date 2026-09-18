@@ -644,6 +644,34 @@ def step_action(step: str) -> str | None:
     return named[0] if named else None
 
 
+#: The four sides `hinge` accepts, and which way its lid swings on each.
+HINGE_EDGES = ("min_y", "max_y", "min_x", "max_x")
+
+
+def hinge_opens_positive(edge: str) -> bool | None:
+    """Does a `hinge` on *edge* open at POSITIVE joint angles?
+
+    THE SECOND STATEMENT OF A FACT THE TEMPLATE ALSO MAKES, and deliberately
+    so. The `hinge` template computes `opens_positive = (s < 0) if along == 0
+    else (s > 0)` and prints it for the builder to act on; nothing could
+    compare a plan's `[joint_limit]` against that, because a plan is written
+    before anything has printed. This is the same arithmetic in a form the
+    gate can run — and `test_actions` EXECUTES the rendered template on all
+    four sides and requires the two to agree, so they cannot drift.
+
+    Measured live on 2026-09-10, all four sides, with the base as the joint's
+    first part: the other sign swings the lid into the box.
+
+    `None` for anything that is not one of the four sides, so a caller that
+    could not tell which side a plan meant says nothing at all.
+    """
+    if edge not in HINGE_EDGES:
+        return None
+    along = 0 if edge in ("min_y", "max_y") else 1
+    s = -1.0 if edge.startswith("min") else 1.0
+    return (s < 0) if along == 0 else (s > 0)
+
+
 #: The declared escape hatch for a step this catalog genuinely cannot build
 #: (a helical thread, text wrapped onto a curved face, a cut on a revolved
 #: side) — not a real action id. `focus_from_plan` already drops anything
@@ -945,6 +973,15 @@ def _loop_min_x(loop):
 # `ObjectCollection.createWithArray` is used where the binding demands it, and
 # faces are picked by min/max over `body.faces` rather than by a comparison
 # that can never be true.
+
+#: The most bodies one `delete_bodies` call may remove.
+#:
+#: The action iterates a FIXED list and so cannot run away whatever this is —
+#: the cap is the second line, not the first. What it catches is a caller that
+#: has lost track of what it is removing, and it is set well above anything the
+#: record has ever wanted deleted at once (the largest teardown in the logs
+#: names three bodies).
+MAX_DELETE_BODIES = 64
 
 ACTIONS: tuple[Action, ...] = (
     Action(
@@ -3326,6 +3363,107 @@ if result_name is not None and result_name != {target_body}:
             f"{{result_name!r}} — Fusion disambiguated the name. Later steps "
             f"looking for {{result_name!r}} would not find it")
     print(f"result named {{result_name!r}}")
+''',
+    ),
+    Action(
+        id="delete_bodies",
+        purpose="Delete named bodies outright — a wrong build, a scratch "
+                "solid, a teardown before rebuilding.",
+        planner_note="THE ONLY ACTION THAT REMOVES A BODY. Every other action "
+                     "here adds or modifies material, so a build that made "
+                     "the wrong solid had nothing to undo it with and the "
+                     "builder hand-wrote the teardown — 22% of all "
+                     "hand-written scripts in the record delete something. "
+                     "State EVERY body by name. There is deliberately no "
+                     "'delete everything' slot: looping over a collection "
+                     "while emptying it is what hung a run. For a teardown, "
+                     "read the names off the state and list them all. A "
+                     "scratch solid that was only ever a cutter is better "
+                     "consumed by a [combine] cut than deleted afterwards. "
+                     "This does NOT reach a body already filed into a part — "
+                     "bring it back with [unfile_component] first.",
+        expect="every named body is gone from the root, the root's body count "
+               "has dropped by exactly that many, and nothing else changed",
+        # `teardown` is its own tag rather than `cut`: a cut removes material
+        # FROM a body and has to leave something behind, which is the whole
+        # subject of the `cutting` topic. This removes the body itself, and a
+        # plan that deletes one needs none of that section.
+        tags=("teardown",),
+        slots=(
+            Slot("body_names", "namelist",
+                 "the bodies to delete, each stated by name"),
+        ),
+        template='''\
+names = [n.strip() for n in {body_names}.split(",") if n.strip()]
+if not names:
+    raise ValueError(
+        "no body was named. Name every body to delete — this action never "
+        "removes whatever it happens to find")
+if len(names) > 64:
+    raise ValueError(
+        f"{{len(names)}} bodies named and 64 is the ceiling for one call — "
+        f"split it across steps. A list this long is usually a step that has "
+        f"lost track of what it is removing")
+dupes = sorted(set([n for n in names if names.count(n) > 1]))
+if dupes:
+    raise ValueError(
+        f"named twice: {{dupes}}. Each body is deleted once, and a repeated "
+        f"name means the step is not sure what it is removing")
+
+# EVERY NAME IS RESOLVED BEFORE ANYTHING IS DELETED, so a step naming one body
+# that does not exist removes none of the others — the preflight bargain
+# `run_actions` already makes for a batch.
+before = root.bRepBodies.count
+missing = [n for n in names if root.bRepBodies.itemByName(n) is None]
+if missing:
+    have = [b.name for b in root.bRepBodies]
+    filed = dict()
+    for occ in root.allOccurrences:
+        for b in occ.bRepBodies:
+            if b.name in missing:
+                filed[b.name] = occ.name
+    detail = ""
+    if filed:
+        detail = (f" {{sorted(filed)}} are NOT loose in the root — they sit "
+                  f"inside {{sorted(set(filed.values()))}}. Bring them back "
+                  f"with [unfile_component] first.")
+    raise ValueError(
+        f"no body in the root named {{missing}}. The root holds "
+        f"{{have}}.{{detail}}")
+
+# ONE PASS OVER A FIXED LIST, looked up BY NAME each time — never a
+# `while collection.count > 0`. `deleteMe()` returns a Boolean, and a False
+# leaves the count exactly where it was, so that loop spins for ever on the
+# first body Fusion declines to remove. 20260916_205543 step 42 wrote four of
+# them; Fusion sat at 170% CPU until the 90 s bridge timeout ended the run,
+# with every body and all 51 features still in place. A refusal is REPORTED
+# here instead, on the spot.
+refused = []
+for n in names:
+    b = root.bRepBodies.itemByName(n)
+    if b is None:
+        continue
+    if not b.deleteMe():
+        refused.append(n)
+if refused:
+    raise ValueError(
+        f"Fusion REFUSED to delete {{refused}}: deleteMe() returned False and "
+        f"the body is still there. Resending this cannot succeed. A body that "
+        f"a later feature consumes cannot be removed on its own — delete that "
+        f"feature first, or build the design in a new document")
+
+# ...AND THE COLLECTION IS CHECKED, because the Boolean is only a claim.
+left = [n for n in names if root.bRepBodies.itemByName(n) is not None]
+if left:
+    raise ValueError(
+        f"deleteMe() reported success and {{left}} are still in the root")
+after = root.bRepBodies.count
+if after != before - len(names):
+    raise ValueError(
+        f"the root went from {{before}} to {{after}} bodies where deleting "
+        f"{{len(names)}} should have left {{before - len(names)}} — something "
+        f"other than the named bodies changed")
+print(f"deleted {{len(names)}}: {{names}}; root bodies {{before}} -> {{after}}")
 ''',
     ),
     Action(

@@ -1111,22 +1111,26 @@ _UNFILES = {"unfile_component"}
 #: A body only when its `operation` says `new`; a join or a cut evolves the
 #: body it names in place.
 _BY_OPERATION = {"rod"}
+#: The only action that REMOVES bodies, and it removes exactly the ones named
+#: — never "however many it finds", which is the whole reason it exists.
+_DELETES = {"delete_bodies"}
 #: Everything else evolves a body in place — every cut, every finish, the swept
 #: handle (which joins into its target) and the three that state rather than
 #: build: `joint`, `joint_limit` and `user_parameters`.
 _NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
-            - _FILES - _UNFILES - _BY_OPERATION)
+            - _FILES - _UNFILES - _BY_OPERATION - _DELETES)
 
 check("every catalog action is classified by the model",
       (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES | _UNFILES
-       | _BY_OPERATION | _NEUTRAL) == set(_fa.ids()),
+       | _BY_OPERATION | _DELETES | _NEUTRAL) == set(_fa.ids()),
       "an unclassified action counts as neutral, which would let a wrong "
       "declared count agree with the model")
 check("  ...and the model names no action the catalog lacks",
       not (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-           | _UNFILES | _BY_OPERATION) - set(_fa.ids()),
+           | _UNFILES | _BY_OPERATION | _DELETES) - set(_fa.ids()),
       str(sorted((_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-                  | _UNFILES | _BY_OPERATION) - set(_fa.ids()))))
+                  | _UNFILES | _BY_OPERATION | _DELETES)
+                 - set(_fa.ids()))))
 
 
 def _loose_bodies(steps) -> int:
@@ -1150,6 +1154,11 @@ def _loose_bodies(steps) -> int:
             total -= len(moved)
         elif action_id in _UNFILES:
             total += filed.get(str(args.get("component_name") or ""), 0)
+        elif action_id in _DELETES:
+            raw = args.get("body_names", "")
+            named = (raw if isinstance(raw, list)
+                     else [b for b in str(raw).split(",") if b.strip()])
+            total -= len(named)
     return total
 
 

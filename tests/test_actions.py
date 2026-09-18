@@ -200,6 +200,7 @@ SAMPLE = {
     # real angle through a height inside the body.
     "angled_cut": {"body_name": "Cup", "center_z_mm": 70, "angle_deg": 12,
                    "tilt_about": "y", "keep": "below"},
+    "delete_bodies": {"body_names": ["Scrap1", "Scrap2"]},
 }
 
 
@@ -8562,5 +8563,201 @@ check("  ...and every action with a note has it",
 # live verdicts behind it — not to fit prose.
 check("  ...and it stays within the gate's budget", len(_RV) < 26_000,
       f"{len(_RV):,}")
+
+section("delete_bodies — the removal that took a run down by its absence")
+# 20260916_205543 step 42 is the whole argument. Nothing in the catalog
+# removed anything, so the builder hand-wrote a teardown out of four
+# `while collection.count > 0: item(0).deleteMe()` loops. `deleteMe()` returns
+# a BOOLEAN; one of them came back False, the count never moved, `item(0)`
+# stayed the same object, and Fusion sat at 170% CPU until the 90 s bridge
+# timeout ended the run — with all three bodies and 51 features still in
+# place, so the loop made no progress whatever during the whole hang.
+#
+# The template's answer is not a bigger cap on that loop. It is that there is
+# NO loop over a mutating collection: it walks a FIXED list the caller stated,
+# looks each name up fresh, and reports a refusal instead of retrying it.
+# Every check below EXECUTES the rendered template — an AST scan that finds a
+# comparison is satisfied by a guard that never fires.
+
+
+class _DelBody:
+    """A body that can actually leave the root the test reads back."""
+
+    def __init__(self, name, root, refuses=False, survives=False):
+        self.name = name
+        self._root = root
+        self._refuses = refuses
+        self._survives = survives
+
+    def deleteMe(self):
+        if self._refuses:
+            return False
+        if not self._survives:
+            self._root._bodies.remove(self)
+        return True
+
+
+class _DelBodies:
+    def __init__(self, root):
+        self._root = root
+
+    @property
+    def count(self):
+        return len(self._root._bodies)
+
+    def itemByName(self, name):
+        return next((b for b in self._root._bodies if b.name == name), None)
+
+    def __iter__(self):
+        return iter(self._root._bodies)
+
+
+class _DelRoot:
+    def __init__(self, names, refuses=(), survives=(), occurrences=()):
+        self._bodies = []
+        self.bRepBodies = _DelBodies(self)
+        for n in names:
+            self._bodies.append(
+                _DelBody(n, self, n in refuses, n in survives))
+        self.allOccurrences = list(occurrences)
+
+    @property
+    def names(self):
+        return sorted(b.name for b in self._bodies)
+
+
+class _DelOcc:
+    def __init__(self, name, body_names):
+        self.name = name
+        self.bRepBodies = [_DelBody(n, None) for n in body_names]
+
+
+def _run_delete(root, body_names):
+    """Execute the REAL rendered template; return what it printed."""
+    src = fusion_actions.render(fusion_actions.get("delete_bodies"),
+                                {"body_names": body_names})
+    printed = []
+    scope = {"root": root,
+             "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
+    exec(compile(src, "<delete_bodies>", "exec"), scope)
+    return printed
+
+
+def _delete_refusal(root, body_names):
+    try:
+        _run_delete(root, body_names)
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+# THE ORDINARY CASE, and the survivor is checked as well as the count.
+_root = _DelRoot(["Keep", "Scrap1", "Scrap2"])
+_out = _run_delete(_root, ["Scrap1", "Scrap2"])
+check("deletes exactly the bodies it was given", _root.names == ["Keep"],
+      f"left {_root.names}")
+check("  ...and says what it removed and what the root now holds",
+      _out and "Scrap1" in _out[-1] and "3 -> 1" in _out[-1],
+      str(_out))
+
+# A REFUSAL IS REPORTED, NEVER RETRIED. This is the hang, reduced to the one
+# call that caused it: `deleteMe()` returning False.
+_msg = _delete_refusal(_DelRoot(["A", "B"], refuses={"A"}), ["A"])
+check("REPORTS a deleteMe() that returned False", "refused to delete" in _msg.lower(),
+      _msg)
+check("  ...and says resending cannot succeed", "cannot succeed" in _msg, _msg)
+
+# ...AND THE COLLECTION IS THE FACT, not the Boolean. A Fusion that answers
+# True and leaves the body there would otherwise be reported as a clean
+# teardown, which is the silent-wrong-success shape this catalog keeps paying
+# for.
+_msg = _delete_refusal(_DelRoot(["A", "B"], survives={"A"}), ["A"])
+check("REPORTS a body that survives a True return", "still in the root" in _msg,
+      _msg)
+
+# BOUNDED. The list is finite by construction, so the cap is the second line
+# rather than the first — what it catches is a caller that has lost track.
+_many = [f"B{i}" for i in range(fusion_actions.MAX_DELETE_BODIES + 1)]
+_msg = _delete_refusal(_DelRoot(_many), _many)
+check("refuses a list past MAX_DELETE_BODIES", "ceiling" in _msg, _msg)
+check("  ...and the cap in the template IS the module constant",
+      f"> {fusion_actions.MAX_DELETE_BODIES}:" in fusion_actions.render(
+          fusion_actions.get("delete_bodies"), {"body_names": ["A"]}),
+      "the template's literal and MAX_DELETE_BODIES have drifted apart")
+_at_cap = [f"B{i}" for i in range(fusion_actions.MAX_DELETE_BODIES)]
+_root = _DelRoot(_at_cap)
+_run_delete(_root, _at_cap)
+check("  ...and a list exactly AT the cap is allowed", _root.names == [],
+      f"left {len(_root.names)}")
+
+# NOTHING IS DELETED UNTIL EVERY NAME RESOLVES — the preflight bargain
+# `run_actions` already makes for a batch. A step naming one body that is not
+# there must not half-empty the design.
+_root = _DelRoot(["A", "B"])
+_msg = _delete_refusal(_root, ["A", "Zed"])
+check("a name the root lacks deletes NOTHING", _root.names == ["A", "B"],
+      f"left {_root.names}")
+check("  ...and the refusal names what the root DOES hold",
+      "Zed" in _msg and "'A'" in _msg, _msg)
+
+# A FILED BODY IS NOT A MISSING ONE, the one-way door this codebase already
+# makes `explain_fusion_error` tell the truth about.
+_msg = _delete_refusal(
+    _DelRoot(["A"], occurrences=[_DelOcc("LidPart", ["Lid"])]), ["Lid"])
+check("names the component a FILED body went into", "LidPart" in _msg, _msg)
+check("  ...and the way back", "unfile_component" in _msg, _msg)
+
+# A REPEATED NAME is a step that does not know what it is removing, and it
+# would also make the count check below it wrong.
+_msg = _delete_refusal(_DelRoot(["A"]), ["A", "A"])
+check("refuses a duplicated name", "named twice" in _msg, _msg)
+
+# THE COUNT IS CHECKED TOO, so a delete that takes something else with it is
+# caught even when every named body did go.
+class _GreedyRoot(_DelRoot):
+    def __init__(self):
+        super().__init__(["A", "B", "C"])
+
+    class _Greedy(_DelBody):
+        pass
+
+
+_root = _DelRoot(["A", "B", "C"])
+_orig = _root._bodies[0].deleteMe
+
+
+def _greedy():
+    _root._bodies.clear()          # takes B and C with it
+    return True
+
+
+_root._bodies[0].deleteMe = _greedy
+_msg = _delete_refusal(_root, ["A"])
+check("REPORTS a delete that took other bodies with it",
+      "something other than the named bodies changed" in _msg, _msg)
+
+# THE SHAPE THE AGENT ACTUALLY SENDS. A JSON array is what a model emits for a
+# plural field, and 23 logged steps died on the comma-string-only reading.
+_root = _DelRoot(["A", "B"])
+_run_delete(_root, "A, B")
+check("takes a comma-separated string as well as an array", _root.names == [],
+      f"left {_root.names}")
+
+# NO `while` OVER A COLLECTION, which is the defect itself rather than a
+# symptom of it. Asserted on the SOURCE because it is a statement about the
+# shape of the code, and the executed checks above cannot see a loop that
+# happens never to spin on this fixture.
+_rendered = fusion_actions.render(fusion_actions.get("delete_bodies"),
+                                  {"body_names": ["A", "B"]})
+check("the template contains no `while` loop at all",
+      not [n for n in ast.walk(ast.parse(_rendered))
+           if isinstance(n, ast.While)],
+      "a loop over a collection being emptied is the hang this exists to stop")
+# On the AST, not on the text: the first version of this check searched the
+# source for "while " and matched its OWN comment explaining the hang, so it
+# failed on a template that has no loop in it. A comment is not code.
+check("  ...and the scanner would SEE one",
+      [n for n in ast.walk(ast.parse("while c.count > 0:\n    c.item(0).x()\n"))
+       if isinstance(n, ast.While)])
 
 raise SystemExit(report(min_checks=1037))
