@@ -21,7 +21,8 @@ from _harness import check, report, section
 
 import agents.designPlannerAgent
 import design_checks
-from design_checks import Finding, blocking_texts, check_geometry, check_plan, render
+from design_checks import (Finding, _limit_side, blocking_texts,
+                           check_geometry, check_plan, render)
 from agents.design_knowledge import FAMILIES
 
 
@@ -4300,6 +4301,50 @@ check("an unknown side has no opinion",
 check("check_plan itself runs it",
       any("opens at NEGATIVE" in f.text for f in check_plan(_wrong)),
       "the finding must come through check_plan, not only the helper")
+# AN APPROXIMATION IS NOT A BOUND, and this is the one shape the record's own
+# phrasing broke. 20260918_094710 — the first live plan ever to carry a
+# [hinge], a [joint] AND a [joint_limit] — wrote its limit as
+# "-80 deg ... 0 deg (lid opens upward ~80 deg)". The range is correct and
+# NEGATIVE; the parenthetical MAGNITUDE made it look like it straddled zero,
+# so the check went silent on the very case it exists for.
+_RUN2_LIMIT = ("12. [joint_limit] Limit the revolute joint to -80° to "
+               "0° (lid opens upward ~80°).")
+check("a tilde magnitude is not read as a bound",
+      _limit_side(_RUN2_LIMIT) == "negative", str(_limit_side(_RUN2_LIMIT)))
+# ...and the same line as that run actually wrote it: U+2212 for the minus and
+# U+202F narrow no-break spaces around the ellipsis, which is why the number is
+# stripped of EVERY kind of space rather than only the ASCII one.
+check("  ...through a Unicode minus and narrow no-break spaces",
+      _limit_side("10. [joint_limit] Limit the revolute joint to "
+                  "−80° … 0° "
+                  "(lid opens upward ~80°).") == "negative")
+check("  ...and the words do it too",
+      _limit_side("limit to -80° to 0° (about 80° of swing)")
+      == "negative")
+
+# THE OTHER 44 LOGGED PHRASINGS ARE UNAFFECTED, which is what makes this safe:
+# a parenthetical that states a REAL bound, or restates the magnitude with the
+# same sign, still counts exactly as it did.
+check("a parenthetical that IS a bound still counts",
+      _limit_side("Limit to 0° (closed) and +90° (open)") == "positive")
+check("  ...and one that restates the maximum still counts",
+      _limit_side("minimum angle 0°, maximum angle 120° "
+                  "(allowing the lid to open at least 120°)") == "positive")
+check("a genuine two-way stop is still silent",
+      _limit_side("limit -45° to 45°") is None)
+
+# AND IT FIRES END TO END on that run's own steps, which is the whole point:
+# the limit is right for max_y and would have been reported as wrong had the
+# hinge side been readable — so this case pairs it with a side that IS.
+check("the run-2 limit on a min_y hinge is REPORTED",
+      any("opens at POSITIVE" in f.text for f in check_plan(plan(steps=[
+          "1. [hinge] hinge 'A' to 'B' on the min_y edge", _RUN2_LIMIT]))),
+      "min_y opens positive, so a -80..0 bound is the wrong side")
+check("  ...and on a max_y hinge it is silent, because it is correct there",
+      not [f for f in check_plan(plan(steps=[
+          "1. [hinge] hinge 'A' to 'B' on the max_y edge", _RUN2_LIMIT]))
+          if "opens at" in f.text])
+
 
 
 raise SystemExit(report(min_checks=826))

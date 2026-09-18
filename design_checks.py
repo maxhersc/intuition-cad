@@ -1336,6 +1336,11 @@ _HINGE_SIDE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\b([xy])\s*=\s*([+\-])", "axis"),
 )
 
+#: "about 80 degrees" is a magnitude, never a stated stop. Anchored at the END
+#: so it only ever describes the number that follows it.
+_APPROXIMATE = re.compile(r"(?:~|\bapprox(?:\.|imately)?\b|\babout\b|"
+                          r"\broughly\b)\s*$")
+
 #: An angle a `[joint_limit]` step states, with its sign. `°` or the word.
 _LIMIT_ANGLE = re.compile(r"([+\-]?\s*\d+(?:\.\d+)?)\s*(?:°|deg\b|degree)",
                           re.I)
@@ -1379,8 +1384,21 @@ def _limit_side(line: str) -> str | None:
     so it is silent. So is a limit with no angle in it — a slider's travel is
     stated in millimetres and has no sign to be wrong about here.
     """
-    angles = [float(a.replace(" ", ""))
-              for a in _LIMIT_ANGLE.findall(_dash_normal(line))]
+    text = _dash_normal(line)
+    angles = []
+    for hit in _LIMIT_ANGLE.finditer(text):
+        # AN APPROXIMATION IS NOT A BOUND, and reading one as a bound is what
+        # made this silent on the first real plan that had every step it needs.
+        # 20260918_094710 wrote "-80 deg ... 0 deg (lid opens upward ~80 deg)":
+        # the range is correct and NEGATIVE, and the parenthetical magnitude
+        # made it look like it straddled zero. Measured over the record: 2 of
+        # the 46 logged [joint_limit] steps carry a tilde and both are that
+        # run's, so this can only make the check SPEAK where it was silent.
+        if _APPROXIMATE.search(text[:hit.start()]):
+            continue
+        # Strip EVERY kind of space, not just the ASCII one: that plan wrote
+        # its range with U+202F narrow no-break spaces.
+        angles.append(float(re.sub(r"\s", "", hit.group(1))))
     if not angles:
         return None
     if all(a >= 0 for a in angles) and any(a > 0 for a in angles):
