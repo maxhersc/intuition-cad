@@ -12046,6 +12046,30 @@ no pipeline run has yet built a hinge, jointed it and had the result driven.
 The question #183 left open — *does a real planner follow "name the lid
 first"* — is still open: run 1 predates the fix and run 2 wrote no joint.
 
+### The A/B that would close it was attempted and the gateway did not answer
+
+The open question — *does a real planner follow "name the lid first"* — does
+not need a 40-minute run to answer. The technique this file already records
+for the `requirementsAgent` hinge change works here: call the REAL
+`designPlannerAgent` prompt on the same brief and spec, once with the old note
+and once with the new, and read which part the `[joint]` step names. The only
+difference between the arms is `hinge`'s `planner_note`, swapped by exact
+string replacement in the instructions the agent actually receives
+(`_evidence_20260919_hinge/note_ab_sampler.py`).
+
+It was set up and verified — the two arms differ, the old one carries "at that
+point, base first" and the new one "LID'S COMPONENT NAMED FIRST" — and then
+**not one sample came back**. A single planner call sat in flight for over
+twenty minutes against an endpoint that had answered the same prompt at 65.9
+s/call in `20260918_192916` and 135.5 s/call in `20260919_040104` an hour
+earlier. That is the free tier's 24x spread, not a fault in the sampler, and
+it is the same reason this file warns against reading any latency number off a
+single draw.
+
+**Run it before reading the note change as effective.** Nothing here has
+measured that the planner follows the corrected note; what is measured is that
+it followed the stale one.
+
 ### The 90-second timeout of 20260918_094710 was the add-in being stopped
 
 That run is recorded as dying on a bridge timeout at step 40, on an ordinary
