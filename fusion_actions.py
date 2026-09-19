@@ -4679,12 +4679,11 @@ else:
                      "the base both end knuckles, and adds the pin as its own "
                      "body. It PRINTS the axis and which way the lid opens: "
                      "after filing, state the [joint] revolute at that point "
-                     "WITH THE LID'S COMPONENT NAMED FIRST and the base's "
-                     "second — Fusion turns a revolute joint's first part, "
-                     "so naming the base first reverses which way a positive "
-                     "angle drives the lid and every sign below inverts — "
-                     "then the [joint_limit] with the sign it gives: on two "
-                     "of the four sides the lid opens at NEGATIVE angles.",
+                     "with the LID's component FIRST (Fusion turns the "
+                     "joint's first part, so naming the base first inverts "
+                     "the sign), and the [joint_limit] with the sign it "
+                     "gives — on two of the four sides the lid opens at "
+                     "NEGATIVE angles.",
         expect="each knuckle fuses to its own part and each part gains one "
                "hole through it per knuckle once the bore is cut; the pin is "
                "exactly one new body of the stated diameter and span",

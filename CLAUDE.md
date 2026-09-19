@@ -12046,29 +12046,52 @@ no pipeline run has yet built a hinge, jointed it and had the result driven.
 The question #183 left open — *does a real planner follow "name the lid
 first"* — is still open: run 1 predates the fix and run 2 wrote no joint.
 
-### The A/B that would close it was attempted and the gateway did not answer
+### The A/B, and what it does and does not show
 
 The open question — *does a real planner follow "name the lid first"* — does
-not need a 40-minute run to answer. The technique this file already records
-for the `requirementsAgent` hinge change works here: call the REAL
+not need a 40-minute run. The technique this file already records for the
+`requirementsAgent` hinge change works here: call the REAL
 `designPlannerAgent` prompt on the same brief and spec, once with the old note
 and once with the new, and read which part the `[joint]` step names. The only
 difference between the arms is `hinge`'s `planner_note`, swapped by exact
 string replacement in the instructions the agent actually receives
 (`_evidence_20260919_hinge/note_ab_sampler.py`).
 
-It was set up and verified — the two arms differ, the old one carries "at that
-point, base first" and the new one "LID'S COMPONENT NAMED FIRST" — and then
-**not one sample came back**. A single planner call sat in flight for over
-twenty minutes against an endpoint that had answered the same prompt at 65.9
-s/call in `20260918_192916` and 135.5 s/call in `20260919_040104` an hour
-earlier. That is the free tier's 24x spread, not a fault in the sampler, and
-it is the same reason this file warns against reading any latency number off a
-single draw.
+| arm | readable | wrote a `[joint]` | order |
+|---|---|---|---|
+| OLD note ("base first") | 3 | 3 | **all BASE-first** |
+| NEW note, 420 chars | 3 | 0 | — |
+| NEW note, 321 chars | 3 | 1 | **LID-first** |
 
-**Run it before reading the note change as effective.** Nothing here has
-measured that the planner follows the corrected note; what is measured is that
-it followed the stale one.
+The one plan that wrote a joint under the corrected note named `'LidPart'
+(first)` and `'BoxPart' (second)`, annotating the order itself. **That is one
+sample.** It points the right way and settles nothing on its own, which is the
+same bar `MIN_RUNS_PER_CONFIG` sets everywhere else here.
+
+**A HYPOTHESIS WAS FORMED FROM THESE SAMPLES AND IS NOT SUPPORTED, and it is
+recorded because it was nearly acted on.** The first corrected note ran 420
+characters against the original's 221, and all three of its readable samples
+dropped the `[joint]` step — as did all three of `20260919_040104`'s plans,
+which ran with it. Six observations in a row reads like a cause, and the
+obvious reading was that the extra text pushed the step out. Then the baseline
+was measured: **20 of the 53 hinge plans in the logged record wrote no
+`[joint]` step at all, 38%, every one of them under the OLD note.** At n=3,
+three omissions against a 38% base rate is a 5% draw and two is unremarkable.
+The omission is a standing planner behaviour that long predates this change,
+and nothing here shows the note made it worse.
+
+The note was shortened to 321 characters anyway, for the reason that always
+applies rather than the one that turned out to be wrong: it goes to the
+planner on every run and this file spends a section on prompt growth being one
+of two measured causes of runs failing to finish. Do not read the shortening
+as a fix for an omission problem — there is no evidence of one.
+
+**The unparsed rate is the other thing to carry forward.** Two of five samples
+in the short arm and one of four in each of the others came back as a
+`PipelineError` — the same output-contract failure that killed
+`20260918_192916` at the design gate, on the planner rather than the reviewer.
+A third of this experiment's calls produced nothing usable, which is worth
+knowing before anyone sizes a future one.
 
 ### The 90-second timeout of 20260918_094710 was the add-in being stopped
 
