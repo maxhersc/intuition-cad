@@ -4678,8 +4678,10 @@ else:
                      "rule) round a bore 0.35 per side over the pin, gives "
                      "the base both end knuckles, and adds the pin as its own "
                      "body. It PRINTS the axis and which way the lid opens: "
-                     "after filing, state the [joint] revolute at that point, "
-                     "base first, and the [joint_limit] with the sign it "
+                     "after filing, state the [joint] revolute at that point "
+                     "with the LID's component FIRST (Fusion turns the "
+                     "joint's first part, so naming the base first inverts "
+                     "the sign), and the [joint_limit] with the sign it "
                      "gives — on two of the four sides the lid opens at "
                      "NEGATIVE angles.",
         expect="each knuckle fuses to its own part and each part gains one "

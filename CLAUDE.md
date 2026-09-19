@@ -11891,6 +11891,232 @@ measured on ONE box geometry; the sign is a function of the side and the
 joint order, both of which are exercised, but not of every shape a hinge can
 be asked for.
 
+## The planner was told the opposite of the builder — 20260918_192916
+
+PR #183 fixed the hinge sign by making the ORDER explicit: `joints.add` turns
+the FIRST geometry, so the template stopped saying "joint base first, lid
+second" and started saying "State the [joint] with the LID's component FIRST".
+It changed the template's printed line and **left `hinge`'s `planner_note`
+alone**, and that note still read *"after filing, state the [joint] revolute
+at that point, base first"* — written 2026-09-10 in `e1bd463`, when the sign
+had been measured base-first and the measurement was wrong.
+
+So for eight days the two halves of the system were told opposite things:
+
+| | what it read |
+|---|---|
+| the PLANNER, from `planner_view()` | state the [joint] **base first** |
+| the BUILDER, from the template's own output | state it with the **LID first** |
+
+**The planner writes the `[joint]` step, so the planner's copy is the one that
+decides the build.** `20260918_192916` — the first run after #183 — read that
+note and wrote `[joint] Join 'Base' and 'Lid' with revolute joint`, base
+first, with nothing grounded. It did exactly what it was told.
+
+Found by reading `planner_view()` rather than by running anything: both
+statements render from the same module and neither test compared them. The
+existing checks pinned the note's BORE claims ("twice its bore", "0.35 per
+side") and the template's SIGN, and nothing pinned the one fact they now
+disagreed about.
+
+### The ground truth, measured a second way
+
+`fusion_selftest.py`'s guard drives the joint and scores the lid's bounding
+box `maxPoint.z`. That is one method, and #183 records its first cut reading a
+0.0 box as "did not rise". So this was re-measured independently, on Fusion
+2705.1.15, scoring **the volume the lid and base actually SHARE** — temporary
+B-Rep booleans, because "swings into its own box" is an interference claim and
+interference is what to measure. All four sides, both orders, nothing
+grounded:
+
+| edge | `hinge_opens_positive` | lid named first | base named first |
+|---|---|---|---|
+| min_y | positive | **positive** ✓ | negative ✗ |
+| max_y | negative | **negative** ✓ | positive ✗ |
+| min_x | negative | **negative** ✓ | positive ✗ |
+| max_x | positive | **positive** ✓ | negative ✗ |
+
+Opening reads **0.0 mm³ shared**; the wrong sign buries **3202–3914 mm³** of
+lid inside the base with its underside below the base's own floor (z −6.4 at
+45°, −15.7 at 60°, against a floor at −0.01). **Lid-first agrees 4 of 4,
+base-first inverts 4 of 4** — #183's claim, confirmed by a method that shares
+none of its arithmetic.
+
+### Both of PR #180's verdicts were read off that sign without its precondition
+
+The table in **The builder sends `0..110` out of habit** calls one run right
+and the other wrong. Both were read from the template's printed sign, and
+neither joint was ever driven. Re-read against the measurement above:
+
+| run | side | order | grounded | its limit | that table | actually |
+|---|---|---|---|---|---|---|
+| `20260916_205543` | max_y | BASE-first | nothing | 0..110 | **wrong** | **right** |
+| `20260916_220103` | min_y | BASE-first | builder grounded `BasePart` | 0..110 | right | right |
+
+`20260916_205543` is the run `_joint_limit_sign_findings` was built on and the
+only thing it ever fired on — **twice, and both findings were the exact
+inverse of the truth.** Its step 34 printed the pre-#183 line *"THE LID OPENS
+at NEGATIVE angles (joint base first, lid second)"*, its steps 35/36 filed
+both parts with no `GROUNDED` line, and its step 37 jointed `'BaseComp'` to
+`'LidComp'`. Base-first on max_y opens POSITIVE, so its 0..110 was correct and
+the check's *"Bound it -110 to 0 degrees instead"* would have buried the lid.
+
+**The check would have introduced the defect it describes.**
+
+### And the gate cannot decide it for a base-first plan at all
+
+The obvious repair is to read the `[joint]` step's order and invert. That was
+written, and `20260916_220103` killed it. Its plan says only *"Turn 'Base'
+into a component named 'BasePart'"* — and its **step 31 printed `'BasePart' is
+GROUNDED`**. The builder grounded it; the plan never said so. `joint` swaps
+its two geometries when the part named first is grounded, so the mover swings
+back to the lid and that plan's 0..110 is right for a reason nothing in its
+text states.
+
+So the mover is a function of the part order AND the grounded state, and
+**grounding is routinely a BUILD-time decision**. A gate reading plan text
+cannot tell a base-first-and-grounded plan from a base-first-and-floating one,
+and those two want opposite limits.
+
+`_joint_limit_sign_findings` therefore speaks in **one configuration only —
+the LID named first**, which is what this system now prescribes and what
+`hinge` prints. Five things are load-bearing, and all 7 mutations of them fail
+`tests/test_design_checks.py`:
+
+- **The order is read from the plan's OWN names, never from a vocabulary.**
+  `hinge` takes its bodies base-then-lid, so the joint's first component is
+  tied to whichever of those two the hinge step named, by shared prefix. A tie
+  to both or to neither is silence.
+- **`_MIN_PART_PREFIX` is 3**, because the domain's own word is `Lid` and
+  nothing shorter separates it from `Base`/`Box`. Safe at three here and
+  nowhere else in that file: this is a two-way test between the plan's own two
+  names rather than a search over a vocabulary. At one, `Cap` ties to `Cover`
+  on a single letter and the check rules on a plan naming neither part.
+- **A plan that grounds ANYTHING is silent**, per `20260916_220103`.
+- **Two `[joint]` steps are two orders**, the rule two hinges already follow.
+  The case that proves it states base-first THEN lid-first: with the lid-first
+  joint written first it passes whatever the guard does, and that version was
+  written first and the mutation walked straight through it.
+- **An unreadable order is not a licence to assume the good one.** 19 of the
+  23 readable `[joint]` steps in the logged record name the BASE first, so
+  assuming lid-first assumes the rarer case and hands back inverted advice.
+
+Replayed over all 150 logged plans (53 marking a `[hinge]`): **0 findings**,
+against 2 before — and the 2 were the inverted pair above. The check is
+narrower than it was and it is now correct rather than lucky.
+
+### The two runs
+
+Same brief and answer as every prior round (*"Design a small hinged box with a
+lid that opens."*, 80 × 60 × 45), same configuration
+(`nvidia/nemotron-3-super-120b-a12b` +no_think, vision
+`nemotron-3-nano-omni-30b-a3b-reasoning`), Fusion 2705.1.15.
+
+- **`20260918_192916`** — `reached: design gate`, `ended: failed
+  (PipelineError)`. Its plan was fully marked 13/13 and named the **base
+  first**, which is the live confirmation of the defect above. It then died
+  when `designReviewAgent` returned an invalid tool and, on the repair pass, a
+  `verdict` missing `pass`. That is the model failing the output contract
+  twice, not a gateway fault: no 503, no timeout, and the gate's own calls
+  averaged 163.6 s. 10 calls, 199,148 tokens, 891 s.
+- **`20260919_040104`** — run with the corrected note. `ended: completed`,
+  `reached: finished`, plan marked 10/10, 2 bodies in PLA, 28 calls, 619,518
+  tokens, 1816 s. **And it never built a hinge.** Three gate rejections, fell
+  through at the revision cap; its planner never wrote a `[joint]` step in any
+  of the three plans (plan 1 invented `[finger_notch]`; plans 2 and 3 state a
+  `[joint_limit]` with no `[joint]` to limit), so it does not answer the order
+  question either. Its `[hinge]` was refused by the action's own guard —
+  *"'Lid' does not stand ON 'OuterBox': the base's top is at z=45.0 and the lid
+  spans z 43.0..45.0"* — the plan having built the lid overlapping the base
+  rather than on it. The builder then hand-wrote replacements and was stopped
+  twice by the preflight's 10x guard (`Point3D.create` handed millimetres from
+  a `.value * 10`), which is `_millimetres_into_raw_sink` earning its place
+  live. Geometry stalled at 10 steps / 9 scripts / 5 failures; the materials
+  phase stalled on the no-progress guard, which is the standing artifact of
+  applying a material adding no timeline entry. `analysisAgent` read the
+  result correctly: *"the hinge mechanism is missing, and the lid is solid and
+  sealed, so it cannot be opened or closed."* Its brief was reworded by the
+  orchestrator to *"Design a small hinged box featuring a lid that attaches via
+  hinges and can be opened and closed."*, so compare it on that rather than on
+  what was typed.
+
+**NEITHER RUN DROVE A HINGE, and that is the honest limit of this round.** The
+sign is now measured 4 of 4 both ways and the arithmetic agrees with it, but
+no pipeline run has yet built a hinge, jointed it and had the result driven.
+The question #183 left open — *does a real planner follow "name the lid
+first"* — is still open: run 1 predates the fix and run 2 wrote no joint.
+
+### The A/B, and what it does and does not show
+
+The open question — *does a real planner follow "name the lid first"* — does
+not need a 40-minute run. The technique this file already records for the
+`requirementsAgent` hinge change works here: call the REAL
+`designPlannerAgent` prompt on the same brief and spec, once with the old note
+and once with the new, and read which part the `[joint]` step names. The only
+difference between the arms is `hinge`'s `planner_note`, swapped by exact
+string replacement in the instructions the agent actually receives
+(`_evidence_20260919_hinge/note_ab_sampler.py`).
+
+| arm | readable | wrote a `[joint]` | order |
+|---|---|---|---|
+| OLD note ("base first") | 3 | 3 | **all BASE-first** |
+| NEW note, 420 chars | 3 | 0 | — |
+| NEW note, 321 chars | 3 | 1 | **LID-first** |
+
+The one plan that wrote a joint under the corrected note named `'LidPart'
+(first)` and `'BoxPart' (second)`, annotating the order itself. **That is one
+sample.** It points the right way and settles nothing on its own, which is the
+same bar `MIN_RUNS_PER_CONFIG` sets everywhere else here.
+
+**A HYPOTHESIS WAS FORMED FROM THESE SAMPLES AND IS NOT SUPPORTED, and it is
+recorded because it was nearly acted on.** The first corrected note ran 420
+characters against the original's 221, and all three of its readable samples
+dropped the `[joint]` step — as did all three of `20260919_040104`'s plans,
+which ran with it. Six observations in a row reads like a cause, and the
+obvious reading was that the extra text pushed the step out. Then the baseline
+was measured: **20 of the 53 hinge plans in the logged record wrote no
+`[joint]` step at all, 38%, every one of them under the OLD note.** At n=3,
+three omissions against a 38% base rate is a 5% draw and two is unremarkable.
+The omission is a standing planner behaviour that long predates this change,
+and nothing here shows the note made it worse.
+
+The note was shortened to 321 characters anyway, for the reason that always
+applies rather than the one that turned out to be wrong: it goes to the
+planner on every run and this file spends a section on prompt growth being one
+of two measured causes of runs failing to finish. Do not read the shortening
+as a fix for an omission problem — there is no evidence of one.
+
+**The unparsed rate is the other thing to carry forward.** Two of five samples
+in the short arm and one of four in each of the others came back as a
+`PipelineError` — the same output-contract failure that killed
+`20260918_192916` at the design gate, on the planner rather than the reviewer.
+A third of this experiment's calls produced nothing usable, which is worth
+knowing before anyone sizes a future one.
+
+### The 90-second timeout of 20260918_094710 was the add-in being stopped
+
+That run is recorded as dying on a bridge timeout at step 40, on an ordinary
+parameter-rewrite script, and the cause was left as "not this project's bug".
+The add-in's own log settles it. Its last lines around that run are:
+
+    10:26:15 stopped
+    10:26:47 started — watching .../athena-fusion-local-setup-467ea8/...
+    10:27:10 get_state: returned 0 bodies, 0 sketches
+    10:27:17 stopped
+
+and then **nothing until 11:10**. Step 39's response landed at 10:27:10 and
+step 40's `bridge_error` at 10:36:56, so the script went out around 10:35 —
+eight minutes after the add-in was stopped, and it was never picked up (no
+`execute_script` line for it anywhere). Not a slow script, not App Nap, not a
+dialog, not the gateway: **somebody stopped the add-in under a live run**,
+which is the installer hazard this file already warns about, seen from the
+other side. The `get_state` returning 0 bodies in the same window is the same
+event — the document had been reset too.
+
+Worth keeping as a diagnosis rather than a fix: the bridge cannot tell "nobody
+is listening" from "Fusion is busy", and the add-in log is what separates
+them. Check it before attributing a timeout to anything else.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,

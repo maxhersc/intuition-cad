@@ -1408,6 +1408,53 @@ def _limit_side(line: str) -> str | None:
     return None
 
 
+#: The shortest prefix that may tie a joint's component name to one of the
+#: bodies the `[hinge]` step named. THREE, because the domain's own word is
+#: `Lid` and nothing shorter discriminates it from `Base`/`Box`. Safe at three
+#: here and nowhere else in this file: this is not a search over a vocabulary
+#: but a two-way test between the plan's OWN two body names, and a tie is
+#: resolved by going silent rather than by guessing.
+_MIN_PART_PREFIX = 3
+
+
+def _same_part(one: str, two: str) -> bool:
+    """Do these two names refer to the same piece of the plan's own assembly?"""
+    one, two = (one or "").lower(), (two or "").lower()
+    shared = 0
+    for a, b in zip(one, two):
+        if a != b:
+            break
+        shared += 1
+    return shared >= _MIN_PART_PREFIX
+
+
+def _joint_lid_first(joint_line: str, hinge_line: str) -> bool | None:
+    """Does the `[joint]` step name the LID first? None when it cannot be told.
+
+    THE WHOLE SIGN RESTS ON THIS. Fusion turns a revolute joint's FIRST
+    geometry relative to its second, so `hinge_opens_positive` — and the
+    `[hinge]` template's printed advice — are true only of a lid-first joint.
+    Measured live on 2026-09-19 by driving the joint and reading the volume the
+    lid and base actually SHARE: lid-first matches that arithmetic on 4 of 4
+    sides, base-first inverts all 4, burying 3202-3914 mm3 of lid in the base.
+
+    Read from the plan's OWN words rather than from a vocabulary: `[hinge]`
+    takes its bodies in slot order (base first, lid second), so the joint's
+    first component is matched against those two names and must tie to exactly
+    one of them. A tie to both, or to neither, is None.
+    """
+    hinge_names = re.findall(r"['\"`]([A-Za-z_][\w .\-]*)['\"`]", hinge_line)
+    joint_names = re.findall(r"['\"`]([A-Za-z_][\w .\-]*)['\"`]", joint_line)
+    if len(hinge_names) < 2 or len(joint_names) < 2:
+        return None
+    base_body, lid_body = hinge_names[0], hinge_names[1]
+    first = joint_names[0]
+    to_lid, to_base = _same_part(first, lid_body), _same_part(first, base_body)
+    if to_lid == to_base:               # both or neither — say nothing
+        return None
+    return to_lid
+
+
 def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
     """A `[joint_limit]` bounded on the side the `[hinge]` does NOT open.
 
@@ -1434,7 +1481,16 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
              if isinstance(steps, list) else [])
     side: str | None = None
     hinge_at: int | None = None
+    hinge_line: str = ""
+    joint_line: str = ""
     findings: list[Finding] = []
+    # GROUNDING SWAPS THE MOVER, so a plan that grounds anything is one this
+    # cannot rule on: `joint` reverses the two geometries when the part named
+    # first is grounded, which flips the sign again. No logged plan grounds
+    # anything and the self-test always does, which is exactly why the two
+    # disagreed for months. Silence is the safe answer.
+    if any(re.search(r"\bground(ed|ing)?\b", l, re.I) for l in lines):
+        return []
     for index, line in enumerate(lines, start=1):
         # WHAT THE STEP PERFORMS, never every action it names — a limit step
         # routinely cites the [hinge] that made the axis.
@@ -1442,7 +1498,12 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
         if performs == "hinge":
             if hinge_at is not None:          # two hinges, two sides
                 return []
-            hinge_at, side = index, _hinge_side(line)
+            hinge_at, side, hinge_line = index, _hinge_side(line), line
+            continue
+        if performs == "joint":
+            if joint_line:                    # two joints, two orders
+                return []
+            joint_line = line
             continue
         if performs != "joint_limit" or side is None:
             continue
@@ -1450,6 +1511,29 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
         bounded = _limit_side(line)
         if opens_positive is None or bounded is None:
             continue
+        # THE ARITHMETIC ABOVE IS TRUE OF A LID-FIRST JOINT AND OF NOTHING
+        # ELSE, and this check did not ask. Naming the base first inverts it on
+        # every side — measured 2026-09-19 by driving the joint on all four
+        # sides in both orders and scoring the volume the lid and base SHARE:
+        # lid-first agrees 4 of 4, base-first inverts 4 of 4 and buries
+        # 3202-3914 mm3 of lid inside the base.
+        #
+        # SILENT ON ANYTHING BUT A LID-FIRST JOINT, and inverting the sign for
+        # a base-first one was written first and is WRONG. The mover is not a
+        # function of the plan alone: `joint` reverses the two geometries when
+        # the part named first is GROUNDED, and grounding is routinely decided
+        # by the BUILDER rather than stated in the plan — 20260916_220103's
+        # plan says only "Turn 'Base' into a component named 'BasePart'" while
+        # its step 31 printed "'BasePart' is GROUNDED", which swaps the mover
+        # back and makes that plan's 0..110 correct. A gate reading plan text
+        # cannot tell those apart, so the sign is decidable here only in the
+        # configuration this system now prescribes and `hinge` prints: the LID
+        # named first. That is a narrower check than before and a correct one —
+        # its two historical firings (20260916_205543) were both base-first,
+        # where the advice it gave was the exact inverse of the truth.
+        if _joint_lid_first(joint_line, hinge_line) is not True:
+            continue
+        lid_first = True
         if bounded == ("positive" if opens_positive else "negative"):
             continue
         wanted = "0 to 110" if opens_positive else "-110 to 0"
@@ -1457,7 +1541,9 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
         findings.append(Finding(
             "D9",
             f"step {index} bounds the hinge on the {bounded} side, and step "
-            f"{hinge_at}'s [hinge] is on the {side} edge, where the lid opens "
+            f"{hinge_at}'s [hinge] is on the {side} edge with the "
+            f"{'LID' if lid_first else 'BASE'} named first in the [joint], "
+            f"where the lid opens "
             f"at {way} angles. Bound it {wanted} degrees instead. A lid "
             f"limited to the other side can only swing into the box it "
             f"closes onto — and the [hinge] action prints which way it opens, "

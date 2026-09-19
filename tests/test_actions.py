@@ -8283,9 +8283,18 @@ check("  ...and three knuckles are two on the base and one on the lid",
       [j["owner"] for j in _rec["joins"]] == ["Box", "Lid", "Box"])
 
 # WHICH WAY OPENS, per side. Every logged plan bounded its hinge 0..90 by habit,
-# and on two of the four sides that swings the lid INTO the box. Measured live
-# on Fusion 2026-09-10 with the base as the joint's first part: min_y and max_x
-# open at positive angles, max_y and min_x at negative ones.
+# and on two of the four sides that swings the lid INTO the box.
+#
+# MEASURED LIVE 2026-09-19 BY DRIVING THE JOINT, all four sides in BOTH part
+# orders, scored on the volume the lid and base actually SHARE (temporary
+# B-Rep booleans) rather than on a bounding-box height: opening is 0.0 mm3
+# shared, and the wrong sign buries 3202-3914 mm3 of lid inside the base with
+# its underside below the base's own floor. WITH THE LID NAMED FIRST this
+# table is right 4 of 4; with the BASE first every row inverts.
+#
+# The note this comment used to carry — "measured live on Fusion 2026-09-10
+# with the base as the joint's first part" — was the stale claim PR #183
+# corrected in the template and left here.
 for _edge, _sign, _bound in (("min_y", "POSITIVE", "0 to 110"),
                              ("max_x", "POSITIVE", "0 to 110"),
                              ("max_y", "NEGATIVE", "-110 to 0"),
@@ -8295,6 +8304,36 @@ for _edge, _sign, _bound in (("min_y", "POSITIVE", "0 to 110"),
           _exc is None and any(f"THE LID OPENS at {_sign}" in ln
                                and f"[joint_limit] {_bound} degrees" in ln
                                for ln in _out), f"{_exc} {_out[-1:]}")
+
+# THE NOTE AND THE TEMPLATE MUST NAME THE SAME PART FIRST, and nothing pinned
+# that until a live run walked straight into the gap. PR #183 changed the
+# template's printed line from "joint base first, lid second" to "the LID's
+# component FIRST" and never touched `hinge`'s planner_note, which went on
+# telling the PLANNER "base first" for another eight days. The planner writes
+# the [joint] step, so the planner's copy is the one that decides the build:
+# run 20260918_192916 read that note and named the base first, at which point
+# `hinge_opens_positive` — true only of a lid-first joint — inverts, and
+# `_joint_limit_sign_findings` tells the plan to flip a limit that was right.
+#
+# Asserted on the INSTRUCTION each one gives, never on the substring "base
+# first": the corrected note still contains those words, as the warning about
+# what naming them the other way round costs.
+_hinge_note = fusion_actions.get("hinge").planner_note
+_note_order = re.search(r"state the \[joint\][^.]*?\b(lid|base)\b[^.]{0,80}?"
+                        r"\bfirst\b", _hinge_note, re.I | re.S)
+_items, _rec, _out, _exc = _run_hinge({"edge": "min_y"})
+_tmpl_line = next((ln for ln in _out if "THE LID OPENS at" in ln), "")
+_tmpl_order = re.search(r"\b(lid|base)\b[^.]{0,40}?\bFIRST\b", _tmpl_line, re.I)
+check("`hinge`'s planner_note tells the planner which part to name first",
+      _note_order is not None, _hinge_note[-260:])
+check("  ...and the template tells the builder the same thing",
+      _tmpl_order is not None, _tmpl_line)
+check("  ...and the two name the SAME part — the LID, which is what makes "
+      "`hinge_opens_positive` true (measured 4 of 4 both ways, 2026-09-19)",
+      _note_order is not None and _tmpl_order is not None
+      and _note_order.group(1).lower() == _tmpl_order.group(1).lower() == "lid",
+      f"note={_note_order and _note_order.group(1)!r} "
+      f"template={_tmpl_order and _tmpl_order.group(1)!r}")
 
 # 192750 extruded its lid from z=0, INSIDE the box it was meant to close.
 _items, _rec, _out, _exc = _run_hinge(lid_box=((-40, -30, 0), (40, 30, 2)))

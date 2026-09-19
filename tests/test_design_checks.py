@@ -21,7 +21,8 @@ from _harness import check, report, section
 
 import agents.designPlannerAgent
 import design_checks
-from design_checks import (Finding, _limit_side, blocking_texts,
+from design_checks import (Finding, _joint_lid_first, _limit_side,
+                           blocking_texts,
                            check_geometry, check_plan, render)
 from agents.design_knowledge import FAMILIES
 
@@ -4205,18 +4206,28 @@ check("  ...and check_plan carries it",
       "the unquoted case passes with the call deleted from check_plan")
 
 section("a [joint_limit] on the side the [hinge] does not open")
-# THE BUILDER SENDS 0..110 OUT OF HABIT AND IT IS RIGHT HALF THE TIME. Both of
-# PR #180's runs sent exactly that, from plans that said exactly that:
+# THE BUILDER SENDS 0..110 OUT OF HABIT AND IT IS RIGHT HALF THE TIME, and
+# WHICH half is not a function of the side alone. Fusion turns a revolute
+# joint's FIRST geometry, so the sign holds only when the [joint] names the
+# LID first; naming the base first inverts it on every side. Measured live
+# 2026-09-19 by driving the joint on all four sides in both orders, scored on
+# the volume the lid and base actually SHARE: lid-first agrees 4 of 4,
+# base-first inverts 4 of 4 and buries 3202-3914 mm3 of lid in the base.
 #
-#   20260916_220103  hinge on min_y, which opens POSITIVE  -> 0..110 correct
-#   20260916_205543  hinge on max_y, which opens NEGATIVE  -> 0..110 WRONG,
-#                    and [hinge] had printed "bound it -110 to 0" in as many
-#                    words before the builder sent it
+# BOTH OF PR #180's VERDICTS WERE READ OFF THAT SIGN WITHOUT ITS PRECONDITION,
+# and this section used to repeat them:
 #
-# One of the two looks fine and hides the defect in the other, which is why
-# this has to be arithmetic rather than a reading of the logs. The sign is a
-# pure function of the SIDE, so the gate can run it on a plan written before
-# anything is built — and the plan is where the defect originates.
+#   20260916_205543  max_y, BASE-first, nothing grounded -> POSITIVE opens,
+#                    so its 0..110 was RIGHT and the two findings this check
+#                    used to raise on it were the exact inverse of the truth
+#   20260916_220103  min_y, BASE-first, but its BUILDER grounded 'BasePart'
+#                    (step 31), which swaps the mover back -> 0..110 right,
+#                    for a reason its plan text never states
+#
+# That second run is why the check cannot simply invert for a base-first plan:
+# grounding decides the mover too and is routinely a BUILD-time decision. So
+# the sign is decidable at the gate in one configuration only — the lid named
+# first — and everything else is silent.
 
 #: The two runs' own hinge and limit steps, verbatim.
 _MAXY_HINGE = ("10. [hinge] Create a pin hinge between 'Base' and 'LidPlate' "
@@ -4229,8 +4240,16 @@ _LIMIT_POS = ("14. [joint_limit] Limit the revolute joint between 'BaseComp' "
               "and 'LidComp' to 0° minimum and 110° maximum.")
 _LIMIT_NEG = ("14. [joint_limit] Limit the revolute joint between 'BaseComp' "
               "and 'LidComp' to -110° minimum and 0° maximum.")
+#: THE ORDER IS THE PRECONDITION, so every case that expects this check to
+#: speak has to state one. `hinge` takes its bodies base-then-lid, so the
+#: joint's first component is tied to whichever of those two names it shares a
+#: prefix with — read from the plan's own words, not from a vocabulary.
+_JOINT_LID = ("13. [joint] Create a revolute joint between 'LidComp' and "
+              "'BaseComp' with axis along X at the hinge axis.")
+_JOINT_BASE = ("13. [joint] Create a revolute joint between 'BaseComp' and "
+               "'LidComp' with axis along X at the hinge axis.")
 
-_wrong = plan(steps=[_MAXY_HINGE, _LIMIT_POS])
+_wrong = plan(steps=[_MAXY_HINGE, _JOINT_LID, _LIMIT_POS])
 _texts = [f.text for f in check_plan(_wrong)]
 check("the max_y plan that shipped is reported",
       any("opens at NEGATIVE" in t for t in _texts), str(_texts)[:300])
@@ -4241,18 +4260,21 @@ check("  ...and it names the side and the range to use instead",
 # the same 0..110 on the other side is correct, so a check that merely
 # distrusted 0..110 would report a correct plan.
 check("the min_y plan with the SAME limit is silent",
-      not [f for f in check_plan(plan(steps=[_MINY_HINGE, _LIMIT_POS]))
+      not [f for f in check_plan(plan(steps=[_MINY_HINGE, _JOINT_LID,
+                                             _LIMIT_POS]))
            if "opens at" in f.text],
       "0 to 110 is correct on min_y")
 check("a max_y hinge bounded NEGATIVE is silent",
-      not [f for f in check_plan(plan(steps=[_MAXY_HINGE, _LIMIT_NEG]))
+      not [f for f in check_plan(plan(steps=[_MAXY_HINGE, _JOINT_LID,
+                                             _LIMIT_NEG]))
            if "opens at" in f.text])
 
 # ALL FOUR SIDES, against the shared rule rather than against a second copy.
 for _edge, _opens in (("min_y", True), ("max_y", False),
                       ("min_x", False), ("max_x", True)):
-    _steps = [f"1. [hinge] hinge 'A' to 'B' on the {_edge} edge",
-              "2. [joint_limit] limit 0° to 110°"]
+    _steps = [f"1. [hinge] hinge 'Base' to 'Lid' on the {_edge} edge",
+              "2. [joint] revolute joint between 'Lid' and 'Base'",
+              "3. [joint_limit] limit 0° to 110°"]
     _fired = [f for f in check_plan(plan(steps=_steps)) if "opens at" in f.text]
     check(f"  {_edge}: a POSITIVE bound {'passes' if _opens else 'is reported'}",
           bool(_fired) != _opens,
@@ -4261,22 +4283,24 @@ for _edge, _opens in (("min_y", True), ("max_y", False),
 # EVERY DOUBT MAKES IT QUIETER, and each of these is a real shape a plan takes.
 check("a hinge whose side cannot be read is silent",
       not [f for f in check_plan(plan(steps=[
-          "1. [hinge] hinge 'A' to 'B' along the back edge",
-          "2. [joint_limit] limit 0° to 110°"])) if "opens at" in f.text],
+          "1. [hinge] hinge 'Base' to 'Lid' along the back edge",
+          "2. [joint] revolute joint between 'Lid' and 'Base'",
+          "3. [joint_limit] limit 0° to 110°"])) if "opens at" in f.text],
       "'back' names a side of the OBJECT, not an axis")
 check("a limit with no angle in it is silent",
       not [f for f in check_plan(plan(steps=[
-          _MAXY_HINGE,
+          _MAXY_HINGE, _JOINT_LID,
           "2. [joint_limit] limit the slider to 30 mm of travel"]))
           if "opens at" in f.text])
 check("a limit STRADDLING zero is silent",
       not [f for f in check_plan(plan(steps=[
-          _MAXY_HINGE, "2. [joint_limit] limit -45° to 45°"]))
+          _MAXY_HINGE, _JOINT_LID, "2. [joint_limit] limit -45° to 45°"]))
           if "opens at" in f.text],
       "a two-way stop is never this defect")
 check("two hinges on different sides make it silent",
       not [f for f in check_plan(plan(steps=[
-          _MAXY_HINGE, _MINY_HINGE, _LIMIT_POS])) if "opens at" in f.text],
+          _MAXY_HINGE, _MINY_HINGE, _JOINT_LID, _LIMIT_POS]))
+          if "opens at" in f.text],
       "which hinge the limit belongs to is not decidable from the markers")
 check("a plan with no hinge at all is silent",
       not [f for f in check_plan(plan(steps=[
@@ -4288,9 +4312,68 @@ check("a plan with no hinge at all is silent",
 # also says "joint_limit" must not be read as one.
 check("a limit step CITING the hinge is still judged as a limit",
       any("opens at NEGATIVE" in f.text for f in check_plan(plan(steps=[
-          _MAXY_HINGE,
+          _MAXY_HINGE, _JOINT_LID,
           "14. [joint_limit] bound the [hinge] axis 0° to 110°"]))),
       "step_action reads the FIRST marker")
+
+# THE PRECONDITION, which is the whole of what this check got wrong. Measured
+# 2026-09-19 by driving the joint: base-first inverts every side, so the same
+# (side, limit) pair that IS the defect under a lid-first joint is CORRECT
+# under a base-first one. These four are the same two plans read both ways.
+check("a BASE-first joint silences the max_y + 0..110 case",
+      not [f for f in check_plan(plan(steps=[_MAXY_HINGE, _JOINT_BASE,
+                                             _LIMIT_POS]))
+           if "opens at" in f.text],
+      "base-first max_y opens POSITIVE, so 0..110 is right — and grounding "
+      "could flip it back, so the gate must not rule either way")
+check("  ...and the max_y + -110..0 case too",
+      not [f for f in check_plan(plan(steps=[_MAXY_HINGE, _JOINT_BASE,
+                                             _LIMIT_NEG]))
+           if "opens at" in f.text])
+check("a plan with NO [joint] step at all is silent",
+      not [f for f in check_plan(plan(steps=[_MAXY_HINGE, _LIMIT_POS]))
+           if "opens at" in f.text],
+      "the order is the precondition; with no joint there is no order")
+# GROUNDING SWAPS THE MOVER AND IS A BUILD-TIME DECISION. 20260916_220103's
+# plan reads "Turn 'Base' into a component named 'BasePart'" and its step 31
+# printed "'BasePart' is GROUNDED" — so a plan that grounds anything is one
+# this cannot rule on even when the order reads clean.
+check("a plan that grounds anything is silent",
+      not [f for f in check_plan(plan(steps=[
+          _MAXY_HINGE, _JOINT_LID, _LIMIT_POS,
+          "12. [make_component] Turn 'Base' into 'BaseComp', grounded"]))
+           if "opens at" in f.text])
+# TWO JOINTS ARE TWO ORDERS, the rule two hinges already follow. THE ORDER OF
+# THE PAIR IS WHAT MAKES THIS CASE BITE: base-first THEN lid-first, so a check
+# that simply kept the LAST joint it saw would read lid-first, judge the limit
+# and fire. With `_JOINT_LID` first the case passes either way and proves
+# nothing — that version was written first and the mutation walked through it.
+check("two [joint] steps make it silent",
+      not [f for f in check_plan(plan(steps=[
+          _MAXY_HINGE, _JOINT_BASE, _JOINT_LID, _LIMIT_POS]))
+           if "opens at" in f.text],
+      "which order the limit belongs to is not decidable from the markers")
+# THE ORDER IS READ FROM THE PLAN'S OWN NAMES, never from the words
+# "lid"/"base": the joint's first component is tied to whichever of the
+# [hinge] step's two bodies it shares a prefix with.
+check("the order is read against the hinge step's own body names",
+      _joint_lid_first("[joint] joint between 'Cover' and 'Tray'",
+                       "[hinge] hinge between 'Tray' and 'Cover'") is True)
+check("  ...and an ambiguous first name says nothing",
+      _joint_lid_first("[joint] joint between 'Part1' and 'Part2'",
+                       "[hinge] hinge between 'Tray' and 'Cover'") is None)
+# THE PREFIX FLOOR IS LOAD-BEARING AT THE SHORT END. 'Cap' shares exactly one
+# letter with 'Cover' and none with 'Tray', so a one-character floor would tie
+# it to the lid and rule on a plan naming neither part — three is what keeps a
+# single shared letter from deciding the sign.
+check("  ...and one shared letter is not a match",
+      _joint_lid_first("[joint] joint between 'Cap' and 'Tray'",
+                       "[hinge] hinge between 'Tray' and 'Cover'") is None)
+check("  ...end to end, so the floor cannot be loosened unnoticed",
+      not [f for f in check_plan(plan(steps=[
+          "1. [hinge] hinge 'Tray' to 'Cover' on the max_y edge",
+          "2. [joint] revolute joint between 'Cap' and 'Tray'",
+          "3. [joint_limit] limit 0° to 110°"])) if "opens at" in f.text])
 
 # THE SIGN RULE IS SHARED WITH THE TEMPLATE, not restated here.
 check("an unknown side has no opinion",
@@ -4338,11 +4421,15 @@ check("a genuine two-way stop is still silent",
 # hinge side been readable — so this case pairs it with a side that IS.
 check("the run-2 limit on a min_y hinge is REPORTED",
       any("opens at POSITIVE" in f.text for f in check_plan(plan(steps=[
-          "1. [hinge] hinge 'A' to 'B' on the min_y edge", _RUN2_LIMIT]))),
+          "1. [hinge] hinge 'Base' to 'Lid' on the min_y edge",
+          "2. [joint] revolute joint between 'Lid' and 'Base'",
+          _RUN2_LIMIT]))),
       "min_y opens positive, so a -80..0 bound is the wrong side")
 check("  ...and on a max_y hinge it is silent, because it is correct there",
       not [f for f in check_plan(plan(steps=[
-          "1. [hinge] hinge 'A' to 'B' on the max_y edge", _RUN2_LIMIT]))
+          "1. [hinge] hinge 'Base' to 'Lid' on the max_y edge",
+          "2. [joint] revolute joint between 'Lid' and 'Base'",
+          _RUN2_LIMIT]))
           if "opens at" in f.text])
 
 
