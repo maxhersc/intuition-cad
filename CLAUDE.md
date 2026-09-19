@@ -12019,11 +12019,26 @@ lid that opens."*, 80 × 60 × 45), same configuration
   `verdict` missing `pass`. That is the model failing the output contract
   twice, not a gateway fault: no 503, no timeout, and the gate's own calls
   averaged 163.6 s. 10 calls, 199,148 tokens, 891 s.
-- **`20260919_040104`** — run with the corrected note. Three gate rejections,
-  fell through at the revision cap, reached the builder. Its planner never
-  wrote a `[joint]` step at all (plan 1 invented `[finger_notch]`; plans 2 and
-  3 state a `[joint_limit]` with no `[joint]` to limit), so it does not answer
-  the order question either.
+- **`20260919_040104`** — run with the corrected note. `ended: completed`,
+  `reached: finished`, plan marked 10/10, 2 bodies in PLA, 28 calls, 619,518
+  tokens, 1816 s. **And it never built a hinge.** Three gate rejections, fell
+  through at the revision cap; its planner never wrote a `[joint]` step in any
+  of the three plans (plan 1 invented `[finger_notch]`; plans 2 and 3 state a
+  `[joint_limit]` with no `[joint]` to limit), so it does not answer the order
+  question either. Its `[hinge]` was refused by the action's own guard —
+  *"'Lid' does not stand ON 'OuterBox': the base's top is at z=45.0 and the lid
+  spans z 43.0..45.0"* — the plan having built the lid overlapping the base
+  rather than on it. The builder then hand-wrote replacements and was stopped
+  twice by the preflight's 10x guard (`Point3D.create` handed millimetres from
+  a `.value * 10`), which is `_millimetres_into_raw_sink` earning its place
+  live. Geometry stalled at 10 steps / 9 scripts / 5 failures; the materials
+  phase stalled on the no-progress guard, which is the standing artifact of
+  applying a material adding no timeline entry. `analysisAgent` read the
+  result correctly: *"the hinge mechanism is missing, and the lid is solid and
+  sealed, so it cannot be opened or closed."* Its brief was reworded by the
+  orchestrator to *"Design a small hinged box featuring a lid that attaches via
+  hinges and can be opened and closed."*, so compare it on that rather than on
+  what was typed.
 
 **NEITHER RUN DROVE A HINGE, and that is the honest limit of this round.** The
 sign is now measured 4 of 4 both ways and the arithmetic agrees with it, but
