@@ -3912,7 +3912,13 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
                               == "hinge"):
         lines.pop()
 
-    if not _FINISHING.search(steps):
+    # [GEAR_TRAIN] IS ITS OWN FINISHING PASS: it rounds the plate it builds,
+    # and an involute tooth is already its finished form. Blocking a plan for
+    # having no fillet step made 20260923_180344's planner add one — after the
+    # step that files the parts, where no fillet can reach them.
+    trained = any(fusion_actions.step_action(ln) == "gear_train"
+                  for ln in steps.splitlines())
+    if not _FINISHING.search(steps) and not trained:
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
@@ -3920,7 +3926,8 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "all-sharp model is the loudest signal a part was machine-"
             "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif not _FINISHING.search(lines[-1]):
+    elif not (_FINISHING.search(lines[-1])
+              or fusion_actions.step_action(lines[-1]) == "gear_train"):
         findings.append(Finding(
             "D1",
             "The plan breaks edges, but not in its last GEOMETRY step. "

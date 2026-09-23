@@ -9343,4 +9343,25 @@ check("a fillet on the plate after [gear_train] filed it is BLOCKED", any(
 check("  ...and the plan without it is silent",
       not design_checks._filing_order_findings({"steps": _after[:2]}))
 
-raise SystemExit(report(min_checks=1163))
+
+section("a plan that is a [gear_train] reads as one — 20260923_180344")
+check("steps sent as {description: ...} keep their words and markers",
+      _pl._step_strings([{"description": "2. [gear_train] teeth 20,30,40"},
+                         {"description": "3. drill", "tool": "hole"}])
+      == ["2. [gear_train] teeth 20,30,40", "3. [hole] drill"])
+check("  ...and so does any object with ONE sentence in it",
+      _pl._step_strings([{"what": "4. [joint] the gear to the plate"}])
+      == ["4. [joint] the gear to the plate"])
+_trained = {"steps": ["1. [user_parameters] module 2",
+                      "2. [gear_train] teeth 20,30,40, module 2"],
+            "parameters": [], "design_intent": {}}
+check("a [gear_train] is its own finishing pass, so D1 is silent",
+      not [f for f in design_checks.check_plan(_trained) if f.code == "D1"])
+check("  ...while a plan with neither still blocks on D1", any(
+    f.code == "D1" and f.blocking for f in design_checks.check_plan(
+        {"steps": ["1. [extrude_rectangle] a plate"], "parameters": [],
+         "design_intent": {}})))
+check("the note tells the planner to write no fillet after it",
+      "write no fillet step" in fusion_actions.get("gear_train").planner_note)
+
+raise SystemExit(report(min_checks=1168))

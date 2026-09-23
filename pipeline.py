@@ -2642,8 +2642,25 @@ def _step_strings(steps):
         return steps
     out = []
     for step in steps:
-        if isinstance(step, dict) and isinstance(step.get("text"), str):
-            text = step["text"].strip()
+        # WHICHEVER KEY CARRIES THE WORDS. 20260923_180344's replan sent
+        # `{"description": "..."}`, which the first version of this (keyed on
+        # "text" alone) passed through untouched — so the gate read no step at
+        # all, reported "the plan builds 0 gears" about a plan whose step 4
+        # was a [gear_train], and the reviewer turned that into "replace the
+        # gear_train with [spur_gear] steps".
+        words = None
+        if isinstance(step, dict):
+            for key in ("text", "description", "step", "instruction",
+                        "content", "detail"):
+                if isinstance(step.get(key), str) and step[key].strip():
+                    words = step[key]
+                    break
+            if words is None:
+                strings = [v for v in step.values()
+                           if isinstance(v, str) and len(v.split()) > 2]
+                words = strings[0] if len(strings) == 1 else None
+        if words is not None:
+            text = words.strip()
             tool = step.get("tool") or step.get("action")
             if isinstance(tool, str) and tool and f"[{tool}]" not in text:
                 match = re.match(r"^(\d+[.)]\s*)", text)

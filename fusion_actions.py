@@ -7686,7 +7686,7 @@ if gears is not None:
                 "and linked.",
         planner_note="THE way to make gears that drive each other — ONE "
                      "step, never composed from [spur_gear], [joint] and "
-                     "[motion_link] by hand. State the tooth counts in the "
+                     "[motion_link]. State the tooth counts in the "
                      "order they mesh, the module and the face thickness; "
                      "angles_deg turns the train (the direction from each "
                      "gear to the next — leave it out for a straight line). "
@@ -7695,12 +7695,14 @@ if gears is not None:
                      "plate, files every gear as a part, joints it revolute "
                      "and links each meshing pair, and refuses a layout that "
                      "folds back on itself. The gears are named "
-                     "<prefix>1..N and the plate <prefix>Frame, its corners "
-                     "already rounded. DO NOT BUILD THE PLATE YOURSELF — the "
+                     "<prefix>1..N and the plate <prefix>Frame. DO NOT BUILD "
+                     "THE PLATE YOURSELF — the "
                      "train decides its size; frame_body (with base_z_mm) is "
                      "only for a plate whose size the brief fixes, and is "
-                     "refused unless it covers every gear. Nothing after "
-                     "this step may edit the parts it files — no fillet.",
+                     "refused unless it covers every gear. It is ITS OWN "
+                     "FINISHING PASS — the plate comes rounded and an "
+                     "involute tooth is never filleted — and nothing after it "
+                     "may edit the parts it files, so write no fillet step.",
         expect="N gear parts and a grounded plate part, N revolute joints and "
                "N-1 motion links, every link driven through 1.3 tooth pitches "
                "without a collision and every gear clear of the plate",
