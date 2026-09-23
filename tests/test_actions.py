@@ -8956,6 +8956,13 @@ check("a gear with no joint is reported", any(
 check("a link before its joints is reported", any(
     "before two [joint]" in f.text for f in design_checks._gear_train_findings(
         {"steps": _train[:9] + [_train[11]] + _train[9:11] + [_train[12]]})))
+_hand = [ln.replace("mesh_with 'G1'", "at (50, 0)") for ln in _train]
+check("a linked gear placed by hand is BLOCKED", any(
+    f.blocking and "without mesh_with" in f.text
+    for f in design_checks._gear_train_findings({"steps": _hand})))
+check("  ...but not when nothing links the gears",
+      not any(f.blocking for f in design_checks._gear_train_findings(
+          {"steps": [ln for ln in _hand if "motion_link" not in ln]})))
 check("one gear alone is silent", not design_checks._gear_train_findings(
     {"steps": _train[:2]}))
 check("a gear train's loose gears are not blocked mid-build", not [

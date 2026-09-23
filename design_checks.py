@@ -1646,10 +1646,11 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
     PERFORMS (`step_action`), so a step that merely cites [motion_link] is not
     read as one.
 
-    ADVISORY: no logged plan has ever built a gear train, so there is no
-    record to measure a false-positive rate against. A gear standing alone on
-    a shaft (a decorative gear, a pulley) is a real object and the counts do
-    not know which gears mesh; the finding says what it counted.
+    The COUNTS are ADVISORY: no logged plan had built a gear train when this
+    landed, so there is no record to measure a false-positive rate against,
+    and a gear standing alone on a shaft is a real object the counts cannot
+    tell from a meshing one. The one BLOCKING finding is a later gear the plan
+    LINKS but places without mesh_with — see its comment.
     """
     steps = (plan or {}).get("steps")
     lines = ([steps] if isinstance(steps, str)
@@ -1678,6 +1679,26 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             f"[joint](s): each gear needs its own revolute [joint] to the "
             f"frame, at_gear, or it has no axis to turn about.",
             blocking=False))
+    # A LATER GEAR PLACED BY THE PLAN'S OWN ARITHMETIC. 20260923_141312
+    # stated three centres 60 mm apart where meshing needed 40; the reviewer
+    # noticed on the third and last round, too late to change the plan. When
+    # the plan links its gears it means them to mesh, and only mesh_with
+    # derives the centre and the phase — so a later gear without it is a
+    # train whose teeth either miss or collide. BLOCKING on that condition,
+    # because the claim is the harness's own: the action's note says to leave
+    # the centre out, and nothing else places a tooth into a gap.
+    unplaced = [i for i in gears[1:]
+                if not re.search(r"mesh[_ ]with", lines[i - 1], re.I)]
+    if links and unplaced:
+        findings.append(Finding(
+            "D5",
+            f"step {unplaced[0]} places a gear that the plan links to another "
+            f"without mesh_with — so its centre and its tooth phase come from "
+            f"the plan's own arithmetic, and a centre off by a millimetre "
+            f"either misses the partner's teeth or runs through them. Give "
+            f"every gear after the first mesh_with (the gear it meshes with) "
+            f"and mesh_angle_deg (the direction to it), and NO centre.",
+            blocking=True))
     early = [i for i in links if sum(1 for j in joints if j < i) < 2]
     if early:
         findings.append(Finding(

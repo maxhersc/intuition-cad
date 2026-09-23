@@ -6948,6 +6948,46 @@ if _mate is not None:
             f"so the faces overlap")
 _cx = 0.0 if _cx is None else _cx
 _cy = 0.0 if _cy is None else _cy
+# A GEAR PLACED BY HAND IS CHECKED AGAINST EVERY GEAR ALREADY BUILT. The live
+# run 20260923_141312 stated three centres itself, 60 mm apart where meshing
+# needed 40 — so the teeth never touched and the train could not turn — and a
+# centre stated a little too close puts tooth through tooth. Either way the
+# gear built cleanly. At EXACTLY the meshing distance the placement is right
+# and only the phase is missing, so it is taken from that gear, the same
+# arithmetic mesh_with uses; closer than the two tips reach is a collision,
+# and anything between is a train whose teeth do not meet.
+if _partner is None:
+    for _other in root.bRepBodies:
+        _og = _gear_of(_other)
+        if _og is None or not (_bz < _og["z_hi"] - 0.01
+                               and _bz + _t > _og["z_lo"] + 0.01):
+            continue
+        _d = math.hypot(_cx - _og["cx"], _cy - _og["cy"])
+        _a = _og["module"] * (_og["teeth"] + _z) / 2.0
+        _reach = _og["module"] * (_og["teeth"] / 2.0 + 1) + _m * (_z / 2.0 + 1)
+        if abs(_d - _a) <= 0.05 and abs(_og["module"] - _m) < 1e-6 and \
+                abs(_og["pressure_angle_deg"] - _pa) < 1e-6:
+            if _phase is not None:
+                raise ValueError(
+                    f"this gear sits at the meshing distance from "
+                    f"{{_other.name}}, so its teeth have to be phased into that "
+                    f"gear's gaps — leave rotation_deg out, or state mesh_with "
+                    f"{{_other.name}}")
+            # `_a` is left holding THIS pair's centre distance by the break.
+            _partner, _pg, _mate = _other, _og, _other.name
+            _phase = _mesh_phase(
+                math.degrees(math.atan2(_cy - _og["cy"], _cx - _og["cx"])),
+                _og["phase_deg"], _og["teeth"], _z)
+            print(f"  placed at the meshing distance from {{_mate}}, so "
+                  f"phased to mesh with it")
+            break
+        if _d < _reach - 0.05:
+            raise ValueError(
+                f"this gear's centre is {{_d:.2f}} mm from {{_other.name}}'s "
+                f"and their tips reach {{_reach:.2f}}, so the teeth run into "
+                f"each other — yet meshing needs exactly {{_a:.2f}}. Build it "
+                f"with mesh_with {{_other.name}} and mesh_angle_deg, and leave "
+                f"the centre out")
 _phase = 0.0 if _phase is None else _phase
 _pts, (_rp, _rb, _ra, _rf) = _gear_outline(_m, _z, _pa, _bl, _phase, _cx, _cy)
 if _pts is None:
