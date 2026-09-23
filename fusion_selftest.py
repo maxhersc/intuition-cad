@@ -177,22 +177,24 @@ def _indent(text, prefix):
 #: 20-tooth driver, a 30-tooth gear meshing on +X and a 15-tooth gear meshing
 #: with THAT one at 60 deg — a ratio of 20:30 and then 30:15, so the third gear
 #: turns 4/3 as far as the first, the same way. Module 2, a 5.7 bore for a
-#: Ø5 axle at 0.35 per side, standing 1 mm above a 4 mm plate that carries
-#: all three axles.
+#: Ø5 axle at 0.35 per side, on a 4 mm plate that carries all three axles.
+#: The gears are STATED flush on the plate (base_z 4) — the way a plan says
+#: "on the plate" — so the group also proves the action lifts each one to
+#: its running clearance instead of printing it welded to the frame.
 GEAR_TRAIN_STEPS = [
     ("extrude_rectangle", {"body_name": "Plate", "length_mm": 150,
                            "width_mm": 130, "height_mm": 4,
                            "center_y_mm": 15}),
     ("spur_gear", {"body_name": "G1", "module_mm": 2, "teeth": 20,
-                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "thickness_mm": 6, "base_z_mm": 4, "bore_dia_mm": 5.7,
                    "center_x_mm": -40, "center_y_mm": 0,
                    "axle_into": "Plate"}),
     ("spur_gear", {"body_name": "G2", "module_mm": 2, "teeth": 30,
-                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "thickness_mm": 6, "base_z_mm": 4, "bore_dia_mm": 5.7,
                    "mesh_with": "G1", "mesh_angle_deg": 0,
                    "axle_into": "Plate"}),
     ("spur_gear", {"body_name": "G3", "module_mm": 2, "teeth": 15,
-                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "thickness_mm": 6, "base_z_mm": 4, "bore_dia_mm": 5.7,
                    "mesh_with": "G2", "mesh_angle_deg": 60,
                    "axle_into": "Plate"}),
     ("make_component", {"component_name": "Frame", "body_names": "Plate",
@@ -260,6 +262,12 @@ GEAR_DRIVE_TAIL = """    import math as _math
         _err = max(_err, abs(_r2 + _d * 20.0 / 30.0), abs(_r3 - _d * 20.0 / 15.0))
         _worst = max(_worst, _ov('G1', 'G2'), _ov('G2', 'G3'))
     print('GEAR_RATIO_ERR %.6f' % _err)
+    # THE TOLERANCE A MOVING PART NEEDS, measured by Fusion rather than by
+    # the action that made it: the smallest distance from each gear to the
+    # frame (its plate, and the axle through its bore) at the last angle.
+    _gap = min(app.measureManager.measureMinimumDistance(
+        _body(_g), _body('Plate')).value * 10.0 for _g in ('G1', 'G2', 'G3'))
+    print('GEAR_MIN_GAP %.4f' % _gap)
     print('GEAR_OVERLAP %.4f' % _worst)
     _l = root.motionLinks.itemByName('Mesh12')
     _l.isReversed = not _l.isReversed
@@ -1396,6 +1404,7 @@ def check_gear_train() -> None:
 
     err, ov, flipped = (_num("GEAR_RATIO_ERR"), _num("GEAR_OVERLAP"),
                         _num("GEAR_FLIPPED_OVERLAP"))
+    gap = _num("GEAR_MIN_GAP")
     if err is None or ov is None or flipped is None:
         record(FAIL, "the gear train could not be driven",
                "no GEAR_* lines — the joints or the links were not found")
@@ -1406,6 +1415,10 @@ def check_gear_train() -> None:
     record(PASS if ov <= 0.01 else FAIL,
            "the teeth never touch, turned through 200 deg",
            f"worst overlap {ov:.4f} mm3")
+    record(PASS if gap is not None and gap >= 0.3 else FAIL,
+           "every gear runs clear of its frame, though stated flush on it",
+           f"smallest gear-to-frame distance {gap} mm (0.35 is the axle's "
+           f"own fit; 0 is a gear printed welded to its plate)")
     record(PASS if flipped > 1.0 else FAIL,
            "  ...and DO collide with a link reversed, so that is evidence",
            f"{flipped:.2f} mm3 at a quarter pitch"

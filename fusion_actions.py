@@ -6874,7 +6874,9 @@ if off_by > 0.5:
                      "builds the axle itself, FUSED to the plate and 0.35 "
                      "per side clear of the gear's bore, so the gear turns "
                      "on it — no hole in the plate, no separate axle, no "
-                     "press fit. Give the FIRST gear a centre; "
+                     "press fit — and it holds 0.5 mm running clearance "
+                     "above the plate, lifting a gear stated flush on it. "
+                     "Give the FIRST gear a centre; "
                      "build each other gear with mesh_with (the gear it "
                      "meshes with) and mesh_angle_deg (direction from that "
                      "gear) and NO centre — it is placed at m(z1+z2)/2 and "
@@ -6927,6 +6929,16 @@ if off_by > 0.5:
                  "axle on: a pin 0.35 per side under the bore, fused into "
                  "the frame and reaching 1 mm past the gear",
                  required=False, default=None),
+            # A MOVING PART NEEDS A GAP UNDER IT. 20260923_140617 stood its
+            # gears at base_z = the plate's thickness — the obvious reading
+            # of "on the plate" — so every gear face lay flush on the plate
+            # and would print welded to it. The default is ASSEMBLY_FIT's
+            # free-running fit rounded up: a face that turns over another
+            # face must never bind.
+            Slot("running_clearance_mm", "coord",
+                 "gap kept between the gear's underside and the axle_into "
+                 "frame anywhere under it; the gear is lifted to keep it",
+                 required=False, default=0.5),
         ),
         template='''\
 import math
@@ -7051,6 +7063,46 @@ if _partner is None:
                 f"with mesh_with {{_other.name}} and mesh_angle_deg, and leave "
                 f"the centre out")
 _phase = 0.0 if _phase is None else _phase
+# THE RUNNING CLEARANCE, MEASURED UNDER THE WHOLE GEAR. The frame's highest
+# point anywhere inside the tip circle is found by intersecting the frame with
+# a cylinder that size, which sees a boss, a rim or a raised pad under the
+# teeth as well as the plate's own top — checking only the centre is how a
+# gear sitting flush on a plate with a small pocket under its axle passed.
+# A stated height that leaves less than the clearance is the plan meaning "on
+# the plate", so the gear is LIFTED to keep it and says so, by up to 3 mm;
+# more than that means the gear is buried in its frame, which is refused.
+_run = {running_clearance_mm}
+if _run < 0:
+    raise ValueError(f"running_clearance_mm {{_run}} cannot be negative")
+_lift = 0.0
+_frame0 = root.bRepBodies.itemByName({axle_into}) if {axle_into} else None
+if _frame0 is not None:
+    _tbm = adsk.fusion.TemporaryBRepManager.get()
+    _ra0 = _m * (_z / 2.0 + 1.0)
+    _fb0 = _frame0.boundingBox
+    _cyl = _tbm.createCylinderOrCone(
+        adsk.core.Point3D.create(mm(_cx), mm(_cy), _fb0.minPoint.z - 0.1),
+        mm(_ra0),
+        adsk.core.Point3D.create(mm(_cx), mm(_cy), mm(_bz + _t)), mm(_ra0))
+    _under = _tbm.copy(_frame0)
+    _tbm.booleanOperation(_under, _cyl,
+                          adsk.fusion.BooleanTypes.IntersectionBooleanType)
+    if _under.volume > 1e-9:
+        _top = _under.boundingBox.maxPoint.z * 10.0
+        _need = _top + _run
+        if _bz < _need - 1e-6:
+            if _need - _bz > 3.0:
+                raise ValueError(
+                    f"{axle_into} reaches z {{_top:.2f}} under this gear "
+                    f"and the gear's underside is stated at z {{_bz:.2f}} — "
+                    f"the gear would be buried in its frame. Stand it at "
+                    f"base_z_mm {{_need:.2f}} or higher ({{_run}} mm running "
+                    f"clearance above the frame)")
+            _lift = _need - _bz
+            _bz = _need
+            print(f"  LIFTED {{_lift:.2f}} mm: {axle_into} reaches z "
+                  f"{{_top:.2f}} under this gear, so it stands at z "
+                  f"{{_bz:.2f}} to run {{_run}} mm clear")
 _pts, (_rp, _rb, _ra, _rf) = _gear_outline(_m, _z, _pa, _bl, _phase, _cx, _cy)
 if _pts is None:
     raise ValueError(
@@ -7217,6 +7269,25 @@ if _axle is not None:
         raise ValueError(
             f"{body_name} shares {{_rub:.2f}} mm3 with {{_axle}} — the gear "
             f"is not clear of its axle and frame")
+    # CHECKED, NOT TRUSTED: a copy of the gear moved down by just under the
+    # clearance must still touch nothing — which is the gap itself, measured.
+    if _run > 0:
+        _tb = adsk.fusion.TemporaryBRepManager.get()
+        _low = _tb.copy(body)
+        _shift = adsk.core.Matrix3D.create()
+        _shift.translation = adsk.core.Vector3D.create(0, 0, -mm(_run - 0.01))
+        _tb.transform(_low, _shift)
+        _fr = _tb.copy(frame)
+        _tb.booleanOperation(_low, _fr,
+                             adsk.fusion.BooleanTypes.IntersectionBooleanType)
+        _hit = _low.volume * 1000.0
+        print(f"  runs {{_run}} mm clear of {{_axle}}: shifted down that far "
+              f"it touches {{_hit:.3f}} mm3")
+        if _hit > 0.001:
+            raise ValueError(
+                f"{body_name} is less than {{_run}} mm above {{_axle}} "
+                f"somewhere under it ({{_hit:.2f}} mm3 would touch) — a "
+                f"moving gear must run clear of its frame")
 print(f"  JOINT IT revolute about z at ({{_cx:.2f}}, {{_cy:.2f}}, {{_bz:.2f}}) "
       f"— [joint] at_gear {body_name} states exactly this")
 if _partner is not None:

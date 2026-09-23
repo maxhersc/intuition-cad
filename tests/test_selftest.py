@@ -383,6 +383,8 @@ class Bridge:
                 lines.append("GEAR_RATIO_ERR %.6f"
                              % (13.5 if self.flavour == "gearslip" else 0.0))
                 lines.append("GEAR_OVERLAP 0.0000")
+                lines.append("GEAR_MIN_GAP %.4f"
+                             % (0.0 if self.flavour == "gearwelded" else 0.35))
                 lines.append("GEAR_FLIPPED_OVERLAP %.4f"
                              % (0.0 if self.flavour == "gearblind" else 100.58))
                 lines.append("SCRATCH CLOSED active=UsersOwnDesign")
@@ -880,6 +882,11 @@ check("the gear train is built and driven",
 slip_out = run_selftest("gearslip")[1]
 check("gearslip: a link carrying the wrong ratio FAILS",
       "FAIL  driving the first gear" in slip_out, slip_out[-400:])
+welded_out = run_selftest("gearwelded")[1]
+check("gearwelded: a gear touching its frame FAILS",
+      "FAIL  every gear runs clear" in welded_out, welded_out[-400:])
+check("  ...and a clear one passes",
+      "PASS  every gear runs clear" in run_selftest("healthy")[1])
 blind_out = run_selftest("gearblind")[1]
 check("gearblind: an overlap check that never sees a collision FAILS",
       "overlap measurement is blind" in blind_out, blind_out[-400:])

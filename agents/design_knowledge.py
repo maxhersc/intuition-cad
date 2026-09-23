@@ -420,7 +420,10 @@ three gears is three joints and two links.
         the gear builds its own axle — fused INTO the frame, running CLEAR
         through the gear's bore. That is the whole bearing: the plate needs
         no axle hole, and a gear pressed or joined onto its axle cannot turn.
-        Stand it 1 mm above the frame.
+        A moving part never touches what it moves over: the gear keeps a
+        0.5 mm running clearance above the frame and 0.35 per side round its
+        axle, and [spur_gear] lifts a gear stated flush on the plate to keep
+        it. Two meshing faces keep their backlash, 0.15 at the pitch line.
     The FIRST gear gets a centre; every other gear names the gear it meshes
         with (mesh_with) and the direction to it (mesh_angle_deg) and states
         NO centre and NO rotation — the action places it at m(z1+z2)/2 and

@@ -9193,4 +9193,21 @@ check("  ...but joins a plate's boss into it, and a gear into a gear",
       _combine(True, False).startswith("REACHED FUSION")
       and _combine(True, True).startswith("REACHED FUSION"))
 
-raise SystemExit(report(min_checks=1135))
+
+section("a moving gear keeps a running clearance to its frame")
+# The user's report on the first live train: the plate's top touched the
+# gears' undersides. The measurement and the lift run in Fusion (proved by
+# fusion_selftest's gear train, stated flush and required to run clear);
+# what is pinned here is that the template carries both halves.
+_sg = fusion_actions.get("spur_gear")
+check("the running clearance defaults to a free-running gap",
+      _sg.slot("running_clearance_mm").default == 0.5)
+_sg_code = _safe_render("spur_gear")
+check("  ...the frame is measured under the whole tip circle",
+      "createCylinderOrCone" in _sg_code and "IntersectionBooleanType" in _sg_code)
+check("  ...a flush gear is lifted, a buried one refused",
+      "LIFTED" in _sg_code and "buried in its frame" in _sg_code)
+check("  ...and the gap is proved by shifting a copy down and touching nothing",
+      "_tb.transform(_low, _shift)" in _sg_code)
+
+raise SystemExit(report(min_checks=1140))
