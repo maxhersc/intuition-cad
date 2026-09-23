@@ -8858,7 +8858,7 @@ for _z in (10, 12, 15, 20, 30, 45, 80):
     check(f"a {_z}-tooth outline is one simple loop", _pts is not None
           and _simple(_pts), f"{len(_pts or [])} points")
     _radii = [math.hypot(x - 3.0, y + 4.0) for x, y in (_pts or [(0, 0)])]
-    check(f"  ...reaching exactly the tip and root radii",
+    check("  ...reaching exactly the tip and root radii",
           abs(max(_radii) - _ra) < 1e-9 and abs(min(_radii) - _rf) < 1e-9,
           f"{min(_radii):.4f}..{max(_radii):.4f} vs {_rf}..{_ra}")
     check("  ...with an area between the root and tip circles",
@@ -8894,9 +8894,9 @@ for _z1, _z2, _th in ((20, 30, 0.0), (30, 15, 60.0), (17, 23, 137.0),
     # THE DISCRIMINATING HALF: the same pair half a tooth out of phase, and the
     # same pair turned the wrong way, must collide — or `_meshes` is blind and
     # the passes above say nothing.
-    check(f"  ...and collides half a tooth out of phase",
+    check("  ...and collides half a tooth out of phase",
           not _meshes(_z1, _z2, _th, 0.0, shift=180.0 / _z2))
-    check(f"  ...and collides turned the SAME way",
+    check("  ...and collides turned the SAME way",
           not all(_meshes(_z1, _z2, _th, t, flip=True) for t in _turns))
 
 section("spur_gear refuses what cannot be a gear before touching Fusion")
