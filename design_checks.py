@@ -1677,6 +1677,39 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
     joints = [i for i, a in enumerate(performs, start=1) if a == "joint"]
     links = [i for i, a in enumerate(performs, start=1) if a == "motion_link"]
     findings = []
+    # A TRAIN ON ONE FRAME, COMPOSED BY HAND. Every live gear plan that did
+    # this got a DIFFERENT piece wrong — discs for gears (135157), centres
+    # with no mesh_with (140617), axle holes drilled where the axles stand
+    # (155029), a fillet after filing (182347), no joints and no links at all
+    # (185027) — and the findings below then taught each planner to compose
+    # MORE rather than to stop. `hinge`'s argument met again: the arithmetic
+    # is spread over a dozen steps, and one step that owns it is the fix.
+    # BLOCKING, and the condition is what makes that safe: the gears MESH
+    # (a later one names mesh_with) and are ALL axled into ONE frame, which is
+    # exactly what [gear_train] builds — with `frame_body` when the plate is
+    # the user's. Gears on separate frames, or a rack and pinion, stay silent.
+    frames = {m.group(1) for i in gears for m in [re.search(
+        r"axle_into\W{0,4}(?:the\s+|a\s+)?([A-Za-z_]\w*)", lines[i - 1],
+        re.I)] if m}
+    # A later gear placed WITH mesh_with, or any link between the gears:
+    # either way the plan means them to mesh.
+    meshing = bool(links) or any(re.search(r"mesh[_ ]with", lines[i - 1], re.I)
+                                 for i in gears[1:])
+    if meshing and len(frames) == 1:
+        frame = frames.pop()
+        findings.append(Finding(
+            "D5",
+            f"steps {gears[0]}-{gears[-1]} compose a gear train by hand — "
+            f"{len(gears)} meshing [spur_gear] steps axled into '{frame}' — "
+            f"where ONE [gear_train] step builds the plate, every gear, its "
+            f"axle, its part, its joint and every motion link, each proved "
+            f"against real Fusion. Replace the plate step, the gear steps and "
+            f"any filing, joint and link steps for them with one [gear_train] "
+            f"(the tooth counts in the order they mesh, the module, the face "
+            f"thickness), and write no fillet after it. Composed by hand, "
+            f"every one of the 15 composed gear plans on record got a "
+            f"different piece wrong.",
+            blocking=True))
     if len(links) < len(gears) - 1:
         findings.append(Finding(
             "D5",
@@ -1966,9 +1999,11 @@ def _gear_feature_findings(plan: dict | None,
         f"the spec lists {wanted} gear(s) and the plan builds {built} with "
         f"[spur_gear]. A gear is a [spur_gear] step — a revolved or extruded "
         f"disc has no teeth, and a gear joined into its base cannot turn. "
-        f"Build each gear with [spur_gear] (axle_into the frame, mesh_with "
-        f"the gear it meshes with), file each as its own part, [joint] each "
-        f"revolute at_gear, and [motion_link] each meshing pair.",
+        f"Gears that mesh on one plate are ONE [gear_train] step, which "
+        f"builds the plate, the gears, their parts, joints and links. Only "
+        f"gears on separate frames are composed: [spur_gear] each (axle_into "
+        f"its frame, mesh_with its partner), file it, [joint] it revolute "
+        f"at_gear, and [motion_link] each meshing pair.",
         blocking=True)]
 
 

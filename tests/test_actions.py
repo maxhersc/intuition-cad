@@ -8948,8 +8948,39 @@ _train = ["1. [extrude_rectangle] 'Plate' 150 x 130 x 4",
           "11. [joint] 'J3' revolute at_gear 'G3'",
           "12. [motion_link] 'Mesh12' J1 to J2",
           "13. [motion_link] 'Mesh23' J2 to J3"]
-check("a complete train is silent", not design_checks._gear_train_findings(
-    {"steps": _train}))
+check("a complete COMPOSED train carries only the [gear_train] pointer", [
+    f.text[:38] for f in design_checks._gear_train_findings({"steps": _train})]
+    == ["steps 2-4 compose a gear train by hand"],
+    [f.text[:60] for f in design_checks._gear_train_findings({"steps": _train})])
+
+# 20260923_185027: fifteen composed gear plans on record, each with a
+# different piece wrong, and the counts below taught each planner to compose
+# MORE. A train on one frame is ONE [gear_train] step.
+_ct = design_checks._gear_train_findings({"steps": _train})
+check("a train composed on one frame is BLOCKED toward [gear_train]",
+      _ct and _ct[0].blocking and "ONE [gear_train] step" in _ct[0].text
+      and "'Plate'" in _ct[0].text, [f.text[:80] for f in _ct])
+check("  ...and so is one whose gears are linked but not mesh_with'd", any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("mesh_with", "at") for ln in _train]})))
+check("  ...'axle_into the plate' names the plate, not 'the'", any(
+    "axled into 'plate'" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "axle_into the plate")
+                   for ln in _train]})))
+check("  ...but gears axled into two different frames are silent", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:1] + [
+            "2. [spur_gear] 'G1' 20 teeth, axle_into 'Plate'",
+            "3. [spur_gear] 'G2' 30 teeth, mesh_with 'G1', axle_into 'Arm'"]})))
+check("  ...and so are gears that neither mesh nor link", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("mesh_with", "at") for ln in _train[:5]]})))
+check("  ...and a plan with the [gear_train] step itself", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train + ["14. [gear_train] teeth 20,30,15"]})))
+check("  ...and it reaches check_plan as a blocking finding", any(
+    f.blocking and "compose a gear train" in f.text
+    for f in design_checks.check_plan({"steps": _train})))
 check("  ...and is not taken for a lid with nothing to turn on",
       not design_checks._pivot_findings({"steps": _train}),
       "a gear turns on the axle spur_gear builds")
@@ -8971,8 +9002,9 @@ check("a linked gear placed by hand is BLOCKED", any(
     f.blocking and "without mesh_with" in f.text
     for f in design_checks._gear_train_findings({"steps": _hand})))
 check("  ...but not when nothing links the gears",
-      not any(f.blocking for f in design_checks._gear_train_findings(
-          {"steps": [ln for ln in _hand if "motion_link" not in ln]})))
+      not any("without mesh_with" in f.text
+              for f in design_checks._gear_train_findings(
+                  {"steps": [ln for ln in _hand if "motion_link" not in ln]})))
 check("a train whose frame is not grounded is noted", any(
     "grounds a part" in f.text for f in design_checks._gear_train_findings(
         {"steps": [ln.replace(" grounded", "") for ln in _train]})))
