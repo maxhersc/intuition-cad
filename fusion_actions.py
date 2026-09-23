@@ -1140,6 +1140,21 @@ def _gear_of(body):
     return None
 
 
+def _every_body():
+    # The root's bodies AND every filed part's, as proxies in assembly space.
+    # A gear filed into a part is not in root.bRepBodies, so a check that
+    # looked only there let a rebuild build a SECOND 'Gear1' straight through
+    # the first — which is what a reviewer asking to "create gear 1" on a
+    # finished train asks for.
+    out = list(root.bRepBodies)
+    try:
+        for occ in root.allOccurrences:
+            out.extend(occ.bRepBodies)
+    except Exception:
+        pass
+    return out
+
+
 def _overlap_mm3(one, two):
     tbm = adsk.fusion.TemporaryBRepManager.get()
     a = tbm.copy(one)
@@ -6894,10 +6909,14 @@ if _bl < 0 or _bl > 0.25 * _m:
         f"({{0.25 * _m:.2f}} mm); 0.1-0.2 suits printed gears")
 if _bore < 0:
     raise ValueError(f"bore_dia_mm {{_bore}} cannot be negative")
-if root.bRepBodies.itemByName({body_name}) is not None:
+_same = [b for b in _every_body() if b.name == {body_name}]
+if _same:
+    _where = getattr(_same[0].assemblyContext, "name", None)
     raise ValueError(
-        f"a body named {body_name} already exists — Fusion would silently "
-        f"rename the new gear and every later step would find the old one")
+        f"a body named {body_name} already exists"
+        + (f", filed in the part {{_where}}" if _where else "")
+        + f" — building it again puts a second gear through the first. If the "
+          f"gear is there, it is built; to change it, unfile its part first")
 _cx, _cy, _phase = {center_x_mm}, {center_y_mm}, {rotation_deg}
 _partner = None
 if _mate is not None:
@@ -6949,15 +6968,16 @@ if _mate is not None:
 _cx = 0.0 if _cx is None else _cx
 _cy = 0.0 if _cy is None else _cy
 # A GEAR PLACED BY HAND IS CHECKED AGAINST EVERY GEAR ALREADY BUILT. The live
-# run 20260923_141312 stated three centres itself, 60 mm apart where meshing
-# needed 40 — so the teeth never touched and the train could not turn — and a
-# centre stated a little too close puts tooth through tooth. Either way the
-# gear built cleanly. At EXACTLY the meshing distance the placement is right
+# run 20260923_140617's plan stated every centre itself and no mesh_with, so
+# nothing would have phased the teeth — at the right distance they overlap
+# unless one gear is turned half a tooth — and a centre off by a millimetre
+# either misses the partner or runs through it, all building cleanly. At
+# EXACTLY the meshing distance the placement is right
 # and only the phase is missing, so it is taken from that gear, the same
 # arithmetic mesh_with uses; closer than the two tips reach is a collision,
 # and anything between is a train whose teeth do not meet.
 if _partner is None:
-    for _other in root.bRepBodies:
+    for _other in _every_body():
         _og = _gear_of(_other)
         if _og is None or not (_bz < _og["z_hi"] - 0.01
                                and _bz + _t > _og["z_lo"] + 0.01):
@@ -7290,8 +7310,13 @@ count_before = root.motionLinks.count
 inp = root.motionLinks.createInput(j1, j2)
 inp.motionOne = k1[1]
 inp.motionTwo = k2[1]
-inp.valueOne = adsk.core.ValueInput.createByReal(_real(k1, _v1))
-inp.valueTwo = adsk.core.ValueInput.createByReal(_real(k2, _v2))
+# AS A STRING WITH ITS UNIT, so the link's parameters read "360 deg" in the
+# state rather than "6.2831853 rad" — the inspector of the first live gear
+# train was handed radians for a ratio it had to judge. Ten significant
+# figures, because `:g`'s six turns 360 x 20/17 into 423.529 and the drive
+# check below — which is what proves the ratio — holds it to 1e-4.
+inp.valueOne = adsk.core.ValueInput.createByString(f"{{_v1:.10g}} {{k1[2]}}")
+inp.valueTwo = adsk.core.ValueInput.createByString(f"{{_v2:.10g}} {{k2[2]}}")
 inp.isReversed = (_rev == "yes") if _rev is not None else True
 link = root.motionLinks.add(inp)
 if link is None or root.motionLinks.count != count_before + 1:

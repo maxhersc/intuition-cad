@@ -1679,9 +1679,12 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             f"[joint](s): each gear needs its own revolute [joint] to the "
             f"frame, at_gear, or it has no axis to turn about.",
             blocking=False))
-    # A LATER GEAR PLACED BY THE PLAN'S OWN ARITHMETIC. 20260923_141312
-    # stated three centres 60 mm apart where meshing needed 40; the reviewer
-    # noticed on the third and last round, too late to change the plan. When
+    # A LATER GEAR PLACED BY THE PLAN'S OWN ARITHMETIC. 20260923_140617's
+    # plan stated all three centres as parameters and named no mesh_with; the
+    # reviewer objected to the missing phase on the third and last round, too
+    # late to change the plan, and the build was saved only because the
+    # BUILDER added mesh_with itself. The centres happened to be right (20,
+    # 40 and 20 teeth at 60 mm); the phase would not have been. When
     # the plan links its gears it means them to mesh, and only mesh_with
     # derives the centre and the phase — so a later gear without it is a
     # train whose teeth either miss or collide. BLOCKING on that condition,

@@ -4869,6 +4869,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
         return (
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
+            + _mechanism_block(ctx.state)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _qa_block(qa)
             + _hr("YOUR TASK")
@@ -4896,6 +4897,55 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     verdict = {**verdict, "pass": passed, "issues": issues}
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
+
+
+def _mechanism_block(state: dict | None) -> str:
+    """The assembly as the harness measured it, for the two reviewers.
+
+    20260923_140617 built a complete gear train — four parts, three revolute
+    joints, two motion links, every body listed in the state — and its
+    inspector reported that "the motion links are missing" and "the gear bodies
+    were never created", failed the part, and sent the critic to ask for all
+    three gears again. The state it was handed said otherwise line by line; an
+    assembly is a wall of state text, and an absence is the least reliable
+    thing a reviewer reads out of one.
+
+    So the facts that decide whether a mechanism exists are stated first, in a
+    few lines, from the state alone. A link is described as MEASURED because
+    [motion_link] rolls itself back unless turning its gears through 1.3 tooth
+    pitches collided nowhere. Silent when the design has no joint, so every
+    single-part run reads exactly as before.
+    """
+    state = state or {}
+    joints = state.get("joints") or []
+    if not joints:
+        return ""
+    parts = state.get("components") or []
+    links = state.get("motion_links") or []
+    grounded = [c.get("name") for c in parts if c.get("is_grounded")]
+    lines = [_hr("THE MECHANISM, AS MEASURED — read this before judging motion")]
+    lines.append(
+        f"Parts ({len(parts)}): " + ", ".join(str(c.get("name")) for c in parts)
+        + (f" — grounded: {', '.join(map(str, grounded))}" if grounded
+           else " — NONE grounded"))
+    for j in joints:
+        lines.append(f"Joint {j.get('name')}: {j.get('occurrence_one')} "
+                     f"<-{j.get('motion')}-> {j.get('occurrence_two')}")
+    for ln in links:
+        lines.append(f"Motion link {ln.get('name')}: {ln.get('joint_one')} "
+                     f"{ln.get('value_one')} <-> {ln.get('joint_two')} "
+                     f"{ln.get('value_two')}"
+                     + (" reversed" if ln.get("is_reversed") else ""))
+    if links:
+        lines.append(
+            "A motion link made by [motion_link] exists only if driving its "
+            "two gears through 1.3 tooth pitches collided nowhere, so each "
+            "link above is a MEASURED working mesh.")
+    lines.append(
+        "Bodies filed into parts appear in the state below with [part: ...] — "
+        "they exist. Do not report as missing, unbuilt or unlinked anything "
+        "this block lists; judge whether it is RIGHT.")
+    return "\n".join(lines) + "\n"
 
 
 def _approved_plan_block(ctx: PipelineContext, phase: str) -> str:
@@ -4946,6 +4996,7 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
             _instructions("critiqueAgent")
             + _intent_block(ctx, phase)
             + _approved_plan_block(ctx, phase)
+            + _mechanism_block(ctx.state)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
             + _qa_block(qa)

@@ -1312,6 +1312,14 @@ def format_state_for_prompt(state: dict | None) -> str:
             # everything else in this section already uses.
             label = c.get("name") or c.get("component_name") or "?"
             lines.append(f"  • {label}: " + ", ".join(bits))
+        # AN ASSEMBLY WITH NOTHING GROUNDED FLOATS. Said only when every part
+        # could be asked and none answered yes — an older bridge that cannot
+        # report `is_grounded` must not read as a floating assembly.
+        if len(components) > 1 and all(
+                c.get("is_grounded") is False for c in components):
+            lines.append(
+                "  NO PART IS GROUNDED — the whole assembly floats; ground the "
+                "frame the others move on (make_component grounded yes)")
         if not joints:
             # The case worth naming: parts exist and nothing says how they
             # relate, which is an assembly that has been modelled and not
@@ -1379,7 +1387,13 @@ def format_state_for_prompt(state: dict | None) -> str:
             if ends:
                 detail += (f"  {ends} LOOSE END(S) — its curves do not all "
                            f"meet, so this sketch is short of a closed loop")
-            elif ends == 0 and not s.get("profile_count"):
+            elif ends == 0 and not s.get("profile_count") \
+                    and s.get("curve_count"):
+                # ONLY WITH CURVES IN IT. A sketch holding nothing but a
+                # point — which is what every [joint] leaves in each part it
+                # connects — has no curve to close, and saying its "loops are
+                # closed but enclose nothing" told the inspector of the first
+                # live gear train that six sketches were broken.
                 detail += ("  every curve meets another, and still no profile "
                            "— the loops are closed but enclose nothing")
             areas = s.get("profile_areas_mm2")

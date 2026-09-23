@@ -9020,4 +9020,89 @@ check("a size spelled out with its unit is a number",
 check("  ...and a counting word without one is not",
       not design_checks._HAS_NUMBER.search("one considered detail"))
 
-raise SystemExit(report(min_checks=1115))
+
+section("the state the inspector reads about an assembly — 20260923_140617")
+_pt = llm.format_state_for_prompt({"sketches": [
+    {"name": "J1 point", "plane": "XY", "profile_count": 0, "curve_count": 0,
+     "open_ends": 0}]})
+check("a joint's point-only sketch is not called broken",
+      "enclose nothing" not in _pt, _pt)
+check("  ...while a sketch of closed CURVES with no profile still is",
+      "enclose nothing" in llm.format_state_for_prompt({"sketches": [
+          {"name": "S", "plane": "XY", "profile_count": 0, "curve_count": 4,
+           "open_ends": 0}]}))
+_float = llm.format_state_for_prompt({"components": [
+    {"name": "Frame:1", "body_count": 1, "is_grounded": False},
+    {"name": "Gear1:1", "body_count": 1, "is_grounded": False}]})
+check("an assembly with nothing grounded says it floats",
+      "NO PART IS GROUNDED" in _float, _float)
+check("  ...but not when one part is grounded",
+      "NO PART IS GROUNDED" not in llm.format_state_for_prompt(
+          {"components": [{"name": "Frame:1", "is_grounded": True},
+                          {"name": "Gear1:1", "is_grounded": False}]}))
+check("  ...nor when the bridge cannot say",
+      "NO PART IS GROUNDED" not in llm.format_state_for_prompt(
+          {"components": [{"name": "Frame:1"}, {"name": "Gear1:1"}]}))
+check("a motion link states its values with their unit, not in radians",
+      'createByString(f"{_v1:.10g} {k1[2]}")' in _safe_render("motion_link"))
+
+
+section("the reviewers are told the mechanism first — 20260923_140617")
+# Its inspector reported "the motion links are missing" and "the gear bodies
+# were never created" about a complete train whose state listed all of them.
+_mech_state = {
+    "components": [{"name": "Frame:1", "is_grounded": True},
+                   {"name": "Gear1:1", "is_grounded": False},
+                   {"name": "Gear2:1", "is_grounded": False}],
+    "joints": [{"name": "J1", "motion": "revolute",
+                "occurrence_one": "Gear1:1", "occurrence_two": "Frame:1"},
+               {"name": "J2", "motion": "revolute",
+                "occurrence_one": "Gear2:1", "occurrence_two": "Frame:1"}],
+    "motion_links": [{"name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
+                      "value_one": "360 deg", "value_two": "240 deg",
+                      "is_reversed": True}]}
+_mb = _pl._mechanism_block(_mech_state)
+check("the block names every part, joint and link",
+      all(t in _mb for t in ("Gear2:1", "J2", "Mesh12", "240 deg",
+                             "grounded: Frame:1")), _mb)
+check("  ...calls each link a MEASURED mesh", "MEASURED working mesh" in _mb)
+check("  ...and says when nothing is grounded", "NONE grounded" in
+      _pl._mechanism_block({**_mech_state, "components": [
+          {**c, "is_grounded": False} for c in _mech_state["components"]]}))
+check("a design with no joint gets no block at all",
+      _pl._mechanism_block({"bodies": [{"name": "Mug"}]}) == "")
+
+
+def _review_prompts(state):
+    """The prompts the REAL stage_analysis and stage_critique send."""
+    seen = {}
+    saved = (_pl.run_stage_with_pause, _pl.review_image)
+
+    def fake(agent, build, **kw):
+        seen[agent] = build([])
+        return {"pass": True, "issues": [], "fixes": []}
+    _pl.run_stage_with_pause, _pl.review_image = fake, (lambda *a, **k: None)
+    try:
+        ctx = _pl.PipelineContext(brief="a gear train")
+        ctx.state, ctx.state_text = state, "STATE"
+        ctx.refresh_state = lambda: None
+        ctx.plan = {"steps": [], "parameters": [], "design_intent": {}}
+        _pl.stage_analysis(ctx, "geometry", lambda *a, **k: None)
+        try:
+            _pl.stage_critique(ctx, "geometry", ["x"], lambda *a, **k: None)
+        except Exception:
+            pass
+    finally:
+        _pl.run_stage_with_pause, _pl.review_image = saved
+    return seen
+
+
+_rp = _review_prompts(_mech_state)
+for _agent in ("analysisAgent", "critiqueAgent"):
+    _text = _rp.get(_agent, "")
+    check(f"{_agent} is handed the mechanism, ahead of the state",
+          "THE MECHANISM, AS MEASURED" in _text
+          and _text.index("THE MECHANISM") < _text.index("CURRENT FUSION"),
+          "the call site, not just the function")
+
+raise SystemExit(report(min_checks=1125))
