@@ -9108,4 +9108,89 @@ for _agent in ("analysisAgent", "critiqueAgent"):
           and _text.index("THE MECHANISM") < _text.index("CURRENT FUSION"),
           "the call site, not just the function")
 
-raise SystemExit(report(min_checks=1125))
+
+section("a gear stays a gear — 20260923_155029")
+# The reviewer asked to fuse the axle; the builder combined Gear1 INTO the
+# plate, and a gear fused to its frame cannot turn.
+_sk = [{"name": "Gear1 gear outline"}, {"name": "Gear2 gear outline"}]
+_eaten = design_checks._consumed_gear_findings(
+    {"bodies": [{"name": "BasePlate"}, {"name": "Gear2"}], "sketches": _sk})
+check("a built gear joined into another body is BLOCKED",
+      _eaten and _eaten[0].blocking and "['Gear1']" in _eaten[0].text,
+      [f.text[:80] for f in _eaten])
+check("  ...silent while every gear is still its own body",
+      not design_checks._consumed_gear_findings(
+          {"bodies": [{"name": "Gear1"}, {"name": "Gear2"}], "sketches": _sk}))
+check("  ...silent with no gear built at all",
+      not design_checks._consumed_gear_findings(
+          {"bodies": [], "sketches": [{"name": "Sketch1"}]}))
+check("  ...and WIRED into check_geometry", any(
+    "fused to anything cannot turn" in f.text for f in design_checks.
+    check_geometry({"steps": []}, {"bodies": [{"name": "BasePlate"}],
+                                   "sketches": _sk})))
+check("spur_gear names its sketch the way the check reads it",
+      '" gear outline"' in _safe_render("spur_gear"))
+
+_drill = ["1. [extrude_rectangle] 'Plate'",
+          "2. [hole] Cut a clearance hole for gear1 axle through the plate",
+          "3. [spur_gear] 'G1' axle_into 'Plate'",
+          "4. [spur_gear] 'G2' mesh_with 'G1', axle_into 'Plate'"]
+check("an axle hole under a gear that builds its own axle is BLOCKED", any(
+    f.blocking and "axle holes" in f.text
+    for f in design_checks._gear_train_findings({"steps": _drill})))
+check("  ...but a mounting hole is not", not any(
+    "axle holes" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [_drill[0], "2. [hole] M4 mounting holes in the corners"]
+         + _drill[2:]})))
+check("  ...nor an axle hole when the gears do not use axle_into", not any(
+    "axle holes" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "bore 5") for ln in _drill]})))
+
+
+class _GAttr:
+    def __init__(self, v):
+        self.value = v
+
+
+class _GAttrs:
+    def __init__(self, gear):
+        self.gear = gear
+
+    def itemByName(self, group, key):
+        return _GAttr("1.0") if self.gear else None
+
+
+class _GBody:
+    def __init__(self, name, gear):
+        self.name, self.attributes, self.nativeObject = name, _GAttrs(gear), None
+
+
+class _GBodies:
+    def __init__(self, bodies):
+        self.bodies = {b.name: b for b in bodies}
+
+    def itemByName(self, n):
+        return self.bodies.get(n)
+
+
+def _combine(target_gear, tool_gear):
+    root = types.SimpleNamespace(bRepBodies=_GBodies(
+        [_GBody("T", target_gear), _GBody("K", tool_gear)]))
+    code = fusion_actions.render(fusion_actions.get("combine"), {
+        "target_body": "T", "tool_body": "K", "operation": "join"})
+    try:
+        exec(code, {"root": root, "adsk": None, "math": math})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:
+        return f"REACHED FUSION {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+check("combine refuses to join a gear into a plate",
+      "never turn" in _combine(False, True))
+check("  ...but joins a plate's boss into it, and a gear into a gear",
+      _combine(True, False).startswith("REACHED FUSION")
+      and _combine(True, True).startswith("REACHED FUSION"))
+
+raise SystemExit(report(min_checks=1135))

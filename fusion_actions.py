@@ -3452,6 +3452,7 @@ if after >= before:
                  required=False, default=None),
         ),
         template='''\
+''' + GEAR_READ_FN + '''\
 op = {operation}
 result_name = {result_name}
 # Compared as NAMES, before either lookup, and NOT as fetched objects.
@@ -3477,6 +3478,17 @@ if target is None or tool is None:
         f"combine needs two EXISTING bodies; the design holds {{have}}. "
         f"If there is only one, a previous step already joined them and "
         f"there is nothing left to combine.")
+# A GEAR JOINED INTO ANYTHING BUT ANOTHER GEAR CANNOT TURN. 20260923_155029's
+# builder combined Gear1 into the plate "per review note" — the gate's reviewer
+# had asked to fuse the axle — and a finished gear became part of its frame.
+# A gear's axle comes from spur_gear's `axle_into`; a compound gear (two gears
+# on one hub) is the one join that keeps it turning, so that stays allowed.
+if op == "join" and _gear_of(tool) is not None and _gear_of(target) is None:
+    raise ValueError(
+        f"{tool_body} is a gear, and joining it into {target_body} fuses it to "
+        f"something that does not turn with it — the gear can then never "
+        f"turn. A gear turns on the axle spur_gear's axle_into stands in the "
+        f"frame; file the gear as its own part and joint it revolute instead")
 # The tools MUST be an ObjectCollection. A bare body is answered with a SWIG
 # overload dump that names two C++ prototypes and not the mistake.
 tools = adsk.core.ObjectCollection.create()
@@ -7058,7 +7070,7 @@ if _bz:
 else:
     _plane = root.xYConstructionPlane
 sk = root.sketches.add(_plane)
-sk.name = {body_name} + " outline"
+sk.name = {body_name} + " gear outline"
 poly(sk, _pts)
 inp = root.features.extrudeFeatures.createInput(
     profile_of(sk), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
@@ -7145,10 +7157,20 @@ if _axle is not None:
                                            _PC.PointOnPointContainment)
 
     if not _solid_at(_fbot + 0.01):
+        _over = (fb.minPoint.x * 10 < _cx < fb.maxPoint.x * 10
+                 and fb.minPoint.y * 10 < _cy < fb.maxPoint.y * 10)
+        # TWO DIFFERENT MISTAKES, and 20260923_155029 got the wrong message:
+        # its plan had DRILLED an axle hole at the gear's centre, so the centre
+        # was over the plate and there was no plate under it.
         raise ValueError(
-            f"the gear's centre ({{_cx:.2f}}, {{_cy:.2f}}) is not over "
-            f"{{_axle}}, so its axle would stand on nothing — make the frame "
-            f"cover every gear centre")
+            (f"{{_axle}} has a HOLE at this gear's centre ({{_cx:.2f}}, "
+             f"{{_cy:.2f}}). axle_into IS the axle — it is fused into solid "
+             f"frame there, so the frame must not be drilled at a gear's "
+             f"centre. Build the gear on frame with no hole under it"
+             if _over else
+             f"the gear's centre ({{_cx:.2f}}, {{_cy:.2f}}) is not over "
+             f"{{_axle}}, so its axle would stand on nothing — make the frame "
+             f"cover every gear centre"))
     if _solid_at(_bz - 0.2):
         raise ValueError(
             f"{{_axle}} is solid at z {{_bz - 0.2:.2f}} under the gear's "

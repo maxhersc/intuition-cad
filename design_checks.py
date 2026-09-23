@@ -1715,6 +1715,24 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             "no [make_component] step grounds a part, so the whole train "
             "floats. File the frame the gears turn on with grounded yes.",
             blocking=False))
+    # AN AXLE HOLE DRILLED UNDER A GEAR THAT BUILDS ITS OWN AXLE.
+    # 20260923_155029's reviewer asked for "a hole in the base plate for each
+    # gear axle"; the plan drilled three, and `axle_into` — which fuses the
+    # axle INTO solid frame at the gear's centre — then had nothing to stand
+    # on. BLOCKING: the two steps cannot both run, and the plan says so in
+    # its own markers and its own word for what the hole is for.
+    if any("axle_into" in lines[i - 1] for i in gears):
+        drilled = [i for i, a in enumerate(performs, start=1)
+                   if a in ("hole", "face_pocket", "counterbore")
+                   and re.search(r"\baxle", lines[i - 1], re.I)]
+        if drilled:
+            findings.append(Finding(
+                "D5",
+                f"step {drilled[0]} drills a hole for a gear's axle, and the "
+                f"gears build their own axles with axle_into — FUSED into "
+                f"solid frame at each gear's centre. Drop the axle holes: the "
+                f"axle is the bearing, the gear's bore turns on it.",
+                blocking=True))
     early = [i for i in links if sum(1 for j in joints if j < i) < 2]
     if early:
         findings.append(Finding(
@@ -4813,6 +4831,7 @@ def check_geometry(plan: dict | None, state: dict | None,
 
     findings += _finishing_findings(state)
     findings += _body_count_findings(bodies, plan, requirements)
+    findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _cavity_volume_findings(bodies, plan, fam, intent, state)
     findings += _stance_findings(bodies, fam, intent)
@@ -5247,6 +5266,42 @@ def _finishing_findings(state: dict) -> list[Finding]:
         f"No fillet or chamfer feature anywhere in the {len(timeline)}-entry "
         f"timeline — the part is sharp on every edge. The finishing pass was "
         f"either skipped or it failed and was abandoned.",
+        blocking=True)]
+
+
+def _consumed_gear_findings(state: dict | None) -> list[Finding]:
+    """A gear that was built and no longer exists as a body of its own.
+
+    `spur_gear` names each gear's sketch "<body> gear outline", so a sketch
+    of that name in the design proves the gear WAS built; a state with no
+    body of that name anywhere — root or filed part — means a later step
+    joined it into something else. 20260923_155029's builder combined Gear1
+    into its plate "per review note", and a gear fused to its frame cannot
+    turn. Nothing else sees it: the plate's volume simply grows.
+
+    MEASURED from the state alone, so it cannot be wrong about the fact; a
+    gear deliberately joined into another GEAR (a compound gear on one hub)
+    leaves no body of its old name either, and is reported too — BLOCKING
+    anyway, because `combine` refuses every other join of a gear and a
+    compound gear this system has never been asked for.
+    """
+    state = state or {}
+    names = {str(b.get("name")) for b in state.get("bodies") or []}
+    built = []
+    for sk in state.get("sketches") or []:
+        name = str(sk.get("name") or "")
+        if name.endswith(" gear outline"):
+            built.append(name[: -len(" gear outline")])
+    gone = [g for g in built if g not in names]
+    if not gone:
+        return []
+    return [Finding(
+        "D5",
+        f"gear(s) {gone} were built (their outline sketches are in the "
+        f"design) and no body of that name remains — a later step joined "
+        f"them into another body, and a gear fused to anything cannot turn. "
+        f"A gear turns on the axle axle_into stood in the frame: rebuild it "
+        f"as its own body, file it as its own part and joint it revolute.",
         blocking=True)]
 
 
