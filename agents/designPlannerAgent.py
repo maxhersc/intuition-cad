@@ -233,9 +233,11 @@ MODELING ORDER (follow this sequence)
    The same goes for the features the OBJECT requires whether the spec lists
    them or not — see DEFINING FEATURES ARE NOT OPTIONAL. A mug plan with no
    handle step is a plan for a cylinder.
-   A feature of type "gear" is a [spur_gear] step and its own PART — never a
-   revolved or extruded disc, and never joined into the plate it turns on: a
-   disc has no teeth and a fused gear cannot turn. THE HARNESS COUNTS THIS.
+   Gears that mesh on a plate are ONE [gear_train] step, which builds the
+   plate, the gears, their axles, parts, joints and links. Otherwise a feature
+   of type "gear" is a [spur_gear] step and its own PART — never a revolved or
+   extruded disc, and never joined into the plate it turns on: a disc has no
+   teeth and a fused gear cannot turn. THE HARNESS COUNTS THIS.
 1. PARAMETERS first. Every dimension the spec names, plus every dimension your
    design intent implies, becomes a user parameter (name, value in mm,
    description) so the model stays parametric. Derive dependent dimensions
@@ -269,11 +271,11 @@ MODELING ORDER (follow this sequence)
    [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
-   PARTS THAT DRIVE EACH OTHER — meshing gears, a rack and pinion — are one
-   [joint] per moving part to the frame and then one [motion_link] per
-   meshing pair, after the joints it ties. A gear is a [spur_gear] step with
-   axle_into the frame; every gear after the first names mesh_with and
-   mesh_angle_deg and NO centre — see JOINTS THAT MOVE TOGETHER.
+   PARTS THAT DRIVE EACH OTHER — a gear train on a plate is ONE [gear_train]
+   step and needs no filing, joint or link steps of its own. Composed by hand
+   (a rack and pinion, gears on separate frames) it is one [joint] per moving
+   part to the frame and then one [motion_link] per meshing pair, after the
+   joints it ties — see JOINTS THAT MOVE TOGETHER.
 
 Do NOT plan materials — a later stage chooses and applies them.
 

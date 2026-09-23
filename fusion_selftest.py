@@ -252,7 +252,7 @@ GEAR_DRIVE_TAIL = """    import math as _math
                               adsk.fusion.BooleanTypes.IntersectionBooleanType)
         return _x.volume * 1000.0
 
-    _j1, _j2, _j3 = _jt('J1'), _jt('J2'), _jt('J3')
+    _j1, _j2, _j3 = _jt('@J1@'), _jt('@J2@'), _jt('@J3@')
     _err = 0.0
     _worst = 0.0
     for _d in (4.5, 9.0, 13.5, 27.0, 90.0, 200.0):
@@ -260,22 +260,46 @@ GEAR_DRIVE_TAIL = """    import math as _math
         _r2 = _math.degrees(_j2.jointMotion.rotationValue)
         _r3 = _math.degrees(_j3.jointMotion.rotationValue)
         _err = max(_err, abs(_r2 + _d * 20.0 / 30.0), abs(_r3 - _d * 20.0 / 15.0))
-        _worst = max(_worst, _ov('G1', 'G2'), _ov('G2', 'G3'))
+        _worst = max(_worst, _ov('@G1@', '@G2@'), _ov('@G2@', '@G3@'))
     print('GEAR_RATIO_ERR %.6f' % _err)
     # THE TOLERANCE A MOVING PART NEEDS, measured by Fusion rather than by
     # the action that made it: the smallest distance from each gear to the
     # frame (its plate, and the axle through its bore) at the last angle.
     _gap = min(app.measureManager.measureMinimumDistance(
-        _body(_g), _body('Plate')).value * 10.0 for _g in ('G1', 'G2', 'G3'))
+        _body(_g), _body('@FRAME@')).value * 10.0
+        for _g in ('@G1@', '@G2@', '@G3@'))
     print('GEAR_MIN_GAP %.4f' % _gap)
     print('GEAR_OVERLAP %.4f' % _worst)
-    _l = root.motionLinks.itemByName('Mesh12')
+    _l = root.motionLinks.itemByName('@L12@')
     _l.isReversed = not _l.isReversed
     _j1.jointMotion.rotationValue = _math.radians(4.5)
-    print('GEAR_FLIPPED_OVERLAP %.4f' % _ov('G1', 'G2'))
+    print('GEAR_FLIPPED_OVERLAP %.4f' % _ov('@G1@', '@G2@'))
     _l.isReversed = not _l.isReversed
     _j1.jointMotion.rotationValue = 0.0
 """
+
+
+#: The same train in ONE step. Its names are the macro's own: Gear1..3 on
+#: GearFrame, joints "<gear> axle", links "<a>-<b> mesh".
+GEAR_TRAIN_MACRO = [
+    ("gear_train", {"teeth": "20,30,15", "module_mm": 2, "angles_deg": "0,60"}),
+]
+
+#: What the drive tail reads in each build.
+GEAR_NAMES_COMPOSED = {"@J1@": "J1", "@J2@": "J2", "@J3@": "J3",
+                       "@G1@": "G1", "@G2@": "G2", "@G3@": "G3",
+                       "@FRAME@": "Plate", "@L12@": "Mesh12"}
+GEAR_NAMES_MACRO = {"@J1@": "Gear1 axle", "@J2@": "Gear2 axle",
+                    "@J3@": "Gear3 axle", "@G1@": "Gear1", "@G2@": "Gear2",
+                    "@G3@": "Gear3", "@FRAME@": "GearFrame",
+                    "@L12@": "Gear1-Gear2 mesh"}
+
+
+def gear_drive_tail(names):
+    out = GEAR_DRIVE_TAIL
+    for key, value in names.items():
+        out = out.replace(key, value)
+    return out
 
 
 CATALOG_GROUPS = [
@@ -722,6 +746,12 @@ CATALOG_GROUPS = [
     # they collide. `check_gear_train` below then DRIVES the whole train.
     ("a gear train: three meshing gears, jointed, linked", 0,
      GEAR_TRAIN_STEPS, {"components": 4, "joints": 3, "component_bodies": 4,
+                        "motion_links": 2}),
+    # THE SAME TRAIN IN ONE STEP: `gear_train` expands into the actions the
+    # group above composes by hand, in one bridge request, and sizes its own
+    # plate under the gears. The same five counts, from one catalog call.
+    ("a gear train in one step: gear_train", 0,
+     GEAR_TRAIN_MACRO, {"components": 4, "joints": 3, "component_bodies": 4,
                         "motion_links": 2}),
     # ONE loose body and NO parts, which is the whole assertion: this group
     # files a part and then takes it apart again, so a correct run ends with
@@ -1382,16 +1412,23 @@ def check_gear_train() -> None:
     than silence.
     """
     llm.console.print("\n[bold]A gear train turns together[/]")
-    script = catalog_script(GEAR_TRAIN_STEPS)
+    for label, steps, names in (
+            ("composed", GEAR_TRAIN_STEPS, GEAR_NAMES_COMPOSED),
+            ("gear_train", GEAR_TRAIN_MACRO, GEAR_NAMES_MACRO)):
+        _drive_gear_train(label, steps, names)
+
+
+def _drive_gear_train(label, steps, names) -> None:
+    script = catalog_script(steps)
     script = script.replace("    print('BODIES '",
-                            GEAR_DRIVE_TAIL + "    print('BODIES '")
-    ok, response = run(script, "gear train: build and drive it")
+                            gear_drive_tail(names) + "    print('BODIES '")
+    ok, response = run(script, f"gear train ({label}): build and drive it")
     if not ok:
         return
     out = response.get("stdout", "")
     failed = [ln for ln in out.splitlines() if ln.startswith("ACTION FAIL")]
     if failed:
-        record(FAIL, "the gear train did not build", failed[0][:150])
+        record(FAIL, f"{label}: the gear train did not build", failed[0][:150])
         return
 
     def _num(tag):
@@ -1406,21 +1443,21 @@ def check_gear_train() -> None:
                         _num("GEAR_FLIPPED_OVERLAP"))
     gap = _num("GEAR_MIN_GAP")
     if err is None or ov is None or flipped is None:
-        record(FAIL, "the gear train could not be driven",
+        record(FAIL, f"{label}: the gear train could not be driven",
                "no GEAR_* lines — the joints or the links were not found")
         return
     record(PASS if err < 1e-3 else FAIL,
-           "driving the first gear turns the second -2/3 and the third +4/3",
+           f"{label}: driving the first gear turns the second -2/3 and the third +4/3",
            f"worst error {err:.6f} deg")
     record(PASS if ov <= 0.01 else FAIL,
-           "the teeth never touch, turned through 200 deg",
+           f"{label}: the teeth never touch, turned through 200 deg",
            f"worst overlap {ov:.4f} mm3")
     record(PASS if gap is not None and gap >= 0.3 else FAIL,
-           "every gear runs clear of its frame, though stated flush on it",
+           f"{label}: every gear runs clear of its frame, though stated flush on it",
            f"smallest gear-to-frame distance {gap} mm (0.35 is the axle's "
            f"own fit; 0 is a gear printed welded to its plate)")
     record(PASS if flipped > 1.0 else FAIL,
-           "  ...and DO collide with a link reversed, so that is evidence",
+           f"{label}:   ...and DO collide with a link reversed, so that is evidence",
            f"{flipped:.2f} mm3 at a quarter pitch"
            + ("" if flipped > 1.0 else "  ← the overlap measurement is blind"))
 

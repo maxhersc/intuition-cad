@@ -3698,7 +3698,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-eight: `user_parameters`, `revolve_profile`,
+  holds thirty-nine: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3706,7 +3706,8 @@ be true and so "succeeded" having done nothing.
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`.
+  `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
+  `gear_train`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
@@ -12344,6 +12345,43 @@ second gear through the first. The state text also stopped misleading: a
 joint's point-only sketch no longer reads as "loops closed but enclosing
 nothing", an assembly with nothing grounded says so, and link values print
 in degrees. The run was stopped during the rebuild.
+
+**`20260923_155029`** — the gate's reviewer asked for "a hole in the base plate
+for each gear axle", then for the axle to be joined to the plate as a press
+fit. The plan drilled three holes; `axle_into` then found no plate under the
+gear's centre and said the centre was "not over" the plate (it was — over a
+hole); and the builder, following the carried-forward review note, COMBINED
+Gear1 INTO the plate. A gear fused to its frame cannot turn and nothing saw it:
+the plate's volume simply grew. Four fixes: `combine` refuses to join a gear
+into anything but another gear; `_consumed_gear_findings` BLOCKS a state in
+which a gear's sketch (`<name> gear outline`) exists and no body of that name
+does; the gate BLOCKS a `[hole]` drilled for an axle under gears that build
+their own; and the `axle_into` message tells a drilled hole from a centre off
+the frame. The knowledge and the action's note now say plainly that the axle is
+fused INTO the frame and runs CLEAR through the gear, and is the whole bearing.
+
+### A moving part never touches what it moves over
+
+Reported from the render of `20260923_140617`: the top of the plate touched
+the bottom of the gears. Its plan stood them at `base_z = base_thickness` — the
+natural reading of "on the plate" — and `axle_into` looked for material only
+under the gear's CENTRE, where the plan happened to have pocketed a Ø6 recess,
+so a gear lying flush on the plate built cleanly.
+
+`spur_gear` now keeps `running_clearance_mm` (0.5, the free-running fit
+rounded up) to its `axle_into` frame. The frame's highest point anywhere under
+the gear is found by intersecting the frame with a cylinder the size of the tip
+circle, so a boss or a raised pad under the teeth counts as well as the plate's
+top. A gear stated less than the clearance above it is LIFTED — by up to 3 mm,
+which is the plan meaning "on the plate" — and says so; anything deeper is a
+gear buried in its frame and is refused with the height to use. The gap is then
+PROVED rather than assumed: a copy of the built gear moved down by the
+clearance must intersect nothing. Measured live on 2705.1.15 with gears stated
+flush on a 4 mm plate: both lifted to z 4.50, and Fusion's own
+`measureMinimumDistance` from each gear to its frame reads 0.35 mm — the
+axle's radial fit, the tightest gap anywhere — where it read 0 before.
+`fusion_selftest.py`'s gear train now states its gears flush on purpose and
+requires that distance to be at least 0.3.
 
 ## Conventions & workflow
 

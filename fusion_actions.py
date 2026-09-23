@@ -138,6 +138,12 @@ class Action:
     #: What the design should look like afterwards, for the builder to verify.
     expect: str = ""
     tags: tuple[str, ...] = field(default_factory=tuple)
+    #: A MACRO: given the slot values as Python values, the list of
+    #: (action_id, args) it stands for. The rendered script is those actions'
+    #: own templates run in order in ONE bridge request, so the add-in rolls
+    #: the whole of it back if any piece raises, and every piece keeps the
+    #: outcome guards it was proved with. `template` is unused when set.
+    expand: object = None
 
     def slot(self, name: str) -> Slot | None:
         return next((s for s in self.slots if s.name == name), None)
@@ -298,6 +304,26 @@ def render(action: Action, args: dict) -> str:
             values[slot.name] = repr(slot.default)
     if missing:
         raise ActionError(f"`{action.id}` is missing: " + "; ".join(missing))
+
+    if action.expand is not None:
+        import ast as _ast
+        raw = {k: _ast.literal_eval(v) for k, v in values.items()}
+        steps = action.expand(raw)
+        parts = []
+        for index, (sub_id, sub_args) in enumerate(steps, start=1):
+            sub = get(sub_id)
+            if sub is None or sub.expand is not None:
+                raise ActionError(
+                    f"`{action.id}` expanded to `{sub_id}`, which is not a "
+                    f"plain catalog action. This is a catalog bug.")
+            try:
+                body = render(sub, sub_args)
+            except ActionError as exc:
+                raise ActionError(
+                    f"`{action.id}` part {index} ({sub_id}): {exc}") from None
+            parts.append(f"print('── {action.id} {index}/{len(steps)}: "
+                         f"{sub_id}')\n" + body)
+        return "\n".join(parts)
 
     try:
         return action.template.format(**values)
@@ -1165,6 +1191,106 @@ def _overlap_mm3(one, two):
     except Exception:
         return 0.0
 """
+
+
+def _expand_gear_train(a: dict) -> list:
+    """The catalog steps a `gear_train` stands for, with its layout checked.
+
+    Every number a plan used to get wrong is derived here once: each centre
+    from the one before at m(z1+z2)/2, the frame from the union of every tip
+    circle plus a margin, the gears' height from the frame's top (each gear
+    then lifts itself to its running clearance), one joint per gear and one
+    link per meshing pair. Three live runs composed this by hand and each got
+    a different piece of the layout wrong — the `hinge` argument, met again.
+    Refused BEFORE Fusion is touched: a tooth count that is not a whole
+    number, a list of angles of the wrong length, and two gears that do not
+    mesh but would still run into each other.
+    """
+    import math as _m
+    try:
+        teeth = [float(t) for t in str(a["teeth"]).split(",") if t.strip()]
+    except ValueError:
+        raise ActionError("`teeth` must be whole numbers, e.g. 20,30,40") from None
+    if len(teeth) < 2 or any(t != int(t) or t < 10 for t in teeth):
+        raise ActionError(
+            f"`teeth` needs two or more whole numbers of at least 10 — one per "
+            f"gear, in the order they mesh; got {a['teeth']!r}")
+    teeth = [int(t) for t in teeth]
+    angles = ([float(x) for x in str(a["angles_deg"]).split(",") if x.strip()]
+              if a.get("angles_deg") is not None else [0.0] * (len(teeth) - 1))
+    if len(angles) != len(teeth) - 1:
+        raise ActionError(
+            f"`angles_deg` gives the direction from each gear to the next, so "
+            f"{len(teeth)} gears take {len(teeth) - 1} angles; got {len(angles)}")
+    m, thick = float(a["module_mm"]), float(a["thickness_mm"])
+    prefix = a["name_prefix"]
+    names = [f"{prefix}{i}" for i in range(1, len(teeth) + 1)]
+    cx, cy = float(a["center_x_mm"]), float(a["center_y_mm"])
+    centres = [(cx, cy)]
+    for i, ang in enumerate(angles):
+        d = m * (teeth[i] + teeth[i + 1]) / 2.0
+        px, py = centres[-1]
+        centres.append((px + d * _m.cos(_m.radians(ang)),
+                        py + d * _m.sin(_m.radians(ang))))
+    tips = [m * (z / 2.0 + 1.0) for z in teeth]
+    for i in range(len(teeth)):
+        for j in range(i + 2, len(teeth)):
+            gap = _m.dist(centres[i], centres[j])
+            if gap < tips[i] + tips[j] + 1.0:
+                raise ActionError(
+                    f"{names[i]} and {names[j]} do not mesh and would run "
+                    f"into each other ({gap:.1f} mm apart, tips reach "
+                    f"{tips[i] + tips[j]:.1f}) — turn `angles_deg` so the "
+                    f"train does not fold back on itself")
+    frame = a.get("frame_body")
+    steps = []
+    if frame is None:
+        frame = f"{prefix}Frame"
+        margin = max(5.0, 2.0 * m)
+        x0 = min(c[0] - r for c, r in zip(centres, tips)) - margin
+        x1 = max(c[0] + r for c, r in zip(centres, tips)) + margin
+        y0 = min(c[1] - r for c, r in zip(centres, tips)) - margin
+        y1 = max(c[1] + r for c, r in zip(centres, tips)) + margin
+        t = float(a["frame_thickness_mm"])
+        steps.append(("extrude_rectangle", {
+            "body_name": frame, "length_mm": round(x1 - x0, 3),
+            "width_mm": round(y1 - y0, 3), "height_mm": t,
+            "center_x_mm": round((x0 + x1) / 2, 3),
+            "center_y_mm": round((y0 + y1) / 2, 3)}))
+        base_z = t if a.get("base_z_mm") is None else float(a["base_z_mm"])
+    else:
+        if a.get("base_z_mm") is None:
+            raise ActionError(
+                "an existing frame_body needs base_z_mm — the height of its "
+                "top under the gears; the gears lift themselves to run clear")
+        base_z = float(a["base_z_mm"])
+    common = {"module_mm": m, "thickness_mm": thick,
+              "bore_dia_mm": float(a["bore_dia_mm"]), "base_z_mm": base_z,
+              "axle_into": frame,
+              "running_clearance_mm": float(a["running_clearance_mm"])}
+    steps.append(("spur_gear", {"body_name": names[0], "teeth": teeth[0],
+                                "center_x_mm": cx, "center_y_mm": cy,
+                                **common}))
+    for i in range(1, len(teeth)):
+        steps.append(("spur_gear", {"body_name": names[i], "teeth": teeth[i],
+                                    "mesh_with": names[i - 1],
+                                    "mesh_angle_deg": angles[i - 1],
+                                    **common}))
+    steps.append(("make_component", {"component_name": frame,
+                                     "body_names": frame, "grounded": "yes"}))
+    for n in names:
+        steps.append(("make_component", {"component_name": n,
+                                         "body_names": n}))
+    for n in names:
+        steps.append(("joint", {"joint_name": f"{n} axle",
+                                "component_one": n, "component_two": frame,
+                                "motion": "revolute", "at_gear": n}))
+    for i in range(1, len(names)):
+        steps.append(("motion_link", {
+            "link_name": f"{names[i - 1]}-{names[i]} mesh",
+            "joint_one": f"{names[i - 1]} axle",
+            "joint_two": f"{names[i]} axle"}))
+    return steps
 
 
 ACTIONS: tuple[Action, ...] = (
@@ -7502,6 +7628,63 @@ if gears is not None:
           f"through 1.3 pitches together with teeth overlapping at most "
           f"{{worst[link.isReversed]:.3f}} mm3")
 ''',
+    ),
+    Action(
+        id="gear_train",
+        purpose="A whole working gear train in one step: meshing gears on "
+                "axles, a plate under them, each gear its own part, jointed "
+                "and linked.",
+        planner_note="THE way to make gears that drive each other — ONE "
+                     "step, never composed from [spur_gear], [joint] and "
+                     "[motion_link] by hand. State the tooth counts in the "
+                     "order they mesh, the module and the face thickness; "
+                     "angles_deg turns the train (the direction from each "
+                     "gear to the next — leave it out for a straight line). "
+                     "It sizes a plate under every gear, stands each gear on "
+                     "its own axle with running clearance, grounds the "
+                     "plate, files every gear as a part, joints it revolute "
+                     "and links each meshing pair, and refuses a layout that "
+                     "folds back on itself. The gears are named "
+                     "<prefix>1..N and the plate <prefix>Frame; give "
+                     "frame_body and base_z_mm to use a plate the plan built "
+                     "itself. Nothing after it may edit the parts it files.",
+        expect="N gear parts and a grounded plate part, N revolute joints and "
+               "N-1 motion links, every link driven through 1.3 tooth pitches "
+               "without a collision and every gear clear of the plate",
+        tags=("body", "assembly", "mechanism"),
+        slots=(
+            Slot("teeth", "numlist",
+                 "tooth count of each gear in the order they mesh, e.g. "
+                 "20,30,40"),
+            Slot("module_mm", "mm", "tooth size, shared by every gear"),
+            Slot("thickness_mm", "mm", "face width of every gear",
+                 required=False, default=6.0),
+            Slot("angles_deg", "numlist",
+                 "direction from each gear to the next, one fewer than the "
+                 "gears; leave out for a straight line along +X",
+                 required=False, default=None),
+            Slot("bore_dia_mm", "mm", "axle hole in every gear",
+                 required=False, default=5.7),
+            Slot("center_x_mm", "coord", "X of the first gear's centre",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord", "Y of the first gear's centre",
+                 required=False, default=0.0),
+            Slot("frame_body", "name",
+                 "an existing plate to stand the gears on; leave out and one "
+                 "is sized under them", required=False, default=None),
+            Slot("frame_thickness_mm", "mm", "thickness of the plate built",
+                 required=False, default=4.0),
+            Slot("base_z_mm", "coord",
+                 "the frame's top under the gears; derived for a built plate",
+                 required=False, default=None),
+            Slot("running_clearance_mm", "coord",
+                 "gap between each gear and the plate", required=False,
+                 default=0.5),
+            Slot("name_prefix", "name", "gears are named <prefix>1..N",
+                 required=False, default="Gear"),
+        ),
+        template="",
+        expand=_expand_gear_train,
     ),
 )
 

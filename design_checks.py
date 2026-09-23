@@ -1574,7 +1574,8 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
 #: `spur_gear` is here because a gear turns on the axle it builds itself
 #: (`axle_into`), and without it every gear train — revolute joints and no
 #: hinge in sight — was reported as a lid printing loose.
-_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket", "spur_gear"})
+_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket", "spur_gear",
+                            "gear_train"})
 
 
 def _pivot_findings(plan: dict | None) -> list[Finding]:
@@ -1658,7 +1659,9 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
              if isinstance(steps, list) else [])
     performs = [fusion_actions.step_action(line) for line in lines]
     gears = [i for i, a in enumerate(performs, start=1) if a == "spur_gear"]
-    if len(gears) < 2:
+    # A [gear_train] is the whole mechanism in one step — its joints and
+    # links are its own — so there is nothing here to count against it.
+    if len(gears) < 2 or "gear_train" in performs:
         return []
     joints = [i for i, a in enumerate(performs, start=1) if a == "joint"]
     links = [i for i, a in enumerate(performs, start=1) if a == "motion_link"]
@@ -1782,6 +1785,10 @@ def _gear_feature_findings(plan: dict | None,
              if isinstance(steps, list) else [])
     built = sum(1 for line in lines
                 if fusion_actions.step_action(line) == "spur_gear")
+    # A [gear_train] step builds every gear it lists — and states its own
+    # joints and links — so a plan carrying one has built the spec's gears.
+    if any(fusion_actions.step_action(line) == "gear_train" for line in lines):
+        return []
     if built >= wanted:
         return []
     return [Finding(
@@ -3838,7 +3845,7 @@ def _moves_no_material() -> set[str]:
     extrudes a pin and bores a socket — finishing has to follow that one.
     """
     return {a.id for a in fusion_actions.ACTIONS
-            if "assembly" in a.tags
+            if "assembly" in a.tags and a.expand is None
             and not any(m in a.template for m in _MATERIAL_FEATURES)}
 
 

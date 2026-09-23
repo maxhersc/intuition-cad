@@ -881,17 +881,17 @@ check("the gear train is built and driven",
       and "teeth never touch" in healthy_out, healthy_out[-400:])
 slip_out = run_selftest("gearslip")[1]
 check("gearslip: a link carrying the wrong ratio FAILS",
-      "FAIL  driving the first gear" in slip_out, slip_out[-400:])
+      "driving the first gear turns" in slip_out and "FAIL  composed: driving" in slip_out, slip_out[-400:])
 welded_out = run_selftest("gearwelded")[1]
 check("gearwelded: a gear touching its frame FAILS",
-      "FAIL  every gear runs clear" in welded_out, welded_out[-400:])
+      "FAIL  composed: every gear runs clear" in welded_out, welded_out[-400:])
 check("  ...and a clear one passes",
-      "PASS  every gear runs clear" in run_selftest("healthy")[1])
+      "PASS  gear_train: every gear runs clear" in run_selftest("healthy")[1])
 blind_out = run_selftest("gearblind")[1]
 check("gearblind: an overlap check that never sees a collision FAILS",
       "overlap measurement is blind" in blind_out, blind_out[-400:])
 check("  ...even though every overlap it DID measure read zero",
-      "FAIL  the teeth never touch" not in blind_out,
+      "the teeth never touch" in blind_out and "FAIL  composed: the teeth" not in blind_out,
       "the zero is only evidence once the check is seen to say collide")
 
 # ── the ASSEMBLY outcome, which a body count cannot see ─────────────────────
@@ -1310,6 +1310,15 @@ def _assembly(steps) -> dict:
             joints += 1
         elif action_id == "motion_link":
             links += 1
+        elif action_id == "gear_train":
+            # The macro files every gear AND its plate, joints each gear and
+            # links each meshing pair.
+            n = len([t for t in str(args.get("teeth", "")).split(",")
+                     if t.strip()])
+            components += n + 1
+            bodies += n + 1
+            joints += n
+            links += n - 1
     return {"components": components, "joints": joints,
             "component_bodies": bodies, "motion_links": links}
 

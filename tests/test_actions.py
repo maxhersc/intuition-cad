@@ -99,6 +99,11 @@ SAMPLE = {
     "spur_gear": {"body_name": "Gear2", "module_mm": 1.5, "teeth": 24,
                   "thickness_mm": 6, "bore_dia_mm": 5.7, "base_z_mm": 5,
                   "mesh_with": "Gear1", "mesh_angle_deg": 30},
+    # Turned and off the default on every slot a sample can reach, so a
+    # template that ignored the angles or the prefix renders differently.
+    "gear_train": {"teeth": "20,30,15", "module_mm": 1.5, "thickness_mm": 5,
+                   "angles_deg": "0,60", "name_prefix": "Cog",
+                   "center_x_mm": 10},
     # Between two gears the values are DERIVED, so the sample leaves them out.
     "motion_link": {"link_name": "Mesh12", "joint_one": "J1",
                     "joint_two": "J2"},
@@ -1394,7 +1399,10 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # because these slots did not exist, so the sheet paying 449 characters to
 # stop that is the trade this bound exists to make deliberately rather than
 # silently.
-check("  ...and it is worth having", len(_straight) < 56_000,
+# Raised to 56,500 on 2026-09-23 for the index lines of three new actions —
+# spur_gear, motion_link and gear_train. The index is never trimmed, on
+# purpose: an action the builder cannot see is bounced as unknown.
+check("  ...and it is worth having", len(_straight) < 56_500,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -8611,7 +8619,9 @@ check("  ...and every action with a note has it",
 # for two new ACTIONS (spur_gear, motion_link) rather than longer notes: the
 # view is unscoped, so every action added lands here, and the gate has to see
 # them to stop inventing actions for gears.
-check("  ...and it stays within the gate's budget", len(_RV) < 27_000,
+# 28,000 on the same day for the third, gear_train, which is the action a
+# reviewer must know exists before it can stop prescribing gears piecemeal.
+check("  ...and it stays within the gate's budget", len(_RV) < 28_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")
@@ -9210,4 +9220,70 @@ check("  ...a flush gear is lifted, a buried one refused",
 check("  ...and the gap is proved by shifting a copy down and touching nothing",
       "_tb.transform(_low, _shift)" in _sg_code)
 
-raise SystemExit(report(min_checks=1140))
+
+section("gear_train — the whole mechanism in one step")
+_gt = fusion_actions._expand_gear_train({
+    "teeth": "20,30,15", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": "0,60", "bore_dia_mm": 5.7, "center_x_mm": 10.0,
+    "center_y_mm": -5.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "base_z_mm": None, "running_clearance_mm": 0.5, "name_prefix": "Cog"})
+_ids = [a for a, _ in _gt]
+check("it expands to plate, gears, parts, joints and links, in that order",
+      _ids == ["extrude_rectangle"] + ["spur_gear"] * 3
+      + ["make_component"] * 4 + ["joint"] * 3 + ["motion_link"] * 2, _ids)
+_plate = _gt[0][1]
+_x0 = _plate["center_x_mm"] - _plate["length_mm"] / 2
+_x1 = _plate["center_x_mm"] + _plate["length_mm"] / 2
+_y0 = _plate["center_y_mm"] - _plate["width_mm"] / 2
+_y1 = _plate["center_y_mm"] + _plate["width_mm"] / 2
+# centres the macro implies: 10,-5 then +50 along 0 deg, then +45 at 60 deg
+_cs = [(10.0, -5.0), (60.0, -5.0),
+       (60.0 + 45 * math.cos(math.radians(60)),
+        -5.0 + 45 * math.sin(math.radians(60)))]
+_tips = [22.0, 32.0, 17.0]
+check("the plate covers every gear's tip circle", all(
+    _x0 <= cx - r and cx + r <= _x1 and _y0 <= cy - r and cy + r <= _y1
+    for (cx, cy), r in zip(_cs, _tips)), (_x0, _x1, _y0, _y1))
+check("  ...the gears stand on its top, to be lifted to their clearance",
+      all(a["base_z_mm"] == 4.0 for i, a in _gt if i == "spur_gear"))
+check("every later gear meshes with the one before, at the stated angle",
+      [(a.get("mesh_with"), a.get("mesh_angle_deg")) for i, a in _gt
+       if i == "spur_gear"][1:] == [("Cog1", 0.0), ("Cog2", 60.0)])
+check("the plate is grounded and each gear is jointed at_gear",
+      _gt[4][1]["grounded"] == "yes" and all(
+          a["at_gear"] == a["component_one"] and a["motion"] == "revolute"
+          for i, a in _gt if i == "joint"))
+check("each meshing pair is linked, joint to joint",
+      [(a["joint_one"], a["joint_two"]) for i, a in _gt if i == "motion_link"]
+      == [("Cog1 axle", "Cog2 axle"), ("Cog2 axle", "Cog3 axle")])
+
+
+def _gt_refusal(**over):
+    args = {"teeth": "20,30,20", "module_mm": 2}
+    args.update(over)
+    try:
+        fusion_actions.render(fusion_actions.get("gear_train"), args)
+    except fusion_actions.ActionError as exc:
+        return str(exc)
+    return "RENDERED"
+
+
+check("a train that folds back onto itself is refused before Fusion",
+      "fold back" in _gt_refusal(angles_deg="0,180"))
+check("  ...and so is a wrong count of angles",
+      "take 2 angles" in _gt_refusal(angles_deg="0"))
+check("  ...and a fractional or tiny tooth count",
+      "whole numbers" in _gt_refusal(teeth="20,7"))
+check("  ...while a sound train renders", _gt_refusal() == "RENDERED")
+check("an existing frame needs its top stated",
+      "base_z_mm" in _gt_refusal(frame_body="Plate"))
+check("the rendered script is every piece's own template, in one request",
+      _safe_render("gear_train").count("── gear_train") == 13)
+check("a plan with a [gear_train] step has built the spec's gears",
+      not design_checks._gear_feature_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}, _gear_spec))
+check("  ...and needs no joint or link steps of its own",
+      not design_checks._gear_train_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}))
+
+raise SystemExit(report(min_checks=1155))

@@ -414,6 +414,12 @@ A gear train is several parts, each turning on its OWN revolute joint to the
 grounded frame, plus a MOTION LINK between each MESHING pair. Without the link
 every gear spins on its own and the teeth pass through each other; a train of
 three gears is three joints and two links.
+    A WHOLE TRAIN ON A PLATE IS ONE [gear_train] STEP: tooth counts in the
+        order they mesh, the module, the face width, and angles_deg to turn
+        it. It sizes the plate, places, phases, axles, files, joints and links
+        every gear itself — three live runs that composed those by hand each
+        got a different piece wrong. Compose from the pieces below only when
+        the gears are NOT all on one plate.
     Each gear is ONE [spur_gear] step — never teeth composed from primitives.
         Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
         4-8, a bore 0.35 per side over its axle, and axle_into the frame so
