@@ -8963,6 +8963,9 @@ check("a linked gear placed by hand is BLOCKED", any(
 check("  ...but not when nothing links the gears",
       not any(f.blocking for f in design_checks._gear_train_findings(
           {"steps": [ln for ln in _hand if "motion_link" not in ln]})))
+check("a train whose frame is not grounded is noted", any(
+    "grounds a part" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace(" grounded", "") for ln in _train]})))
 check("one gear alone is silent", not design_checks._gear_train_findings(
     {"steps": _train[:2]}))
 check("a gear train's loose gears are not blocked mid-build", not [

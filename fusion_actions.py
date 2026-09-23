@@ -4021,6 +4021,24 @@ if not names:
         f"back. An empty part is a make_component that did not take")
 before = root.bRepBodies.count
 before_names = [b.name for b in root.bRepBodies]
+# WHAT THE MECHANISM LOSES WITH THE PART. Removing the occurrence deletes
+# every joint that names it and every motion link on those joints — Fusion
+# does it without a word. 20260923_140617's rebuild unfiled its frame and a
+# finished three-gear train lost all three joints and both links. Recorded
+# BEFORE, and reported after, so the builder knows to state them again.
+# A REPORT, so it degrades to silence where the collections cannot be read.
+
+
+def _mechanism_names():
+    try:
+        return ([j.name for j in root.joints],
+                [root.motionLinks.item(i).name
+                 for i in range(root.motionLinks.count)])
+    except Exception:
+        return None
+
+
+_mech_before = _mechanism_names()
 # THE API FOR THIS IS NOT ONE CALL, AND WHICH ONE WORKS IS NOT KNOWN HERE.
 # `moveToComponent` is documented as taking an Occurrence, and the root is a
 # Component rather than an occurrence of one, so the obvious spelling may
@@ -4133,6 +4151,15 @@ if final != before + len(names) or _missing:
           "of editing this part")
 if _gone:
     print(f"{component_name} is gone; its bodies are loose in the root again")
+_mech_after = _mechanism_names()
+_lost_j = _lost_l = []
+if _mech_before is not None and _mech_after is not None:
+    _lost_j = [n for n in _mech_before[0] if n not in _mech_after[0]]
+    _lost_l = [n for n in _mech_before[1] if n not in _mech_after[1]]
+if _lost_j or _lost_l:
+    print(f"  REMOVED WITH IT: joints {{_lost_j}} and motion links "
+          f"{{_lost_l}}. The mechanism is gone until they are stated again: "
+          f"re-file the part, then re-add each [joint] and [motion_link]")
 ''',
     ),
     Action(

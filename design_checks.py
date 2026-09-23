@@ -1702,6 +1702,19 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             f"every gear after the first mesh_with (the gear it meshes with) "
             f"and mesh_angle_deg (the direction to it), and NO centre.",
             blocking=True))
+    # NOTHING GROUNDED. 20260923_140617 filed its plate without `grounded`,
+    # so the whole train floated; the inspector said so, correctly, among a
+    # list of things that were not true. Advisory: a frame held by a jig is
+    # a real design, and the mesh works either way.
+    filing = [lines[i - 1] for i, a in enumerate(performs, start=1)
+              if a == "make_component"]
+    if joints and filing and not any(re.search(r"\bground", ln, re.I)
+                                     for ln in filing):
+        findings.append(Finding(
+            "D5",
+            "no [make_component] step grounds a part, so the whole train "
+            "floats. File the frame the gears turn on with grounded yes.",
+            blocking=False))
     early = [i for i in links if sum(1 for j in joints if j < i) < 2]
     if early:
         findings.append(Finding(
