@@ -351,9 +351,15 @@ check("and nothing is recorded as a bridge error",
       not any(a[2].get("status") == "bridge_error" for a in _logged), _logged)
 
 section("the timeout message names the busy case, not only a missing add-in")
+# With no receipt from the add-in at all, which is what an add-in too old to
+# write one leaves behind. ACK_PATH is pointed at an empty directory too: on a
+# machine whose add-in watches this checkout, the real one exists.
 _saved_timeout, _saved_path = llm.RESPONSE_TIMEOUT_SECONDS, llm.RESPONSE_PATH
+_saved_ack = llm.ACK_PATH
 llm.RESPONSE_TIMEOUT_SECONDS = 0
-llm.RESPONSE_PATH = Path(tempfile.mkdtemp()) / "no_response.json"
+_empty = Path(tempfile.mkdtemp())
+llm.RESPONSE_PATH = _empty / "no_response.json"
+llm.ACK_PATH = _empty / "no_ack.json"
 try:
     llm._wait_for_response("never-answered")
     message = ""
@@ -361,6 +367,7 @@ except llm.PipelineError as exc:
     message = str(exc)
 finally:
     llm.RESPONSE_TIMEOUT_SECONDS, llm.RESPONSE_PATH = _saved_timeout, _saved_path
+    llm.ACK_PATH = _saved_ack
 check("it still says the add-in may not be running", "not running" in message, message)
 check("and says Fusion may still be busy with the script", "still busy" in message, message)
 check("or waiting on a dialog", "dialog" in message, message)

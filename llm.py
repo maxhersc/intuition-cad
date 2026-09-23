@@ -71,6 +71,12 @@ _client = None
 # ─── File paths ───────────────────────────────────────────────────────────────
 REQUEST_PATH  = Path(__file__).with_name("fusion_request.json")
 RESPONSE_PATH = Path(__file__).with_name("fusion_response.json")
+#: The add-in's receipt for a request: written when its watcher picks a
+#: request up and again when Fusion's main thread starts it. Read only on a
+#: timeout, to say which of two faults it was (see _bridge_timeout_message).
+#: An add-in too old to write it leaves it absent, and absent means "cannot
+#: tell" — never "was not picked up". Keep in sync with the add-in's ACK_PATH.
+ACK_PATH      = Path(__file__).with_name("fusion_ack.json")
 RENDER_PATH   = Path(__file__).with_name("latest_render.png")
 REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
 #: A product photo the research stage fetched off a page. Kept separate from
@@ -554,18 +560,124 @@ def _wait_for_response(request_id: str) -> dict:
                 pass
         time.sleep(0.4)
 
-    # Two different faults end here and the message has to name both, because
-    # nothing on this side can tell them apart: the add-in never saw the
-    # request, or Fusion took it and has not finished. The second is the one
-    # the record is full of (a script stuck behind a dialog nobody could see,
-    # or one throttled by macOS while Fusion sat on another Space), and the
-    # old message sent the user to check an add-in that was running fine.
-    raise PipelineError(
-        f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
-        "Either the Athena Action Runner add-in is not running (or no design is "
-        "open), or Fusion is still busy with the script, or waiting on a dialog. "
-        "Bring Fusion to the front to see which."
-    )
+    raise PipelineError(_bridge_timeout_message(request_id))
+
+
+def _read_ack() -> dict | None:
+    """The add-in's last receipt, or None when there is none to read."""
+    try:
+        ack = json.loads(ACK_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return ack if isinstance(ack, dict) and ack.get("request_id") else None
+
+
+def _pid_alive(pid) -> bool | None:
+    """Whether a process still exists; None when that cannot be asked safely.
+
+    Never on Windows: there, signal 0 is CTRL_C_EVENT, so the question would
+    interrupt the process it is asking about.
+    """
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return None
+    if os.name == "nt":
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def _installed_addin_targets() -> list[str]:
+    """The checkouts the installed add-in copies point at, read off disk.
+
+    Best-effort and read-only: the installer's own lookup, never its install.
+    What Fusion is RUNNING can still differ — the add-in reads project_path.txt
+    at import — so this is evidence, not proof.
+    """
+    try:
+        import install_action_runner_addin as installer
+        destinations, _found = installer.addin_destinations()
+        targets = [installer._current_target(d) for d in destinations if d.exists()]
+    except Exception:
+        return []
+    return [t for t in dict.fromkeys(targets) if t]
+
+
+def _ago(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds}s" if seconds < 120 else f"{seconds // 60} min"
+
+
+def _bridge_timeout_message(request_id: str) -> str:
+    """Say WHICH of the two faults that end in a timeout this one was.
+
+    The add-in never saw the request (stopped, or watching another checkout —
+    20260918_094710 was diagnosed only by reading the add-in's own log), or
+    Fusion took it and has not finished (a dialog nobody can see, or macOS
+    throttling a Fusion on another Space). The add-in's receipt separates them.
+    With no receipt at all the add-in predates it, and the message says only
+    what it always said: an enhancement, never a dependency.
+    """
+    head = f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
+    ack = _read_ack()
+    if ack is None:
+        # Two different faults end here and the message has to name both,
+        # because nothing on this side can tell them apart. The second is the
+        # one the record is full of, and the old message sent the user to
+        # check an add-in that was running fine.
+        return head + (
+            "Either the Athena Action Runner add-in is not running (or no design is "
+            "open), or Fusion is still busy with the script, or waiting on a dialog. "
+            "Bring Fusion to the front to see which."
+        )
+
+    now = time.time()
+    picked = ack.get("picked_up_at")
+    if ack.get("request_id") == request_id:
+        since = f" {_ago(now - picked)} ago" if isinstance(picked, (int, float)) else ""
+        if ack.get("stage") == "started":
+            return head + (
+                f"The add-in picked this request up{since} and Fusion started running "
+                "it, but has not finished: it is busy with a slow operation, throttled "
+                "by macOS, or waiting on a dialog nobody can see. Bring Fusion to the "
+                "front to see which."
+            )
+        return head + (
+            f"The add-in picked this request up{since}, but Fusion's main thread never "
+            "started it: a dialog, or an earlier script, is holding Fusion. Bring "
+            "Fusion to the front to see which."
+        )
+
+    root = str(ACK_PATH.parent.resolve())
+    parts = [head + (
+        "The Athena Action Runner add-in never picked this request up, so Fusion "
+        "was never asked to run it. The add-in is stopped, or it is watching a "
+        f"different checkout than this one ({root})."
+    )]
+    elsewhere = [t for t in _installed_addin_targets()
+                 if str(Path(t).expanduser().resolve()) != root]
+    if elsewhere:
+        parts.append("The installed add-in points at: " + ", ".join(elsewhere)
+                     + " — run install_action_runner_addin.py from this checkout.")
+    acked_root = ack.get("project_root")
+    if (isinstance(acked_root, str) and acked_root
+            and str(Path(acked_root).expanduser().resolve()) != root):
+        parts.append(f"Its last receipt here named {acked_root}.")
+    if isinstance(picked, (int, float)):
+        last = f"The last request it did pick up here was {_ago(now - picked)} ago"
+        alive = _pid_alive(ack.get("pid"))
+        if alive is False:
+            last += ", by a Fusion process that is no longer running"
+        parts.append(last + ".")
+    parts.append("Stop and Run it in Fusion (Utilities > Add-Ins > Athena Action "
+                 "Runner); an add-in reads its checkout only when it starts.")
+    return " ".join(parts)
 
 
 def get_fusion_state() -> dict:
