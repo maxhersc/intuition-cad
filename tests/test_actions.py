@@ -1445,6 +1445,7 @@ check("an agent with no catalog marker is returned unchanged",
 # `format_history` at `run_builder`, so this drives the REAL builder loop and
 # asserts on the prompt that actually goes out. `call_vision_model` is the
 # mock point, the same one `test_context_economy` uses.
+import dataclasses  # noqa: E402
 import json  # noqa: E402
 
 SENT: list[str] = []
@@ -7717,7 +7718,27 @@ check("a labelled run_actions batch ticks its step for every element",
       "[x] 2." in _pb[1], "the batch call site")
 check("  ...and every element of the batch carries it, so one failing "
       "element does not lose the label",
-      _ob.unreached == [1, 3], f"{_ob.unreached}")
+      _ob.unreached == [3] and _ob.unlabelled == [1],
+      f"{_ob.unreached} {_ob.unlabelled}")
+
+# 20260923_190310: the builder filed four parts in one batch labelled step 4,
+# so steps 6, 8 and 10 of a 15-step plan carried no label while 11-15 did.
+# Reported as "never reached", that became the inspector's "the build stopped
+# after script 13" about a finished, working gear train — and a rebuild.
+_o9, _s9, _p9 = _drive([{**_S1, "plan_step": 1}, {**_S1, "plan_step": 3}, _DONE])
+check("a step the build went PAST is unlabelled, never 'never reached'",
+      _o9.unreached == [] and _o9.unlabelled == [2],
+      f"{_o9.unreached} {_o9.unlabelled}")
+_ctx9 = _types.SimpleNamespace(build_outcome=_o9, attempts=[_o9])
+check("  ...and a done build with only such a gap says nothing to the reviewer",
+      pipeline._build_outcome_block(_ctx9, "reviewer", "geometry") == "")
+_o9s = dataclasses.replace(_o9, ended="stalled", stall_reason="x")
+_blk9 = pipeline._build_outcome_block(
+    _types.SimpleNamespace(build_outcome=_o9s, attempts=[_o9s]), "reviewer",
+    "geometry")
+check("  ...and when the block does speak, the gap is named as unlabelled",
+      "Plan step(s) 2 carried no label" in _blk9 and "were never reached" not in _blk9,
+      _blk9)
 
 # ── what it is FOR: the reviewers, and the next build attempt ──────────────
 check("a done that reached only step 1 reports the other two",

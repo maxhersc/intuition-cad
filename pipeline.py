@@ -418,6 +418,14 @@ class BuildOutcome:
     #: every build in this project's history as having skipped its whole plan.
     #: Empty too when the plan really was worked through, which is the point.
     unreached: list[int] = field(default_factory=list)
+    #: Plan steps no script claimed that sit BEFORE a step one did claim. Not
+    #: "never reached": the build went past them, and 20260923_190310's builder
+    #: had built them under another step's label — it filed all four parts in
+    #: one batch labelled step 4, so steps 6, 8 and 10 carried no label. Called
+    #: "never reached", that became the inspector's "the build stopped after
+    #: script 13" about a finished, working gear train, and a critique that
+    #: rebuilt it. The state, not this list, says whether they exist.
+    unlabelled: list[int] = field(default_factory=list)
     #: How many of the scripts carried a `plan_step` at all, against how many
     #: were sent. The adoption pair, the way `actions_run`/`batched_turns`
     #: already are for markers: a mechanism with no run behind it has to be
@@ -3310,7 +3318,21 @@ def _unbuilt_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
     claimed = _claimed_plan_steps(steps)
     if not claimed:
         return []
-    return [i for i in range(1, len(planned) + 1) if i not in claimed]
+    # Only the steps PAST the last one claimed: a gap below it is a step the
+    # build went beyond, reported by `_unlabelled_plan_steps` instead.
+    last = max(claimed)
+    return [i for i in range(last + 1, len(planned) + 1)]
+
+
+def _unlabelled_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
+    """Plan steps no script claimed that come BEFORE one a script did claim —
+    gone past, so most likely built under another step's label. See
+    `BuildOutcome.unlabelled`."""
+    planned = ctx.plan.get("steps") if isinstance(ctx.plan, dict) else None
+    claimed = _claimed_plan_steps(steps)
+    if not isinstance(planned, list) or not claimed:
+        return []
+    return [i for i in range(1, max(claimed)) if i not in claimed]
 
 
 def _plan_block(ctx: PipelineContext, phase: str,
@@ -4159,6 +4181,7 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
                           if s.get("batch_index") == 1
                           and (s.get("batch_size") or 1) > 1),
         unreached=_unbuilt_plan_steps(ctx, steps),
+        unlabelled=_unlabelled_plan_steps(ctx, steps),
         labelled_scripts=sum(1 for s in scripts if s.get("plan_step")),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
@@ -4255,6 +4278,12 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
         lines.append(
             f"\nPlan step(s) {which} were never reached — no script this build "
             f"sent claimed them.")
+    if outcome.unlabelled and lines:
+        which = ", ".join(str(i) for i in outcome.unlabelled)
+        lines.append(
+            f"\nPlan step(s) {which} carried no label, but the build went past "
+            f"them — they were most likely built under another step's label. "
+            f"Judge them by the state, not by this line.")
 
     if outcome.recurring:
         lines.append("\nErrors that RECURRED — the builder retried these and "
