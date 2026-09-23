@@ -111,6 +111,53 @@ NO_VISION_NOTE = "no vision"
 #: keeps `llm._get_client` from growing a second rule about keys.
 NO_KEY_PLACEHOLDER = "ollama"
 
+#: How long the HARNESS waits before each of its own retries of a call the
+#: gateway refused for a TRANSIENT reason (429/502/503/504, or no connection),
+#: after the `openai` client's own `max_retries` have already been spent. The
+#: client's backoff is seconds — tuned for a blip — and an overloaded free-tier
+#: gateway is not a blip: `20260917_204626` died 26 minutes in on
+#: `503 - Service temporarily overloaded` and `20260821_121808` on
+#: `Connection error.`, each having already retried inside the SDK. So the
+#: second layer waits in the tens of seconds, and there are only two of it:
+#: a gateway still overloaded after two minutes is an outage, and the run
+#: should say so rather than sit there. See `llm.call_with_gateway_retry`.
+GATEWAY_RETRY_WAITS: tuple[float, ...] = (30.0, 90.0)
+
+#: The environment override for the waits above, in the `AI_CAD_*` family.
+#: A comma list of seconds (`"30,90"`); `"0"`, `"off"` or `"none"` turns the
+#: layer off altogether.
+GATEWAY_RETRY_ENV = "AI_CAD_GATEWAY_RETRY_WAITS"
+
+
+def gateway_retry_waits(raw: str | None = None) -> tuple[float, ...]:
+    """The harness retry waits, from *raw* or the environment.
+
+    Returns `GATEWAY_RETRY_WAITS` for anything it cannot read, rather than
+    silently turning the layer off: a typo in `.env` must not be the reason a
+    run dies on the first 503 again. Only an explicit off word, or a list of
+    zeros, turns it off — a negative or non-finite entry reads as a typo and
+    keeps the default, and zeros inside a list are dropped. The list is capped
+    at four entries so a mistyped override cannot hold a run
+    hostage to a gateway that is not coming back.
+    """
+    raw = os.environ.get(GATEWAY_RETRY_ENV) if raw is None else raw
+    if raw is None or not raw.strip():
+        return GATEWAY_RETRY_WAITS
+    text = raw.strip().lower()
+    if text in ("0", "off", "none", "no", "false"):
+        return ()
+    waits: list[float] = []
+    for part in text.split(","):
+        try:
+            value = float(part)
+        except ValueError:
+            return GATEWAY_RETRY_WAITS
+        if value != value or value in (float("inf"), float("-inf")) or value < 0:
+            return GATEWAY_RETRY_WAITS
+        if value > 0:
+            waits.append(value)
+    return tuple(waits[:4])
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -133,6 +180,12 @@ class Provider:
     no_think: bool
     max_retries: int
     timeout: float
+    #: The HARNESS's own retry layer for transient gateway failures, on top of
+    #: `max_retries`: one wait per extra attempt, in seconds. Empty means none.
+    #: It belongs to the provider for the reason `max_retries` does — see THE
+    #: RETRY BUDGET BELONGS TO THE PROVIDER: a queueing shared gateway wants a
+    #: long pause, and a refused socket on localhost wants none at all.
+    gateway_retry_waits: tuple[float, ...] = ()
     #: Environment variables holding the key, in order. Empty when the host
     #: needs none — not a key of "", which would read as one that is missing.
     key_env: tuple[str, ...] = ()
@@ -221,6 +274,9 @@ def local(model: str = "") -> Provider:
         max_retries=1,
         # Measured, not copied — see THE TIMEOUT IS MEASURED above.
         timeout=600.0,
+        # None, deliberately: on localhost a failure is a real failure, and a
+        # 90-second wait for a daemon that is not running is not a retry.
+        gateway_retry_waits=(),
         cli="ollama",
     )
 

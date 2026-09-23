@@ -40,7 +40,7 @@ from pathlib import Path
 import fusion_api_surface
 import providers
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from rich.console import Console
 from rich.panel import Panel
 from rich.syntax import Syntax
@@ -244,6 +244,9 @@ CLOUD = providers.Provider(
     # long per-request wait for big models.
     max_retries=4,
     timeout=300.0,
+    # ...and when those are spent on a gateway that is overloaded rather than
+    # gone, wait tens of seconds and try again. See `call_with_gateway_retry`.
+    gateway_retry_waits=providers.gateway_retry_waits(),
     key_env=("NVIDIA_API_KEY", "NVIDIA_API_TOKEN"),
     key_hint=("NVIDIA API key not set.\n"
               "  Get a free key at https://build.nvidia.com (format: nvapi-...).\n"
@@ -4149,6 +4152,165 @@ def chat_messages(content) -> list[dict]:
     return messages
 
 
+# ─── A transient gateway failure does not kill a run ───────────────────────
+# The `openai` client already retries (`ACTIVE.max_retries`) with a backoff of
+# seconds, which is right for a blip and wrong for the free tier's actual
+# failure: a gateway that is OVERLOADED for a minute or two. `20260917_204626`
+# died 26 minutes in on `503 - Service temporarily overloaded`, and
+# `20260821_121808` on `Connection error.` — both after the SDK had already
+# retried, both taking every minute of work before them down with them. This
+# is one bounded layer on top: wait tens of seconds (the provider's
+# `gateway_retry_waits`, 30 s then 90 s on the cloud), and try again.
+#
+# What it retries is a WHITELIST, for the reason `lessons.py`'s status test is
+# one: a status nobody thought about must not start being retried silently.
+#
+#   * 429, 502, 503, 504 — the gateway saying "not now". Retrying is the fix.
+#   * `APIConnectionError` — the request never got an answer at all.
+#
+# What it does NOT retry, each on purpose:
+#
+#   * 400/401/403/404/410/422 and everything else — a problem with the request,
+#     the key or the MODEL. A 410 is a retired model and a 404 a model this
+#     account cannot reach (CLAUDE.md, "LLM provider"); waiting two minutes to
+#     be told the same thing again is two minutes of nothing.
+#   * `APITimeoutError` — a subclass of `APIConnectionError`, which is why it is
+#     tested FIRST. A timed-out call has already cost up to `timeout` x
+#     (`max_retries` + 1): five minutes x five attempts, the 25-minute ceiling
+#     `20260813_233134` paid twice. Retrying it buys another 25, which is the
+#     budget spent on the one outcome least likely to change.
+_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
+
+#: How finely a retry wait polls for `/stop`. The same quarter-second
+#: `call_interruptibly` uses, so a stop during a 90-second wait is as immediate
+#: as a stop during the call itself.
+_RETRY_POLL_SECONDS = 0.25
+
+#: The sleep the wait is made of. A module global so a test can replace it
+#: rather than waiting two real minutes.
+_retry_sleep = time.sleep
+
+#: callable(text) -> bool | None, registered by pipeline.py to put a retry
+#: notice in front of the user as a `note` event. Unset, or returning False, it
+#: prints — the single-agent
+#: loop and `model_bench` have no event sink and should still say why they
+#: went quiet for a minute and a half.
+_retry_note_hook = None
+#: callable() -> float | None: the run's remaining wall-clock seconds, None when
+#: unbounded or unmetered. Registered by pipeline.py, which owns the budget;
+#: `llm` cannot import `pipeline`.
+_retry_remaining_hook = None
+
+
+def set_gateway_retry_hooks(note=None, remaining=None) -> None:
+    """Register how a retry is announced and how much clock the run has left."""
+    global _retry_note_hook, _retry_remaining_hook
+    _retry_note_hook = note
+    _retry_remaining_hook = remaining
+
+
+def is_transient_gateway_error(exc: BaseException) -> bool:
+    """True for a failure the SAME request may well not meet a minute later."""
+    if isinstance(exc, APITimeoutError):
+        return False
+    if isinstance(exc, APIStatusError):
+        return getattr(exc, "status_code", None) in _TRANSIENT_STATUS
+    return isinstance(exc, APIConnectionError)
+
+
+def _retry_note(text: str) -> None:
+    if _retry_note_hook is not None:
+        try:
+            # A hook returning exactly False delivered nothing (no front end
+            # listening) — print instead. None counts as delivered.
+            if _retry_note_hook(text) is not False:
+                return
+        except Exception:  # noqa: BLE001 — a notice must never break the run
+            pass
+    console.print(f"[{STYLE_WARNING}]{text}[/]")
+
+
+def _retry_remaining() -> float | None:
+    if _retry_remaining_hook is None:
+        return None
+    try:
+        return _retry_remaining_hook()
+    except Exception:  # noqa: BLE001 — unknown clock means "hold nothing back"
+        return None
+
+
+def _wait_cancellably(seconds: float) -> None:
+    """Sleep *seconds*, checking for `/stop` (and honouring `/pause`) throughout.
+
+    Counted down by the slices actually slept rather than against a deadline,
+    so a replaced `_retry_sleep` that does not advance the clock still ends.
+    """
+    left = float(seconds)
+    while left > 0:
+        raise_if_cancelled()
+        step = min(_RETRY_POLL_SECONDS, left)
+        _retry_sleep(step)
+        left -= step
+    raise_if_cancelled()
+
+
+def call_with_gateway_retry(fn, *, what: str = "model call"):
+    """`call_interruptibly(fn)`, retried after a pause on a TRANSIENT failure.
+
+    Four things are load-bearing:
+
+    * **The provider decides.** An empty `ACTIVE.gateway_retry_waits` — the
+      local provider's — is exactly `call_interruptibly(fn)`: on localhost a
+      refused socket is a daemon that is not running, not a queue.
+    * **Budget-aware, before the wait rather than after.** A retry the run's
+      remaining wall clock cannot cover is not started, and the ORIGINAL error
+      is raised instead: the budget's own rule (check before the call, never
+      after) applied to the wait. The wait itself is counted as spent — the run
+      is working, on the gateway's schedule rather than on a person's, which is
+      what `budget.Spend.paused()` exists to tell apart — and it lands inside
+      the caller's `usage_scope`, so a retried call is still ONE agent call's
+      seconds in the cost table, and one call (only a response that arrived is
+      counted).
+    * **Cancellable throughout.** `/stop` during a 90-second wait stops at the
+      next quarter-second, not after it.
+    * **Exhausted means the original error**, re-raised as the exception the
+      caller would have seen with no retry layer at all, so every handler
+      downstream — `call_vision_model`'s degrade, `run_pipeline`'s outcome —
+      behaves as before.
+    """
+    waits = tuple(getattr(ACTIVE, "gateway_retry_waits", ()) or ())
+    attempt = 0
+    while True:
+        try:
+            return call_interruptibly(fn)
+        except (PipelineError, PipelineCancelled):
+            raise
+        except Exception as exc:
+            if attempt >= len(waits) or not is_transient_gateway_error(exc):
+                raise
+            wait = waits[attempt]
+            left = _retry_remaining()
+            if left is not None and left <= wait:
+                _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}); "
+                            f"not retrying — {left:.0f} s of run budget left, "
+                            f"and the wait alone is {wait:.0f} s")
+                raise
+            attempt += 1
+            _retry_note(f"{ACTIVE.host} {what} failed ({_short_error(exc)}) — "
+                        f"waiting {wait:.0f} s, then retry {attempt} of "
+                        f"{len(waits)}")
+            _wait_cancellably(wait)
+
+
+def _short_error(exc: BaseException) -> str:
+    """One line naming the failure, for a notice rather than a traceback."""
+    status = getattr(exc, "status_code", None)
+    text = " ".join(str(exc).split())
+    if len(text) > 120:
+        text = text[:117] + "..."
+    return f"HTTP {status}: {text}" if status else text or type(exc).__name__
+
+
 def call_text_model(prompt: str, model: str | None = None) -> str:
     """Call an NVIDIA text model and return the stripped response string."""
     def _do_call():
@@ -4157,7 +4319,7 @@ def call_text_model(prompt: str, model: str | None = None) -> str:
             messages=chat_messages(prompt),
         )
     try:
-        response = call_interruptibly(_do_call)
+        response = call_with_gateway_retry(_do_call)
     except (PipelineError, PipelineCancelled):
         raise
     except Exception as exc:
