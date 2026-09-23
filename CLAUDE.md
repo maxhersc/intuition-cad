@@ -12417,6 +12417,41 @@ BOTH the composed train and the macro — exact ratios to 200°, zero tooth
 overlap, every gear clear of the plate by Fusion's own minimum distance, and
 the reversed link colliding in each.
 
+### The spec is checked against the brief — 20260923_182347
+
+The brief asked for "three meshing spur gears on a base plate".
+`requirementsAgent` listed **four** gear features and a **148 x 12 mm** plate
+under gears up to 63 mm across; its own assumption reads "width 12 mm to
+accommodate gear face plus 2 mm clearance", so it took the gears' face width
+for the plate's width. Everything downstream then enforced that spec. The
+planner noticed, paused twice, and was told "three gears" twice. The gate's
+`_gear_feature_findings` still BLOCKED it for building three. The reviewer
+told it to shrink its correctly sized 73 mm plate to 12 mm. The last plan built
+four gears on a 12 mm strip.
+
+Every check here judges a plan against the spec, and nothing judged the spec.
+`design_checks.spec_findings` is that check. It makes two claims, both
+arithmetic on the spec's own numbers:
+
+- **A gear count the user's words contradict.** `brief_gear_count` reads "three
+  meshing spur gears" or "3 gears". A tooth count ("a 20 teeth gear") is not a
+  gear count, and a brief stating two different counts states none.
+- **A frame narrower than its biggest gear's tip circle**, m(z + 2). That is
+  true whatever the layout. A line of gears longer than its plate depends on a
+  layout the spec does not state, so it is not claimed.
+
+`stage_requirements` hands a failing spec back **once**
+(`MAX_SPEC_REVISIONS` is 1) with the findings in the prompt, so fixing it costs
+one call rather than a gate round per stage it misleads. A second miss goes on
+to the gate. Separately, the gate's own gear count now takes the **user's**
+number over the spec's list, the rule `_dims_pinned` follows for a size.
+
+Replayed over all 72 logged specs, it fires on 3 runs and on nothing else.
+All three are gear runs whose plate was narrower than its gears (30 mm under
+84 mm in `140617`, 20 mm in `155029`, 12 mm here). Five mutations fail
+`test_actions`. One was MISSED first: the `gears` exclusion in the count
+regex, until a case with no "and" between two counts was written.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
