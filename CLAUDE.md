@@ -12383,6 +12383,40 @@ axle's radial fit, the tightest gap anywhere — where it read 0 before.
 `fusion_selftest.py`'s gear train now states its gears flush on purpose and
 requires that distance to be at least 0.3.
 
+### `gear_train`: the whole mechanism in one step, because composition kept failing
+
+Three live runs composed a train from `spur_gear`, `make_component`, `joint`
+and `motion_link`, and each got a DIFFERENT piece wrong: centres stated by
+hand with no phase, fillets after filing, a plate narrower than its gears,
+axle holes drilled where the axles had to stand, a gear placed off the plate's
+edge. That is `hinge`'s argument met again — the arithmetic is spread over a
+dozen steps — and the answer is the same: one step.
+
+`gear_train` is the catalog's first MACRO. An `Action` may carry `expand`, a
+function from its slot values to a list of `(action_id, args)`; `render()`
+validates the macro's own slots as usual, then renders each piece through its
+OWN template and joins them into ONE script. Two properties fall out of that
+and both matter. Every piece keeps the outcome guards it was proved with — the
+volume identity, the collision measurement, the clearance proof, the drive
+check — so the macro adds no unverified Fusion code at all. And the whole train
+is ONE bridge request, so the add-in rolls the lot back if any piece raises:
+a half-built train cannot be left behind.
+
+The expansion derives what the plans kept getting wrong: each centre from the
+one before at m(z1+z2)/2 along `angles_deg`, a plate sized to the union of every
+tip circle plus max(5, 2m), the gears' height from the plate's top (each then
+lifts itself to its running clearance), a grounded plate, one `<gear> axle`
+joint per gear and one `<a>-<b> mesh` link per pair. A train whose angles fold
+it back so two non-meshing gears would collide is refused before Fusion is
+touched. The gate treats a `[gear_train]` step as having built the spec's gears
+and needing no joint or link steps of its own; `_moves_no_material` excludes
+macros, since an empty template is not an empty build.
+
+Measured live on 2705.1.15: one request, 18.6 s, and the self-test now drives
+BOTH the composed train and the macro — exact ratios to 200°, zero tooth
+overlap, every gear clear of the plate by Fusion's own minimum distance, and
+the reversed link colliding in each.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
