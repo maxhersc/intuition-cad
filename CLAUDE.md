@@ -7647,8 +7647,8 @@ The materials stage ran: `materialsPlanningAgent` chose PLA, and
 `materialsAgent` searched the libraries for it. It was then stopped as
 "5 scripts in a row succeeded without changing the timeline". **Applying a
 material adds no timeline entry**, so `_no_progress_scripts` reads a materials
-build as a stall by construction. That is a guard gap in the materials phase,
-recorded here and not fixed in this round. The analysis after the geometry
+build as a stall by construction. That guard gap is now FIXED — see **The
+materials phase is not a stall**, under Builder reliability. The analysis after the geometry
 build came back degenerate: its repair pass looped one sentence dozens of times
 and called the lid "not standing" (a lid does not stand). That is
 `analysisAgent`, not the planner, and it is left for the reviewer round.
@@ -9042,7 +9042,8 @@ newlines arrived escaped, so the line number refers to the unescaped text. It
 was NOT built here: it is a fourth mechanism in a round that already carries
 three, and the phase it fired in stalls by construction anyway (applying a
 material adds no timeline entry, so `_no_progress_scripts` reads a materials
-build as a stall — a guard gap this file already records). Careful if you do
+build as a stall — a guard gap since fixed; see **The materials phase is not
+a stall**). Careful if you do
 build it: `_unescape_newlines` rewrites `\n` inside string literals too, so the
 unescaped form is not always what the author meant, and the message must name
 both readings rather than asserting one.
@@ -9516,8 +9517,9 @@ the base plane** below.
 
 **It finished.** `ended: completed`, `reached: finished`, 5 bodies in ABS —
 build attempt 1 `done` at 27 steps / 24 scripts / 5 failures, the rebuild
-stalled, and the materials phase "stalled" on the no-progress guard, which is
-the standing artifact of applying a material adding no timeline entry. 51
+stalled, and the materials phase "stalled" on the no-progress guard, because
+applying a material adds no timeline entry (since fixed: **The materials phase
+is not a stall**). 51
 calls, 1,304,656 tokens, 2615.7 s of model time. Both of this round's runs
 therefore got a build through, and the ledger now reads 4 runs on this
 configuration, 3 completed.
@@ -10162,6 +10164,27 @@ inspector at all. Two guards, both with tests:
     testing other budgets stopped at 5 steps until the fake was made to grow
     the timeline the way real Fusion does. The no-progress case has its own
     fake that holds still on purpose.
+    **The materials phase is not a stall.** Applying a material or an
+    appearance adds no timeline entry and the state export carries no
+    material, so every CORRECT materials build is a run of clean scripts over
+    a still timeline — and 12 of the 13 logged materials phases ended
+    `materials stalled ... 5 scripts in a row succeeded without changing the
+    timeline`. `run_builder` now passes a `None` baseline for that phase,
+    which switches the no-progress test and its warning off; the idle and
+    failure guards still run, and `MAX_PHASE_BUILDER_STEPS` still bounds it.
+    **Passing `None` alone did NOT work, and the docstrings said it did**:
+    `_no_progress_scripts` skipped only the FIRST comparison, so scripts 2..N
+    still compared with each other and a six-script build stalled anyway. The
+    unit check "a baseline that could not be read never stalls" used exactly
+    `STALL_NO_PROGRESS_SCRIPTS` steps — one short of what the bug needed — so
+    it passed vacuously. A `None` baseline now returns 0 outright. Replayed
+    read-only over the step logs: 14 materials build attempts, 10 stopped by
+    the old guard, 0 by the new one, and no idle or failure guard fires on any
+    of them instead. `test_pipeline_flow` drives the real `run_builder` with
+    the same decisions and the same frozen Fusion twice: as materials it must
+    reach `done`, as geometry it must still stall. Three mutations fail it:
+    the phase check removed, the `None` short-circuit removed, and `None`
+    passed for every phase.
   - **`MAX_PHASE_BUILDER_STEPS` bounds the phase, not just one build.** Every
     attempt draws on one budget, and when it is gone — or when a build stalled
     — the loop hands back to the user instead of starting another builder. A
@@ -12032,8 +12055,8 @@ lid that opens."*, 80 × 60 × 45), same configuration
   twice by the preflight's 10x guard (`Point3D.create` handed millimetres from
   a `.value * 10`), which is `_millimetres_into_raw_sink` earning its place
   live. Geometry stalled at 10 steps / 9 scripts / 5 failures; the materials
-  phase stalled on the no-progress guard, which is the standing artifact of
-  applying a material adding no timeline entry. `analysisAgent` read the
+  phase stalled on the no-progress guard, because applying a material adds
+  no timeline entry (since fixed: **The materials phase is not a stall**). `analysisAgent` read the
   result correctly: *"the hinge mechanism is missing, and the lid is solid and
   sealed, so it cannot be opened or closed."* Its brief was reworded by the
   orchestrator to *"Design a small hinged box featuring a lid that attaches via

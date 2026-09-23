@@ -3557,7 +3557,16 @@ def _no_progress_scripts(steps: list[dict], baseline: int | None = None) -> int:
     `_scripts` exists: a build that alternates a no-op script with a state read
     is the same build, and letting `get_state` interrupt the count would launder
     the streak exactly as it once laundered a failure streak in `_retry_block`.
+
+    A None *baseline* turns the test OFF, never merely its first comparison.
+    Every caller documented it that way — "without it that test is silent" —
+    and the code only skipped the first script, so the second onwards still
+    compared with each other and a six-script build stalled anyway.
+    `run_builder` relies on the documented reading for the materials phase,
+    where a correct script adds no timeline entry by construction.
     """
+    if baseline is None:
+        return 0
     scripts = _scripts(steps)
     lengths = [baseline] + [s.get("timeline_len") for s in scripts]
 
@@ -4214,7 +4223,15 @@ def run_builder(
     # re-reading it later would silently move the line the build is measured
     # from. None when the state cannot say, which turns the no-progress test
     # off rather than guessing.
-    baseline = llm.timeline_len(ctx.state)
+    #
+    # And None ON PURPOSE for the materials phase. Applying a material or an
+    # appearance adds no timeline entry and the state export carries no
+    # material at all, so every correct materials script "succeeds without
+    # changing the timeline" — 12 of the 13 logged materials phases were
+    # stopped as stalled for exactly that. The idle and failure guards still
+    # run; only the one test that cannot see a material is switched off.
+    baseline = (None if phase == "materials"
+                else llm.timeline_len(ctx.state))
 
     def _render_action(action_id: str, args, thought: str,
                        where: str = "") -> str | None:

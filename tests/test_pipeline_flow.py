@@ -819,6 +819,78 @@ check("a build that keeps adding features is NOT stopped",
 check("  ...and spends its whole budget",
       built_outcome.steps_used == 8, f"{built_outcome.steps_used} steps")
 
+section("the materials phase is not a stall")
+# Applying a material or an appearance adds no timeline entry, and the state
+# export carries no material, so a CORRECT materials build is six successful
+# scripts over a timeline that never moves — exactly what the no-progress guard
+# reads as dead. 12 of the 13 logged materials phases ended "materials stalled
+# ... 5 scripts in a row succeeded without changing the timeline". Driven
+# through the real run_builder, because the fix is the baseline run_builder
+# threads into the loop and a unit check on `_stall_reason` cannot see that.
+#
+# The SAME decisions and the SAME frozen Fusion run twice: once as materials
+# (must reach `done`) and once as geometry (must still stall), so the guard is
+# shown switched off for the one phase and left on for the other.
+_APPLY_SCRIPTS = pipeline.STALL_NO_PROGRESS_SCRIPTS + 1
+
+
+def _applies_then_done(prompts):
+    count = {"n": 0}
+
+    def decide(agent, prompt, image_path=None, status=None):
+        prompts.append(prompt)
+        count["n"] += 1
+        if count["n"] > _APPLY_SCRIPTS:
+            return pipeline.parse_agent_output(json.dumps(
+                {"thought": "all applied", "tool": "done",
+                 "summary": "PLA applied to every body."}), agent)
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": f"apply to body {count['n']}", "tool": "run_script",
+             "script": f"print('appearance {count['n']}')"}), agent)
+    return decide
+
+
+pipeline.run_script_in_fusion = _noop_fusion
+
+MAT_PROMPTS: list[str] = []
+pipeline.get_agent_decision = _applies_then_done(MAT_PROMPTS)
+mat_ctx = pipeline.PipelineContext(brief="mug")
+mat_ctx.plan = PLAN_V2
+mat_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+mat_ctx.materials_plan = {"material": "PLA Plastic", "process": "3d_print",
+                          "rationale": "printed vessel"}
+mat_ctx.state = STATE
+mat_outcome = pipeline.run_builder("materialsAgent", mat_ctx, "materials",
+                                   None, lambda *a, **k: None)
+check(f"a materials build of {_APPLY_SCRIPTS} clean scripts over a still "
+      f"timeline is NOT stopped",
+      mat_outcome.ended == "done", f"{mat_outcome.ended}: "
+      f"{mat_outcome.stall_reason}")
+check("  ...every script reached Fusion and none failed",
+      mat_outcome.scripts_run == _APPLY_SCRIPTS and mat_outcome.failures == 0,
+      f"{mat_outcome.scripts_run} scripts, {mat_outcome.failures} failures")
+check("  ...and the builder was never told its scripts build nothing",
+      not any("YOUR SCRIPTS ARE SUCCEEDING AND BUILDING NOTHING" in p
+              for p in MAT_PROMPTS))
+
+GEO_PROMPTS: list[str] = []
+pipeline.get_agent_decision = _applies_then_done(GEO_PROMPTS)
+geo_ctx = pipeline.PipelineContext(brief="mug")
+geo_ctx.plan = PLAN_V2
+geo_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+geo_ctx.state = STATE
+geo_outcome = pipeline.run_builder("geometryAgent", geo_ctx, "geometry",
+                                   None, lambda *a, **k: None)
+check("the SAME build in the geometry phase still stalls",
+      geo_outcome.ended == "stalled"
+      and "without changing the timeline" in geo_outcome.stall_reason,
+      f"{geo_outcome.ended}: {geo_outcome.stall_reason}")
+check("  ...at the threshold, before its done is ever reached",
+      geo_outcome.steps_used == pipeline.STALL_NO_PROGRESS_SCRIPTS,
+      f"{geo_outcome.steps_used} steps")
+check("  ...having been warned first",
+      "YOUR SCRIPTS ARE SUCCEEDING AND BUILDING NOTHING" in GEO_PROMPTS[-1])
+
 # Put the failing Fusion back: the next section runs on it, and leaving a
 # succeeding stub here made it measure a different build than it was written
 # for — which is how this insertion first broke three checks below it.
@@ -1832,4 +1904,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=276))
+raise SystemExit(report(min_checks=282))
