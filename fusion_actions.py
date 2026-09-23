@@ -311,6 +311,11 @@ def render(action: Action, args: dict) -> str:
         steps = action.expand(raw)
         parts = []
         for index, (sub_id, sub_args) in enumerate(steps, start=1):
+            if sub_id == "__check__":
+                # A guard the macro needs that no catalog action states — run
+                # in the same request, before the pieces that depend on it.
+                parts.append(sub_args)
+                continue
             sub = get(sub_id)
             if sub is None or sub.expand is not None:
                 raise ActionError(
@@ -1252,9 +1257,18 @@ def _expand_gear_train(a: dict) -> list:
         y0 = min(c[1] - r for c, r in zip(centres, tips)) - margin
         y1 = max(c[1] + r for c, r in zip(centres, tips)) + margin
         t = float(a["frame_thickness_mm"])
+        # THE PLATE'S CORNERS ARE ROUNDED HERE, because nothing can round them
+        # afterwards: the plate is filed as a part in this same step, and a
+        # fillet written after it cannot reach it (20260923_174445's plan
+        # tried). EDGE_TREATMENT's 0.05-0.12 x the shorter side, and never
+        # more than the margin, so a corner never eats into a tip circle.
+        corner = a.get("frame_corner_r_mm")
+        if corner is None:
+            corner = round(min(0.08 * min(x1 - x0, y1 - y0), margin), 1)
         steps.append(("extrude_rectangle", {
             "body_name": frame, "length_mm": round(x1 - x0, 3),
             "width_mm": round(y1 - y0, 3), "height_mm": t,
+            "corner_r_mm": float(corner),
             "center_x_mm": round((x0 + x1) / 2, 3),
             "center_y_mm": round((y0 + y1) / 2, 3)}))
         base_z = t if a.get("base_z_mm") is None else float(a["base_z_mm"])
@@ -1264,6 +1278,42 @@ def _expand_gear_train(a: dict) -> list:
                 "an existing frame_body needs base_z_mm — the height of its "
                 "top under the gears; the gears lift themselves to run clear")
         base_z = float(a["base_z_mm"])
+        # A PLATE THE PLAN BUILT MUST COVER THE TRAIN. 20260923_174445
+        # centred its 200 mm plate on the origin and started the train there,
+        # so the 40-tooth gear's tip reached x = 162. The train's own extent is
+        # known here; the plate's is known only in Fusion, so this runs first
+        # in the same request and names the centre that would fit.
+        lo_x = min(c[0] - r for c, r in zip(centres, tips))
+        hi_x = max(c[0] + r for c, r in zip(centres, tips))
+        lo_y = min(c[1] - r for c, r in zip(centres, tips))
+        hi_y = max(c[1] + r for c, r in zip(centres, tips))
+        steps.append(("__check__", (
+            f"_gt_frame = root.bRepBodies.itemByName({frame!r})\n"
+            f"if _gt_frame is None:\n"
+            f"    raise ValueError('frame_body {frame} is not a body in the "
+            f"root — build it first, or leave frame_body out and gear_train "
+            f"sizes a plate itself')\n"
+            f"_gb = _gt_frame.boundingBox\n"
+            f"_fx0, _fx1 = _gb.minPoint.x * 10, _gb.maxPoint.x * 10\n"
+            f"_fy0, _fy1 = _gb.minPoint.y * 10, _gb.maxPoint.y * 10\n"
+            f"if not ({lo_x!r} >= _fx0 - 0.01 and {hi_x!r} <= _fx1 + 0.01 "
+            f"and {lo_y!r} >= _fy0 - 0.01 and {hi_y!r} <= _fy1 + 0.01):\n"
+            f"    _dx = (_fx0 + _fx1) / 2 - ({lo_x!r} + {hi_x!r}) / 2\n"
+            f"    _dy = (_fy0 + _fy1) / 2 - ({lo_y!r} + {hi_y!r}) / 2\n"
+            f"    _fits = ({hi_x - lo_x!r} <= _fx1 - _fx0 and "
+            f"{hi_y - lo_y!r} <= _fy1 - _fy0)\n"
+            f"    raise ValueError(\n"
+            f"        'the gears run past {frame}: the train spans x %.1f..%.1f,"
+            f" y %.1f..%.1f and {frame} spans x %.1f..%.1f, y %.1f..%.1f. ' "
+            f"% ({lo_x!r}, {hi_x!r}, {lo_y!r}, {hi_y!r}, _fx0, _fx1, _fy0, "
+            f"_fy1)\n"
+            f"        + (('Centre it with center_x_mm=%.2f center_y_mm=%.2f.' "
+            f"% ({cx!r} + _dx, {cy!r} + _dy)) if _fits else ('The plate is too "
+            f"small for the train (%.1f x %.1f needed) — leave frame_body out "
+            f"and gear_train sizes one.' % ({hi_x - lo_x!r}, "
+            f"{hi_y - lo_y!r}))))\n"
+            f"print('the train spans x %.1f..%.1f, y %.1f..%.1f, inside "
+            f"{frame}' % ({lo_x!r}, {hi_x!r}, {lo_y!r}, {hi_y!r}))\n")))
     common = {"module_mm": m, "thickness_mm": thick,
               "bore_dia_mm": float(a["bore_dia_mm"]), "base_z_mm": base_z,
               "axle_into": frame,
@@ -7645,9 +7695,12 @@ if gears is not None:
                      "plate, files every gear as a part, joints it revolute "
                      "and links each meshing pair, and refuses a layout that "
                      "folds back on itself. The gears are named "
-                     "<prefix>1..N and the plate <prefix>Frame; give "
-                     "frame_body and base_z_mm to use a plate the plan built "
-                     "itself. Nothing after it may edit the parts it files.",
+                     "<prefix>1..N and the plate <prefix>Frame, its corners "
+                     "already rounded. DO NOT BUILD THE PLATE YOURSELF — the "
+                     "train decides its size; frame_body (with base_z_mm) is "
+                     "only for a plate whose size the brief fixes, and is "
+                     "refused unless it covers every gear. Nothing after "
+                     "this step may edit the parts it files — no fillet.",
         expect="N gear parts and a grounded plate part, N revolute joints and "
                "N-1 motion links, every link driven through 1.3 tooth pitches "
                "without a collision and every gear clear of the plate",
@@ -7674,6 +7727,9 @@ if gears is not None:
                  "is sized under them", required=False, default=None),
             Slot("frame_thickness_mm", "mm", "thickness of the plate built",
                  required=False, default=4.0),
+            Slot("frame_corner_r_mm", "coord",
+                 "corner radius of the plate built; leave out for 0.08 x its "
+                 "shorter side", required=False, default=None),
             Slot("base_z_mm", "coord",
                  "the frame's top under the gears; derived for a built plate",
                  required=False, default=None),

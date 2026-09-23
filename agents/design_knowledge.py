@@ -418,8 +418,10 @@ three gears is three joints and two links.
         order they mesh, the module, the face width, and angles_deg to turn
         it. It sizes the plate, places, phases, axles, files, joints and links
         every gear itself — three live runs that composed those by hand each
-        got a different piece wrong. Compose from the pieces below only when
-        the gears are NOT all on one plate.
+        got a different piece wrong. DO NOT BUILD ITS PLATE FIRST: the train
+        decides the plate's size and rounds its corners, and the plate is filed
+        in that same step, so nothing after it can fillet or cut it. Compose
+        from the pieces below only when the gears are NOT all on one plate.
     Each gear is ONE [spur_gear] step — never teeth composed from primitives.
         Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
         4-8, a bore 0.35 per side over its axle, and axle_into the frame so

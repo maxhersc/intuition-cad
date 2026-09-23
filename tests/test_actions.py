@@ -9286,4 +9286,61 @@ check("  ...and needs no joint or link steps of its own",
       not design_checks._gear_train_findings(
           {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}))
 
-raise SystemExit(report(min_checks=1155))
+
+section("gear_train owns its plate — 20260923_174445")
+# That plan built its own 200 mm plate centred on the origin, handed it over
+# as frame_body with the train starting at the origin, and filleted it after
+# gear_train had filed it.
+_built = fusion_actions._expand_gear_train({
+    "teeth": "20,30,40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": None, "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "frame_corner_r_mm": None, "base_z_mm": None,
+    "running_clearance_mm": 0.5, "name_prefix": "Gear"})
+check("the plate it builds has rounded corners, since nothing later can",
+      _built[0][1]["corner_r_mm"] > 0, _built[0][1])
+_given = {
+    "teeth": "20,30,40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": None, "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": "BasePlate", "frame_thickness_mm": 4.0,
+    "frame_corner_r_mm": None, "base_z_mm": 6.0,
+    "running_clearance_mm": 0.5, "name_prefix": "Gear"}
+_guard = [a for i, a in fusion_actions._expand_gear_train(_given)
+          if i == "__check__"]
+check("an existing plate is checked for coverage FIRST", len(_guard) == 1
+      and fusion_actions._expand_gear_train(_given)[0][0] == "__check__")
+
+
+def _frame_check(x0, x1, y0, y1):
+    pt = types.SimpleNamespace
+    body = pt(boundingBox=pt(minPoint=pt(x=x0 / 10, y=y0 / 10),
+                             maxPoint=pt(x=x1 / 10, y=y1 / 10)))
+    root = pt(bRepBodies=pt(itemByName=lambda n: body))
+    try:
+        exec(_guard[0], {"root": root})
+    except ValueError as exc:
+        return str(exc)
+    return "ACCEPTED"
+
+
+_off = _frame_check(-100, 100, -55, 55)
+check("a plate the train runs past is refused, naming the centre that fits",
+      "run past BasePlate" in _off and "center_x_mm=-70.00" in _off, _off)
+check("  ...a plate too small at all says to leave frame_body out",
+      "too small" in _frame_check(-50, 50, -55, 55))
+check("  ...and a plate that covers the train is accepted",
+      _frame_check(-30, 170, -50, 50) == "ACCEPTED")
+check("the whole macro still passes preflight with the guard in it",
+      llm.check_script(fusion_actions.render(fusion_actions.get("gear_train"), {
+          "teeth": "20,30,40", "module_mm": 2, "frame_body": "BasePlate",
+          "base_z_mm": 6})) is None)
+_after = ["1. [extrude_rectangle] -> solid 'BasePlate'",
+          "2. [gear_train] teeth 20,30,40, frame_body BasePlate, base_z_mm 6",
+          "3. [fillet_edges] R2 on outer_vertical edges of 'BasePlate'."]
+check("a fillet on the plate after [gear_train] filed it is BLOCKED", any(
+    f.blocking and "'BasePlate'" in f.text
+    for f in design_checks._filing_order_findings({"steps": _after})))
+check("  ...and the plan without it is silent",
+      not design_checks._filing_order_findings({"steps": _after[:2]}))
+
+raise SystemExit(report(min_checks=1163))

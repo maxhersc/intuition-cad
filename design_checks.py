@@ -1173,6 +1173,17 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
                 filed.setdefault(word, index)
             first_filing = first_filing or index
             continue
+        # A [gear_train] FILES ITS PLATE AND ITS GEARS in the same step, so a
+        # fillet on the plate after it cannot run — 20260923_174445's plan
+        # wrote exactly that. Its frame is named by `frame_body`, quoted or
+        # not, and defaults to "<prefix>Frame".
+        if named[0] == "gear_train":
+            framed = re.findall(
+                r"frame_body\W{0,3}([A-Za-z_][\w.\-]*)", line)
+            for word in set(words) | set(framed) | {"GearFrame"}:
+                filed.setdefault(word, index)
+            first_filing = first_filing or index
+            continue
         # JUDGED BY THE STEP'S OWN MARKER — the first one — never by every
         # bracketed word in its prose. 20260911_152344's first plan ended
         # "[joint] Create a revolute joint ... along the hinge axis (as
