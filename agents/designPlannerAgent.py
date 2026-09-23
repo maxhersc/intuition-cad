@@ -233,6 +233,9 @@ MODELING ORDER (follow this sequence)
    The same goes for the features the OBJECT requires whether the spec lists
    them or not — see DEFINING FEATURES ARE NOT OPTIONAL. A mug plan with no
    handle step is a plan for a cylinder.
+   A feature of type "gear" is a [spur_gear] step and its own PART — never a
+   revolved or extruded disc, and never joined into the plate it turns on: a
+   disc has no teeth and a fused gear cannot turn. THE HARNESS COUNTS THIS.
 1. PARAMETERS first. Every dimension the spec names, plus every dimension your
    design intent implies, becomes a user parameter (name, value in mm,
    description) so the model stays parametric. Derive dependent dimensions

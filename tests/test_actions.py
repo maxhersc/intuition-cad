@@ -8967,4 +8967,50 @@ check("the check is WIRED into check_plan", any(
     "motion_link" in f.text for f in design_checks.check_plan(
         {"steps": _train[:12]})))
 
-raise SystemExit(report(min_checks=1100))
+
+section("a spec that lists gears gets [spur_gear] steps — 20260923_135157")
+# The first live gear train: the spec listed three gears, the plan revolved
+# three plain cylinders and JOINED them into the plate, and the gate passed it.
+_gear_spec = {"features": [{"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "hole", "diameter_mm": 4.2}]}
+_disc_plan = {"steps": [
+    "1. [extrude_rectangle] Plate 110 x 40 x 5 -> 'Plate'",
+    "2. [revolve_profile] a gear of radius 15 at x -30 -> 'Gear1'",
+    "3. [combine] Join 'Gear1' into 'Plate'",
+    "4. [hole] axle clearance holes, clearance 0.35 per side"]}
+_found = design_checks._gear_feature_findings(_disc_plan, _gear_spec)
+check("gears built as discs are BLOCKED", _found and _found[0].blocking
+      and "lists 3 gear(s) and the plan builds 0" in _found[0].text,
+      [f.text[:80] for f in _found])
+check("  ...and so is a plan one gear short", design_checks._gear_feature_findings(
+    {"steps": _train[:3]}, _gear_spec))
+check("  ...while three [spur_gear] steps are silent",
+      not design_checks._gear_feature_findings({"steps": _train}, _gear_spec))
+check("  ...and a spec with no gear feature is silent",
+      not design_checks._gear_feature_findings(
+          _disc_plan, {"features": [{"type": "hole"}, {"type": "gearbox mount"}]}))
+check("  ...and a step that only CITES [spur_gear] is not one", design_checks.
+      _gear_feature_findings({"steps": [
+          "1. [revolve_profile] a disc, not a [spur_gear]"] * 3}, _gear_spec))
+check("the gear count is WIRED into check_plan", any(
+    "[spur_gear]" in f.text and f.blocking
+    for f in design_checks.check_plan(_disc_plan, _gear_spec)))
+
+import pipeline as _pl                                  # noqa: E402
+check("a plan whose steps arrive as objects gets its markers back",
+      _pl._step_strings([{"text": "2. Extrude a plate", "tool": "extrude_rectangle"},
+                         "3. [hole] x"])
+      == ["2. [extrude_rectangle] Extrude a plate", "3. [hole] x"])
+check("  ...and a marker the text already carries is not doubled",
+      _pl._step_strings([{"text": "4. [combine] y", "tool": "combine"}])
+      == ["4. [combine] y"])
+check("  ...and stage_plan runs every plan through it",
+      "_step_strings(decision[\"steps\"])" in (ROOT / "pipeline.py").read_text())
+check("a size spelled out with its unit is a number",
+      design_checks._HAS_NUMBER.search("Ten\u202fmm end margins"))
+check("  ...and a counting word without one is not",
+      not design_checks._HAS_NUMBER.search("one considered detail"))
+
+raise SystemExit(report(min_checks=1115))

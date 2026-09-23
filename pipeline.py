@@ -2626,6 +2626,35 @@ def _design_feedback_block(feedback: list[str] | None) -> str:
     return "\n".join(lines)
 
 
+def _step_strings(steps):
+    """Plan steps as the STRINGS every reader of them expects.
+
+    `steps` is documented as a list of strings carrying an `[action_id]`
+    marker, and every marker-based check at the gate reads it that way. A
+    planner that instead emits objects — `{"text": "2. Extrude ...", "tool":
+    "extrude_rectangle"}`, which 20260923_135157 did on a gear train and 1 of
+    127 logged plans ever has — carries its action in a KEY, so every one of
+    those checks read no marker at all and went silent on the plan that most
+    needed them. The object is folded back into the documented form with the
+    tool as the step's marker; anything else is left exactly as it came.
+    """
+    if not isinstance(steps, list):
+        return steps
+    out = []
+    for step in steps:
+        if isinstance(step, dict) and isinstance(step.get("text"), str):
+            text = step["text"].strip()
+            tool = step.get("tool") or step.get("action")
+            if isinstance(tool, str) and tool and f"[{tool}]" not in text:
+                match = re.match(r"^(\d+[.)]\s*)", text)
+                head = match.group(1) if match else ""
+                text = f"{head}[{tool}] {text[len(head):]}"
+            out.append(text)
+        else:
+            out.append(step)
+    return out
+
+
 def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
                log=None, findings: list | None = None) -> dict:
     """Write the plan, or rewrite it against the gate's objections.
@@ -2680,7 +2709,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     ctx.plan = {
         "design_intent": decision["design_intent"],
         "parameters":    decision["parameters"],
-        "steps":         decision["steps"],
+        "steps":         _step_strings(decision["steps"]),
     }
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
          design_intent=ctx.plan["design_intent"])

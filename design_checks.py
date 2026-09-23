@@ -355,7 +355,14 @@ _MIN_CONTENT_WORD = 3
 #: A signature has to carry a size. Any digit will do — the check is that a
 #: number was committed to, not which one, since a signature's number is a
 #: dimension of a feature the family table has no entry for.
-_HAS_NUMBER = re.compile(r"\d")
+#: A number SPELLED OUT counts when a unit follows it: 20260923_135157's
+#: "Ten mm end margins" states a size and was blocked for having none, which
+#: cost a planner round. The unit is required so "one considered detail" and
+#: "a single swell" still read as sizeless.
+_HAS_NUMBER = re.compile(
+    r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"twelve|fifteen|twenty|thirty|forty|fifty)[\s\u202f\u00a0-]*"
+    r"(?:mm|millimet|cm|deg|degree)", re.I)
 
 #: How many of the prose fields must match the prompt's own example before
 #: a plan is called a transcription. Two, not one: `finishing` in particular is
@@ -1054,6 +1061,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _finish_after_hinge_findings(plan)
     findings += _pivot_findings(plan)
     findings += _gear_train_findings(plan)
+    findings += _gear_feature_findings(plan, requirements)
     findings += _joint_limit_sign_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
@@ -1679,6 +1687,57 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             f"the links after the joints.",
             blocking=False))
     return findings
+
+
+def _spec_gear_count(requirements: dict | None) -> int:
+    """How many gears the spec's features list, by the feature's own type."""
+    features = (requirements or {}).get("features")
+    if not isinstance(features, list):
+        return 0
+    return sum(1 for f in features if isinstance(f, dict)
+               and re.search(r"\bgears?\b", str(f.get("type", "")), re.I))
+
+
+def _gear_feature_findings(plan: dict | None,
+                           requirements: dict | None) -> list[Finding]:
+    """The spec lists gears and the plan builds fewer with [spur_gear].
+
+    20260923_135157, the first gear train anybody asked for: the spec listed
+    three gears as `{"type": "gear", "teeth": 20, ...}` exactly as
+    requirementsAgent is told to, and the plan built each one as a revolved
+    CYLINDER and joined it into the plate. A cylinder has no teeth and a gear
+    fused to its base cannot turn; the reviewer approved it, and every
+    measured check passed it — a toothless disc and a gear have the same
+    envelope, the same stance and the same genus. `_mechanism_findings` went
+    quiet on the word "clearance" in "clearance hole", which is its wide
+    silencer doing what it was built to do.
+
+    BLOCKING, because the claim is certain rather than read out of prose:
+    [spur_gear] is the only thing in this system that cuts a tooth, the
+    knowledge says never to compose teeth from primitives, and the count is
+    of the spec's own feature TYPES against the steps' own markers. At the
+    revision cap it falls through to the builder like any other finding.
+    """
+    wanted = _spec_gear_count(requirements)
+    if not wanted:
+        return []
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    built = sum(1 for line in lines
+                if fusion_actions.step_action(line) == "spur_gear")
+    if built >= wanted:
+        return []
+    return [Finding(
+        "D5",
+        f"the spec lists {wanted} gear(s) and the plan builds {built} with "
+        f"[spur_gear]. A gear is a [spur_gear] step — a revolved or extruded "
+        f"disc has no teeth, and a gear joined into its base cannot turn. "
+        f"Build each gear with [spur_gear] (axle_into the frame, mesh_with "
+        f"the gear it meshes with), file each as its own part, [joint] each "
+        f"revolute at_gear, and [motion_link] each meshing pair.",
+        blocking=True)]
 
 
 #: A step that MOVES a body some earlier step already made: the verb, then the

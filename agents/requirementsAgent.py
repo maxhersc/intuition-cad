@@ -46,7 +46,10 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
 ────────────────────────────────────────────────────────────
 WHAT THE SPEC MUST COVER
 ────────────────────────────────────────────────────────────
-- part          one-line description of the object.
+- part          one-line description of the WHOLE object the user asked
+                for — "a gear train of three meshing gears on a base plate",
+                never one of its pieces ("base plate for three gears"). The
+                planner designs whatever this line names.
 - process       "3d_print" | "cnc" | "injection_mold" | "unspecified".
                 Affects wall thickness and tolerances downstream.
 - dimensions_mm overall and per-feature sizes, ALWAYS in millimetres. Convert
