@@ -3698,7 +3698,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-six: `user_parameters`, `revolve_profile`,
+  holds thirty-eight: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3706,7 +3706,8 @@ be true and so "succeeded" having done nothing.
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`, `rod`, `hinge`, `delete_bodies`. **This list is checked against `fusion_actions.ids()` by
+  `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`.
+  **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -4223,7 +4224,7 @@ went stale is the point:
 |---|---|---|
 | the cheatsheet | 42,405 | **68,488** |
 | the whole builder prompt, prose plan | 42,405 | **94,302** |
-| fully marked | 27,879 (**34%** off) | 73,982 (22% off) |
+| fully marked | 27,879 (**34%** off) | 78,648 (re-measured 2026-09-23, after `spur_gear` and `motion_link`) |
 | the share no rule could cut | about a third | **49.3%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half

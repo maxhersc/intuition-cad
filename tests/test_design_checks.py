@@ -298,7 +298,8 @@ check("  ...and pin_socket is geometry, though it is tagged assembly",
       "D1" in advisory(_pin_after))
 check("the no-material set is DERIVED, and excludes the one that builds",
       design_checks._moves_no_material()
-      == {"make_component", "unfile_component", "joint", "joint_limit"},
+      == {"make_component", "unfile_component", "joint", "joint_limit",
+          "motion_link"},
       str(sorted(design_checks._moves_no_material())))
 
 section("D4 — a vessel that no step hollows")

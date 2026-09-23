@@ -1337,6 +1337,26 @@ def format_state_for_prompt(state: dict | None) -> str:
                    "so these parts do not actually move)"
                    if j.get("is_suppressed") else ""))
 
+    # Motion links: which joints move TOGETHER, and at what ratio. A gear
+    # train whose joints carry no links is a set of gears spinning
+    # independently with their teeth passing through each other.
+    links = state.get("motion_links") or []
+    if links:
+        lines.append(f"Motion links ({len(links)}):")
+        for ln in links:
+            lines.append(
+                f"  • {ln.get('name', '?')}: {ln.get('joint_one', '?')} "
+                f"{ln.get('value_one') or '?'} <-> {ln.get('joint_two', '?')} "
+                f"{ln.get('value_two') or '?'}"
+                + (", reversed" if ln.get("is_reversed") else "")
+                + ("  (SUPPRESSED — these joints no longer move together)"
+                   if ln.get("is_suppressed") else ""))
+    elif len(joints) > 1 and sum(
+            1 for j in joints if j.get("motion") in ("revolute", "slider")) > 1:
+        lines.append(
+            "Motion links: none — every moving joint turns on its own. Gears "
+            "that mesh need a [motion_link] per meshing pair")
+
     sketches = state.get("sketches", [])
     if sketches:
         lines.append(f"Sketches ({len(sketches)}):")

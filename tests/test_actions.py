@@ -94,6 +94,14 @@ SAMPLE = {
             "dia_mm": 3, "operation": "new"},
     # Off the default on every optional slot it can be, and along X rather
     # than Y, so a template that ignored a slot renders differently.
+    # The MESHING form, off the default on every slot it can be: a second
+    # gear placed and phased from its partner, above the origin, bored.
+    "spur_gear": {"body_name": "Gear2", "module_mm": 1.5, "teeth": 24,
+                  "thickness_mm": 6, "bore_dia_mm": 5.7, "base_z_mm": 5,
+                  "mesh_with": "Gear1", "mesh_angle_deg": 30},
+    # Between two gears the values are DERIVED, so the sample leaves them out.
+    "motion_link": {"link_name": "Mesh12", "joint_one": "J1",
+                    "joint_two": "J2"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
@@ -8599,8 +8607,11 @@ check("  ...and every action with a note has it",
 # sent ONCE or twice a run, against that sheet's up-to-MAX_PHASE_BUILDER_STEPS
 # times, so the notes are affordable here in a way slot detail is not. Raised
 # from 8,000 to 26,000 on 2026-09-12 for the notes, deliberately and with two
-# live verdicts behind it — not to fit prose.
-check("  ...and it stays within the gate's budget", len(_RV) < 26_000,
+# live verdicts behind it — not to fit prose. Raised to 27,000 on 2026-09-23
+# for two new ACTIONS (spur_gear, motion_link) rather than longer notes: the
+# view is unscoped, so every action added lands here, and the gate has to see
+# them to stop inventing actions for gears.
+check("  ...and it stays within the gate's budget", len(_RV) < 27_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")
@@ -8799,4 +8810,156 @@ check("  ...and the scanner would SEE one",
       [n for n in ast.walk(ast.parse("while c.count > 0:\n    c.item(0).x()\n"))
        if isinstance(n, ast.While)])
 
-raise SystemExit(report(min_checks=1037))
+
+section("spur_gear — the tooth geometry, executed without Fusion")
+# The outline and the mesh phase are plain arithmetic inlined into the
+# template, so they are EXECUTED here — the same text the template carries —
+# rather than re-derived. What Fusion adds is only the extrude, and the
+# template asserts the extrude against this outline's own area.
+_gns: dict = {"math": math}
+exec(fusion_actions.GEAR_OUTLINE_FN + fusion_actions.GEAR_PHASE_FN, _gns)
+_outline, _shoelace, _mesh_phase = (_gns["_gear_outline"], _gns["_shoelace"],
+                                    _gns["_mesh_phase"])
+
+
+def _simple(pts):
+    """True when no two non-adjacent edges of the closed polygon cross."""
+    n = len(pts)
+    edges = [(pts[i], pts[(i + 1) % n]) for i in range(n)]
+
+    def orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+    for i in range(n):
+        # only nearby edges can cross on a star-shaped gear, but check a
+        # window wide enough to span a whole tooth either side
+        for j in range(i + 2, min(n, i + 60)):
+            if i == 0 and j == n - 1:
+                continue
+            (p1, p2), (p3, p4) = edges[i], edges[j]
+            if (orient(p1, p2, p3) != orient(p1, p2, p4)
+                    and orient(p3, p4, p1) != orient(p3, p4, p2)):
+                return False
+    return True
+
+
+def _inside(pt, poly):
+    x, y = pt
+    inside = False
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % len(poly)]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            inside = not inside
+    return inside
+
+
+for _z in (10, 12, 15, 20, 30, 45, 80):
+    _pts, (_rp, _rb, _ra, _rf) = _outline(2.0, _z, 20.0, 0.15, 7.0, 3.0, -4.0)
+    check(f"a {_z}-tooth outline is one simple loop", _pts is not None
+          and _simple(_pts), f"{len(_pts or [])} points")
+    _radii = [math.hypot(x - 3.0, y + 4.0) for x, y in (_pts or [(0, 0)])]
+    check(f"  ...reaching exactly the tip and root radii",
+          abs(max(_radii) - _ra) < 1e-9 and abs(min(_radii) - _rf) < 1e-9,
+          f"{min(_radii):.4f}..{max(_radii):.4f} vs {_rf}..{_ra}")
+    check("  ...with an area between the root and tip circles",
+          math.pi * _rf ** 2 < _shoelace(_pts) < math.pi * _ra ** 2)
+check("teeth that would come to a point are refused, not built",
+      _outline(2.0, 10, 20.0, 1.9, 0.0, 0.0, 0.0)[0] is None)
+
+
+def _meshes(z1, z2, theta, turn1, phase1=5.0, flip=False, shift=0.0):
+    """Do two gears built as `spur_gear` builds them share any area?
+
+    Point-in-polygon both ways over every vertex: a collision puts some tooth
+    vertex inside the other outline. The second gear is turned OPPOSITE to the
+    first by the tooth ratio — or the SAME way when *flip* — which is the
+    physics the motion link must reproduce.
+    """
+    m, a = 2.0, 2.0 * (z1 + z2) / 2.0
+    c2 = (a * math.cos(math.radians(theta)), a * math.sin(math.radians(theta)))
+    ph2 = _mesh_phase(theta, phase1, z1, z2) + shift
+    turn2 = (1 if flip else -1) * turn1 * z1 / z2
+    g1 = _outline(m, z1, 20.0, 0.15, phase1 + turn1, 0.0, 0.0)[0]
+    g2 = _outline(m, z2, 20.0, 0.15, ph2 + turn2, c2[0], c2[1])[0]
+    return not (any(_inside(p, g2) for p in g1)
+                or any(_inside(p, g1) for p in g2))
+
+
+_turns = (0.0, 2.0, 4.5, 7.0, 9.0, 13.0, 31.0)
+for _z1, _z2, _th in ((20, 30, 0.0), (30, 15, 60.0), (17, 23, 137.0),
+                      (12, 40, -80.0)):
+    check(f"{_z1}:{_z2} at {_th} deg meshes clear through a turn",
+          all(_meshes(_z1, _z2, _th, t) for t in _turns),
+          [t for t in _turns if not _meshes(_z1, _z2, _th, t)])
+    # THE DISCRIMINATING HALF: the same pair half a tooth out of phase, and the
+    # same pair turned the wrong way, must collide — or `_meshes` is blind and
+    # the passes above say nothing.
+    check(f"  ...and collides half a tooth out of phase",
+          not _meshes(_z1, _z2, _th, 0.0, shift=180.0 / _z2))
+    check(f"  ...and collides turned the SAME way",
+          not all(_meshes(_z1, _z2, _th, t, flip=True) for t in _turns))
+
+section("spur_gear refuses what cannot be a gear before touching Fusion")
+
+
+def _gear_refusal(**extra):
+    args = {"body_name": "G", "module_mm": 2, "teeth": 20, "thickness_mm": 6}
+    args.update(extra)
+    try:
+        exec(fusion_actions.render(fusion_actions.get("spur_gear"), args),
+             {"math": math, "root": None})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:          # reached Fusion: nothing was refused
+        return f"REACHED FUSION: {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+check("a fractional tooth count is refused",
+      "whole number" in _gear_refusal(teeth=20.5))
+check("  ...and too few teeth", "10 to 200" in _gear_refusal(teeth=8))
+check("a pressure angle nobody meshes with is refused",
+      "14.5-25" in _gear_refusal(pressure_angle_deg=30))
+check("backlash past a quarter module is refused",
+      "quarter of the module" in _gear_refusal(backlash_mm=0.8))
+check("  ...and a sound gear gets as far as Fusion",
+      _gear_refusal().startswith("REACHED FUSION"))
+
+section("the gear train's gate check")
+_train = ["1. [extrude_rectangle] 'Plate' 150 x 130 x 4",
+          "2. [spur_gear] 'G1' 20 teeth, axle_into 'Plate'",
+          "3. [spur_gear] 'G2' 30 teeth, mesh_with 'G1'",
+          "4. [spur_gear] 'G3' 15 teeth, mesh_with 'G2'",
+          "5. [make_component] 'Frame' grounded",
+          "6. [make_component] 'Gear1'", "7. [make_component] 'Gear2'",
+          "8. [make_component] 'Gear3'",
+          "9. [joint] 'J1' revolute at_gear 'G1'",
+          "10. [joint] 'J2' revolute at_gear 'G2'",
+          "11. [joint] 'J3' revolute at_gear 'G3'",
+          "12. [motion_link] 'Mesh12' J1 to J2",
+          "13. [motion_link] 'Mesh23' J2 to J3"]
+check("a complete train is silent", not design_checks._gear_train_findings(
+    {"steps": _train}))
+check("  ...and is not taken for a lid with nothing to turn on",
+      not design_checks._pivot_findings({"steps": _train}),
+      "a gear turns on the axle spur_gear builds")
+check("a missing link is reported", any(
+    "ties 1 [motion_link]" in f.text
+    for f in design_checks._gear_train_findings({"steps": _train[:12]})))
+check("  ...and a step that only CITES one does not count as one", any(
+    "ties 1 [motion_link]" in f.text for f in
+    design_checks._gear_train_findings({"steps": _train[:12] + [
+        "13. [joint_limit] 'J1' (no [motion_link] needed here)"]})))
+check("a gear with no joint is reported", any(
+    "states 2 [joint]" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:10] + _train[11:]})))
+check("a link before its joints is reported", any(
+    "before two [joint]" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:9] + [_train[11]] + _train[9:11] + [_train[12]]})))
+check("one gear alone is silent", not design_checks._gear_train_findings(
+    {"steps": _train[:2]}))
+check("the check is WIRED into check_plan", any(
+    "motion_link" in f.text for f in design_checks.check_plan(
+        {"steps": _train[:12]})))
+
+raise SystemExit(report(min_checks=1100))

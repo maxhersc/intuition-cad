@@ -278,7 +278,25 @@ _COLLECTIONS = {
         "name": "LidHinge", "motion": "revolute",
         "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
         "is_suppressed": "SUPPRESSED"}),
+    "_motion_link_info": ("motion_links", {
+        "name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
+        "value_one": "360 deg", "value_two": "240 deg",
+        "is_reversed": True, "is_suppressed": True}, {
+        "name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
+        "value_one": "360 deg", "value_two": "240 deg",
+        "is_reversed": "reversed", "is_suppressed": "SUPPRESSED"}),
 }
+# DERIVED, not trusted: every `_*_info` serialiser in the add-in is either
+# swept above or named here with where it is covered instead. A collection
+# added later — `_motion_link_info` was the fifth — fails this until somebody
+# decides how it renders.
+_SWEPT_ELSEWHERE = {"_body_info", "_timeline_info", "_param_info"}
+_all_info = set(re.findall(r"^def (_[a-z_]+_info)\(", ADDIN_SRC, re.M))
+check("every add-in `_*_info` serialiser is swept",
+      _all_info <= set(_COLLECTIONS) | _SWEPT_ELSEWHERE,
+      f"unswept: {sorted(_all_info - set(_COLLECTIONS) - _SWEPT_ELSEWHERE)}")
+check("  ...and the scan found them at all", len(_all_info) >= 6,
+      sorted(_all_info))
 #: The one field emitted and deliberately not printed, with its reason.
 #: Kept as a named set rather than by loosening the comparison, so adding to
 #: it is a decision somebody makes rather than a check quietly going quiet.
@@ -1333,6 +1351,7 @@ _NUMBER_WORDS = {
     27: "twenty-seven", 28: "twenty-eight", 29: "twenty-nine",
     30: "thirty", 31: "thirty-one", 32: "thirty-two", 33: "thirty-three",
     34: "thirty-four", 35: "thirty-five", 36: "thirty-six",
+    37: "thirty-seven", 38: "thirty-eight", 39: "thirty-nine", 40: "forty",
 }
 _spelled = _NUMBER_WORDS.get(len(_CATALOG_IDS))
 check("the root CLAUDE.md states the catalog's real size",

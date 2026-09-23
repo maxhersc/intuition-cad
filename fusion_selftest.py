@@ -173,6 +173,103 @@ def _indent(text, prefix):
 # did not raise" is exactly the standard the defect met. A body count is
 # CERTAIN rather than estimated — a join leaves one, a 2x1 pattern leaves two —
 # so it can be asserted without a measurement anybody has to trust.
+#: The gear train both the catalog group and `check_gear_train` build: a
+#: 20-tooth driver, a 30-tooth gear meshing on +X and a 15-tooth gear meshing
+#: with THAT one at 60 deg — a ratio of 20:30 and then 30:15, so the third gear
+#: turns 4/3 as far as the first, the same way. Module 2, a 5.7 bore for a
+#: Ø5 axle at 0.35 per side, standing 1 mm above a 4 mm plate that carries
+#: all three axles.
+GEAR_TRAIN_STEPS = [
+    ("extrude_rectangle", {"body_name": "Plate", "length_mm": 150,
+                           "width_mm": 130, "height_mm": 4,
+                           "center_y_mm": 15}),
+    ("spur_gear", {"body_name": "G1", "module_mm": 2, "teeth": 20,
+                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "center_x_mm": -40, "center_y_mm": 0,
+                   "axle_into": "Plate"}),
+    ("spur_gear", {"body_name": "G2", "module_mm": 2, "teeth": 30,
+                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "mesh_with": "G1", "mesh_angle_deg": 0,
+                   "axle_into": "Plate"}),
+    ("spur_gear", {"body_name": "G3", "module_mm": 2, "teeth": 15,
+                   "thickness_mm": 6, "base_z_mm": 5, "bore_dia_mm": 5.7,
+                   "mesh_with": "G2", "mesh_angle_deg": 60,
+                   "axle_into": "Plate"}),
+    ("make_component", {"component_name": "Frame", "body_names": "Plate",
+                        "grounded": "yes"}),
+    ("make_component", {"component_name": "Gear1", "body_names": "G1"}),
+    ("make_component", {"component_name": "Gear2", "body_names": "G2"}),
+    ("make_component", {"component_name": "Gear3", "body_names": "G3"}),
+    ("joint", {"joint_name": "J1", "component_one": "Gear1",
+               "component_two": "Frame", "motion": "revolute",
+               "at_gear": "G1"}),
+    ("joint", {"joint_name": "J2", "component_one": "Gear2",
+               "component_two": "Frame", "motion": "revolute",
+               "at_gear": "G2"}),
+    ("joint", {"joint_name": "J3", "component_one": "Gear3",
+               "component_two": "Frame", "motion": "revolute",
+               "at_gear": "G3"}),
+    ("motion_link", {"link_name": "Mesh12", "joint_one": "J1",
+                     "joint_two": "J2"}),
+    ("motion_link", {"link_name": "Mesh23", "joint_one": "J2",
+                     "joint_two": "J3"}),
+]
+
+#: Turns the FIRST gear and reads the other two back, then flips one link and
+#: requires a collision. Runs inside the catalog script's try, before the
+#: scratch document is closed.
+#:
+#: THE FLIP IS THE POINT. A tooth-overlap measurement that reads zero at every
+#: angle is exactly what a broken measurement reads too — a copy that ignored
+#: the occurrence transform, a boolean that never ran — so the check is only
+#: evidence once it has been seen to say "collide" for a train driven the wrong
+#: way. At a quarter pitch the reversed train measured 100.6 mm3 live
+#: (2705.1.15, 2026-09-23); at a HALF pitch it measured 0, because turning both
+#: gears half a pitch the wrong way lines a tooth up with a gap again. So the
+#: flip is judged at a quarter pitch.
+GEAR_DRIVE_TAIL = """    import math as _math
+    _tbm = adsk.fusion.TemporaryBRepManager.get()
+
+    def _jt(_n):
+        for _j in root.joints:
+            if _j.name == _n:
+                return _j
+        return None
+
+    def _body(_n):
+        for _o in root.allOccurrences:
+            for _b in _o.bRepBodies:
+                if _b.name == _n:
+                    return _b
+        return None
+
+    def _ov(_a, _b):
+        _x = _tbm.copy(_body(_a))
+        _y = _tbm.copy(_body(_b))
+        _tbm.booleanOperation(_x, _y,
+                              adsk.fusion.BooleanTypes.IntersectionBooleanType)
+        return _x.volume * 1000.0
+
+    _j1, _j2, _j3 = _jt('J1'), _jt('J2'), _jt('J3')
+    _err = 0.0
+    _worst = 0.0
+    for _d in (4.5, 9.0, 13.5, 27.0, 90.0, 200.0):
+        _j1.jointMotion.rotationValue = _math.radians(_d)
+        _r2 = _math.degrees(_j2.jointMotion.rotationValue)
+        _r3 = _math.degrees(_j3.jointMotion.rotationValue)
+        _err = max(_err, abs(_r2 + _d * 20.0 / 30.0), abs(_r3 - _d * 20.0 / 15.0))
+        _worst = max(_worst, _ov('G1', 'G2'), _ov('G2', 'G3'))
+    print('GEAR_RATIO_ERR %.6f' % _err)
+    print('GEAR_OVERLAP %.4f' % _worst)
+    _l = root.motionLinks.itemByName('Mesh12')
+    _l.isReversed = not _l.isReversed
+    _j1.jointMotion.rotationValue = _math.radians(4.5)
+    print('GEAR_FLIPPED_OVERLAP %.4f' % _ov('G1', 'G2'))
+    _l.isReversed = not _l.isReversed
+    _j1.jointMotion.rotationValue = 0.0
+"""
+
+
 CATALOG_GROUPS = [
     # THE TWO CAPABILITY GAPS THAT STOPPED THE LAST TWO FINISHED RUNS, each
     # built the way the plan that stalled on it asked. 20260912_133121 step 5
@@ -607,6 +704,17 @@ CATALOG_GROUPS = [
         ("joint_limit", {"joint_name": "BlockSlide", "min_travel_mm": -30,
                          "max_travel_mm": 30}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
+    # A GEAR TRAIN: three meshing spur gears on a grounded plate, each on its
+    # own revolute joint, the two MESHING pairs tied by motion links. Zero
+    # loose bodies, four parts, three joints, two links. The second and third
+    # gears are placed and phased by `mesh_with`, so the group is also the
+    # proof that a derived centre and phase put the teeth between each other:
+    # `spur_gear` refuses a mesh whose teeth overlap, and `motion_link` turns
+    # each pair through fractions of a pitch and refuses a direction in which
+    # they collide. `check_gear_train` below then DRIVES the whole train.
+    ("a gear train: three meshing gears, jointed, linked", 0,
+     GEAR_TRAIN_STEPS, {"components": 4, "joints": 3, "component_bodies": 4,
+                        "motion_links": 2}),
     # ONE loose body and NO parts, which is the whole assertion: this group
     # files a part and then takes it apart again, so a correct run ends with
     # the geometry back where every other action can reach it.
@@ -940,7 +1048,14 @@ def catalog_script(steps) -> str:
         "    try:\n"
         "        print('JOINTS ' + str(root.joints.count))\n"
         "    except Exception:\n"
-        "        print('JOINTS ?')\n")
+        "        print('JOINTS ?')\n"
+        # A FIFTH COUNT, for the relationship between JOINTS. Two gears jointed
+        # to a frame and two gears whose joints are linked are the same bodies,
+        # parts and joints; only the link says the teeth drive each other.
+        "    try:\n"
+        "        print('LINKS ' + str(root.motionLinks.count))\n"
+        "    except Exception:\n"
+        "        print('LINKS ?')\n")
     return (
         "nd = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)\n"
         "try:\n"
@@ -1024,6 +1139,8 @@ def check_catalog() -> None:
             for key, marker, blurb in (
                     ("components", "COMPONENTS", "parts in the assembly"),
                     ("joints", "JOINTS", "stated relationships between parts"),
+                    ("motion_links", "LINKS",
+                     "motion links tying one joint to another"),
                     ("component_bodies", "COMPBODIES",
                      "geometry that ended up inside those parts")):
                 want = expect_asm.get(key, 0)
@@ -1245,6 +1362,56 @@ def check_hinge_direction() -> None:
                   "  ← DRIVEN THE OTHER WAY: the lid swings into the box"))
 
 
+def check_gear_train() -> None:
+    """A gear train turns together — DRIVEN, with the collision seen to fire.
+
+    Three things, each a number read off the real assembly: the second and
+    third gears move by exactly the ratio their tooth counts give (-2/3 and
+    +4/3 of the first, so the link direction is right and the middle gear
+    reverses it once each way); no two meshing gears share volume at any of
+    six angles out to 200 deg; and with one link's direction FLIPPED the first
+    pair does collide — which is what makes a zero overlap evidence rather
+    than silence.
+    """
+    llm.console.print("\n[bold]A gear train turns together[/]")
+    script = catalog_script(GEAR_TRAIN_STEPS)
+    script = script.replace("    print('BODIES '",
+                            GEAR_DRIVE_TAIL + "    print('BODIES '")
+    ok, response = run(script, "gear train: build and drive it")
+    if not ok:
+        return
+    out = response.get("stdout", "")
+    failed = [ln for ln in out.splitlines() if ln.startswith("ACTION FAIL")]
+    if failed:
+        record(FAIL, "the gear train did not build", failed[0][:150])
+        return
+
+    def _num(tag):
+        line = next((ln for ln in out.splitlines()
+                     if ln.startswith(tag + " ")), None)
+        try:
+            return float(line.split()[1]) if line else None
+        except ValueError:
+            return None
+
+    err, ov, flipped = (_num("GEAR_RATIO_ERR"), _num("GEAR_OVERLAP"),
+                        _num("GEAR_FLIPPED_OVERLAP"))
+    if err is None or ov is None or flipped is None:
+        record(FAIL, "the gear train could not be driven",
+               "no GEAR_* lines — the joints or the links were not found")
+        return
+    record(PASS if err < 1e-3 else FAIL,
+           "driving the first gear turns the second -2/3 and the third +4/3",
+           f"worst error {err:.6f} deg")
+    record(PASS if ov <= 0.01 else FAIL,
+           "the teeth never touch, turned through 200 deg",
+           f"worst overlap {ov:.4f} mm3")
+    record(PASS if flipped > 1.0 else FAIL,
+           "  ...and DO collide with a link reversed, so that is evidence",
+           f"{flipped:.2f} mm3 at a quarter pitch"
+           + ("" if flipped > 1.0 else "  ← the overlap measurement is blind"))
+
+
 def check_provider(lister=None) -> None:
     """Confirm a key is set and the three configured models still exist."""
     lister = lister or list_models
@@ -1374,6 +1541,12 @@ def main() -> int:
     # check in the suite that DRIVES a joint rather than counting what a script
     # built — see its docstring for the reversed hinge that made it necessary.
     check_hinge_direction()
+
+    # ── 1a-iii. and a gear train turns as one mechanism ──────────────────
+    # The only check that drives MORE than one joint: two motion links carry
+    # the first gear's rotation through the train, and the teeth are measured
+    # for collisions at every angle.
+    check_gear_train()
 
     # ── 1b. a run starts from a clean sheet ──────────────────────────────
     # Building on the previous run's leftovers is the largest error class in

@@ -845,6 +845,42 @@ def _joint_info(joint):
     return info
 
 
+def _motion_link_info(link):
+    """Serialise one motion link — two joints that move TOGETHER.
+
+    A gear train is three parts jointed to a frame and the links between
+    their joints; without the links each gear spins on its own and the teeth
+    pass through each other. Nothing about the bodies, the parts or the joints
+    says which of those a design is, so this is exported the way the joints
+    are: as the one statement of the relationship no measurement recovers.
+    """
+    info = {}
+    try:
+        info["name"] = link.name
+    except Exception:
+        info["name"] = "?"
+    for key, attr in (("joint_one", "jointOne"), ("joint_two", "jointTwo")):
+        try:
+            joint = getattr(link, attr)
+            info[key] = joint.name if joint else None
+        except Exception:
+            info[key] = None
+    for key, attr in (("value_one", "valueOne"), ("value_two", "valueTwo")):
+        try:
+            info[key] = getattr(link, attr).expression
+        except Exception:
+            info[key] = None
+    try:
+        info["is_reversed"] = bool(link.isReversed)
+    except Exception:
+        info["is_reversed"] = None
+    try:
+        info["is_suppressed"] = bool(link.isSuppressed)
+    except Exception:
+        info["is_suppressed"] = None
+    return info
+
+
 def _timeline_info(item, index):
     try:
         entity_type = type(item.entity).__name__
@@ -974,6 +1010,31 @@ def export_design_state(design):
     except Exception:
         pass
     state["joints"] = joints
+
+    # Motion links, walked the way the joints are and for their reason.
+    links = []
+    try:
+        holders = [root]
+        try:
+            holders.extend(o.component for o in root.allOccurrences)
+        except Exception:
+            pass
+        seen = set()
+        for holder in holders:
+            try:
+                for link in holder.motionLinks:
+                    info = _motion_link_info(link)
+                    key = (info.get("name"), info.get("joint_one"),
+                           info.get("joint_two"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    links.append(info)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    state["motion_links"] = links
 
     # Sketches. The ROOT's own first, then every occurrence's — the same walk
     # the bodies already make, and for the same reason: a sketch inside a

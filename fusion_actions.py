@@ -999,6 +999,159 @@ def _loop_min_x(loop):
 #: names three bodies).
 MAX_DELETE_BODIES = 64
 
+#: An involute spur gear's outline, in plain arithmetic so it can be inlined
+#: into a template (a template is standalone and has nowhere to import from —
+#: the bargain `GENUS_FN` makes) AND executed by the tests without Fusion.
+#: BRACE-FREE ON PURPOSE: it is concatenated into templates that go through
+#: `str.format`, so a dict literal or an f-string here would be read as a slot.
+#:
+#: The profile is the textbook one, and it is written out rather than traced
+#: because every number in it is load-bearing for two gears to turn together:
+#: pitch radius m*z/2, base radius rp*cos(pressure angle), tip rp + m, root
+#: rp - 1.25 m (0.25 m of clearance under the mating tip), and a tooth whose
+#: half-angle at radius r is psi(r) = psi_p + inv(a) - inv(acos(rb / r)) with
+#: inv(t) = tan t - t. Below the base circle the flank runs radially down to
+#: the root. Each flank is FLANK_POINTS straight chords: the outline is a
+#: polygon, so its area is exact by the shoelace formula and the built body's
+#: volume can be ASSERTED rather than estimated — the identity
+#: `extrude_outline` already rests on.
+#:
+#: Backlash thins every tooth by half the given amount on each side of the
+#: pitch line, so two gears built with it leave that much play between the
+#: flanks — which is what lets printed gears turn at all, and what makes the
+#: interference check below measure a clearance rather than a coincidence.
+GEAR_OUTLINE_FN = """\
+def _gear_outline(m, z, pa_deg, backlash, phase_deg, cx, cy):
+    a = math.radians(pa_deg)
+    rp = m * z / 2.0
+    rb = rp * math.cos(a)
+    ra = rp + m
+    rf = rp - 1.25 * m
+
+    def _inv(t):
+        return math.tan(t) - t
+
+    psi_p = math.pi / (2.0 * z) - (backlash / 2.0) / rp
+
+    def _psi(r):
+        r = max(r, rb)
+        return psi_p + _inv(a) - _inv(math.acos(min(1.0, rb / r)))
+
+    if _psi(ra) <= 0.0 or rf <= 0.0:
+        return None, (rp, rb, ra, rf)
+    r0 = max(rb, rf)
+    n = 8
+    radii = [r0 + (ra - r0) * i / (n - 1.0) for i in range(n)]
+    pitch = 2.0 * math.pi / z
+    ph = math.radians(phase_deg)
+    polar = []
+    for k in range(int(z)):
+        c = ph + k * pitch
+        if rf < rb:
+            polar.append((rf, c - _psi(rb)))
+        for r in radii:
+            polar.append((r, c - _psi(r)))
+        polar.append((ra, c))
+        for r in reversed(radii):
+            polar.append((r, c + _psi(r)))
+        if rf < rb:
+            polar.append((rf, c + _psi(rb)))
+        polar.append((rf, c + pitch / 2.0))
+    pts = [(cx + r * math.cos(t), cy + r * math.sin(t)) for r, t in polar]
+    return pts, (rp, rb, ra, rf)
+
+
+def _shoelace(p):
+    s = 0.0
+    for i in range(len(p)):
+        x0, y0 = p[i]
+        x1, y1 = p[(i + 1) % len(p)]
+        s += x0 * y1 - x1 * y0
+    return abs(s) / 2.0
+"""
+
+#: Where two meshing gears put a tooth, given the partner's. Written ONCE and
+#: executed by the tests, because this is the one number in a gear train that
+#: nothing downstream can see is wrong until the teeth collide.
+#:
+#: The partner has a tooth centred every tau1 = 360/z1 degrees from its own
+#: phase. d1 is how far the contact direction theta sits past the partner's
+#: nearest tooth. Along the common tangent the partner's tooth then lies at a
+#: pitch-arc distance d1*r1 from the contact point, and that same arc on the
+#: new gear runs COUNTER-clockwise from its own contact direction theta+180 —
+#: an external mesh mirrors the sense of travel — so the new gear needs a GAP
+#: there: its tooth sits half its own pitch before it.
+GEAR_PHASE_FN = """\
+def _mesh_phase(theta_deg, partner_phase_deg, z1, z2):
+    tau1 = 360.0 / z1
+    d1 = (theta_deg - partner_phase_deg) % tau1
+    return (theta_deg + 180.0 + d1 * z1 / z2 - (360.0 / z2) / 2.0) % 360.0
+"""
+
+#: Reading back what `spur_gear` stamped on a body. A body carries its gear
+#: numbers as ATTRIBUTES so every later step — a meshing gear, the joint at its
+#: centre, the motion link — reads the same figures the outline was drawn from
+#: rather than re-deriving them from prose, which is where a gear train's
+#: arithmetic goes wrong. None when the body is not a gear this action built.
+GEAR_READ_FN = """\
+_GEAR_KEYS = ("module", "teeth", "cx", "cy", "phase_deg",
+              "pressure_angle_deg", "z_lo", "z_hi")
+
+
+def _gear_of(body):
+    # A body filed into a part is reached through its occurrence as a PROXY,
+    # and a proxy carries NO attributes — measured live on 2705.1.15: the
+    # proxy reported 0 where its native body held all nine. So the native
+    # body is read, and its centre is moved by the occurrence's translation,
+    # since the stamp was written in the coordinates the gear was built in.
+    holders = [body]
+    try:
+        native = body.nativeObject
+    except Exception:
+        native = None
+    if native is not None:
+        holders.append(native)
+    for idx, holder in enumerate(holders):
+        out = []
+        for key in _GEAR_KEYS:
+            try:
+                a = holder.attributes.itemByName("athena_gear", key)
+            except Exception:
+                a = None
+            if a is None:
+                break
+            try:
+                out.append(float(a.value))
+            except Exception:
+                break
+        if len(out) != len(_GEAR_KEYS):
+            continue
+        g = dict(zip(_GEAR_KEYS, out))
+        if idx > 0:
+            try:
+                t = body.assemblyContext.transform.translation
+                g["cx"] += t.x * 10.0
+                g["cy"] += t.y * 10.0
+                g["z_lo"] += t.z * 10.0
+                g["z_hi"] += t.z * 10.0
+            except Exception:
+                pass
+        return g
+    return None
+
+
+def _overlap_mm3(one, two):
+    tbm = adsk.fusion.TemporaryBRepManager.get()
+    a = tbm.copy(one)
+    b = tbm.copy(two)
+    tbm.booleanOperation(a, b, adsk.fusion.BooleanTypes.IntersectionBooleanType)
+    try:
+        return a.volume * 1000.0
+    except Exception:
+        return 0.0
+"""
+
+
 ACTIONS: tuple[Action, ...] = (
     Action(
         id="user_parameters",
@@ -4003,17 +4156,27 @@ if _gone:
                  "telescoping tube. ball: pivots freely about the point",
                  choices=("rigid", "revolute", "slider", "cylindrical",
                           "ball")),
+            # OPTIONAL now, because a gear states its own centre: `at_gear`
+            # reads it off the gear body instead. One of the two is required,
+            # and the template refuses a step that gives neither.
             Slot("origin_x_mm", "coord",
                  "where the joint sits, in the same coordinates the parts were "
-                 "built in"),
-            Slot("origin_y_mm", "coord", "the joint's Y"),
-            Slot("origin_z_mm", "coord", "the joint's Z"),
+                 "built in", required=False, default=None),
+            Slot("origin_y_mm", "coord", "the joint's Y",
+                 required=False, default=None),
+            Slot("origin_z_mm", "coord", "the joint's Z",
+                 required=False, default=None),
             Slot("axis", "enum",
                  "which way the axis points — the hinge pin, the direction of "
                  "travel. Ignored for rigid and ball",
                  choices=("x", "y", "z"), required=False, default="z"),
+            Slot("at_gear", "name",
+                 "a [spur_gear] body in one of the two parts: the joint sits "
+                 "at that gear's centre, on its underside, about z — leave "
+                 "the origin out", required=False, default=None),
         ),
         template='''\
+''' + GEAR_READ_FN + '''\
 def _find(name):
     for occ in root.occurrences:
         try:
@@ -4045,6 +4208,37 @@ if {component_one} == {component_two}:
         "component_one and component_two are the same part — a joint relates "
         "two different parts, and a part jointed to itself states nothing")
 
+_ox, _oy, _oz = {origin_x_mm}, {origin_y_mm}, {origin_z_mm}
+_axis = {axis}
+_at = {at_gear}
+if _at is not None:
+    _g = None
+    for _occ in (one, two):
+        for _b in _occ.bRepBodies:
+            if _b.name == _at:
+                _g = _gear_of(_b)
+    if _g is None:
+        raise ValueError(
+            f"at_gear names {at_gear}, which is not a [spur_gear] body in "
+            f"{component_one} or {component_two}. File the gear into one of "
+            f"the two parts first")
+    for _given, _got, _lab in ((_ox, _g["cx"], "x"), (_oy, _g["cy"], "y"),
+                               (_oz, _g["z_lo"], "z")):
+        if _given is not None and abs(_given - _got) > 0.05:
+            raise ValueError(
+                f"the step states origin {{_lab}} {{_given}} and gear "
+                f"{at_gear}'s centre is at {{_lab}} {{_got:.2f}} — leave the "
+                f"origin out and it is read off the gear")
+    if _axis != "z":
+        raise ValueError(
+            f"a [spur_gear] turns about z; at_gear with axis {{_axis}} would "
+            f"spin it on its side")
+    _ox, _oy, _oz = _g["cx"], _g["cy"], _g["z_lo"]
+if _ox is None or _oy is None or _oz is None:
+    raise ValueError(
+        "give origin_x_mm, origin_y_mm and origin_z_mm, or at_gear naming the "
+        "gear whose centre the joint turns about")
+
 def _translation(occ):
     try:
         t = occ.transform.translation
@@ -4065,8 +4259,7 @@ def _point_in(occ):
     """
     t = occ.transform.translation
     return adsk.core.Point3D.create(
-        mm({origin_x_mm}) - t.x, mm({origin_y_mm}) - t.y,
-        mm({origin_z_mm}) - t.z)
+        mm(_ox) - t.x, mm(_oy) - t.y, mm(_oz) - t.z)
 
 geos = []
 for occ in (one, two):
@@ -4126,7 +4319,7 @@ else:
         # X and Y are the conventional pair and leave Z as the roll.
         names = ("XAxisJointDirection", "YAxisJointDirection")
     else:
-        names = ({axis}.upper() + "AxisJointDirection",)
+        names = (_axis.upper() + "AxisJointDirection",)
     dirs = []
     for member in names:
         # Resolved by NAME through getattr with an explicit failure rather
@@ -4150,7 +4343,7 @@ joint = root.joints.add(inp)
 joint.name = {joint_name}
 after_one, after_two = _translation(one), _translation(two)
 print(f"joint {joint_name}: {component_one} <-{motion}-> {component_two} "
-      f"about {axis} at ({origin_x_mm}, {origin_y_mm}, {origin_z_mm}); "
+      f"about {{_axis}} at ({{_ox:g}}, {{_oy:g}}, {{_oz:g}}); "
       f"joints {{count_before}} -> {{root.joints.count}}")
 # WHICH PART A POSITIVE VALUE DRIVES, said outright. For a motion with a sign
 # this decides the physical direction, and the grounded swap above can change
@@ -6595,6 +6788,531 @@ if off_by > 0.5:
         f"from a face cut at {{ang}} deg about {{about}}. The material came "
         f"off, but not along the plane that was asked for — so the wedge "
         f"landed at some other angle, or it only reached part of the body")
+''',
+    ),
+    # ── gears and linked motion ──────────────────────────────────────────────
+    #
+    # A GEAR TRAIN IS THE SMALLEST MECHANISM WHOSE PARTS DEPEND ON EACH OTHER.
+    # Every joint before this one related a part to the ground: a lid to its
+    # box, a slider to its rail. Two meshing gears are two revolute joints that
+    # are NOT independent — one turning forces the other — and Fusion states
+    # that as a MOTION LINK. Without one, the assembly says each gear spins
+    # freely on its own axle while their teeth pass through each other, which
+    # is a picture of a gear train rather than a gear train.
+    #
+    # The geometry is where a train goes wrong, and it goes wrong silently:
+    # the centre distance is m(z1+z2)/2 to the hundredth of a millimetre, the
+    # second gear has to be ROTATED so a gap faces the first gear's tooth, and
+    # the link's ratio and direction follow from the tooth counts. Each of those
+    # is arithmetic an LLM writing a plan does badly and every measured check
+    # passes when it is wrong — two gears whose teeth overlap are still two
+    # bodies with sensible volumes. So the numbers live here, the gear stamps
+    # them onto its body, and each later step reads them back.
+    Action(
+        id="spur_gear",
+        purpose="An involute spur gear: a toothed disc of stated module and "
+                "tooth count, optionally placed and phased to MESH with a "
+                "gear already built.",
+        planner_note="The gear, teeth and all, in one step — never compose "
+                     "teeth from primitives. State MODULE (1.5-2 mm prints "
+                     "well; meshing gears MUST share it), TEETH (>= 12), "
+                     "thickness, axle bore, and axle_into (the plate its axle "
+                     "stands on). Give the FIRST gear a centre; "
+                     "build each other gear with mesh_with (the gear it "
+                     "meshes with) and mesh_angle_deg (direction from that "
+                     "gear) and NO centre — it is placed at m(z1+z2)/2 and "
+                     "turned so the teeth interleave, and refused if they "
+                     "collide. Meshing gears turn OPPOSITE ways at z2 : z1. "
+                     "Then file each gear as a part, [joint] it revolute "
+                     "at_gear, and [motion_link] each meshing pair.",
+        expect="one new solid gear body whose volume is exactly its outline's "
+               "area times the thickness less the bore, centred where stated "
+               "or derived; a meshing gear shares no volume with its partner",
+        tags=("body", "mechanism"),
+        slots=(
+            Slot("body_name", "name", "name for the gear body"),
+            Slot("module_mm", "mm",
+                 "tooth size: pitch diameter / teeth. Meshing gears share it"),
+            Slot("teeth", "num", "number of teeth, a whole number >= 10"),
+            Slot("thickness_mm", "mm", "face width along Z"),
+            Slot("bore_dia_mm", "coord",
+                 "axle hole through the centre; 0 for none",
+                 required=False, default=0.0),
+            Slot("base_z_mm", "coord", "height of the gear's underside",
+                 required=False, default=0.0),
+            Slot("center_x_mm", "coord",
+                 "X of the first gear's centre. Leave out on a meshing gear — "
+                 "it is derived", required=False, default=None),
+            Slot("center_y_mm", "coord", "Y of the first gear's centre",
+                 required=False, default=None),
+            Slot("rotation_deg", "deg",
+                 "turn the first gear's teeth about its centre. Leave out on "
+                 "a meshing gear — its phase is derived",
+                 required=False, default=None),
+            Slot("mesh_with", "name",
+                 "an existing gear body this one meshes with",
+                 required=False, default=None),
+            Slot("mesh_angle_deg", "deg",
+                 "direction from the mesh_with gear's centre to this one, "
+                 "0 = +X, 90 = +Y", required=False, default=0.0),
+            Slot("pressure_angle_deg", "deg", "20 is the standard",
+                 required=False, default=20.0),
+            Slot("backlash_mm", "coord",
+                 "play between meshing flanks at the pitch circle",
+                 required=False, default=0.15),
+            # THE AXLE IS BUILT HERE, not in a later [rod] step, because a
+            # meshing gear's centre is DERIVED — a plan cannot state where an
+            # axle goes before the gear on it exists, and an axle stated from
+            # the plan's own arithmetic misses the bore by exactly the error
+            # this action exists to remove.
+            Slot("axle_into", "name",
+                 "the frame body (a plate, a housing) to stand this gear's "
+                 "axle on: a pin 0.35 per side under the bore, fused into "
+                 "the frame and reaching 1 mm past the gear",
+                 required=False, default=None),
+        ),
+        template='''\
+import math
+''' + GEAR_OUTLINE_FN + GEAR_PHASE_FN + GEAR_READ_FN + '''\
+_m, _z = {module_mm}, {teeth}
+_pa, _bl = {pressure_angle_deg}, {backlash_mm}
+_t, _bz, _bore = {thickness_mm}, {base_z_mm}, {bore_dia_mm}
+_mate = {mesh_with}
+if abs(_z - round(_z)) > 1e-9 or _z < 10 or _z > 200:
+    raise ValueError(
+        f"teeth must be a whole number from 10 to 200, got {{_z}} — below 10 "
+        f"an involute tooth is undercut away at its root and the gear will "
+        f"not turn smoothly")
+_z = int(round(_z))
+if not 14.5 <= _pa <= 25.0:
+    raise ValueError(
+        f"pressure_angle_deg {{_pa}} is outside 14.5-25; 20 is the standard "
+        f"and meshing gears must share it")
+if _bl < 0 or _bl > 0.25 * _m:
+    raise ValueError(
+        f"backlash_mm {{_bl}} must be between 0 and a quarter of the module "
+        f"({{0.25 * _m:.2f}} mm); 0.1-0.2 suits printed gears")
+if _bore < 0:
+    raise ValueError(f"bore_dia_mm {{_bore}} cannot be negative")
+if root.bRepBodies.itemByName({body_name}) is not None:
+    raise ValueError(
+        f"a body named {body_name} already exists — Fusion would silently "
+        f"rename the new gear and every later step would find the old one")
+_cx, _cy, _phase = {center_x_mm}, {center_y_mm}, {rotation_deg}
+_partner = None
+if _mate is not None:
+    _partner = root.bRepBodies.itemByName(_mate)
+    if _partner is None:
+        _gears = [b.name for b in root.bRepBodies if _gear_of(b) is not None]
+        raise ValueError(
+            f"mesh_with names {{_mate}}, which is not a body in the root. The "
+            f"gears in the root are {{_gears}}. Mesh gears BEFORE filing them "
+            f"as parts")
+    _pg = _gear_of(_partner)
+    if _pg is None:
+        raise ValueError(
+            f"{{_mate}} is not a gear this action built, so its module, tooth "
+            f"count, centre and phase are unknown and a mesh cannot be placed. "
+            f"Build it with [spur_gear] too")
+    if abs(_pg["module"] - _m) > 1e-6:
+        raise ValueError(
+            f"{{_mate}} has module {{_pg['module']}} mm and this gear "
+            f"{{_m}} mm — gears only mesh when their modules are equal")
+    if abs(_pg["pressure_angle_deg"] - _pa) > 1e-6:
+        raise ValueError(
+            f"{{_mate}} has a {{_pg['pressure_angle_deg']}} deg pressure angle "
+            f"and this gear {{_pa}} deg — meshing gears must share it")
+    _a = _m * (_pg["teeth"] + _z) / 2.0
+    _th = {mesh_angle_deg}
+    _dx = _pg["cx"] + _a * math.cos(math.radians(_th))
+    _dy = _pg["cy"] + _a * math.sin(math.radians(_th))
+    if _cx is not None or _cy is not None:
+        if abs((_cx if _cx is not None else _dx) - _dx) > 0.05 or \\
+                abs((_cy if _cy is not None else _dy) - _dy) > 0.05:
+            raise ValueError(
+                f"a gear meshing with {{_mate}} at {{_th}} deg must sit at "
+                f"({{_dx:.2f}}, {{_dy:.2f}}) — centre distance {{_a:.2f}} mm = "
+                f"module x (teeth + teeth) / 2 — and the step states "
+                f"({{_cx}}, {{_cy}}). Leave the centre out and it is derived")
+    if _phase is not None:
+        raise ValueError(
+            "rotation_deg is derived for a meshing gear — its teeth have to "
+            "fall between its partner's. Leave it out")
+    _cx, _cy = _dx, _dy
+    _phase = _mesh_phase(_th, _pg["phase_deg"], _pg["teeth"], _z)
+    if not (_bz < _pg["z_hi"] - 0.01 and _bz + _t > _pg["z_lo"] + 0.01):
+        raise ValueError(
+            f"{{_mate}} spans z {{_pg['z_lo']:.2f}}..{{_pg['z_hi']:.2f}} and "
+            f"this gear would span z {{_bz:.2f}}..{{_bz + _t:.2f}} — they do "
+            f"not share a plane, so their teeth never touch. Give base_z_mm "
+            f"so the faces overlap")
+_cx = 0.0 if _cx is None else _cx
+_cy = 0.0 if _cy is None else _cy
+_phase = 0.0 if _phase is None else _phase
+_pts, (_rp, _rb, _ra, _rf) = _gear_outline(_m, _z, _pa, _bl, _phase, _cx, _cy)
+if _pts is None:
+    raise ValueError(
+        f"with {{_z}} teeth at module {{_m}} and {{_bl}} mm backlash the "
+        f"teeth come to a point before the tip circle — use more teeth or "
+        f"less backlash")
+if _bore and _bore / 2.0 > _rf - _m:
+    raise ValueError(
+        f"a {{_bore}} mm bore leaves less than one module of rim under the "
+        f"teeth (root diameter {{2 * _rf:.2f}} mm). Use a bore of at most "
+        f"{{2 * (_rf - _m):.1f}} mm, or more teeth")
+before = root.bRepBodies.count
+if _bz:
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm(_bz))
+    _plane = root.constructionPlanes.add(_pin)
+else:
+    _plane = root.xYConstructionPlane
+sk = root.sketches.add(_plane)
+sk.name = {body_name} + " outline"
+poly(sk, _pts)
+inp = root.features.extrudeFeatures.createInput(
+    profile_of(sk), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(False, val_mm(_t))
+body = root.features.extrudeFeatures.add(inp).bodies.item(0)
+body.name = {body_name}
+if _bore:
+    skb = root.sketches.add(_plane)
+    skb.name = {body_name} + " bore"
+    skb.sketchCurves.sketchCircles.addByCenterRadius(
+        p3d(_cx, _cy), mm(_bore / 2.0))
+    cin = root.features.extrudeFeatures.createInput(
+        profile_of(skb), adsk.fusion.FeatureOperations.CutFeatureOperation)
+    cin.setDistanceExtent(False, val_mm(_t))
+    cin.participantBodies = [body]
+    root.features.extrudeFeatures.add(cin)
+    body = root.bRepBodies.itemByName({body_name})
+for key, val in (("module", _m), ("teeth", _z), ("cx", _cx), ("cy", _cy),
+                 ("phase_deg", _phase), ("pressure_angle_deg", _pa),
+                 ("z_lo", _bz), ("z_hi", _bz + _t), ("backlash_mm", _bl)):
+    body.attributes.add("athena_gear", key, repr(float(val)))
+# THE OUTCOME, CHECKED. A polygon's area is exact, so the gear must weigh
+# exactly its outline times its thickness less the bore — a sketch at the
+# wrong scale, a profile that picked the wrong region or a bore that cut
+# nothing all build cleanly and fail this.
+vol = body.physicalProperties.volume * 1000.0
+want = (_shoelace(_pts) - math.pi * (_bore / 2.0) ** 2) * _t
+bb = body.boundingBox
+_x0, _x1 = bb.minPoint.x * 10.0, bb.maxPoint.x * 10.0
+_y0, _y1 = bb.minPoint.y * 10.0, bb.maxPoint.y * 10.0
+_z0, _z1 = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+print(f"spur gear {body_name}: module {{_m}}, {{_z}} teeth, pitch "
+      f"Ø{{2 * _rp:.2f}}, tip Ø{{2 * _ra:.2f}}, root Ø{{2 * _rf:.2f}}, "
+      f"centre ({{_cx:.2f}}, {{_cy:.2f}}), z {{_z0:.2f}}..{{_z1:.2f}}, "
+      f"phase {{_phase:.3f}} deg, bore Ø{{_bore:g}}; volume {{vol:.1f}} mm3 "
+      f"of {{want:.1f}}")
+if root.bRepBodies.count != before + 1:
+    raise ValueError(
+        f"expected one new body and the root went {{before}} -> "
+        f"{{root.bRepBodies.count}}")
+if abs(vol - want) > 0.002 * want:
+    raise ValueError(
+        f"{body_name} weighs {{vol:.1f}} mm3 where its outline says "
+        f"{{want:.1f}} — the tooth profile or the bore did not build as drawn")
+if abs(_z0 - _bz) > 0.02 or abs(_z1 - (_bz + _t)) > 0.02:
+    raise ValueError(
+        f"{body_name} was asked for z {{_bz}}..{{_bz + _t}} and landed "
+        f"z {{_z0:.2f}}..{{_z1:.2f}}")
+_lo = _ra * math.cos(math.pi / _z) - 0.05
+for label, reach in (("-x", _cx - _x0), ("+x", _x1 - _cx),
+                     ("-y", _cy - _y0), ("+y", _y1 - _cy)):
+    if not _lo <= reach <= _ra + 0.05:
+        raise ValueError(
+            f"{body_name} reaches {{reach:.2f}} mm from its centre toward "
+            f"{{label}}, where its tip radius is {{_ra:.2f}} — the gear is not "
+            f"where it was drawn")
+_axle = {axle_into}
+if _axle is not None:
+    frame = root.bRepBodies.itemByName(_axle)
+    if frame is None:
+        raise ValueError(
+            f"axle_into names {{_axle}}, which is not a body in the root — "
+            f"build the frame first, and stand the axles before filing it")
+    if not _bore:
+        raise ValueError("an axle needs a bore to pass through; give "
+                         "bore_dia_mm")
+    _ad = _bore - 0.7
+    if _ad < 2.0:
+        raise ValueError(
+            f"a {{_bore}} mm bore leaves a {{_ad:.2f}} mm axle at 0.35 per "
+            f"side, too thin to print; use a bore of at least 2.7 mm")
+    fb = frame.boundingBox
+    _fbot = fb.minPoint.z * 10.0
+    # THE FRAME'S SURFACE UNDER THIS GEAR, found by containment rather than
+    # read off the bounding box: once one gear has stood its axle on the
+    # frame, the box's top IS that axle's tip, and every later gear was
+    # refused as sitting "inside" a plate it cleared by a millimetre
+    # (measured live, 2705.1.15). A binary search down the gear's own axis.
+    _PC = adsk.fusion.PointContainment
+
+    def _solid_at(z):
+        return frame.pointContainment(adsk.core.Point3D.create(
+            mm(_cx), mm(_cy), mm(z))) in (_PC.PointInsidePointContainment,
+                                           _PC.PointOnPointContainment)
+
+    if not _solid_at(_fbot + 0.01):
+        raise ValueError(
+            f"the gear's centre ({{_cx:.2f}}, {{_cy:.2f}}) is not over "
+            f"{{_axle}}, so its axle would stand on nothing — make the frame "
+            f"cover every gear centre")
+    if _solid_at(_bz - 0.2):
+        raise ValueError(
+            f"{{_axle}} is solid at z {{_bz - 0.2:.2f}} under the gear's "
+            f"centre, and the gear's underside is at z {{_bz:.2f}} — the gear "
+            f"must stand clear of its frame to turn. Raise base_z_mm")
+    _lo, _hi = _fbot + 0.01, _bz - 0.2
+    for _ in range(40):
+        _mid = (_lo + _hi) / 2.0
+        if _solid_at(_mid):
+            _lo = _mid
+        else:
+            _hi = _mid
+    _ftop = _lo
+    _start = _ftop - min(1.0, (_ftop - _fbot) / 2.0)
+    _end = _bz + _t + 1.0
+    _fvol = frame.physicalProperties.volume * 1000.0
+    _ain = root.constructionPlanes.createInput()
+    _ain.setByOffset(root.xYConstructionPlane, val_mm(_start))
+    ska = root.sketches.add(root.constructionPlanes.add(_ain))
+    ska.name = {body_name} + " axle"
+    ska.sketchCurves.sketchCircles.addByCenterRadius(p3d(_cx, _cy),
+                                                     mm(_ad / 2.0))
+    ain = root.features.extrudeFeatures.createInput(
+        profile_of(ska), adsk.fusion.FeatureOperations.JoinFeatureOperation)
+    ain.setDistanceExtent(False, val_mm(_end - _start))
+    ain.participantBodies = [frame]
+    root.features.extrudeFeatures.add(ain)
+    frame = root.bRepBodies.itemByName(_axle)
+    _gained = frame.physicalProperties.volume * 1000.0 - _fvol
+    _want_gain = math.pi * (_ad / 2.0) ** 2 * (_end - _ftop)
+    print(f"  axle Ø{{_ad:.2f}} stands on {{_axle}} from z {{_ftop:.2f}} to "
+          f"{{_end:.2f}}; {{_axle}} gained {{_gained:.1f}} mm3 of "
+          f"{{_want_gain:.1f}}")
+    if abs(_gained - _want_gain) > 0.01 * _want_gain + 0.5:
+        raise ValueError(
+            f"the axle added {{_gained:.1f}} mm3 to {{_axle}} where it should "
+            f"add {{_want_gain:.1f}} — it did not fuse to the frame as a "
+            f"single pin")
+    if root.bRepBodies.count != before + 1:
+        raise ValueError("the axle made a body of its own instead of fusing "
+                         "into the frame")
+    _rub = _overlap_mm3(body, frame)
+    if _rub > 0.01:
+        raise ValueError(
+            f"{body_name} shares {{_rub:.2f}} mm3 with {{_axle}} — the gear "
+            f"is not clear of its axle and frame")
+print(f"  JOINT IT revolute about z at ({{_cx:.2f}}, {{_cy:.2f}}, {{_bz:.2f}}) "
+      f"— [joint] at_gear {body_name} states exactly this")
+if _partner is not None:
+    ov = _overlap_mm3(body, _partner)
+    print(f"  MESHES with {{_mate}} ({{int(_pg['teeth'])}} teeth) at centre "
+          f"distance {{_a:.2f}} mm: {body_name} turns "
+          f"{{_pg['teeth'] / _z:.4g}} x as far, the OPPOSITE way; teeth "
+          f"overlap {{ov:.3f}} mm3")
+    if ov > 0.01:
+        raise ValueError(
+            f"{body_name} and {{_mate}} share {{ov:.2f}} mm3 — their teeth "
+            f"collide as placed, so the phase is wrong. This is a catalog "
+            f"bug: report it")
+''',
+    ),
+    Action(
+        id="motion_link",
+        purpose="Tie two joints together so one moving drives the other — "
+                "meshing gears, a rack and pinion, a screw and its nut.",
+        planner_note="Ties two joints so one moving drives the other. Two "
+                     "meshing gears are two revolute joints to the frame plus "
+                     "ONE link — without it the teeth pass through each "
+                     "other. Link each meshing pair once, never gears that do "
+                     "not touch. Between two [spur_gear] gears leave the "
+                     "values out: the ratio and direction are derived and "
+                     "checked. Otherwise give value_one/value_two (deg for "
+                     "revolute, mm for slider; a pinion of pitch Ø d moves a "
+                     "rack pi x d mm per 360 deg).",
+        expect="the design gains one motion link between the two joints; "
+               "driving the first joint moves the second by the stated ratio, "
+               "and two linked gears turn through a pitch without their teeth "
+               "touching",
+        tags=("assembly", "mechanism"),
+        slots=(
+            Slot("link_name", "name", "name for the motion link"),
+            Slot("joint_one", "name", "the driving joint"),
+            Slot("joint_two", "name", "the driven joint"),
+            Slot("value_one", "coord",
+                 "how far joint_one moves (deg or mm). Leave out between two "
+                 "gears", required=False, default=None),
+            Slot("value_two", "coord",
+                 "how far joint_two moves meanwhile. Leave out between two "
+                 "gears", required=False, default=None),
+            Slot("reversed", "enum",
+                 "yes turns joint_two the opposite way. Leave out between two "
+                 "gears — it is measured", choices=("yes", "no"),
+                 required=False, default=None),
+        ),
+        template='''\
+import math
+''' + GEAR_READ_FN + '''\
+def _joint(name):
+    for j in root.joints:
+        if j.name == name:
+            return j
+    return None
+
+
+j1, j2 = _joint({joint_one}), _joint({joint_two})
+if j1 is None or j2 is None:
+    raise ValueError(
+        f"no joint named "
+        f"{{[n for n, j in (({joint_one}, j1), ({joint_two}, j2)) if j is None]}}"
+        f" — the design holds {{[j.name for j in root.joints]}}. Make each "
+        f"joint with [joint] first")
+if {joint_one} == {joint_two}:
+    raise ValueError("a motion link ties TWO different joints together")
+if root.motionLinks.itemByName({link_name}) is not None:
+    raise ValueError(f"a motion link named {link_name} already exists")
+_MT = adsk.fusion.JointMotionTypes
+_KINDS = (None, ("revolute", _MT.RevoluteJointRotateMotionType, "deg"),
+          ("slider", _MT.SliderJointSlideMotionType, "mm"))
+
+
+def _kind(j):
+    t = getattr(j.jointMotion, "jointType", None)
+    if t in (1, 2):
+        return _KINDS[t]
+    raise ValueError(
+        f"{{j.name}} is motion type {{t}}: a link here joins revolute and "
+        f"slider joints only")
+
+
+k1, k2 = _kind(j1), _kind(j2)
+
+
+def _value(j):
+    m = j.jointMotion
+    return m.rotationValue if hasattr(m, "rotationValue") else m.slideValue
+
+
+def _drive(j, v):
+    m = j.jointMotion
+    if hasattr(m, "rotationValue"):
+        m.rotationValue = v
+    else:
+        m.slideValue = v
+
+
+def _gear_occ(j):
+    found = []
+    for occ in (j.occurrenceOne, j.occurrenceTwo):
+        if occ is None:
+            continue
+        for b in occ.bRepBodies:
+            g = _gear_of(b)
+            if g is not None:
+                found.append((occ, b, g))
+    return found
+
+
+_v1, _v2, _rev = {value_one}, {value_two}, {reversed}
+gears = None
+if _v1 is None and _v2 is None:
+    g1, g2 = _gear_occ(j1), _gear_occ(j2)
+    if k1[0] != "revolute" or k2[0] != "revolute" or len(g1) != 1 \\
+            or len(g2) != 1:
+        raise ValueError(
+            f"value_one/value_two may be left out only between two REVOLUTE "
+            f"joints that each turn one [spur_gear] gear; {joint_one} is "
+            f"{{k1[0]}} with {{len(g1)}} gear(s) and {joint_two} is "
+            f"{{k2[0]}} with {{len(g2)}}. Give both values")
+    gears = (g1[0], g2[0])
+    ga, gb = gears[0][2], gears[1][2]
+    d = math.hypot(ga["cx"] - gb["cx"], ga["cy"] - gb["cy"])
+    want = ga["module"] * (ga["teeth"] + gb["teeth"]) / 2.0
+    if abs(d - want) > 0.05 or abs(ga["module"] - gb["module"]) > 1e-6:
+        raise ValueError(
+            f"the gears on {joint_one} and {joint_two} do not mesh: their "
+            f"centres are {{d:.2f}} mm apart where meshing needs {{want:.2f}}. "
+            f"Link each MESHING pair — a train of three is two links")
+    # 360 deg of the first is z1/z2 turns of the second.
+    _v1, _v2 = 360.0, 360.0 * ga["teeth"] / gb["teeth"]
+elif _v1 is None or _v2 is None or _v1 == 0 or _v2 == 0:
+    raise ValueError("give both value_one and value_two, neither zero")
+
+
+def _real(k, v):
+    return math.radians(v) if k[2] == "deg" else mm(v)
+
+
+count_before = root.motionLinks.count
+inp = root.motionLinks.createInput(j1, j2)
+inp.motionOne = k1[1]
+inp.motionTwo = k2[1]
+inp.valueOne = adsk.core.ValueInput.createByReal(_real(k1, _v1))
+inp.valueTwo = adsk.core.ValueInput.createByReal(_real(k2, _v2))
+inp.isReversed = (_rev == "yes") if _rev is not None else True
+link = root.motionLinks.add(inp)
+if link is None or root.motionLinks.count != count_before + 1:
+    raise ValueError("Fusion did not add the motion link")
+link.name = {link_name}
+base1, base2 = _value(j1), _value(j2)
+
+
+def _gap():
+    return _overlap_mm3(gears[0][1], gears[1][1])
+
+
+def _probe(step):
+    _drive(j1, base1 + step)
+    moved = _value(j2) - base2
+    return moved
+
+
+# DRIVEN, NEVER TRUSTED. The link is only worth anything if moving one joint
+# moves the other by the ratio asked for, so the action turns the first joint
+# and reads the second back — and between gears it also turns them through
+# fractions of a tooth pitch and measures whether the teeth collide, which is
+# the ONLY evidence of the right direction: the sign of a joint's positive
+# rotation depends on which part it names first, so "external gears counter-
+# rotate" does not decide isReversed on its own.
+try:
+    one_step = _real(k1, _v1) / 36.0
+    moved = _probe(one_step)
+    ratio_want = _real(k2, _v2) / _real(k1, _v1)
+    if abs(abs(moved) - abs(one_step) * ratio_want) > 1e-4 * max(1.0, abs(one_step * ratio_want)):
+        raise ValueError(
+            f"driving {joint_one} by {{one_step:.4f}} moved {joint_two} by "
+            f"{{moved:.4f}}, where the link asks for "
+            f"{{one_step * ratio_want:.4f}} — the link does not carry the motion")
+    if gears is not None:
+        pitch = 2.0 * math.pi / gears[0][2]["teeth"]
+        worst = {{}}
+        for rev in (link.isReversed, not link.isReversed):
+            link.isReversed = rev
+            worst[rev] = 0.0
+            for frac in (0.25, 0.5, 0.75, 1.3):
+                _probe(frac * pitch)
+                worst[rev] = max(worst[rev], _gap())
+            if worst[rev] <= 0.01:
+                break
+        if link.isReversed not in worst or worst[link.isReversed] > 0.01:
+            raise ValueError(
+                f"turning the linked gears, their teeth collide either way "
+                f"(worst {{max(worst.values()):.2f}} mm3) — the gears are not "
+                f"meshed where their joints put them. Joint each gear at_gear")
+finally:
+    _drive(j1, base1)
+print(f"motion link {link_name}: {joint_one} {{_v1:g}} {{k1[2]}} <-> "
+      f"{joint_two} {{_v2:g}} {{k2[2]}}"
+      f"{{', reversed' if link.isReversed else ''}}; links "
+      f"{{count_before}} -> {{root.motionLinks.count}}")
+if gears is not None:
+    print(f"  {{gears[0][1].name}} ({{int(gears[0][2]['teeth'])}} teeth) and "
+          f"{{gears[1][1].name}} ({{int(gears[1][2]['teeth'])}} teeth) turned "
+          f"through 1.3 pitches together with teeth overlapping at most "
+          f"{{worst[link.isReversed]:.3f}} mm3")
 ''',
     ),
 )

@@ -1047,6 +1047,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _joint_order_findings(plan)
     findings += _finish_after_hinge_findings(plan)
     findings += _pivot_findings(plan)
+    findings += _gear_train_findings(plan)
     findings += _joint_limit_sign_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
@@ -1556,7 +1557,10 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
 #: `rod` and `pin_socket` are here because a plan can compose a pivot out of
 #: them; whether it composed it WELL is not something a marker can say, and the
 #: record says it never has. `hinge` is the one that builds the whole of it.
-_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket"})
+#: `spur_gear` is here because a gear turns on the axle it builds itself
+#: (`axle_into`), and without it every gear train — revolute joints and no
+#: hinge in sight — was reported as a lid printing loose.
+_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket", "spur_gear"})
 
 
 def _pivot_findings(plan: dict | None) -> list[Finding]:
@@ -1609,6 +1613,66 @@ def _pivot_findings(plan: dict | None) -> list[Finding]:
         f"the knuckles, the bore and the pin, and prints the axis the joint "
         f"should state.",
         blocking=False)]
+
+
+def _gear_train_findings(plan: dict | None) -> list[Finding]:
+    """Meshing gears whose joints are not all linked, or linked too early.
+
+    A gear train is one revolute joint per gear and one MOTION LINK per
+    meshing pair. Without the link each gear turns on its own and the teeth
+    pass through each other — and nothing measured about the bodies, the parts
+    or the joints can see that, since a linked and an unlinked train are the
+    same solids in the same places. So the plan is where it is caught.
+
+    COUNTED, never read out of prose: n marked [spur_gear] steps that mesh
+    with one another form a tree of n-1 meshing pairs, so fewer than n-1
+    [motion_link] steps is a pair left unlinked, and fewer [joint] steps than
+    gears is a gear with nothing to turn on. A link written before the joints
+    it ties is a step that cannot run. MARKERS ONLY, judged by what each step
+    PERFORMS (`step_action`), so a step that merely cites [motion_link] is not
+    read as one.
+
+    ADVISORY: no logged plan has ever built a gear train, so there is no
+    record to measure a false-positive rate against. A gear standing alone on
+    a shaft (a decorative gear, a pulley) is a real object and the counts do
+    not know which gears mesh; the finding says what it counted.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    performs = [fusion_actions.step_action(line) for line in lines]
+    gears = [i for i, a in enumerate(performs, start=1) if a == "spur_gear"]
+    if len(gears) < 2:
+        return []
+    joints = [i for i, a in enumerate(performs, start=1) if a == "joint"]
+    links = [i for i, a in enumerate(performs, start=1) if a == "motion_link"]
+    findings = []
+    if len(links) < len(gears) - 1:
+        findings.append(Finding(
+            "D5",
+            f"the plan builds {len(gears)} gears and ties {len(links)} "
+            f"[motion_link](s), where {len(gears)} meshing gears are "
+            f"{len(gears) - 1} meshing pairs. An unlinked pair turns "
+            f"independently with its teeth passing through each other. Add "
+            f"one [motion_link] per meshing pair, after the gears' joints.",
+            blocking=False))
+    if len(joints) < len(gears):
+        findings.append(Finding(
+            "D5",
+            f"the plan builds {len(gears)} gears and states {len(joints)} "
+            f"[joint](s): each gear needs its own revolute [joint] to the "
+            f"frame, at_gear, or it has no axis to turn about.",
+            blocking=False))
+    early = [i for i in links if sum(1 for j in joints if j < i) < 2]
+    if early:
+        findings.append(Finding(
+            "D5",
+            f"step {early[0]} ties a [motion_link] before two [joint] steps "
+            f"exist — a link joins two joints that must already be made. Move "
+            f"the links after the joints.",
+            blocking=False))
+    return findings
 
 
 #: A step that MOVES a body some earlier step already made: the verb, then the

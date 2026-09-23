@@ -409,6 +409,32 @@ give the moving part somewhere to move to. A hinge whose lid fouls the box at
         cylindrical or ball joint's range in the geometry itself instead of
         asking for a limit nothing here can set.
 
+JOINTS THAT MOVE TOGETHER — GEARS AND LINKED MOTION
+A gear train is several parts, each turning on its OWN revolute joint to the
+grounded frame, plus a MOTION LINK between each MESHING pair. Without the link
+every gear spins on its own and the teeth pass through each other; a train of
+three gears is three joints and two links.
+    Each gear is ONE [spur_gear] step — never teeth composed from primitives.
+        Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
+        4-8, a bore 0.35 per side over its axle, and axle_into the frame so
+        the gear builds its own axle. Stand it 1 mm above the frame.
+    The FIRST gear gets a centre; every other gear names the gear it meshes
+        with (mesh_with) and the direction to it (mesh_angle_deg) and states
+        NO centre and NO rotation — the action places it at m(z1+z2)/2 and
+        turns its teeth into the partner's gaps. A centre worked out in the
+        plan is the one number here that collides when it is wrong.
+    Meshing gears turn OPPOSITE ways at z2 : z1 — the smaller one faster. An
+        idler between two gears reverses the direction and leaves the ratio to
+        the outer pair.
+    The frame is a plate covering every gear with at least a module to spare;
+        the gears stand on it, clear of each other except where they mesh.
+    ORDER: frame, then each gear with axle_into the frame, then finishing on
+        the frame, then file each as a part (the frame grounded), then a
+        [joint] per gear, revolute at_gear, then one [motion_link] per
+        meshing pair — joints before the links that tie them.
+    A rack and pinion is a revolute joint and a slider linked (pi x pitch Ø mm
+        per turn); a lead screw is a cylindrical joint.
+
 A CLEARANCE IS A REAL DIMENSION, AND ZERO IS NOT A FIT
 Two printed faces at the same nominal size do not slide, they weld — the
 process puts material where the drawing says a boundary is. Every mating

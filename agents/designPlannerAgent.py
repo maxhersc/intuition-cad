@@ -266,6 +266,11 @@ MODELING ORDER (follow this sequence)
    [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
+   PARTS THAT DRIVE EACH OTHER — meshing gears, a rack and pinion — are one
+   [joint] per moving part to the frame and then one [motion_link] per
+   meshing pair, after the joints it ties. A gear is a [spur_gear] step with
+   axle_into the frame; every gear after the first names mesh_with and
+   mesh_angle_deg and NO centre — see JOINTS THAT MOVE TOGETHER.
 
 Do NOT plan materials — a later stage chooses and applies them.
 

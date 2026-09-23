@@ -1358,8 +1358,10 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     # SEVERAL PARTS ARE SEVERAL PARTS.
     "assembly": (
         frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component", "rod", "hinge"}),
+                   "unfile_component", "rod", "hinge", "spur_gear",
+                   "motion_link"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
+         "gear", "mesh", "link", "drive", "turn", "rotat",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
          "press", "slip", "shaft", "knob", "screw", "thread", "limit",
          "stop", "range", "travel", "swing", "bound")),

@@ -374,6 +374,20 @@ class Bridge:
             # box. Every count stays healthy — the parts are the right shapes
             # in the right places — so nothing but the driven direction can
             # see it, which is exactly how it shipped.
+            # A GEAR-TRAIN DRIVE is not a catalog group either: it builds the
+            # train and then turns it. `gearslip` is a link carrying the wrong
+            # ratio, and `gearblind` is the measurement that cannot see a
+            # collision — zero overlap even with a link reversed, which is
+            # what a copy that ignored the occurrence transform would read.
+            if "GEAR_RATIO_ERR" in script:
+                lines.append("GEAR_RATIO_ERR %.6f"
+                             % (13.5 if self.flavour == "gearslip" else 0.0))
+                lines.append("GEAR_OVERLAP 0.0000")
+                lines.append("GEAR_FLIPPED_OVERLAP %.4f"
+                             % (0.0 if self.flavour == "gearblind" else 100.58))
+                lines.append("SCRATCH CLOSED active=UsersOwnDesign")
+                return {"status": "success", "stdout": "\n".join(lines),
+                        "state": {}, "error": None}
             if "OPENS_POSITIVE" in script:
                 import fusion_actions as _fa
                 _edge = next((e for e in _fa.HINGE_EDGES
@@ -421,7 +435,8 @@ class Bridge:
                 asm = group[3] if len(group) > 3 else {}
                 for marker, key in (("COMPONENTS", "components"),
                                     ("COMPBODIES", "component_bodies"),
-                                    ("JOINTS", "joints")):
+                                    ("JOINTS", "joints"),
+                                    ("LINKS", "motion_links")):
                     want = asm.get(key, 0)
                     lines.append(
                         f"{marker} {0 if self.flavour == 'unassembled' else want}")
@@ -857,6 +872,21 @@ check("  ...and does NOT claim the hinge is reversed",
       "swings into the box" not in unmeasured_out,
       "an unreadable box is not evidence about the direction")
 
+# ── a gear train is DRIVEN, and its collision check is seen to fire ─────────
+healthy_out = run_selftest("healthy")[1]
+check("the gear train is built and driven",
+      "driving the first gear turns the second" in healthy_out
+      and "teeth never touch" in healthy_out, healthy_out[-400:])
+slip_out = run_selftest("gearslip")[1]
+check("gearslip: a link carrying the wrong ratio FAILS",
+      "FAIL  driving the first gear" in slip_out, slip_out[-400:])
+blind_out = run_selftest("gearblind")[1]
+check("gearblind: an overlap check that never sees a collision FAILS",
+      "overlap measurement is blind" in blind_out, blind_out[-400:])
+check("  ...even though every overlap it DID measure read zero",
+      "FAIL  the teeth never touch" not in blind_out,
+      "the zero is only evidence once the check is seen to say collide")
+
 # ── the ASSEMBLY outcome, which a body count cannot see ─────────────────────
 # Zero root bodies is what a finished assembly looks like AND what a group that
 # built nothing at all looks like, so the root count alone cannot tell them
@@ -1182,7 +1212,7 @@ _MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
                  "extrude_outline", "revolve_outline", "loft",
                  # its knuckles FUSE to the two parts and its bore cuts them,
                  # so the one body it adds is the pin
-                 "hinge"}
+                 "hinge", "spur_gear"}
 #: A boolean consumes its tool whichever operation it performs.
 _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}
@@ -1254,7 +1284,7 @@ def _assembly(steps) -> dict:
     itself — so this checks the fifteen silent groups as well as the one that
     speaks, which is where a stray `make_component` would hide.
     """
-    components = joints = bodies = 0
+    components = joints = bodies = links = 0
     filed: dict[str, int] = {}
     for action_id, args in steps:
         if action_id == "make_component":
@@ -1271,14 +1301,17 @@ def _assembly(steps) -> dict:
             bodies -= filed.get(str(args.get("component_name") or ""), 0)
         elif action_id == "joint":
             joints += 1
+        elif action_id == "motion_link":
+            links += 1
     return {"components": components, "joints": joints,
-            "component_bodies": bodies}
+            "component_bodies": bodies, "motion_links": links}
 
 
 check("the assembly model would SEE a stray part",
       _assembly([("make_component", {"component_name": "P",
                                      "body_names": "A, B"})])
-      == {"components": 1, "joints": 0, "component_bodies": 2})
+      == {"components": 1, "joints": 0, "component_bodies": 2,
+          "motion_links": 0})
 
 _disagree = []
 for _group in _st.CATALOG_GROUPS:
