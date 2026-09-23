@@ -417,7 +417,10 @@ three gears is three joints and two links.
     Each gear is ONE [spur_gear] step — never teeth composed from primitives.
         Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
         4-8, a bore 0.35 per side over its axle, and axle_into the frame so
-        the gear builds its own axle. Stand it 1 mm above the frame.
+        the gear builds its own axle — fused INTO the frame, running CLEAR
+        through the gear's bore. That is the whole bearing: the plate needs
+        no axle hole, and a gear pressed or joined onto its axle cannot turn.
+        Stand it 1 mm above the frame.
     The FIRST gear gets a centre; every other gear names the gear it meshes
         with (mesh_with) and the direction to it (mesh_angle_deg) and states
         NO centre and NO rotation — the action places it at m(z1+z2)/2 and

@@ -67,7 +67,11 @@ WHAT THE SPEC MUST COVER
                 meshes with: {"type": "gear", "teeth": 30, "module_mm": 2,
                 "meshes_with": "gear 1"}. Never list its teeth, bore or
                 centre as separate features, and never state a meshing
-                gear's centre — it follows from the tooth counts.
+                gear's centre — it follows from the tooth counts. The plate
+                the gears turn on lies UNDER them, axes vertical, and spans
+                every gear's tip circle (tip Ø = module x (teeth + 2)) with
+                a margin: a plate narrower than its gears carries them on
+                its edge.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
