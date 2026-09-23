@@ -8967,6 +8967,14 @@ check("  ...'axle_into the plate' names the plate, not 'the'", any(
     "axled into 'plate'" in f.text for f in design_checks._gear_train_findings(
         {"steps": [ln.replace("axle_into 'Plate'", "axle_into the plate")
                    for ln in _train]})))
+check("  ...and 'axle fused into' is read as axle_into — 20260923_190310", any(
+    "axled into 'BasePlate'" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "axle fused into 'BasePlate'")
+                   for ln in _train]})))
+check("  ...a gear_train note never says frame_body is only for a fixed plate",
+      "only for a plate whose size the brief fixes"
+      not in fusion_actions.get("gear_train").planner_note
+      and "never a reason to compose" in fusion_actions.get("gear_train").planner_note)
 check("  ...but gears axled into two different frames are silent", not any(
     "compose a gear train" in f.text for f in design_checks._gear_train_findings(
         {"steps": _train[:1] + [
@@ -9488,8 +9496,26 @@ _after = ["1. [extrude_rectangle] -> solid 'BasePlate'",
           "2. [gear_train] teeth 20,30,40, frame_body BasePlate, base_z_mm 6",
           "3. [fillet_edges] R2 on outer_vertical edges of 'BasePlate'."]
 check("a fillet on the plate after [gear_train] filed it is BLOCKED", any(
-    f.blocking and "'BasePlate'" in f.text
+    f.blocking and "DELETE IT" in f.text
     for f in design_checks._filing_order_findings({"steps": _after})))
+# 20260923_190310: "fillet the outside vertical edges of the plate", unquoted.
+# The generic note said to break the edges BEFORE filing; the reviewer made
+# that "build and fillet the plate, then frame_body", and the next reviewer
+# rejected frame_body. The answer is to delete the step.
+_after9 = ["1. [user_parameters] plate_length, plate_width",
+           "2. [gear_train] three 20-tooth gears, module 2, on a 134 x 54 plate",
+           "3. [fillet_edges] Fillet the outside vertical edges of the plate at R3 mm."]
+_f9 = design_checks._filing_order_findings({"steps": _after9})
+check("  ...and so is one that names the plate only in words",
+      len(_f9) == 1 and _f9[0].blocking and "DELETE IT" in _f9[0].text
+      and "rounded" in _f9[0].text, [f.text[:60] for f in _f9])
+check("  ...but a fillet on a body the train did not file is left alone", not any(
+    "DELETE IT" in f.text for f in design_checks._filing_order_findings(
+        {"steps": _after9[:2] + ["3. [extrude_rectangle] -> solid 'Knob'",
+                                 "4. [fillet_edges] R1 on 'Knob'"]})))
+check("  ...and an unfile after the train clears it", not any(
+    "DELETE IT" in f.text for f in design_checks._filing_order_findings(
+        {"steps": _after9[:2] + ["3. [unfile_component] GearFrame"] + _after9[2:]})))
 check("  ...and the plan without it is silent",
       not design_checks._filing_order_findings({"steps": _after[:2]}))
 

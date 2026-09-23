@@ -1148,6 +1148,7 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     not_bodies = _slot_value_words()
     filed: dict[str, int] = {}          # body name -> the step that filed it
     first_filing: int | None = None
+    train_step: int | None = None
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
         named = fusion_actions.actions_named(line)
@@ -1166,7 +1167,7 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
             # quieter, which is the right direction to be wrong in for a check
             # whose whole risk is reporting a fault in a correct plan.
             filed.clear()
-            first_filing = None
+            first_filing = train_step = None
             continue
         if "make_component" in named:
             for word in words:
@@ -1183,6 +1184,31 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
             for word in set(words) | set(framed) | {"GearFrame"}:
                 filed.setdefault(word, index)
             first_filing = first_filing or index
+            train_step = train_step or index
+            continue
+        # A FINISHING PASS AFTER A [gear_train] THAT NAMES NOTHING ELSE.
+        # 20260923_190310's first plan was [gear_train] then "fillet the
+        # outside vertical edges of the plate". The generic note below told
+        # it to break the edges BEFORE filing; the reviewer turned that into
+        # "build and fillet the plate first, then frame_body", and the next
+        # round's reviewer rejected that as a misuse of frame_body — a round
+        # lost each way, when the answer is one line: delete the step, since
+        # the train rounds the plate it builds and an involute tooth is never
+        # filleted. BLOCKING: the step cannot run, and deleting it is the
+        # whole fix. Silent when it quotes a body the train did not file.
+        if (train_step and named[0] in ("fillet_edges", "chamfer_edges")
+                and not {w for w in words if w not in filed
+                         and w[:1].isupper() and w.lower() not in not_bodies}):
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{named[0]}] after step {train_step}'s "
+                f"[gear_train], which filed the plate and every gear into "
+                f"parts — so it has nothing to act on. DELETE IT: [gear_train] "
+                f"is its own finishing pass (its plate comes with rounded "
+                f"corners, and an involute tooth is never filleted). Do not "
+                f"build the plate yourself to fillet it either — let the "
+                f"train size and round its own.",
+                blocking=True))
             continue
         # JUDGED BY THE STEP'S OWN MARKER — the first one — never by every
         # bracketed word in its prose. 20260911_152344's first plan ended
@@ -1689,8 +1715,8 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
     # exactly what [gear_train] builds — with `frame_body` when the plate is
     # the user's. Gears on separate frames, or a rack and pinion, stay silent.
     frames = {m.group(1) for i in gears for m in [re.search(
-        r"axle_into\W{0,4}(?:the\s+|a\s+)?([A-Za-z_]\w*)", lines[i - 1],
-        re.I)] if m}
+        r"axle(?:_into|[\w ]{0,20}?\binto)\W{0,4}(?:the\s+|a\s+)?"
+        r"([A-Za-z_]\w*)", lines[i - 1], re.I)] if m}
     # A later gear placed WITH mesh_with, or any link between the gears:
     # either way the plan means them to mesh.
     meshing = bool(links) or any(re.search(r"mesh[_ ]with", lines[i - 1], re.I)
