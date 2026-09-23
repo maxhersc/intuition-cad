@@ -8958,6 +8958,11 @@ check("a link before its joints is reported", any(
         {"steps": _train[:9] + [_train[11]] + _train[9:11] + [_train[12]]})))
 check("one gear alone is silent", not design_checks._gear_train_findings(
     {"steps": _train[:2]}))
+check("a gear train's loose gears are not blocked mid-build", not [
+    f for f in design_checks._body_count_findings(
+        [{"name": n} for n in ("Plate", "G1", "G2", "G3")],
+        {"steps": [ln.replace("'Frame'", "Frame") for ln in _train]}, {})
+    if f.blocking], "the gears are filed as parts after they are all built")
 check("the check is WIRED into check_plan", any(
     "motion_link" in f.text for f in design_checks.check_plan(
         {"steps": _train[:12]})))

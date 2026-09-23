@@ -60,6 +60,11 @@ WHAT THE SPEC MUST COVER
                 Listed as bosses and holes they come out wrong — at the
                 pin's size, at mid-height, along the wrong axis — and the
                 planner builds exactly what you list.
+                A GEAR IS ONE FEATURE TOO, with its tooth count and what it
+                meshes with: {"type": "gear", "teeth": 30, "module_mm": 2,
+                "meshes_with": "gear 1"}. Never list its teeth, bore or
+                centre as separate features, and never state a meshing
+                gear's centre — it follows from the tooth counts.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

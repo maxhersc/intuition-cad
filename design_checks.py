@@ -194,9 +194,15 @@ _UNION_INTO_ONE = re.compile(
     r"into\s+(?:a\s+single|one)\s+(?:\w+\s+)?(?:body|solid)", re.I)
 
 #: Language that makes more than one body a deliberate choice rather than D5.
+#: `make_component` and `motion_link` are here because `\bcomponent` cannot
+#: see them — the underscore is a word character, so "make_component" has no
+#: boundary before "component" — and a plan that files parts or links joints
+#: has declared itself several bodies. A gear train builds three gears and a
+#: frame loose in the root before filing them, and was blocked for it.
 _MULTI_BODY = re.compile(
     r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
-    r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)",
+    r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)"
+    r"|make_component|motion_link|\bgears\b",
     re.I)
 #: Parameter names that unambiguously denote a gap something must pass through.
 #: "handle" and "clearance" are excluded on purpose — a handle_section is the
