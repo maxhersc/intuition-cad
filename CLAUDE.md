@@ -1291,6 +1291,55 @@ and `format_history` at `run_builder`: **every unit check against
 last section of `tests/test_budget.py` drives the real builder loop and asserts
 on how the build ENDED. Six mutations were confirmed to fail it.
 
+## A transient gateway failure does not kill a run
+
+Three logged runs died on the gateway, not on the design:
+`20260821_121808` on `Connection error.`, `20260917_204626` on `Error code:
+503 - Service temporarily overloaded` **26 minutes in**, `20260806_202853` on
+`Request timed out.` Each had already been retried by the `openai` client —
+`max_retries=4`, with a backoff of **seconds**, which is right for a blip and
+wrong for the free tier's actual failure: a gateway overloaded for a minute or
+two. Every minute of work before the failure went with it.
+
+`llm.call_with_gateway_retry` is one bounded layer on top, used by
+`call_text_model` (and so by every agent call and every repair pass). After the
+client's own retries are spent it waits the provider's `gateway_retry_waits` —
+**30 s, then 90 s** on the cloud, `AI_CAD_GATEWAY_RETRY_WAITS` to move them
+(`"0"`/`"off"` to disable) — and tries again. Five things are load-bearing, and
+all 10 mutations of them fail `tests/test_transient_retry.py`:
+
+- **A WHITELIST of transient failures**: HTTP 429/502/503/504 and
+  `APIConnectionError`. Everything else raises at once — 400/401/403/422 are
+  the request or the key, and a **404 or 410 is a MODEL problem** (see LLM
+  provider above) that waiting two minutes cannot change.
+- **A TIMEOUT IS NOT RETRIED**, and it is tested first because
+  `APITimeoutError` subclasses `APIConnectionError`. A timed-out call has
+  already cost up to `timeout × (max_retries + 1)` — the 25-minute ceiling
+  `20260813_233134` paid twice — and retrying it buys another 25 on the outcome
+  least likely to change.
+- **Budget-aware, before the wait.** `pipeline` registers the run's remaining
+  wall clock (`budget.remaining`); a retry whose wait the run cannot cover is
+  not started and the ORIGINAL error is raised — `budget.py`'s check-before,
+  never-after rule applied to the wait. The wait counts as spent: the run is
+  working on the gateway's schedule, not blocked on a person, which is the
+  distinction `Spend.paused()` draws. It lands inside the caller's
+  `usage_scope`, so a retried call is still ONE call's seconds and one call in
+  the cost table (only a response that arrived is counted).
+- **Cancellable throughout**: the wait sleeps in quarter-second slices through
+  `raise_if_cancelled`, so `/stop` ends it at the next poll and `/pause` holds
+  it the way it holds everything else.
+- **The provider decides.** Local (Ollama) carries no waits: a refused socket
+  on localhost is a daemon that is not running, and CLAUDE.md's rule there is
+  that a local failure is real. Exhausted retries re-raise exactly what the
+  caller saw before this existed, so `call_vision_model`'s degrade and
+  `run_pipeline`'s outcome are unchanged.
+
+Every retry puts a note in front of the user (printed when no front end is
+listening — `pipeline` emits and never draws). The **vision** call deliberately
+does not use this layer: it already degrades to the text path on any failure,
+and that path does retry. Not executed against a real overloaded gateway —
+the cases drive the real `openai` exception types against a scripted client.
+
 ## Lessons across runs — the record was read by people, and only by people
 
 **Nothing in this system has ever survived a run.** Every improvement made off
