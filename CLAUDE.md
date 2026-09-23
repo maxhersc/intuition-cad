@@ -4223,7 +4223,7 @@ went stale is the point:
 | | when `_trim_recipes` landed | measured 2026-09-10 |
 |---|---|---|
 | the cheatsheet | 42,405 | **68,488** |
-| the whole builder prompt, prose plan | 42,405 | **94,302** |
+| the whole builder prompt, prose plan | 42,405 | **99,331** (re-measured 2026-09-23) |
 | fully marked | 27,879 (**34%** off) | 78,648 (re-measured 2026-09-23, after `spur_gear` and `motion_link`) |
 | the share no rule could cut | about a third | **49.3%** |
 
