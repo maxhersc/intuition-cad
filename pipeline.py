@@ -2641,6 +2641,10 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             image_path=ctx.reference_image if has_ref else None,
             status="respecifying...", ctx=ctx, log=log)
     ctx.requirements = decision["spec"]
+    widened = design_checks.widen_frame(ctx.requirements, ctx.brief)
+    if widened:
+        ctx.requirements, note = widened
+        emit("note", text="Spec corrected: " + note)
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})

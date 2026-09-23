@@ -9062,6 +9062,26 @@ check("  ...and a spec with no gears says nothing",
       not design_checks.spec_findings(
           {"part": "a plate", "dimensions_mm": {"length": 5, "width": 5},
            "features": []}, "three holes in a plate"))
+_w8 = {"part": "Base plate with three meshing spur gears",
+       "dimensions_mm": {"length": 134, "width": 20, "thickness": 4},
+       "features": [{"type": "gear", "teeth": t, "module_mm": 2} for t in (15, 30, 15)],
+       "assumptions": ["plate width (Y dimension) assumed 20 mm to accommodate "
+                       "gear face width and clearance"]}
+_wf = design_checks.widen_frame(_w8, _BRIEF7)
+check("20260923_185027's respec (20 mm under a 64 mm gear) is widened, not refused",
+      _wf and _wf[0]["dimensions_mm"] == {"length": 134, "width": 74.0, "thickness": 4},
+      _wf and _wf[0]["dimensions_mm"])
+check("  ...the correction is written into the spec's assumptions",
+      _wf and "raised to 74 mm" in _wf[0]["assumptions"][-1] and _wf[1] in _wf[0]["assumptions"])
+check("  ...the original spec is not mutated", _w8["dimensions_mm"]["width"] == 20)
+check("  ...and the widened spec passes the check it failed",
+      not design_checks.spec_findings(_wf[0], _BRIEF7))
+check("  ...but a size the USER gave is theirs, and is left alone",
+      design_checks.widen_frame(_w8, "three gears on a 134 x 20 mm plate") is None)
+check("  ...and a frame already wide enough is left alone",
+      design_checks.widen_frame(_good7, _BRIEF7) is None)
+check("  ...and so is a gear spec with no frame",
+      design_checks.widen_frame(dict(_w8, part="three gears"), "three gears") is None)
 _three = [s for s in _train if "[spur_gear]" in s]
 check("the gate takes the USER's count over the spec's list",
       not design_checks._gear_feature_findings(
@@ -9106,6 +9126,10 @@ try:
     _pl7.stage_requirements(_ctx7)
     check("  ...once: a second miss goes on to the gate rather than looping",
           len(_seen7) == 1 + _pl7.MAX_SPEC_REVISIONS, len(_seen7))
+    check("  ...and the plate it could not get fixed is widened by the harness",
+          _ctx7.requirements["dimensions_mm"]["width"] == 73.0
+          and "raised to 73 mm by the harness" in _ctx7.requirements["assumptions"][-1],
+          _ctx7.requirements["dimensions_mm"])
     _pl7.get_agent_decision, _seen7 = _req_script([_good_spec])
     _pl7.stage_requirements(_pl7.PipelineContext(brief=_BRIEF7))
     check("  ...and a good spec costs no extra call", len(_seen7) == 1)

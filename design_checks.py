@@ -1867,6 +1867,61 @@ def spec_findings(requirements: dict | None,
     return findings
 
 
+#: A measurement in the user's own words: the size is theirs, and the harness
+#: does not rewrite it however it compares with the gears.
+_BRIEF_MEASUREMENT = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|in\b|inch|\")", re.I)
+
+
+def widen_frame(requirements: dict | None,
+                brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its frame widened to span its gears, and a note saying so.
+
+    `spec_findings` sends a too-narrow frame back to requirementsAgent once,
+    and 20260923_185027 showed that is not enough: told "the plate is 8 mm
+    across and the largest gear's tip circle is 44 mm", it answered with a
+    20 mm plate under a 64 mm gear, its assumption again reading "width ... to
+    accommodate gear face width". Four gear runs out of four made the same
+    mistake, so a second prompt is not the fix.
+
+    The correction is arithmetic on the spec's OWN numbers and the knowledge's
+    own rule, the rule `gear_train` applies to the plate it builds: the short
+    side becomes the largest tip circle plus max(5, 2 x module) either side.
+    Only that side, because it is the one claim certain for any layout; how
+    LONG a plate a line of gears needs depends on a layout the spec does not
+    state. And never when the user gave a size — their number always wins,
+    and the finding then goes on to the gate instead.
+    """
+    spec = requirements or {}
+    if _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    tips = _gear_tip_dias(spec)
+    dims = spec.get("dimensions_mm")
+    if not tips or not isinstance(dims, dict):
+        return None
+    where = " ".join([str(spec.get("part", "")), brief or ""]).lower()
+    if not re.search(r"\b(plate|base|frame|board|bracket|housing|panel)\b", where):
+        return None
+    sides = {k: _number(v) for k, v in dims.items()
+             if _number(v) and re.search(r"length|width|depth|^x$|^y$",
+                                          str(k), re.I)}
+    if len(sides) < 2:
+        return None
+    key = min(sides, key=sides.get)
+    if sides[key] >= max(tips):
+        return None
+    modules = [_number(f.get("module_mm")) or 0
+               for f in spec.get("features") or [] if isinstance(f, dict)]
+    margin = max(5.0, 2.0 * max(modules or [0]))
+    wanted = float(math.ceil(max(tips) + 2 * margin))
+    note = (f"{key} {sides[key]:g} mm raised to {wanted:g} mm by the harness: "
+            f"the largest gear's tip circle is {max(tips):g} mm and the frame "
+            f"spans it with a {margin:g} mm margin either side")
+    fixed = dict(spec)
+    fixed["dimensions_mm"] = dict(dims, **{key: wanted})
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 def _gear_feature_findings(plan: dict | None,
                            requirements: dict | None,
                            brief: str | None = None) -> list[Finding]:
