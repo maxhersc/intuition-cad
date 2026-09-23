@@ -12117,6 +12117,28 @@ Worth keeping as a diagnosis rather than a fix: the bridge cannot tell "nobody
 is listening" from "Fusion is busy", and the add-in log is what separates
 them. Check it before attributing a timeout to anything else.
 
+### A bridge timeout now says which fault it was — `fusion_ack.json`
+
+8 of the 20 logged runs that ended `failed (PipelineError)` ended on `Timed
+out after 90s`, and the message could not say which of those two faults it
+was. The add-in now writes a receipt, `fusion_ack.json` (request id, stage,
+pickup time, pid, the `PROJECT_ROOT` it watches), atomically — when the watcher
+thread picks a request up (`picked_up`), and again when Fusion's main thread
+starts it (`started`), both BEFORE the request is handed on, so a Fusion that
+freezes the instant it gets one still leaves a receipt. `_wait_for_response`
+reads it only on a timeout: a receipt for another request means the add-in
+never saw this one (stopped, or watching another checkout — and the installed
+copy's `project_path.txt` is named when it points elsewhere); `picked_up`
+means the main thread is held; `started` means Fusion is running it. **No
+receipt at all gives today's message unchanged**, because an add-in too old to
+write one must read as "cannot tell", never as "not picked up".
+`RESPONSE_TIMEOUT_SECONDS` stays 90. `tests/test_bridge_ack.py` exec's the
+watcher, the handler and `write_ack` out of the add-in source and drives all
+the messages; 13 of 13 mutations fail it. **It has NOT been executed live**:
+the receipt exists only once the add-in is reinstalled from the checkout it
+should watch and Stop/Run in Fusion — until then every timeout keeps the old
+message.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,

@@ -53,6 +53,13 @@ REQUEST_PATH      = os.path.join(PROJECT_ROOT, "fusion_request.json")
 REQUEST_TMP_PATH  = REQUEST_PATH + ".tmp"
 RESPONSE_PATH     = os.path.join(PROJECT_ROOT, "fusion_response.json")
 RESPONSE_TMP_PATH = RESPONSE_PATH + ".tmp"
+# Written the moment a request is picked up, and again when Fusion's main
+# thread starts it. The Python side reads it only on a timeout, to say WHICH
+# fault it was: no ack for the request means this add-in never saw it (stopped,
+# or watching another checkout), an ack means Fusion has it and has not
+# finished. Keep the name in sync with llm.ACK_PATH.
+ACK_PATH          = os.path.join(PROJECT_ROOT, "fusion_ack.json")
+ACK_TMP_PATH      = ACK_PATH + ".tmp"
 
 # Legacy protocol (kept for backward compat)
 ACTIONS_PATH      = os.path.join(PROJECT_ROOT, "latest_actions.json")
@@ -117,6 +124,38 @@ def write_json_atomic(path, tmp_path, payload):
     with open(tmp_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
     os.replace(tmp_path, path)
+
+
+def write_ack(request_id, stage):
+    """Record that *request_id* reached this add-in, and how far.
+
+    *stage* is "picked_up" (the watcher thread accepted it) or "started"
+    (Fusion's main thread began handling it). The pickup time is carried over
+    from the earlier write for the same request, so the Python side can say how
+    long ago the add-in first saw it. Best-effort by construction: this is a
+    diagnostic for a timeout, and a request must never fail because its
+    receipt could not be written.
+    """
+    try:
+        now = time.time()
+        previous = read_json_safe(ACK_PATH)
+        picked_up_at = now
+        if (isinstance(previous, dict)
+                and previous.get("request_id") == request_id
+                and isinstance(previous.get("picked_up_at"), (int, float))):
+            picked_up_at = previous["picked_up_at"]
+        payload = {
+            "request_id":   request_id,
+            "stage":        stage,
+            "picked_up_at": picked_up_at,
+            "pid":          os.getpid(),
+            "project_root": PROJECT_ROOT,
+        }
+        if stage == "started":
+            payload["started_at"] = now
+        write_json_atomic(ACK_PATH, ACK_TMP_PATH, payload)
+    except Exception as exc:
+        log(f"ack: could not write {ACK_PATH}: {exc}")
 
 
 def read_json_safe(path):
@@ -2202,6 +2241,8 @@ class HandleRequestEventHandler(adsk.core.CustomEventHandler):
         if request is None:
             return
 
+        write_ack(request.get("request_id", "?"), "started")
+
         # Held for the whole request — the script, the state export and the
         # render — and released in the `finally` below. See begin_full_speed.
         activity = begin_full_speed("Athena is running a request")
@@ -2345,6 +2386,7 @@ def watcher():
                 if (request_id
                         and request_id != _last_seen_request_id):
                     _last_seen_request_id = request_id
+                    write_ack(request_id, "picked_up")
                     with _pending_request_lock:
                         _pending_request = request
                     try:
@@ -2421,6 +2463,7 @@ def run(context):
             global _last_seen_request_id, _pending_request
             _last_seen_request_id = existing["request_id"]
             _pending_request      = existing
+            write_ack(existing["request_id"], "picked_up")
             try:
                 app.fireCustomEvent(EVENT_REQUEST, "{}")
                 log("startup: fired event for pre-existing request")
