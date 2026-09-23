@@ -2948,8 +2948,24 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # feedback and NOT in `previous_issues` above, so next round's
         # `_gate_history_block` cannot report it back to the reviewer as one of
         # the reviewer's own objections.
-        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
-                   log=log, findings=findings)
+        # A REPLAN THAT COMES BACK UNREADABLE KEEPS THE LAST PLAN. 20260923_
+        # 174445 ended here: its gate asked for one change to a 4-step plan
+        # that built, the planner's answer failed to parse twice, and the
+        # PipelineError took the whole run down — with a buildable plan in
+        # hand. That plan now goes to the builder with the gate's findings as
+        # notes, exactly what the revision cap already does. A cancel is not
+        # a PipelineError and still ends the run.
+        try:
+            stage_plan(ctx, feedback=issues + _invented_action_note(issues),
+                       log=log, findings=findings)
+        except PipelineError as exc:
+            ctx.plan = previous_plan
+            ctx.design_notes = issues
+            emit("note", text="building the last plan — the replan came back "
+                              f"unreadable ({str(exc)[:120]})")
+            emit("design_verdict", passed=False, issues=issues,
+                 revision=revision + 1)
+            return {"pass": False, "issues": issues}
         substance = _plan_substance(ctx.plan)
         if substance in seen_substance:
             ctx.design_notes = issues
