@@ -2572,10 +2572,28 @@ def _request_outcome(result: research.Research) -> str:
 # Stage: requirementsAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: How many times a spec the harness can prove wrong (`design_checks.
+#: spec_findings`) is handed back to requirementsAgent. One: the finding names
+#: the number to change, and a second miss is left to the gate rather than
+#: spending the user's wait on a stage that has already been told once.
+MAX_SPEC_REVISIONS = 1
+
+
+def _spec_issues_block(issues: list[str]) -> str:
+    if not issues:
+        return ""
+    return (_hr("THE HARNESS CHECKED YOUR LAST SPEC — FIX THESE")
+            + "\n" + "\n".join(f"- {i}" for i in issues)
+            + "\nThese are arithmetic on your own numbers and the user's own "
+              "words, not opinions. Emit the corrected spec.")
+
+
 def stage_requirements(ctx: PipelineContext, log=None) -> dict:
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
+
+    spec_issues: list[str] = []
 
     def build(qa):
         ref_note = ""
@@ -2594,6 +2612,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             + ref_note
             + _research_block(ctx)
             + _qa_block(qa)
+            + _spec_issues_block(spec_issues)
             + _hr("YOUR TASK")
             + "\nProduce the requirements JSON now, or pause to ask a question."
         )
@@ -2602,6 +2621,25 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
         "requirementsAgent", build,
         image_path=ctx.reference_image if has_ref else None,
         status="specifying...", ctx=ctx, log=log)
+    # The spec is what every later stage — the planner, the reviewer and the
+    # gate's own arithmetic — treats as authoritative, so a spec contradicting
+    # the brief is paid for at every one of them. Checked here, once, where it
+    # costs one call to fix rather than a gate round per stage it misleads.
+    for _ in range(MAX_SPEC_REVISIONS):
+        issues = [f.text for f in design_checks.spec_findings(
+            decision.get("spec"), ctx.brief)]
+        if not issues:
+            break
+        if log:
+            log("requirementsAgent", decision, {"spec": decision.get("spec"),
+                                                "spec_issues": issues})
+        emit("note", text="The spec contradicts the brief — asking "
+                          "requirementsAgent to fix it: " + " ".join(issues))
+        spec_issues[:] = issues
+        decision = run_stage_with_pause(
+            "requirementsAgent", build,
+            image_path=ctx.reference_image if has_ref else None,
+            status="respecifying...", ctx=ctx, log=log)
     ctx.requirements = decision["spec"]
     emit("requirements", spec=ctx.requirements)
     if log:

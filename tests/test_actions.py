@@ -9018,6 +9018,100 @@ check("the gear count is WIRED into check_plan", any(
     "[spur_gear]" in f.text and f.blocking
     for f in design_checks.check_plan(_disc_plan, _gear_spec)))
 
+
+section("the spec is checked against the brief — 20260923_182347")
+# The brief said three meshing spur gears; requirementsAgent listed FOUR gear
+# features and a 148 x 12 mm plate under gears up to 63 mm across. The gate then
+# BLOCKED the planner for building the three the user asked for, and the
+# reviewer told it to shrink its correctly sized plate to 12 mm.
+_BRIEF7 = ("Design a gear train of three meshing spur gears on a base plate, "
+           "so that turning the first gear turns the other two.")
+check("the brief's own count is read", design_checks.brief_gear_count(_BRIEF7) == 3)
+check("  ...and a digit count", design_checks.brief_gear_count("make 4 gears") == 4)
+check("  ...but a tooth count is not a gear count",
+      design_checks.brief_gear_count("a 20 teeth gear on a 2 mm module gear") is None)
+check("  ...and two different counts are no count",
+      design_checks.brief_gear_count("two gears and three gears") is None)
+check("  ...even with no 'and' between them to stop the adjectives",
+      design_checks.brief_gear_count("two gears driving four gears") is None)
+_spec7 = {"part": "Base plate with three meshing spur gears in a line",
+          "dimensions_mm": {"length": 148, "width": 12, "thickness": 4},
+          "features": [{"type": "gear", "teeth": t, "module_mm": 1.5}
+                       for t in (20, 30, 30, 40)]}
+_sf = design_checks.spec_findings(_spec7, _BRIEF7)
+check("run 7's spec is refused on both counts, blocking",
+      len(_sf) == 2 and all(f.blocking for f in _sf)
+      and "asks for 3 gear(s)" in _sf[0].text and "12 mm across" in _sf[1].text,
+      [f.text[:70] for f in _sf])
+check("  ...the plate finding names the tip circle it must span",
+      "63 mm" in _sf[1].text)
+_good7 = {"part": "Gear train on a base plate",
+          "dimensions_mm": {"length": 160, "width": 75, "thickness": 4},
+          "features": [{"type": "gear", "teeth": t, "module_mm": 1.5}
+                       for t in (20, 30, 40)]}
+check("  ...a spec that agrees with the brief and spans its gears is silent",
+      not design_checks.spec_findings(_good7, _BRIEF7))
+check("  ...a plate just wider than the biggest tip circle is silent",
+      not design_checks.spec_findings(
+          dict(_good7, dimensions_mm={"length": 160, "width": 63.5}), _BRIEF7))
+check("  ...a gear spec with no frame word is silent on the plate",
+      not design_checks.spec_findings(
+          {"part": "a spur gear", "dimensions_mm": {"length": 5, "width": 5},
+           "features": [{"type": "gear", "teeth": 40, "module_mm": 2}]}, "a gear"))
+check("  ...and a spec with no gears says nothing",
+      not design_checks.spec_findings(
+          {"part": "a plate", "dimensions_mm": {"length": 5, "width": 5},
+           "features": []}, "three holes in a plate"))
+_three = [s for s in _train if "[spur_gear]" in s]
+check("the gate takes the USER's count over the spec's list",
+      not design_checks._gear_feature_findings(
+          {"steps": _train}, _spec7, "three meshing spur gears"),
+      "the planner built what the user asked for and was blocked for it")
+check("  ...and still blocks a plan short of the user's count",
+      design_checks._gear_feature_findings(
+          {"steps": _train[:3]}, _spec7, "three meshing spur gears"))
+check("  ...and check_plan passes the brief through", not any(
+    "gear(s)" in f.text for f in design_checks.check_plan(
+        {"steps": _train}, _spec7, brief=_BRIEF7)))
+
+import json as _json7                                    # noqa: E402
+import pipeline as _pl7                                  # noqa: E402
+_bad_spec = {"thought": "s", "tool": "requirements", "spec": _spec7}
+_good_spec = {"thought": "s", "tool": "requirements", "spec": _good7}
+
+
+def _req_script(replies):
+    seen = []
+
+    def _decide(agent, prompt, image_path=None, status=""):
+        seen.append(prompt)
+        reply = replies[min(len(seen) - 1, len(replies) - 1)]
+        return _pl7.parse_agent_output(_json7.dumps(reply), agent)
+    return _decide, seen
+
+
+_saved_gad = _pl7.get_agent_decision
+try:
+    _pl7.get_agent_decision, _seen7 = _req_script([_bad_spec, _good_spec])
+    _ctx7 = _pl7.PipelineContext(brief=_BRIEF7)
+    _pl7.stage_requirements(_ctx7)
+    check("the REAL requirements stage hands a provably wrong spec back once",
+          len(_seen7) == 2 and _ctx7.requirements == _good7, len(_seen7))
+    check("  ...and the second prompt carries the findings",
+          "THE HARNESS CHECKED YOUR LAST SPEC" in _seen7[1]
+          and "asks for 3 gear(s)" in _seen7[1]
+          and "THE HARNESS CHECKED" not in _seen7[0])
+    _pl7.get_agent_decision, _seen7 = _req_script([_bad_spec])
+    _ctx7 = _pl7.PipelineContext(brief=_BRIEF7)
+    _pl7.stage_requirements(_ctx7)
+    check("  ...once: a second miss goes on to the gate rather than looping",
+          len(_seen7) == 1 + _pl7.MAX_SPEC_REVISIONS, len(_seen7))
+    _pl7.get_agent_decision, _seen7 = _req_script([_good_spec])
+    _pl7.stage_requirements(_pl7.PipelineContext(brief=_BRIEF7))
+    check("  ...and a good spec costs no extra call", len(_seen7) == 1)
+finally:
+    _pl7.get_agent_decision = _saved_gad
+
 import pipeline as _pl                                  # noqa: E402
 check("a plan whose steps arrive as objects gets its markers back",
       _pl._step_strings([{"text": "2. Extrude a plate", "tool": "extrude_rectangle"},
@@ -9364,4 +9458,4 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-raise SystemExit(report(min_checks=1168))
+raise SystemExit(report(min_checks=1185))

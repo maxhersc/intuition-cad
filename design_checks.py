@@ -1061,7 +1061,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _finish_after_hinge_findings(plan)
     findings += _pivot_findings(plan)
     findings += _gear_train_findings(plan)
-    findings += _gear_feature_findings(plan, requirements)
+    findings += _gear_feature_findings(plan, requirements, brief)
     findings += _joint_limit_sign_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
@@ -1767,8 +1767,109 @@ def _spec_gear_count(requirements: dict | None) -> int:
                and re.search(r"\bgears?\b", str(f.get("type", "")), re.I))
 
 
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12}
+
+#: "three meshing spur gears", "3 gears", "four gears": a count, up to three
+#: adjectives, then the noun. The words in between may NOT be a size or a tooth
+#: count — "20 teeth gear" and "2 mm module gear" state no number of gears.
+_BRIEF_GEAR_COUNT = re.compile(
+    r"\b(\d+|" + "|".join(_COUNT_WORDS) + r")\s+"
+    r"((?:(?!gears?\b|teeth\b|tooth\b|mm\b|cm\b|module\b|t\b|and\b|or\b)"
+    r"[a-z-]+\s+){0,3})gears?\b",
+    re.I)
+
+
+def brief_gear_count(*texts: str | None) -> int | None:
+    """How many gears the USER asked for, when their own words say so.
+
+    None unless every count stated agrees — "three gears ... the first gear"
+    is three; a brief stating two different counts has not said one. The
+    user's number always wins over the spec's list, the rule `_dims_pinned`
+    already follows for a size: 20260923_182347's brief said "three meshing
+    spur gears", requirementsAgent listed FOUR gear features, and the gate
+    then BLOCKED the planner for building the three the user had asked for
+    and confirmed at its own pause.
+    """
+    counts = set()
+    for text in texts:
+        for m in _BRIEF_GEAR_COUNT.finditer(text or ""):
+            word = m.group(1).lower()
+            n = _COUNT_WORDS.get(word) or (int(word) if word.isdigit() else 0)
+            if 1 <= n <= 50:
+                counts.add(n)
+    return counts.pop() if len(counts) == 1 else None
+
+
+def _gear_tip_dias(requirements: dict | None) -> list[float]:
+    """Each spec gear's tip diameter, m x (z + 2), where both are stated."""
+    out = []
+    for f in (requirements or {}).get("features") or []:
+        if not (isinstance(f, dict)
+                and re.search(r"\bgears?\b", str(f.get("type", "")), re.I)):
+            continue
+        m, z = _number(f.get("module_mm")), _number(f.get("teeth"))
+        if m and z:
+            out.append(m * (z + 2))
+    return out
+
+
+def spec_findings(requirements: dict | None,
+                  brief: str | None = None) -> list[Finding]:
+    """The SPEC contradicting the user, or a frame too small for its gears.
+
+    Everything else in this module judges a plan against the spec; nothing
+    judged the spec, and the spec is what every later stage — the planner, the
+    reviewer, this module's own `_gear_feature_findings` — treats as
+    authoritative. 20260923_182347 is the whole cost in one run:
+    requirementsAgent listed four gears for a brief asking for three, and a
+    148 x 12 mm plate under gears up to 63 mm across (its own assumption:
+    "width 12 mm to accommodate gear face plus 2 mm clearance", the face width
+    read as the plate's width). The planner paused to ask, was told three
+    twice, and was then blocked by the gate for building three; the reviewer
+    told it to shrink its correctly sized plate to 12 mm.
+
+    Two claims, both arithmetic on the spec's own numbers, both CERTAIN:
+    a gear count the user's own words contradict, and a frame whose SHORT
+    side is narrower than its biggest gear's tip circle (whatever the layout,
+    a gear wider than the plate overhangs it). Anything subtler — a line of
+    gears longer than the plate, say — depends on a layout the spec does not
+    state, and stays unsaid. Meant for requirementsAgent, which can fix it.
+    """
+    findings: list[Finding] = []
+    spec = requirements or {}
+    listed = _spec_gear_count(spec)
+    asked = brief_gear_count(brief)
+    if asked and listed and asked != listed:
+        findings.append(Finding(
+            "D9",
+            f"the brief asks for {asked} gear(s) and the spec's features list "
+            f"{listed}. List exactly one gear feature per gear the user asked "
+            f"for — the user's count wins.", blocking=True))
+    tips = _gear_tip_dias(spec)
+    where = " ".join([str(spec.get("part", "")), brief or ""]).lower()
+    frame = (re.search(r"\b(plate)\b", where)
+             or re.search(r"\b(base|frame|board|bracket|housing|panel)\b", where))
+    dims = spec.get("dimensions_mm") if isinstance(spec.get("dimensions_mm"),
+                                                   dict) else {}
+    sides = [v for k, v in ((k, _number(v)) for k, v in dims.items())
+             if v and re.search(r"length|width|depth|^x$|^y$", str(k), re.I)]
+    if tips and frame and len(sides) >= 2 and min(sides) < max(tips):
+        findings.append(Finding(
+            "D9",
+            f"the {frame.group(1)} is {min(sides):g} mm across at its narrowest, "
+            f"and the largest gear's tip circle is {max(tips):g} mm (module x "
+            f"(teeth + 2)) — a gear wider than the {frame.group(1)} hangs off "
+            f"it. Size the {frame.group(1)} to span every tip circle with a "
+            f"margin; the gears' face width is their THICKNESS, not the "
+            f"{frame.group(1)}'s width.", blocking=True))
+    return findings
+
+
 def _gear_feature_findings(plan: dict | None,
-                           requirements: dict | None) -> list[Finding]:
+                           requirements: dict | None,
+                           brief: str | None = None) -> list[Finding]:
     """The spec lists gears and the plan builds fewer with [spur_gear].
 
     20260923_135157, the first gear train anybody asked for: the spec listed
@@ -1788,6 +1889,9 @@ def _gear_feature_findings(plan: dict | None,
     revision cap it falls through to the builder like any other finding.
     """
     wanted = _spec_gear_count(requirements)
+    # The user's own count wins over the list the spec made of it.
+    if wanted:
+        wanted = brief_gear_count(brief) or wanted
     if not wanted:
         return []
     steps = (plan or {}).get("steps")
