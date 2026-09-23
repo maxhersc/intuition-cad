@@ -71,7 +71,10 @@ WHAT THE SPEC MUST COVER
                 the gears turn on lies UNDER them, axes vertical, and spans
                 every gear's tip circle (tip Ø = module x (teeth + 2)) with
                 a margin: a plate narrower than its gears carries them on
-                its edge.
+                its edge. Worked: three module-2 gears of 20 teeth have a
+                44 mm tip circle, so the plate is at least 54 wide — its
+                WIDTH is set by the gears' diameter, never by their face
+                width (that is the gears' thickness). The harness checks it.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
