@@ -358,6 +358,17 @@ check("steps carrying no timeline_len never stall",
       "no measurement is not the same as no progress")
 check("  ...and neither does a baseline that could not be read",
       pipeline._stall_reason([built(6)] * NOPE, baseline=None) == "")
+# The case above is VACUOUS as a test of the None contract: with NOPE steps the
+# first comparison is skipped and the rest make NOPE - 1, under the threshold,
+# so it passed while a None baseline silenced only one step. Past NOPE the
+# later scripts compare with each other and used to reach it. run_builder now
+# passes None for the materials phase precisely to switch the test off, so the
+# whole contract is asserted here — and the warning block with it.
+check("  ...however long the run: None switches the test OFF, not one step",
+      pipeline._stall_reason([built(6)] * (NOPE + 3), baseline=None) == ""
+      and pipeline._no_progress_scripts([built(6)] * (NOPE + 3), None) == 0)
+check("  ...and the warning block is silenced with it",
+      pipeline._no_progress_block([built(6)] * (NOPE + 3), None) == "")
 check("  ...nor one step in the run missing its length",
       pipeline._stall_reason(
           [built(6)] * (NOPE - 1) + [{"tool": "run_script",
@@ -393,7 +404,8 @@ check("  ...and when nothing measured it",
 check("the builder actually receives it",
       "_no_progress_block(steps, baseline)" in (ROOT / "pipeline.py").read_text())
 check("run_builder reads the baseline before it sends anything",
-      "baseline = llm.timeline_len(ctx.state)" in (ROOT / "pipeline.py").read_text())
+      "else llm.timeline_len(ctx.state))" in (ROOT / "pipeline.py").read_text(),
+      "None only for the materials phase; test_pipeline_flow drives both")
 check("  ...and records a length on every script step",
       (ROOT / "pipeline.py").read_text().count('"timeline_len": llm.timeline_len') == 3,
       "the preflight-rejected step and the identical-repeat refusal need one "
@@ -884,4 +896,4 @@ check("  ...and never the decomposition ladder",
       not any("WHAT IS THE VOID" in p.split("YOUR LAST ATTEMPT FAILED")[-1]
               for p in FIN_PROMPTS[1:]))
 
-raise SystemExit(report(min_checks=118))
+raise SystemExit(report(min_checks=120))
