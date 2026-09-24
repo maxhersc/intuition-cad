@@ -7667,6 +7667,19 @@ def _probe(step):
 try:
     one_step = _real(k1, _v1) / 36.0
     moved = _probe(one_step)
+    # THE DRIVEN JOINT HAS TO MOVE FIRST. 20260923_190310's gear-train rebuild
+    # jointed a gear that would not turn at all — set to 0.1745 it read back
+    # 0.0 — and the message then blamed the LINK, so the builder resent the
+    # link four times. A joint that ignores its own value is fixed some other
+    # way, and no link can change that.
+    turned = _value(j1) - base1
+    if abs(turned) < 1e-3 * abs(one_step):
+        raise ValueError(
+            f"{joint_one} did not turn when driven: set to "
+            f"{{base1 + one_step:.4f}} it reads {{_value(j1):.4f}}. The JOINT is "
+            f"stuck, not the link — something else holds that part still. "
+            f"Resending the link cannot succeed: remove that joint and state it "
+            f"again, or rebuild the mechanism in a new document")
     ratio_want = _real(k2, _v2) / _real(k1, _v1)
     if abs(abs(moved) - abs(one_step) * ratio_want) > 1e-4 * max(1.0, abs(one_step * ratio_want)):
         raise ValueError(

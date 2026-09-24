@@ -9294,6 +9294,104 @@ check("a motion link states its values with their unit, not in radians",
       'createByString(f"{_v1:.10g} {k1[2]}")' in _safe_render("motion_link"))
 
 
+section("motion_link: a stuck JOINT is not a broken LINK — 20260923_190310")
+# Its rebuild jointed a gear that would not turn at all: set to 0.1745 the
+# joint read back 0.0, with or without a link. The drive check then said
+# "the link does not carry the motion", and the builder resent the link four
+# times. The template is EXECUTED here, on explicit values so no gear stub is
+# needed: joints whose value a link carries (or not), and one that ignores
+# being driven.
+
+
+class _MLMotion:
+    jointType = 1
+
+    def __init__(self, root, name, stuck):
+        self._root, self._name, self._stuck, self._v = root, name, stuck, 0.0
+
+    @property
+    def rotationValue(self):
+        return self._v
+
+    @rotationValue.setter
+    def rotationValue(self, v):
+        if self._stuck:
+            return
+        self._v = v
+        for ln in self._root._links:
+            if ln.j1 is self and ln.carries:
+                ln.j2._v = v * ln.ratio * (-1 if ln.isReversed else 1)
+
+
+class _MLJoint:
+    def __init__(self, root, name, stuck=False):
+        self.name = name
+        self.jointMotion = _MLMotion(root, name, stuck)
+        self.occurrenceOne = self.occurrenceTwo = None
+
+
+class _MLLinks:
+    def __init__(self, root):
+        self._root = root
+
+    @property
+    def count(self):
+        return len(self._root._links)
+
+    def itemByName(self, n):
+        return None
+
+    def createInput(self, j1, j2):
+        return types.SimpleNamespace(j1=j1.jointMotion, j2=j2.jointMotion)
+
+    def add(self, inp):
+        v1 = float(inp.valueOne.split()[0])
+        v2 = float(inp.valueTwo.split()[0])
+        ln = types.SimpleNamespace(j1=inp.j1, j2=inp.j2, ratio=v2 / v1,
+                                   isReversed=inp.isReversed, name="",
+                                   carries=self._root._carries)
+        self._root._links.append(ln)
+        return ln
+
+
+def _ml_run(stuck=False, carries=True):
+    root = types.SimpleNamespace(_links=[], _carries=carries)
+    root.joints = [_MLJoint(root, "J1", stuck), _MLJoint(root, "J2")]
+    root.motionLinks = _MLLinks(root)
+    root.allOccurrences = []
+    root.bRepBodies = []
+    adsk_ = types.SimpleNamespace(
+        fusion=types.SimpleNamespace(JointMotionTypes=types.SimpleNamespace(
+            RevoluteJointRotateMotionType=1, SliderJointSlideMotionType=2)),
+        core=types.SimpleNamespace(ValueInput=types.SimpleNamespace(
+            createByString=lambda s: s)))
+    src = fusion_actions.render(fusion_actions.get("motion_link"), {
+        "link_name": "L", "joint_one": "J1", "joint_two": "J2",
+        "value_one": 360, "value_two": 180})
+    out = []
+    try:
+        exec(compile(src, "<motion_link>", "exec"),
+             {"root": root, "adsk": adsk_, "math": math,
+              "print": lambda *a: out.append(" ".join(map(str, a)))})
+    except ValueError as exc:
+        return "RAISED " + str(exc)
+    return " ".join(out)
+
+
+_ok = _ml_run()
+check("a link that carries the motion is added and passes its drive check",
+      "motion link 'L'" in _ok, _ok)
+_stuck = _ml_run(stuck=True)
+check("a joint that ignores being driven is reported as a STUCK JOINT",
+      "did not turn when driven" in _stuck and "JOINT is stuck" in _stuck,
+      _stuck)
+check("  ...never as a link that does not carry the motion",
+      "does not carry the motion" not in _stuck, _stuck)
+_slip = _ml_run(carries=False)
+check("a joint that turns while the link carries nothing is still the link",
+      "does not carry the motion" in _slip, _slip)
+
+
 section("the reviewers are told the mechanism first — 20260923_140617")
 # Its inspector reported "the motion links are missing" and "the gear bodies
 # were never created" about a complete train whose state listed all of them.
