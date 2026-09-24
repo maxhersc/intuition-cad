@@ -422,8 +422,7 @@ class Bridge:
                 return {"status": "success", "stdout": "\n".join(lines),
                         "state": {}, "error": None}
             if "print('BODIES '" in script and self.flavour != "nocount":
-                group = next(g for g in _groups()
-                             if [a for a, _ in g[2]] == ids)
+                group = _group_for(script, ids)
                 wanted = group[1]
                 lines.append(
                     f"BODIES {wanted + 1 if self.flavour == 'split' else wanted}")
@@ -438,8 +437,7 @@ class Bridge:
             # nothing — the bodies stay loose in the root, the components are
             # empty or absent, and the joint has nothing to hold.
             if "print('COMPONENTS '" in script and self.flavour != "nocount":
-                group = next(g for g in _groups()
-                             if [a for a, _ in g[2]] == ids)
+                group = _group_for(script, ids)
                 asm = group[3] if len(group) > 3 else {}
                 for marker, key in (("COMPONENTS", "components"),
                                     ("COMPBODIES", "component_bodies"),
@@ -453,6 +451,20 @@ class Bridge:
                     "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
+
+
+def _group_for(script, ids):
+    """The catalog group this script builds. Matched on the action ids, and —
+    when two groups share them, as the single-step `gear_train` groups do — on
+    the script the self-test would render for that group, so the double-gear
+    train is not answered with the three-gear train's counts."""
+    same = [g for g in _groups() if [a for a, _ in g[2]] == ids]
+    if len(same) > 1:
+        import fusion_selftest
+        for g in same:
+            if fusion_selftest.catalog_script(g[2]) in script:
+                return g
+    return same[0]
 
 
 def _groups():

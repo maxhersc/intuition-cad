@@ -96,6 +96,8 @@ SAMPLE = {
     # than Y, so a template that ignored a slot renders differently.
     # The MESHING form, off the default on every slot it can be: a second
     # gear placed and phased from its partner, above the origin, bored.
+    "stack_gear": {"onto": "Gear2", "teeth": 12, "thickness_mm": 5,
+                   "base_z_mm": 12, "axle_into": "Plate"},
     "spur_gear": {"body_name": "Gear2", "module_mm": 1.5, "teeth": 24,
                   "thickness_mm": 6, "bore_dia_mm": 5.7, "base_z_mm": 5,
                   "mesh_with": "Gear1", "mesh_angle_deg": 30},
@@ -1176,8 +1178,12 @@ check("a plain-prose plan keeps every worked recipe",
 check("a fully-marked plan drops the recipes the catalog now covers",
       "REVOLVE (" not in MARKED and "SHELL (" not in MARKED
       and "COMBINE / BOOLEAN" not in MARKED)
+# 0.82 from 0.80 on 2026-09-24, when stack_gear was added: the recipes the
+# marked plan drops did not shrink (20,320 characters either way), the whole
+# prompt grew — every action's slots are in both — so the same saving is a
+# smaller fraction of it. The absolute floor below is what cannot drift.
 check("  ...and that is a real saving",
-      len(MARKED) < len(PROSE) * 0.8,
+      len(MARKED) < len(PROSE) * 0.82 and len(PROSE) - len(MARKED) > 18_000,
       f"{len(MARKED):,} vs {len(PROSE):,}")
 
 # Partial adoption must not over-cut. A plan that marks its revolve but writes
@@ -8751,7 +8757,10 @@ check("  ...and every action with a note has it",
 # them to stop inventing actions for gears.
 # 28,000 on the same day for the third, gear_train, which is the action a
 # reviewer must know exists before it can stop prescribing gears piecemeal.
-check("  ...and it stays within the gate's budget", len(_RV) < 28_000,
+# 29,000 on 2026-09-24 for the fourth, stack_gear: a double gear is something
+# a reviewer would otherwise tell the planner to fake with two [spur_gear]
+# steps at one centre, which the gear-placement check refuses.
+check("  ...and it stays within the gate's budget", len(_RV) < 29_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")
@@ -9432,11 +9441,35 @@ class _MLMotion:
                 ln.j2._v = v * ln.ratio * (-1 if ln.isReversed else 1)
 
 
+class _MLGearBody:
+    """A gear body carrying one stamp group per level, as spur_gear and
+    stack_gear write them."""
+
+    def __init__(self, name, levels):
+        self.name = name
+        groups = {}
+        for i, lv in enumerate(levels):
+            grp = "athena_gear" if i == 0 else f"athena_gear_{i + 1}"
+            for key, val in lv.items():
+                groups[(grp, key)] = types.SimpleNamespace(value=repr(val))
+        self.attributes = types.SimpleNamespace(
+            itemByName=lambda g, k: groups.get((g, k)))
+
+
+def _ml_level(teeth, cx, z_lo, module=2.0):
+    return {"module": module, "teeth": teeth, "cx": cx, "cy": 0.0,
+            "phase_deg": 0.0, "pressure_angle_deg": 20.0, "z_lo": z_lo,
+            "z_hi": z_lo + 6.0}
+
+
 class _MLJoint:
-    def __init__(self, root, name, stuck=False):
+    def __init__(self, root, name, stuck=False, gear=None):
         self.name = name
         self.jointMotion = _MLMotion(root, name, stuck)
         self.occurrenceOne = self.occurrenceTwo = None
+        if gear is not None:
+            self.occurrenceOne = types.SimpleNamespace(bRepBodies=[gear])
+            self.occurrenceTwo = types.SimpleNamespace(bRepBodies=[])
 
 
 class _MLLinks:
@@ -9463,20 +9496,29 @@ class _MLLinks:
         return ln
 
 
-def _ml_run(stuck=False, carries=True):
+def _ml_run(stuck=False, carries=True, gears=None, values=True):
     root = types.SimpleNamespace(_links=[], _carries=carries)
-    root.joints = [_MLJoint(root, "J1", stuck), _MLJoint(root, "J2")]
+    g1, g2 = gears if gears else (None, None)
+    root.joints = [_MLJoint(root, "J1", stuck, g1), _MLJoint(root, "J2", False, g2)]
     root.motionLinks = _MLLinks(root)
     root.allOccurrences = []
     root.bRepBodies = []
     adsk_ = types.SimpleNamespace(
-        fusion=types.SimpleNamespace(JointMotionTypes=types.SimpleNamespace(
-            RevoluteJointRotateMotionType=1, SliderJointSlideMotionType=2)),
+        fusion=types.SimpleNamespace(
+            JointMotionTypes=types.SimpleNamespace(
+                RevoluteJointRotateMotionType=1, SliderJointSlideMotionType=2),
+            TemporaryBRepManager=types.SimpleNamespace(get=lambda: adsk_tbm),
+            BooleanTypes=types.SimpleNamespace(IntersectionBooleanType=1)),
         core=types.SimpleNamespace(ValueInput=types.SimpleNamespace(
             createByString=lambda s: s)))
-    src = fusion_actions.render(fusion_actions.get("motion_link"), {
-        "link_name": "L", "joint_one": "J1", "joint_two": "J2",
-        "value_one": 360, "value_two": 180})
+    args = {"link_name": "L", "joint_one": "J1", "joint_two": "J2"}
+    if values:
+        args.update(value_one=360, value_two=180)
+    src = fusion_actions.render(fusion_actions.get("motion_link"), args)
+    _tmp = types.SimpleNamespace(volume=0.0)
+    adsk_tbm = types.SimpleNamespace(
+        copy=lambda b: types.SimpleNamespace(volume=0.0),
+        booleanOperation=lambda a, b, op: None)
     out = []
     try:
         exec(compile(src, "<motion_link>", "exec"),
@@ -9496,6 +9538,35 @@ check("a joint that ignores being driven is reported as a STUCK JOINT",
       _stuck)
 check("  ...never as a link that does not carry the motion",
       "does not carry the motion" not in _stuck, _stuck)
+# A DOUBLE GEAR MESHES ON ONE LEVEL. The link reads every level on each joint
+# and ties the pair that shares a height at m(z1 + z2)/2 — here the 15-tooth
+# pinion on J1 and the double's LOWER 40-tooth wheel, 55 mm apart — so the
+# ratio is 15/40, not the upper level's 15/15.
+_dbl_ok = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 4.5)]),
+    _MLGearBody("D", [_ml_level(40, 55.0, 4.5), _ml_level(15, 55.0, 12.0)])))
+check("a link to a double gear ties the level at the pinion's height",
+      "'J2' 135 deg" in _dbl_ok, _dbl_ok)
+_dbl_up = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 12.0)]),
+    _MLGearBody("D", [_ml_level(40, 30.0, 4.5), _ml_level(15, 30.0, 12.0)])))
+check("  ...and the UPPER level when that is where the pinion sits",
+      "'J2' 360 deg" in _dbl_up, _dbl_up)
+_dbl_miss = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 20.0)]),
+    _MLGearBody("D", [_ml_level(40, 55.0, 4.5), _ml_level(15, 55.0, 12.0)])))
+check("  ...and refuses a pinion at the right distance but no level's height",
+      "do not mesh" in _dbl_miss, _dbl_miss)
+_dbl_far = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 4.5)]),
+    _MLGearBody("D", [_ml_level(40, 70.0, 4.5), _ml_level(15, 70.0, 12.0)])))
+check("  ...and a level at the right height but not the meshing distance",
+      "do not mesh" in _dbl_far, _dbl_far)
+_dbl_two = _ml_run(values=False, gears=(
+    _MLGearBody("A", [_ml_level(40, 0.0, 4.5), _ml_level(15, 0.0, 12.0)]),
+    _MLGearBody("B", [_ml_level(15, 55.0, 4.5), _ml_level(40, 55.0, 12.0)])))
+check("two doubles meshing on BOTH levels are refused as locked",
+      "mesh on 2 levels" in _dbl_two, _dbl_two)
 _slip = _ml_run(carries=False)
 check("a joint that turns while the link carries nothing is still the link",
       "does not carry the motion" in _slip, _slip)
@@ -9685,8 +9756,8 @@ _tips = [22.0, 32.0, 17.0]
 check("the plate covers every gear's tip circle", all(
     _x0 <= cx - r and cx + r <= _x1 and _y0 <= cy - r and cy + r <= _y1
     for (cx, cy), r in zip(_cs, _tips)), (_x0, _x1, _y0, _y1))
-check("  ...the gears stand on its top, to be lifted to their clearance",
-      all(a["base_z_mm"] == 4.0 for i, a in _gt if i == "spur_gear"))
+check("  ...the gears stand their running clearance above its top",
+      all(a["base_z_mm"] == 4.5 for i, a in _gt if i == "spur_gear"))
 check("every later gear meshes with the one before, at the stated angle",
       [(a.get("mesh_with"), a.get("mesh_angle_deg")) for i, a in _gt
        if i == "spur_gear"][1:] == [("Cog1", 0.0), ("Cog2", 60.0)])
@@ -9726,6 +9797,57 @@ check("a plan with a [gear_train] step has built the spec's gears",
 check("  ...and needs no joint or link steps of its own",
       not design_checks._gear_train_findings(
           {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}))
+
+
+section("double gears: a compound train that climbs a level per double")
+# Two gears fixed on one axle, written lower/upper. With only TWO levels a
+# chain of doubles puts each pair's OTHER gears at their own meshing distance
+# — 40/15 then 40/15 is 55 mm apart on both levels — so the pair meshes twice
+# and locks. So a double is driven through its lower gear and drives the next
+# one level UP, and neighbours share exactly one level. Built and driven live
+# on 2705.1.15: 15, 40/15, 40/15, 40/15, 40 zig-zagged 60/-60, every shaft at
+# the exact compound ratio to 200 deg, no two parts touching.
+_dbl = fusion_actions._expand_gear_train({
+    "teeth": "15, 40/15, 40/15, 40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": "60,-60,60", "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "base_z_mm": None, "running_clearance_mm": 0.5, "name_prefix": "Gear",
+    "level_gap_mm": 1.5})
+_gears = [(i, a.get("body_name") or a.get("onto"), a["teeth"], a["base_z_mm"])
+          for i, a in _dbl if i in ("spur_gear", "stack_gear")]
+check("each double is a [spur_gear] level plus a [stack_gear] level",
+      [i for i, *_ in _gears] == ["spur_gear", "spur_gear", "stack_gear",
+                                  "spur_gear", "stack_gear", "spur_gear"],
+      _gears)
+check("  ...driven on its lower level, driving the next one level UP",
+      [(n, t, z) for _, n, t, z in _gears] == [
+          ("Gear1", 15, 4.5), ("Gear2", 40, 4.5), ("Gear2", 15, 12.0),
+          ("Gear3", 40, 12.0), ("Gear3", 15, 19.5), ("Gear4", 40, 19.5)],
+      _gears)
+check("  ...and every level carries the axle up through it",
+      all(a["axle_into"] == "GearFrame" for i, a in _dbl if i == "stack_gear"))
+check("  ...one part, one joint per shaft, one link per meshing pair",
+      [i for i, _ in _dbl].count("joint") == 4
+      and [i for i, _ in _dbl].count("motion_link") == 3)
+check("  ...so neighbours share exactly the one level they mesh on",
+      {z for _, n, _t, z in _gears if n == "Gear2"}
+      & {z for _, n, _t, z in _gears if n == "Gear3"} == {12.0}, _gears)
+check("a gear that would hit another shaft's axle is refused",
+      "axle" in _gt_refusal(teeth="10, 40/15, 10", angles_deg="0,180"),
+      _gt_refusal(teeth="10, 40/15, 10", angles_deg="0,180"))
+check("a double's tooth counts must be whole numbers too",
+      "whole numbers" in _gt_refusal(teeth="20, 40/7"))
+check("the builder is told the lower/upper shape of the teeth slot",
+      '"40/15"' in fusion_actions.builder_view({"gear_train"}))
+check("a double train renders to code the preflight accepts",
+      llm.check_script(fusion_actions.render(
+          fusion_actions.get("gear_train"),
+          {"teeth": "15, 40/15, 40", "module_mm": 2,
+           "angles_deg": "60,-60"})) is None)
+check("stack_gear's sketches are never named 'gear outline' — that marks a "
+      "consumed gear",
+      not [ln for ln in _safe_render("stack_gear").splitlines()
+           if ".name =" in ln and "gear outline" in ln])
 
 
 section("gear_train owns its plate — 20260923_174445")

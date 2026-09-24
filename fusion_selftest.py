@@ -779,6 +779,29 @@ CATALOG_GROUPS = [
     ("a gear train in one step: gear_train", 0,
      GEAR_TRAIN_MACRO, {"components": 4, "joints": 3, "component_bodies": 4,
                         "motion_links": 2}),
+    # A DOUBLE GEAR: a 15-tooth pinion stacked on a 40-tooth wheel on ONE
+    # axle, joined by a hub. TWO loose bodies — the plate and the gear — and
+    # not three: a level that did not fuse into its gear is a second body.
+    # The axle is carried up through the new level, so a group that passes
+    # has a gear whose both levels clear the one axle.
+    ("a double gear: a pinion stacked on a wheel, on one axle", 2, [
+        ("extrude_rectangle", {"body_name": "Plate", "length_mm": 70,
+                               "width_mm": 70, "height_mm": 4}),
+        ("spur_gear", {"body_name": "Wheel", "module_mm": 2, "teeth": 40,
+                       "thickness_mm": 6, "base_z_mm": 4.5,
+                       "bore_dia_mm": 5.7, "center_x_mm": 0,
+                       "center_y_mm": 0, "axle_into": "Plate"}),
+        ("stack_gear", {"onto": "Wheel", "teeth": 15, "thickness_mm": 6,
+                        "base_z_mm": 12.0, "axle_into": "Plate"}),
+    ]),
+    # A COMPOUND TRAIN IN TWO-WIDE ZIG-ZAG, the shape the user asked for:
+    # doubles lower/upper, each driving the next one level UP. Five parts,
+    # four joints, three links; every link driven and checked for collision.
+    ("a double-gear train: 15, 40/15, 40/15, 40 in a zig-zag", 0, [
+        ("gear_train", {"teeth": "15, 40/15, 40/15, 40", "module_mm": 2,
+                        "angles_deg": "60,-60,60"}),
+    ], {"components": 5, "joints": 4, "component_bodies": 5,
+        "motion_links": 3}),
     # ONE loose body and NO parts, which is the whole assertion: this group
     # files a part and then takes it apart again, so a correct run ends with
     # the geometry back where every other action can reach it.

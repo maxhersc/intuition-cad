@@ -3698,7 +3698,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-nine: `user_parameters`, `revolve_profile`,
+  holds forty: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3707,7 +3707,7 @@ be true and so "succeeded" having done nothing.
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`.
+  `gear_train`, `stack_gear`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
@@ -12574,6 +12574,57 @@ ungrounded**. It requires the frame to be grounded and no gear pinned, as well
 as the ratio, the clearance and the collision. All 15 checks pass live.
 `test_selftest`'s `gearfloat` flavour proves the check FAILS on the defect.
 Nine mutations of the two changes fail `test_actions`.
+
+### Double gears, and a compound train that climbs a level per double — 2026-09-24
+
+Asked for "a chain of connected vertical double gears in a two-wide line".
+Before this, every gear was one flat disc on one axle and a body carried one
+gear's numbers. A double gear, two tooth counts fixed on one axle, was not
+expressible.
+
+- **A body carries one stamp group per LEVEL**: `athena_gear`, then
+  `athena_gear_2`, and so on. `_gear_levels` reads them all, `_gear_of` stays
+  the first level, and `_gear_level_at` picks the level at a given height.
+  `spur_gear`'s `mesh_with` meshes the partner's level at its own height, and
+  its placement check walks every level.
+- **`stack_gear`** adds a level above or below an existing gear, never
+  through it:
+  - The new level is centred on the same axle, and its bore is READ off the
+    gear by containment rather than restated.
+  - A hub joins the levels. It is a tube inside both roots, reaching 0.5 mm
+    into each level so the join fuses rather than meeting on a face.
+  - The volume gained is asserted exactly (level area × thickness plus the
+    hub's ring over the gap), and the axle is carried up through the level.
+  - The sketches are named `level N outline`, never `gear outline`, which
+    would read to `_consumed_gear_findings` as a gear that was joined away.
+- **`motion_link`** ties the level pair that shares a height at m(z1+z2)/2.
+  None is "do not mesh". Two such pairs are refused as locked.
+- **`gear_train` takes `lower/upper` teeth** (`15, 40/15, 40/15, 40`). **A
+  compound train STEPS UP**: a double is driven through its lower gear and
+  drives the next shaft one level higher, and a single gear stays on its
+  level. The two-level alternation came first and was refused by its own
+  check: with 40/15 doubles, each pair's other gears sit 55 mm apart with tips
+  reaching 59. They would mesh a second time and lock the train. Stepping
+  gives neighbours exactly one shared level, and `angles_deg` 60,-60,60 lays
+  the chain in a two-wide zig-zag. Before Fusion is touched, the layout is
+  refused for any two same-level gears that are not a meshing pair and whose
+  tips would meet, and for any gear that reaches another shaft's axle.
+
+Verified live on 2705.1.15. `15, 40/15, 40/15, 40/15, 40` zig-zagged 60/-60
+built in one request: 5 parts, 5 joints, 4 links. Every link passed its own
+drive check at 0.000 mm³. Driving the first gear to 200° turned every shaft
+at exactly the compound ratio (error 0.000000°), and no two parts, frame
+included, touched at any of 7 angles. The self-test gains a single double
+gear (2 bodies) and a double train (5 parts, 4 joints, 3 links); both pass
+live.
+
+The reviewer-view budget went to 29,000 and the marked-builder saving bound
+to 0.82 (with an absolute floor of 18,000), each with its reason beside it:
+the catalog grew, the savings did not shrink. The self-test's fake matched
+groups by action ids alone, and two single-step `gear_train` groups share
+them, so it now matches by script too.
+
+**Not done: gears standing on edge.** Every gear still turns about Z.
 
 ## Conventions & workflow
 

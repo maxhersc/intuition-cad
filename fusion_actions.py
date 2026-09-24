@@ -237,6 +237,25 @@ def _render_value(slot: Slot, value: object) -> str:
                 f"into a part is a few words, not a paragraph — 64 at most.")
         return repr(label)
 
+    if slot.kind == "toothlist":
+        # Tooth counts, each a number or a DOUBLE gear's lower/upper pair.
+        items = ([str(p).strip() for p in value] if isinstance(value, (list, tuple))
+                 else [p.strip() for p in str(value).split(",")])
+        items = [p for p in items if p]
+        if not items:
+            raise ActionError(f"`{slot.name}` is empty ({slot.describe}).")
+        for item in items:
+            try:
+                parts = [float(x) for x in item.split("/")]
+            except ValueError:
+                parts = []
+            if len(parts) not in (1, 2):
+                raise ActionError(
+                    f"`{slot.name}` entries are tooth counts, or lower/upper "
+                    f"pairs for a double gear ({slot.describe}); {item!r} is "
+                    f"neither.")
+        return repr(",".join(items))
+
     if slot.kind in ("namelist", "numlist"):
         # A JSON array or a comma-separated string, the two shapes `points`
         # already takes. `str(["a", "b"]).split(",")` yields `"['a'"`, so
@@ -418,6 +437,8 @@ def _slot_lines(action: Action) -> list[str]:
             detail += (' — a list, either ["a", "b"] or "a,b"'
                        if slot.kind == "namelist"
                        else ' — a list, either [1, 2] or "1,2"')
+        if slot.kind == "toothlist":
+            detail += ' — a list, either [20, "40/15"] or "20,40/15"'
         if slot.kind == "enum":
             detail += f" — one of: {', '.join(slot.choices)}"
         if not slot.required:
@@ -1129,7 +1150,12 @@ _GEAR_KEYS = ("module", "teeth", "cx", "cy", "phase_deg",
               "pressure_angle_deg", "z_lo", "z_hi")
 
 
-def _gear_of(body):
+def _gear_levels(body):
+    # Every gear level on a body, lowest first: [] when it is not a gear. A
+    # [spur_gear] body carries one level, stamped under "athena_gear". A
+    # DOUBLE gear — [stack_gear] adds a second level on the same axle —
+    # carries the next under "athena_gear_2", and so on. Readers that mesh a
+    # gear pick the level that shares a height with the gear they mesh it to.
     # A body filed into a part is reached through its occurrence as a PROXY,
     # and a proxy carries NO attributes — measured live on 2705.1.15: the
     # proxy reported 0 where its native body held all nine. So the native
@@ -1143,31 +1169,53 @@ def _gear_of(body):
     if native is not None:
         holders.append(native)
     for idx, holder in enumerate(holders):
-        out = []
-        for key in _GEAR_KEYS:
-            try:
-                a = holder.attributes.itemByName("athena_gear", key)
-            except Exception:
-                a = None
-            if a is None:
+        levels = []
+        for group in ["athena_gear"] + ["athena_gear_%d" % n
+                                        for n in range(2, 7)]:
+            out = []
+            for key in _GEAR_KEYS:
+                try:
+                    a = holder.attributes.itemByName(group, key)
+                except Exception:
+                    a = None
+                if a is None:
+                    break
+                try:
+                    out.append(float(a.value))
+                except Exception:
+                    break
+            if len(out) != len(_GEAR_KEYS):
                 break
-            try:
-                out.append(float(a.value))
-            except Exception:
-                break
-        if len(out) != len(_GEAR_KEYS):
-            continue
-        g = dict(zip(_GEAR_KEYS, out))
-        if idx > 0:
-            try:
-                t = body.assemblyContext.transform.translation
-                g["cx"] += t.x * 10.0
-                g["cy"] += t.y * 10.0
-                g["z_lo"] += t.z * 10.0
-                g["z_hi"] += t.z * 10.0
-            except Exception:
-                pass
-        return g
+            g = dict(zip(_GEAR_KEYS, out))
+            g["group"] = group
+            if idx > 0:
+                try:
+                    t = body.assemblyContext.transform.translation
+                    g["cx"] += t.x * 10.0
+                    g["cy"] += t.y * 10.0
+                    g["z_lo"] += t.z * 10.0
+                    g["z_hi"] += t.z * 10.0
+                except Exception:
+                    pass
+            levels.append(g)
+        if levels:
+            return sorted(levels, key=lambda g: g["z_lo"])
+    return []
+
+
+def _gear_of(body):
+    # The body's first level — the gear itself, for a single gear. A caller
+    # that meshes a gear to a DOUBLE one uses _gear_level_at instead.
+    levels = _gear_levels(body)
+    return levels[0] if levels else None
+
+
+def _gear_level_at(body, z_lo, z_hi):
+    # The level of `body` that shares height with z_lo..z_hi — the one a gear
+    # at that height could mesh with — or None.
+    for g in _gear_levels(body):
+        if z_lo < g["z_hi"] - 0.01 and z_hi > g["z_lo"] + 0.01:
+            return g
     return None
 
 
@@ -1212,41 +1260,106 @@ def _expand_gear_train(a: dict) -> list:
     mesh but would still run into each other.
     """
     import math as _m
-    try:
-        teeth = [float(t) for t in str(a["teeth"]).split(",") if t.strip()]
-    except ValueError:
-        raise ActionError("`teeth` must be whole numbers, e.g. 20,30,40") from None
-    if len(teeth) < 2 or any(t != int(t) or t < 10 for t in teeth):
+    raw = a["teeth"]
+    items = ([str(x) for x in raw] if isinstance(raw, (list, tuple))
+             else [x for x in str(raw).split(",")])
+    items = [x.strip() for x in items if x.strip()]
+    # A SHAFT IS ONE GEAR ("20") OR A DOUBLE ("40/15": lower level / upper
+    # level), two gears fixed together on one axle.
+    shafts = []
+    for item in items:
+        try:
+            nums = [float(p) for p in item.split("/")]
+        except ValueError:
+            raise ActionError(
+                f"`teeth` entries are whole numbers, or lower/upper pairs for "
+                f"a double gear, e.g. 20, 40/15, 30 — got {item!r}") from None
+        if len(nums) not in (1, 2) or any(t != int(t) or t < 10 for t in nums):
+            raise ActionError(
+                f"`teeth` entry {item!r}: tooth counts are whole numbers of at "
+                f"least 10 — one, or two (lower/upper) for a double gear")
+        shafts.append(tuple(int(t) for t in nums))
+    if len(shafts) < 2:
         raise ActionError(
-            f"`teeth` needs two or more whole numbers of at least 10 — one per "
-            f"gear, in the order they mesh; got {a['teeth']!r}")
-    teeth = [int(t) for t in teeth]
+            f"`teeth` needs two or more gears, in the order they mesh; got "
+            f"{a['teeth']!r}")
+    n = len(shafts)
     angles = ([float(x) for x in str(a["angles_deg"]).split(",") if x.strip()]
-              if a.get("angles_deg") is not None else [0.0] * (len(teeth) - 1))
-    if len(angles) != len(teeth) - 1:
+              if a.get("angles_deg") is not None else [0.0] * (n - 1))
+    if len(angles) != n - 1:
         raise ActionError(
             f"`angles_deg` gives the direction from each gear to the next, so "
-            f"{len(teeth)} gears take {len(teeth) - 1} angles; got {len(angles)}")
+            f"{n} gears take {n - 1} angles; got {len(angles)}")
     m, thick = float(a["module_mm"]), float(a["thickness_mm"])
+    gap_levels = float(a.get("level_gap_mm") or 1.5)
+    doubles = any(len(sh) == 2 for sh in shafts)
+    if doubles and gap_levels < 1.3:
+        raise ActionError(
+            f"level_gap_mm {gap_levels} is too tight: an axle stands 1 mm past "
+            f"its gear, so the levels need at least 1.3 mm between them")
+    # WHICH LEVEL EACH GEAR TURNS ON — a compound train STEPS UP. A double
+    # is driven through its lower gear and drives the next shaft through its
+    # upper gear, one level higher; a single gear stays on the level it is
+    # driven on. Two neighbours then share exactly one level, the one they
+    # mesh on. With only two levels, a chain of doubles puts each pair's
+    # OTHER gears at the same centre distance, where they mesh as well and
+    # lock the train — measured on 40/15 doubles: 55 mm apart, tips 59.
+    recv = [0] * n
+    for k in range(n - 1):
+        recv[k + 1] = recv[k] + (1 if len(shafts[k]) == 2 else 0)
+    pair_level = [recv[k + 1] for k in range(n - 1)]
+
+    def levels_of(k):
+        return [recv[k], recv[k] + 1] if len(shafts[k]) == 2 else [recv[k]]
+
+    def teeth_at(k, lv):
+        return shafts[k][lv - recv[k]] if len(shafts[k]) == 2 else shafts[k][0]
+
     prefix = a["name_prefix"]
-    names = [f"{prefix}{i}" for i in range(1, len(teeth) + 1)]
+    names = [f"{prefix}{i}" for i in range(1, n + 1)]
     cx, cy = float(a["center_x_mm"]), float(a["center_y_mm"])
     centres = [(cx, cy)]
     for i, ang in enumerate(angles):
-        d = m * (teeth[i] + teeth[i + 1]) / 2.0
+        lv = pair_level[i]
+        d = m * (teeth_at(i, lv) + teeth_at(i + 1, lv)) / 2.0
         px, py = centres[-1]
         centres.append((px + d * _m.cos(_m.radians(ang)),
                         py + d * _m.sin(_m.radians(ang))))
-    tips = [m * (z / 2.0 + 1.0) for z in teeth]
-    for i in range(len(teeth)):
-        for j in range(i + 2, len(teeth)):
-            gap = _m.dist(centres[i], centres[j])
-            if gap < tips[i] + tips[j] + 1.0:
+    gears = [(k, lv, teeth_at(k, lv)) for k in range(n) for lv in levels_of(k)]
+    tip = {(k, lv): m * (z / 2.0 + 1.0) for k, lv, z in gears}
+    tips = [max(tip[(k, lv)] for lv in levels_of(k)) for k in range(n)]
+    meshing = {(i, i + 1, pair_level[i]) for i in range(n - 1)}
+    def lv_name(lv):
+        return f" (level {lv + 1})" if doubles else ""
+
+    for gi, (k, lv, _z) in enumerate(gears):
+        for (k2, lv2, _z2) in gears[gi + 1:]:
+            if k2 == k or lv2 != lv or (min(k, k2), max(k, k2), lv) in meshing:
+                continue
+            gap = _m.dist(centres[k], centres[k2])
+            if gap < tip[(k, lv)] + tip[(k2, lv)] + 1.0:
                 raise ActionError(
-                    f"{names[i]} and {names[j]} do not mesh and would run "
-                    f"into each other ({gap:.1f} mm apart, tips reach "
-                    f"{tips[i] + tips[j]:.1f}) — turn `angles_deg` so the "
-                    f"train does not fold back on itself")
+                    f"{names[k]} and {names[k2]} do not mesh"
+                    f"{lv_name(lv)} and would run into "
+                    f"each other ({gap:.1f} mm apart, tips reach "
+                    f"{tip[(k, lv)] + tip[(k2, lv)]:.1f}) — turn "
+                    f"`angles_deg` so the train does not fold back on itself"
+                    + (", or change the double gears' tooth counts"
+                       if doubles else ""))
+    # EVERY AXLE STANDS FROM THE PLATE TO 1 MM PAST ITS SHAFT'S TOP LEVEL, so
+    # a gear on another shaft at a level that axle passes must clear it.
+    axle_r = (float(a["bore_dia_mm"]) - 0.7) / 2.0
+    for (k, lv, _z) in gears:
+        for i in range(n):
+            if i == k or lv > max(levels_of(i)):
+                continue
+            gap = _m.dist(centres[k], centres[i])
+            if gap < tip[(k, lv)] + axle_r + 0.5:
+                raise ActionError(
+                    f"{names[k]}{lv_name(lv)} would "
+                    f"run into {names[i]}'s axle ({gap:.1f} mm from it, its "
+                    f"tips reach {tip[(k, lv)]:.1f}) — turn `angles_deg` or "
+                    f"change the tooth counts")
     frame = a.get("frame_body")
     steps = []
     if frame is None:
@@ -1314,18 +1427,29 @@ def _expand_gear_train(a: dict) -> list:
             f"{hi_y - lo_y!r}))))\n"
             f"print('the train spans x %.1f..%.1f, y %.1f..%.1f, inside "
             f"{frame}' % ({lo_x!r}, {hi_x!r}, {lo_y!r}, {hi_y!r}))\n")))
+    run = float(a["running_clearance_mm"])
+    # THE LEVELS' HEIGHTS. Each gear is stood its running clearance above the
+    # frame's top here rather than lifted by spur_gear, so the upper level can
+    # be placed from the lower one's real height.
+    def z_level(lv):
+        return base_z + run + lv * (thick + gap_levels)
+
     common = {"module_mm": m, "thickness_mm": thick,
-              "bore_dia_mm": float(a["bore_dia_mm"]), "base_z_mm": base_z,
-              "axle_into": frame,
-              "running_clearance_mm": float(a["running_clearance_mm"])}
-    steps.append(("spur_gear", {"body_name": names[0], "teeth": teeth[0],
-                                "center_x_mm": cx, "center_y_mm": cy,
-                                **common}))
-    for i in range(1, len(teeth)):
-        steps.append(("spur_gear", {"body_name": names[i], "teeth": teeth[i],
-                                    "mesh_with": names[i - 1],
-                                    "mesh_angle_deg": angles[i - 1],
-                                    **common}))
+              "bore_dia_mm": float(a["bore_dia_mm"]), "axle_into": frame,
+              "running_clearance_mm": run}
+    for k in range(n):
+        where = ({"center_x_mm": cx, "center_y_mm": cy} if k == 0 else
+                 {"mesh_with": names[k - 1], "mesh_angle_deg": angles[k - 1]})
+        steps.append(("spur_gear", {"body_name": names[k],
+                                    "teeth": teeth_at(k, recv[k]),
+                                    "base_z_mm": round(z_level(recv[k]), 4),
+                                    **where, **common}))
+        if len(shafts[k]) == 2:
+            steps.append(("stack_gear", {
+                "onto": names[k], "teeth": teeth_at(k, recv[k] + 1),
+                "thickness_mm": thick,
+                "base_z_mm": round(z_level(recv[k] + 1), 4),
+                "axle_into": frame, "running_clearance_mm": run}))
     steps.append(("make_component", {"component_name": frame,
                                      "body_names": frame, "grounded": "yes"}))
     for n in names:
@@ -7276,12 +7400,15 @@ if _mate is not None:
             f"mesh_with names {{_mate}}, which is not a body in the root. The "
             f"gears in the root are {{_gears}}. Mesh gears BEFORE filing them "
             f"as parts")
-    _pg = _gear_of(_partner)
-    if _pg is None:
+    _plevels = _gear_levels(_partner)
+    if not _plevels:
         raise ValueError(
             f"{{_mate}} is not a gear this action built, so its module, tooth "
             f"count, centre and phase are unknown and a mesh cannot be placed. "
             f"Build it with [spur_gear] too")
+    # A DOUBLE gear has a level per height; this gear meshes the one it
+    # shares a height with.
+    _pg = _gear_level_at(_partner, _bz, _bz + _t) or _plevels[0]
     if abs(_pg["module"] - _m) > 1e-6:
         raise ValueError(
             f"{{_mate}} has module {{_pg['module']}} mm and this gear "
@@ -7326,10 +7453,8 @@ _cy = 0.0 if _cy is None else _cy
 # arithmetic mesh_with uses; closer than the two tips reach is a collision,
 # and anything between is a train whose teeth do not meet.
 if _partner is None:
-    for _other in _every_body():
-        _og = _gear_of(_other)
-        if _og is None or not (_bz < _og["z_hi"] - 0.01
-                               and _bz + _t > _og["z_lo"] + 0.01):
+    for _other, _og in [(b, g) for b in _every_body() for g in _gear_levels(b)]:
+        if not (_bz < _og["z_hi"] - 0.01 and _bz + _t > _og["z_lo"] + 0.01):
             continue
         _d = math.hypot(_cx - _og["cx"], _cy - _og["cy"])
         _a = _og["module"] * (_og["teeth"] + _z) / 2.0
@@ -7599,6 +7724,332 @@ if _partner is not None:
 ''',
     ),
     Action(
+        id="stack_gear",
+        purpose="Add a second gear level on the same axle as an existing gear "
+                "— a DOUBLE (compound) gear that turns as one part.",
+        planner_note="A DOUBLE gear: a second level on a [spur_gear] gear's "
+                     "axle, joined by a hub so both turn as one part; gears "
+                     "mesh only at their own height. In a train, write "
+                     "[gear_train] teeth as lower/upper (40/15) instead.",
+        expect="the gear body gains one level of exactly its outline's area "
+               "times its thickness plus the hub between the levels, on the "
+               "same centre; still one body",
+        tags=("body", "mechanism"),
+        slots=(
+            Slot("onto", "name", "the existing [spur_gear] body to stack on"),
+            Slot("teeth", "num", "teeth on the new level, a whole number >= 10"),
+            Slot("thickness_mm", "mm", "the new level's face width along Z"),
+            Slot("base_z_mm", "coord",
+                 "the new level's underside: above the top level, or with "
+                 "its top below the lowest"),
+            Slot("module_mm", "mm",
+                 "tooth size of the new level; leave out to match the first",
+                 required=False, default=None),
+            Slot("rotation_deg", "deg",
+                 "turn the new level's teeth; usually left out",
+                 required=False, default=None),
+            Slot("backlash_mm", "coord",
+                 "play between meshing flanks at the pitch circle",
+                 required=False, default=0.15),
+            Slot("axle_into", "name",
+                 "the frame whose axle is carried up through the new level",
+                 required=False, default=None),
+            Slot("running_clearance_mm", "coord",
+                 "gap under a level stacked below, to the frame",
+                 required=False, default=0.5),
+        ),
+        template='''\
+import math
+''' + GEAR_OUTLINE_FN + GEAR_PHASE_FN + GEAR_READ_FN + '''\
+_onto = {onto}
+body0 = root.bRepBodies.itemByName(_onto)
+if body0 is None:
+    _filed = [b for b in _every_body() if b.name == _onto]
+    raise ValueError(
+        f"no body in the root named {{_onto}}"
+        + (" — it is filed in a part; stack the level BEFORE filing it"
+           if _filed else ". Build the first level with [spur_gear] first"))
+_levels = _gear_levels(body0)
+if not _levels:
+    raise ValueError(
+        f"{{_onto}} is not a gear this catalog built, so its axle, tooth "
+        f"count and bore are unknown. Build it with [spur_gear] first")
+if len(_levels) >= 6:
+    raise ValueError(f"{{_onto}} already has {{len(_levels)}} levels")
+_base = _levels[0]
+_m = {module_mm}
+_m = _base["module"] if _m is None else _m
+_z, _t, _bz = {teeth}, {thickness_mm}, {base_z_mm}
+_pa, _bl = _base["pressure_angle_deg"], {backlash_mm}
+_cx, _cy = _base["cx"], _base["cy"]
+if abs(_z - round(_z)) > 1e-9 or _z < 10 or _z > 200:
+    raise ValueError(
+        f"teeth must be a whole number from 10 to 200, got {{_z}}")
+_z = int(round(_z))
+if _bl < 0 or _bl > 0.25 * _m:
+    raise ValueError(
+        f"backlash_mm {{_bl}} must be between 0 and a quarter of the module")
+_top = max(g["z_hi"] for g in _levels)
+_bot = min(g["z_lo"] for g in _levels)
+# ABOVE THE TOP LEVEL OR BELOW THE LOWEST, never through one: two levels
+# occupying the same height are one gear with two tooth profiles.
+if _bz >= _top - 0.01:
+    _above, _gap_lo, _gap_hi = True, _top, _bz
+elif _bz + _t <= _bot + 0.01:
+    _above, _gap_lo, _gap_hi = False, _bz + _t, _bot
+else:
+    raise ValueError(
+        f"{{_onto}}'s levels span z {{_bot:.2f}}..{{_top:.2f}} and the new "
+        f"level would span z {{_bz:.2f}}..{{_bz + _t:.2f}} — stack it at or "
+        f"above z {{_top:.2f}}, or with its top at or below z {{_bot:.2f}}")
+if _gap_hi - _gap_lo > 20.0:
+    raise ValueError(
+        f"a {{_gap_hi - _gap_lo:.1f}} mm hub between the levels is a shaft, "
+        f"not a double gear — stack the level within 20 mm")
+_n = len(_levels) + 1
+
+
+# THE BORE IS READ OFF THE GEAR rather than restated: the new level turns on
+# the same axle, and a different bore either binds on it or rattles.
+def _solid(b, x, y, z):
+    _PC = adsk.fusion.PointContainment
+    return b.pointContainment(adsk.core.Point3D.create(
+        mm(x), mm(y), mm(z))) in (_PC.PointInsidePointContainment,
+                                   _PC.PointOnPointContainment)
+
+
+_zm = (_base["z_lo"] + _base["z_hi"]) / 2.0
+_rf0 = _base["module"] * (_base["teeth"] / 2.0 - 1.25)
+if _solid(body0, _cx, _cy, _zm):
+    _bore = 0.0
+else:
+    _lo, _hi = 0.0, _rf0
+    for _ in range(40):
+        _mid = (_lo + _hi) / 2.0
+        if _solid(body0, _cx + _mid, _cy, _zm):
+            _hi = _mid
+        else:
+            _lo = _mid
+    _bore = round(2.0 * _hi, 3)
+_pts, (_rp, _rb, _ra, _rf) = _gear_outline(_m, _z, _pa, _bl, 0.0, _cx, _cy)
+if _pts is None:
+    raise ValueError(
+        f"with {{_z}} teeth at module {{_m}} the teeth come to a point before "
+        f"the tip circle — use more teeth")
+if _bore and _bore / 2.0 > _rf - _m:
+    raise ValueError(
+        f"the axle bore Ø{{_bore:.2f}} leaves less than one module of rim "
+        f"under the new level's teeth (root Ø{{2 * _rf:.2f}}) — use more teeth")
+# THE HUB joins the levels: a tube round the bore, inside both roots, reaching
+# 0.5 mm into each level so the join fuses rather than meeting on a face —
+# two solids that merely touch stay two solids.
+_nb = min(_levels, key=lambda g: abs(g["z_hi"] - _gap_lo) if _above
+          else abs(g["z_lo"] - _gap_hi))
+_rf_nb = _nb["module"] * (_nb["teeth"] / 2.0 - 1.25)
+_hub_r = min(_rf, _rf_nb) - 0.5 * _m
+if _hub_r < _bore / 2.0 + 1.0:
+    raise ValueError(
+        f"no room for a hub between the levels: the smaller root radius "
+        f"{{min(_rf, _rf_nb):.2f}} mm leaves under 1 mm of wall round the "
+        f"Ø{{_bore:.2f}} bore — use more teeth on the smaller level")
+_h0, _h1 = _gap_lo - 0.5, _gap_hi + 0.5
+# THE NEW LEVEL IS CHECKED AGAINST EVERY OTHER GEAR AT ITS HEIGHT: at exactly
+# the meshing distance it is phased to mesh; closer than the tips reach it
+# would run into that gear and is refused.
+_phase = {rotation_deg}
+_mate = None
+for _other, _og in [(b, g) for b in _every_body() if b.name != _onto
+                    for g in _gear_levels(b)]:
+    if not (_bz < _og["z_hi"] - 0.01 and _bz + _t > _og["z_lo"] + 0.01):
+        continue
+    _d = math.hypot(_cx - _og["cx"], _cy - _og["cy"])
+    _a = _og["module"] * (_og["teeth"] + _z) / 2.0
+    _reach = _og["module"] * (_og["teeth"] / 2.0 + 1) + _m * (_z / 2.0 + 1)
+    if abs(_d - _a) <= 0.05 and abs(_og["module"] - _m) < 1e-6:
+        if _phase is not None:
+            raise ValueError(
+                f"the new level sits at the meshing distance from "
+                f"{{_other.name}}, so its phase is derived — leave "
+                f"rotation_deg out")
+        _mate = _other
+        _phase = _mesh_phase(
+            math.degrees(math.atan2(_cy - _og["cy"], _cx - _og["cx"])),
+            _og["phase_deg"], _og["teeth"], _z)
+        continue
+    if _d < _reach - 0.05:
+        raise ValueError(
+            f"the new level would run into {{_other.name}}: centres "
+            f"{{_d:.2f}} mm apart and their tips reach {{_reach:.2f}} at the "
+            f"same height. Move the level to another height, or change the "
+            f"teeth")
+_phase = 0.0 if _phase is None else _phase
+_pts, _radii = _gear_outline(_m, _z, _pa, _bl, _phase, _cx, _cy)
+before = root.bRepBodies.count
+_v0 = body0.physicalProperties.volume * 1000.0
+
+
+def _plane_at(z):
+    if abs(z) < 1e-9:
+        return root.xYConstructionPlane
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm(z))
+    return root.constructionPlanes.add(_pin)
+
+
+_plane = _plane_at(_bz)
+# NAMED "level N outline", never "gear outline": a sketch called
+# "<body> gear outline" with no body of that name is how the harness spots a
+# gear that was consumed, and this level's own body is joined away on purpose.
+sk = root.sketches.add(_plane)
+sk.name = _onto + f" level {{_n}} outline"
+poly(sk, _pts)
+inp = root.features.extrudeFeatures.createInput(
+    profile_of(sk), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(False, val_mm(_t))
+lvl = root.features.extrudeFeatures.add(inp).bodies.item(0)
+if _bore:
+    skb = root.sketches.add(_plane)
+    skb.name = _onto + f" level {{_n}} bore"
+    skb.sketchCurves.sketchCircles.addByCenterRadius(p3d(_cx, _cy),
+                                                     mm(_bore / 2.0))
+    cin = root.features.extrudeFeatures.createInput(
+        profile_of(skb), adsk.fusion.FeatureOperations.CutFeatureOperation)
+    cin.setDistanceExtent(False, val_mm(_t))
+    cin.participantBodies = [lvl]
+    root.features.extrudeFeatures.add(cin)
+skh = root.sketches.add(_plane_at(_h0))
+skh.name = _onto + f" level {{_n}} hub"
+skh.sketchCurves.sketchCircles.addByCenterRadius(p3d(_cx, _cy), mm(_hub_r))
+if _bore:
+    skh.sketchCurves.sketchCircles.addByCenterRadius(p3d(_cx, _cy),
+                                                     mm(_bore / 2.0))
+_ring = None
+for _i in range(skh.profiles.count):
+    _p = skh.profiles.item(_i)
+    if _p.profileLoops.count == (2 if _bore else 1):
+        _ring = _p
+if _ring is None:
+    raise ValueError("the hub sketch did not close into a ring")
+hin = root.features.extrudeFeatures.createInput(
+    _ring, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+hin.setDistanceExtent(False, val_mm(_h1 - _h0))
+hub = root.features.extrudeFeatures.add(hin).bodies.item(0)
+tools = adsk.core.ObjectCollection.create()
+tools.add(lvl)
+tools.add(hub)
+cjin = root.features.combineFeatures.createInput(body0, tools)
+cjin.operation = adsk.fusion.FeatureOperations.JoinFeatureOperation
+root.features.combineFeatures.add(cjin)
+body = root.bRepBodies.itemByName(_onto)
+if body is None or root.bRepBodies.count != before:
+    raise ValueError(
+        f"joining the new level into {{_onto}} left {{root.bRepBodies.count}} "
+        f"bodies where there were {{before}} — the level and hub did not fuse "
+        f"into the gear")
+# THE OUTCOME, CHECKED: the level is exactly its outline times its thickness
+# less the bore, and the hub adds its ring over the gap between the levels
+# (its 0.5 mm into each level lies inside solid rim and adds nothing).
+_lvl_v = (_shoelace(_pts) - math.pi * (_bore / 2.0) ** 2) * _t
+_hub_v = math.pi * (_hub_r ** 2 - (_bore / 2.0) ** 2) * (_gap_hi - _gap_lo)
+_gain = body.physicalProperties.volume * 1000.0 - _v0
+if abs(_gain - (_lvl_v + _hub_v)) > 0.003 * (_lvl_v + _hub_v) + 0.5:
+    raise ValueError(
+        f"{{_onto}} gained {{_gain:.1f}} mm3 where the level and hub add "
+        f"{{_lvl_v + _hub_v:.1f}} — the level did not build where it was drawn")
+_grp = "athena_gear_%d" % _n
+for key, val in (("module", _m), ("teeth", _z), ("cx", _cx), ("cy", _cy),
+                 ("phase_deg", _phase), ("pressure_angle_deg", _pa),
+                 ("z_lo", _bz), ("z_hi", _bz + _t), ("backlash_mm", _bl)):
+    body.attributes.add(_grp, key, repr(float(val)))
+print(f"DOUBLE GEAR {{_onto}}: level {{_n}} of {{_z}} teeth, module {{_m}}, "
+      f"tip Ø{{2 * _radii[2]:.2f}}, z {{_bz:.2f}}..{{_bz + _t:.2f}}, on the "
+      f"same axle at ({{_cx:.2f}}, {{_cy:.2f}}); hub Ø{{2 * _hub_r:.2f}} over "
+      f"z {{_gap_lo:.2f}}..{{_gap_hi:.2f}}; gained {{_gain:.1f}} mm3 of "
+      f"{{_lvl_v + _hub_v:.1f}}")
+print("  levels now: " + ", ".join(
+    f"{{int(g['teeth'])}} teeth at z {{g['z_lo']:.2f}}..{{g['z_hi']:.2f}}"
+    for g in _gear_levels(body)))
+_axle = {axle_into}
+if _axle is not None:
+    frame = root.bRepBodies.itemByName(_axle)
+    if frame is None:
+        raise ValueError(f"axle_into names {{_axle}}, which is not a body in "
+                         f"the root")
+    if not _bore:
+        raise ValueError("an axle needs a bore to pass through")
+    if not _solid(frame, _cx, _cy, _zm):
+        raise ValueError(
+            f"{{_axle}} has no axle through {{_onto}} — stand it with "
+            f"[spur_gear] axle_into on the first level")
+    # WHERE THE AXLE ENDS, by containment up the gear's own axis.
+    _lo, _hi = _zm, max(_top, _bz + _t) + 5.0
+    for _ in range(40):
+        _mid = (_lo + _hi) / 2.0
+        if _solid(frame, _cx, _cy, _mid):
+            _lo = _mid
+        else:
+            _hi = _mid
+    _atop = _lo
+    _lo, _hi = 0.0, _bore / 2.0
+    for _ in range(40):
+        _mid = (_lo + _hi) / 2.0
+        if _solid(frame, _cx + _mid, _cy, _zm):
+            _lo = _mid
+        else:
+            _hi = _mid
+    _ar = _lo
+    _want_top = max(_top, _bz + _t) + 1.0
+    if _atop < _want_top - 0.05:
+        _fcount = root.bRepBodies.count
+        ska = root.sketches.add(_plane_at(_atop - 0.5))
+        ska.name = _onto + f" level {{_n}} axle"
+        ska.sketchCurves.sketchCircles.addByCenterRadius(p3d(_cx, _cy),
+                                                         mm(_ar))
+        ain = root.features.extrudeFeatures.createInput(
+            profile_of(ska), adsk.fusion.FeatureOperations.JoinFeatureOperation)
+        ain.setDistanceExtent(False, val_mm(_want_top - _atop + 0.5))
+        ain.participantBodies = [frame]
+        root.features.extrudeFeatures.add(ain)
+        frame = root.bRepBodies.itemByName(_axle)
+        if root.bRepBodies.count != _fcount or frame is None:
+            raise ValueError("the axle extension did not fuse into the frame")
+        print(f"  axle Ø{{2 * _ar:.2f}} carried up from z {{_atop:.2f}} to "
+              f"{{_want_top:.2f}} through the new level")
+    elif not _solid(frame, _cx, _cy, _bz + _t / 2.0):
+        raise ValueError(
+            f"the axle does not pass through the new level at z "
+            f"{{_bz:.2f}}..{{_bz + _t:.2f}}")
+    _rub = _overlap_mm3(body, frame)
+    if _rub > 0.01:
+        raise ValueError(
+            f"{{_onto}} shares {{_rub:.2f}} mm3 with {{_axle}} — the new level "
+            f"is not clear of its axle and frame")
+    _run = {running_clearance_mm}
+    if not _above and _run > 0:
+        _tb = adsk.fusion.TemporaryBRepManager.get()
+        _low = _tb.copy(body)
+        _shift = adsk.core.Matrix3D.create()
+        _shift.translation = adsk.core.Vector3D.create(0, 0, -mm(_run - 0.01))
+        _tb.transform(_low, _shift)
+        _tb.booleanOperation(_low, _tb.copy(frame),
+                             adsk.fusion.BooleanTypes.IntersectionBooleanType)
+        if _low.volume * 1000.0 > 0.001:
+            raise ValueError(
+                f"the level stacked below is less than {{_run}} mm above "
+                f"{{_axle}} — a moving gear must run clear of its frame")
+if _mate is not None:
+    _ov = _overlap_mm3(body, _mate)
+    print(f"  the new level MESHES with {{_mate.name}}; teeth overlap "
+          f"{{_ov:.3f}} mm3")
+    if _ov > 0.01:
+        raise ValueError(
+            f"the new level and {{_mate.name}} share {{_ov:.2f}} mm3 — their "
+            f"teeth collide as placed")
+print(f"  ONE PART, ONE JOINT: file {{_onto}} as a part and [joint] it "
+      f"revolute at_gear {{_onto}} — both levels turn together")
+''',
+    ),
+    Action(
         id="motion_link",
         purpose="Tie two joints together so one moving drives the other — "
                 "meshing gears, a rack and pinion, a screw and its nut.",
@@ -7683,13 +8134,13 @@ def _drive(j, v):
 
 
 def _gear_occ(j):
+    # One entry per gear LEVEL: a double gear turns two levels on one joint.
     found = []
     for occ in (j.occurrenceOne, j.occurrenceTwo):
         if occ is None:
             continue
         for b in occ.bRepBodies:
-            g = _gear_of(b)
-            if g is not None:
+            for g in _gear_levels(b):
                 found.append((occ, b, g))
     return found
 
@@ -7698,22 +8149,43 @@ _v1, _v2, _rev = {value_one}, {value_two}, {reversed}
 gears = None
 if _v1 is None and _v2 is None:
     g1, g2 = _gear_occ(j1), _gear_occ(j2)
-    if k1[0] != "revolute" or k2[0] != "revolute" or len(g1) != 1 \\
-            or len(g2) != 1:
+    if k1[0] != "revolute" or k2[0] != "revolute" or not g1 or not g2:
         raise ValueError(
             f"value_one/value_two may be left out only between two REVOLUTE "
-            f"joints that each turn one [spur_gear] gear; {joint_one} is "
-            f"{{k1[0]}} with {{len(g1)}} gear(s) and {joint_two} is "
+            f"joints that each turn a [spur_gear] gear; {joint_one} is "
+            f"{{k1[0]}} with {{len(g1)}} gear level(s) and {joint_two} is "
             f"{{k2[0]}} with {{len(g2)}}. Give both values")
-    gears = (g1[0], g2[0])
-    ga, gb = gears[0][2], gears[1][2]
-    d = math.hypot(ga["cx"] - gb["cx"], ga["cy"] - gb["cy"])
-    want = ga["module"] * (ga["teeth"] + gb["teeth"]) / 2.0
-    if abs(d - want) > 0.05 or abs(ga["module"] - gb["module"]) > 1e-6:
+    # THE PAIR THAT MESHES: the same module, the same height, and centres
+    # exactly m(z1 + z2)/2 apart. A double gear has two levels, and only the
+    # one at the partner's height is in mesh with it.
+    _pairs = []
+    for _a in g1:
+        for _b in g2:
+            ga, gb = _a[2], _b[2]
+            if abs(ga["module"] - gb["module"]) > 1e-6:
+                continue
+            if not (ga["z_lo"] < gb["z_hi"] - 0.01
+                    and ga["z_hi"] > gb["z_lo"] + 0.01):
+                continue
+            d = math.hypot(ga["cx"] - gb["cx"], ga["cy"] - gb["cy"])
+            want = ga["module"] * (ga["teeth"] + gb["teeth"]) / 2.0
+            if abs(d - want) <= 0.05:
+                _pairs.append((_a, _b))
+    if not _pairs:
+        ga, gb = g1[0][2], g2[0][2]
+        d = math.hypot(ga["cx"] - gb["cx"], ga["cy"] - gb["cy"])
         raise ValueError(
-            f"the gears on {joint_one} and {joint_two} do not mesh: their "
-            f"centres are {{d:.2f}} mm apart where meshing needs {{want:.2f}}. "
-            f"Link each MESHING pair — a train of three is two links")
+            f"the gears on {joint_one} and {joint_two} do not mesh: no level "
+            f"of one sits at the other's height at m(z1 + z2)/2 — their "
+            f"centres are {{d:.2f}} mm apart. Link each MESHING pair — a "
+            f"train of three is two links")
+    if len(_pairs) > 1:
+        raise ValueError(
+            f"the gears on {joint_one} and {joint_two} mesh on {{len(_pairs)}} "
+            f"levels at once, so the pair is locked unless every level has the "
+            f"same ratio. Put the double gears' levels at different heights")
+    gears = _pairs[0]
+    ga, gb = gears[0][2], gears[1][2]
     # 360 deg of the first is z1/z2 turns of the second.
     _v1, _v2 = 360.0, 360.0 * ga["teeth"] / gb["teeth"]
 elif _v1 is None or _v2 is None or _v1 == 0 or _v2 == 0:
@@ -7822,6 +8294,10 @@ if gears is not None:
                      "order they mesh, the module and the face thickness; "
                      "angles_deg turns the train (the direction from each "
                      "gear to the next — leave it out for a straight line). "
+                     "A DOUBLE gear (two on one axle) is lower/upper, e.g. "
+                     "15, 40/15, 40/15, 40: driven through its lower gear, it "
+                     "drives the next one level UP; angles_deg 60,-60,60 "
+                     "lays the train in a two-wide zig-zag. "
                      "It sizes a plate under every gear, stands each gear on "
                      "its own axle with running clearance, grounds the "
                      "plate, files every gear as a part, joints it revolute "
@@ -7840,9 +8316,10 @@ if gears is not None:
                "without a collision and every gear clear of the plate",
         tags=("body", "assembly", "mechanism"),
         slots=(
-            Slot("teeth", "numlist",
+            Slot("teeth", "toothlist",
                  "tooth count of each gear in the order they mesh, e.g. "
-                 "20,30,40"),
+                 "20,30,40; a DOUBLE gear (two on one axle) is lower/upper, "
+                 "e.g. 20, 40/15, 40/15, 30"),
             Slot("module_mm", "mm", "tooth size, shared by every gear"),
             Slot("thickness_mm", "mm", "face width of every gear",
                  required=False, default=6.0),
@@ -7872,6 +8349,9 @@ if gears is not None:
                  default=0.5),
             Slot("name_prefix", "name", "gears are named <prefix>1..N",
                  required=False, default="Gear"),
+            Slot("level_gap_mm", "coord",
+                 "height between a double gear's two levels, filled by its hub",
+                 required=False, default=1.5),
         ),
         template="",
         expand=_expand_gear_train,
