@@ -9572,6 +9572,48 @@ _dbl_two = _ml_run(values=False, gears=(
     _MLGearBody("B", [_ml_level(15, 55.0, 4.5), _ml_level(40, 55.0, 12.0)])))
 check("two doubles meshing on BOTH levels are refused as locked",
       "mesh on 2 levels" in _dbl_two, _dbl_two)
+
+
+def _placed(other_levels, **gear):
+    """Run spur_gear's PLACEMENT check — which runs before any Fusion geometry
+    is made — against one stamped gear already built; return what it said."""
+    other = _MLGearBody("Wheel", other_levels)
+    bodies = [other]
+    root = types.SimpleNamespace(bRepBodies=_PlacedBodies(bodies),
+                                 allOccurrences=[])
+    src = fusion_actions.render(fusion_actions.get("spur_gear"), {
+        "body_name": "Pinion", "module_mm": 2, "thickness_mm": 6, **gear})
+    try:
+        exec(compile(src, "<spur_gear>", "exec"),
+             {"root": root, "math": math, "print": lambda *a: None})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:                                  # noqa: BLE001
+        return f"REACHED FUSION {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+class _PlacedBodies(list):
+    def itemByName(self, n):
+        return next((b for b in self if b.name == n), None)
+
+
+# A GEAR ON ANOTHER GEAR'S AXLE AT THE SAME HEIGHT is a double gear written the
+# wrong way — 20260924_144340's builder did it and was told to use mesh_with.
+_same_axle = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=0.0,
+                     center_y_mm=0.0, base_z_mm=4.5)
+check("a gear on another's axle at its height is pointed at stack_gear",
+      "stack_gear" in _same_axle and "mesh_with" not in _same_axle,
+      _same_axle)
+_beside = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=40.0,
+                  center_y_mm=0.0, base_z_mm=4.5)
+check("  ...while one merely too close still gets the mesh_with advice",
+      "mesh_with" in _beside and "stack_gear" not in _beside, _beside)
+_above = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=0.0,
+                 center_y_mm=0.0, base_z_mm=12.0)
+check("  ...and one on the same axle at ANOTHER height is not refused here",
+      "stack_gear" not in _above and "run into" not in _above, _above)
+
 _slip = _ml_run(carries=False)
 check("a joint that turns while the link carries nothing is still the link",
       "does not carry the motion" in _slip, _slip)

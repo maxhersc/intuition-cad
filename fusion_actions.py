@@ -7605,6 +7605,17 @@ if _partner is None:
             print(f"  placed at the meshing distance from {{_mate}}, so "
                   f"phased to mesh with it")
             break
+        if _d < 0.05:
+            # ON THE SAME AXLE AT THE SAME HEIGHT: two gears through each
+            # other. 20260924_144340's builder placed a 15-tooth gear on a
+            # 40-tooth gear's axle, meaning a double gear, and was told to
+            # use mesh_with — advice for a gear BESIDE another.
+            raise ValueError(
+                f"this gear is on {{_other.name}}'s axle at the same height, "
+                f"so the two are one gear through another. A DOUBLE gear — a "
+                f"second gear fixed on the same axle — is [stack_gear] onto "
+                f"{{_other.name}} with its base_z_mm above or below it; inside "
+                f"a train, write it as lower/upper teeth in [gear_train]")
         if _d < _reach - 0.05:
             raise ValueError(
                 f"this gear's centre is {{_d:.2f}} mm from {{_other.name}}'s "
