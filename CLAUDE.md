@@ -553,6 +553,13 @@ slow tail, so the fix is not a larger timeout. `RESPONSE_TIMEOUT_SECONDS` is 90
 and stays 90: the heaviest deliberate workload measured here (400 holes, then a
 fillet on all 812 edges) takes 22 s round trip unthrottled, and a longer wait
 only makes a stuck run die later.
+**A macro is the one exception, and it is scaled rather than raised.** One
+`gear_train` request for six double gears builds 12 gear levels, 7 parts, 6
+joints and 5 motion links, each driven through collision checks. It took
+103.9 s on 2705.1.15, and `20260924_133808`'s builder died waiting for a
+script that was working. `llm.response_timeout` adds `MACRO_PIECE_SECONDS`
+(8) for every `── action i/N` piece a script announces. A script with no
+pieces still waits exactly 90.
 
 **Cause 1, proven: macOS throttles a Fusion nobody is looking at.** Off-Space,
 Fusion's process sits at scheduling priority **4**, macOS's background band,
