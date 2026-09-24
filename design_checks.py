@@ -2108,7 +2108,12 @@ def _gear_feature_findings(plan: dict | None,
         f"builds the plate, the gears, their parts, joints and links. Only "
         f"gears on separate frames are composed: [spur_gear] each (axle_into "
         f"its frame, mesh_with its partner), file it, [joint] it revolute "
-        f"at_gear, and [motion_link] each meshing pair.",
+        f"at_gear, and [motion_link] each meshing pair."
+        + (" The user asked for DOUBLE gears: write each as lower/upper teeth "
+           "in the [gear_train] (e.g. 15, 40/15, 40/15, 40, one entry per "
+           "axle), never two gears joined with [combine]; angles_deg "
+           "60,-60,60 lays one chain in a two-wide zig-zag."
+           if _DOUBLE_GEAR.search(brief or "") else ""),
         blocking=True)]
 
 
