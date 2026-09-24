@@ -1742,7 +1742,15 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
             f"(the tooth counts in the order they mesh, the module, the face "
             f"thickness), and write no fillet after it. Composed by hand, "
             f"every one of the 15 composed gear plans on record got a "
-            f"different piece wrong.",
+            f"different piece wrong."
+            + (" DOUBLE gears go in the same step: write each as lower/upper "
+               "teeth (e.g. 15, 40/15, 40/15, 40) — each double is driven "
+               "through its lower gear and drives the next one level up; "
+               "angles_deg 60,-60,60 makes a two-wide zig-zag."
+               if "stack_gear" in performs else "")
+            + " If the design goes on past the gears (a housing, a crank, a "
+              "hinged lid), use assemble no and finish with one "
+              "[assemble_gears] step.",
             blocking=True))
     if len(links) < len(gears) - 1:
         findings.append(Finding(
@@ -2037,9 +2045,36 @@ def _gear_feature_findings(plan: dict | None,
              if isinstance(steps, list) else [])
     built = sum(1 for line in lines
                 if fusion_actions.step_action(line) == "spur_gear")
+    trains = [line for line in lines
+              if fusion_actions.step_action(line) == "gear_train"]
+    # THE USER ASKED FOR DOUBLE GEARS AND THE TRAIN BUILDS NONE. A double is
+    # `lower/upper` in the teeth; without one, the train is single gears on
+    # one level however the list reads. 20260924_133808's replan wrote the
+    # six doubles as twelve tooth counts, [40,15,40,15,...] — a flat chain of
+    # alternating sizes with no gear on a second level. CERTAIN: the double is
+    # in the user's or the spec's words, and no pair and no [stack_gear] is in
+    # the plan.
+    spec_text = " ".join([str((requirements or {}).get("part", ""))]
+                         + [str(f.get("type", "")) for f in
+                            (requirements or {}).get("features") or []
+                            if isinstance(f, dict)])
+    if trains and (_DOUBLE_GEAR.search(brief or "")
+                   or _DOUBLE_GEAR.search(spec_text)) \
+            and not any(re.search(r"\d\s*/\s*\d", t) for t in trains) \
+            and not any(fusion_actions.step_action(line) == "stack_gear"
+                        for line in lines):
+        return [Finding(
+            "D5",
+            "the user asked for DOUBLE gears and the [gear_train] step "
+            "builds none: a double is written lower/upper in its teeth "
+            "(e.g. 15, 40/15, 40/15, 40 — one entry per axle), and a flat "
+            "list of counts is single gears on one level. Each double is "
+            "driven through its lower gear and drives the next one level up; "
+            "angles_deg has one entry fewer than the axles.",
+            blocking=True)]
     # A [gear_train] step builds every gear it lists — and states its own
     # joints and links — so a plan carrying one has built the spec's gears.
-    if any(fusion_actions.step_action(line) == "gear_train" for line in lines):
+    if trains:
         return []
     if built >= wanted:
         return []

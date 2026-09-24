@@ -9855,6 +9855,45 @@ check("stack_gear's sketches are never named 'gear outline' — that marks a "
            if ".name =" in ln and "gear outline" in ln])
 
 
+section("double gears in the spec and at the gate — 20260924_132329 / _133808")
+_dbl_brief = ("Design a chain of connected vertical double gears in a "
+              "two-wide line. Six double gears in the chain, module 2.")
+_dbl_spec12 = {"part": "plate", "dimensions_mm": {"length": 300, "width": 100},
+               "features": [{"type": "gear", "teeth": 40, "module_mm": 2}] * 6
+               + [{"type": "gear", "teeth": 15, "module_mm": 2}] * 6}
+_dbl_spec6 = {"part": "plate", "dimensions_mm": {"length": 300, "width": 100},
+              "features": [{"type": "double gear", "teeth": [40, 15],
+                            "module_mm": 2}] * 6}
+check("six double gears listed as twelve levels agree with the user",
+      not design_checks.spec_findings(_dbl_spec12, _dbl_brief))
+check("  ...and so do six 'double gear' features",
+      not design_checks.spec_findings(_dbl_spec6, _dbl_brief))
+check("  ...but twelve gears for six PLAIN gears still disagree",
+      design_checks.spec_findings(_dbl_spec12, "six meshing spur gears"))
+check("  ...and a double's list of teeth still sizes the plate",
+      design_checks.spec_findings(
+          {**_dbl_spec6, "dimensions_mm": {"length": 300, "width": 20}},
+          _dbl_brief))
+check("a train that builds no double when doubles were asked for is BLOCKED",
+      any(f.blocking and "DOUBLE" in f.text
+          for f in design_checks._gear_feature_findings(
+              {"steps": ["2. [gear_train] tooth counts [40,15,40,15,40,15], "
+                         "module 2"]}, _dbl_spec6, _dbl_brief)))
+check("  ...but a train written lower/upper is not",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth 40/15, 40/15, 40/15, module 2"]},
+          _dbl_spec6, _dbl_brief))
+check("  ...nor a plain train for a plain brief",
+      not design_checks._gear_feature_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]},
+          {"features": [{"type": "gear"}] * 3}, "three meshing spur gears"))
+check("a full design finished by [assemble_gears] is not a composed train",
+      not design_checks._gear_train_findings({"steps": [
+          "1. [spur_gear] 'G1' axle_into Plate", "2. [spur_gear] 'G2' "
+          "mesh_with G1 axle_into Plate", "3. [assemble_gears] frame_body "
+          "Plate, gears G1,G2"]}))
+
+
 section("gear_train owns its plate — 20260923_174445")
 # That plan built its own 200 mm plate centred on the origin, handed it over
 # as frame_body with the train starting at the origin, and filleted it after
