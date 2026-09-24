@@ -4464,7 +4464,7 @@ _JOINT_PRINTED = []
 
 
 def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), gears=(),
-               all_occurrences=True, **over):
+               all_occurrences=True, pinned=(), **over):
     """Execute the template; `shift_mm` moves a part while the joint lands.
 
     `grounded` names the parts Fusion considers fixed. Both facts this fake
@@ -4505,6 +4505,7 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), gears=(),
             self.component.name = name
             self.name = name
             self.isGrounded = name in grounded
+            self.isGroundToParent = name in pinned
             # A part holding a [spur_gear] body carries the gear's stamp; the
             # frame holds a body with none.
             body = _Stub()
@@ -4653,6 +4654,17 @@ check("a joint with no gear in it grounds nothing — the base is the plan's cal
       f"{_e} {_grounded_after()}")
 check("  ...but says the assembly floats", "NOTHING IS GROUNDED" in _said(),
       _said())
+# A GEAR PINNED TO THE ROOT CANNOT TURN — run 9's Gear1, filed first and
+# pinned by Fusion, read 0.0 whatever it was driven to. The joint frees the
+# GEAR, never a pinned base (that is the plan's call).
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), grounded=("Plate",), pinned=("Gear1",))
+check("a gear pinned to the root is FREED by its joint",
+      _e is None and not _JOINT_PRINTED[0][0].isGroundToParent
+      and "'Gear1' was pinned" in _said(), f"{_e} {_said()}")
+_e = _run_joint(component_one="Lid", component_two="Box", pinned=("Box",))
+check("  ...but a pinned part holding no gear is left pinned",
+      _e is None and _JOINT_PRINTED[0][1].isGroundToParent, f"{_e}")
 _e = _run_joint(component_one="Gear1", component_two="Plate",
                 gears=("Gear1",), all_occurrences=False)
 check("a design whose grounding cannot be read is left alone",
@@ -5195,10 +5207,12 @@ section("make_component reports a grounding it could not apply")
 # An assembly whose base is not actually fixed drifts the moment a joint is
 # added, and it looks exactly like a joint placed wrongly. Swallowing the
 # failure would leave the run chasing the wrong thing.
-def _run_grounding(fails):
+def _run_grounding(fails, grounded="yes", pinned=False, pin_sticks=False):
     args = {**SAMPLE["make_component"], "body_names": "LidPlate",
-            "grounded": "yes", "offset_x_mm": 0, "offset_y_mm": 0,
+            "grounded": grounded, "offset_x_mm": 0, "offset_y_mm": 0,
             "offset_z_mm": 0}
+    _GROUNDING_MADE.clear()
+    made = _GROUNDING_MADE
     printed = []
 
     class Bodies:
@@ -5212,10 +5226,15 @@ def _run_grounding(fails):
             self.bRepBodies = _Stub()
             self.bRepBodies.count = 1
             self.component = _Stub()
+            # Fusion pins the FIRST part made in a design to the root.
+            object.__setattr__(self, "isGroundToParent", pinned)
+            made.append(self)
 
         def __setattr__(self, name, value):
             if name == "isGrounded" and fails:
                 raise RuntimeError("3 : cannot ground in this design state")
+            if name == "isGroundToParent" and pin_sticks:
+                return
             object.__setattr__(self, name, value)
 
     root = _Stub()
@@ -5232,6 +5251,9 @@ def _run_grounding(fails):
     return printed, None
 
 
+_GROUNDING_MADE = []
+
+
 _p, _e = _run_grounding(fails=False)
 check("a part that grounded says so", _e is None and any("GROUNDED" in ln
                                                          for ln in _p), f"{_p}")
@@ -5240,6 +5262,26 @@ check("a grounding that FAILED is raised, never swallowed",
       _e is not None and "could not be grounded" in str(_e), f"{_e}")
 check("  ...and says what goes wrong next if it is ignored",
       _e is not None and "floats" in str(_e), f"{_e}")
+
+# FUSION PINS THE FIRST PART MADE IN A DESIGN (`isGroundToParent`), measured
+# live on 2705.1.15. Run 9 filed Gear1 before its plate; that gear was pinned
+# and its joint read 0.0 whatever it was driven to. With the plate ungrounded
+# too, dragging the pinned gear swung the whole base round it.
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=True)
+check("a part not asked to be grounded is FREED from Fusion's first-part pin",
+      _e is None and _GROUNDING_MADE[0].isGroundToParent is False,
+      f"{_e} {_p}")
+check("  ...and says so", any("freed" in ln for ln in _p), f"{_p}")
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=False)
+check("  ...while a part that was never pinned is left alone, silently",
+      _e is None and not any("freed" in ln for ln in _p), f"{_e} {_p}")
+_p, _e = _run_grounding(fails=False, grounded="yes", pinned=True)
+check("  ...and a GROUNDED part keeps its pin",
+      _e is None and _GROUNDING_MADE[0].isGroundToParent is True, f"{_e}")
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=True,
+                        pin_sticks=True)
+check("a pin that will not clear is RAISED, never left to lock a joint",
+      _e is not None and "pinned to the root" in str(_e), f"{_e}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════

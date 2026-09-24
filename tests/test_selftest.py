@@ -383,6 +383,12 @@ class Bridge:
                 lines.append("GEAR_RATIO_ERR %.6f"
                              % (13.5 if self.flavour == "gearslip" else 0.0))
                 lines.append("GEAR_OVERLAP 0.0000")
+                # `gearfloat` is the reported defect: the frame ungrounded and
+                # the first-filed gear pinned, so the whole base moves.
+                lines.append("GEAR_FRAME_GROUNDED %d"
+                             % (0 if self.flavour == "gearfloat" else 1))
+                lines.append("GEAR_PINNED %d"
+                             % (1 if self.flavour == "gearfloat" else 0))
                 lines.append("GEAR_MIN_GAP %.4f"
                              % (0.0 if self.flavour == "gearwelded" else 0.35))
                 lines.append("GEAR_FLIPPED_OVERLAP %.4f"
@@ -887,6 +893,13 @@ check("gearwelded: a gear touching its frame FAILS",
       "FAIL  composed: every gear runs clear" in welded_out, welded_out[-400:])
 check("  ...and a clear one passes",
       "PASS  gear_train: every gear runs clear" in run_selftest("healthy")[1])
+check("a healthy train reports its frame grounded and no gear pinned",
+      "PASS  composed: the frame is grounded" in healthy_out
+      and "PASS  gears filed first, frame ungrounded: the frame is grounded"
+      in healthy_out, healthy_out[-600:])
+float_out = run_selftest("gearfloat")[1]
+check("gearfloat: an ungrounded frame with a pinned gear FAILS",
+      "FAIL  composed: the frame is grounded" in float_out, float_out[-600:])
 blind_out = run_selftest("gearblind")[1]
 check("gearblind: an overlap check that never sees a collision FAILS",
       "overlap measurement is blind" in blind_out, blind_out[-400:])

@@ -4183,6 +4183,31 @@ if {grounded} == "yes":
             f"{component_name} could not be grounded ({{exc}}). Without a "
             f"grounded part the whole assembly floats and a joint will move "
             f"the wrong half") from None
+else:
+    # FUSION PINS THE FIRST PART MADE IN A DESIGN TO THE ROOT
+    # (`isGroundToParent`), measured live on 2705.1.15: in every document the
+    # first occurrence read True and every later one False. A frame filed
+    # first never noticed. A GEAR filed first was pinned: run 9 filed Gear1
+    # before its plate, and that gear's revolute joint read 0.0 whatever it
+    # was driven to, while the others turned. With the plate left ungrounded
+    # it is worse — the pinned gear cannot move, so dragging it swings the
+    # whole base round it. A part not asked to be grounded is left FREE, and
+    # the assembly is fixed by the part the plan grounds.
+    if bool(getattr(occ, "isGroundToParent", False)):
+        _why = "it still reads pinned"
+        try:
+            occ.isGroundToParent = False
+            _freed = not bool(occ.isGroundToParent)
+        except Exception as exc:
+            _freed, _why = False, str(exc)
+        if not _freed:
+            raise ValueError(
+                f"{component_name} is pinned to the root (Fusion pins the "
+                f"first part made in a design) and could not be freed "
+                f"({{_why}}), so no joint could move it. File the base part "
+                f"first, grounded")
+        print(f"{component_name} was pinned to the root by Fusion (the first "
+              f"part made in a design is) — freed, so a joint can move it")
 ''',
     ),
     Action(
@@ -4592,6 +4617,29 @@ if not _grounded_any and _gear_one != _gear_two:
             f"grounding {{_frame_name}} did not take — it still reads "
             f"ungrounded, so the frame would turn with the gears")
     _auto_ground = _frame_name
+# A GEAR PINNED TO THE ROOT CANNOT TURN. Fusion pins the first part made in a
+# design (`isGroundToParent`), and `make_component` now frees every part it is
+# not asked to ground — but a part filed before that, or by hand, is still
+# pinned, and its joint reads 0.0 whatever it is driven to (run 9's Gear1).
+# Only the GEAR is freed: which of a hinge's parts is the base is the plan's
+# call, and freeing a pinned base would set it floating.
+_freed_gear = None
+if _gear_one != _gear_two:
+    _gpart, _gname = ((one, {component_one}) if _gear_one
+                      else (two, {component_two}))
+    if (bool(getattr(_gpart, "isGroundToParent", False))
+            and not bool(getattr(_gpart, "isGrounded", False))):
+        try:
+            _gpart.isGroundToParent = False
+        except Exception as exc:
+            raise ValueError(
+                f"{{_gname}} holds a gear and is pinned to the root, so it could "
+                f"never turn, and it could not be freed ({{exc}})")
+        if bool(getattr(_gpart, "isGroundToParent", False)):
+            raise ValueError(
+                f"{{_gname}} holds a gear and is pinned to the root; freeing it "
+                f"did not take, so its joint could never turn")
+        _freed_gear = _gname
 _one_fixed = bool(getattr(one, "isGrounded", False))
 _two_fixed = bool(getattr(two, "isGrounded", False))
 if _one_fixed and _two_fixed:
@@ -4641,6 +4689,9 @@ print(f"joint {joint_name}: {component_one} <-{motion}-> {component_two} "
 # it without the caller having asked for anything — so it is reported rather
 # than left to be inferred from a rule somebody would have to remember.
 _mover = {component_two} if _one_fixed else {component_one}
+if _freed_gear is not None:
+    print(f"  {{_freed_gear!r}} was pinned to the root (Fusion pins the first "
+          f"part made in a design) — freed, or its gear could never turn")
 if _auto_ground is not None:
     print(f"  {{_auto_ground!r}} is now GROUNDED — nothing in the assembly was, "
           f"and an ungrounded frame turns with its gears")

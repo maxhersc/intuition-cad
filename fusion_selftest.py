@@ -217,6 +217,20 @@ GEAR_TRAIN_STEPS = [
                      "joint_two": "J3"}),
 ]
 
+#: THE SHAPE THAT MOVED THE WHOLE BASE: the same train with its GEARS filed
+#: before the frame and the frame left ungrounded — run 9 filed Gear1 first,
+#: and 20260923_140617 left its plate at `grounded` no. Fusion pins the first
+#: part made in a design to the root, so the first gear was pinned and the
+#: plate free. `make_component` now frees what it is not asked to ground, and
+#: the first gear's joint grounds the frame.
+GEAR_TRAIN_GEARS_FIRST = (
+    [s for s in GEAR_TRAIN_STEPS if s[0] not in ("make_component",
+                                                 "joint", "motion_link")]
+    + [s for s in GEAR_TRAIN_STEPS if s[0] == "make_component"
+       and s[1]["component_name"] != "Frame"]
+    + [("make_component", {"component_name": "Frame", "body_names": "Plate"})]
+    + [s for s in GEAR_TRAIN_STEPS if s[0] in ("joint", "motion_link")])
+
 #: Turns the FIRST gear and reads the other two back, then flips one link and
 #: requires a collision. Runs inside the catalog script's try, before the
 #: scratch document is closed.
@@ -270,6 +284,18 @@ GEAR_DRIVE_TAIL = """    import math as _math
         for _g in ('@G1@', '@G2@', '@G3@'))
     print('GEAR_MIN_GAP %.4f' % _gap)
     print('GEAR_OVERLAP %.4f' % _worst)
+    # WHAT HOLDS THE TRAIN STILL. An assembly with nothing grounded floats,
+    # and a gear Fusion pinned to the root (the first part made in a design
+    # is) cannot turn — with the frame free as well, dragging that gear
+    # swings the whole base round it, which is what was reported.
+    _frame_occ = [_o for _o in root.allOccurrences
+                  if any(_b.name == '@FRAME@' for _b in _o.bRepBodies)]
+    print('GEAR_FRAME_GROUNDED %d' % int(bool(_frame_occ)
+                                         and bool(_frame_occ[0].isGrounded)))
+    print('GEAR_PINNED %d' % sum(
+        1 for _o in root.allOccurrences
+        if any(_b.name in ('@G1@', '@G2@', '@G3@') for _b in _o.bRepBodies)
+        and (_o.isGroundToParent or _o.isGrounded)))
     _l = root.motionLinks.itemByName('@L12@')
     _l.isReversed = not _l.isReversed
     _j1.jointMotion.rotationValue = _math.radians(4.5)
@@ -1414,6 +1440,8 @@ def check_gear_train() -> None:
     llm.console.print("\n[bold]A gear train turns together[/]")
     for label, steps, names in (
             ("composed", GEAR_TRAIN_STEPS, GEAR_NAMES_COMPOSED),
+            ("gears filed first, frame ungrounded", GEAR_TRAIN_GEARS_FIRST,
+             GEAR_NAMES_COMPOSED),
             ("gear_train", GEAR_TRAIN_MACRO, GEAR_NAMES_MACRO)):
         _drive_gear_train(label, steps, names)
 
@@ -1456,6 +1484,13 @@ def _drive_gear_train(label, steps, names) -> None:
            f"{label}: every gear runs clear of its frame, though stated flush on it",
            f"smallest gear-to-frame distance {gap} mm (0.35 is the axle's "
            f"own fit; 0 is a gear printed welded to its plate)")
+    grounded, pinned = _num("GEAR_FRAME_GROUNDED"), _num("GEAR_PINNED")
+    record(PASS if grounded == 1 and pinned == 0 else FAIL,
+           f"{label}: the frame is grounded and no gear is pinned, so the "
+           f"base cannot move with the gears",
+           f"frame grounded {grounded}, gears fixed {pinned} (an ungrounded "
+           f"frame, or a gear Fusion pinned as the first part made, swings "
+           f"the whole base when a gear is dragged)")
     record(PASS if flipped > 1.0 else FAIL,
            f"{label}:   ...and DO collide with a link reversed, so that is evidence",
            f"{flipped:.2f} mm3 at a quarter pitch"

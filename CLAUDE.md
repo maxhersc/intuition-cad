@@ -12546,11 +12546,34 @@ Verified live in both joint orders: the plate grounded on the first joint and
 stayed put, and the gears turned at the linked ratio. Three mutations fail
 `test_actions`.
 
-**Run 9's stuck Gear1 joint is not the old delete.** Replaying run 9's
-successful scripts in a fresh document, with step 33 re-rendered through the
-new `delete_bodies`, reproduces it exactly. `Joint_Gear1_BasePlate` reads 0.0
-when driven while the other two turn. It is deterministic, so it can be
-bisected, and it is open.
+**And the other route to the same defect was Fusion pinning the first part.**
+Fusion marks the FIRST occurrence made in a design `isGroundToParent`,
+which fixes it to the root. Measured across every open document on 2705.1.15:
+the first part made read True and every later part False. `[gear_train]` and
+the self-test file the frame first, so the pinned part was the frame and
+nothing showed. Run 9 filed Gear1 before its plate. Gear1 was pinned, so its
+revolute joint read 0.0 whatever it was driven to. That is the "stuck joint"
+above, reproduced in 12 steps. Clearing the flag made the joint turn (0.3002).
+The `exp_link` trains filed Gear1 first AND left the plate ungrounded. There
+the pinned gear cannot move at all, so the only way to satisfy a drag on it is
+to swing the whole base round it.
+
+Two changes, both verified live:
+
+- **`make_component` frees a part it is not asked to ground.** It clears the
+  first-part pin, reads it back, and says so. A pin that will not clear is
+  raised rather than left to lock a joint later.
+- **`joint` frees a pinned GEAR** that was filed before this change, and only
+  a gear. A pinned hinge base is the plan's call, and freeing it would set it
+  floating.
+
+The same file, unfile and re-file sequence that stuck run 9's Gear1 now drives
+both joints. `fusion_selftest.py`'s gear-train drive now builds the train
+three ways: composed, `[gear_train]`, and **gears filed first with the frame
+ungrounded**. It requires the frame to be grounded and no gear pinned, as well
+as the ratio, the clearance and the collision. All 15 checks pass live.
+`test_selftest`'s `gearfloat` flavour proves the check FAILS on the defect.
+Nine mutations of the two changes fail `test_actions`.
 
 ## Conventions & workflow
 
