@@ -194,9 +194,15 @@ _UNION_INTO_ONE = re.compile(
     r"into\s+(?:a\s+single|one)\s+(?:\w+\s+)?(?:body|solid)", re.I)
 
 #: Language that makes more than one body a deliberate choice rather than D5.
+#: `make_component` and `motion_link` are here because `\bcomponent` cannot
+#: see them — the underscore is a word character, so "make_component" has no
+#: boundary before "component" — and a plan that files parts or links joints
+#: has declared itself several bodies. A gear train builds three gears and a
+#: frame loose in the root before filing them, and was blocked for it.
 _MULTI_BODY = re.compile(
     r"\blid\b|\bcap\b|\binsert\b|\bassembl|\bcomponent|separate\s+(?:bod|part|piece)"
-    r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)",
+    r"|two\s+(?:bod|part|piece)|second\s+(?:bod|part|piece)"
+    r"|make_component|motion_link|\bgears\b",
     re.I)
 #: Parameter names that unambiguously denote a gap something must pass through.
 #: "handle" and "clearance" are excluded on purpose — a handle_section is the
@@ -349,7 +355,14 @@ _MIN_CONTENT_WORD = 3
 #: A signature has to carry a size. Any digit will do — the check is that a
 #: number was committed to, not which one, since a signature's number is a
 #: dimension of a feature the family table has no entry for.
-_HAS_NUMBER = re.compile(r"\d")
+#: A number SPELLED OUT counts when a unit follows it: 20260923_135157's
+#: "Ten mm end margins" states a size and was blocked for having none, which
+#: cost a planner round. The unit is required so "one considered detail" and
+#: "a single swell" still read as sizeless.
+_HAS_NUMBER = re.compile(
+    r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"twelve|fifteen|twenty|thirty|forty|fifty)[\s\u202f\u00a0-]*"
+    r"(?:mm|millimet|cm|deg|degree)", re.I)
 
 #: How many of the prose fields must match the prompt's own example before
 #: a plan is called a transcription. Two, not one: `finishing` in particular is
@@ -1047,6 +1060,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _joint_order_findings(plan)
     findings += _finish_after_hinge_findings(plan)
     findings += _pivot_findings(plan)
+    findings += _gear_train_findings(plan)
+    findings += _gear_feature_findings(plan, requirements, brief)
     findings += _joint_limit_sign_findings(plan)
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
@@ -1133,6 +1148,7 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
     not_bodies = _slot_value_words()
     filed: dict[str, int] = {}          # body name -> the step that filed it
     first_filing: int | None = None
+    train_step: int | None = None
     findings: list[Finding] = []
     for index, line in enumerate(lines, start=1):
         named = fusion_actions.actions_named(line)
@@ -1151,12 +1167,54 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
             # quieter, which is the right direction to be wrong in for a check
             # whose whole risk is reporting a fault in a correct plan.
             filed.clear()
-            first_filing = None
+            first_filing = train_step = None
             continue
         if "make_component" in named:
             for word in words:
                 filed.setdefault(word, index)
             first_filing = first_filing or index
+            continue
+        # A [gear_train] FILES ITS PLATE AND ITS GEARS in the same step, so a
+        # fillet on the plate after it cannot run — 20260923_174445's plan
+        # wrote exactly that. Its frame is named by `frame_body`, quoted or
+        # not, and defaults to "<prefix>Frame".
+        # `assemble no` builds the train and files NOTHING — that is the
+        # point of it: the plan goes on to join a crank into a gear or hinge
+        # a lid to the housing, and [assemble_gears] files it all at the end.
+        if named[0] == "gear_train" and re.search(r"assemble\W{0,3}no\b",
+                                                  line, re.I):
+            continue
+        if named[0] in ("gear_train", "assemble_gears"):
+            framed = re.findall(
+                r"frame_body\W{0,3}([A-Za-z_][\w.\-]*)", line)
+            for word in set(words) | set(framed) | {"GearFrame"}:
+                filed.setdefault(word, index)
+            first_filing = first_filing or index
+            train_step = train_step or index
+            continue
+        # A FINISHING PASS AFTER A [gear_train] THAT NAMES NOTHING ELSE.
+        # 20260923_190310's first plan was [gear_train] then "fillet the
+        # outside vertical edges of the plate". The generic note below told
+        # it to break the edges BEFORE filing; the reviewer turned that into
+        # "build and fillet the plate first, then frame_body", and the next
+        # round's reviewer rejected that as a misuse of frame_body — a round
+        # lost each way, when the answer is one line: delete the step, since
+        # the train rounds the plate it builds and an involute tooth is never
+        # filleted. BLOCKING: the step cannot run, and deleting it is the
+        # whole fix. Silent when it quotes a body the train did not file.
+        if (train_step and named[0] in ("fillet_edges", "chamfer_edges")
+                and not {w for w in words if w not in filed
+                         and w[:1].isupper() and w.lower() not in not_bodies}):
+            findings.append(Finding(
+                "D9",
+                f"step {index} is a [{named[0]}] after step {train_step}'s "
+                f"[gear_train], which filed the plate and every gear into "
+                f"parts — so it has nothing to act on. DELETE IT: [gear_train] "
+                f"is its own finishing pass (its plate comes with rounded "
+                f"corners, and an involute tooth is never filleted). Do not "
+                f"build the plate yourself to fillet it either — let the "
+                f"train size and round its own.",
+                blocking=True))
             continue
         # JUDGED BY THE STEP'S OWN MARKER — the first one — never by every
         # bracketed word in its prose. 20260911_152344's first plan ended
@@ -1556,7 +1614,11 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
 #: `rod` and `pin_socket` are here because a plan can compose a pivot out of
 #: them; whether it composed it WELL is not something a marker can say, and the
 #: record says it never has. `hinge` is the one that builds the whole of it.
-_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket"})
+#: `spur_gear` is here because a gear turns on the axle it builds itself
+#: (`axle_into`), and without it every gear train — revolute joints and no
+#: hinge in sight — was reported as a lid printing loose.
+_PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket", "spur_gear",
+                            "stack_gear", "gear_train", "assemble_gears"})
 
 
 def _pivot_findings(plan: dict | None) -> list[Finding]:
@@ -1609,6 +1671,450 @@ def _pivot_findings(plan: dict | None) -> list[Finding]:
         f"the knuckles, the bore and the pin, and prints the axis the joint "
         f"should state.",
         blocking=False)]
+
+
+def _gear_train_findings(plan: dict | None) -> list[Finding]:
+    """Meshing gears whose joints are not all linked, or linked too early.
+
+    A gear train is one revolute joint per gear and one MOTION LINK per
+    meshing pair. Without the link each gear turns on its own and the teeth
+    pass through each other — and nothing measured about the bodies, the parts
+    or the joints can see that, since a linked and an unlinked train are the
+    same solids in the same places. So the plan is where it is caught.
+
+    COUNTED, never read out of prose: n marked [spur_gear] steps that mesh
+    with one another form a tree of n-1 meshing pairs, so fewer than n-1
+    [motion_link] steps is a pair left unlinked, and fewer [joint] steps than
+    gears is a gear with nothing to turn on. A link written before the joints
+    it ties is a step that cannot run. MARKERS ONLY, judged by what each step
+    PERFORMS (`step_action`), so a step that merely cites [motion_link] is not
+    read as one.
+
+    The COUNTS are ADVISORY: no logged plan had built a gear train when this
+    landed, so there is no record to measure a false-positive rate against,
+    and a gear standing alone on a shaft is a real object the counts cannot
+    tell from a meshing one. The one BLOCKING finding is a later gear the plan
+    LINKS but places without mesh_with — see its comment.
+    """
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    performs = [fusion_actions.step_action(line) for line in lines]
+    gears = [i for i, a in enumerate(performs, start=1) if a == "spur_gear"]
+    # A [gear_train] is the whole mechanism in one step — its joints and
+    # links are its own — and [assemble_gears] makes them for any gears the
+    # plan placed, so there is nothing here to count against either.
+    if len(gears) < 2 or "gear_train" in performs \
+            or "assemble_gears" in performs:
+        return []
+    joints = [i for i, a in enumerate(performs, start=1) if a == "joint"]
+    links = [i for i, a in enumerate(performs, start=1) if a == "motion_link"]
+    findings = []
+    # A TRAIN ON ONE FRAME, COMPOSED BY HAND. Every live gear plan that did
+    # this got a DIFFERENT piece wrong — discs for gears (135157), centres
+    # with no mesh_with (140617), axle holes drilled where the axles stand
+    # (155029), a fillet after filing (182347), no joints and no links at all
+    # (185027) — and the findings below then taught each planner to compose
+    # MORE rather than to stop. `hinge`'s argument met again: the arithmetic
+    # is spread over a dozen steps, and one step that owns it is the fix.
+    # BLOCKING, and the condition is what makes that safe: the gears MESH
+    # (a later one names mesh_with) and are ALL axled into ONE frame, which is
+    # exactly what [gear_train] builds — with `frame_body` when the plate is
+    # the user's. Gears on separate frames, or a rack and pinion, stay silent.
+    frames = {m.group(1) for i in gears for m in [re.search(
+        r"axle(?:_into|[\w ]{0,20}?\binto)\W{0,4}(?:the\s+|a\s+)?"
+        r"([A-Za-z_]\w*)", lines[i - 1], re.I)] if m}
+    # A later gear placed WITH mesh_with, or any link between the gears:
+    # either way the plan means them to mesh.
+    meshing = bool(links) or any(re.search(r"mesh[_ ]with", lines[i - 1], re.I)
+                                 for i in gears[1:])
+    if meshing and len(frames) == 1:
+        frame = frames.pop()
+        findings.append(Finding(
+            "D5",
+            f"steps {gears[0]}-{gears[-1]} compose a gear train by hand — "
+            f"{len(gears)} meshing [spur_gear] steps axled into '{frame}' — "
+            f"where ONE [gear_train] step builds the plate, every gear, its "
+            f"axle, its part, its joint and every motion link, each proved "
+            f"against real Fusion. Replace the plate step, the gear steps and "
+            f"any filing, joint and link steps for them with one [gear_train] "
+            f"(the tooth counts in the order they mesh, the module, the face "
+            f"thickness), and write no fillet after it. Composed by hand, "
+            f"every one of the 15 composed gear plans on record got a "
+            f"different piece wrong."
+            + (" DOUBLE gears go in the same step: write each as lower/upper "
+               "teeth (e.g. 15, 40/15, 40/15, 40) — each double is driven "
+               "through its lower gear and drives the next one level up; "
+               "angles_deg 60,-60,60 makes a two-wide zig-zag."
+               if "stack_gear" in performs else "")
+            + " If the design goes on past the gears (a housing, a crank, a "
+              "hinged lid), use assemble no and finish with one "
+              "[assemble_gears] step.",
+            blocking=True))
+    if len(links) < len(gears) - 1:
+        findings.append(Finding(
+            "D5",
+            f"the plan builds {len(gears)} gears and ties {len(links)} "
+            f"[motion_link](s), where {len(gears)} meshing gears are "
+            f"{len(gears) - 1} meshing pairs. An unlinked pair turns "
+            f"independently with its teeth passing through each other. Add "
+            f"one [motion_link] per meshing pair, after the gears' joints.",
+            blocking=False))
+    if len(joints) < len(gears):
+        findings.append(Finding(
+            "D5",
+            f"the plan builds {len(gears)} gears and states {len(joints)} "
+            f"[joint](s): each gear needs its own revolute [joint] to the "
+            f"frame, at_gear, or it has no axis to turn about.",
+            blocking=False))
+    # A LATER GEAR PLACED BY THE PLAN'S OWN ARITHMETIC. 20260923_140617's
+    # plan stated all three centres as parameters and named no mesh_with; the
+    # reviewer objected to the missing phase on the third and last round, too
+    # late to change the plan, and the build was saved only because the
+    # BUILDER added mesh_with itself. The centres happened to be right (20,
+    # 40 and 20 teeth at 60 mm); the phase would not have been. When
+    # the plan links its gears it means them to mesh, and only mesh_with
+    # derives the centre and the phase — so a later gear without it is a
+    # train whose teeth either miss or collide. BLOCKING on that condition,
+    # because the claim is the harness's own: the action's note says to leave
+    # the centre out, and nothing else places a tooth into a gap.
+    unplaced = [i for i in gears[1:]
+                if not re.search(r"mesh[_ ]with", lines[i - 1], re.I)]
+    if links and unplaced:
+        findings.append(Finding(
+            "D5",
+            f"step {unplaced[0]} places a gear that the plan links to another "
+            f"without mesh_with — so its centre and its tooth phase come from "
+            f"the plan's own arithmetic, and a centre off by a millimetre "
+            f"either misses the partner's teeth or runs through them. Give "
+            f"every gear after the first mesh_with (the gear it meshes with) "
+            f"and mesh_angle_deg (the direction to it), and NO centre.",
+            blocking=True))
+    # NOTHING GROUNDED. 20260923_140617 filed its plate without `grounded`,
+    # so the whole train floated; the inspector said so, correctly, among a
+    # list of things that were not true. Advisory: a frame held by a jig is
+    # a real design, and the mesh works either way.
+    filing = [lines[i - 1] for i, a in enumerate(performs, start=1)
+              if a == "make_component"]
+    if joints and filing and not any(re.search(r"\bground", ln, re.I)
+                                     for ln in filing):
+        findings.append(Finding(
+            "D5",
+            "no [make_component] step grounds a part, so the whole train "
+            "floats. File the frame the gears turn on with grounded yes.",
+            blocking=False))
+    # AN AXLE HOLE DRILLED UNDER A GEAR THAT BUILDS ITS OWN AXLE.
+    # 20260923_155029's reviewer asked for "a hole in the base plate for each
+    # gear axle"; the plan drilled three, and `axle_into` — which fuses the
+    # axle INTO solid frame at the gear's centre — then had nothing to stand
+    # on. BLOCKING: the two steps cannot both run, and the plan says so in
+    # its own markers and its own word for what the hole is for.
+    if any("axle_into" in lines[i - 1] for i in gears):
+        drilled = [i for i, a in enumerate(performs, start=1)
+                   if a in ("hole", "face_pocket", "counterbore")
+                   and re.search(r"\baxle", lines[i - 1], re.I)]
+        if drilled:
+            findings.append(Finding(
+                "D5",
+                f"step {drilled[0]} drills a hole for a gear's axle, and the "
+                f"gears build their own axles with axle_into — FUSED into "
+                f"solid frame at each gear's centre. Drop the axle holes: the "
+                f"axle is the bearing, the gear's bore turns on it.",
+                blocking=True))
+    early = [i for i in links if sum(1 for j in joints if j < i) < 2]
+    if early:
+        findings.append(Finding(
+            "D5",
+            f"step {early[0]} ties a [motion_link] before two [joint] steps "
+            f"exist — a link joins two joints that must already be made. Move "
+            f"the links after the joints.",
+            blocking=False))
+    return findings
+
+
+def _spec_gear_count(requirements: dict | None) -> int:
+    """How many gears the spec's features list, by the feature's own type."""
+    features = (requirements or {}).get("features")
+    if not isinstance(features, list):
+        return 0
+    return sum(1 for f in features if isinstance(f, dict)
+               and re.search(r"\bgears?\b", str(f.get("type", "")), re.I))
+
+
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12}
+
+#: "three meshing spur gears", "3 gears", "four gears": a count, up to three
+#: adjectives, then the noun. The words in between may NOT be a size or a tooth
+#: count — "20 teeth gear" and "2 mm module gear" state no number of gears.
+_BRIEF_GEAR_COUNT = re.compile(
+    r"\b(\d+|" + "|".join(_COUNT_WORDS) + r")\s+"
+    r"((?:(?!gears?\b|teeth\b|tooth\b|mm\b|cm\b|module\b|t\b|and\b|or\b)"
+    r"[a-z-]+\s+){0,3})gears?\b",
+    re.I)
+
+
+#: The user asked for gears fixed in pairs on one axle.
+_DOUBLE_GEAR = re.compile(
+    r"\b(double|compound|stacked|cluster|two-level|twin)\b[\w\s-]{0,20}?"
+    r"\bgears?\b", re.I)
+
+
+def brief_gear_count(*texts: str | None) -> int | None:
+    """How many gears the USER asked for, when their own words say so.
+
+    None unless every count stated agrees — "three gears ... the first gear"
+    is three; a brief stating two different counts has not said one. The
+    user's number always wins over the spec's list, the rule `_dims_pinned`
+    already follows for a size: 20260923_182347's brief said "three meshing
+    spur gears", requirementsAgent listed FOUR gear features, and the gate
+    then BLOCKED the planner for building the three the user had asked for
+    and confirmed at its own pause.
+    """
+    counts = set()
+    for text in texts:
+        for m in _BRIEF_GEAR_COUNT.finditer(text or ""):
+            word = m.group(1).lower()
+            n = _COUNT_WORDS.get(word) or (int(word) if word.isdigit() else 0)
+            if 1 <= n <= 50:
+                counts.add(n)
+    return counts.pop() if len(counts) == 1 else None
+
+
+def _gear_tip_dias(requirements: dict | None) -> list[float]:
+    """Each spec gear's tip diameter, m x (z + 2), where both are stated."""
+    out = []
+    for f in (requirements or {}).get("features") or []:
+        if not (isinstance(f, dict)
+                and re.search(r"\bgears?\b", str(f.get("type", "")), re.I)):
+            continue
+        m, raw = _number(f.get("module_mm")), f.get("teeth")
+        # A double gear's teeth come as a list, one count per level.
+        counts = raw if isinstance(raw, (list, tuple)) else [raw]
+        zs = [z for z in (_number(c) for c in counts) if z]
+        if m and zs:
+            out.append(m * (max(zs) + 2))
+    return out
+
+
+def spec_findings(requirements: dict | None,
+                  brief: str | None = None) -> list[Finding]:
+    """The SPEC contradicting the user, or a frame too small for its gears.
+
+    Everything else in this module judges a plan against the spec; nothing
+    judged the spec, and the spec is what every later stage — the planner, the
+    reviewer, this module's own `_gear_feature_findings` — treats as
+    authoritative. 20260923_182347 is the whole cost in one run:
+    requirementsAgent listed four gears for a brief asking for three, and a
+    148 x 12 mm plate under gears up to 63 mm across (its own assumption:
+    "width 12 mm to accommodate gear face plus 2 mm clearance", the face width
+    read as the plate's width). The planner paused to ask, was told three
+    twice, and was then blocked by the gate for building three; the reviewer
+    told it to shrink its correctly sized plate to 12 mm.
+
+    Two claims, both arithmetic on the spec's own numbers, both CERTAIN:
+    a gear count the user's own words contradict, and a frame whose SHORT
+    side is narrower than its biggest gear's tip circle (whatever the layout,
+    a gear wider than the plate overhangs it). Anything subtler — a line of
+    gears longer than the plate, say — depends on a layout the spec does not
+    state, and stays unsaid. Meant for requirementsAgent, which can fix it.
+    """
+    findings: list[Finding] = []
+    spec = requirements or {}
+    listed = _spec_gear_count(spec)
+    asked = brief_gear_count(brief)
+    # A DOUBLE gear is two gears on one axle, and a spec may list it as one
+    # feature or as one per level: "six double gears" is six or twelve.
+    # 20260924_132329 listed twelve, was told the brief asked for six, and
+    # answered with six plain 20-tooth gears — the doubles gone.
+    agrees = {asked, 2 * asked} if asked and _DOUBLE_GEAR.search(brief or "") \
+        else {asked}
+    if asked and listed and listed not in agrees:
+        findings.append(Finding(
+            "D9",
+            f"the brief asks for {asked} gear(s) and the spec's features list "
+            f"{listed}. List exactly one gear feature per gear the user asked "
+            f"for — the user's count wins.", blocking=True))
+    tips = _gear_tip_dias(spec)
+    where = " ".join([str(spec.get("part", "")), brief or ""]).lower()
+    frame = (re.search(r"\b(plate)\b", where)
+             or re.search(r"\b(base|frame|board|bracket|housing|panel)\b", where))
+    dims = spec.get("dimensions_mm") if isinstance(spec.get("dimensions_mm"),
+                                                   dict) else {}
+    sides = [v for k, v in ((k, _number(v)) for k, v in dims.items())
+             if v and re.search(r"length|width|depth|^x$|^y$", str(k), re.I)]
+    if tips and frame and len(sides) >= 2 and min(sides) < max(tips):
+        findings.append(Finding(
+            "D9",
+            f"the {frame.group(1)} is {min(sides):g} mm across at its narrowest, "
+            f"and the largest gear's tip circle is {max(tips):g} mm (module x "
+            f"(teeth + 2)) — a gear wider than the {frame.group(1)} hangs off "
+            f"it. Size the {frame.group(1)} to span every tip circle with a "
+            f"margin; the gears' face width is their THICKNESS, not the "
+            f"{frame.group(1)}'s width.", blocking=True))
+    return findings
+
+
+#: A measurement in the user's own words: the size is theirs, and the harness
+#: does not rewrite it however it compares with the gears.
+_BRIEF_MEASUREMENT = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|in\b|inch|\")", re.I)
+
+
+def widen_frame(requirements: dict | None,
+                brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its frame widened to span its gears, and a note saying so.
+
+    `spec_findings` sends a too-narrow frame back to requirementsAgent once,
+    and 20260923_185027 showed that is not enough: told "the plate is 8 mm
+    across and the largest gear's tip circle is 44 mm", it answered with a
+    20 mm plate under a 64 mm gear, its assumption again reading "width ... to
+    accommodate gear face width". Four gear runs out of four made the same
+    mistake, so a second prompt is not the fix.
+
+    The correction is arithmetic on the spec's OWN numbers and the knowledge's
+    own rule, the rule `gear_train` applies to the plate it builds: the short
+    side becomes the largest tip circle plus max(5, 2 x module) either side.
+    Only that side, because it is the one claim certain for any layout; how
+    LONG a plate a line of gears needs depends on a layout the spec does not
+    state. And never when the user gave a size — their number always wins,
+    and the finding then goes on to the gate instead.
+    """
+    spec = requirements or {}
+    if _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    tips = _gear_tip_dias(spec)
+    dims = spec.get("dimensions_mm")
+    if not tips or not isinstance(dims, dict):
+        return None
+    where = " ".join([str(spec.get("part", "")), brief or ""]).lower()
+    if not re.search(r"\b(plate|base|frame|board|bracket|housing|panel)\b", where):
+        return None
+    sides = {k: _number(v) for k, v in dims.items()
+             if _number(v) and re.search(r"length|width|depth|^x$|^y$",
+                                          str(k), re.I)}
+    if len(sides) < 2:
+        return None
+    key = min(sides, key=sides.get)
+    if sides[key] >= max(tips):
+        return None
+    modules = [_number(f.get("module_mm")) or 0
+               for f in spec.get("features") or [] if isinstance(f, dict)]
+    margin = max(5.0, 2.0 * max(modules or [0]))
+    wanted = float(math.ceil(max(tips) + 2 * margin))
+    note = (f"{key} {sides[key]:g} mm raised to {wanted:g} mm by the harness: "
+            f"the largest gear's tip circle is {max(tips):g} mm and the frame "
+            f"spans it with a {margin:g} mm margin either side")
+    fixed = dict(spec)
+    fixed["dimensions_mm"] = dict(dims, **{key: wanted})
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
+def _gear_feature_findings(plan: dict | None,
+                           requirements: dict | None,
+                           brief: str | None = None) -> list[Finding]:
+    """The spec lists gears and the plan builds fewer with [spur_gear].
+
+    20260923_135157, the first gear train anybody asked for: the spec listed
+    three gears as `{"type": "gear", "teeth": 20, ...}` exactly as
+    requirementsAgent is told to, and the plan built each one as a revolved
+    CYLINDER and joined it into the plate. A cylinder has no teeth and a gear
+    fused to its base cannot turn; the reviewer approved it, and every
+    measured check passed it — a toothless disc and a gear have the same
+    envelope, the same stance and the same genus. `_mechanism_findings` went
+    quiet on the word "clearance" in "clearance hole", which is its wide
+    silencer doing what it was built to do.
+
+    BLOCKING, because the claim is certain rather than read out of prose:
+    [spur_gear] is the only thing in this system that cuts a tooth, the
+    knowledge says never to compose teeth from primitives, and the count is
+    of the spec's own feature TYPES against the steps' own markers. At the
+    revision cap it falls through to the builder like any other finding.
+    """
+    wanted = _spec_gear_count(requirements)
+    # The user's own count wins over the list the spec made of it.
+    if wanted:
+        wanted = brief_gear_count(brief) or wanted
+    if not wanted:
+        return []
+    steps = (plan or {}).get("steps")
+    lines = ([steps] if isinstance(steps, str)
+             else [s for s in steps if isinstance(s, str)]
+             if isinstance(steps, list) else [])
+    built = sum(1 for line in lines
+                if fusion_actions.step_action(line) == "spur_gear")
+    trains = [line for line in lines
+              if fusion_actions.step_action(line) == "gear_train"]
+    # THE USER ASKED FOR DOUBLE GEARS AND THE TRAIN BUILDS NONE. A double is
+    # `lower/upper` in the teeth; without one, the train is single gears on
+    # one level however the list reads. 20260924_133808's replan wrote the
+    # six doubles as twelve tooth counts, [40,15,40,15,...] — a flat chain of
+    # alternating sizes with no gear on a second level. CERTAIN: the double is
+    # in the user's or the spec's words, and no pair and no [stack_gear] is in
+    # the plan.
+    spec_text = " ".join([str((requirements or {}).get("part", ""))]
+                         + [str(f.get("type", "")) for f in
+                            (requirements or {}).get("features") or []
+                            if isinstance(f, dict)])
+    if trains and (_DOUBLE_GEAR.search(brief or "")
+                   or _DOUBLE_GEAR.search(spec_text)) \
+            and not any(re.search(r"[\w)]\s*/\s*[\w(]", t) for t in trains) \
+            and not any(fusion_actions.step_action(line) == "stack_gear"
+                        for line in lines):
+        return [Finding(
+            "D5",
+            "the user asked for DOUBLE gears and the [gear_train] step "
+            "builds none: a double is written lower/upper in its teeth "
+            "(e.g. 15, 40/15, 40/15, 40 — one entry per axle), and a flat "
+            "list of counts is single gears on one level. Each double is "
+            "driven through its lower gear and drives the next one level up; "
+            "angles_deg has one entry fewer than the axles.",
+            blocking=True)]
+    # BUILT AND NEVER ASSEMBLED. `assemble no` files, joints and links
+    # nothing, so without an [assemble_gears] after it the gears are loose
+    # bodies with no axis to turn about and no mesh between them — a model
+    # of a gear train that cannot move. 20260924_140329 wrote exactly that,
+    # then joined everything into one solid. CERTAIN from the markers.
+    unassembled = [i for i, line in enumerate(lines, start=1)
+                   if fusion_actions.step_action(line) == "gear_train"
+                   and re.search(r"assemble\W{0,3}no\b", line, re.I)]
+    if unassembled and not any(
+            fusion_actions.step_action(line) == "assemble_gears"
+            for line in lines[unassembled[0]:]):
+        return [Finding(
+            "D5",
+            f"step {unassembled[0]} builds the gear train with assemble no — "
+            f"loose gears, no joints, no links — and no [assemble_gears] step "
+            f"follows, so nothing ever turns. Finish the design with ONE "
+            f"[assemble_gears] step (frame_body, every gear by name) after "
+            f"anything that is joined into a gear. Never [combine] gears "
+            f"into one solid or into the frame: a gear fused to anything but "
+            f"its own add-ons cannot turn.",
+            blocking=True)]
+    # A [gear_train] step builds every gear it lists — and states its own
+    # joints and links — so a plan carrying one has built the spec's gears.
+    if trains:
+        return []
+    if built >= wanted:
+        return []
+    return [Finding(
+        "D5",
+        f"the spec lists {wanted} gear(s) and the plan builds {built} with "
+        f"[spur_gear]. A gear is a [spur_gear] step — a revolved or extruded "
+        f"disc has no teeth, and a gear joined into its base cannot turn. "
+        f"Gears that mesh on one plate are ONE [gear_train] step, which "
+        f"builds the plate, the gears, their parts, joints and links. Only "
+        f"gears on separate frames are composed: [spur_gear] each (axle_into "
+        f"its frame, mesh_with its partner), file it, [joint] it revolute "
+        f"at_gear, and [motion_link] each meshing pair."
+        + (" The user asked for DOUBLE gears: write each as lower/upper teeth "
+           "in the [gear_train] (e.g. 15, 40/15, 40/15, 40, one entry per "
+           "axle), never two gears joined with [combine]; angles_deg "
+           "60,-60,60 lays one chain in a two-wide zig-zag."
+           if _DOUBLE_GEAR.search(brief or "") else ""),
+        blocking=True)]
 
 
 #: A step that MOVES a body some earlier step already made: the verb, then the
@@ -3654,7 +4160,7 @@ def _moves_no_material() -> set[str]:
     extrudes a pin and bores a socket — finishing has to follow that one.
     """
     return {a.id for a in fusion_actions.ACTIONS
-            if "assembly" in a.tags
+            if "assembly" in a.tags and a.expand is None
             and not any(m in a.template for m in _MATERIAL_FEATURES)}
 
 
@@ -3710,7 +4216,13 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
                               == "hinge"):
         lines.pop()
 
-    if not _FINISHING.search(steps):
+    # [GEAR_TRAIN] IS ITS OWN FINISHING PASS: it rounds the plate it builds,
+    # and an involute tooth is already its finished form. Blocking a plan for
+    # having no fillet step made 20260923_180344's planner add one — after the
+    # step that files the parts, where no fillet can reach them.
+    trained = any(fusion_actions.step_action(ln) == "gear_train"
+                  for ln in steps.splitlines())
+    if not _FINISHING.search(steps) and not trained:
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
@@ -3718,7 +4230,8 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "all-sharp model is the loudest signal a part was machine-"
             "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif not _FINISHING.search(lines[-1]):
+    elif not (_FINISHING.search(lines[-1])
+              or fusion_actions.step_action(lines[-1]) == "gear_train"):
         findings.append(Finding(
             "D1",
             "The plan breaks edges, but not in its last GEOMETRY step. "
@@ -4647,6 +5160,7 @@ def check_geometry(plan: dict | None, state: dict | None,
 
     findings += _finishing_findings(state)
     findings += _body_count_findings(bodies, plan, requirements)
+    findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _cavity_volume_findings(bodies, plan, fam, intent, state)
     findings += _stance_findings(bodies, fam, intent)
@@ -5081,6 +5595,42 @@ def _finishing_findings(state: dict) -> list[Finding]:
         f"No fillet or chamfer feature anywhere in the {len(timeline)}-entry "
         f"timeline — the part is sharp on every edge. The finishing pass was "
         f"either skipped or it failed and was abandoned.",
+        blocking=True)]
+
+
+def _consumed_gear_findings(state: dict | None) -> list[Finding]:
+    """A gear that was built and no longer exists as a body of its own.
+
+    `spur_gear` names each gear's sketch "<body> gear outline", so a sketch
+    of that name in the design proves the gear WAS built; a state with no
+    body of that name anywhere — root or filed part — means a later step
+    joined it into something else. 20260923_155029's builder combined Gear1
+    into its plate "per review note", and a gear fused to its frame cannot
+    turn. Nothing else sees it: the plate's volume simply grows.
+
+    MEASURED from the state alone, so it cannot be wrong about the fact; a
+    gear deliberately joined into another GEAR (a compound gear on one hub)
+    leaves no body of its old name either, and is reported too — BLOCKING
+    anyway, because `combine` refuses every other join of a gear and a
+    compound gear this system has never been asked for.
+    """
+    state = state or {}
+    names = {str(b.get("name")) for b in state.get("bodies") or []}
+    built = []
+    for sk in state.get("sketches") or []:
+        name = str(sk.get("name") or "")
+        if name.endswith(" gear outline"):
+            built.append(name[: -len(" gear outline")])
+    gone = [g for g in built if g not in names]
+    if not gone:
+        return []
+    return [Finding(
+        "D5",
+        f"gear(s) {gone} were built (their outline sketches are in the "
+        f"design) and no body of that name remains — a later step joined "
+        f"them into another body, and a gear fused to anything cannot turn. "
+        f"A gear turns on the axle axle_into stood in the frame: rebuild it "
+        f"as its own body, file it as its own part and joint it revolute.",
         blocking=True)]
 
 

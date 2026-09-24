@@ -359,4 +359,33 @@ check("no pid, a bool or a non-positive one: cannot tell",
       llm._pid_alive(None) is None and llm._pid_alive(True) is None
       and llm._pid_alive(0) is None and llm._pid_alive(-5) is None)
 
-raise SystemExit(report(min_checks=52))
+# A MACRO IS LONG BY CONSTRUCTION. A train of six double gears took 103.9 s
+# in one request on 2705.1.15 and 20260924_133808's builder died on the 90 s
+# wait while Fusion was still building it. The wait grows with the pieces the
+# script announces, and an ordinary script keeps exactly the old ceiling.
+import fusion_actions  # noqa: E402
+_six = fusion_actions.render(fusion_actions.get("gear_train"), {
+    "teeth": "40/15,40/15,40/15,40/15,40/15,40/15", "module_mm": 2,
+    "thickness_mm": 5, "angles_deg": "0,90,180,90,0"})
+check("an ordinary script waits exactly RESPONSE_TIMEOUT_SECONDS",
+      llm.response_timeout("print(1)") == llm.RESPONSE_TIMEOUT_SECONDS
+      and llm.response_timeout(None) == llm.RESPONSE_TIMEOUT_SECONDS)
+check("a six-double train waits well past its measured 103.9 s",
+      llm.response_timeout(_six) > 2 * 103.9, llm.response_timeout(_six))
+check("  ...by MACRO_PIECE_SECONDS for each piece it announces",
+      llm.response_timeout(_six) == llm.RESPONSE_TIMEOUT_SECONDS
+      + llm.MACRO_PIECE_SECONDS * _six.count("print('── "))
+# DRIVEN, not grepped: the real send, with the wait replaced by a recorder.
+_seen = []
+_orig_wait, _orig_req = llm._wait_for_response, llm.REQUEST_PATH
+llm.REQUEST_PATH = __import__("pathlib").Path(tempfile.mkdtemp()) / "req.json"
+llm._wait_for_response = lambda rid, timeout=None: _seen.append(timeout) or {}
+try:
+    llm.run_script_in_fusion(_six)
+    llm.run_script_in_fusion("print(1)")
+finally:
+    llm._wait_for_response, llm.REQUEST_PATH = _orig_wait, _orig_req
+check("  ...and the request actually waits that long",
+      _seen == [llm.response_timeout(_six), llm.RESPONSE_TIMEOUT_SECONDS], _seen)
+
+raise SystemExit(report(min_checks=56))

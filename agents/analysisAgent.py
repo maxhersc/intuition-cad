@@ -49,7 +49,9 @@ WHAT YOU RECEIVE
   the plan committed to is in the part, where the widest point sits, whether a
   shoulder flows or steps, whether the two sides match. It carries no surface
   detail at all by construction, so never read a missing fillet, a missing
-  flute or a missing label off it; those belong to the shaded views. When it is
+  flute or a missing label off it; those belong to the shaded views. Nor
+  anything that faces UP: a gear lying on its plate shows its teeth only in
+  the TOP view, and from the front it is a plain rectangle. When it is
   absent the silhouette could not be read from the render, which is not a fault
   in the part — say you judged the profile from the shaded views instead.
   A cell labelled WANTED is the user's own reference photo of what they asked

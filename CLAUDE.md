@@ -553,6 +553,13 @@ slow tail, so the fix is not a larger timeout. `RESPONSE_TIMEOUT_SECONDS` is 90
 and stays 90: the heaviest deliberate workload measured here (400 holes, then a
 fillet on all 812 edges) takes 22 s round trip unthrottled, and a longer wait
 only makes a stuck run die later.
+**A macro is the one exception, and it is scaled rather than raised.** One
+`gear_train` request for six double gears builds 12 gear levels, 7 parts, 6
+joints and 5 motion links, each driven through collision checks. It took
+103.9 s on 2705.1.15, and `20260924_133808`'s builder died waiting for a
+script that was working. `llm.response_timeout` adds `MACRO_PIECE_SECONDS`
+(8) for every `── action i/N` piece a script announces. A script with no
+pieces still waits exactly 90.
 
 **Cause 1, proven: macOS throttles a Fusion nobody is looking at.** Off-Space,
 Fusion's process sits at scheduling priority **4**, macOS's background band,
@@ -3698,7 +3705,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-six: `user_parameters`, `revolve_profile`,
+  holds forty-one: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3706,7 +3713,9 @@ be true and so "succeeded" having done nothing.
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`, `rod`, `hinge`, `delete_bodies`. **This list is checked against `fusion_actions.ids()` by
+  `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
+  `gear_train`, `stack_gear`, `assemble_gears`.
+  **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
@@ -4222,8 +4231,8 @@ went stale is the point:
 | | when `_trim_recipes` landed | measured 2026-09-10 |
 |---|---|---|
 | the cheatsheet | 42,405 | **68,488** |
-| the whole builder prompt, prose plan | 42,405 | **94,302** |
-| fully marked | 27,879 (**34%** off) | 73,982 (22% off) |
+| the whole builder prompt, prose plan | 42,405 | **99,331** (re-measured 2026-09-23) |
+| fully marked | 27,879 (**34%** off) | 78,648 (re-measured 2026-09-23, after `spur_gear` and `motion_link`) |
 | the share no rule could cut | about a third | **49.3%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
@@ -12210,6 +12219,487 @@ the messages; 13 of 13 mutations fail it. **It has NOT been executed live**:
 the receipt exists only once the add-in is reinstalled from the checkout it
 should watch and Stop/Run in Fusion — until then every timeout keeps the old
 message.
+
+## Parts that drive each other: gear trains and motion links — 2026-09-23
+
+Every joint before this related one part to the ground: a lid to its box, a
+block to its rail. A mechanism whose parts depend on EACH OTHER — two meshing
+gears, a rack and pinion — is several joints that are not independent, and
+Fusion states that as a **motion link**. Nothing in the system could make one,
+and nothing could make a tooth either.
+
+Two parts hinged together and two parts merely touching are the same bodies;
+two gears whose joints are linked and two gears spinning independently with
+their teeth passing through each other are ALSO the same bodies, parts and
+joints. So, like the joints before them, the links are the one statement of the
+mechanism no measurement recovers — and the geometry that makes them work (the
+centre distance, the tooth phase, the ratio and its direction) is exactly the
+arithmetic a plan gets wrong and every measured check passes.
+
+### Three actions, one of them changed
+
+- **`spur_gear`** — an involute gear from module, tooth count and thickness.
+  The outline (`GEAR_OUTLINE_FN`) is the textbook profile drawn as straight
+  chords, so its area is exact by the shoelace formula and the built body's
+  volume is ASSERTED (to 0.2%), the identity `extrude_outline` rests on. A gear
+  built with `mesh_with` + `mesh_angle_deg` is placed at exactly m(z1+z2)/2 and
+  turned so its teeth fall in the partner's gaps (`GEAR_PHASE_FN`), and the
+  pair's shared volume is measured with a temporary B-rep boolean — the action
+  REFUSES a mesh whose teeth overlap. A gear placed BY HAND is checked against
+  every gear already built: at exactly the meshing distance it is phased to
+  mesh automatically; closer than the tips reach is refused as a collision.
+  `axle_into` stands a clearance-fit axle (0.35 per side under the bore) on the
+  frame and fuses it there; the frame's surface under the gear is found by a
+  containment search down the gear's axis, because once one gear has stood its
+  axle the frame's bounding box top IS that axle's tip, and every later gear
+  was refused (measured live). Every gear stamps its numbers onto its body as
+  ATTRIBUTES, and every later step reads them back rather than re-deriving them.
+- **`motion_link`** — ties two joints at a ratio. Between two `spur_gear` gears
+  the values are derived from the tooth counts (360 : 360·z1/z2), the link
+  refuses two gears whose centres do not mesh, and it DRIVES the pair through
+  0.25, 0.5, 0.75 and 1.3 tooth pitches in each direction to find the one in
+  which the teeth do not collide — because the sign of a joint's positive
+  rotation depends on which part it names first, "external gears counter-
+  rotate" does not decide `isReversed` on its own. Explicit values (deg for a
+  revolute, mm for a slider) cover a rack and pinion.
+- **`joint` gained `at_gear`**: the joint sits at the named gear's centre on
+  its underside, about z, read off the gear. The origin slots became optional
+  (one or the other is required).
+
+### What only Fusion could say, and said
+
+- **A proxy body carries no attributes.** A body filed into a part is reached
+  through its occurrence as a proxy, and the proxy reported 0 attributes where
+  its native body held all nine. `_gear_of` reads the native body and moves its
+  centre by the occurrence's translation.
+- **The collision check is evidence only because it has been seen to fire.**
+  With one link's direction flipped, the reversed pair shares **100.58 mm³** at
+  a quarter pitch — and **0** at a half pitch, because turning both gears half
+  a pitch the wrong way lines a tooth up with a gap again. So every direction
+  probe includes a quarter pitch, and the self-test judges the flip there.
+- **Driving the first joint propagates through BOTH links.** Rotating J1 to
+  4.5 … 200° read J2 at exactly −2/3 and J3 at exactly +4/3 (the idler reverses
+  once each way), with zero overlap between any pair of gears and between each
+  gear and its axle at every angle.
+
+`fusion_selftest.py` carries both halves: the *gear train* catalog group
+declares 0 loose bodies, 4 parts, 3 joints, 4 filed bodies and — a fifth count,
+`LINKS`, printed by every group — 2 motion links; and **A gear train turns
+together** drives it and requires the flipped link to collide.
+`tests/test_selftest.py` proves the reporter with `gearslip` (a link carrying
+the wrong ratio) and `gearblind` (an overlap check that never sees a collision).
+**Executed on Fusion 2705.1.15, 2026-09-23: 364 PASS, and the only 2 failures
+are `pattern_rectangular`'s known 6-for-a-2×1.**
+
+The gear geometry is also executed WITHOUT Fusion in `test_actions`: every
+outline from 10 to 80 teeth is one simple loop reaching exactly its tip and
+root radii, and an independent point-in-polygon test shows four gear pairs
+meshing clear through a turn — and colliding half a tooth out of phase or
+turned the same way, which is what makes the passes mean something.
+
+### The state export carries the links
+
+`_motion_link_info` exports each link's joints, values, direction and
+suppression; `format_state_for_prompt` prints them, and says outright when a
+design has several moving joints and no link. `test_contracts` now DERIVES the
+list of `_*_info` serialisers from the add-in, so the fifth collection could
+not have been added unswept.
+
+### What the first live runs found
+
+**`20260923_135157`** — *"Design a gear train of three meshing spur gears on a
+base plate, so that turning the first gear turns the other two."* The spec
+listed the three gears as features (the new requirements rule worked), named
+the object "Base plate for three meshing spur gears", and the planner built
+each gear as a revolved CYLINDER joined into the plate. The reviewer approved
+it and every check passed: `_mechanism_findings` went quiet on "clearance" in
+"clearance hole", its wide silencer doing what it was built for. Fixed by
+`_gear_feature_findings` — BLOCKING, a count of the spec's gear features
+against the plan's `[spur_gear]` markers — plus the part line naming the WHOLE
+object, a planner rule that a `gear` feature is a `[spur_gear]` step and its
+own part, and `_step_strings`: that planner emitted its steps as
+`{"text", "tool"}` objects (1 of 127 logged plans ever has), which left every
+marker-based gate check reading nothing.
+
+Four latent defects the runs would have met were fixed before they did:
+`_pivot_findings` would have reported every gear train as "a lid printing
+loose" (`spur_gear` builds the pivot); `_body_count_findings` would have
+BLOCKED the loose gears mid-build (`\bcomponent` cannot see `make_component`
+— the underscore is a word character); a signature's "Ten mm" was a size
+refused for having none; and `joint`'s origin could not come from a gear.
+
+**`20260923_140617`** — the same brief, and the first time the LLM pipeline
+built a working moving mechanism. The plan now used `[spur_gear]`, `[joint]`
+and `[motion_link]` (20, 40 and 20 teeth, module 2), but stated every centre
+itself and named no `mesh_with`; the reviewer objected to the missing phase on
+the third and last round, too late. The BUILDER added `mesh_with` on its own,
+and build attempt 1 ended `done` with three gears on fused axles, four parts,
+three revolute joints and two motion links, each link's own drive check
+passing at 0.000 mm³ of tooth overlap. Fixed so it no longer rests on the
+builder's initiative: the gate BLOCKS a linked gear placed without
+`mesh_with`, and `spur_gear` checks a hand-placed gear against every gear
+already built, root or filed.
+
+Then the inspector reported "the motion links are missing" and "the gear
+bodies were never created", about a state listing all of them, and the critic
+asked for all three gears again. The rebuild tried to tear the frame down,
+unfiled it — and **unfiling a part silently deleted every joint and link that
+named it**. Three fixes: both reviewers now get `_mechanism_block`, the parts,
+joints and links as measured, ahead of the state and silent when a design has
+no joint; `unfile_component` reports the joints and links it takes down;
+`spur_gear` refuses a name already filed in a part rather than building a
+second gear through the first. The state text also stopped misleading: a
+joint's point-only sketch no longer reads as "loops closed but enclosing
+nothing", an assembly with nothing grounded says so, and link values print
+in degrees. The run was stopped during the rebuild.
+
+**`20260923_155029`** — the gate's reviewer asked for "a hole in the base plate
+for each gear axle", then for the axle to be joined to the plate as a press
+fit. The plan drilled three holes; `axle_into` then found no plate under the
+gear's centre and said the centre was "not over" the plate (it was — over a
+hole); and the builder, following the carried-forward review note, COMBINED
+Gear1 INTO the plate. A gear fused to its frame cannot turn and nothing saw it:
+the plate's volume simply grew. Four fixes: `combine` refuses to join a gear
+into anything but another gear; `_consumed_gear_findings` BLOCKS a state in
+which a gear's sketch (`<name> gear outline`) exists and no body of that name
+does; the gate BLOCKS a `[hole]` drilled for an axle under gears that build
+their own; and the `axle_into` message tells a drilled hole from a centre off
+the frame. The knowledge and the action's note now say plainly that the axle is
+fused INTO the frame and runs CLEAR through the gear, and is the whole bearing.
+
+### A moving part never touches what it moves over
+
+Reported from the render of `20260923_140617`: the top of the plate touched
+the bottom of the gears. Its plan stood them at `base_z = base_thickness` — the
+natural reading of "on the plate" — and `axle_into` looked for material only
+under the gear's CENTRE, where the plan happened to have pocketed a Ø6 recess,
+so a gear lying flush on the plate built cleanly.
+
+`spur_gear` now keeps `running_clearance_mm` (0.5, the free-running fit
+rounded up) to its `axle_into` frame. The frame's highest point anywhere under
+the gear is found by intersecting the frame with a cylinder the size of the tip
+circle, so a boss or a raised pad under the teeth counts as well as the plate's
+top. A gear stated less than the clearance above it is LIFTED — by up to 3 mm,
+which is the plan meaning "on the plate" — and says so; anything deeper is a
+gear buried in its frame and is refused with the height to use. The gap is then
+PROVED rather than assumed: a copy of the built gear moved down by the
+clearance must intersect nothing. Measured live on 2705.1.15 with gears stated
+flush on a 4 mm plate: both lifted to z 4.50, and Fusion's own
+`measureMinimumDistance` from each gear to its frame reads 0.35 mm — the
+axle's radial fit, the tightest gap anywhere — where it read 0 before.
+`fusion_selftest.py`'s gear train now states its gears flush on purpose and
+requires that distance to be at least 0.3.
+
+### `gear_train`: the whole mechanism in one step, because composition kept failing
+
+Three live runs composed a train from `spur_gear`, `make_component`, `joint`
+and `motion_link`, and each got a DIFFERENT piece wrong: centres stated by
+hand with no phase, fillets after filing, a plate narrower than its gears,
+axle holes drilled where the axles had to stand, a gear placed off the plate's
+edge. That is `hinge`'s argument met again — the arithmetic is spread over a
+dozen steps — and the answer is the same: one step.
+
+`gear_train` is the catalog's first MACRO. An `Action` may carry `expand`, a
+function from its slot values to a list of `(action_id, args)`; `render()`
+validates the macro's own slots as usual, then renders each piece through its
+OWN template and joins them into ONE script. Two properties fall out of that
+and both matter. Every piece keeps the outcome guards it was proved with — the
+volume identity, the collision measurement, the clearance proof, the drive
+check — so the macro adds no unverified Fusion code at all. And the whole train
+is ONE bridge request, so the add-in rolls the lot back if any piece raises:
+a half-built train cannot be left behind.
+
+The expansion derives what the plans kept getting wrong: each centre from the
+one before at m(z1+z2)/2 along `angles_deg`, a plate sized to the union of every
+tip circle plus max(5, 2m), the gears' height from the plate's top (each then
+lifts itself to its running clearance), a grounded plate, one `<gear> axle`
+joint per gear and one `<a>-<b> mesh` link per pair. A train whose angles fold
+it back so two non-meshing gears would collide is refused before Fusion is
+touched. The gate treats a `[gear_train]` step as having built the spec's gears
+and needing no joint or link steps of its own; `_moves_no_material` excludes
+macros, since an empty template is not an empty build.
+
+Measured live on 2705.1.15: one request, 18.6 s, and the self-test now drives
+BOTH the composed train and the macro — exact ratios to 200°, zero tooth
+overlap, every gear clear of the plate by Fusion's own minimum distance, and
+the reversed link colliding in each.
+
+### The spec is checked against the brief — 20260923_182347
+
+The brief asked for "three meshing spur gears on a base plate".
+`requirementsAgent` listed **four** gear features and a **148 x 12 mm** plate
+under gears up to 63 mm across; its own assumption reads "width 12 mm to
+accommodate gear face plus 2 mm clearance", so it took the gears' face width
+for the plate's width. Everything downstream then enforced that spec. The
+planner noticed, paused twice, and was told "three gears" twice. The gate's
+`_gear_feature_findings` still BLOCKED it for building three. The reviewer
+told it to shrink its correctly sized 73 mm plate to 12 mm. The last plan built
+four gears on a 12 mm strip.
+
+Every check here judges a plan against the spec, and nothing judged the spec.
+`design_checks.spec_findings` is that check. It makes two claims, both
+arithmetic on the spec's own numbers:
+
+- **A gear count the user's words contradict.** `brief_gear_count` reads "three
+  meshing spur gears" or "3 gears". A tooth count ("a 20 teeth gear") is not a
+  gear count, and a brief stating two different counts states none.
+- **A frame narrower than its biggest gear's tip circle**, m(z + 2). That is
+  true whatever the layout. A line of gears longer than its plate depends on a
+  layout the spec does not state, so it is not claimed.
+
+`stage_requirements` hands a failing spec back **once**
+(`MAX_SPEC_REVISIONS` is 1) with the findings in the prompt, so fixing it costs
+one call rather than a gate round per stage it misleads. A second miss goes on
+to the gate. Separately, the gate's own gear count now takes the **user's**
+number over the spec's list, the rule `_dims_pinned` follows for a size.
+
+Replayed over all 72 logged specs, it fires on 3 runs and on nothing else.
+All three are gear runs whose plate was narrower than its gears (30 mm under
+84 mm in `140617`, 20 mm in `155029`, 12 mm here). Five mutations fail
+`test_actions`. One was MISSED first: the `gears` exclusion in the count
+regex, until a case with no "and" between two counts was written.
+
+### Runs 8 and 9: a working train, then a rebuild that took it apart — 20260923_185027, 20260923_190310
+
+Same brief, same configuration, materials skipped as irrelevant to a gear test.
+Run 9's FIRST build is the first LLM-built gear train that does everything the
+goal asks for. Three gears stood 0.5 mm clear of the plate, filed as 4 parts
+with 3 revolute joints and 2 motion links, and both links' drive checks passed
+at 0.000 mm³ of tooth overlap. The critique then asked for a rebuild, and the
+rebuild took the working mechanism apart and never put it back together.
+Each defect below was found in that sequence and fixed at its source.
+
+**The spec is widened when a respec still gets the plate wrong.** Run 8's
+respec came back with the plate still narrower than its gears.
+`design_checks.widen_frame` raises the plate's narrowest side to the largest
+tip circle plus max(5, 2m), and writes the change into `assumptions` in its
+own words. It never overrides a size the user stated: a brief carrying a
+measurement is left alone.
+
+**A train composed by hand on one plate is BLOCKED toward `[gear_train]`.**
+All 15 composed gear plans on record got a different piece wrong. So did run
+8's, which laid out meshing `[spur_gear]` steps axled into one plate. The same
+footing `hinge` stands on: one step builds what composition keeps failing. A
+fillet or chamfer after `[gear_train]` is blocked with "delete it". The macro
+filed every body it would act on, and the plate comes rounded.
+
+**"Never reached" was a false claim about a finished build.** Steps that are
+not labelled BELOW the highest step the build claimed were built under another
+step's label. They are now `unlabelled`, and the block says to judge them by
+the state. The old wording became the inspector's claim that the build
+"stopped after script 13", about a finished gear train.
+
+**`delete_bodies` uses a Remove feature in a parametric design, never
+`deleteMe()`.** The rebuild unfiled all four parts and deleted them, and the
+delete reported "the root went from 4 to 3". `deleteMe()` deletes the FEATURE
+that made the body, and every later feature that joined into it recomputes
+without it. Measured live on 2705.1.15, on a plate with two gears whose axles
+were fused into it: deleting the plate turned the two axles into loose bodies
+named `Body4` and `Body5`, **in either delete order**. The add-in's rollback
+cannot restore a deleted feature either: after the failed script the document
+still held `Body4`/`Body5`, and run 9's next step hand-deleted `Body10`–`Body12`
+for the same reason. `root.features.removeFeatures.add(body)` takes the body out
+of the result and leaves the history, and every name, as it was. It is also a
+timeline item, so a failed delete rolls back cleanly. A direct design has no
+history and still uses `deleteMe()`. Verified live: the train built, all four
+parts unfiled, deleted 4 → 0, and rebuilt under the same names with 4 parts
+and 3 joints. The template now also compares the survivors' NAMES before and
+after, because a recompute can leave the count right and every name wrong.
+
+**A joint that will not turn was reported as a link that does not carry the
+motion.** In run 9's rebuilt document, `Joint_Gear1_BasePlate` ignores being
+driven. Set to 0.3 rad it reads back 0.0, with or without a link, while the
+other two joints and every other gear document on the machine drive normally.
+The joint's limits, lock, suppression, health, rigid groups, snapshots and
+the part's grounding all read the same as in a working document. So
+`motion_link` said *"driving J1 by 0.1745 moved J2 by 0.0000 — the link does
+not carry the motion"*, and the builder resent the link four times. The drive
+check now reads the DRIVEN joint back first. A joint that did not move is
+reported as stuck, with the advice that resending the link cannot help.
+
+### The whole base moved with the gears: nothing was grounded
+
+Reported from the screen: in some runs, turning the gears moved the whole
+base. Every open gear document on the machine was read back for grounding,
+and the split is clean. The trains built by `[gear_train]`, the self-test and
+run 9 ground their frame, and they behave. Run `20260923_140617`, the first
+working LLM-built train, filed its plate with `grounded` left at
+`make_component`'s default of no. So did four experiment documents. In those
+nothing held the plate, and dragging a gear in Fusion carries every part
+jointed to it, the plate included.
+
+**Driving a joint through the API does not show this**, which is why every
+drive check passed on those trains. Measured on 2705.1.15, with the plate
+ungrounded and named first or second in the joint: setting `rotationValue`
+turned only the gears. The drag is what the solver resolves differently, and
+the only fix is for the assembly to have a fixed part.
+
+`joint` now grounds the frame itself when nothing in the design is grounded
+and exactly one of its two parts holds a `[spur_gear]` gear. Three things
+about how it does that matter:
+
+- **The frame is found by what the parts hold, not by `at_gear`.** Run
+  `140617` gave its axle joints explicit origins, so keying on `at_gear`
+  would have missed the very run that prompted this.
+- **It says so**: `'Plate' is now GROUNDED`. The printed mover still names the
+  gear. A frame named first is swapped second, as a grounded first part always
+  was.
+- **Any other joint is only warned about** (`NOTHING IS GROUNDED`). Which of a
+  hinge's two parts is the base is the plan's call, and grounding the wrong
+  one would move the box instead of the lid. A design whose grounding cannot be
+  read is left alone.
+
+Verified live in both joint orders: the plate grounded on the first joint and
+stayed put, and the gears turned at the linked ratio. Three mutations fail
+`test_actions`.
+
+**And the other route to the same defect was Fusion pinning the first part.**
+Fusion marks the FIRST occurrence made in a design `isGroundToParent`,
+which fixes it to the root. Measured across every open document on 2705.1.15:
+the first part made read True and every later part False. `[gear_train]` and
+the self-test file the frame first, so the pinned part was the frame and
+nothing showed. Run 9 filed Gear1 before its plate. Gear1 was pinned, so its
+revolute joint read 0.0 whatever it was driven to. That is the "stuck joint"
+above, reproduced in 12 steps. Clearing the flag made the joint turn (0.3002).
+The `exp_link` trains filed Gear1 first AND left the plate ungrounded. There
+the pinned gear cannot move at all, so the only way to satisfy a drag on it is
+to swing the whole base round it.
+
+Two changes, both verified live:
+
+- **`make_component` frees a part it is not asked to ground.** It clears the
+  first-part pin, reads it back, and says so. A pin that will not clear is
+  raised rather than left to lock a joint later.
+- **`joint` frees a pinned GEAR** that was filed before this change, and only
+  a gear. A pinned hinge base is the plan's call, and freeing it would set it
+  floating.
+
+The same file, unfile and re-file sequence that stuck run 9's Gear1 now drives
+both joints. `fusion_selftest.py`'s gear-train drive now builds the train
+three ways: composed, `[gear_train]`, and **gears filed first with the frame
+ungrounded**. It requires the frame to be grounded and no gear pinned, as well
+as the ratio, the clearance and the collision. All 15 checks pass live.
+`test_selftest`'s `gearfloat` flavour proves the check FAILS on the defect.
+Nine mutations of the two changes fail `test_actions`.
+
+### Double gears, and a compound train that climbs a level per double — 2026-09-24
+
+Asked for "a chain of connected vertical double gears in a two-wide line".
+Before this, every gear was one flat disc on one axle and a body carried one
+gear's numbers. A double gear, two tooth counts fixed on one axle, was not
+expressible.
+
+- **A body carries one stamp group per LEVEL**: `athena_gear`, then
+  `athena_gear_2`, and so on. `_gear_levels` reads them all, `_gear_of` stays
+  the first level, and `_gear_level_at` picks the level at a given height.
+  `spur_gear`'s `mesh_with` meshes the partner's level at its own height, and
+  its placement check walks every level.
+- **`stack_gear`** adds a level above or below an existing gear, never
+  through it:
+  - The new level is centred on the same axle, and its bore is READ off the
+    gear by containment rather than restated.
+  - A hub joins the levels. It is a tube inside both roots, reaching 0.5 mm
+    into each level so the join fuses rather than meeting on a face.
+  - The volume gained is asserted exactly (level area × thickness plus the
+    hub's ring over the gap), and the axle is carried up through the level.
+  - The sketches are named `level N outline`, never `gear outline`, which
+    would read to `_consumed_gear_findings` as a gear that was joined away.
+- **`motion_link`** ties the level pair that shares a height at m(z1+z2)/2.
+  None is "do not mesh". Two such pairs are refused as locked.
+- **`gear_train` takes `lower/upper` teeth** (`15, 40/15, 40/15, 40`). **A
+  compound train STEPS UP**: a double is driven through its lower gear and
+  drives the next shaft one level higher, and a single gear stays on its
+  level. The two-level alternation came first and was refused by its own
+  check: with 40/15 doubles, each pair's other gears sit 55 mm apart with tips
+  reaching 59. They would mesh a second time and lock the train. Stepping
+  gives neighbours exactly one shared level, and `angles_deg` 60,-60,60 lays
+  the chain in a two-wide zig-zag. Before Fusion is touched, the layout is
+  refused for any two same-level gears that are not a meshing pair and whose
+  tips would meet, and for any gear that reaches another shaft's axle.
+
+Verified live on 2705.1.15. `15, 40/15, 40/15, 40/15, 40` zig-zagged 60/-60
+built in one request: 5 parts, 5 joints, 4 links. Every link passed its own
+drive check at 0.000 mm³. Driving the first gear to 200° turned every shaft
+at exactly the compound ratio (error 0.000000°), and no two parts, frame
+included, touched at any of 7 angles. The self-test gains a single double
+gear (2 bodies) and a double train (5 parts, 4 joints, 3 links); both pass
+live.
+
+The reviewer-view budget went to 29,000 and the marked-builder saving bound
+to 0.82 (with an absolute floor of 18,000), each with its reason beside it:
+the catalog grew, the savings did not shrink. The self-test's fake matched
+groups by action ids alone, and two single-step `gear_train` groups share
+them, so it now matches by script too.
+
+**Not done: gears standing on edge.** Every gear still turns about Z.
+
+### Gears are part of a design, not the whole of it — `assemble no` and `assemble_gears`
+
+Reported as a direction rather than a bug: the gear and movement tools must
+integrate into full designs. They did not. `gear_train` built the gears AND
+filed every gear and the frame as parts, jointed and linked, in one step.
+Filing is a one-way door for every action that edits a body. So once the train
+existed, nothing could:
+
+- join a crank or a pointer into a gear;
+- hinge a lid to the housing the train stood in;
+- add anything to the parts it had filed.
+
+The mechanism had to be the last thing built, and a product with a mechanism
+in it was not expressible.
+
+**Building and assembling are now separate steps.** `gear_train assemble no`
+builds the train and files nothing. The plan then edits the gears and the
+frame like any other bodies:
+
+- anything that turns WITH a gear is `[combine]`-joined into it, and the gear
+  keeps its name and its stamps;
+- the housing takes a `[hinge]`.
+
+**`assemble_gears`** is the one step at the end. It files the frame (grounded,
+with any `fixed_bodies`) and every gear, and joints each gear at its own axle.
+Then it links **whichever pairs mesh, decided in Fusion** from the gears'
+stamps (a level of one at the other's height at m(z1+z2)/2), because the
+gears may have come from `[spur_gear]`/`[stack_gear]` steps the plan
+describes only in prose. Four things are load-bearing:
+
+- **The check runs first, while every gear is still loose.** It refuses a
+  body that is not a stamped gear, and a gear that meshes with none of the
+  others (nothing would drive it).
+- **Each link piece runs only for a pair the check found.** `render()` gained
+  `__if__` on a macro piece: the piece is indented under a condition
+  computed in Fusion, so a pair that does not mesh is skipped, not refused.
+- **It reads back what it made**: a part and a joint per gear, the frame
+  grounded, and a link for every meshing pair. Anything missing raises.
+- **The assembly steps are shared with `gear_train`** (`_assembly_steps`),
+  so the two cannot drift.
+
+The gate follows: `_gear_train_findings` is silent when `assemble_gears` is in
+the plan, and `_filing_order_findings` treats `gear_train ... assemble no` as
+filing nothing and `assemble_gears` as the filing step.
+
+**Verified live on 2705.1.15, as a full product**:
+- a housing shelled open at the top;
+- `20, 40/15, 40` on its floor, built with `assemble no`;
+- a crank joined into Gear1, and a lid hinged on the back edge;
+- `assemble_gears`, which found `Gear1-Gear2` and `Gear2-Gear3`, skipped
+  Gear1–Gear3, and linked both;
+- then the lid filed and jointed lid-first.
+
+Driving Gear1 to 250° turned the others at exactly the compound ratio, and no
+two of the housing, the gears (crank included), the lid and the hinge pin
+touched at any angle. The lid rose to 133 mm at −60°, the side `[hinge]`
+predicts for `max_y`. It is a self-test group now: 1 loose body, 4 parts, 3
+joints, 2 links, 5 filed bodies.
+
+**And the spec check had become a limit of its own.** `spec_findings` read
+"six double gears" as six and bounced a spec listing twelve gear levels.
+`requirementsAgent` answered with six plain 20-tooth gears, and the doubles
+were gone (`20260924_132329`). When the user's words say
+double/compound/stacked/cluster, a count of N or 2N now agrees with them.
+`requirementsAgent` is told a double gear is ONE feature,
+`{"type": "double gear", "teeth": [40, 15]}`, and that gears sit beside the
+housing, lid and crank as features of a larger design.
 
 ## Conventions & workflow
 

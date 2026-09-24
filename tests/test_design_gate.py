@@ -724,4 +724,57 @@ check("  ...and the reviewer is never shown it as its own objection",
       "the harness's words came back attributed to the reviewer")
 
 
-raise SystemExit(report(min_checks=101))
+
+section("an unreadable replan builds the last plan — 20260923_174445")
+# That gate asked for one change to a buildable 4-step plan, the planner's
+# answer failed to parse twice, and the PipelineError ended the whole run.
+_saved = pipeline.get_agent_decision
+_rejecting = {"thought": "no", "tool": "verdict", "pass": False,
+              "issues": ["Move the fillet before the gear train."]}
+
+
+def _garbled(agent, prompt, image_path=None, status=None):
+    if agent == "designPlannerAgent":
+        raise pipeline.PipelineError(
+            "designPlannerAgent failed to produce valid output after repair")
+    return pipeline.parse_agent_output(json.dumps(_rejecting), agent)
+
+
+pipeline.get_agent_decision = _garbled
+_ctx = pipeline.PipelineContext(brief="mug")
+_ctx.requirements = {"part": "mug"}
+_ctx.plan = json.loads(json.dumps({k: PLAN[k] for k in
+                                   ("design_intent", "parameters", "steps")}))
+_kept = json.dumps(_ctx.plan, sort_keys=True)
+try:
+    _out = pipeline.stage_design_gate(_ctx, lambda *a, **k: None)
+    _raised = None
+except pipeline.PipelineError as exc:
+    _out, _raised = None, exc
+finally:
+    pipeline.get_agent_decision = _saved
+check("the run survives an unreadable replan", _raised is None, str(_raised))
+check("  ...keeping the plan it had", json.dumps(_ctx.plan, sort_keys=True)
+      == _kept)
+check("  ...and handing the builder the gate's findings",
+      _ctx.design_notes == _rejecting["issues"] and _out
+      and _out["pass"] is False, str(_out))
+
+
+def _cancelled(agent, prompt, image_path=None, status=None):
+    if agent == "designPlannerAgent":
+        raise pipeline.PipelineCancelled("stopped")
+    return pipeline.parse_agent_output(json.dumps(_rejecting), agent)
+
+
+pipeline.get_agent_decision = _cancelled
+try:
+    pipeline.stage_design_gate(_ctx, lambda *a, **k: None)
+    _stopped = False
+except pipeline.PipelineCancelled:
+    _stopped = True
+finally:
+    pipeline.get_agent_decision = _saved
+check("  ...while a /stop during the replan still stops the run", _stopped)
+
+raise SystemExit(report(min_checks=106))

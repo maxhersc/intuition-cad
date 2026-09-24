@@ -374,6 +374,28 @@ class Bridge:
             # box. Every count stays healthy — the parts are the right shapes
             # in the right places — so nothing but the driven direction can
             # see it, which is exactly how it shipped.
+            # A GEAR-TRAIN DRIVE is not a catalog group either: it builds the
+            # train and then turns it. `gearslip` is a link carrying the wrong
+            # ratio, and `gearblind` is the measurement that cannot see a
+            # collision — zero overlap even with a link reversed, which is
+            # what a copy that ignored the occurrence transform would read.
+            if "GEAR_RATIO_ERR" in script:
+                lines.append("GEAR_RATIO_ERR %.6f"
+                             % (13.5 if self.flavour == "gearslip" else 0.0))
+                lines.append("GEAR_OVERLAP 0.0000")
+                # `gearfloat` is the reported defect: the frame ungrounded and
+                # the first-filed gear pinned, so the whole base moves.
+                lines.append("GEAR_FRAME_GROUNDED %d"
+                             % (0 if self.flavour == "gearfloat" else 1))
+                lines.append("GEAR_PINNED %d"
+                             % (1 if self.flavour == "gearfloat" else 0))
+                lines.append("GEAR_MIN_GAP %.4f"
+                             % (0.0 if self.flavour == "gearwelded" else 0.35))
+                lines.append("GEAR_FLIPPED_OVERLAP %.4f"
+                             % (0.0 if self.flavour == "gearblind" else 100.58))
+                lines.append("SCRATCH CLOSED active=UsersOwnDesign")
+                return {"status": "success", "stdout": "\n".join(lines),
+                        "state": {}, "error": None}
             if "OPENS_POSITIVE" in script:
                 import fusion_actions as _fa
                 _edge = next((e for e in _fa.HINGE_EDGES
@@ -400,8 +422,7 @@ class Bridge:
                 return {"status": "success", "stdout": "\n".join(lines),
                         "state": {}, "error": None}
             if "print('BODIES '" in script and self.flavour != "nocount":
-                group = next(g for g in _groups()
-                             if [a for a, _ in g[2]] == ids)
+                group = _group_for(script, ids)
                 wanted = group[1]
                 lines.append(
                     f"BODIES {wanted + 1 if self.flavour == 'split' else wanted}")
@@ -416,12 +437,12 @@ class Bridge:
             # nothing — the bodies stay loose in the root, the components are
             # empty or absent, and the joint has nothing to hold.
             if "print('COMPONENTS '" in script and self.flavour != "nocount":
-                group = next(g for g in _groups()
-                             if [a for a, _ in g[2]] == ids)
+                group = _group_for(script, ids)
                 asm = group[3] if len(group) > 3 else {}
                 for marker, key in (("COMPONENTS", "components"),
                                     ("COMPBODIES", "component_bodies"),
-                                    ("JOINTS", "joints")):
+                                    ("JOINTS", "joints"),
+                                    ("LINKS", "motion_links")):
                     want = asm.get(key, 0)
                     lines.append(
                         f"{marker} {0 if self.flavour == 'unassembled' else want}")
@@ -430,6 +451,20 @@ class Bridge:
                     "state": {}, "error": None}
         return {"status": "success", "stdout": "", "state": {"bodies": []},
                 "error": None}
+
+
+def _group_for(script, ids):
+    """The catalog group this script builds. Matched on the action ids, and —
+    when two groups share them, as the single-step `gear_train` groups do — on
+    the script the self-test would render for that group, so the double-gear
+    train is not answered with the three-gear train's counts."""
+    same = [g for g in _groups() if [a for a, _ in g[2]] == ids]
+    if len(same) > 1:
+        import fusion_selftest
+        for g in same:
+            if fusion_selftest.catalog_script(g[2]) in script:
+                return g
+    return same[0]
 
 
 def _groups():
@@ -857,6 +892,33 @@ check("  ...and does NOT claim the hinge is reversed",
       "swings into the box" not in unmeasured_out,
       "an unreadable box is not evidence about the direction")
 
+# ── a gear train is DRIVEN, and its collision check is seen to fire ─────────
+healthy_out = run_selftest("healthy")[1]
+check("the gear train is built and driven",
+      "driving the first gear turns the second" in healthy_out
+      and "teeth never touch" in healthy_out, healthy_out[-400:])
+slip_out = run_selftest("gearslip")[1]
+check("gearslip: a link carrying the wrong ratio FAILS",
+      "driving the first gear turns" in slip_out and "FAIL  composed: driving" in slip_out, slip_out[-400:])
+welded_out = run_selftest("gearwelded")[1]
+check("gearwelded: a gear touching its frame FAILS",
+      "FAIL  composed: every gear runs clear" in welded_out, welded_out[-400:])
+check("  ...and a clear one passes",
+      "PASS  gear_train: every gear runs clear" in run_selftest("healthy")[1])
+check("a healthy train reports its frame grounded and no gear pinned",
+      "PASS  composed: the frame is grounded" in healthy_out
+      and "PASS  gears filed first, frame ungrounded: the frame is grounded"
+      in healthy_out, healthy_out[-600:])
+float_out = run_selftest("gearfloat")[1]
+check("gearfloat: an ungrounded frame with a pinned gear FAILS",
+      "FAIL  composed: the frame is grounded" in float_out, float_out[-600:])
+blind_out = run_selftest("gearblind")[1]
+check("gearblind: an overlap check that never sees a collision FAILS",
+      "overlap measurement is blind" in blind_out, blind_out[-400:])
+check("  ...even though every overlap it DID measure read zero",
+      "the teeth never touch" in blind_out and "FAIL  composed: the teeth" not in blind_out,
+      "the zero is only evidence once the check is seen to say collide")
+
 # ── the ASSEMBLY outcome, which a body count cannot see ─────────────────────
 # Zero root bodies is what a finished assembly looks like AND what a group that
 # built nothing at all looks like, so the root count alone cannot tell them
@@ -1182,7 +1244,7 @@ _MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
                  "extrude_outline", "revolve_outline", "loft",
                  # its knuckles FUSE to the two parts and its bore cuts them,
                  # so the one body it adds is the pin
-                 "hinge"}
+                 "hinge", "spur_gear"}
 #: A boolean consumes its tool whichever operation it performs.
 _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}
@@ -1197,17 +1259,23 @@ _DELETES = {"delete_bodies"}
 #: Everything else evolves a body in place — every cut, every finish, the swept
 #: handle (which joins into its target) and the three that state rather than
 #: build: `joint`, `joint_limit` and `user_parameters`.
+#: The gear macros: `gear_train` builds its bodies and — unless told
+#: `assemble no` — files them all; `assemble_gears` files what a train or the
+#: plan's own gear steps left loose.
+_GEAR_MACROS = {"gear_train", "assemble_gears"}
 _NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
-            - _FILES - _UNFILES - _BY_OPERATION - _DELETES)
+            - _FILES - _UNFILES - _BY_OPERATION - _DELETES - _GEAR_MACROS)
 
 check("every catalog action is classified by the model",
       (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES | _UNFILES
-       | _BY_OPERATION | _DELETES | _NEUTRAL) == set(_fa.ids()),
+       | _BY_OPERATION | _DELETES | _GEAR_MACROS | _NEUTRAL)
+      == set(_fa.ids()),
       "an unclassified action counts as neutral, which would let a wrong "
       "declared count agree with the model")
 check("  ...and the model names no action the catalog lacks",
       not (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-           | _UNFILES | _BY_OPERATION | _DELETES) - set(_fa.ids()),
+           | _UNFILES | _BY_OPERATION | _DELETES | _GEAR_MACROS)
+      - set(_fa.ids()),
       str(sorted((_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
                   | _UNFILES | _BY_OPERATION | _DELETES)
                  - set(_fa.ids()))))
@@ -1239,7 +1307,19 @@ def _loose_bodies(steps) -> int:
             named = (raw if isinstance(raw, list)
                      else [b for b in str(raw).split(",") if b.strip()])
             total -= len(named)
+        elif action_id == "gear_train" and args.get("assemble") == "no":
+            n = len([t for t in str(args.get("teeth", "")).split(",")
+                     if t.strip()])
+            total += n + (0 if args.get("frame_body") else 1)
+        elif action_id == "assemble_gears":
+            total -= (len(_names(args.get("gears"))) + 1
+                      + len(_names(args.get("fixed_bodies"))))
     return total
+
+
+def _names(raw):
+    return (list(raw) if isinstance(raw, list)
+            else [b for b in str(raw or "").split(",") if b.strip()])
 
 
 check("the model would SEE a wrong declaration",
@@ -1254,7 +1334,7 @@ def _assembly(steps) -> dict:
     itself — so this checks the fifteen silent groups as well as the one that
     speaks, which is where a stray `make_component` would hide.
     """
-    components = joints = bodies = 0
+    components = joints = bodies = links = 0
     filed: dict[str, int] = {}
     for action_id, args in steps:
         if action_id == "make_component":
@@ -1271,14 +1351,36 @@ def _assembly(steps) -> dict:
             bodies -= filed.get(str(args.get("component_name") or ""), 0)
         elif action_id == "joint":
             joints += 1
+        elif action_id == "motion_link":
+            links += 1
+        elif action_id == "assemble_gears":
+            # The frame (with its fixed bodies) and every gear become parts,
+            # each gear jointed; a CHAIN is assumed for the links, which is
+            # what every group that uses it builds — the macro itself links
+            # whichever pairs it finds meshing.
+            n = len(_names(args.get("gears")))
+            components += n + 1
+            bodies += n + 1 + len(_names(args.get("fixed_bodies")))
+            joints += n
+            links += n - 1
+        elif action_id == "gear_train" and args.get("assemble") != "no":
+            # The macro files every gear AND its plate, joints each gear and
+            # links each meshing pair.
+            n = len([t for t in str(args.get("teeth", "")).split(",")
+                     if t.strip()])
+            components += n + 1
+            bodies += n + 1
+            joints += n
+            links += n - 1
     return {"components": components, "joints": joints,
-            "component_bodies": bodies}
+            "component_bodies": bodies, "motion_links": links}
 
 
 check("the assembly model would SEE a stray part",
       _assembly([("make_component", {"component_name": "P",
                                      "body_names": "A, B"})])
-      == {"components": 1, "joints": 0, "component_bodies": 2})
+      == {"components": 1, "joints": 0, "component_bodies": 2,
+          "motion_links": 0})
 
 _disagree = []
 for _group in _st.CATALOG_GROUPS:

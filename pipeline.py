@@ -418,6 +418,14 @@ class BuildOutcome:
     #: every build in this project's history as having skipped its whole plan.
     #: Empty too when the plan really was worked through, which is the point.
     unreached: list[int] = field(default_factory=list)
+    #: Plan steps no script claimed that sit BEFORE a step one did claim. Not
+    #: "never reached": the build went past them, and 20260923_190310's builder
+    #: had built them under another step's label — it filed all four parts in
+    #: one batch labelled step 4, so steps 6, 8 and 10 carried no label. Called
+    #: "never reached", that became the inspector's "the build stopped after
+    #: script 13" about a finished, working gear train, and a critique that
+    #: rebuilt it. The state, not this list, says whether they exist.
+    unlabelled: list[int] = field(default_factory=list)
     #: How many of the scripts carried a `plan_step` at all, against how many
     #: were sent. The adoption pair, the way `actions_run`/`batched_turns`
     #: already are for markers: a mechanism with no run behind it has to be
@@ -1358,8 +1366,11 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     # SEVERAL PARTS ARE SEVERAL PARTS.
     "assembly": (
         frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component", "rod", "hinge"}),
+                   "unfile_component", "rod", "hinge", "spur_gear",
+                   "stack_gear", "motion_link", "gear_train",
+                   "assemble_gears"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
+         "gear", "mesh", "link", "drive", "turn", "rotat",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
          "press", "slip", "shaft", "knob", "screw", "thread", "limit",
          "stop", "range", "travel", "swing", "bound")),
@@ -2570,10 +2581,28 @@ def _request_outcome(result: research.Research) -> str:
 # Stage: requirementsAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: How many times a spec the harness can prove wrong (`design_checks.
+#: spec_findings`) is handed back to requirementsAgent. One: the finding names
+#: the number to change, and a second miss is left to the gate rather than
+#: spending the user's wait on a stage that has already been told once.
+MAX_SPEC_REVISIONS = 1
+
+
+def _spec_issues_block(issues: list[str]) -> str:
+    if not issues:
+        return ""
+    return (_hr("THE HARNESS CHECKED YOUR LAST SPEC — FIX THESE")
+            + "\n" + "\n".join(f"- {i}" for i in issues)
+            + "\nThese are arithmetic on your own numbers and the user's own "
+              "words, not opinions. Emit the corrected spec.")
+
+
 def stage_requirements(ctx: PipelineContext, log=None) -> dict:
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
+
+    spec_issues: list[str] = []
 
     def build(qa):
         ref_note = ""
@@ -2592,6 +2621,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             + ref_note
             + _research_block(ctx)
             + _qa_block(qa)
+            + _spec_issues_block(spec_issues)
             + _hr("YOUR TASK")
             + "\nProduce the requirements JSON now, or pause to ask a question."
         )
@@ -2600,7 +2630,30 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
         "requirementsAgent", build,
         image_path=ctx.reference_image if has_ref else None,
         status="specifying...", ctx=ctx, log=log)
+    # The spec is what every later stage — the planner, the reviewer and the
+    # gate's own arithmetic — treats as authoritative, so a spec contradicting
+    # the brief is paid for at every one of them. Checked here, once, where it
+    # costs one call to fix rather than a gate round per stage it misleads.
+    for _ in range(MAX_SPEC_REVISIONS):
+        issues = [f.text for f in design_checks.spec_findings(
+            decision.get("spec"), ctx.brief)]
+        if not issues:
+            break
+        if log:
+            log("requirementsAgent", decision, {"spec": decision.get("spec"),
+                                                "spec_issues": issues})
+        emit("note", text="The spec contradicts the brief — asking "
+                          "requirementsAgent to fix it: " + " ".join(issues))
+        spec_issues[:] = issues
+        decision = run_stage_with_pause(
+            "requirementsAgent", build,
+            image_path=ctx.reference_image if has_ref else None,
+            status="respecifying...", ctx=ctx, log=log)
     ctx.requirements = decision["spec"]
+    widened = design_checks.widen_frame(ctx.requirements, ctx.brief)
+    if widened:
+        ctx.requirements, note = widened
+        emit("note", text="Spec corrected: " + note)
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})
@@ -2622,6 +2675,52 @@ def _design_feedback_block(feedback: list[str] | None) -> str:
         "plan with different wording."
     )
     return "\n".join(lines)
+
+
+def _step_strings(steps):
+    """Plan steps as the STRINGS every reader of them expects.
+
+    `steps` is documented as a list of strings carrying an `[action_id]`
+    marker, and every marker-based check at the gate reads it that way. A
+    planner that instead emits objects — `{"text": "2. Extrude ...", "tool":
+    "extrude_rectangle"}`, which 20260923_135157 did on a gear train and 1 of
+    127 logged plans ever has — carries its action in a KEY, so every one of
+    those checks read no marker at all and went silent on the plan that most
+    needed them. The object is folded back into the documented form with the
+    tool as the step's marker; anything else is left exactly as it came.
+    """
+    if not isinstance(steps, list):
+        return steps
+    out = []
+    for step in steps:
+        # WHICHEVER KEY CARRIES THE WORDS. 20260923_180344's replan sent
+        # `{"description": "..."}`, which the first version of this (keyed on
+        # "text" alone) passed through untouched — so the gate read no step at
+        # all, reported "the plan builds 0 gears" about a plan whose step 4
+        # was a [gear_train], and the reviewer turned that into "replace the
+        # gear_train with [spur_gear] steps".
+        words = None
+        if isinstance(step, dict):
+            for key in ("text", "description", "step", "instruction",
+                        "content", "detail"):
+                if isinstance(step.get(key), str) and step[key].strip():
+                    words = step[key]
+                    break
+            if words is None:
+                strings = [v for v in step.values()
+                           if isinstance(v, str) and len(v.split()) > 2]
+                words = strings[0] if len(strings) == 1 else None
+        if words is not None:
+            text = words.strip()
+            tool = step.get("tool") or step.get("action")
+            if isinstance(tool, str) and tool and f"[{tool}]" not in text:
+                match = re.match(r"^(\d+[.)]\s*)", text)
+                head = match.group(1) if match else ""
+                text = f"{head}[{tool}] {text[len(head):]}"
+            out.append(text)
+        else:
+            out.append(step)
+    return out
 
 
 def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
@@ -2678,7 +2777,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     ctx.plan = {
         "design_intent": decision["design_intent"],
         "parameters":    decision["parameters"],
-        "steps":         decision["steps"],
+        "steps":         _step_strings(decision["steps"]),
     }
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
          design_intent=ctx.plan["design_intent"])
@@ -2917,8 +3016,24 @@ def stage_design_gate(ctx: PipelineContext, log) -> dict:
         # feedback and NOT in `previous_issues` above, so next round's
         # `_gate_history_block` cannot report it back to the reviewer as one of
         # the reviewer's own objections.
-        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
-                   log=log, findings=findings)
+        # A REPLAN THAT COMES BACK UNREADABLE KEEPS THE LAST PLAN. 20260923_
+        # 174445 ended here: its gate asked for one change to a 4-step plan
+        # that built, the planner's answer failed to parse twice, and the
+        # PipelineError took the whole run down — with a buildable plan in
+        # hand. That plan now goes to the builder with the gate's findings as
+        # notes, exactly what the revision cap already does. A cancel is not
+        # a PipelineError and still ends the run.
+        try:
+            stage_plan(ctx, feedback=issues + _invented_action_note(issues),
+                       log=log, findings=findings)
+        except PipelineError as exc:
+            ctx.plan = previous_plan
+            ctx.design_notes = issues
+            emit("note", text="building the last plan — the replan came back "
+                              f"unreadable ({str(exc)[:120]})")
+            emit("design_verdict", passed=False, issues=issues,
+                 revision=revision + 1)
+            return {"pass": False, "issues": issues}
         substance = _plan_substance(ctx.plan)
         if substance in seen_substance:
             ctx.design_notes = issues
@@ -3204,7 +3319,21 @@ def _unbuilt_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
     claimed = _claimed_plan_steps(steps)
     if not claimed:
         return []
-    return [i for i in range(1, len(planned) + 1) if i not in claimed]
+    # Only the steps PAST the last one claimed: a gap below it is a step the
+    # build went beyond, reported by `_unlabelled_plan_steps` instead.
+    last = max(claimed)
+    return [i for i in range(last + 1, len(planned) + 1)]
+
+
+def _unlabelled_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
+    """Plan steps no script claimed that come BEFORE one a script did claim —
+    gone past, so most likely built under another step's label. See
+    `BuildOutcome.unlabelled`."""
+    planned = ctx.plan.get("steps") if isinstance(ctx.plan, dict) else None
+    claimed = _claimed_plan_steps(steps)
+    if not isinstance(planned, list) or not claimed:
+        return []
+    return [i for i in range(1, max(claimed)) if i not in claimed]
 
 
 def _plan_block(ctx: PipelineContext, phase: str,
@@ -4053,6 +4182,7 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
                           if s.get("batch_index") == 1
                           and (s.get("batch_size") or 1) > 1),
         unreached=_unbuilt_plan_steps(ctx, steps),
+        unlabelled=_unlabelled_plan_steps(ctx, steps),
         labelled_scripts=sum(1 for s in scripts if s.get("plan_step")),
         recurring=recurring, final_error=final)
     ctx.build_outcome = outcome
@@ -4149,6 +4279,12 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
         lines.append(
             f"\nPlan step(s) {which} were never reached — no script this build "
             f"sent claimed them.")
+    if outcome.unlabelled and lines:
+        which = ", ".join(str(i) for i in outcome.unlabelled)
+        lines.append(
+            f"\nPlan step(s) {which} carried no label, but the build went past "
+            f"them — they were most likely built under another step's label. "
+            f"Judge them by the state, not by this line.")
 
     if outcome.recurring:
         lines.append("\nErrors that RECURRED — the builder retried these and "
@@ -4838,6 +4974,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
         return (
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
+            + _mechanism_block(ctx.state)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _qa_block(qa)
             + _hr("YOUR TASK")
@@ -4865,6 +5002,55 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     verdict = {**verdict, "pass": passed, "issues": issues}
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
+
+
+def _mechanism_block(state: dict | None) -> str:
+    """The assembly as the harness measured it, for the two reviewers.
+
+    20260923_140617 built a complete gear train — four parts, three revolute
+    joints, two motion links, every body listed in the state — and its
+    inspector reported that "the motion links are missing" and "the gear bodies
+    were never created", failed the part, and sent the critic to ask for all
+    three gears again. The state it was handed said otherwise line by line; an
+    assembly is a wall of state text, and an absence is the least reliable
+    thing a reviewer reads out of one.
+
+    So the facts that decide whether a mechanism exists are stated first, in a
+    few lines, from the state alone. A link is described as MEASURED because
+    [motion_link] rolls itself back unless turning its gears through 1.3 tooth
+    pitches collided nowhere. Silent when the design has no joint, so every
+    single-part run reads exactly as before.
+    """
+    state = state or {}
+    joints = state.get("joints") or []
+    if not joints:
+        return ""
+    parts = state.get("components") or []
+    links = state.get("motion_links") or []
+    grounded = [c.get("name") for c in parts if c.get("is_grounded")]
+    lines = [_hr("THE MECHANISM, AS MEASURED — read this before judging motion")]
+    lines.append(
+        f"Parts ({len(parts)}): " + ", ".join(str(c.get("name")) for c in parts)
+        + (f" — grounded: {', '.join(map(str, grounded))}" if grounded
+           else " — NONE grounded"))
+    for j in joints:
+        lines.append(f"Joint {j.get('name')}: {j.get('occurrence_one')} "
+                     f"<-{j.get('motion')}-> {j.get('occurrence_two')}")
+    for ln in links:
+        lines.append(f"Motion link {ln.get('name')}: {ln.get('joint_one')} "
+                     f"{ln.get('value_one')} <-> {ln.get('joint_two')} "
+                     f"{ln.get('value_two')}"
+                     + (" reversed" if ln.get("is_reversed") else ""))
+    if links:
+        lines.append(
+            "A motion link made by [motion_link] exists only if driving its "
+            "two gears through 1.3 tooth pitches collided nowhere, so each "
+            "link above is a MEASURED working mesh.")
+    lines.append(
+        "Bodies filed into parts appear in the state below with [part: ...] — "
+        "they exist. Do not report as missing, unbuilt or unlinked anything "
+        "this block lists; judge whether it is RIGHT.")
+    return "\n".join(lines) + "\n"
 
 
 def _approved_plan_block(ctx: PipelineContext, phase: str) -> str:
@@ -4915,6 +5101,7 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
             _instructions("critiqueAgent")
             + _intent_block(ctx, phase)
             + _approved_plan_block(ctx, phase)
+            + _mechanism_block(ctx.state)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
             + _qa_block(qa)

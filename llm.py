@@ -282,6 +282,15 @@ def use_provider(provider: providers.Provider) -> providers.Provider:
     return provider
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
+#: Extra wait for each piece of a MACRO script (`── action i/N` lines). One
+#: request that builds a whole mechanism is long by construction: a train of
+#: six double gears is 12 gear levels, 7 parts, 6 joints and 5 motion links,
+#: each driven through its collision checks, and took 103.9 s on 2705.1.15 —
+#: past the 90 s every stall in the record is measured against, so the builder
+#: of 20260924_133808 died on a script that was working. An ordinary script
+#: announces no pieces and still waits exactly RESPONSE_TIMEOUT_SECONDS, so a
+#: stuck run still dies fast.
+MACRO_PIECE_SECONDS = 8
 MAX_CHAT_HISTORY         = 8        # chat turns kept in memory
 SCRIPT_PREVIEW_CHARS     = 450      # how much of a script to echo in history
 STDOUT_PREVIEW_CHARS     = 300      # how much of stdout to echo in history
@@ -541,15 +550,23 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     tmp.write_text(json.dumps(request, indent=2), encoding="utf-8")
     tmp.replace(REQUEST_PATH)
 
-    return _wait_for_response(request_id)
+    return _wait_for_response(request_id, response_timeout(script))
 
 
-def _wait_for_response(request_id: str) -> dict:
+def response_timeout(script: str | None) -> float:
+    """How long to wait for this request: RESPONSE_TIMEOUT_SECONDS, plus
+    MACRO_PIECE_SECONDS for every piece a macro script announces."""
+    pieces = (script or "").count("print('── ")
+    return RESPONSE_TIMEOUT_SECONDS + MACRO_PIECE_SECONDS * pieces
+
+
+def _wait_for_response(request_id: str, timeout: float | None = None) -> dict:
     """
     Poll fusion_response.json until its request_id matches *request_id*.
     Raises PipelineError on timeout, PipelineCancelled if the user hits Stop.
     """
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_SECONDS
+    timeout = RESPONSE_TIMEOUT_SECONDS if timeout is None else timeout
+    deadline = time.monotonic() + timeout
 
     while time.monotonic() < deadline:
         raise_if_cancelled()
@@ -563,7 +580,7 @@ def _wait_for_response(request_id: str) -> dict:
                 pass
         time.sleep(0.4)
 
-    raise PipelineError(_bridge_timeout_message(request_id))
+    raise PipelineError(_bridge_timeout_message(request_id, timeout))
 
 
 def _read_ack() -> dict | None:
@@ -617,7 +634,8 @@ def _ago(seconds: float) -> str:
     return f"{seconds}s" if seconds < 120 else f"{seconds // 60} min"
 
 
-def _bridge_timeout_message(request_id: str) -> str:
+def _bridge_timeout_message(request_id: str,
+                            timeout: float | None = None) -> str:
     """Say WHICH of the two faults that end in a timeout this one was.
 
     The add-in never saw the request (stopped, or watching another checkout —
@@ -627,7 +645,8 @@ def _bridge_timeout_message(request_id: str) -> str:
     With no receipt at all the add-in predates it, and the message says only
     what it always said: an enhancement, never a dependency.
     """
-    head = f"Timed out after {RESPONSE_TIMEOUT_SECONDS}s waiting for Fusion to respond. "
+    waited = RESPONSE_TIMEOUT_SECONDS if timeout is None else timeout
+    head = f"Timed out after {waited:g}s waiting for Fusion to respond. "
     ack = _read_ack()
     if ack is None:
         # Two different faults end here and the message has to name both,
@@ -1312,6 +1331,14 @@ def format_state_for_prompt(state: dict | None) -> str:
             # everything else in this section already uses.
             label = c.get("name") or c.get("component_name") or "?"
             lines.append(f"  • {label}: " + ", ".join(bits))
+        # AN ASSEMBLY WITH NOTHING GROUNDED FLOATS. Said only when every part
+        # could be asked and none answered yes — an older bridge that cannot
+        # report `is_grounded` must not read as a floating assembly.
+        if len(components) > 1 and all(
+                c.get("is_grounded") is False for c in components):
+            lines.append(
+                "  NO PART IS GROUNDED — the whole assembly floats; ground the "
+                "frame the others move on (make_component grounded yes)")
         if not joints:
             # The case worth naming: parts exist and nothing says how they
             # relate, which is an assembly that has been modelled and not
@@ -1337,6 +1364,26 @@ def format_state_for_prompt(state: dict | None) -> str:
                    "so these parts do not actually move)"
                    if j.get("is_suppressed") else ""))
 
+    # Motion links: which joints move TOGETHER, and at what ratio. A gear
+    # train whose joints carry no links is a set of gears spinning
+    # independently with their teeth passing through each other.
+    links = state.get("motion_links") or []
+    if links:
+        lines.append(f"Motion links ({len(links)}):")
+        for ln in links:
+            lines.append(
+                f"  • {ln.get('name', '?')}: {ln.get('joint_one', '?')} "
+                f"{ln.get('value_one') or '?'} <-> {ln.get('joint_two', '?')} "
+                f"{ln.get('value_two') or '?'}"
+                + (", reversed" if ln.get("is_reversed") else "")
+                + ("  (SUPPRESSED — these joints no longer move together)"
+                   if ln.get("is_suppressed") else ""))
+    elif len(joints) > 1 and sum(
+            1 for j in joints if j.get("motion") in ("revolute", "slider")) > 1:
+        lines.append(
+            "Motion links: none — every moving joint turns on its own. Gears "
+            "that mesh need a [motion_link] per meshing pair")
+
     sketches = state.get("sketches", [])
     if sketches:
         lines.append(f"Sketches ({len(sketches)}):")
@@ -1359,7 +1406,13 @@ def format_state_for_prompt(state: dict | None) -> str:
             if ends:
                 detail += (f"  {ends} LOOSE END(S) — its curves do not all "
                            f"meet, so this sketch is short of a closed loop")
-            elif ends == 0 and not s.get("profile_count"):
+            elif ends == 0 and not s.get("profile_count") \
+                    and s.get("curve_count"):
+                # ONLY WITH CURVES IN IT. A sketch holding nothing but a
+                # point — which is what every [joint] leaves in each part it
+                # connects — has no curve to close, and saying its "loops are
+                # closed but enclose nothing" told the inspector of the first
+                # live gear train that six sketches were broken.
                 detail += ("  every curve meets another, and still no profile "
                            "— the loops are closed but enclose nothing")
             areas = s.get("profile_areas_mm2")

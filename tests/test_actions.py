@@ -94,6 +94,23 @@ SAMPLE = {
             "dia_mm": 3, "operation": "new"},
     # Off the default on every optional slot it can be, and along X rather
     # than Y, so a template that ignored a slot renders differently.
+    # The MESHING form, off the default on every slot it can be: a second
+    # gear placed and phased from its partner, above the origin, bored.
+    "assemble_gears": {"frame_body": "Plate", "gears": "Gear1,Gear2",
+                       "fixed_bodies": "Pin"},
+    "stack_gear": {"onto": "Gear2", "teeth": 12, "thickness_mm": 5,
+                   "base_z_mm": 12, "axle_into": "Plate"},
+    "spur_gear": {"body_name": "Gear2", "module_mm": 1.5, "teeth": 24,
+                  "thickness_mm": 6, "bore_dia_mm": 5.7, "base_z_mm": 5,
+                  "mesh_with": "Gear1", "mesh_angle_deg": 30},
+    # Turned and off the default on every slot a sample can reach, so a
+    # template that ignored the angles or the prefix renders differently.
+    "gear_train": {"teeth": "20,30,15", "module_mm": 1.5, "thickness_mm": 5,
+                   "angles_deg": "0,60", "name_prefix": "Cog",
+                   "center_x_mm": 10},
+    # Between two gears the values are DERIVED, so the sample leaves them out.
+    "motion_link": {"link_name": "Mesh12", "joint_one": "J1",
+                    "joint_two": "J2"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
@@ -1163,8 +1180,12 @@ check("a plain-prose plan keeps every worked recipe",
 check("a fully-marked plan drops the recipes the catalog now covers",
       "REVOLVE (" not in MARKED and "SHELL (" not in MARKED
       and "COMBINE / BOOLEAN" not in MARKED)
+# 0.82 from 0.80 on 2026-09-24, when stack_gear was added: the recipes the
+# marked plan drops did not shrink (20,320 characters either way), the whole
+# prompt grew — every action's slots are in both — so the same saving is a
+# smaller fraction of it. The absolute floor below is what cannot drift.
 check("  ...and that is a real saving",
-      len(MARKED) < len(PROSE) * 0.8,
+      len(MARKED) < len(PROSE) * 0.82 and len(PROSE) - len(MARKED) > 18_000,
       f"{len(MARKED):,} vs {len(PROSE):,}")
 
 # Partial adoption must not over-cut. A plan that marks its revolve but writes
@@ -1386,7 +1407,10 @@ check("  ...and keeps the straight-loop fundamental it does need",
 # because these slots did not exist, so the sheet paying 449 characters to
 # stop that is the trade this bound exists to make deliberately rather than
 # silently.
-check("  ...and it is worth having", len(_straight) < 56_000,
+# Raised to 56,500 on 2026-09-23 for the index lines of three new actions —
+# spur_gear, motion_link and gear_train. The index is never trimmed, on
+# purpose: an action the builder cannot see is bounced as unknown.
+check("  ...and it is worth having", len(_straight) < 56_500,
       f"{len(_straight):,}")
 # BOTH HALVES KEEP IT, and each catches what the other misses.
 check("a plan MARKING a curved action keeps it",
@@ -1429,6 +1453,7 @@ check("an agent with no catalog marker is returned unchanged",
 # `format_history` at `run_builder`, so this drives the REAL builder loop and
 # asserts on the prompt that actually goes out. `call_vision_model` is the
 # mock point, the same one `test_context_economy` uses.
+import dataclasses  # noqa: E402
 import json  # noqa: E402
 
 SENT: list[str] = []
@@ -4443,7 +4468,11 @@ check("  ...and ASSEMBLY_FIT, which planner and gate both read, says the same",
       and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_KNOWLEDGE
       and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_REVIEW_RUBRIC)
 
-def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
+_JOINT_PRINTED = []
+
+
+def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), gears=(),
+               all_occurrences=True, pinned=(), **over):
     """Execute the template; `shift_mm` moves a part while the joint lands.
 
     `grounded` names the parts Fusion considers fixed. Both facts this fake
@@ -4484,6 +4513,16 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
             self.component.name = name
             self.name = name
             self.isGrounded = name in grounded
+            self.isGroundToParent = name in pinned
+            # A part holding a [spur_gear] body carries the gear's stamp; the
+            # frame holds a body with none.
+            body = _Stub()
+            body.name = name
+            _stamp = _Stub()
+            _stamp.value = "1.0"
+            body.attributes.itemByName = (
+                lambda _g, _k, _n=name: _stamp if _n in gears else None)
+            self.bRepBodies = [body]
             self.component.constructionPoints.add = _no_construction_point
             sketch = _Stub()
             # The point carries the part it belongs to, so the geometry order
@@ -4505,7 +4544,8 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
         # Fusion moves the FIRST geometry to meet the second, and refuses
         # outright when that part cannot move.
         first = state["order"][0]
-        if isinstance(first, tuple) and first[1] in grounded:
+        if isinstance(first, tuple) and next(
+                o for o in occs if o.name == first[1]).isGrounded:
             raise RuntimeError(
                 "3 : First component to move is grounded, it can not move.")
         joints.count = joints_after
@@ -4520,15 +4560,20 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
     joints.createInput = _create_input
     root = _Stub()
     root.occurrences = occs
+    if all_occurrences:
+        root.allOccurrences = occs
     root.joints = joints
+    state["occs"] = occs
 
     adsk = _Stub()
     adsk.fusion.JointGeometry.createByPoint = lambda point: point
     adsk.fusion.JointDirections.XAxisJointDirection = 0
     adsk.fusion.JointDirections.YAxisJointDirection = 1
     adsk.fusion.JointDirections.ZAxisJointDirection = 2
+    _JOINT_PRINTED.clear()
+    _JOINT_PRINTED.append(occs)
     env = {"root": root, "adsk": adsk, "mm": lambda v: v / 10.0,
-           "print": lambda *a: None}
+           "print": lambda *a: _JOINT_PRINTED.append(" ".join(map(str, a)))}
     code = fusion_actions.render(fusion_actions.get("joint"), args)
     try:
         exec(compile(code, "<joint>", "exec"), env)
@@ -4575,6 +4620,65 @@ check("two grounded parts are refused, in the action's own words",
       "both" in str(_run_joint(grounded=("Box", "Lid")))
       and "grounded" in str(_run_joint(grounded=("Box", "Lid"))),
       str(_run_joint(grounded=("Box", "Lid"))))
+
+# AN UNGROUNDED GEAR TRAIN TURNS ITS PLATE. 20260923_140617 filed its plate
+# with `grounded` left at its default and gave its axle joints explicit
+# origins; nothing held the plate, so driving the gears swung the whole base.
+# Where exactly one of the two parts holds a gear, the other is the frame, and
+# with nothing grounded anywhere it is grounded by the joint.
+def _grounded_after():
+    return {o.name: o.isGrounded for o in _JOINT_PRINTED[0]}
+
+
+def _said():
+    return " ".join(x for x in _JOINT_PRINTED[1:] if isinstance(x, str))
+
+
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",))
+check("a gear jointed to an ungrounded frame GROUNDS the frame",
+      _e is None and _grounded_after() == {"Gear1": False, "Plate": True},
+      f"{_e} {_grounded_after()}")
+check("  ...and says so", "'Plate' is now GROUNDED" in _said(), _said())
+check("  ...and the gear, named first, is still the part that turns",
+      "drives Gear1" in _said(), _said())
+_e = _run_joint(component_one="Plate", component_two="Gear1",
+                gears=("Gear1",))
+check("the frame named FIRST is grounded all the same, and the gear turns",
+      _e is None and _grounded_after() == {"Plate": True, "Gear1": False}
+      and "drives Gear1" in _said(), f"{_e} {_grounded_after()} {_said()}")
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), grounded=("Plate",))
+check("a frame already grounded is left as it is, with nothing announced",
+      _e is None and "now GROUNDED" not in _said(), f"{_e} {_said()}")
+_e = _run_joint(component_one="Gear1", component_two="Gear2",
+                gears=("Gear1", "Gear2"))
+check("two gears jointed to each other ground neither — no frame is known",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+_e = _run_joint(component_one="Lid", component_two="Box")
+check("a joint with no gear in it grounds nothing — the base is the plan's call",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+check("  ...but says the assembly floats", "NOTHING IS GROUNDED" in _said(),
+      _said())
+# A GEAR PINNED TO THE ROOT CANNOT TURN — run 9's Gear1, filed first and
+# pinned by Fusion, read 0.0 whatever it was driven to. The joint frees the
+# GEAR, never a pinned base (that is the plan's call).
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), grounded=("Plate",), pinned=("Gear1",))
+check("a gear pinned to the root is FREED by its joint",
+      _e is None and not _JOINT_PRINTED[0][0].isGroundToParent
+      and "'Gear1' was pinned" in _said(), f"{_e} {_said()}")
+_e = _run_joint(component_one="Lid", component_two="Box", pinned=("Box",))
+check("  ...but a pinned part holding no gear is left pinned",
+      _e is None and _JOINT_PRINTED[0][1].isGroundToParent, f"{_e}")
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), all_occurrences=False)
+check("a design whose grounding cannot be read is left alone",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+
 for _motion in ("rigid", "revolute", "slider", "cylindrical", "ball"):
     check(f"  ...and `{_motion}` executes end to end",
           _run_joint(motion=_motion) is None, str(_run_joint(motion=_motion)))
@@ -5111,10 +5215,12 @@ section("make_component reports a grounding it could not apply")
 # An assembly whose base is not actually fixed drifts the moment a joint is
 # added, and it looks exactly like a joint placed wrongly. Swallowing the
 # failure would leave the run chasing the wrong thing.
-def _run_grounding(fails):
+def _run_grounding(fails, grounded="yes", pinned=False, pin_sticks=False):
     args = {**SAMPLE["make_component"], "body_names": "LidPlate",
-            "grounded": "yes", "offset_x_mm": 0, "offset_y_mm": 0,
+            "grounded": grounded, "offset_x_mm": 0, "offset_y_mm": 0,
             "offset_z_mm": 0}
+    _GROUNDING_MADE.clear()
+    made = _GROUNDING_MADE
     printed = []
 
     class Bodies:
@@ -5128,10 +5234,15 @@ def _run_grounding(fails):
             self.bRepBodies = _Stub()
             self.bRepBodies.count = 1
             self.component = _Stub()
+            # Fusion pins the FIRST part made in a design to the root.
+            object.__setattr__(self, "isGroundToParent", pinned)
+            made.append(self)
 
         def __setattr__(self, name, value):
             if name == "isGrounded" and fails:
                 raise RuntimeError("3 : cannot ground in this design state")
+            if name == "isGroundToParent" and pin_sticks:
+                return
             object.__setattr__(self, name, value)
 
     root = _Stub()
@@ -5148,6 +5259,9 @@ def _run_grounding(fails):
     return printed, None
 
 
+_GROUNDING_MADE = []
+
+
 _p, _e = _run_grounding(fails=False)
 check("a part that grounded says so", _e is None and any("GROUNDED" in ln
                                                          for ln in _p), f"{_p}")
@@ -5156,6 +5270,26 @@ check("a grounding that FAILED is raised, never swallowed",
       _e is not None and "could not be grounded" in str(_e), f"{_e}")
 check("  ...and says what goes wrong next if it is ignored",
       _e is not None and "floats" in str(_e), f"{_e}")
+
+# FUSION PINS THE FIRST PART MADE IN A DESIGN (`isGroundToParent`), measured
+# live on 2705.1.15. Run 9 filed Gear1 before its plate; that gear was pinned
+# and its joint read 0.0 whatever it was driven to. With the plate ungrounded
+# too, dragging the pinned gear swung the whole base round it.
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=True)
+check("a part not asked to be grounded is FREED from Fusion's first-part pin",
+      _e is None and _GROUNDING_MADE[0].isGroundToParent is False,
+      f"{_e} {_p}")
+check("  ...and says so", any("freed" in ln for ln in _p), f"{_p}")
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=False)
+check("  ...while a part that was never pinned is left alone, silently",
+      _e is None and not any("freed" in ln for ln in _p), f"{_e} {_p}")
+_p, _e = _run_grounding(fails=False, grounded="yes", pinned=True)
+check("  ...and a GROUNDED part keeps its pin",
+      _e is None and _GROUNDING_MADE[0].isGroundToParent is True, f"{_e}")
+_p, _e = _run_grounding(fails=False, grounded="no", pinned=True,
+                        pin_sticks=True)
+check("a pin that will not clear is RAISED, never left to lock a joint",
+      _e is not None and "pinned to the root" in str(_e), f"{_e}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -7701,7 +7835,27 @@ check("a labelled run_actions batch ticks its step for every element",
       "[x] 2." in _pb[1], "the batch call site")
 check("  ...and every element of the batch carries it, so one failing "
       "element does not lose the label",
-      _ob.unreached == [1, 3], f"{_ob.unreached}")
+      _ob.unreached == [3] and _ob.unlabelled == [1],
+      f"{_ob.unreached} {_ob.unlabelled}")
+
+# 20260923_190310: the builder filed four parts in one batch labelled step 4,
+# so steps 6, 8 and 10 of a 15-step plan carried no label while 11-15 did.
+# Reported as "never reached", that became the inspector's "the build stopped
+# after script 13" about a finished, working gear train — and a rebuild.
+_o9, _s9, _p9 = _drive([{**_S1, "plan_step": 1}, {**_S1, "plan_step": 3}, _DONE])
+check("a step the build went PAST is unlabelled, never 'never reached'",
+      _o9.unreached == [] and _o9.unlabelled == [2],
+      f"{_o9.unreached} {_o9.unlabelled}")
+_ctx9 = _types.SimpleNamespace(build_outcome=_o9, attempts=[_o9])
+check("  ...and a done build with only such a gap says nothing to the reviewer",
+      pipeline._build_outcome_block(_ctx9, "reviewer", "geometry") == "")
+_o9s = dataclasses.replace(_o9, ended="stalled", stall_reason="x")
+_blk9 = pipeline._build_outcome_block(
+    _types.SimpleNamespace(build_outcome=_o9s, attempts=[_o9s]), "reviewer",
+    "geometry")
+check("  ...and when the block does speak, the gap is named as unlabelled",
+      "Plan step(s) 2 carried no label" in _blk9 and "were never reached" not in _blk9,
+      _blk9)
 
 # ── what it is FOR: the reviewers, and the next build attempt ──────────────
 check("a done that reached only step 1 reports the other two",
@@ -8599,8 +8753,19 @@ check("  ...and every action with a note has it",
 # sent ONCE or twice a run, against that sheet's up-to-MAX_PHASE_BUILDER_STEPS
 # times, so the notes are affordable here in a way slot detail is not. Raised
 # from 8,000 to 26,000 on 2026-09-12 for the notes, deliberately and with two
-# live verdicts behind it — not to fit prose.
-check("  ...and it stays within the gate's budget", len(_RV) < 26_000,
+# live verdicts behind it — not to fit prose. Raised to 27,000 on 2026-09-23
+# for two new ACTIONS (spur_gear, motion_link) rather than longer notes: the
+# view is unscoped, so every action added lands here, and the gate has to see
+# them to stop inventing actions for gears.
+# 28,000 on the same day for the third, gear_train, which is the action a
+# reviewer must know exists before it can stop prescribing gears piecemeal.
+# 29,000 on 2026-09-24 for the fourth, stack_gear: a double gear is something
+# a reviewer would otherwise tell the planner to fake with two [spur_gear]
+# steps at one centre, which the gear-placement check refuses.
+# 30,000 the same day for the fifth, assemble_gears: without it a reviewer
+# has no way to say "build the housing and the crank, then make it move", and
+# would send a full design back to gear_train, which files everything at once.
+check("  ...and it stays within the gate's budget", len(_RV) < 30_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")
@@ -8628,12 +8793,32 @@ class _DelBody:
         self._refuses = refuses
         self._survives = survives
 
-    def deleteMe(self):
+    def _remove(self):
         if self._refuses:
             return False
         if not self._survives:
             self._root._bodies.remove(self)
         return True
+
+    def deleteMe(self):
+        # deleteMe() deletes the FEATURE that made the body, so in a history
+        # every later feature that joined into it recomputes without it —
+        # which is what renamed a gear train's axles 'Body4'/'Body5' live.
+        self._root.calls.append("deleteMe")
+        ok = self._remove()
+        if ok and self._root.recompute:
+            for i, other in enumerate(self._root._bodies):
+                other.name = f"Body{i + 4}"
+        return ok
+
+
+class _DelRemoveFeatures:
+    def __init__(self, root):
+        self._root = root
+
+    def add(self, body):
+        self._root.calls.append("remove")
+        return object() if body._remove() else None
 
 
 class _DelBodies:
@@ -8652,9 +8837,14 @@ class _DelBodies:
 
 
 class _DelRoot:
-    def __init__(self, names, refuses=(), survives=(), occurrences=()):
+    def __init__(self, names, refuses=(), survives=(), occurrences=(),
+                 recompute=False):
         self._bodies = []
+        self.calls = []
+        self.recompute = recompute
         self.bRepBodies = _DelBodies(self)
+        self.features = types.SimpleNamespace(
+            removeFeatures=_DelRemoveFeatures(self))
         for n in names:
             self._bodies.append(
                 _DelBody(n, self, n in refuses, n in survives))
@@ -8671,20 +8861,26 @@ class _DelOcc:
         self.bRepBodies = [_DelBody(n, None) for n in body_names]
 
 
-def _run_delete(root, body_names):
+_DEL_ADSK = types.SimpleNamespace(fusion=types.SimpleNamespace(
+    DesignTypes=types.SimpleNamespace(ParametricDesignType=1,
+                                      DirectDesignType=0)))
+
+
+def _run_delete(root, body_names, parametric=True):
     """Execute the REAL rendered template; return what it printed."""
     src = fusion_actions.render(fusion_actions.get("delete_bodies"),
                                 {"body_names": body_names})
     printed = []
-    scope = {"root": root,
+    scope = {"root": root, "adsk": _DEL_ADSK,
+             "design": types.SimpleNamespace(designType=1 if parametric else 0),
              "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
     exec(compile(src, "<delete_bodies>", "exec"), scope)
     return printed
 
 
-def _delete_refusal(root, body_names):
+def _delete_refusal(root, body_names, parametric=True):
     try:
-        _run_delete(root, body_names)
+        _run_delete(root, body_names, parametric)
     except ValueError as exc:
         return str(exc)
     return ""
@@ -8762,7 +8958,6 @@ class _GreedyRoot(_DelRoot):
 
 
 _root = _DelRoot(["A", "B", "C"])
-_orig = _root._bodies[0].deleteMe
 
 
 def _greedy():
@@ -8770,10 +8965,35 @@ def _greedy():
     return True
 
 
-_root._bodies[0].deleteMe = _greedy
+_root._bodies[0]._remove = _greedy
 _msg = _delete_refusal(_root, ["A"])
 check("REPORTS a delete that took other bodies with it",
       "something other than the named bodies changed" in _msg, _msg)
+
+# IN A PARAMETRIC DESIGN THE BODY GOES BY A REMOVE FEATURE, NEVER deleteMe().
+# Measured live on Fusion 2705.1.15: deleteMe() on a gear-train plate deleted
+# the feature that made it, and the two axles that had been JOINED into it
+# recomputed as loose bodies named 'Body4' and 'Body5' — in either delete
+# order. A Remove feature leaves the history, and every name, alone.
+_root = _DelRoot(["Plate", "Gear1", "Gear2", "Keep"], recompute=True)
+_msg = _delete_refusal(_root, ["Plate", "Gear1", "Gear2"])
+check("a parametric delete goes by removeFeatures, never deleteMe()",
+      _root.calls == ["remove"] * 3 and not _msg, f"{_root.calls} {_msg}")
+check("  ...so the body left behind keeps its own name",
+      _root.names == ["Keep"], f"left {_root.names}")
+_root = _DelRoot(["A", "B"])
+_run_delete(_root, ["A"], parametric=False)
+check("a DIRECT design (no history to recompute) still uses deleteMe()",
+      _root.calls == ["deleteMe"] and _root.names == ["B"],
+      f"{_root.calls} {_root.names}")
+
+# A SURVIVOR RENAMED BY THE DELETE IS REPORTED, count or no count — the live
+# failure left the count right for one delete and the names all wrong.
+_root = _DelRoot(["A", "B", "C"], recompute=True)
+_msg = _delete_refusal(_root, ["A"], parametric=False)
+check("REPORTS a delete that renamed the bodies it left",
+      "something other than the named bodies changed" in _msg
+      and "Body" in _msg, _msg)
 
 # THE SHAPE THE AGENT ACTUALLY SENDS. A JSON array is what a model emits for a
 # plural field, and 23 logged steps died on the comma-string-only reading.
@@ -8799,4 +9019,1043 @@ check("  ...and the scanner would SEE one",
       [n for n in ast.walk(ast.parse("while c.count > 0:\n    c.item(0).x()\n"))
        if isinstance(n, ast.While)])
 
-raise SystemExit(report(min_checks=1037))
+
+section("spur_gear — the tooth geometry, executed without Fusion")
+# The outline and the mesh phase are plain arithmetic inlined into the
+# template, so they are EXECUTED here — the same text the template carries —
+# rather than re-derived. What Fusion adds is only the extrude, and the
+# template asserts the extrude against this outline's own area.
+_gns: dict = {"math": math}
+exec(fusion_actions.GEAR_OUTLINE_FN + fusion_actions.GEAR_PHASE_FN, _gns)
+_outline, _shoelace, _mesh_phase = (_gns["_gear_outline"], _gns["_shoelace"],
+                                    _gns["_mesh_phase"])
+
+
+def _simple(pts):
+    """True when no two non-adjacent edges of the closed polygon cross."""
+    n = len(pts)
+    edges = [(pts[i], pts[(i + 1) % n]) for i in range(n)]
+
+    def orient(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return 0 if abs(v) < 1e-12 else (1 if v > 0 else -1)
+    for i in range(n):
+        # only nearby edges can cross on a star-shaped gear, but check a
+        # window wide enough to span a whole tooth either side
+        for j in range(i + 2, min(n, i + 60)):
+            if i == 0 and j == n - 1:
+                continue
+            (p1, p2), (p3, p4) = edges[i], edges[j]
+            if (orient(p1, p2, p3) != orient(p1, p2, p4)
+                    and orient(p3, p4, p1) != orient(p3, p4, p2)):
+                return False
+    return True
+
+
+def _inside(pt, poly):
+    x, y = pt
+    inside = False
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % len(poly)]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            inside = not inside
+    return inside
+
+
+for _z in (10, 12, 15, 20, 30, 45, 80):
+    _pts, (_rp, _rb, _ra, _rf) = _outline(2.0, _z, 20.0, 0.15, 7.0, 3.0, -4.0)
+    check(f"a {_z}-tooth outline is one simple loop", _pts is not None
+          and _simple(_pts), f"{len(_pts or [])} points")
+    _radii = [math.hypot(x - 3.0, y + 4.0) for x, y in (_pts or [(0, 0)])]
+    check("  ...reaching exactly the tip and root radii",
+          abs(max(_radii) - _ra) < 1e-9 and abs(min(_radii) - _rf) < 1e-9,
+          f"{min(_radii):.4f}..{max(_radii):.4f} vs {_rf}..{_ra}")
+    check("  ...with an area between the root and tip circles",
+          math.pi * _rf ** 2 < _shoelace(_pts) < math.pi * _ra ** 2)
+check("teeth that would come to a point are refused, not built",
+      _outline(2.0, 10, 20.0, 1.9, 0.0, 0.0, 0.0)[0] is None)
+
+
+def _meshes(z1, z2, theta, turn1, phase1=5.0, flip=False, shift=0.0):
+    """Do two gears built as `spur_gear` builds them share any area?
+
+    Point-in-polygon both ways over every vertex: a collision puts some tooth
+    vertex inside the other outline. The second gear is turned OPPOSITE to the
+    first by the tooth ratio — or the SAME way when *flip* — which is the
+    physics the motion link must reproduce.
+    """
+    m, a = 2.0, 2.0 * (z1 + z2) / 2.0
+    c2 = (a * math.cos(math.radians(theta)), a * math.sin(math.radians(theta)))
+    ph2 = _mesh_phase(theta, phase1, z1, z2) + shift
+    turn2 = (1 if flip else -1) * turn1 * z1 / z2
+    g1 = _outline(m, z1, 20.0, 0.15, phase1 + turn1, 0.0, 0.0)[0]
+    g2 = _outline(m, z2, 20.0, 0.15, ph2 + turn2, c2[0], c2[1])[0]
+    return not (any(_inside(p, g2) for p in g1)
+                or any(_inside(p, g1) for p in g2))
+
+
+_turns = (0.0, 2.0, 4.5, 7.0, 9.0, 13.0, 31.0)
+for _z1, _z2, _th in ((20, 30, 0.0), (30, 15, 60.0), (17, 23, 137.0),
+                      (12, 40, -80.0)):
+    check(f"{_z1}:{_z2} at {_th} deg meshes clear through a turn",
+          all(_meshes(_z1, _z2, _th, t) for t in _turns),
+          [t for t in _turns if not _meshes(_z1, _z2, _th, t)])
+    # THE DISCRIMINATING HALF: the same pair half a tooth out of phase, and the
+    # same pair turned the wrong way, must collide — or `_meshes` is blind and
+    # the passes above say nothing.
+    check("  ...and collides half a tooth out of phase",
+          not _meshes(_z1, _z2, _th, 0.0, shift=180.0 / _z2))
+    check("  ...and collides turned the SAME way",
+          not all(_meshes(_z1, _z2, _th, t, flip=True) for t in _turns))
+
+section("spur_gear refuses what cannot be a gear before touching Fusion")
+
+
+def _gear_refusal(**extra):
+    args = {"body_name": "G", "module_mm": 2, "teeth": 20, "thickness_mm": 6}
+    args.update(extra)
+    try:
+        exec(fusion_actions.render(fusion_actions.get("spur_gear"), args),
+             {"math": math, "root": None})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:          # reached Fusion: nothing was refused
+        return f"REACHED FUSION: {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+check("a fractional tooth count is refused",
+      "whole number" in _gear_refusal(teeth=20.5))
+check("  ...and too few teeth", "10 to 200" in _gear_refusal(teeth=8))
+check("a pressure angle nobody meshes with is refused",
+      "14.5-25" in _gear_refusal(pressure_angle_deg=30))
+check("backlash past a quarter module is refused",
+      "quarter of the module" in _gear_refusal(backlash_mm=0.8))
+check("  ...and a sound gear gets as far as Fusion",
+      _gear_refusal().startswith("REACHED FUSION"))
+
+section("the gear train's gate check")
+_train = ["1. [extrude_rectangle] 'Plate' 150 x 130 x 4",
+          "2. [spur_gear] 'G1' 20 teeth, axle_into 'Plate'",
+          "3. [spur_gear] 'G2' 30 teeth, mesh_with 'G1'",
+          "4. [spur_gear] 'G3' 15 teeth, mesh_with 'G2'",
+          "5. [make_component] 'Frame' grounded",
+          "6. [make_component] 'Gear1'", "7. [make_component] 'Gear2'",
+          "8. [make_component] 'Gear3'",
+          "9. [joint] 'J1' revolute at_gear 'G1'",
+          "10. [joint] 'J2' revolute at_gear 'G2'",
+          "11. [joint] 'J3' revolute at_gear 'G3'",
+          "12. [motion_link] 'Mesh12' J1 to J2",
+          "13. [motion_link] 'Mesh23' J2 to J3"]
+check("a complete COMPOSED train carries only the [gear_train] pointer", [
+    f.text[:38] for f in design_checks._gear_train_findings({"steps": _train})]
+    == ["steps 2-4 compose a gear train by hand"],
+    [f.text[:60] for f in design_checks._gear_train_findings({"steps": _train})])
+
+# 20260923_185027: fifteen composed gear plans on record, each with a
+# different piece wrong, and the counts below taught each planner to compose
+# MORE. A train on one frame is ONE [gear_train] step.
+_ct = design_checks._gear_train_findings({"steps": _train})
+check("a train composed on one frame is BLOCKED toward [gear_train]",
+      _ct and _ct[0].blocking and "ONE [gear_train] step" in _ct[0].text
+      and "'Plate'" in _ct[0].text, [f.text[:80] for f in _ct])
+check("  ...and so is one whose gears are linked but not mesh_with'd", any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("mesh_with", "at") for ln in _train]})))
+check("  ...'axle_into the plate' names the plate, not 'the'", any(
+    "axled into 'plate'" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "axle_into the plate")
+                   for ln in _train]})))
+check("  ...and 'axle fused into' is read as axle_into — 20260923_190310", any(
+    "axled into 'BasePlate'" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "axle fused into 'BasePlate'")
+                   for ln in _train]})))
+check("  ...a gear_train note never says frame_body is only for a fixed plate",
+      "only for a plate whose size the brief fixes"
+      not in fusion_actions.get("gear_train").planner_note
+      and "never a reason to compose" in fusion_actions.get("gear_train").planner_note)
+check("  ...but gears axled into two different frames are silent", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:1] + [
+            "2. [spur_gear] 'G1' 20 teeth, axle_into 'Plate'",
+            "3. [spur_gear] 'G2' 30 teeth, mesh_with 'G1', axle_into 'Arm'"]})))
+check("  ...and so are gears that neither mesh nor link", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("mesh_with", "at") for ln in _train[:5]]})))
+check("  ...and a plan with the [gear_train] step itself", not any(
+    "compose a gear train" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train + ["14. [gear_train] teeth 20,30,15"]})))
+check("  ...and it reaches check_plan as a blocking finding", any(
+    f.blocking and "compose a gear train" in f.text
+    for f in design_checks.check_plan({"steps": _train})))
+check("  ...and is not taken for a lid with nothing to turn on",
+      not design_checks._pivot_findings({"steps": _train}),
+      "a gear turns on the axle spur_gear builds")
+check("a missing link is reported", any(
+    "ties 1 [motion_link]" in f.text
+    for f in design_checks._gear_train_findings({"steps": _train[:12]})))
+check("  ...and a step that only CITES one does not count as one", any(
+    "ties 1 [motion_link]" in f.text for f in
+    design_checks._gear_train_findings({"steps": _train[:12] + [
+        "13. [joint_limit] 'J1' (no [motion_link] needed here)"]})))
+check("a gear with no joint is reported", any(
+    "states 2 [joint]" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:10] + _train[11:]})))
+check("a link before its joints is reported", any(
+    "before two [joint]" in f.text for f in design_checks._gear_train_findings(
+        {"steps": _train[:9] + [_train[11]] + _train[9:11] + [_train[12]]})))
+_hand = [ln.replace("mesh_with 'G1'", "at (50, 0)") for ln in _train]
+check("a linked gear placed by hand is BLOCKED", any(
+    f.blocking and "without mesh_with" in f.text
+    for f in design_checks._gear_train_findings({"steps": _hand})))
+check("  ...but not when nothing links the gears",
+      not any("without mesh_with" in f.text
+              for f in design_checks._gear_train_findings(
+                  {"steps": [ln for ln in _hand if "motion_link" not in ln]})))
+check("a train whose frame is not grounded is noted", any(
+    "grounds a part" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace(" grounded", "") for ln in _train]})))
+check("one gear alone is silent", not design_checks._gear_train_findings(
+    {"steps": _train[:2]}))
+check("a gear train's loose gears are not blocked mid-build", not [
+    f for f in design_checks._body_count_findings(
+        [{"name": n} for n in ("Plate", "G1", "G2", "G3")],
+        {"steps": [ln.replace("'Frame'", "Frame") for ln in _train]}, {})
+    if f.blocking], "the gears are filed as parts after they are all built")
+check("the check is WIRED into check_plan", any(
+    "motion_link" in f.text for f in design_checks.check_plan(
+        {"steps": _train[:12]})))
+
+
+section("a spec that lists gears gets [spur_gear] steps — 20260923_135157")
+# The first live gear train: the spec listed three gears, the plan revolved
+# three plain cylinders and JOINED them into the plate, and the gate passed it.
+_gear_spec = {"features": [{"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "gear", "teeth": 20, "module_mm": 1.5},
+                           {"type": "hole", "diameter_mm": 4.2}]}
+_disc_plan = {"steps": [
+    "1. [extrude_rectangle] Plate 110 x 40 x 5 -> 'Plate'",
+    "2. [revolve_profile] a gear of radius 15 at x -30 -> 'Gear1'",
+    "3. [combine] Join 'Gear1' into 'Plate'",
+    "4. [hole] axle clearance holes, clearance 0.35 per side"]}
+_found = design_checks._gear_feature_findings(_disc_plan, _gear_spec)
+check("gears built as discs are BLOCKED", _found and _found[0].blocking
+      and "lists 3 gear(s) and the plan builds 0" in _found[0].text,
+      [f.text[:80] for f in _found])
+check("  ...and so is a plan one gear short", design_checks._gear_feature_findings(
+    {"steps": _train[:3]}, _gear_spec))
+check("  ...while three [spur_gear] steps are silent",
+      not design_checks._gear_feature_findings({"steps": _train}, _gear_spec))
+check("  ...and a spec with no gear feature is silent",
+      not design_checks._gear_feature_findings(
+          _disc_plan, {"features": [{"type": "hole"}, {"type": "gearbox mount"}]}))
+check("  ...and a step that only CITES [spur_gear] is not one", design_checks.
+      _gear_feature_findings({"steps": [
+          "1. [revolve_profile] a disc, not a [spur_gear]"] * 3}, _gear_spec))
+check("the gear count is WIRED into check_plan", any(
+    "[spur_gear]" in f.text and f.blocking
+    for f in design_checks.check_plan(_disc_plan, _gear_spec)))
+
+
+section("the spec is checked against the brief — 20260923_182347")
+# The brief said three meshing spur gears; requirementsAgent listed FOUR gear
+# features and a 148 x 12 mm plate under gears up to 63 mm across. The gate then
+# BLOCKED the planner for building the three the user asked for, and the
+# reviewer told it to shrink its correctly sized plate to 12 mm.
+_BRIEF7 = ("Design a gear train of three meshing spur gears on a base plate, "
+           "so that turning the first gear turns the other two.")
+check("the brief's own count is read", design_checks.brief_gear_count(_BRIEF7) == 3)
+check("  ...and a digit count", design_checks.brief_gear_count("make 4 gears") == 4)
+check("  ...but a tooth count is not a gear count",
+      design_checks.brief_gear_count("a 20 teeth gear on a 2 mm module gear") is None)
+check("  ...and two different counts are no count",
+      design_checks.brief_gear_count("two gears and three gears") is None)
+check("  ...even with no 'and' between them to stop the adjectives",
+      design_checks.brief_gear_count("two gears driving four gears") is None)
+_spec7 = {"part": "Base plate with three meshing spur gears in a line",
+          "dimensions_mm": {"length": 148, "width": 12, "thickness": 4},
+          "features": [{"type": "gear", "teeth": t, "module_mm": 1.5}
+                       for t in (20, 30, 30, 40)]}
+_sf = design_checks.spec_findings(_spec7, _BRIEF7)
+check("run 7's spec is refused on both counts, blocking",
+      len(_sf) == 2 and all(f.blocking for f in _sf)
+      and "asks for 3 gear(s)" in _sf[0].text and "12 mm across" in _sf[1].text,
+      [f.text[:70] for f in _sf])
+check("  ...the plate finding names the tip circle it must span",
+      "63 mm" in _sf[1].text)
+_good7 = {"part": "Gear train on a base plate",
+          "dimensions_mm": {"length": 160, "width": 75, "thickness": 4},
+          "features": [{"type": "gear", "teeth": t, "module_mm": 1.5}
+                       for t in (20, 30, 40)]}
+check("  ...a spec that agrees with the brief and spans its gears is silent",
+      not design_checks.spec_findings(_good7, _BRIEF7))
+check("  ...a plate just wider than the biggest tip circle is silent",
+      not design_checks.spec_findings(
+          dict(_good7, dimensions_mm={"length": 160, "width": 63.5}), _BRIEF7))
+check("  ...a gear spec with no frame word is silent on the plate",
+      not design_checks.spec_findings(
+          {"part": "a spur gear", "dimensions_mm": {"length": 5, "width": 5},
+           "features": [{"type": "gear", "teeth": 40, "module_mm": 2}]}, "a gear"))
+check("  ...and a spec with no gears says nothing",
+      not design_checks.spec_findings(
+          {"part": "a plate", "dimensions_mm": {"length": 5, "width": 5},
+           "features": []}, "three holes in a plate"))
+_w8 = {"part": "Base plate with three meshing spur gears",
+       "dimensions_mm": {"length": 134, "width": 20, "thickness": 4},
+       "features": [{"type": "gear", "teeth": t, "module_mm": 2} for t in (15, 30, 15)],
+       "assumptions": ["plate width (Y dimension) assumed 20 mm to accommodate "
+                       "gear face width and clearance"]}
+_wf = design_checks.widen_frame(_w8, _BRIEF7)
+check("20260923_185027's respec (20 mm under a 64 mm gear) is widened, not refused",
+      _wf and _wf[0]["dimensions_mm"] == {"length": 134, "width": 74.0, "thickness": 4},
+      _wf and _wf[0]["dimensions_mm"])
+check("  ...the correction is written into the spec's assumptions",
+      _wf and "raised to 74 mm" in _wf[0]["assumptions"][-1] and _wf[1] in _wf[0]["assumptions"])
+check("  ...the original spec is not mutated", _w8["dimensions_mm"]["width"] == 20)
+check("  ...and the widened spec passes the check it failed",
+      not design_checks.spec_findings(_wf[0], _BRIEF7))
+check("  ...but a size the USER gave is theirs, and is left alone",
+      design_checks.widen_frame(_w8, "three gears on a 134 x 20 mm plate") is None)
+check("  ...and a frame already wide enough is left alone",
+      design_checks.widen_frame(_good7, _BRIEF7) is None)
+check("  ...and so is a gear spec with no frame",
+      design_checks.widen_frame(dict(_w8, part="three gears"), "three gears") is None)
+_three = [s for s in _train if "[spur_gear]" in s]
+check("the gate takes the USER's count over the spec's list",
+      not design_checks._gear_feature_findings(
+          {"steps": _train}, _spec7, "three meshing spur gears"),
+      "the planner built what the user asked for and was blocked for it")
+check("  ...and still blocks a plan short of the user's count",
+      design_checks._gear_feature_findings(
+          {"steps": _train[:3]}, _spec7, "three meshing spur gears"))
+check("  ...and check_plan passes the brief through", not any(
+    "gear(s)" in f.text for f in design_checks.check_plan(
+        {"steps": _train}, _spec7, brief=_BRIEF7)))
+
+import json as _json7                                    # noqa: E402
+import pipeline as _pl7                                  # noqa: E402
+_bad_spec = {"thought": "s", "tool": "requirements", "spec": _spec7}
+_good_spec = {"thought": "s", "tool": "requirements", "spec": _good7}
+
+
+def _req_script(replies):
+    seen = []
+
+    def _decide(agent, prompt, image_path=None, status=""):
+        seen.append(prompt)
+        reply = replies[min(len(seen) - 1, len(replies) - 1)]
+        return _pl7.parse_agent_output(_json7.dumps(reply), agent)
+    return _decide, seen
+
+
+_saved_gad = _pl7.get_agent_decision
+try:
+    _pl7.get_agent_decision, _seen7 = _req_script([_bad_spec, _good_spec])
+    _ctx7 = _pl7.PipelineContext(brief=_BRIEF7)
+    _pl7.stage_requirements(_ctx7)
+    check("the REAL requirements stage hands a provably wrong spec back once",
+          len(_seen7) == 2 and _ctx7.requirements == _good7, len(_seen7))
+    check("  ...and the second prompt carries the findings",
+          "THE HARNESS CHECKED YOUR LAST SPEC" in _seen7[1]
+          and "asks for 3 gear(s)" in _seen7[1]
+          and "THE HARNESS CHECKED" not in _seen7[0])
+    _pl7.get_agent_decision, _seen7 = _req_script([_bad_spec])
+    _ctx7 = _pl7.PipelineContext(brief=_BRIEF7)
+    _pl7.stage_requirements(_ctx7)
+    check("  ...once: a second miss goes on to the gate rather than looping",
+          len(_seen7) == 1 + _pl7.MAX_SPEC_REVISIONS, len(_seen7))
+    check("  ...and the plate it could not get fixed is widened by the harness",
+          _ctx7.requirements["dimensions_mm"]["width"] == 73.0
+          and "raised to 73 mm by the harness" in _ctx7.requirements["assumptions"][-1],
+          _ctx7.requirements["dimensions_mm"])
+    _pl7.get_agent_decision, _seen7 = _req_script([_good_spec])
+    _pl7.stage_requirements(_pl7.PipelineContext(brief=_BRIEF7))
+    check("  ...and a good spec costs no extra call", len(_seen7) == 1)
+finally:
+    _pl7.get_agent_decision = _saved_gad
+
+import pipeline as _pl                                  # noqa: E402
+check("a plan whose steps arrive as objects gets its markers back",
+      _pl._step_strings([{"text": "2. Extrude a plate", "tool": "extrude_rectangle"},
+                         "3. [hole] x"])
+      == ["2. [extrude_rectangle] Extrude a plate", "3. [hole] x"])
+check("  ...and a marker the text already carries is not doubled",
+      _pl._step_strings([{"text": "4. [combine] y", "tool": "combine"}])
+      == ["4. [combine] y"])
+check("  ...and stage_plan runs every plan through it",
+      "_step_strings(decision[\"steps\"])" in (ROOT / "pipeline.py").read_text())
+check("a size spelled out with its unit is a number",
+      design_checks._HAS_NUMBER.search("Ten\u202fmm end margins"))
+check("  ...and a counting word without one is not",
+      not design_checks._HAS_NUMBER.search("one considered detail"))
+
+
+section("the state the inspector reads about an assembly — 20260923_140617")
+_pt = llm.format_state_for_prompt({"sketches": [
+    {"name": "J1 point", "plane": "XY", "profile_count": 0, "curve_count": 0,
+     "open_ends": 0}]})
+check("a joint's point-only sketch is not called broken",
+      "enclose nothing" not in _pt, _pt)
+check("  ...while a sketch of closed CURVES with no profile still is",
+      "enclose nothing" in llm.format_state_for_prompt({"sketches": [
+          {"name": "S", "plane": "XY", "profile_count": 0, "curve_count": 4,
+           "open_ends": 0}]}))
+_float = llm.format_state_for_prompt({"components": [
+    {"name": "Frame:1", "body_count": 1, "is_grounded": False},
+    {"name": "Gear1:1", "body_count": 1, "is_grounded": False}]})
+check("an assembly with nothing grounded says it floats",
+      "NO PART IS GROUNDED" in _float, _float)
+check("  ...but not when one part is grounded",
+      "NO PART IS GROUNDED" not in llm.format_state_for_prompt(
+          {"components": [{"name": "Frame:1", "is_grounded": True},
+                          {"name": "Gear1:1", "is_grounded": False}]}))
+check("  ...nor when the bridge cannot say",
+      "NO PART IS GROUNDED" not in llm.format_state_for_prompt(
+          {"components": [{"name": "Frame:1"}, {"name": "Gear1:1"}]}))
+check("a motion link states its values with their unit, not in radians",
+      'createByString(f"{_v1:.10g} {k1[2]}")' in _safe_render("motion_link"))
+
+
+section("motion_link: a stuck JOINT is not a broken LINK — 20260923_190310")
+# Its rebuild jointed a gear that would not turn at all: set to 0.1745 the
+# joint read back 0.0, with or without a link. The drive check then said
+# "the link does not carry the motion", and the builder resent the link four
+# times. The template is EXECUTED here, on explicit values so no gear stub is
+# needed: joints whose value a link carries (or not), and one that ignores
+# being driven.
+
+
+class _MLMotion:
+    jointType = 1
+
+    def __init__(self, root, name, stuck):
+        self._root, self._name, self._stuck, self._v = root, name, stuck, 0.0
+
+    @property
+    def rotationValue(self):
+        return self._v
+
+    @rotationValue.setter
+    def rotationValue(self, v):
+        if self._stuck:
+            return
+        self._v = v
+        for ln in self._root._links:
+            if ln.j1 is self and ln.carries:
+                ln.j2._v = v * ln.ratio * (-1 if ln.isReversed else 1)
+
+
+class _MLGearBody:
+    """A gear body carrying one stamp group per level, as spur_gear and
+    stack_gear write them."""
+
+    def __init__(self, name, levels):
+        self.name = name
+        groups = {}
+        for i, lv in enumerate(levels):
+            grp = "athena_gear" if i == 0 else f"athena_gear_{i + 1}"
+            for key, val in lv.items():
+                groups[(grp, key)] = types.SimpleNamespace(value=repr(val))
+        self.attributes = types.SimpleNamespace(
+            itemByName=lambda g, k: groups.get((g, k)))
+
+
+def _ml_level(teeth, cx, z_lo, module=2.0):
+    return {"module": module, "teeth": teeth, "cx": cx, "cy": 0.0,
+            "phase_deg": 0.0, "pressure_angle_deg": 20.0, "z_lo": z_lo,
+            "z_hi": z_lo + 6.0}
+
+
+class _MLJoint:
+    def __init__(self, root, name, stuck=False, gear=None):
+        self.name = name
+        self.jointMotion = _MLMotion(root, name, stuck)
+        self.occurrenceOne = self.occurrenceTwo = None
+        if gear is not None:
+            self.occurrenceOne = types.SimpleNamespace(bRepBodies=[gear])
+            self.occurrenceTwo = types.SimpleNamespace(bRepBodies=[])
+
+
+class _MLLinks:
+    def __init__(self, root):
+        self._root = root
+
+    @property
+    def count(self):
+        return len(self._root._links)
+
+    def itemByName(self, n):
+        return None
+
+    def createInput(self, j1, j2):
+        return types.SimpleNamespace(j1=j1.jointMotion, j2=j2.jointMotion)
+
+    def add(self, inp):
+        v1 = float(inp.valueOne.split()[0])
+        v2 = float(inp.valueTwo.split()[0])
+        ln = types.SimpleNamespace(j1=inp.j1, j2=inp.j2, ratio=v2 / v1,
+                                   isReversed=inp.isReversed, name="",
+                                   carries=self._root._carries)
+        self._root._links.append(ln)
+        return ln
+
+
+def _ml_run(stuck=False, carries=True, gears=None, values=True):
+    root = types.SimpleNamespace(_links=[], _carries=carries)
+    g1, g2 = gears if gears else (None, None)
+    root.joints = [_MLJoint(root, "J1", stuck, g1), _MLJoint(root, "J2", False, g2)]
+    root.motionLinks = _MLLinks(root)
+    root.allOccurrences = []
+    root.bRepBodies = []
+    adsk_ = types.SimpleNamespace(
+        fusion=types.SimpleNamespace(
+            JointMotionTypes=types.SimpleNamespace(
+                RevoluteJointRotateMotionType=1, SliderJointSlideMotionType=2),
+            TemporaryBRepManager=types.SimpleNamespace(get=lambda: adsk_tbm),
+            BooleanTypes=types.SimpleNamespace(IntersectionBooleanType=1)),
+        core=types.SimpleNamespace(ValueInput=types.SimpleNamespace(
+            createByString=lambda s: s)))
+    args = {"link_name": "L", "joint_one": "J1", "joint_two": "J2"}
+    if values:
+        args.update(value_one=360, value_two=180)
+    src = fusion_actions.render(fusion_actions.get("motion_link"), args)
+    _tmp = types.SimpleNamespace(volume=0.0)
+    adsk_tbm = types.SimpleNamespace(
+        copy=lambda b: types.SimpleNamespace(volume=0.0),
+        booleanOperation=lambda a, b, op: None)
+    out = []
+    try:
+        exec(compile(src, "<motion_link>", "exec"),
+             {"root": root, "adsk": adsk_, "math": math,
+              "print": lambda *a: out.append(" ".join(map(str, a)))})
+    except ValueError as exc:
+        return "RAISED " + str(exc)
+    return " ".join(out)
+
+
+_ok = _ml_run()
+check("a link that carries the motion is added and passes its drive check",
+      "motion link 'L'" in _ok, _ok)
+_stuck = _ml_run(stuck=True)
+check("a joint that ignores being driven is reported as a STUCK JOINT",
+      "did not turn when driven" in _stuck and "JOINT is stuck" in _stuck,
+      _stuck)
+check("  ...never as a link that does not carry the motion",
+      "does not carry the motion" not in _stuck, _stuck)
+# A DOUBLE GEAR MESHES ON ONE LEVEL. The link reads every level on each joint
+# and ties the pair that shares a height at m(z1 + z2)/2 — here the 15-tooth
+# pinion on J1 and the double's LOWER 40-tooth wheel, 55 mm apart — so the
+# ratio is 15/40, not the upper level's 15/15.
+_dbl_ok = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 4.5)]),
+    _MLGearBody("D", [_ml_level(40, 55.0, 4.5), _ml_level(15, 55.0, 12.0)])))
+check("a link to a double gear ties the level at the pinion's height",
+      "'J2' 135 deg" in _dbl_ok, _dbl_ok)
+_dbl_up = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 12.0)]),
+    _MLGearBody("D", [_ml_level(40, 30.0, 4.5), _ml_level(15, 30.0, 12.0)])))
+check("  ...and the UPPER level when that is where the pinion sits",
+      "'J2' 360 deg" in _dbl_up, _dbl_up)
+_dbl_miss = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 20.0)]),
+    _MLGearBody("D", [_ml_level(40, 55.0, 4.5), _ml_level(15, 55.0, 12.0)])))
+check("  ...and refuses a pinion at the right distance but no level's height",
+      "do not mesh" in _dbl_miss, _dbl_miss)
+_dbl_far = _ml_run(values=False, gears=(
+    _MLGearBody("P", [_ml_level(15, 0.0, 4.5)]),
+    _MLGearBody("D", [_ml_level(40, 70.0, 4.5), _ml_level(15, 70.0, 12.0)])))
+check("  ...and a level at the right height but not the meshing distance",
+      "do not mesh" in _dbl_far, _dbl_far)
+_dbl_two = _ml_run(values=False, gears=(
+    _MLGearBody("A", [_ml_level(40, 0.0, 4.5), _ml_level(15, 0.0, 12.0)]),
+    _MLGearBody("B", [_ml_level(15, 55.0, 4.5), _ml_level(40, 55.0, 12.0)])))
+check("two doubles meshing on BOTH levels are refused as locked",
+      "mesh on 2 levels" in _dbl_two, _dbl_two)
+
+
+def _placed(other_levels, **gear):
+    """Run spur_gear's PLACEMENT check — which runs before any Fusion geometry
+    is made — against one stamped gear already built; return what it said."""
+    other = _MLGearBody("Wheel", other_levels)
+    bodies = [other]
+    root = types.SimpleNamespace(bRepBodies=_PlacedBodies(bodies),
+                                 allOccurrences=[])
+    src = fusion_actions.render(fusion_actions.get("spur_gear"), {
+        "body_name": "Pinion", "module_mm": 2, "thickness_mm": 6, **gear})
+    try:
+        exec(compile(src, "<spur_gear>", "exec"),
+             {"root": root, "math": math, "print": lambda *a: None})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:                                  # noqa: BLE001
+        return f"REACHED FUSION {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+class _PlacedBodies(list):
+    def itemByName(self, n):
+        return next((b for b in self if b.name == n), None)
+
+
+# A GEAR ON ANOTHER GEAR'S AXLE AT THE SAME HEIGHT is a double gear written the
+# wrong way — 20260924_144340's builder did it and was told to use mesh_with.
+_same_axle = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=0.0,
+                     center_y_mm=0.0, base_z_mm=4.5)
+check("a gear on another's axle at its height is pointed at stack_gear",
+      "stack_gear" in _same_axle and "mesh_with" not in _same_axle,
+      _same_axle)
+_beside = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=40.0,
+                  center_y_mm=0.0, base_z_mm=4.5)
+check("  ...while one merely too close still gets the mesh_with advice",
+      "mesh_with" in _beside and "stack_gear" not in _beside, _beside)
+_above = _placed([_ml_level(40, 0.0, 4.5)], teeth=15, center_x_mm=0.0,
+                 center_y_mm=0.0, base_z_mm=12.0)
+check("  ...and one on the same axle at ANOTHER height is not refused here",
+      "stack_gear" not in _above and "run into" not in _above, _above)
+
+_slip = _ml_run(carries=False)
+check("a joint that turns while the link carries nothing is still the link",
+      "does not carry the motion" in _slip, _slip)
+
+
+section("the reviewers are told the mechanism first — 20260923_140617")
+# Its inspector reported "the motion links are missing" and "the gear bodies
+# were never created" about a complete train whose state listed all of them.
+_mech_state = {
+    "components": [{"name": "Frame:1", "is_grounded": True},
+                   {"name": "Gear1:1", "is_grounded": False},
+                   {"name": "Gear2:1", "is_grounded": False}],
+    "joints": [{"name": "J1", "motion": "revolute",
+                "occurrence_one": "Gear1:1", "occurrence_two": "Frame:1"},
+               {"name": "J2", "motion": "revolute",
+                "occurrence_one": "Gear2:1", "occurrence_two": "Frame:1"}],
+    "motion_links": [{"name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
+                      "value_one": "360 deg", "value_two": "240 deg",
+                      "is_reversed": True}]}
+_mb = _pl._mechanism_block(_mech_state)
+check("the block names every part, joint and link",
+      all(t in _mb for t in ("Gear2:1", "J2", "Mesh12", "240 deg",
+                             "grounded: Frame:1")), _mb)
+check("  ...calls each link a MEASURED mesh", "MEASURED working mesh" in _mb)
+check("  ...and says when nothing is grounded", "NONE grounded" in
+      _pl._mechanism_block({**_mech_state, "components": [
+          {**c, "is_grounded": False} for c in _mech_state["components"]]}))
+check("a design with no joint gets no block at all",
+      _pl._mechanism_block({"bodies": [{"name": "Mug"}]}) == "")
+
+
+def _review_prompts(state):
+    """The prompts the REAL stage_analysis and stage_critique send."""
+    seen = {}
+    saved = (_pl.run_stage_with_pause, _pl.review_image)
+
+    def fake(agent, build, **kw):
+        seen[agent] = build([])
+        return {"pass": True, "issues": [], "fixes": []}
+    _pl.run_stage_with_pause, _pl.review_image = fake, (lambda *a, **k: None)
+    try:
+        ctx = _pl.PipelineContext(brief="a gear train")
+        ctx.state, ctx.state_text = state, "STATE"
+        ctx.refresh_state = lambda: None
+        ctx.plan = {"steps": [], "parameters": [], "design_intent": {}}
+        _pl.stage_analysis(ctx, "geometry", lambda *a, **k: None)
+        try:
+            _pl.stage_critique(ctx, "geometry", ["x"], lambda *a, **k: None)
+        except Exception:
+            pass
+    finally:
+        _pl.run_stage_with_pause, _pl.review_image = saved
+    return seen
+
+
+_rp = _review_prompts(_mech_state)
+for _agent in ("analysisAgent", "critiqueAgent"):
+    _text = _rp.get(_agent, "")
+    check(f"{_agent} is handed the mechanism, ahead of the state",
+          "THE MECHANISM, AS MEASURED" in _text
+          and _text.index("THE MECHANISM") < _text.index("CURRENT FUSION"),
+          "the call site, not just the function")
+
+
+section("a gear stays a gear — 20260923_155029")
+# The reviewer asked to fuse the axle; the builder combined Gear1 INTO the
+# plate, and a gear fused to its frame cannot turn.
+_sk = [{"name": "Gear1 gear outline"}, {"name": "Gear2 gear outline"}]
+_eaten = design_checks._consumed_gear_findings(
+    {"bodies": [{"name": "BasePlate"}, {"name": "Gear2"}], "sketches": _sk})
+check("a built gear joined into another body is BLOCKED",
+      _eaten and _eaten[0].blocking and "['Gear1']" in _eaten[0].text,
+      [f.text[:80] for f in _eaten])
+check("  ...silent while every gear is still its own body",
+      not design_checks._consumed_gear_findings(
+          {"bodies": [{"name": "Gear1"}, {"name": "Gear2"}], "sketches": _sk}))
+check("  ...silent with no gear built at all",
+      not design_checks._consumed_gear_findings(
+          {"bodies": [], "sketches": [{"name": "Sketch1"}]}))
+check("  ...and WIRED into check_geometry", any(
+    "fused to anything cannot turn" in f.text for f in design_checks.
+    check_geometry({"steps": []}, {"bodies": [{"name": "BasePlate"}],
+                                   "sketches": _sk})))
+check("spur_gear names its sketch the way the check reads it",
+      '" gear outline"' in _safe_render("spur_gear"))
+
+_drill = ["1. [extrude_rectangle] 'Plate'",
+          "2. [hole] Cut a clearance hole for gear1 axle through the plate",
+          "3. [spur_gear] 'G1' axle_into 'Plate'",
+          "4. [spur_gear] 'G2' mesh_with 'G1', axle_into 'Plate'"]
+check("an axle hole under a gear that builds its own axle is BLOCKED", any(
+    f.blocking and "axle holes" in f.text
+    for f in design_checks._gear_train_findings({"steps": _drill})))
+check("  ...but a mounting hole is not", not any(
+    "axle holes" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [_drill[0], "2. [hole] M4 mounting holes in the corners"]
+         + _drill[2:]})))
+check("  ...nor an axle hole when the gears do not use axle_into", not any(
+    "axle holes" in f.text for f in design_checks._gear_train_findings(
+        {"steps": [ln.replace("axle_into 'Plate'", "bore 5") for ln in _drill]})))
+
+
+class _GAttr:
+    def __init__(self, v):
+        self.value = v
+
+
+class _GAttrs:
+    def __init__(self, gear):
+        self.gear = gear
+
+    def itemByName(self, group, key):
+        return _GAttr("1.0") if self.gear else None
+
+
+class _GBody:
+    def __init__(self, name, gear):
+        self.name, self.attributes, self.nativeObject = name, _GAttrs(gear), None
+
+
+class _GBodies:
+    def __init__(self, bodies):
+        self.bodies = {b.name: b for b in bodies}
+
+    def itemByName(self, n):
+        return self.bodies.get(n)
+
+
+def _combine(target_gear, tool_gear):
+    root = types.SimpleNamespace(bRepBodies=_GBodies(
+        [_GBody("T", target_gear), _GBody("K", tool_gear)]))
+    code = fusion_actions.render(fusion_actions.get("combine"), {
+        "target_body": "T", "tool_body": "K", "operation": "join"})
+    try:
+        exec(code, {"root": root, "adsk": None, "math": math})
+    except ValueError as exc:
+        return str(exc)
+    except Exception as exc:
+        return f"REACHED FUSION {type(exc).__name__}"
+    return "NO REFUSAL"
+
+
+check("combine refuses to join a gear into a plate",
+      "never turn" in _combine(False, True))
+check("  ...but joins a plate's boss (or a crank) into a gear",
+      _combine(True, False).startswith("REACHED FUSION"))
+# A gear into a gear was allowed while it was the only way to make a compound
+# gear. [stack_gear] makes one now with both levels stamped, and a join keeps
+# only the target's stamps — 20260924_140329's plan joined a whole train.
+check("  ...and refuses a gear into a gear, pointing at stack_gear",
+      "stack_gear" in _combine(True, True))
+
+
+section("a moving gear keeps a running clearance to its frame")
+# The user's report on the first live train: the plate's top touched the
+# gears' undersides. The measurement and the lift run in Fusion (proved by
+# fusion_selftest's gear train, stated flush and required to run clear);
+# what is pinned here is that the template carries both halves.
+_sg = fusion_actions.get("spur_gear")
+check("the running clearance defaults to a free-running gap",
+      _sg.slot("running_clearance_mm").default == 0.5)
+_sg_code = _safe_render("spur_gear")
+check("  ...the frame is measured under the whole tip circle",
+      "createCylinderOrCone" in _sg_code and "IntersectionBooleanType" in _sg_code)
+check("  ...a flush gear is lifted, a buried one refused",
+      "LIFTED" in _sg_code and "buried in its frame" in _sg_code)
+check("  ...and the gap is proved by shifting a copy down and touching nothing",
+      "_tb.transform(_low, _shift)" in _sg_code)
+
+
+section("gear_train — the whole mechanism in one step")
+_gt = fusion_actions._expand_gear_train({
+    "teeth": "20,30,15", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": "0,60", "bore_dia_mm": 5.7, "center_x_mm": 10.0,
+    "center_y_mm": -5.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "base_z_mm": None, "running_clearance_mm": 0.5, "name_prefix": "Cog"})
+_ids = [a for a, _ in _gt]
+check("it expands to plate, gears, parts, joints and links, in that order",
+      _ids == ["extrude_rectangle"] + ["spur_gear"] * 3
+      + ["make_component"] * 4 + ["joint"] * 3 + ["motion_link"] * 2, _ids)
+_plate = _gt[0][1]
+_x0 = _plate["center_x_mm"] - _plate["length_mm"] / 2
+_x1 = _plate["center_x_mm"] + _plate["length_mm"] / 2
+_y0 = _plate["center_y_mm"] - _plate["width_mm"] / 2
+_y1 = _plate["center_y_mm"] + _plate["width_mm"] / 2
+# centres the macro implies: 10,-5 then +50 along 0 deg, then +45 at 60 deg
+_cs = [(10.0, -5.0), (60.0, -5.0),
+       (60.0 + 45 * math.cos(math.radians(60)),
+        -5.0 + 45 * math.sin(math.radians(60)))]
+_tips = [22.0, 32.0, 17.0]
+check("the plate covers every gear's tip circle", all(
+    _x0 <= cx - r and cx + r <= _x1 and _y0 <= cy - r and cy + r <= _y1
+    for (cx, cy), r in zip(_cs, _tips)), (_x0, _x1, _y0, _y1))
+check("  ...the gears stand their running clearance above its top",
+      all(a["base_z_mm"] == 4.5 for i, a in _gt if i == "spur_gear"))
+check("every later gear meshes with the one before, at the stated angle",
+      [(a.get("mesh_with"), a.get("mesh_angle_deg")) for i, a in _gt
+       if i == "spur_gear"][1:] == [("Cog1", 0.0), ("Cog2", 60.0)])
+check("the plate is grounded and each gear is jointed at_gear",
+      _gt[4][1]["grounded"] == "yes" and all(
+          a["at_gear"] == a["component_one"] and a["motion"] == "revolute"
+          for i, a in _gt if i == "joint"))
+check("each meshing pair is linked, joint to joint",
+      [(a["joint_one"], a["joint_two"]) for i, a in _gt if i == "motion_link"]
+      == [("Cog1 axle", "Cog2 axle"), ("Cog2 axle", "Cog3 axle")])
+
+
+def _gt_refusal(**over):
+    args = {"teeth": "20,30,20", "module_mm": 2}
+    args.update(over)
+    try:
+        fusion_actions.render(fusion_actions.get("gear_train"), args)
+    except fusion_actions.ActionError as exc:
+        return str(exc)
+    return "RENDERED"
+
+
+check("a train that folds back onto itself is refused before Fusion",
+      "fold back" in _gt_refusal(angles_deg="0,180"))
+check("  ...and so is a wrong count of angles",
+      "take 2 angles" in _gt_refusal(angles_deg="0"))
+check("  ...and a fractional or tiny tooth count",
+      "whole numbers" in _gt_refusal(teeth="20,7"))
+check("  ...while a sound train renders", _gt_refusal() == "RENDERED")
+check("an existing frame needs its top stated",
+      "base_z_mm" in _gt_refusal(frame_body="Plate"))
+check("the rendered script is every piece's own template, in one request",
+      _safe_render("gear_train").count("── gear_train") == 13)
+check("a plan with a [gear_train] step has built the spec's gears",
+      not design_checks._gear_feature_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}, _gear_spec))
+check("  ...and needs no joint or link steps of its own",
+      not design_checks._gear_train_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]}))
+
+
+section("double gears: a compound train that climbs a level per double")
+# Two gears fixed on one axle, written lower/upper. With only TWO levels a
+# chain of doubles puts each pair's OTHER gears at their own meshing distance
+# — 40/15 then 40/15 is 55 mm apart on both levels — so the pair meshes twice
+# and locks. So a double is driven through its lower gear and drives the next
+# one level UP, and neighbours share exactly one level. Built and driven live
+# on 2705.1.15: 15, 40/15, 40/15, 40/15, 40 zig-zagged 60/-60, every shaft at
+# the exact compound ratio to 200 deg, no two parts touching.
+_dbl = fusion_actions._expand_gear_train({
+    "teeth": "15, 40/15, 40/15, 40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": "60,-60,60", "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "base_z_mm": None, "running_clearance_mm": 0.5, "name_prefix": "Gear",
+    "level_gap_mm": 1.5})
+_gears = [(i, a.get("body_name") or a.get("onto"), a["teeth"], a["base_z_mm"])
+          for i, a in _dbl if i in ("spur_gear", "stack_gear")]
+check("each double is a [spur_gear] level plus a [stack_gear] level",
+      [i for i, *_ in _gears] == ["spur_gear", "spur_gear", "stack_gear",
+                                  "spur_gear", "stack_gear", "spur_gear"],
+      _gears)
+check("  ...driven on its lower level, driving the next one level UP",
+      [(n, t, z) for _, n, t, z in _gears] == [
+          ("Gear1", 15, 4.5), ("Gear2", 40, 4.5), ("Gear2", 15, 12.0),
+          ("Gear3", 40, 12.0), ("Gear3", 15, 19.5), ("Gear4", 40, 19.5)],
+      _gears)
+check("  ...and every level carries the axle up through it",
+      all(a["axle_into"] == "GearFrame" for i, a in _dbl if i == "stack_gear"))
+check("  ...one part, one joint per shaft, one link per meshing pair",
+      [i for i, _ in _dbl].count("joint") == 4
+      and [i for i, _ in _dbl].count("motion_link") == 3)
+check("  ...so neighbours share exactly the one level they mesh on",
+      {z for _, n, _t, z in _gears if n == "Gear2"}
+      & {z for _, n, _t, z in _gears if n == "Gear3"} == {12.0}, _gears)
+check("a gear that would hit another shaft's axle is refused",
+      "axle" in _gt_refusal(teeth="10, 40/15, 10", angles_deg="0,180"),
+      _gt_refusal(teeth="10, 40/15, 10", angles_deg="0,180"))
+check("a double's tooth counts must be whole numbers too",
+      "whole numbers" in _gt_refusal(teeth="20, 40/7"))
+check("the builder is told the lower/upper shape of the teeth slot",
+      '"40/15"' in fusion_actions.builder_view({"gear_train"}))
+check("a double train renders to code the preflight accepts",
+      llm.check_script(fusion_actions.render(
+          fusion_actions.get("gear_train"),
+          {"teeth": "15, 40/15, 40", "module_mm": 2,
+           "angles_deg": "60,-60"})) is None)
+check("stack_gear's sketches are never named 'gear outline' — that marks a "
+      "consumed gear",
+      not [ln for ln in _safe_render("stack_gear").splitlines()
+           if ".name =" in ln and "gear outline" in ln])
+
+
+section("double gears in the spec and at the gate — 20260924_132329 / _133808")
+_dbl_brief = ("Design a chain of connected vertical double gears in a "
+              "two-wide line. Six double gears in the chain, module 2.")
+_dbl_spec12 = {"part": "plate", "dimensions_mm": {"length": 300, "width": 100},
+               "features": [{"type": "gear", "teeth": 40, "module_mm": 2}] * 6
+               + [{"type": "gear", "teeth": 15, "module_mm": 2}] * 6}
+_dbl_spec6 = {"part": "plate", "dimensions_mm": {"length": 300, "width": 100},
+              "features": [{"type": "double gear", "teeth": [40, 15],
+                            "module_mm": 2}] * 6}
+check("six double gears listed as twelve levels agree with the user",
+      not design_checks.spec_findings(_dbl_spec12, _dbl_brief))
+check("  ...and so do six 'double gear' features",
+      not design_checks.spec_findings(_dbl_spec6, _dbl_brief))
+check("  ...but twelve gears for six PLAIN gears still disagree",
+      design_checks.spec_findings(_dbl_spec12, "six meshing spur gears"))
+check("  ...and a double's list of teeth still sizes the plate",
+      design_checks.spec_findings(
+          {**_dbl_spec6, "dimensions_mm": {"length": 300, "width": 20}},
+          _dbl_brief))
+check("a train that builds no double when doubles were asked for is BLOCKED",
+      any(f.blocking and "DOUBLE" in f.text
+          for f in design_checks._gear_feature_findings(
+              {"steps": ["2. [gear_train] tooth counts [40,15,40,15,40,15], "
+                         "module 2"]}, _dbl_spec6, _dbl_brief)))
+check("  ...but a train written lower/upper is not",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth 40/15, 40/15, 40/15, module 2"]},
+          _dbl_spec6, _dbl_brief))
+check("  ...nor a plain train for a plain brief",
+      not design_checks._gear_feature_findings(
+          {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]},
+          {"features": [{"type": "gear"}] * 3}, "three meshing spur gears"))
+check("  ...nor one whose doubles are written as parameter names",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth lower_teeth/upper_teeth, "
+                     "lower_teeth/upper_teeth, module_mm, assemble no",
+                     "3. [assemble_gears] frame_body GearFrame, gears "
+                     "Gear1,Gear2"]}, _dbl_spec6, _dbl_brief))
+check("a train built with assemble no and never assembled is BLOCKED",
+      any(f.blocking and "nothing ever turns" in f.text
+          for f in design_checks._gear_feature_findings(
+              {"steps": ["2. [gear_train] teeth 20,30, module 2, assemble no",
+                         "3. [make_component] 'GearChain'"]},
+              {"features": [{"type": "gear"}] * 2}, "two meshing gears")))
+check("  ...but not when an [assemble_gears] step follows it",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth 20,30, module 2, assemble no",
+                     "3. [assemble_gears] frame_body GearFrame, gears "
+                     "Gear1,Gear2"]},
+          {"features": [{"type": "gear"}] * 2}, "two meshing gears"))
+check("combine refuses to join one gear into another — stack_gear makes a "
+      "double",
+      "stack_gear" in fusion_actions.render(
+          fusion_actions.get("combine"),
+          {"target_body": "A", "tool_body": "B", "operation": "join"}))
+check("a full design finished by [assemble_gears] is not a composed train",
+      not design_checks._gear_train_findings({"steps": [
+          "1. [spur_gear] 'G1' axle_into Plate", "2. [spur_gear] 'G2' "
+          "mesh_with G1 axle_into Plate", "3. [assemble_gears] frame_body "
+          "Plate, gears G1,G2"]}))
+
+
+section("gear_train owns its plate — 20260923_174445")
+# That plan built its own 200 mm plate centred on the origin, handed it over
+# as frame_body with the train starting at the origin, and filleted it after
+# gear_train had filed it.
+_built = fusion_actions._expand_gear_train({
+    "teeth": "20,30,40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": None, "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": None, "frame_thickness_mm": 4.0,
+    "frame_corner_r_mm": None, "base_z_mm": None,
+    "running_clearance_mm": 0.5, "name_prefix": "Gear"})
+check("the plate it builds has rounded corners, since nothing later can",
+      _built[0][1]["corner_r_mm"] > 0, _built[0][1])
+_given = {
+    "teeth": "20,30,40", "module_mm": 2.0, "thickness_mm": 6.0,
+    "angles_deg": None, "bore_dia_mm": 5.7, "center_x_mm": 0.0,
+    "center_y_mm": 0.0, "frame_body": "BasePlate", "frame_thickness_mm": 4.0,
+    "frame_corner_r_mm": None, "base_z_mm": 6.0,
+    "running_clearance_mm": 0.5, "name_prefix": "Gear"}
+_guard = [a for i, a in fusion_actions._expand_gear_train(_given)
+          if i == "__check__"]
+check("an existing plate is checked for coverage FIRST", len(_guard) == 1
+      and fusion_actions._expand_gear_train(_given)[0][0] == "__check__")
+
+
+def _frame_check(x0, x1, y0, y1):
+    pt = types.SimpleNamespace
+    body = pt(boundingBox=pt(minPoint=pt(x=x0 / 10, y=y0 / 10),
+                             maxPoint=pt(x=x1 / 10, y=y1 / 10)))
+    root = pt(bRepBodies=pt(itemByName=lambda n: body))
+    try:
+        exec(_guard[0], {"root": root})
+    except ValueError as exc:
+        return str(exc)
+    return "ACCEPTED"
+
+
+_off = _frame_check(-100, 100, -55, 55)
+check("a plate the train runs past is refused, naming the centre that fits",
+      "run past BasePlate" in _off and "center_x_mm=-70.00" in _off, _off)
+check("  ...a plate too small at all says to leave frame_body out",
+      "too small" in _frame_check(-50, 50, -55, 55))
+check("  ...and a plate that covers the train is accepted",
+      _frame_check(-30, 170, -50, 50) == "ACCEPTED")
+check("the whole macro still passes preflight with the guard in it",
+      llm.check_script(fusion_actions.render(fusion_actions.get("gear_train"), {
+          "teeth": "20,30,40", "module_mm": 2, "frame_body": "BasePlate",
+          "base_z_mm": 6})) is None)
+_after = ["1. [extrude_rectangle] -> solid 'BasePlate'",
+          "2. [gear_train] teeth 20,30,40, frame_body BasePlate, base_z_mm 6",
+          "3. [fillet_edges] R2 on outer_vertical edges of 'BasePlate'."]
+check("a fillet on the plate after [gear_train] filed it is BLOCKED", any(
+    f.blocking and "DELETE IT" in f.text
+    for f in design_checks._filing_order_findings({"steps": _after})))
+# 20260923_190310: "fillet the outside vertical edges of the plate", unquoted.
+# The generic note said to break the edges BEFORE filing; the reviewer made
+# that "build and fillet the plate, then frame_body", and the next reviewer
+# rejected frame_body. The answer is to delete the step.
+_after9 = ["1. [user_parameters] plate_length, plate_width",
+           "2. [gear_train] three 20-tooth gears, module 2, on a 134 x 54 plate",
+           "3. [fillet_edges] Fillet the outside vertical edges of the plate at R3 mm."]
+_f9 = design_checks._filing_order_findings({"steps": _after9})
+check("  ...and so is one that names the plate only in words",
+      len(_f9) == 1 and _f9[0].blocking and "DELETE IT" in _f9[0].text
+      and "rounded" in _f9[0].text, [f.text[:60] for f in _f9])
+check("  ...but a fillet on a body the train did not file is left alone", not any(
+    "DELETE IT" in f.text for f in design_checks._filing_order_findings(
+        {"steps": _after9[:2] + ["3. [extrude_rectangle] -> solid 'Knob'",
+                                 "4. [fillet_edges] R1 on 'Knob'"]})))
+check("  ...and an unfile after the train clears it", not any(
+    "DELETE IT" in f.text for f in design_checks._filing_order_findings(
+        {"steps": _after9[:2] + ["3. [unfile_component] GearFrame"] + _after9[2:]})))
+check("  ...and the plan without it is silent",
+      not design_checks._filing_order_findings({"steps": _after[:2]}))
+
+
+section("a plan that is a [gear_train] reads as one — 20260923_180344")
+check("steps sent as {description: ...} keep their words and markers",
+      _pl._step_strings([{"description": "2. [gear_train] teeth 20,30,40"},
+                         {"description": "3. drill", "tool": "hole"}])
+      == ["2. [gear_train] teeth 20,30,40", "3. [hole] drill"])
+check("  ...and so does any object with ONE sentence in it",
+      _pl._step_strings([{"what": "4. [joint] the gear to the plate"}])
+      == ["4. [joint] the gear to the plate"])
+_trained = {"steps": ["1. [user_parameters] module 2",
+                      "2. [gear_train] teeth 20,30,40, module 2"],
+            "parameters": [], "design_intent": {}}
+check("a [gear_train] is its own finishing pass, so D1 is silent",
+      not [f for f in design_checks.check_plan(_trained) if f.code == "D1"])
+check("  ...while a plan with neither still blocks on D1", any(
+    f.code == "D1" and f.blocking for f in design_checks.check_plan(
+        {"steps": ["1. [extrude_rectangle] a plate"], "parameters": [],
+         "design_intent": {}})))
+check("the note tells the planner to write no fillet after it",
+      "write no fillet step" in fusion_actions.get("gear_train").planner_note)
+
+raise SystemExit(report(min_checks=1185))

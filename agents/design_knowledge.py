@@ -409,6 +409,57 @@ give the moving part somewhere to move to. A hinge whose lid fouls the box at
         cylindrical or ball joint's range in the geometry itself instead of
         asking for a limit nothing here can set.
 
+JOINTS THAT MOVE TOGETHER — GEARS AND LINKED MOTION
+A gear train is several parts, each turning on its OWN revolute joint to the
+grounded frame, plus a MOTION LINK between each MESHING pair. Without the link
+every gear spins on its own and the teeth pass through each other; a train of
+three gears is three joints and two links.
+    A WHOLE TRAIN ON A PLATE IS ONE [gear_train] STEP: tooth counts in the
+        order they mesh, the module, the face width, and angles_deg to turn
+        it. It sizes the plate, places, phases, axles, files, joints and links
+        every gear itself — three live runs that composed those by hand each
+        got a different piece wrong. DO NOT BUILD ITS PLATE FIRST: the train
+        decides the plate's size and rounds its corners, and the plate is filed
+        in that same step, so nothing after it can fillet or cut it. Compose
+        from the pieces below only when the gears are NOT all on one plate.
+    A DOUBLE GEAR — two on one axle, turning together — is lower/upper in
+        the train's teeth (15, 40/15, 40/15, 40): driven through its lower
+        gear, it drives the next one level up. A CHAIN IN A TWO-WIDE LINE is
+        ONE train that zig-zags (angles_deg 60,-60,60,...), never two rows
+        copied: a patterned or copied gear carries none of its gear numbers
+        and meshes with nothing, and rows that do not mesh are two chains.
+    GEARS INSIDE A LARGER DESIGN — a housing, a crank on a gear, a hinged
+        lid: [gear_train] with assemble no (frame_body the housing), then
+        the rest of the design, joining what turns with a gear INTO that
+        gear, then ONE [assemble_gears] step last. Never join gears into one
+        solid or into the frame: a gear fused to anything cannot turn.
+    Each gear is ONE [spur_gear] step — never teeth composed from primitives.
+        Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
+        4-8, a bore 0.35 per side over its axle, and axle_into the frame so
+        the gear builds its own axle — fused INTO the frame, running CLEAR
+        through the gear's bore. That is the whole bearing: the plate needs
+        no axle hole, and a gear pressed or joined onto its axle cannot turn.
+        A moving part never touches what it moves over: the gear keeps a
+        0.5 mm running clearance above the frame and 0.35 per side round its
+        axle, and [spur_gear] lifts a gear stated flush on the plate to keep
+        it. Two meshing faces keep their backlash, 0.15 at the pitch line.
+    The FIRST gear gets a centre; every other gear names the gear it meshes
+        with (mesh_with) and the direction to it (mesh_angle_deg) and states
+        NO centre and NO rotation — the action places it at m(z1+z2)/2 and
+        turns its teeth into the partner's gaps. A centre worked out in the
+        plan is the one number here that collides when it is wrong.
+    Meshing gears turn OPPOSITE ways at z2 : z1 — the smaller one faster. An
+        idler between two gears reverses the direction and leaves the ratio to
+        the outer pair.
+    The frame is a plate covering every gear with at least a module to spare;
+        the gears stand on it, clear of each other except where they mesh.
+    ORDER: frame, then each gear with axle_into the frame, then finishing on
+        the frame, then file each as a part (the frame grounded), then a
+        [joint] per gear, revolute at_gear, then one [motion_link] per
+        meshing pair — joints before the links that tie them.
+    A rack and pinion is a revolute joint and a slider linked (pi x pitch Ø mm
+        per turn); a lead screw is a cylindrical joint.
+
 A CLEARANCE IS A REAL DIMENSION, AND ZERO IS NOT A FIT
 Two printed faces at the same nominal size do not slide, they weld — the
 process puts material where the drawing says a boundary is. Every mating

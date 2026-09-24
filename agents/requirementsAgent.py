@@ -46,7 +46,10 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
 ────────────────────────────────────────────────────────────
 WHAT THE SPEC MUST COVER
 ────────────────────────────────────────────────────────────
-- part          one-line description of the object.
+- part          one-line description of the WHOLE object the user asked
+                for — "a gear train of three meshing gears on a base plate",
+                never one of its pieces ("base plate for three gears"). The
+                planner designs whatever this line names.
 - process       "3d_print" | "cnc" | "injection_mold" | "unspecified".
                 Affects wall thickness and tolerances downstream.
 - dimensions_mm overall and per-feature sizes, ALWAYS in millimetres. Convert
@@ -60,6 +63,23 @@ WHAT THE SPEC MUST COVER
                 Listed as bosses and holes they come out wrong — at the
                 pin's size, at mid-height, along the wrong axis — and the
                 planner builds exactly what you list.
+                A GEAR IS ONE FEATURE TOO, with its tooth count and what it
+                meshes with: {"type": "gear", "teeth": 30, "module_mm": 2,
+                "meshes_with": "gear 1"}. Never list its teeth, bore or
+                centre as separate features, and never state a meshing
+                gear's centre — it follows from the tooth counts. The plate
+                the gears turn on lies UNDER them, axes vertical, and spans
+                every gear's tip circle (tip Ø = module x (teeth + 2)) with
+                a margin: a plate narrower than its gears carries them on
+                its edge. Worked: three module-2 gears of 20 teeth have a
+                44 mm tip circle, so the plate is at least 54 wide — its
+                WIDTH is set by the gears' diameter, never by their face
+                width (that is the gears' thickness). The harness checks it.
+                A DOUBLE (compound) gear — two gears fixed on one axle — is
+                ONE feature: {"type": "double gear", "teeth": [40, 15],
+                "module_mm": 2}, lower level first. Gears are PART of a
+                design, never all of it: list the housing, lid, crank or
+                pointer beside them as the features they are.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
