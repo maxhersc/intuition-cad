@@ -3803,6 +3803,9 @@ if missing:
         f"no body in the root named {{missing}}. The root holds "
         f"{{have}}.{{detail}}")
 
+# THE OTHER BODIES ARE NOTED BY NAME, because a delete can rename them.
+keep = [b.name for b in root.bRepBodies if b.name not in names]
+
 # ONE PASS OVER A FIXED LIST, looked up BY NAME each time — never a
 # `while collection.count > 0`. `deleteMe()` returns a Boolean, and a False
 # leaves the count exactly where it was, so that loop spins for ever on the
@@ -3810,31 +3813,51 @@ if missing:
 # them; Fusion sat at 170% CPU until the 90 s bridge timeout ended the run,
 # with every body and all 51 features still in place. A refusal is REPORTED
 # here instead, on the spot.
+#
+# IN A PARAMETRIC DESIGN A BODY IS REMOVED WITH A REMOVE FEATURE, NEVER
+# deleteMe(). deleteMe() deletes the FEATURE that made the body, and every
+# later feature that joined into it is recomputed without it: measured on
+# Fusion 2705.1.15, deleting a gear-train plate turned the two axles that had
+# been joined into it into loose bodies named 'Body4' and 'Body5', in either
+# order. A Remove feature takes the body out of the result and leaves the
+# history — and every other body and its name — exactly as it was.
+parametric = (design.designType ==
+              adsk.fusion.DesignTypes.ParametricDesignType)
 refused = []
 for n in names:
     b = root.bRepBodies.itemByName(n)
     if b is None:
         continue
-    if not b.deleteMe():
+    if parametric:
+        try:
+            ok = root.features.removeFeatures.add(b) is not None
+        except Exception as e:
+            ok = False
+            print(f"removing {{n!r}}: {{e}}")
+    else:
+        ok = b.deleteMe()
+    if not ok:
         refused.append(n)
 if refused:
     raise ValueError(
-        f"Fusion REFUSED to delete {{refused}}: deleteMe() returned False and "
-        f"the body is still there. Resending this cannot succeed. A body that "
-        f"a later feature consumes cannot be removed on its own — delete that "
-        f"feature first, or build the design in a new document")
+        f"Fusion REFUSED to delete {{refused}}: the body is still there. "
+        f"Resending this cannot succeed. A body that a later feature consumes "
+        f"cannot be removed on its own — delete that feature first, or build "
+        f"the design in a new document")
 
-# ...AND THE COLLECTION IS CHECKED, because the Boolean is only a claim.
+# ...AND THE COLLECTION IS CHECKED, because the call's answer is only a claim.
 left = [n for n in names if root.bRepBodies.itemByName(n) is not None]
 if left:
     raise ValueError(
-        f"deleteMe() reported success and {{left}} are still in the root")
+        f"the delete reported success and {{left}} are still in the root")
 after = root.bRepBodies.count
-if after != before - len(names):
+now = [b.name for b in root.bRepBodies]
+if after != before - len(names) or sorted(now) != sorted(keep):
     raise ValueError(
         f"the root went from {{before}} to {{after}} bodies where deleting "
         f"{{len(names)}} should have left {{before - len(names)}} — something "
-        f"other than the named bodies changed")
+        f"other than the named bodies changed: it should hold {{sorted(keep)}} "
+        f"and holds {{sorted(now)}}")
 print(f"deleted {{len(names)}}: {{names}}; root bodies {{before}} -> {{after}}")
 ''',
     ),

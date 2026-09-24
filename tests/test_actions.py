@@ -8670,12 +8670,32 @@ class _DelBody:
         self._refuses = refuses
         self._survives = survives
 
-    def deleteMe(self):
+    def _remove(self):
         if self._refuses:
             return False
         if not self._survives:
             self._root._bodies.remove(self)
         return True
+
+    def deleteMe(self):
+        # deleteMe() deletes the FEATURE that made the body, so in a history
+        # every later feature that joined into it recomputes without it —
+        # which is what renamed a gear train's axles 'Body4'/'Body5' live.
+        self._root.calls.append("deleteMe")
+        ok = self._remove()
+        if ok and self._root.recompute:
+            for i, other in enumerate(self._root._bodies):
+                other.name = f"Body{i + 4}"
+        return ok
+
+
+class _DelRemoveFeatures:
+    def __init__(self, root):
+        self._root = root
+
+    def add(self, body):
+        self._root.calls.append("remove")
+        return object() if body._remove() else None
 
 
 class _DelBodies:
@@ -8694,9 +8714,14 @@ class _DelBodies:
 
 
 class _DelRoot:
-    def __init__(self, names, refuses=(), survives=(), occurrences=()):
+    def __init__(self, names, refuses=(), survives=(), occurrences=(),
+                 recompute=False):
         self._bodies = []
+        self.calls = []
+        self.recompute = recompute
         self.bRepBodies = _DelBodies(self)
+        self.features = types.SimpleNamespace(
+            removeFeatures=_DelRemoveFeatures(self))
         for n in names:
             self._bodies.append(
                 _DelBody(n, self, n in refuses, n in survives))
@@ -8713,20 +8738,26 @@ class _DelOcc:
         self.bRepBodies = [_DelBody(n, None) for n in body_names]
 
 
-def _run_delete(root, body_names):
+_DEL_ADSK = types.SimpleNamespace(fusion=types.SimpleNamespace(
+    DesignTypes=types.SimpleNamespace(ParametricDesignType=1,
+                                      DirectDesignType=0)))
+
+
+def _run_delete(root, body_names, parametric=True):
     """Execute the REAL rendered template; return what it printed."""
     src = fusion_actions.render(fusion_actions.get("delete_bodies"),
                                 {"body_names": body_names})
     printed = []
-    scope = {"root": root,
+    scope = {"root": root, "adsk": _DEL_ADSK,
+             "design": types.SimpleNamespace(designType=1 if parametric else 0),
              "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
     exec(compile(src, "<delete_bodies>", "exec"), scope)
     return printed
 
 
-def _delete_refusal(root, body_names):
+def _delete_refusal(root, body_names, parametric=True):
     try:
-        _run_delete(root, body_names)
+        _run_delete(root, body_names, parametric)
     except ValueError as exc:
         return str(exc)
     return ""
@@ -8804,7 +8835,6 @@ class _GreedyRoot(_DelRoot):
 
 
 _root = _DelRoot(["A", "B", "C"])
-_orig = _root._bodies[0].deleteMe
 
 
 def _greedy():
@@ -8812,10 +8842,35 @@ def _greedy():
     return True
 
 
-_root._bodies[0].deleteMe = _greedy
+_root._bodies[0]._remove = _greedy
 _msg = _delete_refusal(_root, ["A"])
 check("REPORTS a delete that took other bodies with it",
       "something other than the named bodies changed" in _msg, _msg)
+
+# IN A PARAMETRIC DESIGN THE BODY GOES BY A REMOVE FEATURE, NEVER deleteMe().
+# Measured live on Fusion 2705.1.15: deleteMe() on a gear-train plate deleted
+# the feature that made it, and the two axles that had been JOINED into it
+# recomputed as loose bodies named 'Body4' and 'Body5' — in either delete
+# order. A Remove feature leaves the history, and every name, alone.
+_root = _DelRoot(["Plate", "Gear1", "Gear2", "Keep"], recompute=True)
+_msg = _delete_refusal(_root, ["Plate", "Gear1", "Gear2"])
+check("a parametric delete goes by removeFeatures, never deleteMe()",
+      _root.calls == ["remove"] * 3 and not _msg, f"{_root.calls} {_msg}")
+check("  ...so the body left behind keeps its own name",
+      _root.names == ["Keep"], f"left {_root.names}")
+_root = _DelRoot(["A", "B"])
+_run_delete(_root, ["A"], parametric=False)
+check("a DIRECT design (no history to recompute) still uses deleteMe()",
+      _root.calls == ["deleteMe"] and _root.names == ["B"],
+      f"{_root.calls} {_root.names}")
+
+# A SURVIVOR RENAMED BY THE DELETE IS REPORTED, count or no count — the live
+# failure left the count right for one delete and the names all wrong.
+_root = _DelRoot(["A", "B", "C"], recompute=True)
+_msg = _delete_refusal(_root, ["A"], parametric=False)
+check("REPORTS a delete that renamed the bodies it left",
+      "something other than the named bodies changed" in _msg
+      and "Body" in _msg, _msg)
 
 # THE SHAPE THE AGENT ACTUALLY SENDS. A JSON array is what a model emits for a
 # plural field, and 23 logged steps died on the comma-string-only reading.
