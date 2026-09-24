@@ -335,6 +335,13 @@ def render(action: Action, args: dict) -> str:
                 # in the same request, before the pieces that depend on it.
                 parts.append(sub_args)
                 continue
+            # A piece that runs only when a condition computed IN FUSION holds
+            # — `assemble_gears` links a pair only if its gears turn out to
+            # mesh, which is known from their stamps and not from the plan.
+            cond = None
+            if isinstance(sub_args, dict) and "__if__" in sub_args:
+                sub_args = dict(sub_args)
+                cond = sub_args.pop("__if__")
             sub = get(sub_id)
             if sub is None or sub.expand is not None:
                 raise ActionError(
@@ -345,6 +352,11 @@ def render(action: Action, args: dict) -> str:
             except ActionError as exc:
                 raise ActionError(
                     f"`{action.id}` part {index} ({sub_id}): {exc}") from None
+            if cond is not None:
+                import textwrap as _tw
+                body = (f"if {cond}:\n" + _tw.indent(body, "    ")
+                        + f"\nelse:\n    print('   (skipped: {sub_id} not "
+                          f"needed here)')")
             parts.append(f"print('── {action.id} {index}/{len(steps)}: "
                          f"{sub_id}')\n" + body)
         return "\n".join(parts)
@@ -1450,8 +1462,32 @@ def _expand_gear_train(a: dict) -> list:
                 "thickness_mm": thick,
                 "base_z_mm": round(z_level(recv[k] + 1), 4),
                 "axle_into": frame, "running_clearance_mm": run}))
-    steps.append(("make_component", {"component_name": frame,
-                                     "body_names": frame, "grounded": "yes"}))
+    # BUILT, NOT YET ASSEMBLED, when the plan has more to do to these parts:
+    # a crank joined into the first gear, a pointer on the last, a lid hinged
+    # to the housing the train stands in. Filing is a one-way door for every
+    # action that edits a body, so the train stops here and one
+    # [assemble_gears] step at the end files, joints and links it.
+    if str(a.get("assemble") or "yes") == "no":
+        steps.append(("__check__", (
+            f"print('GEARS BUILT, NOT ASSEMBLED: {', '.join(names)} on "
+            f"{frame}. Join anything that turns with a gear INTO that gear, "
+            f"then finish with [assemble_gears] frame_body {frame}, gears "
+            f"{','.join(names)}')\n")))
+        return steps
+    steps.extend(_assembly_steps(frame, names, [
+        (names[i - 1], names[i]) for i in range(1, len(names))]))
+    return steps
+
+
+def _assembly_steps(frame: str, names: list, pairs: list,
+                    fixed: list | None = None) -> list:
+    """File the frame (grounded) and each gear, joint every gear at its own
+    axle, and link each meshing pair — the assembly half of a gear train,
+    shared by `gear_train` and `assemble_gears` so the two cannot drift."""
+    steps = [("make_component", {
+        "component_name": frame,
+        "body_names": ",".join([frame] + list(fixed or [])),
+        "grounded": "yes"})]
     for n in names:
         steps.append(("make_component", {"component_name": n,
                                          "body_names": n}))
@@ -1459,13 +1495,97 @@ def _expand_gear_train(a: dict) -> list:
         steps.append(("joint", {"joint_name": f"{n} axle",
                                 "component_one": n, "component_two": frame,
                                 "motion": "revolute", "at_gear": n}))
-    for i in range(1, len(names)):
-        steps.append(("motion_link", {
-            "link_name": f"{names[i - 1]}-{names[i]} mesh",
-            "joint_one": f"{names[i - 1]} axle",
-            "joint_two": f"{names[i]} axle"}))
+    for a_, b_ in pairs:
+        steps.append(("motion_link", {"link_name": f"{a_}-{b_} mesh",
+                                      "joint_one": f"{a_} axle",
+                                      "joint_two": f"{b_} axle"}))
     return steps
 
+
+
+def _expand_assemble_gears(a: dict) -> list:
+    """Make a finished design's gears MOVE: file the frame (grounded, with any
+    other fixed bodies), file each gear with whatever was joined into it,
+    joint every gear at its own axle, and link each pair that meshes.
+
+    Which pairs mesh is decided IN FUSION from the gears' stamps — a level of
+    one at the other's height at m(z1 + z2)/2 — because the gears may have
+    been placed by [spur_gear] or [gear_train] steps the plan describes only
+    in prose. The check runs first, while every gear is still loose, and each
+    link piece runs only for a pair it found.
+    """
+    names = [n.strip() for n in str(a["gears"]).split(",") if n.strip()]
+    if len(names) < 1:
+        raise ActionError("`gears` names the gear bodies to assemble")
+    if len(set(names)) != len(names):
+        raise ActionError(f"`gears` names a gear twice: {a['gears']!r}")
+    frame = a["frame_body"]
+    if frame in names:
+        raise ActionError(f"{frame} is the frame and cannot also be a gear")
+    fixed = [n.strip() for n in str(a.get("fixed_bodies") or "").split(",")
+             if n.strip()]
+    pairs = [(names[i], names[j]) for i in range(len(names))
+             for j in range(i + 1, len(names))]
+    check = GEAR_READ_FN + (
+        f"_ag_names = {names!r}\n"
+        f"_ag_missing = [n for n in _ag_names + {[frame] + fixed!r} "
+        f"if root.bRepBodies.itemByName(n) is None]\n"
+        f"if _ag_missing:\n"
+        f"    raise ValueError('assemble_gears needs every body loose in the "
+        f"root, and %s are not — a body already filed cannot be filed again; "
+        f"assemble once, at the end' % _ag_missing)\n"
+        f"_ag_levels = dict()\n"
+        f"for _n in _ag_names:\n"
+        f"    _ag_levels[_n] = _gear_levels(root.bRepBodies.itemByName(_n))\n"
+        f"    if not _ag_levels[_n]:\n"
+        f"        raise ValueError('%s is not a gear built with [spur_gear] or "
+        f"[gear_train], so it has no axle to turn on' % _n)\n"
+        f"_ag_pairs = set()\n"
+        f"for _i, _a in enumerate(_ag_names):\n"
+        f"    for _b in _ag_names[_i + 1:]:\n"
+        f"        for _ga in _ag_levels[_a]:\n"
+        f"            for _gb in _ag_levels[_b]:\n"
+        f"                if abs(_ga['module'] - _gb['module']) > 1e-6:\n"
+        f"                    continue\n"
+        f"                if not (_ga['z_lo'] < _gb['z_hi'] - 0.01 and "
+        f"_ga['z_hi'] > _gb['z_lo'] + 0.01):\n"
+        f"                    continue\n"
+        f"                _d = math.hypot(_ga['cx'] - _gb['cx'], "
+        f"_ga['cy'] - _gb['cy'])\n"
+        f"                if abs(_d - _ga['module'] * (_ga['teeth'] + "
+        f"_gb['teeth']) / 2.0) <= 0.05:\n"
+        f"                    _ag_pairs.add((_a, _b))\n"
+        f"_ag_alone = [n for n in _ag_names if not any(n in p for p in "
+        f"_ag_pairs)]\n"
+        f"if len(_ag_names) > 1 and _ag_alone:\n"
+        f"    raise ValueError('%s mesh with none of the other gears, so "
+        f"nothing would drive them — place each with mesh_with' % _ag_alone)\n"
+        f"print('MESHING PAIRS: ' + ', '.join('%s-%s' % p for p in "
+        f"sorted(_ag_pairs)))\n")
+    steps = [("__check__", "import math\n" + check)]
+    for sub_id, sub_args in _assembly_steps(frame, names, pairs, fixed):
+        if sub_id == "motion_link":
+            key = (sub_args["joint_one"][:-len(" axle")],
+                   sub_args["joint_two"][:-len(" axle")])
+            sub_args = {**sub_args, "__if__": f"{key!r} in _ag_pairs"}
+        steps.append((sub_id, sub_args))
+    # READ BACK, NEVER TRUSTED: every gear a part with its joint, the frame
+    # grounded, and a link for every pair the check found meshing.
+    steps.append(("__check__", (
+        f"_ag_occ = dict((o.component.name, o) for o in root.occurrences)\n"
+        f"_ag_joints = set(j.name for j in root.joints)\n"
+        f"_ag_links = set(l.name for l in root.motionLinks)\n"
+        f"_ag_bad = [n for n in _ag_names if n not in _ag_occ "
+        f"or n + ' axle' not in _ag_joints]\n"
+        f"_ag_bad += ['%s-%s mesh' % p for p in _ag_pairs "
+        f"if '%s-%s mesh' % p not in _ag_links]\n"
+        f"if {frame!r} not in _ag_occ or not _ag_occ[{frame!r}].isGrounded:\n"
+        f"    _ag_bad.append({frame!r} + ' grounded')\n"
+        f"if _ag_bad:\n"
+        f"    raise ValueError('assemble_gears did not finish: %s' % _ag_bad)\n"
+        f"print('ASSEMBLED: %d gears turning on {frame}, %d meshing pairs "
+        f"linked' % (len(_ag_names), len(_ag_pairs)))\n")))
+    return steps
 
 ACTIONS: tuple[Action, ...] = (
     Action(
@@ -8297,7 +8417,9 @@ if gears is not None:
                      "A DOUBLE gear (two on one axle) is lower/upper, e.g. "
                      "15, 40/15, 40/15, 40: driven through its lower gear, it "
                      "drives the next one level UP; angles_deg 60,-60,60 "
-                     "lays the train in a two-wide zig-zag. "
+                     "lays the train in a two-wide zig-zag. IN A FULL "
+                     "DESIGN (a housing, a crank on a gear, a hinged lid) "
+                     "use assemble no, build the rest, then [assemble_gears]. "
                      "It sizes a plate under every gear, stands each gear on "
                      "its own axle with running clearance, grounds the "
                      "plate, files every gear as a part, joints it revolute "
@@ -8352,9 +8474,42 @@ if gears is not None:
             Slot("level_gap_mm", "coord",
                  "height between a double gear's two levels, filled by its hub",
                  required=False, default=1.5),
+            Slot("assemble", "enum",
+                 "yes files, joints and links the train now; no leaves the "
+                 "gears loose so later steps can add to them, then "
+                 "[assemble_gears] finishes it",
+                 choices=("yes", "no"), required=False, default="yes"),
         ),
         template="",
         expand=_expand_gear_train,
+    ),
+    Action(
+        id="assemble_gears",
+        purpose="Make a design's gears move: file the frame and each gear as "
+                "parts, joint every gear at its axle, link the pairs that mesh.",
+        planner_note="THE LAST STEP of a design whose gears are built but not "
+                     "yet parts — a [gear_train] with assemble no, or gears "
+                     "placed with [spur_gear] mesh_with and [stack_gear]. "
+                     "Anything that turns with a gear (a crank, a knob, a "
+                     "pointer, a drum) is joined INTO that gear with "
+                     "[combine] first and moves with it. The frame is "
+                     "grounded; fixed_bodies are filed with it. Which pairs "
+                     "mesh is read off the gears themselves.",
+        expect="the frame and one part per gear, a revolute joint per gear, "
+               "and a motion link for every pair that meshes, each driven "
+               "through 1.3 tooth pitches without a collision",
+        tags=("assembly", "mechanism"),
+        slots=(
+            Slot("frame_body", "name",
+                 "the body the gears' axles stand on; it becomes the grounded "
+                 "part"),
+            Slot("gears", "namelist", "every gear body to set turning"),
+            Slot("fixed_bodies", "namelist",
+                 "other bodies that do not move, filed with the frame",
+                 required=False, default=None),
+        ),
+        template="",
+        expand=_expand_assemble_gears,
     ),
 )
 

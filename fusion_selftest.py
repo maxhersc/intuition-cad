@@ -802,6 +802,38 @@ CATALOG_GROUPS = [
                         "angles_deg": "60,-60,60"}),
     ], {"components": 5, "joints": 4, "component_bodies": 5,
         "motion_links": 3}),
+    # A FULL DESIGN WITH A GEAR TRAIN IN IT: a housing, a train on its floor
+    # built with `assemble no`, a crank joined INTO the input gear, a lid
+    # hinged to the housing — and only then `assemble_gears`. The point is
+    # the ORDER: every one of those steps edits a body the train would have
+    # filed. ONE loose body (the lid, left for the plan to file and joint);
+    # four parts, three joints, two links, and five filed bodies — the
+    # housing, the hinge pin filed with it, and the three gears.
+    ("a gearbox: a train in a housing, a crank, a hinged lid, then assembled",
+     1, [
+         ("extrude_rectangle", {"body_name": "Housing", "length_mm": 195,
+                                "width_mm": 100, "height_mm": 40,
+                                "center_x_mm": 67.5}),
+         ("shell_body", {"body_name": "Housing", "wall_mm": 3,
+                         "open_face": "top"}),
+         ("gear_train", {"teeth": "20, 40/15, 40", "module_mm": 2,
+                         "angles_deg": "0,0", "frame_body": "Housing",
+                         "base_z_mm": 3, "assemble": "no"}),
+         ("rod", {"body_name": "Crank", "axis": "z", "start_x_mm": 10,
+                  "start_y_mm": 0, "start_z_mm": 8.5, "length_mm": 21,
+                  "dia_mm": 5, "operation": "new"}),
+         ("combine", {"target_body": "Gear1", "tool_body": "Crank",
+                      "operation": "join"}),
+         ("extrude_rectangle", {"body_name": "Lid", "length_mm": 195,
+                                "width_mm": 100, "height_mm": 3,
+                                "base_z_mm": 40, "center_x_mm": 67.5}),
+         ("hinge", {"base_body": "Housing", "lid_body": "Lid",
+                    "edge": "max_y", "pin_dia_mm": 4}),
+         ("assemble_gears", {"frame_body": "Housing",
+                             "gears": "Gear1,Gear2,Gear3",
+                             "fixed_bodies": "HingePin"}),
+     ], {"components": 4, "joints": 3, "component_bodies": 5,
+         "motion_links": 2}),
     # ONE loose body and NO parts, which is the whole assertion: this group
     # files a part and then takes it apart again, so a correct run ends with
     # the geometry back where every other action can reach it.

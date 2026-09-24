@@ -96,6 +96,8 @@ SAMPLE = {
     # than Y, so a template that ignored a slot renders differently.
     # The MESHING form, off the default on every slot it can be: a second
     # gear placed and phased from its partner, above the origin, bored.
+    "assemble_gears": {"frame_body": "Plate", "gears": "Gear1,Gear2",
+                       "fixed_bodies": "Pin"},
     "stack_gear": {"onto": "Gear2", "teeth": 12, "thickness_mm": 5,
                    "base_z_mm": 12, "axle_into": "Plate"},
     "spur_gear": {"body_name": "Gear2", "module_mm": 1.5, "teeth": 24,
@@ -8760,7 +8762,10 @@ check("  ...and every action with a note has it",
 # 29,000 on 2026-09-24 for the fourth, stack_gear: a double gear is something
 # a reviewer would otherwise tell the planner to fake with two [spur_gear]
 # steps at one centre, which the gear-placement check refuses.
-check("  ...and it stays within the gate's budget", len(_RV) < 29_000,
+# 30,000 the same day for the fifth, assemble_gears: without it a reviewer
+# has no way to say "build the housing and the crank, then make it move", and
+# would send a full design back to gear_train, which files everything at once.
+check("  ...and it stays within the gate's budget", len(_RV) < 30_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")

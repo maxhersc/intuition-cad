@@ -1178,7 +1178,13 @@ def _filing_order_findings(plan: dict | None) -> list[Finding]:
         # fillet on the plate after it cannot run — 20260923_174445's plan
         # wrote exactly that. Its frame is named by `frame_body`, quoted or
         # not, and defaults to "<prefix>Frame".
-        if named[0] == "gear_train":
+        # `assemble no` builds the train and files NOTHING — that is the
+        # point of it: the plan goes on to join a crank into a gear or hinge
+        # a lid to the housing, and [assemble_gears] files it all at the end.
+        if named[0] == "gear_train" and re.search(r"assemble\W{0,3}no\b",
+                                                  line, re.I):
+            continue
+        if named[0] in ("gear_train", "assemble_gears"):
             framed = re.findall(
                 r"frame_body\W{0,3}([A-Za-z_][\w.\-]*)", line)
             for word in set(words) | set(framed) | {"GearFrame"}:
@@ -1612,7 +1618,7 @@ def _joint_limit_sign_findings(plan: dict | None) -> list[Finding]:
 #: (`axle_into`), and without it every gear train — revolute joints and no
 #: hinge in sight — was reported as a lid printing loose.
 _PIVOT_ACTIONS = frozenset({"hinge", "rod", "pin_socket", "spur_gear",
-                            "gear_train"})
+                            "stack_gear", "gear_train", "assemble_gears"})
 
 
 def _pivot_findings(plan: dict | None) -> list[Finding]:
@@ -1697,8 +1703,10 @@ def _gear_train_findings(plan: dict | None) -> list[Finding]:
     performs = [fusion_actions.step_action(line) for line in lines]
     gears = [i for i, a in enumerate(performs, start=1) if a == "spur_gear"]
     # A [gear_train] is the whole mechanism in one step — its joints and
-    # links are its own — so there is nothing here to count against it.
-    if len(gears) < 2 or "gear_train" in performs:
+    # links are its own — and [assemble_gears] makes them for any gears the
+    # plan placed, so there is nothing here to count against either.
+    if len(gears) < 2 or "gear_train" in performs \
+            or "assemble_gears" in performs:
         return []
     joints = [i for i, a in enumerate(performs, start=1) if a == "joint"]
     links = [i for i, a in enumerate(performs, start=1) if a == "motion_link"]
@@ -1840,6 +1848,12 @@ _BRIEF_GEAR_COUNT = re.compile(
     re.I)
 
 
+#: The user asked for gears fixed in pairs on one axle.
+_DOUBLE_GEAR = re.compile(
+    r"\b(double|compound|stacked|cluster|two-level|twin)\b[\w\s-]{0,20}?"
+    r"\bgears?\b", re.I)
+
+
 def brief_gear_count(*texts: str | None) -> int | None:
     """How many gears the USER asked for, when their own words say so.
 
@@ -1868,9 +1882,12 @@ def _gear_tip_dias(requirements: dict | None) -> list[float]:
         if not (isinstance(f, dict)
                 and re.search(r"\bgears?\b", str(f.get("type", "")), re.I)):
             continue
-        m, z = _number(f.get("module_mm")), _number(f.get("teeth"))
-        if m and z:
-            out.append(m * (z + 2))
+        m, raw = _number(f.get("module_mm")), f.get("teeth")
+        # A double gear's teeth come as a list, one count per level.
+        counts = raw if isinstance(raw, (list, tuple)) else [raw]
+        zs = [z for z in (_number(c) for c in counts) if z]
+        if m and zs:
+            out.append(m * (max(zs) + 2))
     return out
 
 
@@ -1900,7 +1917,13 @@ def spec_findings(requirements: dict | None,
     spec = requirements or {}
     listed = _spec_gear_count(spec)
     asked = brief_gear_count(brief)
-    if asked and listed and asked != listed:
+    # A DOUBLE gear is two gears on one axle, and a spec may list it as one
+    # feature or as one per level: "six double gears" is six or twelve.
+    # 20260924_132329 listed twelve, was told the brief asked for six, and
+    # answered with six plain 20-tooth gears — the doubles gone.
+    agrees = {asked, 2 * asked} if asked and _DOUBLE_GEAR.search(brief or "") \
+        else {asked}
+    if asked and listed and listed not in agrees:
         findings.append(Finding(
             "D9",
             f"the brief asks for {asked} gear(s) and the spec's features list "

@@ -1259,17 +1259,23 @@ _DELETES = {"delete_bodies"}
 #: Everything else evolves a body in place — every cut, every finish, the swept
 #: handle (which joins into its target) and the three that state rather than
 #: build: `joint`, `joint_limit` and `user_parameters`.
+#: The gear macros: `gear_train` builds its bodies and — unless told
+#: `assemble no` — files them all; `assemble_gears` files what a train or the
+#: plan's own gear steps left loose.
+_GEAR_MACROS = {"gear_train", "assemble_gears"}
 _NEUTRAL = (set(_fa.ids()) - _MAKES_A_BODY - _CONSUMES_ONE - _PATTERNS
-            - _FILES - _UNFILES - _BY_OPERATION - _DELETES)
+            - _FILES - _UNFILES - _BY_OPERATION - _DELETES - _GEAR_MACROS)
 
 check("every catalog action is classified by the model",
       (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES | _UNFILES
-       | _BY_OPERATION | _DELETES | _NEUTRAL) == set(_fa.ids()),
+       | _BY_OPERATION | _DELETES | _GEAR_MACROS | _NEUTRAL)
+      == set(_fa.ids()),
       "an unclassified action counts as neutral, which would let a wrong "
       "declared count agree with the model")
 check("  ...and the model names no action the catalog lacks",
       not (_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
-           | _UNFILES | _BY_OPERATION | _DELETES) - set(_fa.ids()),
+           | _UNFILES | _BY_OPERATION | _DELETES | _GEAR_MACROS)
+      - set(_fa.ids()),
       str(sorted((_MAKES_A_BODY | _CONSUMES_ONE | _PATTERNS | _FILES
                   | _UNFILES | _BY_OPERATION | _DELETES)
                  - set(_fa.ids()))))
@@ -1301,7 +1307,19 @@ def _loose_bodies(steps) -> int:
             named = (raw if isinstance(raw, list)
                      else [b for b in str(raw).split(",") if b.strip()])
             total -= len(named)
+        elif action_id == "gear_train" and args.get("assemble") == "no":
+            n = len([t for t in str(args.get("teeth", "")).split(",")
+                     if t.strip()])
+            total += n + (0 if args.get("frame_body") else 1)
+        elif action_id == "assemble_gears":
+            total -= (len(_names(args.get("gears"))) + 1
+                      + len(_names(args.get("fixed_bodies"))))
     return total
+
+
+def _names(raw):
+    return (list(raw) if isinstance(raw, list)
+            else [b for b in str(raw or "").split(",") if b.strip()])
 
 
 check("the model would SEE a wrong declaration",
@@ -1335,7 +1353,17 @@ def _assembly(steps) -> dict:
             joints += 1
         elif action_id == "motion_link":
             links += 1
-        elif action_id == "gear_train":
+        elif action_id == "assemble_gears":
+            # The frame (with its fixed bodies) and every gear become parts,
+            # each gear jointed; a CHAIN is assumed for the links, which is
+            # what every group that uses it builds — the macro itself links
+            # whichever pairs it finds meshing.
+            n = len(_names(args.get("gears")))
+            components += n + 1
+            bodies += n + 1 + len(_names(args.get("fixed_bodies")))
+            joints += n
+            links += n - 1
+        elif action_id == "gear_train" and args.get("assemble") != "no":
             # The macro files every gear AND its plate, joints each gear and
             # links each meshing pair.
             n = len([t for t in str(args.get("teeth", "")).split(",")

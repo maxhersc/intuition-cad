@@ -75,6 +75,11 @@ WHAT THE SPEC MUST COVER
                 44 mm tip circle, so the plate is at least 54 wide — its
                 WIDTH is set by the gears' diameter, never by their face
                 width (that is the gears' thickness). The harness checks it.
+                A DOUBLE (compound) gear — two gears fixed on one axle — is
+                ONE feature: {"type": "double gear", "teeth": [40, 15],
+                "module_mm": 2}, lower level first. Gears are PART of a
+                design, never all of it: list the housing, lid, crank or
+                pointer beside them as the features they are.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

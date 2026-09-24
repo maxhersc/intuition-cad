@@ -3698,7 +3698,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty: `user_parameters`, `revolve_profile`,
+  holds forty-one: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -3707,7 +3707,7 @@ be true and so "succeeded" having done nothing.
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`, `stack_gear`.
+  `gear_train`, `stack_gear`, `assemble_gears`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
@@ -12625,6 +12625,74 @@ groups by action ids alone, and two single-step `gear_train` groups share
 them, so it now matches by script too.
 
 **Not done: gears standing on edge.** Every gear still turns about Z.
+
+### Gears are part of a design, not the whole of it — `assemble no` and `assemble_gears`
+
+Reported as a direction rather than a bug: the gear and movement tools must
+integrate into full designs. They did not. `gear_train` built the gears AND
+filed every gear and the frame as parts, jointed and linked, in one step.
+Filing is a one-way door for every action that edits a body. So once the train
+existed, nothing could:
+
+- join a crank or a pointer into a gear;
+- hinge a lid to the housing the train stood in;
+- add anything to the parts it had filed.
+
+The mechanism had to be the last thing built, and a product with a mechanism
+in it was not expressible.
+
+**Building and assembling are now separate steps.** `gear_train assemble no`
+builds the train and files nothing. The plan then edits the gears and the
+frame like any other bodies:
+
+- anything that turns WITH a gear is `[combine]`-joined into it, and the gear
+  keeps its name and its stamps;
+- the housing takes a `[hinge]`.
+
+**`assemble_gears`** is the one step at the end. It files the frame (grounded,
+with any `fixed_bodies`) and every gear, and joints each gear at its own axle.
+Then it links **whichever pairs mesh, decided in Fusion** from the gears'
+stamps (a level of one at the other's height at m(z1+z2)/2), because the
+gears may have come from `[spur_gear]`/`[stack_gear]` steps the plan
+describes only in prose. Four things are load-bearing:
+
+- **The check runs first, while every gear is still loose.** It refuses a
+  body that is not a stamped gear, and a gear that meshes with none of the
+  others (nothing would drive it).
+- **Each link piece runs only for a pair the check found.** `render()` gained
+  `__if__` on a macro piece: the piece is indented under a condition
+  computed in Fusion, so a pair that does not mesh is skipped, not refused.
+- **It reads back what it made**: a part and a joint per gear, the frame
+  grounded, and a link for every meshing pair. Anything missing raises.
+- **The assembly steps are shared with `gear_train`** (`_assembly_steps`),
+  so the two cannot drift.
+
+The gate follows: `_gear_train_findings` is silent when `assemble_gears` is in
+the plan, and `_filing_order_findings` treats `gear_train ... assemble no` as
+filing nothing and `assemble_gears` as the filing step.
+
+**Verified live on 2705.1.15, as a full product**:
+- a housing shelled open at the top;
+- `20, 40/15, 40` on its floor, built with `assemble no`;
+- a crank joined into Gear1, and a lid hinged on the back edge;
+- `assemble_gears`, which found `Gear1-Gear2` and `Gear2-Gear3`, skipped
+  Gear1–Gear3, and linked both;
+- then the lid filed and jointed lid-first.
+
+Driving Gear1 to 250° turned the others at exactly the compound ratio, and no
+two of the housing, the gears (crank included), the lid and the hinge pin
+touched at any angle. The lid rose to 133 mm at −60°, the side `[hinge]`
+predicts for `max_y`. It is a self-test group now: 1 loose body, 4 parts, 3
+joints, 2 links, 5 filed bodies.
+
+**And the spec check had become a limit of its own.** `spec_findings` read
+"six double gears" as six and bounced a spec listing twelve gear levels.
+`requirementsAgent` answered with six plain 20-tooth gears, and the doubles
+were gone (`20260924_132329`). When the user's words say
+double/compound/stacked/cluster, a count of N or 2N now agrees with them.
+`requirementsAgent` is told a double gear is ONE feature,
+`{"type": "double gear", "teeth": [40, 15]}`, and that gears sit beside the
+housing, lid and crank as features of a larger design.
 
 ## Conventions & workflow
 

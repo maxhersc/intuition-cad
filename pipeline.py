@@ -1367,7 +1367,8 @@ _TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
     "assembly": (
         frozenset({"make_component", "joint", "joint_limit", "pin_socket",
                    "unfile_component", "rod", "hinge", "spur_gear",
-                   "stack_gear", "motion_link", "gear_train"}),
+                   "stack_gear", "motion_link", "gear_train",
+                   "assemble_gears"}),
         ("assembl", "component", "part", "piece", "lid", "cap", "hing",
          "gear", "mesh", "link", "drive", "turn", "rotat",
          "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
