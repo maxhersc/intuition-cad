@@ -9716,9 +9716,13 @@ def _combine(target_gear, tool_gear):
 
 check("combine refuses to join a gear into a plate",
       "never turn" in _combine(False, True))
-check("  ...but joins a plate's boss into it, and a gear into a gear",
-      _combine(True, False).startswith("REACHED FUSION")
-      and _combine(True, True).startswith("REACHED FUSION"))
+check("  ...but joins a plate's boss (or a crank) into a gear",
+      _combine(True, False).startswith("REACHED FUSION"))
+# A gear into a gear was allowed while it was the only way to make a compound
+# gear. [stack_gear] makes one now with both levels stamped, and a join keeps
+# only the target's stamps — 20260924_140329's plan joined a whole train.
+check("  ...and refuses a gear into a gear, pointing at stack_gear",
+      "stack_gear" in _combine(True, True))
 
 
 section("a moving gear keeps a running clearance to its frame")
@@ -9887,6 +9891,29 @@ check("  ...nor a plain train for a plain brief",
       not design_checks._gear_feature_findings(
           {"steps": ["1. [gear_train] teeth 20,30,40, module 2"]},
           {"features": [{"type": "gear"}] * 3}, "three meshing spur gears"))
+check("  ...nor one whose doubles are written as parameter names",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth lower_teeth/upper_teeth, "
+                     "lower_teeth/upper_teeth, module_mm, assemble no",
+                     "3. [assemble_gears] frame_body GearFrame, gears "
+                     "Gear1,Gear2"]}, _dbl_spec6, _dbl_brief))
+check("a train built with assemble no and never assembled is BLOCKED",
+      any(f.blocking and "nothing ever turns" in f.text
+          for f in design_checks._gear_feature_findings(
+              {"steps": ["2. [gear_train] teeth 20,30, module 2, assemble no",
+                         "3. [make_component] 'GearChain'"]},
+              {"features": [{"type": "gear"}] * 2}, "two meshing gears")))
+check("  ...but not when an [assemble_gears] step follows it",
+      not design_checks._gear_feature_findings(
+          {"steps": ["2. [gear_train] teeth 20,30, module 2, assemble no",
+                     "3. [assemble_gears] frame_body GearFrame, gears "
+                     "Gear1,Gear2"]},
+          {"features": [{"type": "gear"}] * 2}, "two meshing gears"))
+check("combine refuses to join one gear into another — stack_gear makes a "
+      "double",
+      "stack_gear" in fusion_actions.render(
+          fusion_actions.get("combine"),
+          {"target_body": "A", "tool_body": "B", "operation": "join"}))
 check("a full design finished by [assemble_gears] is not a composed train",
       not design_checks._gear_train_findings({"steps": [
           "1. [spur_gear] 'G1' axle_into Plate", "2. [spur_gear] 'G2' "

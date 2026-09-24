@@ -3901,8 +3901,18 @@ if target is None or tool is None:
 # A GEAR JOINED INTO ANYTHING BUT ANOTHER GEAR CANNOT TURN. 20260923_155029's
 # builder combined Gear1 into the plate "per review note" — the gate's reviewer
 # had asked to fuse the axle — and a finished gear became part of its frame.
-# A gear's axle comes from spur_gear's `axle_into`; a compound gear (two gears
-# on one hub) is the one join that keeps it turning, so that stays allowed.
+# A gear's axle comes from spur_gear's `axle_into`. Joining one gear INTO
+# ANOTHER is refused too, now that [stack_gear] builds a double gear on one
+# axle with both levels stamped: a join keeps only the target's stamps, so the
+# tool gear's teeth, phase and axle would be forgotten, and two gears on
+# different axles fused together jam the train.
+if op == "join" and _gear_of(tool) is not None and _gear_of(target) is not None:
+    raise ValueError(
+        f"{tool_body} and {target_body} are both gears, and joining them "
+        f"fuses two gears into one body that remembers only {target_body}'s "
+        f"teeth. A DOUBLE gear on one axle is [stack_gear] onto the first; "
+        f"gears that mesh stay separate bodies and [assemble_gears] links "
+        f"them")
 if op == "join" and _gear_of(tool) is not None and _gear_of(target) is None:
     raise ValueError(
         f"{tool_body} is a gear, and joining it into {target_body} fuses it to "

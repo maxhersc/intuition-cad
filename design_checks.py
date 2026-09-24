@@ -2060,7 +2060,7 @@ def _gear_feature_findings(plan: dict | None,
                             if isinstance(f, dict)])
     if trains and (_DOUBLE_GEAR.search(brief or "")
                    or _DOUBLE_GEAR.search(spec_text)) \
-            and not any(re.search(r"\d\s*/\s*\d", t) for t in trains) \
+            and not any(re.search(r"[\w)]\s*/\s*[\w(]", t) for t in trains) \
             and not any(fusion_actions.step_action(line) == "stack_gear"
                         for line in lines):
         return [Finding(
@@ -2071,6 +2071,27 @@ def _gear_feature_findings(plan: dict | None,
             "list of counts is single gears on one level. Each double is "
             "driven through its lower gear and drives the next one level up; "
             "angles_deg has one entry fewer than the axles.",
+            blocking=True)]
+    # BUILT AND NEVER ASSEMBLED. `assemble no` files, joints and links
+    # nothing, so without an [assemble_gears] after it the gears are loose
+    # bodies with no axis to turn about and no mesh between them — a model
+    # of a gear train that cannot move. 20260924_140329 wrote exactly that,
+    # then joined everything into one solid. CERTAIN from the markers.
+    unassembled = [i for i, line in enumerate(lines, start=1)
+                   if fusion_actions.step_action(line) == "gear_train"
+                   and re.search(r"assemble\W{0,3}no\b", line, re.I)]
+    if unassembled and not any(
+            fusion_actions.step_action(line) == "assemble_gears"
+            for line in lines[unassembled[0]:]):
+        return [Finding(
+            "D5",
+            f"step {unassembled[0]} builds the gear train with assemble no — "
+            f"loose gears, no joints, no links — and no [assemble_gears] step "
+            f"follows, so nothing ever turns. Finish the design with ONE "
+            f"[assemble_gears] step (frame_body, every gear by name) after "
+            f"anything that is joined into a gear. Never [combine] gears "
+            f"into one solid or into the frame: a gear fused to anything but "
+            f"its own add-ons cannot turn.",
             blocking=True)]
     # A [gear_train] step builds every gear it lists — and states its own
     # joints and links — so a plan carrying one has built the spec's gears.
