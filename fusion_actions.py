@@ -4554,6 +4554,44 @@ count_before = root.joints.count
 # Measured live 2026-09-18 on all four hinge sides. That is why the mover is
 # printed below rather than left to be inferred — a silent swap silently
 # inverts every [joint_limit] the plan wrote.
+# AN ASSEMBLY WITH NOTHING GROUNDED FLOATS, and a gear train that floats
+# turns its PLATE when its gears are driven: the solver is free to satisfy a
+# joint by moving either part. 20260923_140617 — the first working LLM-built
+# train — filed its plate with `grounded` left at its default, and the whole
+# base swung when the gears were turned. Its joints gave explicit origins
+# rather than at_gear, so the frame is found by what the parts HOLD: where
+# exactly one of the two holds a [spur_gear] gear, the other is the frame, and
+# when nothing in the design is grounded it is grounded HERE and said so. Any
+# other joint is only warned about: which part is the base is the plan's call.
+def _holds_gear(occ):
+    try:
+        return any(_gear_of(b) is not None for b in occ.bRepBodies)
+    except Exception:
+        return False
+
+
+try:
+    _grounded_any = any(bool(o.isGrounded) for o in root.allOccurrences)
+except Exception:
+    _grounded_any = True          # cannot tell: change nothing
+_gear_one, _gear_two = _holds_gear(one), _holds_gear(two)
+_auto_ground = None
+if not _grounded_any and _gear_one != _gear_two:
+    _frame, _frame_name = ((two, {component_two}) if _gear_one
+                           else (one, {component_one}))
+    try:
+        _frame.isGrounded = True
+    except Exception as exc:
+        raise ValueError(
+            f"nothing in this assembly is grounded, so driving the gear would "
+            f"turn {{_frame_name}} with it, and {{_frame_name}} could not be "
+            f"grounded ({{exc}}). File the frame with [make_component] "
+            f"grounded yes")
+    if not bool(getattr(_frame, "isGrounded", False)):
+        raise ValueError(
+            f"grounding {{_frame_name}} did not take — it still reads "
+            f"ungrounded, so the frame would turn with the gears")
+    _auto_ground = _frame_name
 _one_fixed = bool(getattr(one, "isGrounded", False))
 _two_fixed = bool(getattr(two, "isGrounded", False))
 if _one_fixed and _two_fixed:
@@ -4603,6 +4641,13 @@ print(f"joint {joint_name}: {component_one} <-{motion}-> {component_two} "
 # it without the caller having asked for anything — so it is reported rather
 # than left to be inferred from a rule somebody would have to remember.
 _mover = {component_two} if _one_fixed else {component_one}
+if _auto_ground is not None:
+    print(f"  {{_auto_ground!r}} is now GROUNDED — nothing in the assembly was, "
+          f"and an ungrounded frame turns with its gears")
+elif not _grounded_any:
+    print(f"  NOTHING IS GROUNDED: this assembly floats, so driving the joint "
+          f"can move {component_two} instead of {component_one}. File the base "
+          f"with [make_component] grounded yes")
 if motion in ("revolute", "slider", "cylindrical"):
     print(f"  A POSITIVE {motion} value drives {{_mover}} (Fusion turns the "
           f"joint's first part). State [joint_limit] about {{_mover}}"

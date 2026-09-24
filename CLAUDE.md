@@ -12452,6 +12452,106 @@ All three are gear runs whose plate was narrower than its gears (30 mm under
 `test_actions`. One was MISSED first: the `gears` exclusion in the count
 regex, until a case with no "and" between two counts was written.
 
+### Runs 8 and 9: a working train, then a rebuild that took it apart — 20260923_185027, 20260923_190310
+
+Same brief, same configuration, materials skipped as irrelevant to a gear test.
+Run 9's FIRST build is the first LLM-built gear train that does everything the
+goal asks for. Three gears stood 0.5 mm clear of the plate, filed as 4 parts
+with 3 revolute joints and 2 motion links, and both links' drive checks passed
+at 0.000 mm³ of tooth overlap. The critique then asked for a rebuild, and the
+rebuild took the working mechanism apart and never put it back together.
+Each defect below was found in that sequence and fixed at its source.
+
+**The spec is widened when a respec still gets the plate wrong.** Run 8's
+respec came back with the plate still narrower than its gears.
+`design_checks.widen_frame` raises the plate's narrowest side to the largest
+tip circle plus max(5, 2m), and writes the change into `assumptions` in its
+own words. It never overrides a size the user stated: a brief carrying a
+measurement is left alone.
+
+**A train composed by hand on one plate is BLOCKED toward `[gear_train]`.**
+All 15 composed gear plans on record got a different piece wrong. So did run
+8's, which laid out meshing `[spur_gear]` steps axled into one plate. The same
+footing `hinge` stands on: one step builds what composition keeps failing. A
+fillet or chamfer after `[gear_train]` is blocked with "delete it". The macro
+filed every body it would act on, and the plate comes rounded.
+
+**"Never reached" was a false claim about a finished build.** Steps that are
+not labelled BELOW the highest step the build claimed were built under another
+step's label. They are now `unlabelled`, and the block says to judge them by
+the state. The old wording became the inspector's claim that the build
+"stopped after script 13", about a finished gear train.
+
+**`delete_bodies` uses a Remove feature in a parametric design, never
+`deleteMe()`.** The rebuild unfiled all four parts and deleted them, and the
+delete reported "the root went from 4 to 3". `deleteMe()` deletes the FEATURE
+that made the body, and every later feature that joined into it recomputes
+without it. Measured live on 2705.1.15, on a plate with two gears whose axles
+were fused into it: deleting the plate turned the two axles into loose bodies
+named `Body4` and `Body5`, **in either delete order**. The add-in's rollback
+cannot restore a deleted feature either: after the failed script the document
+still held `Body4`/`Body5`, and run 9's next step hand-deleted `Body10`–`Body12`
+for the same reason. `root.features.removeFeatures.add(body)` takes the body out
+of the result and leaves the history, and every name, as it was. It is also a
+timeline item, so a failed delete rolls back cleanly. A direct design has no
+history and still uses `deleteMe()`. Verified live: the train built, all four
+parts unfiled, deleted 4 → 0, and rebuilt under the same names with 4 parts
+and 3 joints. The template now also compares the survivors' NAMES before and
+after, because a recompute can leave the count right and every name wrong.
+
+**A joint that will not turn was reported as a link that does not carry the
+motion.** In run 9's rebuilt document, `Joint_Gear1_BasePlate` ignores being
+driven. Set to 0.3 rad it reads back 0.0, with or without a link, while the
+other two joints and every other gear document on the machine drive normally.
+The joint's limits, lock, suppression, health, rigid groups, snapshots and
+the part's grounding all read the same as in a working document. So
+`motion_link` said *"driving J1 by 0.1745 moved J2 by 0.0000 — the link does
+not carry the motion"*, and the builder resent the link four times. The drive
+check now reads the DRIVEN joint back first. A joint that did not move is
+reported as stuck, with the advice that resending the link cannot help.
+
+### The whole base moved with the gears: nothing was grounded
+
+Reported from the screen: in some runs, turning the gears moved the whole
+base. Every open gear document on the machine was read back for grounding,
+and the split is clean. The trains built by `[gear_train]`, the self-test and
+run 9 ground their frame, and they behave. Run `20260923_140617`, the first
+working LLM-built train, filed its plate with `grounded` left at
+`make_component`'s default of no. So did four experiment documents. In those
+nothing held the plate, and dragging a gear in Fusion carries every part
+jointed to it, the plate included.
+
+**Driving a joint through the API does not show this**, which is why every
+drive check passed on those trains. Measured on 2705.1.15, with the plate
+ungrounded and named first or second in the joint: setting `rotationValue`
+turned only the gears. The drag is what the solver resolves differently, and
+the only fix is for the assembly to have a fixed part.
+
+`joint` now grounds the frame itself when nothing in the design is grounded
+and exactly one of its two parts holds a `[spur_gear]` gear. Three things
+about how it does that matter:
+
+- **The frame is found by what the parts hold, not by `at_gear`.** Run
+  `140617` gave its axle joints explicit origins, so keying on `at_gear`
+  would have missed the very run that prompted this.
+- **It says so**: `'Plate' is now GROUNDED`. The printed mover still names the
+  gear. A frame named first is swapped second, as a grounded first part always
+  was.
+- **Any other joint is only warned about** (`NOTHING IS GROUNDED`). Which of a
+  hinge's two parts is the base is the plan's call, and grounding the wrong
+  one would move the box instead of the lid. A design whose grounding cannot be
+  read is left alone.
+
+Verified live in both joint orders: the plate grounded on the first joint and
+stayed put, and the gears turned at the linked ratio. Three mutations fail
+`test_actions`.
+
+**Run 9's stuck Gear1 joint is not the old delete.** Replaying run 9's
+successful scripts in a fresh document, with step 33 re-rendered through the
+new `delete_bodies`, reproduces it exactly. `Joint_Gear1_BasePlate` reads 0.0
+when driven while the other two turn. It is deterministic, so it can be
+bisected, and it is open.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,

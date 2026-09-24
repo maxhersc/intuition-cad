@@ -4460,7 +4460,11 @@ check("  ...and ASSEMBLY_FIT, which planner and gate both read, says the same",
       and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_KNOWLEDGE
       and design_knowledge.ASSEMBLY_FIT in design_knowledge.DESIGN_REVIEW_RUBRIC)
 
-def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
+_JOINT_PRINTED = []
+
+
+def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), gears=(),
+               all_occurrences=True, **over):
     """Execute the template; `shift_mm` moves a part while the joint lands.
 
     `grounded` names the parts Fusion considers fixed. Both facts this fake
@@ -4501,6 +4505,15 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
             self.component.name = name
             self.name = name
             self.isGrounded = name in grounded
+            # A part holding a [spur_gear] body carries the gear's stamp; the
+            # frame holds a body with none.
+            body = _Stub()
+            body.name = name
+            _stamp = _Stub()
+            _stamp.value = "1.0"
+            body.attributes.itemByName = (
+                lambda _g, _k, _n=name: _stamp if _n in gears else None)
+            self.bRepBodies = [body]
             self.component.constructionPoints.add = _no_construction_point
             sketch = _Stub()
             # The point carries the part it belongs to, so the geometry order
@@ -4522,7 +4535,8 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
         # Fusion moves the FIRST geometry to meet the second, and refuses
         # outright when that part cannot move.
         first = state["order"][0]
-        if isinstance(first, tuple) and first[1] in grounded:
+        if isinstance(first, tuple) and next(
+                o for o in occs if o.name == first[1]).isGrounded:
             raise RuntimeError(
                 "3 : First component to move is grounded, it can not move.")
         joints.count = joints_after
@@ -4537,15 +4551,20 @@ def _run_joint(shift_mm=0.0, joints_after=1, grounded=(), **over):
     joints.createInput = _create_input
     root = _Stub()
     root.occurrences = occs
+    if all_occurrences:
+        root.allOccurrences = occs
     root.joints = joints
+    state["occs"] = occs
 
     adsk = _Stub()
     adsk.fusion.JointGeometry.createByPoint = lambda point: point
     adsk.fusion.JointDirections.XAxisJointDirection = 0
     adsk.fusion.JointDirections.YAxisJointDirection = 1
     adsk.fusion.JointDirections.ZAxisJointDirection = 2
+    _JOINT_PRINTED.clear()
+    _JOINT_PRINTED.append(occs)
     env = {"root": root, "adsk": adsk, "mm": lambda v: v / 10.0,
-           "print": lambda *a: None}
+           "print": lambda *a: _JOINT_PRINTED.append(" ".join(map(str, a)))}
     code = fusion_actions.render(fusion_actions.get("joint"), args)
     try:
         exec(compile(code, "<joint>", "exec"), env)
@@ -4592,6 +4611,54 @@ check("two grounded parts are refused, in the action's own words",
       "both" in str(_run_joint(grounded=("Box", "Lid")))
       and "grounded" in str(_run_joint(grounded=("Box", "Lid"))),
       str(_run_joint(grounded=("Box", "Lid"))))
+
+# AN UNGROUNDED GEAR TRAIN TURNS ITS PLATE. 20260923_140617 filed its plate
+# with `grounded` left at its default and gave its axle joints explicit
+# origins; nothing held the plate, so driving the gears swung the whole base.
+# Where exactly one of the two parts holds a gear, the other is the frame, and
+# with nothing grounded anywhere it is grounded by the joint.
+def _grounded_after():
+    return {o.name: o.isGrounded for o in _JOINT_PRINTED[0]}
+
+
+def _said():
+    return " ".join(x for x in _JOINT_PRINTED[1:] if isinstance(x, str))
+
+
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",))
+check("a gear jointed to an ungrounded frame GROUNDS the frame",
+      _e is None and _grounded_after() == {"Gear1": False, "Plate": True},
+      f"{_e} {_grounded_after()}")
+check("  ...and says so", "'Plate' is now GROUNDED" in _said(), _said())
+check("  ...and the gear, named first, is still the part that turns",
+      "drives Gear1" in _said(), _said())
+_e = _run_joint(component_one="Plate", component_two="Gear1",
+                gears=("Gear1",))
+check("the frame named FIRST is grounded all the same, and the gear turns",
+      _e is None and _grounded_after() == {"Plate": True, "Gear1": False}
+      and "drives Gear1" in _said(), f"{_e} {_grounded_after()} {_said()}")
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), grounded=("Plate",))
+check("a frame already grounded is left as it is, with nothing announced",
+      _e is None and "now GROUNDED" not in _said(), f"{_e} {_said()}")
+_e = _run_joint(component_one="Gear1", component_two="Gear2",
+                gears=("Gear1", "Gear2"))
+check("two gears jointed to each other ground neither — no frame is known",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+_e = _run_joint(component_one="Lid", component_two="Box")
+check("a joint with no gear in it grounds nothing — the base is the plan's call",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+check("  ...but says the assembly floats", "NOTHING IS GROUNDED" in _said(),
+      _said())
+_e = _run_joint(component_one="Gear1", component_two="Plate",
+                gears=("Gear1",), all_occurrences=False)
+check("a design whose grounding cannot be read is left alone",
+      _e is None and not any(_grounded_after().values()),
+      f"{_e} {_grounded_after()}")
+
 for _motion in ("rigid", "revolute", "slider", "cylindrical", "ball"):
     check(f"  ...and `{_motion}` executes end to end",
           _run_joint(motion=_motion) is None, str(_run_joint(motion=_motion)))
