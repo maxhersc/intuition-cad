@@ -422,6 +422,17 @@ three gears is three joints and two links.
         decides the plate's size and rounds its corners, and the plate is filed
         in that same step, so nothing after it can fillet or cut it. Compose
         from the pieces below only when the gears are NOT all on one plate.
+    A DOUBLE GEAR — two on one axle, turning together — is lower/upper in
+        the train's teeth (15, 40/15, 40/15, 40): driven through its lower
+        gear, it drives the next one level up. A CHAIN IN A TWO-WIDE LINE is
+        ONE train that zig-zags (angles_deg 60,-60,60,...), never two rows
+        copied: a patterned or copied gear carries none of its gear numbers
+        and meshes with nothing, and rows that do not mesh are two chains.
+    GEARS INSIDE A LARGER DESIGN — a housing, a crank on a gear, a hinged
+        lid: [gear_train] with assemble no (frame_body the housing), then
+        the rest of the design, joining what turns with a gear INTO that
+        gear, then ONE [assemble_gears] step last. Never join gears into one
+        solid or into the frame: a gear fused to anything cannot turn.
     Each gear is ONE [spur_gear] step — never teeth composed from primitives.
         Module 1.5-2 printed (meshing gears share it), teeth >= 12, face width
         4-8, a bore 0.35 per side over its axle, and axle_into the frame so
