@@ -8,8 +8,11 @@
 # with the python3 found on your PATH right now; both are written into the
 # bundle's Info.plist and can be changed later in Settings > General.
 set -euo pipefail
-cd "${0:A:h}"
-ROOT="${0:A:h:h}"
+# Resolve both paths before the cd: ${0:A} resolves a relative $0 against the
+# CURRENT folder, so after the cd `gui/build-app.sh` would land one level deep.
+HERE="${0:A:h}"
+ROOT="${HERE:h}"
+cd "$HERE"
 PYTHON="$(command -v python3)"
 
 if ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; then
