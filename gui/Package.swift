@@ -1,0 +1,30 @@
+// swift-tools-version: 6.2
+// The Athena Mac app. A SwiftPM package so it builds from the terminal;
+// `build-app.sh` wraps the executable into a real .app bundle and compiles the
+// Icon Composer icon into it.
+import PackageDescription
+
+let package = Package(
+    name: "Athena",
+    platforms: [.macOS(.v26)],
+    targets: [
+        .executableTarget(
+            name: "AthenaApp",
+            path: "Sources/AthenaApp",
+            // An app is UI code from top to bottom: default everything to the
+            // main actor and opt the few background pieces (the pipe reader)
+            // out explicitly.
+            swiftSettings: [.defaultIsolation(MainActor.self)]
+        ),
+        // Replays a real bridge session (demo-run.jsonl, recorded from
+        // `gui_bridge.py` running the scripted demo) through the app's own
+        // event reducer, so the screen's data is tested without a screen.
+        .testTarget(
+            name: "AthenaAppTests",
+            dependencies: ["AthenaApp"],
+            path: "Tests/AthenaAppTests",
+            resources: [.copy("demo-run.jsonl")],
+            swiftSettings: [.defaultIsolation(MainActor.self)]
+        ),
+    ]
+)

@@ -1,0 +1,405 @@
+"""The Mac app's way into the pipeline: JSON Lines over stdin and stdout.
+
+    python gui_bridge.py
+
+The SwiftUI app (`gui/`) launches this once per session and never imports
+anything: it writes one JSON command per line to stdin and reads one JSON event
+per line from stdout. Everything a run does already arrives through
+`pipeline.emit` and `pipeline.set_ask_handler`, the two hooks `tui.py` renders
+from, so this module is the same thing `tui.Shell` is minus the drawing — the
+pipeline itself does not change.
+
+STDOUT BELONGS TO THE PROTOCOL, AND NOTHING ELSE MAY WRITE TO IT. `llm.console`
+is a rich Console that prints to whatever stdout is at the moment it prints, so
+one stray line from anywhere in the pipeline would land in the middle of the
+event stream and break the reader. The first thing this module does, BEFORE it
+imports anything that could print, is keep a private duplicate of the real
+stdout for the protocol and point file descriptor 1 at stderr — which also
+catches output from C extensions and subprocesses, which a `sys.stdout` swap
+alone would not. The app shows stderr in its log window.
+
+Commands (app -> bridge), one object per line:
+
+    {"cmd": "hello"}                      -> ready, ledger
+    {"cmd": "input", "session": id, "text": str, "image": path|null,
+     "history": [...], "demo": bool}      -> a run (or a chat reply)
+    {"cmd": "answer", "text": str}        -> unblocks a clarifying question
+    {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
+    {"cmd": "provider", "which": "cloud"|"local"}
+    {"cmd": "set", "keep_awake": bool}
+    {"cmd": "install_addin"}              -> points Fusion's add-in here
+    {"cmd": "refresh"}                    -> ready, ledger again
+
+Events (bridge -> app): every `pipeline.emit` event, stamped with the session
+it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
+`run_meta`, `finished`, `failed`, `provider`, `notice`. A `stage` event gains a
+`display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
+`state` event is reduced to what a screen shows plus the `+N −M` feature delta,
+and a `render` event gains the image paths.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+
+def _claim_stdout():
+    """Keep the real stdout for the protocol; send everything else to stderr."""
+    proto_fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return os.fdopen(proto_fd, "w", buffering=1, encoding="utf-8")
+
+
+PROTOCOL = _claim_stdout()
+PROTOCOL_VERSION = 1
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import filepicker  # noqa: E402 — must follow _claim_stdout
+import install_action_runner_addin as installer  # noqa: E402
+import keepawake  # noqa: E402
+import ledger  # noqa: E402
+import llm  # noqa: E402
+import pipeline  # noqa: E402
+import providers  # noqa: E402
+import tui  # noqa: E402 — for its stage names and the scripted demo
+
+#: How much of a run's `summary.txt` travels with a ledger row. The app shows
+#: it for runs made before the app existed, where it is the only record.
+SUMMARY_CHARS = 6000
+#: Ledger rows sent at startup. The sidebar lists them; older ones stay in
+#: `self_correction_logs/` where `python ledger.py` can still read them.
+LEDGER_ROWS = 60
+#: A placeholder is a key someone was told to replace. Reading it as a key
+#: would let the app say "ready" and then fail every agent call.
+PLACEHOLDER_KEYS = {"", "nvapi-your-key-here"}
+
+
+class Bridge:
+    def __init__(self) -> None:
+        self._write_lock = threading.Lock()
+        self.session: str | None = None
+        self.worker: threading.Thread | None = None
+        self.answers: list[str] = []
+        self._answer_ready = threading.Condition()
+        self.awaiting = False
+        self.keep_awake = True
+        self.keeper = keepawake.Keeper()
+        self._timeline: int | None = None
+
+    # ── output ───────────────────────────────────────────────────────────
+
+    def send(self, kind: str, **data) -> None:
+        event = {"kind": kind, "t": time.time(), **data}
+        line = json.dumps(event, default=str, ensure_ascii=False)
+        with self._write_lock:
+            PROTOCOL.write(line + "\n")
+            PROTOCOL.flush()
+
+    def sink(self, ev: dict) -> None:
+        """`pipeline.set_event_sink` target: reshape, stamp, forward."""
+        ev = dict(ev)
+        kind = ev.pop("kind", "")
+        ev["session"] = self.session
+        if kind == "stage":
+            label = str(ev.get("label", ""))
+            ev["display"] = tui._STAGE_NAMES.get(label, label)
+        elif kind == "state":
+            ev = self._state(ev)
+        elif kind == "render":
+            ev["path"] = str(llm.RENDER_PATH) if llm.RENDER_PATH.exists() else None
+            sheet = llm.REVIEW_SHEET_PATH
+            ev["sheet"] = str(sheet) if sheet.exists() else None
+        elif kind == "pause":
+            self.send("run_state", state="waiting", session=self.session)
+        elif kind == "pause_answered":
+            self.send("run_state", state="running", session=self.session)
+        self.send(kind, **ev)
+
+    def _state(self, ev: dict) -> dict:
+        """The part of a state a screen shows, plus the feature delta.
+
+        The delta is the TUI's `+N −M` counter, computed here so the app and
+        the terminal cannot disagree about it: Fusion's timeline length is the
+        feature count, a rise is features added and a fall is the add-in
+        rolling a failed script back. The first state of a run is its baseline.
+        """
+        state = ev.get("state") or {}
+        timeline = state.get("timeline")
+        added = removed = 0
+        length = len(timeline) if isinstance(timeline, list) else None
+        if length is not None:
+            if self._timeline is not None:
+                change = length - self._timeline
+                added, removed = max(change, 0), max(-change, 0)
+            self._timeline = length
+        bodies = [{"name": b.get("name", ""),
+                   "volume_cm3": b.get("volume_cm3"),
+                   "component": b.get("component")}
+                  for b in state.get("bodies") or [] if isinstance(b, dict)]
+        parameters = [{"name": p.get("name", ""),
+                       "expression": p.get("expression") or p.get("value_mm")}
+                      for p in state.get("parameters") or [] if isinstance(p, dict)]
+        return {"session": ev.get("session"), "added": added, "removed": removed,
+                "timeline": length, "bodies": bodies, "parameters": parameters}
+
+    # ── status ───────────────────────────────────────────────────────────
+
+    def provider_info(self) -> dict:
+        p = llm.ACTIVE
+        return {"name": p.name, "host": p.host, "short": p.short(),
+                "model": p.model, "vision_model": p.vision_model}
+
+    def key_ok(self) -> bool:
+        keys = llm.ACTIVE.key_env
+        if not keys:
+            return True         # a local provider needs no key
+        return any(os.environ.get(k, "").strip() not in PLACEHOLDER_KEYS for k in keys)
+
+    def fusion_info(self) -> dict:
+        """Whether Fusion's add-in is running, and whether it watches THIS folder.
+
+        The second half is the failure worth naming: the add-in reads its
+        project path once, from `project_path.txt`, and a run from any other
+        checkout writes requests nobody reads, then times out after 90 s
+        looking exactly like an add-in that is not running.
+        """
+        try:
+            destinations, found = installer.addin_destinations()
+            watching = sorted({installer._current_target(d)
+                               for d in destinations if d.exists()} - {""})
+        except Exception:  # noqa: BLE001 — status is informational
+            found, watching = False, []
+        return {"responded": llm.RESPONSE_PATH.exists(), "installed": bool(watching),
+                "fusion_found": found, "watching": watching,
+                "matches": str(ROOT) in watching}
+
+    def ready(self) -> None:
+        self.send("ready", version=PROTOCOL_VERSION, root=str(ROOT),
+                  python=sys.executable, provider=self.provider_info(),
+                  key_ok=self.key_ok(), fusion=self.fusion_info(),
+                  keep_awake=self.keep_awake,
+                  running=self.worker is not None, session=self.session)
+
+    def send_ledger(self) -> None:
+        rows = []
+        for r in ledger.read(llm.LOG_DIR)[-LEDGER_ROWS:]:
+            summary = ""
+            try:
+                summary = (llm.LOG_DIR / r.run / "summary.txt").read_text(
+                    encoding="utf-8")[:SUMMARY_CHARS]
+            except OSError:
+                pass
+            rows.append({"run": r.run, "at": r.at, "brief": r.brief,
+                         "ended": r.ended, "stage": r.stage,
+                         "seconds": r.seconds, "tokens": r.tokens,
+                         "bodies": r.bodies, "dir": str(llm.LOG_DIR / r.run),
+                         "summary": summary})
+        self.send("ledger", rows=rows)
+
+    # ── runs ─────────────────────────────────────────────────────────────
+
+    def ask(self, question: str) -> str:
+        """`pipeline.set_ask_handler` target: wait for the app's answer.
+
+        A stop while waiting returns an empty answer, which the pipeline
+        replaces with its "use your best judgement" line and then stops at its
+        very next checkpoint — the same path the TUI takes.
+        """
+        with self._answer_ready:
+            self.awaiting = True
+            try:
+                while not self.answers and not llm._cancel_flag.is_set():
+                    self._answer_ready.wait(timeout=0.25)
+                return self.answers.pop(0) if self.answers else ""
+            finally:
+                self.awaiting = False
+
+    def _run(self, session: str, text: str, image: str | None,
+             history: list, demo: bool) -> None:
+        llm.reset_cancel()
+        llm.reset_tokens()
+        self._timeline = None
+        if self.keep_awake:
+            result = self.keeper.start()
+            if not result.active:
+                self.send("notice", session=session, text=result.message)
+        try:
+            reference = None
+            if image:
+                attached = filepicker.attach(image, llm.REFERENCE_PATH)
+                if attached.error:
+                    self.send("notice", session=session,
+                              text=f"The photo was not attached: {attached.error}")
+                else:
+                    reference = Path(attached.path)
+            if demo:
+                tui.run_demo(text, self.sink, pipeline)
+                reply = None
+            else:
+                reply = pipeline.handle_input(text, history, reference_image=reference)
+            if reply:
+                self.send("chat", session=session, text=reply)
+            self.send("finished", session=session, history=history,
+                      tokens=llm.tokens_used())
+        except pipeline.PipelineCancelled:
+            self.send("failed", session=session, cancelled=True,
+                      message="Stopped.", history=history)
+        except pipeline.PipelineError as exc:
+            self.send("failed", session=session, cancelled=False,
+                      message=str(exc), history=history)
+        except Exception as exc:  # noqa: BLE001 — top-level worker guard
+            traceback.print_exc()
+            self.send("failed", session=session, cancelled=False,
+                      message=f"{type(exc).__name__}: {exc}", history=history)
+        finally:
+            # In the finally for the reason tui.Shell gives: a run that died
+            # on an error must not leave the machine awake as its legacy.
+            self.keeper.stop()
+            self.session = None
+            self.worker = None
+            self.send("run_state", state="idle", session=session)
+
+    def _log_dir_hook(self):
+        """Report each run's log folder, so the app can open it later."""
+        original = llm.create_run_log_dir
+
+        def create(user_prompt: str) -> Path:
+            run_dir = original(user_prompt)
+            self.send("run_meta", session=self.session, run=run_dir.name,
+                      dir=str(run_dir))
+            return run_dir
+        llm.create_run_log_dir = create
+
+    # ── commands ─────────────────────────────────────────────────────────
+
+    def handle(self, cmd: dict) -> None:
+        name = cmd.get("cmd")
+        if name in ("hello", "refresh"):
+            self.ready()
+            self.send_ledger()
+        elif name == "input":
+            self.start(cmd)
+        elif name == "answer":
+            with self._answer_ready:
+                self.answers.append(str(cmd.get("text", "")))
+                self._answer_ready.notify_all()
+        elif name == "stop":
+            if self.worker is None:
+                self.send("notice", text="Nothing is running.")
+                return
+            llm.request_cancel()
+            with self._answer_ready:
+                self._answer_ready.notify_all()
+        elif name == "pause":
+            if self.worker is not None:
+                llm.request_pause()
+                self.send("run_state", state="paused", session=self.session)
+        elif name == "resume":
+            if self.worker is not None:
+                llm.resume()
+                self.send("run_state",
+                          state="waiting" if self.awaiting else "running",
+                          session=self.session)
+        elif name == "provider":
+            self.switch_provider(str(cmd.get("which", "")))
+        elif name == "set":
+            if "keep_awake" in cmd:
+                self.keep_awake = bool(cmd["keep_awake"])
+        elif name == "install_addin":
+            self.install_addin()
+        else:
+            self.send("notice", text=f"Unknown command {name!r}.")
+
+    def start(self, cmd: dict) -> None:
+        if self.worker is not None:
+            self.send("notice", session=cmd.get("session"),
+                      text="Another design is running. Stop it before starting this one.")
+            return
+        session = str(cmd.get("session") or "")
+        history = cmd.get("history")
+        if not isinstance(history, list):
+            history = []
+        self.session = session
+        with self._answer_ready:
+            self.answers.clear()
+        self.send("run_state", state="running", session=session)
+        self.worker = threading.Thread(
+            target=self._run, daemon=True,
+            args=(session, str(cmd.get("text", "")), cmd.get("image"),
+                  history, bool(cmd.get("demo"))))
+        self.worker.start()
+
+    def switch_provider(self, which: str) -> None:
+        # Refused mid-run for the reason tui.run_provider gives: the ledger
+        # stamps ONE configuration at the end, and a run that changed hosts
+        # half way would be recorded as having used only the last one.
+        if self.worker is not None:
+            self.send("provider", ok=False, provider=self.provider_info(),
+                      message="Stop the run before switching models.")
+            return
+        if which == "cloud":
+            llm.use_provider(llm.CLOUD)
+            self.send("provider", ok=True, provider=self.provider_info(), message="")
+        elif which == "local":
+            wanted = providers.local()
+            found = providers.probe(wanted)
+            if not found.ok:
+                self.send("provider", ok=False, provider=self.provider_info(),
+                          message=found.detail)
+                return
+            llm.use_provider(wanted)
+            self.send("provider", ok=True, provider=self.provider_info(), message="")
+        else:
+            self.send("notice", text=f"Unknown provider {which!r}.")
+            return
+        self.ready()
+
+    def install_addin(self) -> None:
+        import subprocess
+        result = subprocess.run([sys.executable, str(ROOT / "install_action_runner_addin.py")],
+                                cwd=str(ROOT), capture_output=True, text=True)
+        self.send("notice", text=(result.stdout + result.stderr).strip()
+                  or "Installer finished.")
+        self.ready()
+
+    def serve(self) -> None:
+        pipeline.set_event_sink(self.sink)
+        pipeline.set_ask_handler(self.ask)
+        self._log_dir_hook()
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                cmd = json.loads(line)
+            except ValueError:
+                self.send("notice", text="The app sent a line that is not JSON.")
+                continue
+            if isinstance(cmd, dict):
+                try:
+                    self.handle(cmd)
+                except Exception as exc:  # noqa: BLE001 — one bad command must not end the session
+                    traceback.print_exc()
+                    self.send("notice", text=f"{type(exc).__name__}: {exc}")
+        # stdin closed: the app quit. Stop any run so it does not keep
+        # calling models with nobody to show the result to.
+        llm.request_cancel()
+        self.keeper.stop()
+
+
+def main() -> None:
+    Bridge().serve()
+
+
+if __name__ == "__main__":
+    main()
