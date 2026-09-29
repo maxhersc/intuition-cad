@@ -41,7 +41,8 @@ these from `llm.py`; don't duplicate them.
 
 | Command | What it is |
 |---|---|
-| `python pipeline.py [--demo] [-v]` | **The app.** Multi-agent pipeline in the terminal. Primary UX. |
+| `gui/build-app.sh` | **The app.** Builds and opens `Athena.app`, the SwiftUI front end over the multi-agent pipeline. Primary UX. |
+| `python pipeline.py [--demo] [-v]` | The same pipeline in the terminal (`tui.py`). |
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
 `/cloud` and `/local` inside the app switch where the models run — NVIDIA, or
@@ -50,8 +51,9 @@ it is the same `openai` client against an OpenAI-compatible `/v1`, not a second
 provider integration.
 
 `--demo` runs a **scripted pipeline with no NVIDIA key or Fusion needed** — use it
-to exercise/verify the GUI. The desktop app and web server are thin layers over
-`pipeline.py`; `tui.py` renders it from the same event stream (see below).
+to exercise/verify either front end (the Mac app's **Design > Run a Demo Design**
+is the same script). Both front ends are thin layers over `pipeline.py`'s event
+stream; see **The Mac app** below.
 
 ## LLM provider — NVIDIA (not Gemini/Ollama)
 
@@ -305,6 +307,14 @@ Two gotchas that bite constantly:
   `llm.message_text` — the single funnel both the text and vision paths return
   through — and recorded **before** the empty-content checks, since a call that
   came back useless still spent its tokens.
+- `gui_bridge.py` — **the Mac app's way into the pipeline.** JSON Lines: one
+  command per line on stdin, one event per line on stdout, stderr for logs. It
+  is `tui.Shell` minus the drawing — the same `set_event_sink` /
+  `set_ask_handler` hooks, a worker thread per run, one run at a time. See
+  **The Mac app** below.
+- `gui/` — the SwiftUI app (a SwiftPM package; `gui/build-app.sh` wraps it into
+  `Athena.app` and compiles `gui/Resources/AppIcon.icon`, an Icon Composer
+  file, with `actool`).
 - `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
 - `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
   `latest_actions.json` protocol, kept only for backward compat. Don't build on it.
@@ -347,6 +357,45 @@ Two gotchas that bite constantly:
   swallowing the error to write a file would be a worse bug than the one being
   fixed (the GUI turns that exception into its error banner). Both halves are
   tested.
+
+## The Mac app
+
+`gui/` is the primary front end: a SwiftUI app styled after the Codex app
+(monochrome, a plain-text sidebar of designs, runs drawn as cards in a
+conversation). It never imports Python. It launches `python gui_bridge.py`
+from the project folder and talks JSON Lines; `tui.py` keeps working beside it
+over the same hooks.
+
+Five things are load-bearing:
+
+- **Stdout belongs to the protocol.** `llm.console` prints to whatever stdout
+  is when it prints, so one stray line would break the app's reader. The
+  bridge keeps a private duplicate of the real stdout and points file
+  descriptor 1 at stderr *before importing anything that could print*, which
+  also catches C extensions and subprocesses. `tests/test_gui_bridge.py` drives
+  a print, rich output and a subprocess after the import and requires stdout
+  to hold only the one event it sent.
+- **One run at a time, refused and never queued.** Fusion has one active
+  document. A second `input` while a run holds it gets a `notice`, and the app
+  says which design is running.
+- **Stop reaches a run waiting on a question.** The worker is blocked in the
+  ask handler there, not at a pipeline checkpoint, so `stop` also wakes that
+  wait; the pipeline then stops at its next checkpoint.
+- **The app computes nothing the terminal computes differently.** Stage
+  display names come from `tui._STAGE_NAMES`, and the `+N −M` feature delta is
+  computed in the bridge from Fusion's timeline length, exactly as the TUI does.
+- **The run's pipeline folder must be the one Fusion's add-in watches.** The
+  `ready` event reports the add-in's `project_path.txt` targets and whether this
+  folder is among them, because a mismatch otherwise surfaces only as a 90 s
+  timeout that reads like a dead add-in.
+
+The app's own logic is tested without a screen: `gui/Tests` replays
+`demo-run.jsonl` — a real bridge session recorded from the scripted demo —
+through `AppModel.apply`, the reducer every view reads. Run it with
+`swift test --build-system native` from `gui/` (the default build system
+refuses to code-sign the test bundle over the `com.apple.provenance` attribute
+macOS puts on the fixture). Regenerate the fixture when the event stream
+changes shape.
 
 ## Every run starts in a clean document — it never used to, and that was the single most expensive fact about this system
 

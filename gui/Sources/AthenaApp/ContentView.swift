@@ -1,0 +1,200 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("onboarded") private var onboarded = false
+    @State private var columns: NavigationSplitViewVisibility = .all
+
+    var body: some View {
+        if !onboarded || model.showWelcome {
+            OnboardingView { start in
+                withAnimation(.smooth(duration: 0.6)) {
+                    onboarded = true
+                    model.showWelcome = false
+                }
+                switch start {
+                case .brief(let text):
+                    model.newDesign()
+                    model.send(text)
+                case .demo:
+                    model.runDemo()
+                case .skip:
+                    break
+                }
+            }
+            // Keep the title bar (and its close, minimise and zoom buttons)
+            // but let the sky run underneath it.
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .transition(.opacity)
+        } else {
+            main.transition(.opacity)
+        }
+    }
+
+    private var main: some View {
+        NavigationSplitView(columnVisibility: $columns) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 340)
+                // Our own toggle, drawn without the glass circle the system
+                // one sits in (see SidebarToggle).
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    ToolbarItem {
+                        SidebarToggle(columns: $columns)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+        } detail: {
+            Group {
+                if let design = model.selected {
+                    ConversationView(design: design)
+                } else {
+                    NewDesignView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .textBackgroundColor))
+            .toolbar(removing: .title)
+            // No toggle here: the sidebar's own toolbar item stays in the
+            // title bar when the sidebar is hidden, so a second one here
+            // drew two icons side by side.
+            .toolbar {
+                DesignToolbar()
+            }
+        }
+    }
+}
+
+/// The sidebar toggle as a bare symbol, like Codex's: no bezel, no glass.
+struct SidebarToggle: View {
+    @Binding var columns: NavigationSplitViewVisibility
+
+    var body: some View {
+        Button {
+            withAnimation(.smooth) {
+                columns = columns == .detailOnly ? .all : .detailOnly
+            }
+        } label: {
+            Image(systemName: "sidebar.leading")
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 24)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        .accessibilityLabel(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+    }
+}
+
+/// The desktop showing through, blurred: behind-window vibrancy, the classic
+/// Mac sidebar material.
+struct BehindWindowBlur: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .sidebar
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+    }
+}
+
+/// Title bar as Codex does it: the title, its context in secondary text, and
+/// a "…" menu — flat, no glass capsules.
+struct DesignToolbar: ToolbarContent {
+    @Environment(AppModel.self) private var model
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 8) {
+                Text(model.selected?.name ?? "New design")
+                    .font(.headline)
+                    .lineLimit(1)
+                if let design = model.selected {
+                    Text(design.subtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Menu {
+                        if let dir = design.runDir {
+                            Button("Show Run Folder in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+                            }
+                        }
+                        if !design.imported {
+                            Button("Delete Design", role: .destructive) { model.delete(design.id) }
+                                .disabled(model.busySession == design.id)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            }
+            .fixedSize()
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        ToolbarSpacer(.flexible)
+
+        if let design = model.selected, model.busySession == design.id {
+            ToolbarItem {
+                HStack(spacing: 14) {
+                    Button {
+                        model.togglePause()
+                    } label: {
+                        Image(systemName: design.status == .paused ? "play" : "pause")
+                    }
+                    .help(design.status == .paused ? "Resume the run" : "Pause the run")
+                    .accessibilityLabel(design.status == .paused ? "Resume" : "Pause")
+                    Button {
+                        model.stop()
+                    } label: {
+                        Image(systemName: "stop")
+                    }
+                    .help("Stop the run (⌘.)")
+                    .accessibilityLabel("Stop")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+    }
+}
+
+/// The pipeline's stderr — everything it prints that is not the protocol.
+struct LogView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(model.bridge.log.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(12)
+            }
+            .onChange(of: model.bridge.log.count) { proxy.scrollTo("end") }
+        }
+        .frame(minWidth: 560, minHeight: 320)
+        .toolbar {
+            Button("Restart Pipeline") { model.startBridge() }
+        }
+    }
+}

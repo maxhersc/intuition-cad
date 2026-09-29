@@ -142,12 +142,42 @@ The LLM will:
 
 ---
 
-## The app
+## The Mac app
 
-One UI: the terminal, monochrome by design.
+Athena is a native macOS app (SwiftUI, macOS 26 or later). It runs the same
+pipeline as the terminal UI below, as a child process, and draws each run as a
+conversation: your brief, the stages as they work, questions to answer inline,
+and Fusion's render when the part is built.
 
 ```bash
-python pipeline.py            # the app (needs an NVIDIA key + Fusion running)
+gui/build-app.sh              # build gui/build/Athena.app and open it
+gui/build-app.sh --no-open    # build only
+gui/make-dmg.sh               # gui/build/Athena.dmg, a drag-to-Applications installer
+```
+
+The first launch walks through a short onboarding: what Athena does, a demo
+build, connecting a model key and Fusion, and a first brief. **Help > Welcome
+to Athena** shows it again. `make-dmg.sh` arranges the installer window through
+Finder, so its first run asks for permission to control Finder.
+
+The build writes this checkout's path and the `python3` on your PATH into the
+app; change either in **Settings > General**. Paste your NVIDIA key in
+**Settings > Models** (it is saved to this checkout's `.env`). If Fusion's
+add-in is watching a different checkout, the app says so and **Point It
+Here…** reinstalls it from this one — then Stop and Run it in Fusion's Add-Ins
+panel. **Design > Run a Demo Design** runs the scripted demo with no key and no
+Fusion.
+
+Your designs are saved in `~/Library/Application Support/Athena/`; runs made
+from the terminal appear under **Earlier runs**. **Window > Pipeline Log**
+shows everything the pipeline prints.
+
+## The terminal UI
+
+The same pipeline in the terminal, monochrome by design.
+
+```bash
+python pipeline.py            # the terminal UI (needs an NVIDIA key + Fusion running)
 python pipeline.py --demo     # scripted run — no key or Fusion needed
 python pipeline.py -v         # agent names, thoughts, scripts and errors
 ```
