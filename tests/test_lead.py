@@ -295,6 +295,31 @@ for label, exc in (("a cancel", pipeline.PipelineCancelled("stop")),
     except pipeline.PipelineCancelled:
         check(f"{label} is raised, not a fallback", "requirementsAgent" not in CALLS)
 
+section("handle_input: the fast path first, then the lead, and the history")
+reset(T("chat", message="A mug it is — any size in mind?"))
+history: list = []
+reply = pipeline.handle_input("I'd like a mug", history, session="hi-chat")
+check("a lead reply is returned for the front end to show",
+      reply == "A mug it is — any size in mind?")
+check("  and recorded in the history", history[-1]["assistant"] == reply)
+reset(T("start_design", brief="a coffee mug"))
+history = []
+reply = pipeline.handle_input("a coffee mug, please", history, session="hi-run")
+check("a turn that ran the pipeline returns None, as before", reply is None)
+check("  and records the run's summary", history[-1]["assistant"].startswith("[pipeline] Built"))
+sess = built("hi-edit")
+edit_states = iter([STATE, {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
+                            "parameters": [{"name": "body_height", "value_mm": 115.0,
+                                            "expression": "115 mm"}]}])
+pipeline.get_fusion_state = lambda: {"state": next(edit_states)}
+reset()                                       # no lead answers scripted at all
+history = []
+pipeline.handle_input("make it 20 mm taller", history, session="hi-edit")
+pipeline.get_fusion_state = lambda: {"state": LIVE["state"]}
+check("a one-parameter edit never reaches the lead", "leadAgent" not in CALLS)
+check("  and is recorded as an edit", history[-1]["assistant"].startswith("[edit]"))
+
+
 section("the prompt teaches exactly the tools the harness accepts")
 import agents
 text = agents.AGENTS["leadAgent"].INSTRUCTIONS

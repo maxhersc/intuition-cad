@@ -454,7 +454,7 @@ FALSE_CLAIMS = {
     "routes through the orchestrator":
         "ask_user() shows the question verbatim; nothing relays it",
     "you relay the question":
-        "the orchestrator is never called again during a run",
+        "no agent relays a question; ask_user shows it verbatim",
     "relay a question":
         "same — there is no relay step",
     # geometryAgent said "PREFER run_action OVER run_script, ALWAYS". It cannot
@@ -509,29 +509,41 @@ for name, module in agents.AGENTS.items():
         check(f"{name}: does not claim {claim!r}",
               claim not in module.INSTRUCTIONS, why)
 
-section("the orchestrator's prompt matches what the harness calls it for")
-# It is invoked at exactly ONE place — triage — yet its prompt used to claim it
-# relayed pauses, handled escalations and delivered the summary. All three are
-# done by the harness without it, so most of the prompt described a role it
-# never had, and it was told to use a `resume` tool that is discarded.
-orch = agents.orchestrator.INSTRUCTIONS
-invocations = re.findall(r'get_agent_decision\(\s*"orchestrator"', PIPELINE_SRC_REF)
-check("the orchestrator is called from exactly one place", len(invocations) == 1,
+section("the lead's prompt matches what the harness calls it for")
+# The orchestrator this replaced once claimed it relayed pauses, handled
+# escalations and delivered the summary — none of which the harness did — and
+# was told to use a `resume` tool that was discarded. The lead is held to the
+# same standard: every claim its prompt makes about the harness is checked
+# against the source here.
+check("the orchestrator is gone from the registry",
+      "orchestrator" not in agents.AGENTS
+      and "orchestrator" not in pipeline.AGENT_TOOL_SPECS)
+check("  ...and from the harness", "def orchestrator_triage" not in PIPELINE_SRC_REF
+      and not hasattr(pipeline, "orchestrator_triage"))
+lead = agents.AGENTS["leadAgent"].INSTRUCTIONS
+invocations = re.findall(r'get_agent_decision\(\s*"leadAgent"', PIPELINE_SRC_REF)
+check("the lead is called from exactly one place", len(invocations) == 1,
       f"{len(invocations)} call sites")
-check("  ...and that place is triage",
-      "def orchestrator_triage" in PIPELINE_SRC_REF)
-check("the prompt says it is not called again during a design",
-      "NOT\ncalled again" in orch or "not\ncalled again" in orch
-      or "NOT called again" in orch)
-check("the prompt tells it agent questions are not routed through it",
-      "not routed through you" in orch)
-check("  ...nor reworded", "not reworded" in orch)
-check("the prompt says the escalation is not its job", "escalates to the user itself" in orch)
-check("the prompt says the summary is not its job",
-      "composed by the harness" in orch)
-check("the prompt tells it not to emit resume", 'Do NOT emit "resume"' in orch)
-check("  ...which is what the harness does with it anyway",
-      "'resume' is meaningless at the top level" in PIPELINE_SRC_REF)
+_lead_src = inspect.getsource(pipeline.lead_turn)
+check("  ...and that place is lead_turn", 'get_agent_decision("leadAgent"' in _lead_src)
+_handle_src = inspect.getsource(pipeline.handle_input)
+check("the prompt's claim that a one-parameter edit never reaches it is true: "
+      "the fast path runs first",
+      "one-parameter change" in lead
+      and _handle_src.index("try_parametric_edit(") < _handle_src.index("lead_turn("))
+check("the prompt's claim that every build is in a new document is true: "
+      "run_from builds only through a clean document",
+      "Every build happens in a NEW Fusion document" in lead
+      and "clean_document=will_build" in inspect.getsource(pipeline.run_from)
+      and "clean_document" not in inspect.getsource(pipeline.run_pipeline))
+check("the prompt says the harness reports a run's outcome, not the lead",
+      "do not promise" in lead and "the harness reports its outcome" in lead)
+check("  ...which is what happens: a run ends the turn with no further lead call",
+      'return LeadResult("run", summary, tool=tool)' in _lead_src)
+check("the prompt's cap is the code's",
+      "up to two of these before your final call" in lead
+      and pipeline.MAX_LEAD_STEPS == 3)
+check("the prompt never teaches `resume`", '"resume"' not in lead)
 
 section("no agent claims its pause is relayed or polished")
 # ask_user() hands the question to the user VERBATIM. An agent that believes
@@ -623,7 +635,7 @@ try:
         check(f"  {name} still routes to the code model",
               pipeline.model_for(name) == "SENTINEL-code",
               pipeline.model_for(name))
-    for name in ("requirementsAgent", "designPlannerAgent", "orchestrator"):
+    for name in ("requirementsAgent", "designPlannerAgent", "leadAgent"):
         check(f"  {name} routes to the default model",
               pipeline.model_for(name) == "SENTINEL-default",
               pipeline.model_for(name))

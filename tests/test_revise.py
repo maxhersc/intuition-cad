@@ -455,7 +455,7 @@ def _fake_script(script, timeout=None):
 
 
 def _fake_agent(agent_name, prompt, **k):
-    """Stands in for the orchestrator's triage — the ONLY agent a fast edit
+    """Stands in for the lead agent — the ONLY agent a fast edit
     must never reach. It answers `start_design` for anything that names a
     part, so the "a new design still reaches the pipeline" case exercises the
     real route rather than being triaged into chat by a stub that always
@@ -479,6 +479,9 @@ pipeline.run_pipeline = _fake_pipeline
 pipeline.set_event_sink(lambda ev: None)
 
 
+_drive_n = [0]
+
+
 def drive(text):
     """Run one turn through the real handle_input, recording what it did.
 
@@ -489,8 +492,13 @@ def drive(text):
     calls["agent"] = calls["pipeline"] = calls["state_reads"] = 0
     calls["scripts"] = []
     calls["raised"] = ""
+    # A fresh session per turn. The lead reads the document before deciding
+    # anything when its session already HAS a design (`sync_session`), which
+    # is a deliberate read; what this module measures is the fast path's
+    # trigger, so every turn starts from a conversation with no design.
+    _drive_n[0] += 1
     try:
-        pipeline.handle_input(text, [])
+        pipeline.handle_input(text, [], session=f"revise-drive-{_drive_n[0]}")
     except Exception as exc:                                   # noqa: BLE001
         calls["raised"] = f"{type(exc).__name__}: {exc}"
     return calls
@@ -501,7 +509,7 @@ check("an edit runs exactly one script", len(got["scripts"]) == 1,
       f"{len(got['scripts'])} scripts")
 check("...which is the parameter assignment",
       got["scripts"] and "p.expression = '115 mm'" in got["scripts"][0])
-# The whole point: no model call, not even the orchestrator's triage.
+# The whole point: no model call, not even the lead's.
 check("...with NO agent call at all, triage included", got["agent"] == 0,
       f"{got['agent']} agent calls")
 check("...and without entering the full pipeline", got["pipeline"] == 0)
@@ -509,7 +517,7 @@ check("...and without entering the full pipeline", got["pipeline"] == 0)
 got = drive("design a coffee mug")
 check("a new design still reaches the pipeline", got["pipeline"] == 1)
 check("...and runs no edit script", not got["scripts"])
-check("...after being triaged by the orchestrator", got["agent"] == 1)
+check("...after one call to the lead", got["agent"] == 1)
 
 got = drive("hello")
 check("chat runs no script", not got["scripts"])
@@ -517,7 +525,7 @@ check("...and is still triaged", got["agent"] == 1)
 
 # THE TRIGGER'S WHOLE JOB is to keep the fast path from touching Fusion on
 # input that is not an edit — it runs on every message typed. Asserting only
-# that chat still reaches the orchestrator is vacuous: `plan_edit` refuses
+# that chat still reaches the lead is vacuous: `plan_edit` refuses
 # "hello" anyway, so deleting the trigger outright left all 137 assertions
 # passing. What changes is whether the bridge was read at all.
 for text in ["hello", "design a coffee mug", "what did you just build?"]:

@@ -5,7 +5,10 @@ This is the runtime that drives the ten agents in `agents/` through the exact
 pipeline they were written for:
 
     userPrompt
-      -> orchestrator            (chat vs. design triage; user-facing channel)
+      -> parametric fast path    (one parameter changed, no model call)
+      -> leadAgent               (the user's point of contact: replies, notes,
+                                  lookups, and ONE run from the stage it
+                                  chooses — see lead_turn / run_from)
       -> researchAgent           (brief  -> checked facts) [only when the brief
                                                             names something real]
       -> requirementsAgent       (brief  -> spec)          [may pause]
@@ -16,7 +19,7 @@ pipeline they were written for:
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
       -> materialsAgent          (material -> Fusion build)[run_script loop]
       -> MATERIALS REVIEW LOOP    analysisAgent -> critiqueAgent -> rebuild
-      -> finishDesign            (summary -> returnToOrchestrator)
+      -> finishDesign            (summary, back to the user)
 
 Run it:
     python pipeline.py
@@ -27,7 +30,7 @@ stays untouched and still works on its own.
 
 Design decisions the harness commits to (documented so they're easy to change):
   * Every agent may emit {"tool": "pause", "question": ...}. Pauses are surfaced
-    to the user through the console, which is the orchestrator's channel.
+    to the user verbatim through `ask_user`, the harness's one channel to them.
   * The harness — not the agents — owns the iteration cap, and owns knowing
     when to give up. A review loop runs at most MAX_REVIEW_ITERATIONS analysis
     passes, a phase spends at most MAX_PHASE_BUILDER_STEPS builder calls across
@@ -196,7 +199,6 @@ MAX_RESEARCH_STEPS     = 4
 # quietly answered — the rule `lookup_api` already follows, for its reason: a
 # cap that still answers describes nothing.
 MAX_RESEARCH_REQUESTS  = 2
-MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 
 # `lookup_api` calls one build may spend. A lookup is an agent call like any
@@ -288,11 +290,6 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "rebuild":      {"instruction": str},
         "review":       {},
         "materials":    {"instruction": str},
-    },
-    "orchestrator": {
-        "chat":         {"message": str},
-        "start_design": {"brief": str},
-        "resume":       {"answer": str},
     },
     "researchAgent": {
         "fetch":    {"url": str},
@@ -1184,7 +1181,7 @@ def _thought(thought: str):
 
 
 def ask_user(question: str) -> str:
-    """Surface an agent's question to the user (the orchestrator's channel).
+    """Surface an agent's question to the user, verbatim.
 
     The question itself is DISPLAYED by the renderer, off the `pause` event —
     this only collects the answer. Printing it here as well is the split that
@@ -5838,7 +5835,7 @@ def try_parametric_edit(request: str,
 
     Three properties, each of which was a decision:
 
-    IT RUNS BEFORE THE ORCHESTRATOR. Triage is an agent call at 60–1000 s, and
+    IT RUNS BEFORE THE LEAD. The lead's turn is an agent call at 60–1000 s, and
     spending one to be told that "make it 20 mm taller" is a design request
     would cost more than the edit. Nothing here calls a model at all.
 
@@ -6376,8 +6373,8 @@ LEAD_CHEAP_TOOLS = ("note", "inspect", "research")
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
                   "replan": "plan", "rebuild": "geometry", "review": "review",
                   "materials": "materials"}
-#: Chat turns the lead is shown. The same window triage had.
-MAX_LEAD_HISTORY = MAX_ORCH_HISTORY
+#: Chat turns the lead is shown — the window the orchestrator's triage had.
+MAX_LEAD_HISTORY = 8
 
 
 @dataclass
@@ -6611,42 +6608,19 @@ def lead_turn(user_input: str, history: list[dict],
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Orchestrator + REPL
+# One user turn + REPL
 # ═══════════════════════════════════════════════════════════════════════════
-
-def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
-    """Ask the orchestrator whether this is chat or a design request."""
-    hist_text = ""
-    if history:
-        hist_text = _hr("CONVERSATION SO FAR") + "\n" + "\n".join(
-            f"User: {t['user']}\nAssistant: {t['assistant']}"
-            for t in history[-MAX_ORCH_HISTORY:]
-        )
-    prompt = (
-        _instructions("orchestrator")
-        + hist_text
-        + _hr("USER MESSAGE") + "\n" + user_input
-        + _hr("YOUR TASK")
-        + "\nDecide: is this ordinary conversation ('chat') or a request to "
-          "design/modify a CAD part ('start_design')? Emit one JSON object."
-    )
-    decision = get_agent_decision("orchestrator", prompt, status="triaging...")
-    # 'resume' is meaningless at the top level; treat it as chat.
-    if decision["tool"] == "resume":
-        decision = {"tool": "chat", "message": decision.get("answer", ""),
-                    "thought": decision.get("thought", "")}
-    return decision
-
 
 def handle_input(user_input: str, history: list[dict],
                  reference_image: Path | None = None,
-                 session: str | None = None) -> None:
-    """Triage one turn and, if it is a design request, run the pipeline.
+                 session: str | None = None) -> str | None:
+    """One user turn: the fast path, then the lead. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
-    reaches the screen. The one exception is the chat reply, which is returned
-    so the caller can render it — it is the agent's answer to the user, not
-    pipeline progress, and it has no event of its own.
+    reaches the screen. The one exception is the lead's reply, which is
+    returned so the caller can render it — it is the agent's answer to the
+    user, not pipeline progress, and it has no event of its own. A turn that
+    ran the pipeline returns None, as a design request always did.
 
     *reference_image* is the photo `/image` attached in the UI. This parameter
     is why that command can exist: `run_pipeline` has always taken one and
@@ -6659,10 +6633,11 @@ def handle_input(user_input: str, history: list[dict],
     caller that sends none gets one session per process, which is a clean
     slate on every launch exactly as before. See `get_session`.
 
-    THE FAST PATH IS TRIED FIRST, before the orchestrator, because triage is
+    THE FAST PATH IS TRIED FIRST, before the lead, because the lead's turn is
     itself an agent call at 60–1000 s and "make it 20 mm taller" should not
     cost one. It returns None for everything it does not handle, which is most
-    input, and nothing about the rest of this function changes.
+    input. Everything else is the lead's: see `lead_turn`, including what
+    happens when the lead itself fails.
     """
     sess = get_session(session)
     edited = try_parametric_edit(user_input, sess.requirements, session=sess)
@@ -6670,20 +6645,15 @@ def handle_input(user_input: str, history: list[dict],
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})
         return None
 
-    decision = orchestrator_triage(user_input, history)
-
-    if decision["tool"] == "chat":
-        message = decision.get("message", "")
-        history.append({"user": user_input, "assistant": message})
-        return message
-
-    brief = decision.get("brief", user_input)
     try:
-        summary = run_pipeline(brief, reference_image, session=sess)
+        result = lead_turn(user_input, history, sess, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise
-    history.append({"user": user_input, "assistant": f"[pipeline] {summary}"})
+    if result.kind == "chat":
+        history.append({"user": user_input, "assistant": result.text})
+        return result.text
+    history.append({"user": user_input, "assistant": f"[pipeline] {result.text}"})
     return None
 
 

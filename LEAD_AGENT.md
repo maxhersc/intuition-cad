@@ -1,4 +1,12 @@
-# Lead agent — design note (step 1: map and proposal, no code)
+# Lead agent — design note
+
+**Status: implemented** in five commits, in the order of section 6. The
+orchestrator is gone; `handle_input` runs the fast path, then `lead_turn`.
+Covered by `tests/test_session.py`, `test_run_from.py`, `test_lead.py` and
+new sections of `test_ledger.py` and `test_contracts.py`, all with Fusion and
+the model faked. **Not yet exercised against a live Fusion or in a full live
+run** — see section 7.
+
 
 Goal: the user talks to one agent about their design. It plans with them,
 researches, changes things, and runs the pipeline from any stage with an
@@ -287,3 +295,24 @@ rather than every turn.
 4. `leadAgent`, its tools and `lead_turn`, with tests, not yet wired.
 5. `handle_input` switched to the lead, the orchestrator removed, and every
    reference to it updated.
+
+## 7. What is verified, and what is not
+
+Verified without Fusion: every mechanism above is driven through the real
+`run_pipeline`, `run_from`, `lead_turn` and `handle_input` with the model and
+the bridge faked, and each guard was mutation-checked (it turns its test red
+when removed).
+
+Not verified:
+
+- **No live run** of `run_from` or the lead against Fusion. In particular:
+  whether `sync_session`'s snapshot (body names, volumes to 0.01 cm³,
+  parameters, timeline length) stays stable across an unedited recompute in a
+  real Fusion. If it does not, every turn reads as `diverged`, which is the
+  safe direction but a nuisance.
+- **Whether a real model follows the lead's protocol and chooses stages
+  well.** Only the mechanical contract is tested.
+- **The Mac app** receives `pipeline_start` with an extra `entry` field for
+  part-way runs, and `pipeline_start`/`pipeline_done` around a lookup. The app
+  ignores unknown keys, but a lookup and a run in one turn now make two run
+  cards, and that has not been looked at in the app.

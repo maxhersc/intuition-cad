@@ -354,10 +354,13 @@ section("the picked photo actually reaches run_pipeline")
 # existed and nothing ever passed it.
 
 seen: dict = {}
-real_triage, real_run = pipeline.orchestrator_triage, pipeline.run_pipeline
+real_lead, real_run = pipeline.lead_turn, pipeline.run_pipeline
 try:
-    pipeline.orchestrator_triage = lambda text, hist: {"tool": "start_design",
-                                                       "brief": text}
+    # The lead choosing a new design goes through run_pipeline with the photo.
+    def _lead_starts(text, hist, sess, ref=None):
+        return pipeline.LeadResult("run", pipeline.run_pipeline(text, ref, session=sess),
+                                   tool="start_design")
+    pipeline.lead_turn = _lead_starts
     pipeline.run_pipeline = lambda brief, ref=None, session=None: seen.update(
         brief=brief, ref=ref) or "built it"
 
@@ -371,13 +374,21 @@ try:
           seen.get("ref") is None, f"{seen}")
 
     seen.clear()
-    pipeline.orchestrator_triage = lambda text, hist: {"tool": "chat",
-                                                       "message": "hello"}
+    pipeline.lead_turn = lambda text, hist, sess, ref=None: pipeline.LeadResult(
+        "chat", "hello", tool="chat")
     reply = pipeline.handle_input("hi", [], reference_image=Path("/tmp/p.png"))
     check("  a chat turn is still chat — an attachment does not force a build",
           reply == "hello" and not seen, f"{seen}")
+
+    seen.clear()
+    got = {}
+    pipeline.lead_turn = lambda text, hist, sess, ref=None: got.update(ref=ref) \
+        or pipeline.LeadResult("chat", "ok", tool="chat")
+    pipeline.handle_input("rebuild it", [], reference_image=Path("/tmp/p.png"))
+    check("  and the lead is handed the photo, for whichever run it starts",
+          got.get("ref") == Path("/tmp/p.png"), f"{got}")
 finally:
-    pipeline.orchestrator_triage, pipeline.run_pipeline = real_triage, real_run
+    pipeline.lead_turn, pipeline.run_pipeline = real_lead, real_run
 
 sig = inspect.signature(pipeline.handle_input)
 check("the parameter is optional, so every existing caller is unchanged",

@@ -36,7 +36,9 @@ describe it. Do not add one to silence a trigger.
 ## The pipeline (exact order)
 
 ```
-orchestrator (chat vs. design triage; the only agent that talks to the user)
+parametric fast path (one parameter changed; no agent call)
+leadAgent (the user's point of contact: replies, notes, lookups, and ONE run
+           per turn from the stage it chooses — pipeline.lead_turn / run_from)
   → researchAgent       brief → checked facts   [only when there is a real
                                                  object to look up]  ← the web
   → requirementsAgent   brief → spec            [may pause]  ← dimension tables
@@ -116,10 +118,11 @@ dicts.
 - `requirementsAgent`: `requirements`. `designPlannerAgent`: `plan`, which
   requires **`design_intent`** (archetype / stance / key_move / finishing)
   alongside `parameters` and `steps`.
-- `materialsPlanningAgent`: `materials_plan`. `orchestrator`: `chat` /
-  `start_design` / `resume`.
+- `materialsPlanningAgent`: `materials_plan`. `leadAgent`: `chat`; the cheap
+  `note` / `inspect` / `research`; and one run: `start_design` /
+  `revise_spec` / `replan` / `rebuild` / `review` / `materials`.
 - **`pause`** is available to every agent — the universal way to ask the user a
-  question. It does **not** route through the orchestrator: `ask_user()` shows
+  question. It does **not** route through the lead: `ask_user()` shows
   the question to the user **verbatim** (in the GUI, in the composer). The
   prompts used to claim otherwise, so agents wrote terse internal-register
   questions expecting them to be polished, and the user saw them raw. Deliberate
@@ -238,13 +241,15 @@ the harness supplies it.
   `analysisAgent`/`critiqueAgent` use `NVIDIA_VISION_MODEL` and ignore it, so
   the stage it really governs is the design gate — which is also the one the
   12/12 record is about.
-- **The orchestrator only triages.** It is invoked at exactly one place
-  (`orchestrator_triage`) to decide chat vs. design, and is never called again
-  during a run. Its prompt used to claim it relayed pauses, handled escalations
-  and delivered the closing summary — the harness does all three itself, so most
-  of the prompt described a role it never had and told it to use a `resume` tool
-  that gets discarded. If you give it back a real job, wire it in `pipeline.py`
-  first; the prompt follows the harness, not the other way round.
+- **The lead directs; it never builds.** `leadAgent` replaced the
+  orchestrator, which only triaged chat vs. design. It is invoked at exactly
+  one place (`lead_turn`), at most `MAX_LEAD_STEPS` times a turn, and starts at
+  most one run, always through `run_pipeline` or `run_from` — so it cannot
+  write a spec, plan or script, skip the design gate, or bypass a check. The
+  orchestrator's prompt once described a role it never had (relaying pauses,
+  escalations, the summary); `test_contracts` holds the lead's prompt to the
+  harness claim by claim. Wire a new job in `pipeline.py` first; the prompt
+  follows the harness, not the other way round. See `LEAD_AGENT.md`.
 - **`designPlannerAgent`** is the only agent that decides the part's actual
   design (form, proportions, feature order, finishing) rather than just its
   mechanics or manufacturability, so it gets the whole of `DESIGN_KNOWLEDGE`.

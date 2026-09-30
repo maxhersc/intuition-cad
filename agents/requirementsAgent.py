@@ -2,13 +2,13 @@
 requirementsAgent — turns the raw user prompt into a design specification.
 
 Pipeline position:
-    orchestrator → [requirementsAgent] → designPlannerAgent
+    leadAgent → [requirementsAgent] → designPlannerAgent
 
 Node schema
     id                  : requirementsAgent
     input requirements  : userPrompt
     output artifacts    : requirements (structured spec of what to build)
-    dependencies        : orchestrator
+    dependencies        : leadAgent
     can pause the user  : yes — may pause the process to query the user
 
 This agent picks the part's actual numbers, so it gets the shared dimension

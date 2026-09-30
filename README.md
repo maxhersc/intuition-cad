@@ -1046,7 +1046,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
   be in the page and the number must be in the quote. Facts that fail travel on
   marked RECALLED/MISQUOTED/UNSUPPORTED. An enhancement throughout — no network,
   a dead link or a 404 all end with the run continuing on the dimension tables
-- **agents/** – One file per agent (`orchestrator.py`, `researchAgent.py`,
+- **agents/** – One file per agent (`leadAgent.py`, `researchAgent.py`,
   `requirementsAgent.py`,
   `designPlannerAgent.py`, `designReviewAgent.py`, `geometryAgent.py`,
   `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`,
