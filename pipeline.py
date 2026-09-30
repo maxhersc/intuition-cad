@@ -5689,11 +5689,41 @@ def _write_edit_log(run_dir: Path, request: str, edit: revise.Edit,
         pass
 
 
-def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
-    """Run the ten-agent pipeline for *brief*. Returns a summary string.
+class MeteredRun:
+    """What `_metered_run` hands the stages it wraps.
 
-    *reference_image*, when given, is a photo the user attached; the
-    requirements stage shows it to the vision model to read the part's shape.
+    *summary* is the one thing the body gives back: set it on the way out of a
+    run that completed, and the epilogue records it and reports it. A body that
+    raises never sets it, and every exception path records its own outcome.
+    """
+
+    def __init__(self, ctx: PipelineContext, run_dir: Path, log):
+        self.ctx = ctx
+        self.run_dir = run_dir
+        self.log = log
+        self.summary = ""
+
+
+@contextlib.contextmanager
+def _metered_run(brief: str, reference_image: Path | None = None):
+    """Everything a pipeline run does AROUND its stages, shared by every entry.
+
+    The stage functions carry their own checks — preflight, the outcome guards
+    and the stall and clock guards are inside `run_builder`, `check_geometry` is
+    inside `stage_analysis`, `spec_findings` inside `stage_requirements` — but
+    none of them can say that the add-in is current, open the run's log, arm
+    the budget, move into a clean document, or record how the run ended. A
+    stage called bare loses all of that, and the budget half is lost SILENTLY:
+    with `_spend` None nothing stops the run, the gateway retry is unbounded,
+    and `_clock_reason` reads "no budget" and holds back no review reserve.
+
+    So the prologue and the epilogue live here, once, and `run_pipeline` is this
+    plus its stage list. The order below is `run_pipeline`'s own and is
+    load-bearing: the add-in is checked before any document is touched, the
+    clean document is opened before the first `state` event (the GUI records
+    its revert baseline from it), the outcome is written on EVERY exit, and the
+    meter is disarmed in a `finally` that runs before a completed run's
+    outcome is written — exactly as it did when all of this was inline.
     """
     ensure_fusion_ready()
     run_dir = llm.create_run_log_dir(brief)
@@ -5713,9 +5743,10 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
     emit("pipeline_start", brief=brief)
     ctx = PipelineContext(brief=brief, reference_image=reference_image)
     # Metering starts before the first agent call and covers every stage. It is
-    # deliberately not started in `handle_input`: the orchestrator's triage runs
-    # on every chat message, and a run's clock must measure the run.
+    # deliberately not started in `handle_input`: the lead's own turn runs on
+    # every chat message, and a run's clock must measure the run.
     ctx.spend = start_budget()
+    run = MeteredRun(ctx, run_dir, log)
 
     # Every exit writes the run's outcome, not just the one that reaches the
     # bottom. See _write_outcome: the write used to sit after the materials
@@ -5743,7 +5774,40 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         if note:
             emit("note", text=note)
         emit("state", state=ctx.state, state_text=ctx.state_text)
+        yield run
+    # Before the PipelineCancelled arm, which it subclasses. The order is the
+    # mechanism: a budget stop unwinds exactly like a user stop — that is why
+    # it subclasses — but it is a different fact about the run, and filing it
+    # as "cancelled" would lose the one thing this run has to report.
+    except run_budget.BudgetExhausted as exc:
+        _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
+        raise
+    except PipelineCancelled as exc:
+        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        raise
+    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
+        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
+                       error=str(exc))
+        raise
+    finally:
+        clear_budget()
 
+    _write_outcome(run_dir, ctx, "completed", summary=run.summary)
+    emit("state", state=ctx.state, state_text=ctx.state_text)
+    emit("pipeline_done", summary=run.summary)
+
+
+def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
+    """Run the ten-agent pipeline for *brief*. Returns a summary string.
+
+    *reference_image*, when given, is a photo the user attached; the
+    requirements stage shows it to the vision model to read the part's shape.
+
+    Everything around the stages — the add-in check, the log, the budget, the
+    clean document, the outcome on every exit — is `_metered_run`'s.
+    """
+    with _metered_run(brief, reference_image) as run:
+        ctx, log = run.ctx, run.log
         ctx.stage = STAGES[0]
         # Skips itself, silently and without an agent call, unless the brief
         # actually names something to look up. See research.should_research.
@@ -5776,28 +5840,8 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         ctx.refresh_state()
         part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
         material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-        summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
-    # Before the PipelineCancelled arm, which it subclasses. The order is the
-    # mechanism: a budget stop unwinds exactly like a user stop — that is why
-    # it subclasses — but it is a different fact about the run, and filing it
-    # as "cancelled" would lose the one thing this run has to report.
-    except run_budget.BudgetExhausted as exc:
-        _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
-        raise
-    except PipelineCancelled as exc:
-        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
-        raise
-    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
-        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
-                       error=str(exc))
-        raise
-    finally:
-        clear_budget()
-
-    _write_outcome(run_dir, ctx, "completed", summary=summary)
-    emit("state", state=ctx.state, state_text=ctx.state_text)
-    emit("pipeline_done", summary=summary)
-    return summary
+        run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    return run.summary
 
 
 # ═══════════════════════════════════════════════════════════════════════════
