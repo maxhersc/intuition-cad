@@ -358,7 +358,7 @@ real_triage, real_run = pipeline.orchestrator_triage, pipeline.run_pipeline
 try:
     pipeline.orchestrator_triage = lambda text, hist: {"tool": "start_design",
                                                        "brief": text}
-    pipeline.run_pipeline = lambda brief, ref=None: seen.update(
+    pipeline.run_pipeline = lambda brief, ref=None, session=None: seen.update(
         brief=brief, ref=ref) or "built it"
 
     pipeline.handle_input("a mug like this", [], reference_image=Path("/tmp/p.png"))

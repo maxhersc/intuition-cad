@@ -71,11 +71,13 @@ Design decisions the harness commits to (documented so they're easy to change):
 """
 
 import contextlib
+import dataclasses
 import difflib
 import json
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,6 +90,7 @@ import lessons
 import llm
 import research
 import revise
+import session as design_session
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
 # is executed before the annotation is evaluated, so `research: research.X`
@@ -497,6 +500,14 @@ class PipelineContext:
     # run took 19 steps and not one second of the hour it took to take them.
     # None outside a metered run. See `budget.py`.
     spend: run_budget.Spend | None = None
+    #: `_plan_substance` of the plan the design gate last ran on. A session
+    #: carries it between runs so a later build can tell the gated plan from a
+    #: plan that has changed since, and gate the second before building it.
+    gated: str | None = None
+    #: Decisions the user agreed with the lead outside a run. Rendered beside
+    #: the brief, because they are the user's words about the design just as
+    #: the brief is. Empty for every run nobody talked about first.
+    notes: list[str] = field(default_factory=list)
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -967,7 +978,7 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
 #: What the active run has spent, or None when no run is in force — chat, the
 #: parametric fast path, `llm.py`'s own single-agent loop and `model_bench` all
 #: call through here without one, and must be unaffected. Module-level for the
-#: same reason `_last_requirements` and `_event_sink` are: `get_agent_decision`
+#: same reason `_event_sink` is: `get_agent_decision`
 #: is reached from a dozen call sites that have no business carrying harness
 #: state, and only one run is ever active at a time (`llm`'s own cancel flag
 #: makes the same assumption, and says so).
@@ -1106,19 +1117,6 @@ def get_agent_decision(
 
 _event_sink = None    # callable(dict) -> None
 _ask_handler = None   # callable(question: str) -> str
-
-#: The spec from the most recent run, so a follow-up edit knows what the object
-#: is called. Read by `_part_names` for one narrow purpose: recognising "the
-#: mug" as a reference to the whole part rather than to a feature no parameter
-#: defines. Nothing else consults it, and everything works with it None — the
-#: body names in the live document usually carry the same word.
-#:
-#: Module-level rather than threaded through `handle_input`, because the front
-#: ends already own the two pieces of session state that belong to THEM (the
-#: chat history and the attachment) and this is a harness detail neither should
-#: have to hold. `run_pipeline` sets it; nothing else writes it.
-_last_requirements: dict | None = None
-
 
 def set_event_sink(fn) -> None:
     """Register a callback that receives every pipeline event as a dict."""
@@ -1550,7 +1548,7 @@ def _brief_block(ctx: PipelineContext) -> str:
     """
     if not (ctx.brief or "").strip():
         return ""
-    return (
+    return _notes_block(ctx) + (
         _hr("WHAT THE USER ACTUALLY ASKED FOR (their own words)")
         + "\n" + ctx.brief.strip()
         + "\n\nThe requirements spec is the resolved, authoritative statement "
@@ -1561,6 +1559,25 @@ def _brief_block(ctx: PipelineContext) -> str:
           "words they chose. Where the spec is silent and the choice is yours, "
           "choose what these words point to."
     )
+
+
+def _notes_block(ctx: PipelineContext) -> str:
+    """What the user agreed with the lead before this run, in their session.
+
+    Silent on a run nobody talked about first, which is every run a brief
+    starts cold. When it speaks it sits with the brief, because a decision
+    made in conversation ("a 3 mm wall, it is for a child") is the user's
+    words about the design exactly as the brief is — and like the brief it
+    does not override the spec, which is where a resolved number lives.
+    """
+    notes = [n for n in (ctx.notes or []) if str(n).strip()]
+    if not notes:
+        return ""
+    return (_hr("DECISIONS THE USER MADE IN CONVERSATION")
+            + "\n" + "\n".join(f"- {n}" for n in notes)
+            + "\nThese were agreed with the user before this run. Honour them "
+              "where the spec is silent; where they contradict the spec, the "
+              "spec is the later statement.")
 
 
 def _photo_origin(ctx: PipelineContext) -> str:
@@ -2884,6 +2901,19 @@ def _plan_substance(plan: dict | None) -> str:
 
 
 def stage_design_gate(ctx: PipelineContext, log) -> dict:
+    """Run the design gate, and record which plan it ran on.
+
+    The record is `ctx.gated`, the plan's buildable substance, and it is what
+    lets a session tell the gated plan from one that changed afterwards — a
+    parameter synced from the document, or an instruction applied to one step.
+    A plan that is not the gated plan is gated again before anything builds it.
+    """
+    verdict = _design_gate_rounds(ctx, log)
+    ctx.gated = _plan_substance(ctx.plan)
+    return verdict
+
+
+def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
     This runs on text alone — no Fusion, no render — which is the point: it is
@@ -5517,6 +5547,171 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
     ), log_dir=run_dir.parent)
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# Sessions — the design a conversation is about, across turns and restarts
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Every session this process has touched, by the front end's session id. One
+#: `gui_bridge` serves every design in the Mac app's sidebar, so a single
+#: module-level record — what `_last_requirements` was — carried one design's
+#: spec into the next. Loaded from disk on first use; see `get_session`.
+_sessions: dict[str, "design_session.DesignSession"] = {}
+
+#: The id a caller that names no session gets: one per process. So a front end
+#: that has not been taught about sessions starts every launch clean, which is
+#: what it always did, and never picks up another process's design.
+_PROCESS_SESSION = f"process-{os.getpid()}-{int(time.time())}"
+
+
+def get_session(session_id: str | None = None) -> "design_session.DesignSession":
+    """The session *session_id*, loaded from disk the first time it is asked for.
+
+    Never raises: a session with no saved file, or one that cannot be read, is
+    a new conversation with no design, which is the ordinary case.
+    """
+    sid = str(session_id or _PROCESS_SESSION)
+    found = _sessions.get(sid)
+    if found is None:
+        found = (design_session.load(sid, llm.LOG_DIR)
+                 or design_session.DesignSession(id=sid))
+        _sessions[sid] = found
+    return found
+
+
+def _context_from_session(sess: "design_session.DesignSession",
+                          brief: str | None = None,
+                          reference_image: Path | None = None) -> PipelineContext:
+    """A fresh run's context, carrying the session's design.
+
+    What a DESIGN is carries over: the brief, the spec, the plan, the research
+    and the requests made for it, the photo, the last build's outcome, and the
+    plan the gate last ran on with the findings it left. What a RUN is starts
+    fresh: the stage, the attempts, the meter, the research budget. So
+    `summary.txt` and the ledger still describe exactly one run.
+    """
+    photo = reference_image
+    if photo is None and sess.reference_image:
+        photo = Path(sess.reference_image)
+    ctx = PipelineContext(
+        brief=(brief or sess.brief or ""),
+        requirements=sess.requirements,
+        plan=sess.plan,
+        materials_plan=sess.materials_plan,
+        research=design_session.research_from_dict(sess.research),
+        research_requests=[tuple(r) for r in (sess.research_requests or [])
+                           if isinstance(r, (list, tuple)) and len(r) == 2],
+        reference_image=photo,
+        photo_is_researched=(sess.photo_is_researched
+                             if reference_image is None else False),
+        design_notes=list(sess.design_notes or []),
+        gated=sess.gated,
+        notes=sess.note_texts(),
+    )
+    if isinstance(sess.build_outcome, dict):
+        known = set(BuildOutcome.__dataclass_fields__)
+        try:
+            outcome = BuildOutcome(**{k: v for k, v in sess.build_outcome.items()
+                                      if k in known})
+            outcome.recurring = [tuple(r) for r in outcome.recurring
+                                 if isinstance(r, (list, tuple)) and len(r) == 2]
+            ctx.build_outcome = outcome
+        except TypeError:
+            pass
+    return ctx
+
+
+def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
+            ended: str) -> None:
+    """Fold what a run ended with back into its session. Pure bookkeeping."""
+    sess.brief = ctx.brief
+    sess.requirements = ctx.requirements
+    sess.plan = ctx.plan
+    sess.materials_plan = ctx.materials_plan
+    sess.research = design_session.research_to_dict(ctx.research)
+    sess.research_requests = [list(r) for r in ctx.research_requests]
+    sess.reference_image = (str(ctx.reference_image)
+                            if ctx.reference_image else None)
+    sess.photo_is_researched = ctx.photo_is_researched
+    sess.build_outcome = (dataclasses.asdict(ctx.build_outcome)
+                          if ctx.build_outcome is not None else None)
+    sess.gated = ctx.gated
+    sess.design_notes = list(ctx.design_notes)
+    sess.stage = ctx.stage
+    sess.ended = ended
+    # The state the run ended in is what the document is now; a run is the one
+    # thing that is ALLOWED to change the design, so it resets the sync.
+    if ctx.state:
+        sess.snapshot = design_session.snapshot(ctx.state)
+    sess.sync, sess.sync_detail = design_session.MATCH, ""
+
+
+def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
+    """Absorb and save a run's session on its way out. Never raises.
+
+    Called on every exit, beside `_write_outcome`, for that function's reason:
+    the runs most worth resuming — cancelled at step 19, stopped by the clock —
+    are the ones that do not reach the bottom.
+    """
+    if sess is None:
+        return
+    try:
+        _absorb(sess, ctx, ended)
+        if not design_session.save(sess, run_dir):
+            emit("note", detail=True, text="could not save the design session")
+    except Exception as exc:    # noqa: BLE001 — a session is never worth a raise
+        emit("note", detail=True, text=f"could not save the design session: {exc}")
+
+
+def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdict":
+    """Bring *sess* up to date with the open document. The document wins.
+
+    Runs before the lead on every turn that reaches it, and so after a restart
+    too. Best-effort and CHEAP: a session with no design reads nothing, and a
+    machine with no add-in answers `unknown` at once rather than failing a
+    chat message — the same bargain `try_parametric_edit` makes, for the same
+    reason (`test_image_attach` caught the version that did not).
+
+    What each verdict does is LEAD_AGENT.md section 5a. The two that matter:
+
+      * EDITED — a parameter moved outside a run. Its value is written into the
+        plan, which is then no longer the gated plan, so a later rebuild CARRIES
+        the user's change (and gates it) instead of reverting it.
+      * DIVERGED / FOREIGN are STICKY. A hand-made feature does not stop being
+        one because the next turn's snapshot agrees with this one, and a
+        rebuild that would throw it away has to be refused until the user says
+        so. Only a run resets them, in `_absorb`.
+    """
+    if not sess.has_design():
+        return design_session.Verdict(design_session.MATCH, "")
+    try:
+        ensure_fusion_ready()
+        state = get_fusion_state().get("state")
+    except PipelineCancelled:
+        raise
+    except Exception:           # noqa: BLE001 — no bridge is "cannot tell"
+        state = None
+    verdict = design_session.compare(sess.snapshot, state)
+    if verdict.kind == design_session.UNKNOWN:
+        return verdict
+    if verdict.parameters:
+        sess.plan, lines = design_session.fold_parameters(sess.plan,
+                                                          verdict.parameters)
+        for line in lines:
+            sess.add_note(line)
+    if verdict.kind != design_session.FOREIGN:
+        # The session's design is in this document, so this document is now
+        # what the session is measured against. A foreign one is not: taking
+        # its snapshot would make the real design read as foreign when the
+        # user switches back to its tab.
+        sess.snapshot = design_session.snapshot(state)
+    sticky = (design_session.DIVERGED, design_session.FOREIGN)
+    if verdict.kind in sticky or sess.sync not in sticky:
+        sess.sync, sess.sync_detail = verdict.kind, verdict.detail
+    elif sess.sync == design_session.FOREIGN and verdict.kind != design_session.FOREIGN:
+        sess.sync, sess.sync_detail = verdict.kind, verdict.detail
+    return verdict
+
+
 #: Off with AI_CAD_FAST_EDIT=0, the same escape hatch AI_CAD_FRESH_DOCUMENT
 #: gives the clean-document rule. Someone who wants every request to go through
 #: the full pipeline should be able to say so without editing code.
@@ -5544,7 +5739,9 @@ def _part_names(state: dict | None,
 
 
 def try_parametric_edit(request: str,
-                        requirements: dict | None = None) -> str | None:
+                        requirements: dict | None = None,
+                        session: "design_session.DesignSession | None" = None,
+                        ) -> str | None:
     """Apply *request* as one parameter change, or return None to fall back.
 
     THIS IS THE ONLY PATH IN THE SYSTEM THAT CHANGES A PART WITHOUT REBUILDING
@@ -5566,6 +5763,12 @@ def try_parametric_edit(request: str,
     failure arriving sooner. A blocking finding is reported and the change is
     left in place for the user to see, not silently reverted: they asked for
     it, they can see it, and `/stop` was never a promise to undo.
+
+    IT KEEPS THE SESSION IN STEP. When *session* is given, the value just set
+    is written into its plan (the document wins over the stored plan) and the
+    snapshot is retaken, so a later rebuild carries the edit — gated, because
+    the plan has changed — rather than quietly reverting it. The session is
+    saved into the edit's own run directory.
 
     IT REPORTS A PARAMETER THAT DRIVES NOTHING. A design can carry a `height`
     no feature consumes — CLAUDE.md records a build that added five parameters
@@ -5663,6 +5866,14 @@ def try_parametric_edit(request: str,
         summary += (f" {len(blocking)} measured check(s) now fail; say what to "
                     f"change, or ask for a rebuild.")
     _write_edit_log(run_dir, request, edit, "applied", "\n".join(notes))
+    if session is not None:
+        moved = design_session.compare(design_session.snapshot(before),
+                                       after_state).parameters
+        session.plan, lines = design_session.fold_parameters(session.plan, moved)
+        session.add_note(f"fast edit: {edit.name} {edit.old} -> {edit.new} "
+                         f"(\"{request.strip()[:80]}\")")
+        session.snapshot = design_session.snapshot(after_state)
+        design_session.save(session, run_dir)
     emit("pipeline_done", summary=summary)
     return summary
 
@@ -5705,7 +5916,9 @@ class MeteredRun:
 
 
 @contextlib.contextmanager
-def _metered_run(brief: str, reference_image: Path | None = None):
+def _metered_run(brief: str, reference_image: Path | None = None, *,
+                 session: "design_session.DesignSession | None" = None,
+                 ctx: PipelineContext | None = None):
     """Everything a pipeline run does AROUND its stages, shared by every entry.
 
     The stage functions carry their own checks — preflight, the outcome guards
@@ -5741,7 +5954,8 @@ def _metered_run(brief: str, reference_image: Path | None = None):
             shutil.copy2(RENDER_PATH, step_dir / "render.png")
 
     emit("pipeline_start", brief=brief)
-    ctx = PipelineContext(brief=brief, reference_image=reference_image)
+    if ctx is None:
+        ctx = PipelineContext(brief=brief, reference_image=reference_image)
     # Metering starts before the first agent call and covers every stage. It is
     # deliberately not started in `handle_input`: the lead's own turn runs on
     # every chat message, and a run's clock must measure the run.
@@ -5781,32 +5995,48 @@ def _metered_run(brief: str, reference_image: Path | None = None):
     # as "cancelled" would lose the one thing this run has to report.
     except run_budget.BudgetExhausted as exc:
         _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
+        _close_session(session, ctx, run_dir, f"budget ({exc.reason})")
         raise
     except PipelineCancelled as exc:
         _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        _close_session(session, ctx, run_dir, "cancelled")
         raise
     except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
         _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
                        error=str(exc))
+        _close_session(session, ctx, run_dir, f"failed ({type(exc).__name__})")
         raise
     finally:
         clear_budget()
 
     _write_outcome(run_dir, ctx, "completed", summary=run.summary)
+    _close_session(session, ctx, run_dir, "completed")
     emit("state", state=ctx.state, state_text=ctx.state_text)
     emit("pipeline_done", summary=run.summary)
 
 
-def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
+def run_pipeline(brief: str, reference_image: Path | None = None,
+                 session: "design_session.DesignSession | None" = None) -> str:
     """Run the ten-agent pipeline for *brief*. Returns a summary string.
 
     *reference_image*, when given, is a photo the user attached; the
     requirements stage shows it to the vision model to read the part's shape.
 
+    *session*, when given, is the conversation this run belongs to. The run
+    starts a NEW design in it (keeping only the notes agreed since the last
+    run) and, on every exit, the session takes what the run ended with and is
+    saved beside the run's `summary.txt`. Without one the run is exactly what
+    it always was.
+
     Everything around the stages — the add-in check, the log, the budget, the
     clean document, the outcome on every exit — is `_metered_run`'s.
     """
-    with _metered_run(brief, reference_image) as run:
+    ctx = None
+    if session is not None:
+        session.start_new_design(brief)
+        ctx = PipelineContext(brief=brief, reference_image=reference_image,
+                              notes=session.pending_notes())
+    with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
         ctx.stage = STAGES[0]
         # Skips itself, silently and without an agent call, unless the brief
@@ -5815,10 +6045,6 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         raise_if_cancelled()
         ctx.stage = STAGES[1]
         stage_requirements(ctx, log=log)
-        # Remembered only so a later "make the mug 20 mm taller" can tell that
-        # "mug" names the whole part. See `_last_requirements`.
-        global _last_requirements
-        _last_requirements = ctx.requirements
         raise_if_cancelled()
         ctx.stage = STAGES[2]
         stage_plan(ctx, log=log)
@@ -5873,7 +6099,8 @@ def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
 
 
 def handle_input(user_input: str, history: list[dict],
-                 reference_image: Path | None = None) -> None:
+                 reference_image: Path | None = None,
+                 session: str | None = None) -> None:
     """Triage one turn and, if it is a design request, run the pipeline.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
@@ -5887,12 +6114,18 @@ def handle_input(user_input: str, history: list[dict],
     WANTED cell of the reviewers' contact sheet, `_photo_origin`, the planner's
     and the design gate's copy of the picture — was reachable only from Python.
 
+    *session* is the front end's id for this conversation. The Mac app sends
+    each design's UUID, which it saves, so a design survives a restart; a
+    caller that sends none gets one session per process, which is a clean
+    slate on every launch exactly as before. See `get_session`.
+
     THE FAST PATH IS TRIED FIRST, before the orchestrator, because triage is
     itself an agent call at 60–1000 s and "make it 20 mm taller" should not
     cost one. It returns None for everything it does not handle, which is most
     input, and nothing about the rest of this function changes.
     """
-    edited = try_parametric_edit(user_input, _last_requirements)
+    sess = get_session(session)
+    edited = try_parametric_edit(user_input, sess.requirements, session=sess)
     if edited is not None:
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})
         return None
@@ -5906,7 +6139,7 @@ def handle_input(user_input: str, history: list[dict],
 
     brief = decision.get("brief", user_input)
     try:
-        summary = run_pipeline(brief, reference_image)
+        summary = run_pipeline(brief, reference_image, session=sess)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise

@@ -466,7 +466,7 @@ def _fake_agent(agent_name, prompt, **k):
     return {"tool": "chat", "message": "hi", "thought": ""}
 
 
-def _fake_pipeline(brief, reference_image=None):
+def _fake_pipeline(brief, reference_image=None, session=None):
     calls["pipeline"] += 1
     return "built something"
 
