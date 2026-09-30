@@ -98,7 +98,7 @@ def fake_script(script):
 
 pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
-pipeline.get_fusion_state = lambda: {"state": LIVE["state"]}
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 pipeline.run_script_in_fusion = fake_script
 pipeline.emit = lambda kind, **kw: None
 pipeline.ask_user = lambda q: "accept"
@@ -146,6 +146,7 @@ check("  and says which call of the cap this is", "call 1 of 3" in p)
 
 section("cheap tools chain, and their results reach the next call")
 sess = built("cheap")
+run_record = (LOGS / sess.last_run / "context.json").read_text()
 r = turn(sess, "make it for a child", None,
          T("note", text="it is for a child: keep it light"),
          T("inspect"),
@@ -153,9 +154,11 @@ r = turn(sess, "make it for a child", None,
 check("three lead calls", CALLS.count("leadAgent") == 3)
 check("  the note is on the session",
       "it is for a child: keep it light" in sess.note_texts())
-check("  and saved in place, so a restart keeps it",
+check("  and saved, so a restart keeps it",
       "it is for a child: keep it light"
       in S.load("cheap", LOGS).note_texts())
+check("  without rewriting the last run's record",
+      (LOGS / sess.last_run / "context.json").read_text() == run_record)
 second, third = PROMPTS["leadAgent"][1], PROMPTS["leadAgent"][2]
 check("the second call sees the note's result", "noted: it is for a child" in second)
 check("the third sees what inspect read from Fusion",
@@ -286,6 +289,16 @@ for label, answer in (("an error", pipeline.PipelineError("gateway said no")),
           sess.brief == "a coffee mug for my dad")
     check(f"  {label}: and the pipeline really ran", "requirementsAgent" in CALLS)
 
+for text in ("hello", "thanks!", "what can you do?"):
+    sess = pipeline.get_session(f"fallback-chat-{text}")
+    r = turn(sess, text, None, pipeline.PipelineError("gateway said no"))
+    check(f"a lead failure on {text!r} is a reply, not a build",
+          r.kind == "chat" and r.fallback and "try again" in r.text.lower(), r)
+    check(f"  {text!r}: nothing ran", "requirementsAgent" not in CALLS and not SCRIPTS)
+for text in ("design a phone stand", "something 80 mm wide", 'about 3" across'):
+    check(f"{text!r} reads as a design request",
+          pipeline.reads_as_design_request(text))
+
 for label, exc in (("a cancel", pipeline.PipelineCancelled("stop")),
                    ("a spent budget", run_budget.BudgetExhausted("wall clock"))):
     sess = pipeline.get_session(f"raise-{label}")
@@ -311,13 +324,71 @@ sess = built("hi-edit")
 edit_states = iter([STATE, {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
                             "parameters": [{"name": "body_height", "value_mm": 115.0,
                                             "expression": "115 mm"}]}])
-pipeline.get_fusion_state = lambda: {"state": next(edit_states)}
+pipeline.get_fusion_state = lambda *a, **k: {"state": next(edit_states)}
 reset()                                       # no lead answers scripted at all
 history = []
 pipeline.handle_input("make it 20 mm taller", history, session="hi-edit")
-pipeline.get_fusion_state = lambda: {"state": LIVE["state"]}
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 check("a one-parameter edit never reaches the lead", "leadAgent" not in CALLS)
 check("  and is recorded as an edit", history[-1]["assistant"].startswith("[edit]"))
+
+
+section("the pre-turn read of the document is bounded")
+sess = built("bounded")
+seen_kw = {}
+pipeline.get_fusion_state = lambda *a, **k: seen_kw.update(k) or {"state": LIVE["state"]}
+turn(sess, "hi", None, T("chat", message="hi"))
+check("the sync asks for the short timeout, not the bridge's 90 s",
+      seen_kw.get("timeout") == pipeline.SYNC_READ_SECONDS
+      and pipeline.SYNC_READ_SECONDS < llm.RESPONSE_TIMEOUT_SECONDS, seen_kw)
+slow = []
+pipeline.get_fusion_state = lambda *a, **k: slow.append(k) or (_ for _ in ()).throw(
+    pipeline.PipelineError("Timed out after 12s waiting for Fusion"))
+r = turn(sess, "hi", None, T("chat", message="hi"))
+check("a read that times out is 'unknown', and the turn goes on",
+      r.kind == "chat" and sess.sync != S.DIVERGED and slow)
+check("  the lead is told Fusion could not be read",
+      "in Fusion now" not in PROMPTS["leadAgent"][0])
+reads = []
+pipeline.get_fusion_state = lambda *a, **k: reads.append(k) or {"state": LIVE["state"]}
+real_gone = llm.addin_gone
+llm.addin_gone = lambda: True
+try:
+    turn(sess, "hi", None, T("chat", message="hi"))
+finally:
+    llm.addin_gone = real_gone
+check("an add-in whose Fusion process is gone is not waited on at all", not reads)
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
+
+import json as _json, os as _os
+real_ack = llm.ACK_PATH
+llm.ACK_PATH = LOGS / "ack-probe.json"
+try:
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": 2_000_000_000}))
+    check("addin_gone: a receipt naming a process that does not exist", llm.addin_gone())
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": _os.getpid()}))
+    check("  a live process is not gone", not llm.addin_gone())
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x"}))
+    check("  a receipt with no pid cannot tell, so it is not gone", not llm.addin_gone())
+    llm.ACK_PATH.unlink()
+    check("  and no receipt at all is not gone", not llm.addin_gone())
+finally:
+    llm.ACK_PATH = real_ack
+
+import time as _time
+real_paths = (llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH)
+llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = (
+    LOGS / "req.json", LOGS / "resp.json", LOGS / "ack.json")
+_t0 = _time.monotonic()
+try:
+    real_get = llm.get_fusion_state
+    real_get(timeout=0.5)
+    check("a get_state nobody answers raises", False)
+except pipeline.PipelineError as exc:
+    check("a get_state nobody answers gives up after the timeout it was given",
+          _time.monotonic() - _t0 < 5 and "0.5s" in str(exc), str(exc)[:80])
+finally:
+    llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = real_paths
 
 
 section("the prompt teaches exactly the tools the harness accepts")
@@ -335,4 +406,4 @@ check("the prompt states the cap the harness enforces",
       "up to two of these before your final call" in text
       and pipeline.MAX_LEAD_STEPS == 3)
 
-raise SystemExit(report(min_checks=50))
+raise SystemExit(report(min_checks=70))

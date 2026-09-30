@@ -421,7 +421,10 @@ then `lead_turn`. The pieces, each behind its own tests:
   it, because a stage called bare loses the budget **silently**.
 - **`session.py` + `get_session`**, keyed by the front end's session id (the
   Mac app sends each design's saved UUID; a caller with none gets one session
-  per process). Saved on every exit of every run and fast edit. It replaced
+  per process). Every run and fast edit writes its own `context.json` as a
+  record and never touches it again; the session's latest state — including a
+  note or a synced edit made between runs — lives in `sessions/<id>.json`
+  (`save_current`). It replaced
   `_last_requirements`, one global the bridge shared across every design.
 - **`run_from(session, start, instruction)`** starts at `requirements`,
   `plan`, `geometry`, `review`, `materials` or `research`. `entry_refusal` is
@@ -433,15 +436,20 @@ then `lead_turn`. The pieces, each behind its own tests:
   stage under their own heading, with the user's verbatim words beside them,
   never under the gate's "REJECTED" heading.
 - **The document is the source of truth.** `sync_session` runs before the
-  lead: a parameter changed in Fusion is folded into the stored plan (so a
+  lead, bounded by `SYNC_READ_SECONDS` (12) rather than the bridge's 90 s and
+  skipped when the add-in's receipt names a dead Fusion process, so a stopped
+  add-in costs a chat turn seconds and reads as `unknown`: a parameter changed in Fusion is folded into the stored plan (so a
   rebuild carries it, gated), a hand-made feature is `diverged` and **sticky**
   — a rebuild that would discard it is refused until the user agrees
   (`discard_changes`) — and another document is `foreign`.
 - **`lead_turn`** makes at most `MAX_LEAD_STEPS` (3) calls; the cheap tools
   (`note`, `inspect`, `research`) chain, and one run ends the turn. A refused
   run goes back to the lead as a result. **A lead that errors or answers
-  unparseably falls back to `run_pipeline` with the user's text as the brief**;
-  a cancel or a spent budget is raised as it always was.
+  unparseably falls back to `run_pipeline` with the user's text as the brief —
+  only when that text reads as a request for a part**
+  (`reads_as_design_request`: a design verb, a measurement, or an object the
+  knowledge describes). "hello" gets a reply saying the turn failed rather than
+  an hour-long build. A cancel or a spent budget is raised as it always was.
 - **Ledger rows carry `entry` and `instruction`**, and the grouped comparison
   counts only full runs: a run entered at geometry that "reached geometry" did
   not die there.

@@ -200,6 +200,14 @@ MAX_RESEARCH_STEPS     = 4
 # cap that still answers describes nothing.
 MAX_RESEARCH_REQUESTS  = 2
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
+#: How long the lead's pre-turn read of the document may take. That read is a
+#: convenience, not a stage: with the add-in stopped but its response file
+#: still on disk, the full `RESPONSE_TIMEOUT_SECONDS` would hold a chat turn
+#: for a minute and a half. A state export is well inside this — 1516 of the
+#: 1527 scripts the add-in has logged here took 10 s or less, and a get_state
+#: does less than any of them — and a read that misses it is `unknown`, which
+#: the lead is told about and which refuses only review and materials.
+SYNC_READ_SECONDS      = 12
 
 # `lookup_api` calls one build may spend. A lookup is an agent call like any
 # other, drawn from the same MAX_PHASE_BUILDER_STEPS budget at the measured
@@ -5742,6 +5750,26 @@ def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> Non
         emit("note", detail=True, text=f"could not save the design session: {exc}")
 
 
+def _quick_state() -> dict | None:
+    """The document's state for a read that must not hold the user up, or None.
+
+    Bounded by `SYNC_READ_SECONDS` rather than the full bridge timeout, and
+    skipped outright when the add-in's last receipt names a Fusion process that
+    no longer exists — then nothing would ever answer, and waiting even the
+    short timeout is waste. Any failure is None: "cannot tell", never a raise,
+    except a cancel.
+    """
+    try:
+        ensure_fusion_ready()
+        if llm.addin_gone():
+            return None
+        return get_fusion_state(timeout=SYNC_READ_SECONDS).get("state")
+    except PipelineCancelled:
+        raise
+    except Exception:           # noqa: BLE001 — no bridge is "cannot tell"
+        return None
+
+
 def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdict":
     """Bring *sess* up to date with the open document. The document wins.
 
@@ -5763,13 +5791,7 @@ def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdic
     """
     if not sess.has_design():
         return design_session.Verdict(design_session.MATCH, "")
-    try:
-        ensure_fusion_ready()
-        state = get_fusion_state().get("state")
-    except PipelineCancelled:
-        raise
-    except Exception:           # noqa: BLE001 — no bridge is "cannot tell"
-        state = None
+    state = _quick_state()
     verdict = design_session.compare(sess.snapshot, state)
     if verdict.kind == design_session.UNKNOWN:
         sess.document = ""
@@ -6387,17 +6409,13 @@ class LeadResult:
     fallback: bool = False  #: True when the lead failed and the harness chose
 
 
-def _save_in_place(sess: "design_session.DesignSession") -> None:
-    """Save a session between runs, into the run its pointer already names.
+def _save_between_runs(sess: "design_session.DesignSession") -> None:
+    """Save a change made outside any run — a note, a synced edit.
 
-    A note or a synced edit happens outside any run, and the session is saved
-    per run; without this it would live only in memory until the next one and
-    a restart would lose it. Nothing when no run has happened yet.
+    Into the session's own file (`session.save_current`), never into a run's
+    `context.json`, which records that run and nothing after it.
     """
-    if sess.last_run:
-        run_dir = llm.LOG_DIR / sess.last_run
-        if run_dir.is_dir():
-            design_session.save(sess, run_dir)
+    design_session.save_current(sess, llm.LOG_DIR)
 
 
 def _lead_design_block(sess: "design_session.DesignSession",
@@ -6487,13 +6505,11 @@ def _lead_prompt(user_input: str, history: list[dict],
 
 def _lead_inspect(sess: "design_session.DesignSession") -> str:
     """What `inspect` returns: the part as Fusion reports it, never the plan."""
-    try:
-        ensure_fusion_ready()
-        state = get_fusion_state().get("state") or {}
-    except PipelineCancelled:
-        raise
-    except Exception as exc:        # noqa: BLE001 — a reading, not a failure
-        return f"Fusion could not be read ({type(exc).__name__}: {exc})."
+    state = _quick_state()
+    if state is None:
+        return ("Fusion could not be read: the add-in is not running, no design "
+                "is open, or it did not answer within "
+                f"{SYNC_READ_SECONDS} s.")
     out = [llm.state_digest(state)]
     params = [p for p in state.get("parameters") or [] if isinstance(p, dict)]
     if params:
@@ -6510,10 +6526,46 @@ def _lead_inspect(sess: "design_session.DesignSession") -> str:
     return "\n".join(out)
 
 
+#: What makes a message read as a request for a part, for the one decision
+#: that needs it without a model: what to do when the lead itself has failed.
+_DESIGN_VERB = re.compile(
+    r"\b(?:design|redesign|make|build|create|model|print|3d[- ]?print|draw|"
+    r"sketch|generate|fabricate|cad)\b", re.IGNORECASE)
+_MEASUREMENT = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:(?:mm|cm|m|in|inch(?:es)?|deg(?:rees)?|ml|l)\b|[\"°])",
+    re.IGNORECASE)
+
+
+def reads_as_design_request(text: str) -> bool:
+    """Does *text* read as asking for a part? Deterministic, no model.
+
+    A design verb, a measurement, or an object the knowledge describes. Wide
+    on purpose — the alternative for a real request is a reply asking the user
+    to say it again — but "hello", "thanks" and "what can you do?" carry none
+    of the three, and those are the messages a lead failure used to turn into
+    an hour-long build of nothing.
+    """
+    text = text or ""
+    from agents import design_knowledge
+    return bool(_DESIGN_VERB.search(text) or _MEASUREMENT.search(text)
+                or design_knowledge.describes(text))
+
+
 def _lead_fallback(user_input: str, sess, reference_image, why: str) -> LeadResult:
-    """The lead failed, so the message is read as a new design — today's
-    behaviour for a design request, and the one reading that cannot lose the
-    user's words: they become the brief verbatim."""
+    """The lead failed. What the user said decides what happens next.
+
+    A message that reads as a request for a part becomes a new design with the
+    user's text as the brief verbatim — today's behaviour for a design, and
+    the one reading that cannot lose their words. Anything else gets a reply
+    saying the turn failed: starting a build because "hello" could not be
+    answered would spend the user's hour on a design nobody asked for.
+    """
+    emit("note", detail=True, text=f"lead failed: {why[:200]}")
+    if not reads_as_design_request(user_input):
+        return LeadResult(
+            "chat", "Sorry — I couldn't work out a reply just now. Try again, or "
+                    "describe the part you'd like and I'll start designing it.",
+            tool="chat", fallback=True)
     emit("note", text=f"Could not read the lead's answer ({why[:160]}) — "
                       f"treating your message as a new design.")
     summary = run_pipeline(user_input, reference_image, session=sess)
@@ -6536,13 +6588,15 @@ def lead_turn(user_input: str, history: list[dict],
         part is what Fusion reports, and an edit made in Fusion is in the
         stored plan before anything is decided about it.
       * A LEAD THAT FAILS FALLS BACK to a new design with the user's text as
-        the brief. A cancel or a spent budget is not a lead failure and is
-        raised as it always was.
+        the brief — when that text reads as a request for a part
+        (`reads_as_design_request`); otherwise to a reply saying the turn
+        failed. A cancel or a spent budget is not a lead failure and is raised
+        as it always was.
     """
     before = (sess.sync, sess.plan)
     sync_session(sess)
     if (sess.sync, sess.plan) != before:
-        _save_in_place(sess)
+        _save_between_runs(sess)
     results: list[tuple[str, str]] = []
     for step in range(1, MAX_LEAD_STEPS + 1):
         raise_if_cancelled()
@@ -6565,7 +6619,7 @@ def lead_turn(user_input: str, history: list[dict],
         if tool in LEAD_CHEAP_TOOLS:
             if tool == "note":
                 sess.add_note(decision["text"])
-                _save_in_place(sess)
+                _save_between_runs(sess)
                 result = f"noted: {decision['text']}"
             elif tool == "inspect":
                 result = _lead_inspect(sess)

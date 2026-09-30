@@ -529,7 +529,7 @@ class DesignStatusPrinter:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def send_request_to_fusion(request_type: str, script: str | None = None,
-                           **extra) -> dict:
+                           *, timeout: float | None = None, **extra) -> dict:
     """
     Write a request to fusion_request.json, then block until Fusion writes a
     matching response to fusion_response.json.
@@ -537,6 +537,8 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     Args:
         request_type: "execute_script", "get_state", or "revert"
         script:       Python source string (required for execute_script)
+        timeout:      seconds to wait, instead of `response_timeout(script)`.
+                      A caller that must not hold a user up passes a short one.
         **extra:      additional request fields (e.g. revert's timeline_marker)
 
     Returns the full response dict.
@@ -550,7 +552,8 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     tmp.write_text(json.dumps(request, indent=2), encoding="utf-8")
     tmp.replace(REQUEST_PATH)
 
-    return _wait_for_response(request_id, response_timeout(script))
+    return _wait_for_response(
+        request_id, response_timeout(script) if timeout is None else timeout)
 
 
 def response_timeout(script: str | None) -> float:
@@ -702,9 +705,25 @@ def _bridge_timeout_message(request_id: str,
     return " ".join(parts)
 
 
-def get_fusion_state() -> dict:
-    """Ask Fusion for the current design state. Returns the full response dict."""
-    return send_request_to_fusion("get_state")
+def get_fusion_state(timeout: float | None = None) -> dict:
+    """Ask Fusion for the current design state. Returns the full response dict.
+
+    *timeout* shortens the wait for a read that is only a convenience — the
+    lead's pre-turn sync — so a stopped add-in costs a chat turn seconds rather
+    than the full `RESPONSE_TIMEOUT_SECONDS`. A request abandoned that way is
+    harmless: responses are matched by request id, and the next request
+    replaces the file.
+    """
+    return send_request_to_fusion("get_state", timeout=timeout)
+
+
+def addin_gone() -> bool:
+    """True only when the add-in's last receipt names a Fusion process that no
+    longer exists. Anything that cannot be told — no receipt, no pid, a
+    platform where the question cannot be asked — is False, so a caller skips
+    a read only on positive evidence that nothing would answer it."""
+    ack = _read_ack()
+    return bool(ack) and _pid_alive(ack.get("pid")) is False
 
 
 def run_script_in_fusion(script: str) -> dict:

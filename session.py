@@ -9,8 +9,10 @@ the last build's outcome and what the document looked like when the harness
 last saw it — for ONE conversation, keyed by the front end's own session id.
 
 PLAIN DATA, ON PURPOSE. Every field is a JSON value, so a session round-trips
-through `context.json` exactly and a restarted bridge picks a design back up
-from disk. The live objects a run needs (`PipelineContext`, `BuildOutcome`,
+through JSON exactly and a restarted bridge picks a design back up from disk.
+Two files: every run's `context.json` records the session as that run left it
+and is never written again, and `sessions/<id>.json` holds the latest state,
+including anything changed between runs (`save_current`). The live objects a run needs (`PipelineContext`, `BuildOutcome`,
 `research.Research`) are built FROM a session at the start of a run and folded
 back INTO it at the end, in `pipeline`, which owns those types.
 
@@ -41,7 +43,7 @@ SCHEMA = 1
 #: The file every run directory carries, beside `summary.txt`.
 CONTEXT_FILE = "context.json"
 
-#: Where the per-session pointers live, under the log directory.
+#: Where each session's own file (its latest state) lives, under the log directory.
 POINTER_DIR = "sessions"
 
 #: The verdicts `compare` can reach. See LEAD_AGENT.md section 5a.
@@ -163,7 +165,7 @@ class DesignSession:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Persistence — context.json per run, and a pointer per session
+# Persistence — context.json per run, and the session's own file
 # ═══════════════════════════════════════════════════════════════════════════
 
 def safe_id(session_id: str) -> str:
@@ -176,10 +178,24 @@ def pointer_path(session_id: str, log_dir: Path) -> Path:
     return Path(log_dir) / POINTER_DIR / f"{safe_id(session_id)}.json"
 
 
-def save(session: DesignSession, run_dir: Path) -> bool:
-    """Write *session* into *run_dir* and point its session at that run.
+def _write_pointer(session: DesignSession, log_dir: Path) -> None:
+    """The session's own file: its latest state, and the run it last saved."""
+    pointer = pointer_path(session.id, log_dir)
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    pointer.write_text(json.dumps({"session": session.id, "run": session.last_run,
+                                   "context": session.to_dict()},
+                                  indent=2, default=str), encoding="utf-8")
 
-    Never raises; returns whether both files were written. Best-effort for
+
+def save(session: DesignSession, run_dir: Path) -> bool:
+    """Record *session* as *run_dir* ended it, and make that its latest state.
+
+    Two files. `run_dir/context.json` is the session exactly as this run left
+    it, and is never written again — it is a record, like `summary.txt`. The
+    pointer `sessions/<id>.json` holds the LATEST state, which is also what
+    `save_current` updates between runs.
+
+    Never raises; returns whether both were written. Best-effort for
     `_write_outcome`'s reason, and from the same place: a run already ending
     badly must not end worse because its session could not be saved.
     """
@@ -190,10 +206,24 @@ def save(session: DesignSession, run_dir: Path) -> bool:
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / CONTEXT_FILE).write_text(
             json.dumps(session.to_dict(), indent=2, default=str), encoding="utf-8")
-        pointer = pointer_path(session.id, run_dir.parent)
-        pointer.parent.mkdir(parents=True, exist_ok=True)
-        pointer.write_text(json.dumps({"session": session.id,
-                                       "run": run_dir.name}), encoding="utf-8")
+        _write_pointer(session, run_dir.parent)
+        return True
+    except Exception:       # noqa: BLE001 — a session file is never worth a raise
+        return False
+
+
+def save_current(session: DesignSession, log_dir: Path) -> bool:
+    """Save a change made BETWEEN runs — a note, a synced edit.
+
+    Into the session's own file only. Writing it into the last run's
+    `context.json` instead would make that file stop describing the run it
+    sits in, which is the whole reason it is kept. Works before any run has
+    happened, so a decision noted in the first conversation survives a restart
+    too. Never raises.
+    """
+    try:
+        session.updated = datetime.now().isoformat(timespec="seconds")
+        _write_pointer(session, Path(log_dir))
         return True
     except Exception:       # noqa: BLE001 — a session file is never worth a raise
         return False
@@ -202,20 +232,25 @@ def save(session: DesignSession, run_dir: Path) -> bool:
 def load(session_id: str, log_dir: Path) -> DesignSession | None:
     """The saved session *session_id*, or None. Never raises.
 
-    A missing pointer, a pointer to a run that is gone, a corrupt file and a
-    file from another schema all end the same way: no saved design, which is
-    the ordinary state of a new conversation. The pointer names the run and the
-    run's own context.json must carry the same id, so a pointer copied between
-    machines cannot hand one conversation another's design.
+    Read from the session's own file, which holds its latest state. A pointer
+    written before that file carried the state (it named only the run) is read
+    through the run's `context.json` instead. A missing file, a corrupt one, a
+    run that is gone and a file from another schema all end the same way: no
+    saved design, which is the ordinary state of a new conversation. The id
+    inside must match the one asked for, so a file copied between machines
+    cannot hand one conversation another's design.
     """
     try:
         pointer = json.loads(pointer_path(session_id, log_dir).read_text(
             encoding="utf-8"))
-        run = str(pointer.get("run") or "")
-        if not run or "/" in run or "\\" in run or run.startswith("."):
-            return None
-        data = json.loads((Path(log_dir) / run / CONTEXT_FILE).read_text(
-            encoding="utf-8"))
+        if isinstance(pointer.get("context"), dict):
+            data = pointer["context"]
+        else:
+            run = str(pointer.get("run") or "")
+            if not run or "/" in run or "\\" in run or run.startswith("."):
+                return None
+            data = json.loads((Path(log_dir) / run / CONTEXT_FILE).read_text(
+                encoding="utf-8"))
     except (OSError, ValueError, AttributeError):
         return None
     found = DesignSession.from_dict(data)

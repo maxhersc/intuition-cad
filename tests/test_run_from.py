@@ -87,7 +87,7 @@ def fake_script(script):
 
 pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
-pipeline.get_fusion_state = lambda: {"state": STATE}
+pipeline.get_fusion_state = lambda *a, **k: {"state": STATE}
 pipeline.run_script_in_fusion = fake_script
 EVENTS: list[dict] = []
 pipeline.emit = lambda kind, **kw: EVENTS.append({"kind": kind, **kw})

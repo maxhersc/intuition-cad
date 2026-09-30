@@ -63,9 +63,34 @@ check("the pointer names that run",
 loaded = S.load("abc", logs)
 check("load returns the same design", loaded is not None and loaded.plan == s.plan)
 check("a session nobody saved loads as None", S.load("nobody", logs) is None)
-(run_a / "context.json").write_text("{not json")
-check("a corrupt context.json is None, never a raise", S.load("abc", logs) is None)
+S.pointer_path("abc", logs).write_text("{not json")
+check("a corrupt session file is None, never a raise", S.load("abc", logs) is None)
 S.save(s, run_a)
+check("the session's own file holds its latest state",
+      json.loads(S.pointer_path("abc", logs).read_text())["context"]["plan"] == s.plan)
+
+section("between runs: the session's own file, never a run's record")
+record = (run_a / "context.json").read_text()
+s.add_note("decided between runs")
+check("save_current reports success", S.save_current(s, logs))
+check("  the run's context.json is untouched", (run_a / "context.json").read_text() == record)
+check("  and a restart sees the note",
+      "decided between runs" in S.load("abc", logs).note_texts())
+first = S.DesignSession(id="before-any-run")
+first.add_note("wall 3 mm")
+S.save_current(first, logs)
+check("a note made before any run survives a restart",
+      S.load("before-any-run", logs).note_texts() == ["wall 3 mm"])
+check("save_current never raises", S.save_current(s, Path("/dev/null/x")) is False)
+
+section("a session file written before it carried the state still loads")
+S.pointer_path("legacy", logs).write_text(json.dumps({"session": "legacy", "run": "run_leg"}))
+(logs / "run_leg").mkdir(exist_ok=True)
+(logs / "run_leg" / "context.json").write_text(
+    json.dumps(S.DesignSession(id="legacy", brief="old").to_dict()))
+check("it is read through the run's context.json", S.load("legacy", logs).brief == "old")
+(logs / "run_leg" / "context.json").write_text("{not json")
+check("  and a corrupt one there is None, never a raise", S.load("legacy", logs) is None)
 # A REAL session file outside the log directory, so the refusal is the guard
 # and not the file simply being absent.
 outside = logs.parent / f"{logs.name}-outside"
@@ -195,7 +220,7 @@ def fake_decision(agent, prompt, image_path=None, status=None):
 LIVE = {"state": STATE}
 pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
-pipeline.get_fusion_state = lambda: {"state": LIVE["state"]}
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 pipeline.run_script_in_fusion = lambda script: {
     "status": "success", "stdout": "ok", "error": None, "render_updated": False,
     "state": {**STATE, "timeline": STATE["timeline"] + [{"name": "X"}]}}
@@ -293,7 +318,7 @@ v = pipeline.sync_session(sess)
 check("another document is FOREIGN", v.kind == S.FOREIGN)
 check("  and its contents do not replace the session's snapshot", sess.snapshot == kept)
 
-pipeline.get_fusion_state = lambda: (_ for _ in ()).throw(pipeline.PipelineError("no bridge"))
+pipeline.get_fusion_state = lambda *a, **k: (_ for _ in ()).throw(pipeline.PipelineError("no bridge"))
 v = pipeline.sync_session(sess)
 check("no bridge is UNKNOWN, never a raise", v.kind == S.UNKNOWN)
 check("a session with no design reads nothing at all",
@@ -310,7 +335,7 @@ after_state = {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
                "parameters": [{"name": "body_height", "value_mm": 115.0,
                                "expression": "115 mm"}]}
 states = iter([edit_state, after_state])
-pipeline.get_fusion_state = lambda: {"state": next(states)}
+pipeline.get_fusion_state = lambda *a, **k: {"state": next(states)}
 pipeline.run_script_in_fusion = lambda script: {"status": "success", "stdout": "",
                                                 "render_updated": False}
 fast = pipeline.get_session("gui-1")

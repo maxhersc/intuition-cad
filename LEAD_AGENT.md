@@ -316,3 +316,23 @@ Not verified:
   part-way runs, and `pipeline_start`/`pipeline_done` around a lookup. The app
   ignores unknown keys, but a lookup and a run in one turn now make two run
   cards, and that has not been looked at in the app.
+
+## 8. The three judgement calls, revisited
+
+The first cut shipped with three behaviours worth a second look. All three are
+now changed, each behind its own tests and mutation-checked:
+
+1. **A stopped add-in could hold a chat turn for 90 s.** The pre-lead read now
+   waits at most `SYNC_READ_SECONDS` (12 s), and is skipped outright when the
+   add-in's last receipt names a Fusion process that no longer exists. A read
+   that misses is `unknown`, which the lead is told about.
+2. **A lead failure on "hello" started a full build.** The fallback still
+   starts a new design with the user's words, but only when the message reads
+   as a request for a part (a design verb, a measurement, or an object the
+   knowledge describes). Anything else gets a short reply saying the turn
+   failed and asking the user to try again.
+3. **Notes between runs rewrote the last run's `context.json`.** Each run's
+   `context.json` is now a record, written once. The session's latest state
+   lives in `sessions/<id>.json` (`session.save_current`), which also means a
+   note made before the first run survives a restart. A session file in the
+   earlier pointer-only shape still loads, through the run it names.
