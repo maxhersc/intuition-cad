@@ -57,6 +57,7 @@ with the orchestrator.
 """
 
 from . import (
+    leadAgent,
     orchestrator,
     researchAgent,
     requirementsAgent,
@@ -71,6 +72,7 @@ from . import (
 
 # name → module, in pipeline order
 AGENTS = {
+    leadAgent.NAME: leadAgent,
     orchestrator.NAME: orchestrator,
     researchAgent.NAME: researchAgent,
     requirementsAgent.NAME: requirementsAgent,

@@ -91,6 +91,10 @@ class DesignSession:
     #: The last verdict `compare` reached, and what it found, in words.
     sync: str = ""
     sync_detail: str = ""
+    #: One line saying what the open document held at the last sync, from
+    #: `llm.state_digest`. What the lead reads about the part is what Fusion
+    #: reported, never what the plan said.
+    document: str = ""
     last_run: str = ""
     stage: str = ""
     ended: str = ""

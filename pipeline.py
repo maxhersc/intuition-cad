@@ -197,6 +197,7 @@ MAX_RESEARCH_STEPS     = 4
 # cap that still answers describes nothing.
 MAX_RESEARCH_REQUESTS  = 2
 MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
+MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 
 # `lookup_api` calls one build may spend. A lookup is an agent call like any
 # other, drawn from the same MAX_PHASE_BUILDER_STEPS budget at the measured
@@ -276,6 +277,18 @@ MAX_ACTIONS_PER_TURN   = 5
 # it reads the same as the old list — but nothing below relies on that quietly;
 # `.items()` is used wherever the type matters.
 AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
+    "leadAgent": {
+        "chat":         {"message": str},
+        "note":         {"text": str},
+        "inspect":      {},
+        "research":     {"question": str},
+        "start_design": {"brief": str},
+        "revise_spec":  {"instruction": str},
+        "replan":       {"instruction": str},
+        "rebuild":      {"instruction": str},
+        "review":       {},
+        "materials":    {"instruction": str},
+    },
     "orchestrator": {
         "chat":         {"message": str},
         "start_design": {"brief": str},
@@ -342,6 +355,12 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
 #: single-letter "issues" — the identical failure the `steps` entry above
 #: records, on a field no fix had ever reached because it is not required.
 AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
+    # Typed, because a string "false" is TRUE to every reader that does
+    # `bool(...)` — the live bug `pass` was typed for. "build": "false" would
+    # start an hour of building the user was about to be shown the plan for.
+    "leadAgent":         {"replan": {"build": bool, "discard_changes": bool},
+                          "revise_spec": {"discard_changes": bool},
+                          "rebuild": {"discard_changes": bool}},
     # `facts` is required and typed above; these two are the prose around it.
     # A `subject` emitted as a list would be rendered into every later prompt
     # as its repr, which is the same class of quiet damage the `issues` entry
@@ -5756,7 +5775,9 @@ def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdic
         state = None
     verdict = design_session.compare(sess.snapshot, state)
     if verdict.kind == design_session.UNKNOWN:
+        sess.document = ""
         return verdict
+    sess.document = llm.state_digest(state)
     if verdict.parameters:
         sess.plan, lines = design_session.fold_parameters(sess.plan,
                                                           verdict.parameters)
@@ -6341,6 +6362,252 @@ def run_from(sess: "design_session.DesignSession", start: str,
                            + f". {len(ctx.state.get('bodies', []))} body(ies) "
                              f"in the design.")
     return run.summary
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The lead agent — the user's point of contact for a design
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Tools that cost at most a lookup and change no geometry. They may chain,
+#: within `MAX_LEAD_STEPS`, before the turn's final call.
+LEAD_CHEAP_TOOLS = ("note", "inspect", "research")
+#: Tools that start ONE pipeline run and end the turn, and the stage each
+#: enters at. `start_design` is `run_pipeline`, unchanged.
+LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
+                  "replan": "plan", "rebuild": "geometry", "review": "review",
+                  "materials": "materials"}
+#: Chat turns the lead is shown. The same window triage had.
+MAX_LEAD_HISTORY = MAX_ORCH_HISTORY
+
+
+@dataclass
+class LeadResult:
+    """What one lead turn did: a reply to show, or a run that happened."""
+
+    kind: str               #: "chat" or "run"
+    text: str
+    tool: str = ""
+    fallback: bool = False  #: True when the lead failed and the harness chose
+
+
+def _save_in_place(sess: "design_session.DesignSession") -> None:
+    """Save a session between runs, into the run its pointer already names.
+
+    A note or a synced edit happens outside any run, and the session is saved
+    per run; without this it would live only in memory until the next one and
+    a restart would lose it. Nothing when no run has happened yet.
+    """
+    if sess.last_run:
+        run_dir = llm.LOG_DIR / sess.last_run
+        if run_dir.is_dir():
+            design_session.save(sess, run_dir)
+
+
+def _lead_design_block(sess: "design_session.DesignSession",
+                       reference_image: Path | None) -> str:
+    """The session as the lead reads it: short, and the document's verdict."""
+    lines = [_hr("THE DESIGN IN THIS CONVERSATION")]
+    if not sess.has_design():
+        lines.append("No design yet in this conversation.")
+    else:
+        if sess.brief:
+            lines.append(f"brief: {sess.brief}")
+        spec = sess.requirements or {}
+        if spec:
+            dims = spec.get("dimensions_mm") or {}
+            dims_text = ", ".join(f"{k} {v}" for k, v in list(dims.items())[:8]) \
+                if isinstance(dims, dict) else ""
+            lines.append(f"spec: {spec.get('part', '?')}"
+                         + (f" — {dims_text} mm" if dims_text else ""))
+        plan = sess.plan or {}
+        steps = _step_strings(plan.get("steps") or [])
+        if steps:
+            gated = (sess.gated is not None
+                     and sess.gated == _plan_substance(plan))
+            lines.append(f"plan: {len(steps)} step(s), "
+                         + ("checked by the design gate"
+                            if gated else "CHANGED since the gate checked it")
+                         + ":")
+            lines += [f"  {str(s)[:110]}" for s in steps[:14]]
+            params = [p for p in (plan.get("parameters") or [])
+                      if isinstance(p, dict)]
+            if params:
+                lines.append("parameters: " + ", ".join(
+                    f"{p.get('name')}={p.get('value_mm')}" for p in params[:14]))
+        if sess.materials_plan:
+            lines.append(f"material: {sess.materials_plan.get('material', '?')}")
+        if sess.stage or sess.ended:
+            lines.append(f"last run: reached {sess.stage or '?'}, "
+                         f"ended {sess.ended or '?'}")
+        outcome = sess.build_outcome or {}
+        if outcome:
+            lines.append(
+                f"last build: {outcome.get('ended', '?')} after "
+                f"{outcome.get('scripts_run', 0)} script(s), "
+                f"{outcome.get('failures', 0)} failure(s)"
+                + (f"; last error: {str(outcome.get('final_error')).splitlines()[0][:120]}"
+                   if outcome.get("final_error") else ""))
+        verdict = sess.sync or "not checked"
+        lines.append(f"document: {verdict}"
+                     + (f" — {sess.sync_detail}" if sess.sync_detail else ""))
+        if sess.document:
+            lines.append(f"in Fusion now: {sess.document}")
+    notes = sess.note_texts()
+    if notes:
+        lines.append("notes agreed with the user:")
+        lines += [f"  - {n}" for n in notes[-12:]]
+    if reference_image is not None or sess.reference_image:
+        lines.append("The user has attached a reference photo; every run will "
+                     "use it.")
+    return "\n".join(lines)
+
+
+def _lead_prompt(user_input: str, history: list[dict],
+                 sess: "design_session.DesignSession",
+                 reference_image: Path | None,
+                 results: list[tuple[str, str]], step: int) -> str:
+    hist_text = ""
+    if history:
+        hist_text = _hr("CONVERSATION SO FAR") + "\n" + "\n".join(
+            f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"
+            for t in history[-MAX_LEAD_HISTORY:])
+    done = ""
+    if results:
+        done = _hr("WHAT YOUR TOOLS RETURNED THIS TURN") + "\n" + "\n\n".join(
+            f"{call}\n→ {result}" for call, result in results)
+    last = step >= MAX_LEAD_STEPS
+    task = (f"\nThis is call {step} of {MAX_LEAD_STEPS} this turn. "
+            + ("It is your LAST: answer with chat or one run tool."
+               if last else
+               "Use a cheap tool if you need one, then chat or start one run."))
+    return (_instructions("leadAgent")
+            + _lead_design_block(sess, reference_image)
+            + hist_text
+            + _hr("USER MESSAGE") + "\n" + user_input
+            + done
+            + _hr("YOUR TASK") + task + " Emit one JSON object.")
+
+
+def _lead_inspect(sess: "design_session.DesignSession") -> str:
+    """What `inspect` returns: the part as Fusion reports it, never the plan."""
+    try:
+        ensure_fusion_ready()
+        state = get_fusion_state().get("state") or {}
+    except PipelineCancelled:
+        raise
+    except Exception as exc:        # noqa: BLE001 — a reading, not a failure
+        return f"Fusion could not be read ({type(exc).__name__}: {exc})."
+    out = [llm.state_digest(state)]
+    params = [p for p in state.get("parameters") or [] if isinstance(p, dict)]
+    if params:
+        out.append("parameters: " + ", ".join(
+            f"{p.get('name')}={p.get('expression') or p.get('value_mm')}"
+            for p in params[:16]))
+    if sess.sync:
+        out.append(f"relation to this design: {sess.sync}"
+                   + (f" — {sess.sync_detail}" if sess.sync_detail else ""))
+    outcome = sess.build_outcome or {}
+    if outcome:
+        out.append(f"last build ended {outcome.get('ended', '?')}"
+                   + (f": {outcome.get('summary')}" if outcome.get("summary") else ""))
+    return "\n".join(out)
+
+
+def _lead_fallback(user_input: str, sess, reference_image, why: str) -> LeadResult:
+    """The lead failed, so the message is read as a new design — today's
+    behaviour for a design request, and the one reading that cannot lose the
+    user's words: they become the brief verbatim."""
+    emit("note", text=f"Could not read the lead's answer ({why[:160]}) — "
+                      f"treating your message as a new design.")
+    summary = run_pipeline(user_input, reference_image, session=sess)
+    return LeadResult("run", summary, tool="start_design", fallback=True)
+
+
+def lead_turn(user_input: str, history: list[dict],
+              sess: "design_session.DesignSession",
+              reference_image: Path | None = None) -> LeadResult:
+    """One user turn, directed by the lead. Returns what it did.
+
+    Four guarantees, all the harness's rather than the prompt's:
+
+      * AT MOST `MAX_LEAD_STEPS` CALLS, AND AT MOST ONE RUN. A run tool ends
+        the turn the moment it returns; the cheap tools chain before it.
+      * EVERY RUN GOES THROUGH `run_pipeline` OR `run_from`, so nothing the
+        lead chooses reaches Fusion around the gate, the preflight or the
+        outcome guards. A refused entry comes back to the lead as a result.
+      * THE DOCUMENT IS READ FIRST (`sync_session`), so the lead's view of the
+        part is what Fusion reports, and an edit made in Fusion is in the
+        stored plan before anything is decided about it.
+      * A LEAD THAT FAILS FALLS BACK to a new design with the user's text as
+        the brief. A cancel or a spent budget is not a lead failure and is
+        raised as it always was.
+    """
+    before = (sess.sync, sess.plan)
+    sync_session(sess)
+    if (sess.sync, sess.plan) != before:
+        _save_in_place(sess)
+    results: list[tuple[str, str]] = []
+    for step in range(1, MAX_LEAD_STEPS + 1):
+        raise_if_cancelled()
+        prompt = _lead_prompt(user_input, history, sess, reference_image,
+                              results, step)
+        try:
+            decision = get_agent_decision("leadAgent", prompt,
+                                          status="thinking...")
+        except PipelineCancelled:
+            raise
+        except Exception as exc:    # noqa: BLE001 — see the docstring
+            return _lead_fallback(user_input, sess, reference_image,
+                                  f"{type(exc).__name__}: {exc}")
+        tool = decision["tool"]
+        _thought(decision.get("thought", ""))
+
+        if tool == "chat":
+            return LeadResult("chat", decision.get("message", ""), tool="chat")
+
+        if tool in LEAD_CHEAP_TOOLS:
+            if tool == "note":
+                sess.add_note(decision["text"])
+                _save_in_place(sess)
+                result = f"noted: {decision['text']}"
+            elif tool == "inspect":
+                result = _lead_inspect(sess)
+            else:
+                try:
+                    result = run_from(sess, "research", decision["question"])
+                except EntryRefused as exc:
+                    result = f"REFUSED: {exc}"
+            results.append((f"{tool} {json.dumps({k: v for k, v in decision.items() if k not in ('thought', 'tool')})}",
+                             result))
+            continue
+
+        # A run. It ends the turn whether it builds or is refused on the last
+        # call; a refusal on an earlier call goes back to the lead.
+        try:
+            if tool == "start_design":
+                summary = run_pipeline(decision["brief"], reference_image,
+                                       session=sess)
+            else:
+                stage = LEAD_RUN_TOOLS[tool]
+                build = decision.get("build", True)
+                summary = run_from(
+                    sess, stage, decision.get("instruction", ""),
+                    user_words=user_input,
+                    stop="design gate" if tool == "replan" and build is False else None,
+                    reference_image=reference_image,
+                    discard_changes=bool(decision.get("discard_changes") is True))
+        except EntryRefused as exc:
+            results.append((tool, f"REFUSED: {exc}"))
+            if step >= MAX_LEAD_STEPS:
+                return LeadResult("chat", f"I couldn't do that: {exc}", tool=tool)
+            continue
+        return LeadResult("run", summary, tool=tool)
+
+    # Every call was a cheap tool. The last result is the most useful thing
+    # to show, and saying nothing would read as the message being lost.
+    call, result = results[-1] if results else ("", "")
+    return LeadResult("chat", result or "I wasn't able to do anything with that.",
+                      tool=call.split(" ")[0])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
