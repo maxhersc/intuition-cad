@@ -1,8 +1,9 @@
 """
 revise.py — "make it 20 mm taller" without rebuilding the part.
 
-Every request this system has ever received has been built from nothing. The
-orchestrator triages *"make it 20 mm taller"* to `start_design`, `handle_input`
+Every request this system had ever received was built from nothing. The
+orchestrator (since replaced by the lead agent) triaged *"make it 20 mm
+taller"* to `start_design`, `handle_input`
 passes the brief and nothing else, `PipelineContext` has no field that could
 name a previous run, and `start_in_clean_document` then opens an EMPTY
 document. So a follow-up re-derives the requirements from one sentence,

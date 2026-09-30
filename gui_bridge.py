@@ -246,7 +246,8 @@ class Bridge:
                 tui.run_demo(text, self.sink, pipeline)
                 reply = None
             else:
-                reply = pipeline.handle_input(text, history, reference_image=reference)
+                reply = pipeline.handle_input(text, history, reference_image=reference,
+                                             session=session)
             if reply:
                 self.send("chat", session=session, text=reply)
             self.send("finished", session=session, history=history,

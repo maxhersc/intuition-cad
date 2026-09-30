@@ -469,7 +469,7 @@ check("  and it still says what the stage did", "9 steps" in narrow, repr(narrow
 section("no agent name is truncated in the live row")
 AGENTS = ("requirementsAgent", "designPlannerAgent", "designReviewAgent",
           "geometryAgent", "analysisAgent", "critiqueAgent",
-          "materialsPlanningAgent", "materialsAgent", "orchestrator")
+          "materialsPlanningAgent", "materialsAgent", "leadAgent")
 for name in AGENTS:
     row = render_rich(tui._row("⠹", tui.BRIGHT, name, "step 7", tui.DIM, "4:12"), 100)[0]
     check(f"  {name} is shown in full", name in row, row)

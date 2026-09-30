@@ -115,7 +115,7 @@ struct Design: Identifiable, Codable, Hashable {
     var updated: Date = .now
     var status: DesignStatus = .idle
     var items: [Item] = []
-    /// The orchestrator's view of the conversation, handed back by the bridge
+    /// The lead agent's view of the conversation, handed back by the bridge
     /// after every turn and sent with the next one.
     var history: [[String: String]] = []
     var attachment: String?

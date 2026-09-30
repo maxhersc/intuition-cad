@@ -5,7 +5,10 @@ This is the runtime that drives the ten agents in `agents/` through the exact
 pipeline they were written for:
 
     userPrompt
-      -> orchestrator            (chat vs. design triage; user-facing channel)
+      -> parametric fast path    (one parameter changed, no model call)
+      -> leadAgent               (the user's point of contact: replies, notes,
+                                  lookups, and ONE run from the stage it
+                                  chooses — see lead_turn / run_from)
       -> researchAgent           (brief  -> checked facts) [only when the brief
                                                             names something real]
       -> requirementsAgent       (brief  -> spec)          [may pause]
@@ -16,7 +19,7 @@ pipeline they were written for:
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
       -> materialsAgent          (material -> Fusion build)[run_script loop]
       -> MATERIALS REVIEW LOOP    analysisAgent -> critiqueAgent -> rebuild
-      -> finishDesign            (summary -> returnToOrchestrator)
+      -> finishDesign            (summary, back to the user)
 
 Run it:
     python pipeline.py
@@ -27,7 +30,7 @@ stays untouched and still works on its own.
 
 Design decisions the harness commits to (documented so they're easy to change):
   * Every agent may emit {"tool": "pause", "question": ...}. Pauses are surfaced
-    to the user through the console, which is the orchestrator's channel.
+    to the user verbatim through `ask_user`, the harness's one channel to them.
   * The harness — not the agents — owns the iteration cap, and owns knowing
     when to give up. A review loop runs at most MAX_REVIEW_ITERATIONS analysis
     passes, a phase spends at most MAX_PHASE_BUILDER_STEPS builder calls across
@@ -71,11 +74,13 @@ Design decisions the harness commits to (documented so they're easy to change):
 """
 
 import contextlib
+import dataclasses
 import difflib
 import json
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -88,6 +93,7 @@ import lessons
 import llm
 import research
 import revise
+import session as design_session
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
 # is executed before the annotation is evaluated, so `research: research.X`
@@ -193,7 +199,15 @@ MAX_RESEARCH_STEPS     = 4
 # quietly answered — the rule `lookup_api` already follows, for its reason: a
 # cap that still answers describes nothing.
 MAX_RESEARCH_REQUESTS  = 2
-MAX_ORCH_HISTORY       = 8    # chat turns kept for the orchestrator
+MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
+#: How long the lead's pre-turn read of the document may take. That read is a
+#: convenience, not a stage: with the add-in stopped but its response file
+#: still on disk, the full `RESPONSE_TIMEOUT_SECONDS` would hold a chat turn
+#: for a minute and a half. A state export is well inside this — 1516 of the
+#: 1527 scripts the add-in has logged here took 10 s or less, and a get_state
+#: does less than any of them — and a read that misses it is `unknown`, which
+#: the lead is told about and which refuses only review and materials.
+SYNC_READ_SECONDS      = 12
 
 # `lookup_api` calls one build may spend. A lookup is an agent call like any
 # other, drawn from the same MAX_PHASE_BUILDER_STEPS budget at the measured
@@ -273,10 +287,17 @@ MAX_ACTIONS_PER_TURN   = 5
 # it reads the same as the old list — but nothing below relies on that quietly;
 # `.items()` is used wherever the type matters.
 AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
-    "orchestrator": {
+    "leadAgent": {
         "chat":         {"message": str},
+        "note":         {"text": str},
+        "inspect":      {},
+        "research":     {"question": str},
         "start_design": {"brief": str},
-        "resume":       {"answer": str},
+        "revise_spec":  {"instruction": str},
+        "replan":       {"instruction": str},
+        "rebuild":      {"instruction": str},
+        "review":       {},
+        "materials":    {"instruction": str},
     },
     "researchAgent": {
         "fetch":    {"url": str},
@@ -339,6 +360,12 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
 #: single-letter "issues" — the identical failure the `steps` entry above
 #: records, on a field no fix had ever reached because it is not required.
 AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
+    # Typed, because a string "false" is TRUE to every reader that does
+    # `bool(...)` — the live bug `pass` was typed for. "build": "false" would
+    # start an hour of building the user was about to be shown the plan for.
+    "leadAgent":         {"replan": {"build": bool, "discard_changes": bool},
+                          "revise_spec": {"discard_changes": bool},
+                          "rebuild": {"discard_changes": bool}},
     # `facts` is required and typed above; these two are the prose around it.
     # A `subject` emitted as a list would be rendered into every later prompt
     # as its repr, which is the same class of quiet damage the `issues` entry
@@ -497,6 +524,26 @@ class PipelineContext:
     # run took 19 steps and not one second of the hour it took to take them.
     # None outside a metered run. See `budget.py`.
     spend: run_budget.Spend | None = None
+    #: `_plan_substance` of the plan the design gate last ran on. A session
+    #: carries it between runs so a later build can tell the gated plan from a
+    #: plan that has changed since, and gate the second before building it.
+    gated: str | None = None
+    #: Decisions the user agreed with the lead outside a run. Rendered beside
+    #: the brief, because they are the user's words about the design just as
+    #: the brief is. Empty for every run nobody talked about first.
+    notes: list[str] = field(default_factory=list)
+    #: The stage this run was started at, and what it was told. A full run
+    #: starts at the first stage with no instruction; the lead agent can start
+    #: one part-way (`run_from`). Recorded in `summary.txt` and the ledger, and
+    #: read by nothing else — every stage that takes an instruction takes it
+    #: as an argument, so a replan inside a geometry run is not handed the
+    #: instruction meant for the build.
+    entry: str = "research"
+    instruction: str = ""
+    #: Whether this run moved to a clean document before its first stage. A
+    #: run that did has replaced the design in the session's eyes, so it resets
+    #: the sync; one that reviewed or finished the part as it stood did not.
+    clean_start: bool = False
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -967,7 +1014,7 @@ def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
 #: What the active run has spent, or None when no run is in force — chat, the
 #: parametric fast path, `llm.py`'s own single-agent loop and `model_bench` all
 #: call through here without one, and must be unaffected. Module-level for the
-#: same reason `_last_requirements` and `_event_sink` are: `get_agent_decision`
+#: same reason `_event_sink` is: `get_agent_decision`
 #: is reached from a dozen call sites that have no business carrying harness
 #: state, and only one run is ever active at a time (`llm`'s own cancel flag
 #: makes the same assumption, and says so).
@@ -1107,19 +1154,6 @@ def get_agent_decision(
 _event_sink = None    # callable(dict) -> None
 _ask_handler = None   # callable(question: str) -> str
 
-#: The spec from the most recent run, so a follow-up edit knows what the object
-#: is called. Read by `_part_names` for one narrow purpose: recognising "the
-#: mug" as a reference to the whole part rather than to a feature no parameter
-#: defines. Nothing else consults it, and everything works with it None — the
-#: body names in the live document usually carry the same word.
-#:
-#: Module-level rather than threaded through `handle_input`, because the front
-#: ends already own the two pieces of session state that belong to THEM (the
-#: chat history and the attachment) and this is a harness detail neither should
-#: have to hold. `run_pipeline` sets it; nothing else writes it.
-_last_requirements: dict | None = None
-
-
 def set_event_sink(fn) -> None:
     """Register a callback that receives every pipeline event as a dict."""
     global _event_sink
@@ -1155,7 +1189,7 @@ def _thought(thought: str):
 
 
 def ask_user(question: str) -> str:
-    """Surface an agent's question to the user (the orchestrator's channel).
+    """Surface an agent's question to the user, verbatim.
 
     The question itself is DISPLAYED by the renderer, off the `pause` event —
     this only collects the answer. Printing it here as well is the split that
@@ -1550,7 +1584,7 @@ def _brief_block(ctx: PipelineContext) -> str:
     """
     if not (ctx.brief or "").strip():
         return ""
-    return (
+    return _notes_block(ctx) + (
         _hr("WHAT THE USER ACTUALLY ASKED FOR (their own words)")
         + "\n" + ctx.brief.strip()
         + "\n\nThe requirements spec is the resolved, authoritative statement "
@@ -1561,6 +1595,25 @@ def _brief_block(ctx: PipelineContext) -> str:
           "words they chose. Where the spec is silent and the choice is yours, "
           "choose what these words point to."
     )
+
+
+def _notes_block(ctx: PipelineContext) -> str:
+    """What the user agreed with the lead before this run, in their session.
+
+    Silent on a run nobody talked about first, which is every run a brief
+    starts cold. When it speaks it sits with the brief, because a decision
+    made in conversation ("a 3 mm wall, it is for a child") is the user's
+    words about the design exactly as the brief is — and like the brief it
+    does not override the spec, which is where a resolved number lives.
+    """
+    notes = [n for n in (ctx.notes or []) if str(n).strip()]
+    if not notes:
+        return ""
+    return (_hr("DECISIONS THE USER MADE IN CONVERSATION")
+            + "\n" + "\n".join(f"- {n}" for n in notes)
+            + "\nThese were agreed with the user before this run. Honour them "
+              "where the spec is silent; where they contradict the spec, the "
+              "spec is the later statement.")
 
 
 def _photo_origin(ctx: PipelineContext) -> str:
@@ -2588,6 +2641,32 @@ def _request_outcome(result: research.Research) -> str:
 MAX_SPEC_REVISIONS = 1
 
 
+def _change_block(what: str, current, instruction: str,
+                  user_words: str = "") -> str:
+    """The user asked for a change to *what* — the current version and the ask.
+
+    Its own heading, never `_design_feedback_block`'s: that one says the DESIGN
+    REVIEW rejected the plan, and saying so about a user's request would be
+    the false-claim class `test_contracts` exists for. The user's verbatim
+    words travel beside the lead's instruction because an instruction is a
+    paraphrase, and a paraphrase is where the number gets dropped.
+    """
+    if not (instruction or "").strip():
+        return ""
+    out = ""
+    if current:
+        out += (_hr(f"THE CURRENT {what.upper()}")
+                + "\n" + json.dumps(current, indent=2, default=str))
+    out += (_hr(f"THE USER ASKED FOR THIS CHANGE TO THE {what.upper()}")
+            + "\n" + instruction.strip())
+    words = (user_words or "").strip()
+    if words and words != instruction.strip():
+        out += f"\n\nTheir own words: {words}"
+    return out + (f"\n\nApply exactly this change to the {what} above. Keep "
+                  f"everything it does not touch; do not restart from a blank "
+                  f"sheet, and ask if the change is ambiguous.")
+
+
 def _spec_issues_block(issues: list[str]) -> str:
     if not issues:
         return ""
@@ -2597,7 +2676,9 @@ def _spec_issues_block(issues: list[str]) -> str:
               "words, not opinions. Emit the corrected spec.")
 
 
-def stage_requirements(ctx: PipelineContext, log=None) -> dict:
+def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
+                       user_words: str = "") -> dict:
+    """Write the spec, or — given *instruction* — change the current one."""
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
@@ -2620,6 +2701,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
             + ref_note
             + _research_block(ctx)
+            + _change_block("spec", ctx.requirements, instruction, user_words)
             + _qa_block(qa)
             + _spec_issues_block(spec_issues)
             + _hr("YOUR TASK")
@@ -2724,7 +2806,8 @@ def _step_strings(steps):
 
 
 def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
-               log=None, findings: list | None = None) -> dict:
+               log=None, findings: list | None = None, instruction: str = "",
+               user_words: str = "") -> dict:
     """Write the plan, or rewrite it against the gate's objections.
 
     *findings* is `check_plan`'s output on the plan being replaced. THE PLANNER
@@ -2749,7 +2832,8 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     stated twice costs prompt, while losing the text that names the number costs
     a round at 138-700 s a call.
     """
-    _stage_banner("Re-planning" if feedback else "Planning", "designPlannerAgent")
+    _stage_banner("Re-planning" if (feedback or instruction) else "Planning",
+                  "designPlannerAgent")
 
     def build(qa):
         return (
@@ -2760,6 +2844,9 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
             + (_hr("REFERENCE PHOTO") + "\n" + _photo_origin(ctx) + " The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
+            # The user's change carries the plan it applies to itself.
+            + _change_block("plan", None if feedback else ctx.plan,
+                            instruction, user_words)
             # Silent when nothing was measured: `PLAN_CHECKS_CLEAN` is written
             # for a reviewer deciding whether to approve, and there is nothing
             # for a planner to do about a clean sheet.
@@ -2884,6 +2971,19 @@ def _plan_substance(plan: dict | None) -> str:
 
 
 def stage_design_gate(ctx: PipelineContext, log) -> dict:
+    """Run the design gate, and record which plan it ran on.
+
+    The record is `ctx.gated`, the plan's buildable substance, and it is what
+    lets a session tell the gated plan from one that changed afterwards — a
+    parameter synced from the document, or an instruction applied to one step.
+    A plan that is not the gated plan is gated again before anything builds it.
+    """
+    verdict = _design_gate_rounds(ctx, log)
+    ctx.gated = _plan_substance(ctx.plan)
+    return verdict
+
+
+def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
     This runs on text alone — no Fusion, no render — which is the point: it is
@@ -5139,7 +5239,8 @@ def _escalate_cap(phase: str, issues: list[str], reason: str = "") -> str:
     return "" if answer.startswith("(no answer") else answer
 
 
-def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
+def _build_geometry_with_replan(ctx: PipelineContext, log,
+                                guidance: list[str] | None = None) -> None:
     """Build the geometry, replanning if the plan names an action we lack.
 
     The builder cannot invent an action and must not improvise around one, so
@@ -5154,7 +5255,8 @@ def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
     catches a second unbuildable action before any build step is spent on it,
     which is the whole reason the planner is shown the catalog.
     """
-    outcome = build_and_review("geometryAgent", ctx, "geometry", log)
+    outcome = build_and_review("geometryAgent", ctx, "geometry", log,
+                               guidance=guidance)
     for _ in range(MAX_ACTION_BOUNCES):
         if outcome is None or outcome.ended != "unknown_action":
             return
@@ -5192,7 +5294,8 @@ def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
 
 
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
-                     log) -> "BuildOutcome | None":
+                     log, guidance: list[str] | None = None
+                     ) -> "BuildOutcome | None":
     """Build, then loop analysis -> critique -> rebuild until pass or budget.
 
     Four things end the loop besides a pass, and all four hand back to the
@@ -5218,7 +5321,10 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     moves and the loop can run its full five rounds over unchanged geometry.
     """
     budget = MAX_PHASE_BUILDER_STEPS
-    outcome = run_builder(agent_name, ctx, phase, critique=None, log=log,
+    # *guidance* is the user's instruction for a build the lead started, in the
+    # form this loop already hands a builder after an escalation. None is every
+    # build `run_pipeline` starts, exactly as before.
+    outcome = run_builder(agent_name, ctx, phase, critique=guidance, log=log,
                           max_steps=budget)
     budget -= outcome.steps_used
     rebuilt = False
@@ -5335,7 +5441,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
 # Stage: materialsPlanningAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
+def stage_materials_planning(ctx: PipelineContext, log=None,
+                             instruction: str = "", user_words: str = "") -> dict:
     _stage_banner("Material planning", "materialsPlanningAgent")
     ctx.refresh_state()
 
@@ -5353,6 +5460,8 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
                  "material they want — read it from the photo rather than "
                  "inferring from the text alone, and say so in your rationale."
                if ctx.ref_photo() else "")
+            + _change_block("materials plan", ctx.materials_plan, instruction,
+                            user_words)
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nChoose one material and emit the materials_plan JSON."
@@ -5404,6 +5513,10 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
     because its epitaph could not be written.
     """
     lines = [f"ended:  {ended}", f"reached: {ctx.stage}", f"brief:  {ctx.brief}"]
+    if ctx.entry != STAGES[0] or ctx.instruction:
+        lines.append(f"entered at: {ctx.entry}")
+        if ctx.instruction:
+            lines.append(f"instruction: {ctx.instruction}")
     if summary:
         lines.append(f"summary: {summary}")
     if error:
@@ -5514,7 +5627,193 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         batches=sum(a.batched_turns for a in ctx.attempts),
         labelled=sum(a.labelled_scripts for a in ctx.attempts),
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
+        entry=ctx.entry,
+        instruction=ctx.instruction,
     ), log_dir=run_dir.parent)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Sessions — the design a conversation is about, across turns and restarts
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Every session this process has touched, by the front end's session id. One
+#: `gui_bridge` serves every design in the Mac app's sidebar, so a single
+#: module-level record — what `_last_requirements` was — carried one design's
+#: spec into the next. Loaded from disk on first use; see `get_session`.
+_sessions: dict[str, "design_session.DesignSession"] = {}
+
+#: The id a caller that names no session gets: one per process. So a front end
+#: that has not been taught about sessions starts every launch clean, which is
+#: what it always did, and never picks up another process's design.
+_PROCESS_SESSION = f"process-{os.getpid()}-{int(time.time())}"
+
+
+def get_session(session_id: str | None = None) -> "design_session.DesignSession":
+    """The session *session_id*, loaded from disk the first time it is asked for.
+
+    Never raises: a session with no saved file, or one that cannot be read, is
+    a new conversation with no design, which is the ordinary case.
+    """
+    sid = str(session_id or _PROCESS_SESSION)
+    found = _sessions.get(sid)
+    if found is None:
+        found = (design_session.load(sid, llm.LOG_DIR)
+                 or design_session.DesignSession(id=sid))
+        _sessions[sid] = found
+    return found
+
+
+def _context_from_session(sess: "design_session.DesignSession",
+                          brief: str | None = None,
+                          reference_image: Path | None = None) -> PipelineContext:
+    """A fresh run's context, carrying the session's design.
+
+    What a DESIGN is carries over: the brief, the spec, the plan, the research
+    and the requests made for it, the photo, the last build's outcome, and the
+    plan the gate last ran on with the findings it left. What a RUN is starts
+    fresh: the stage, the attempts, the meter, the research budget. So
+    `summary.txt` and the ledger still describe exactly one run.
+    """
+    photo = reference_image
+    if photo is None and sess.reference_image:
+        photo = Path(sess.reference_image)
+    ctx = PipelineContext(
+        brief=(brief or sess.brief or ""),
+        requirements=sess.requirements,
+        plan=sess.plan,
+        materials_plan=sess.materials_plan,
+        research=design_session.research_from_dict(sess.research),
+        research_requests=[tuple(r) for r in (sess.research_requests or [])
+                           if isinstance(r, (list, tuple)) and len(r) == 2],
+        reference_image=photo,
+        photo_is_researched=(sess.photo_is_researched
+                             if reference_image is None else False),
+        design_notes=list(sess.design_notes or []),
+        gated=sess.gated,
+        notes=sess.note_texts(),
+    )
+    if isinstance(sess.build_outcome, dict):
+        known = set(BuildOutcome.__dataclass_fields__)
+        try:
+            outcome = BuildOutcome(**{k: v for k, v in sess.build_outcome.items()
+                                      if k in known})
+            outcome.recurring = [tuple(r) for r in outcome.recurring
+                                 if isinstance(r, (list, tuple)) and len(r) == 2]
+            ctx.build_outcome = outcome
+        except TypeError:
+            pass
+    return ctx
+
+
+def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
+            ended: str) -> None:
+    """Fold what a run ended with back into its session. Pure bookkeeping."""
+    sess.brief = ctx.brief
+    sess.requirements = ctx.requirements
+    sess.plan = ctx.plan
+    sess.materials_plan = ctx.materials_plan
+    sess.research = design_session.research_to_dict(ctx.research)
+    sess.research_requests = [list(r) for r in ctx.research_requests]
+    sess.reference_image = (str(ctx.reference_image)
+                            if ctx.reference_image else None)
+    sess.photo_is_researched = ctx.photo_is_researched
+    sess.build_outcome = (dataclasses.asdict(ctx.build_outcome)
+                          if ctx.build_outcome is not None else None)
+    sess.gated = ctx.gated
+    sess.design_notes = list(ctx.design_notes)
+    sess.stage = ctx.stage
+    sess.ended = ended
+    # The state the run ended in is what the document is now. A run that
+    # BUILDS is the one thing allowed to replace the design, so it resets the
+    # sync; one that only reviewed or finished the part leaves a hand-made
+    # change exactly as flagged as it found it.
+    if ctx.state:
+        sess.snapshot = design_session.snapshot(ctx.state)
+    if ctx.clean_start:
+        sess.sync, sess.sync_detail = design_session.MATCH, ""
+
+
+def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
+    """Absorb and save a run's session on its way out. Never raises.
+
+    Called on every exit, beside `_write_outcome`, for that function's reason:
+    the runs most worth resuming — cancelled at step 19, stopped by the clock —
+    are the ones that do not reach the bottom.
+    """
+    if sess is None:
+        return
+    try:
+        _absorb(sess, ctx, ended)
+        if not design_session.save(sess, run_dir):
+            emit("note", detail=True, text="could not save the design session")
+    except Exception as exc:    # noqa: BLE001 — a session is never worth a raise
+        emit("note", detail=True, text=f"could not save the design session: {exc}")
+
+
+def _quick_state() -> dict | None:
+    """The document's state for a read that must not hold the user up, or None.
+
+    Bounded by `SYNC_READ_SECONDS` rather than the full bridge timeout, and
+    skipped outright when the add-in's last receipt names a Fusion process that
+    no longer exists — then nothing would ever answer, and waiting even the
+    short timeout is waste. Any failure is None: "cannot tell", never a raise,
+    except a cancel.
+    """
+    try:
+        ensure_fusion_ready()
+        if llm.addin_gone():
+            return None
+        return get_fusion_state(timeout=SYNC_READ_SECONDS).get("state")
+    except PipelineCancelled:
+        raise
+    except Exception:           # noqa: BLE001 — no bridge is "cannot tell"
+        return None
+
+
+def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdict":
+    """Bring *sess* up to date with the open document. The document wins.
+
+    Runs before the lead on every turn that reaches it, and so after a restart
+    too. Best-effort and CHEAP: a session with no design reads nothing, and a
+    machine with no add-in answers `unknown` at once rather than failing a
+    chat message — the same bargain `try_parametric_edit` makes, for the same
+    reason (`test_image_attach` caught the version that did not).
+
+    What each verdict does is LEAD_AGENT.md section 5a. The two that matter:
+
+      * EDITED — a parameter moved outside a run. Its value is written into the
+        plan, which is then no longer the gated plan, so a later rebuild CARRIES
+        the user's change (and gates it) instead of reverting it.
+      * DIVERGED / FOREIGN are STICKY. A hand-made feature does not stop being
+        one because the next turn's snapshot agrees with this one, and a
+        rebuild that would throw it away has to be refused until the user says
+        so. Only a run resets them, in `_absorb`.
+    """
+    if not sess.has_design():
+        return design_session.Verdict(design_session.MATCH, "")
+    state = _quick_state()
+    verdict = design_session.compare(sess.snapshot, state)
+    if verdict.kind == design_session.UNKNOWN:
+        sess.document = ""
+        return verdict
+    sess.document = llm.state_digest(state)
+    if verdict.parameters:
+        sess.plan, lines = design_session.fold_parameters(sess.plan,
+                                                          verdict.parameters)
+        for line in lines:
+            sess.add_note(line)
+    if verdict.kind != design_session.FOREIGN:
+        # The session's design is in this document, so this document is now
+        # what the session is measured against. A foreign one is not: taking
+        # its snapshot would make the real design read as foreign when the
+        # user switches back to its tab.
+        sess.snapshot = design_session.snapshot(state)
+    sticky = (design_session.DIVERGED, design_session.FOREIGN)
+    if verdict.kind in sticky or sess.sync not in sticky:
+        sess.sync, sess.sync_detail = verdict.kind, verdict.detail
+    elif sess.sync == design_session.FOREIGN and verdict.kind != design_session.FOREIGN:
+        sess.sync, sess.sync_detail = verdict.kind, verdict.detail
+    return verdict
 
 
 #: Off with AI_CAD_FAST_EDIT=0, the same escape hatch AI_CAD_FRESH_DOCUMENT
@@ -5544,7 +5843,9 @@ def _part_names(state: dict | None,
 
 
 def try_parametric_edit(request: str,
-                        requirements: dict | None = None) -> str | None:
+                        requirements: dict | None = None,
+                        session: "design_session.DesignSession | None" = None,
+                        ) -> str | None:
     """Apply *request* as one parameter change, or return None to fall back.
 
     THIS IS THE ONLY PATH IN THE SYSTEM THAT CHANGES A PART WITHOUT REBUILDING
@@ -5556,7 +5857,7 @@ def try_parametric_edit(request: str,
 
     Three properties, each of which was a decision:
 
-    IT RUNS BEFORE THE ORCHESTRATOR. Triage is an agent call at 60–1000 s, and
+    IT RUNS BEFORE THE LEAD. The lead's turn is an agent call at 60–1000 s, and
     spending one to be told that "make it 20 mm taller" is a design request
     would cost more than the edit. Nothing here calls a model at all.
 
@@ -5566,6 +5867,12 @@ def try_parametric_edit(request: str,
     failure arriving sooner. A blocking finding is reported and the change is
     left in place for the user to see, not silently reverted: they asked for
     it, they can see it, and `/stop` was never a promise to undo.
+
+    IT KEEPS THE SESSION IN STEP. When *session* is given, the value just set
+    is written into its plan (the document wins over the stored plan) and the
+    snapshot is retaken, so a later rebuild carries the edit — gated, because
+    the plan has changed — rather than quietly reverting it. The session is
+    saved into the edit's own run directory.
 
     IT REPORTS A PARAMETER THAT DRIVES NOTHING. A design can carry a `height`
     no feature consumes — CLAUDE.md records a build that added five parameters
@@ -5663,6 +5970,14 @@ def try_parametric_edit(request: str,
         summary += (f" {len(blocking)} measured check(s) now fail; say what to "
                     f"change, or ask for a rebuild.")
     _write_edit_log(run_dir, request, edit, "applied", "\n".join(notes))
+    if session is not None:
+        moved = design_session.compare(design_session.snapshot(before),
+                                       after_state).parameters
+        session.plan, lines = design_session.fold_parameters(session.plan, moved)
+        session.add_note(f"fast edit: {edit.name} {edit.old} -> {edit.new} "
+                         f"(\"{request.strip()[:80]}\")")
+        session.snapshot = design_session.snapshot(after_state)
+        design_session.save(session, run_dir)
     emit("pipeline_done", summary=summary)
     return summary
 
@@ -5689,11 +6004,44 @@ def _write_edit_log(run_dir: Path, request: str, edit: revise.Edit,
         pass
 
 
-def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
-    """Run the ten-agent pipeline for *brief*. Returns a summary string.
+class MeteredRun:
+    """What `_metered_run` hands the stages it wraps.
 
-    *reference_image*, when given, is a photo the user attached; the
-    requirements stage shows it to the vision model to read the part's shape.
+    *summary* is the one thing the body gives back: set it on the way out of a
+    run that completed, and the epilogue records it and reports it. A body that
+    raises never sets it, and every exception path records its own outcome.
+    """
+
+    def __init__(self, ctx: PipelineContext, run_dir: Path, log):
+        self.ctx = ctx
+        self.run_dir = run_dir
+        self.log = log
+        self.summary = ""
+
+
+@contextlib.contextmanager
+def _metered_run(brief: str, reference_image: Path | None = None, *,
+                 session: "design_session.DesignSession | None" = None,
+                 ctx: PipelineContext | None = None,
+                 clean_document: bool = True):
+    """Everything a pipeline run does AROUND its stages, shared by every entry.
+
+    The stage functions carry their own checks — preflight, the outcome guards
+    and the stall and clock guards are inside `run_builder`, `check_geometry` is
+    inside `stage_analysis`, `spec_findings` inside `stage_requirements` — but
+    none of them can say that the add-in is current, open the run's log, arm
+    the budget, move into a clean document, or record how the run ended. A
+    stage called bare loses all of that, and the budget half is lost SILENTLY:
+    with `_spend` None nothing stops the run, the gateway retry is unbounded,
+    and `_clock_reason` reads "no budget" and holds back no review reserve.
+
+    So the prologue and the epilogue live here, once, and `run_pipeline` is this
+    plus its stage list. The order below is `run_pipeline`'s own and is
+    load-bearing: the add-in is checked before any document is touched, the
+    clean document is opened before the first `state` event (the GUI records
+    its revert baseline from it), the outcome is written on EVERY exit, and the
+    meter is disarmed in a `finally` that runs before a completed run's
+    outcome is written — exactly as it did when all of this was inline.
     """
     ensure_fusion_ready()
     run_dir = llm.create_run_log_dir(brief)
@@ -5710,12 +6058,17 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         if response.get("render_updated") and RENDER_PATH.exists():
             shutil.copy2(RENDER_PATH, step_dir / "render.png")
 
-    emit("pipeline_start", brief=brief)
-    ctx = PipelineContext(brief=brief, reference_image=reference_image)
+    if ctx is not None and ctx.entry != STAGES[0]:
+        emit("pipeline_start", brief=brief, entry=ctx.entry)
+    else:
+        emit("pipeline_start", brief=brief)
+    if ctx is None:
+        ctx = PipelineContext(brief=brief, reference_image=reference_image)
     # Metering starts before the first agent call and covers every stage. It is
-    # deliberately not started in `handle_input`: the orchestrator's triage runs
-    # on every chat message, and a run's clock must measure the run.
+    # deliberately not started in `handle_input`: the lead's own turn runs on
+    # every chat message, and a run's clock must measure the run.
     ctx.spend = start_budget()
+    run = MeteredRun(ctx, run_dir, log)
 
     # Every exit writes the run's outcome, not just the one that reaches the
     # bottom. See _write_outcome: the write used to sit after the materials
@@ -5739,11 +6092,63 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         # Before the first `state` event, deliberately: the GUI records its
         # revert baseline from that event, so it has to describe the document
         # this run will actually build in.
-        note = start_in_clean_document(ctx)
+        # Only a run that BUILDS moves to a clean document; one that reviews or
+        # finishes the part as it stands must stay on it. See LEAD_AGENT.md 5.
+        ctx.clean_start = clean_document
+        note = start_in_clean_document(ctx) if clean_document else ""
         if note:
             emit("note", text=note)
         emit("state", state=ctx.state, state_text=ctx.state_text)
+        yield run
+    # Before the PipelineCancelled arm, which it subclasses. The order is the
+    # mechanism: a budget stop unwinds exactly like a user stop — that is why
+    # it subclasses — but it is a different fact about the run, and filing it
+    # as "cancelled" would lose the one thing this run has to report.
+    except run_budget.BudgetExhausted as exc:
+        _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
+        _close_session(session, ctx, run_dir, f"budget ({exc.reason})")
+        raise
+    except PipelineCancelled as exc:
+        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        _close_session(session, ctx, run_dir, "cancelled")
+        raise
+    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
+        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
+                       error=str(exc))
+        _close_session(session, ctx, run_dir, f"failed ({type(exc).__name__})")
+        raise
+    finally:
+        clear_budget()
 
+    _write_outcome(run_dir, ctx, "completed", summary=run.summary)
+    _close_session(session, ctx, run_dir, "completed")
+    emit("state", state=ctx.state, state_text=ctx.state_text)
+    emit("pipeline_done", summary=run.summary)
+
+
+def run_pipeline(brief: str, reference_image: Path | None = None,
+                 session: "design_session.DesignSession | None" = None) -> str:
+    """Run the ten-agent pipeline for *brief*. Returns a summary string.
+
+    *reference_image*, when given, is a photo the user attached; the
+    requirements stage shows it to the vision model to read the part's shape.
+
+    *session*, when given, is the conversation this run belongs to. The run
+    starts a NEW design in it (keeping only the notes agreed since the last
+    run) and, on every exit, the session takes what the run ended with and is
+    saved beside the run's `summary.txt`. Without one the run is exactly what
+    it always was.
+
+    Everything around the stages — the add-in check, the log, the budget, the
+    clean document, the outcome on every exit — is `_metered_run`'s.
+    """
+    ctx = None
+    if session is not None:
+        session.start_new_design(brief)
+        ctx = PipelineContext(brief=brief, reference_image=reference_image,
+                              notes=session.pending_notes())
+    with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
+        ctx, log = run.ctx, run.log
         ctx.stage = STAGES[0]
         # Skips itself, silently and without an agent call, unless the brief
         # actually names something to look up. See research.should_research.
@@ -5751,10 +6156,6 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         raise_if_cancelled()
         ctx.stage = STAGES[1]
         stage_requirements(ctx, log=log)
-        # Remembered only so a later "make the mug 20 mm taller" can tell that
-        # "mug" names the whole part. See `_last_requirements`.
-        global _last_requirements
-        _last_requirements = ctx.requirements
         raise_if_cancelled()
         ctx.stage = STAGES[2]
         stage_plan(ctx, log=log)
@@ -5776,66 +6177,504 @@ def run_pipeline(brief: str, reference_image: Path | None = None) -> str:
         ctx.refresh_state()
         part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
         material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-        summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
-    # Before the PipelineCancelled arm, which it subclasses. The order is the
-    # mechanism: a budget stop unwinds exactly like a user stop — that is why
-    # it subclasses — but it is a different fact about the run, and filing it
-    # as "cancelled" would lose the one thing this run has to report.
-    except run_budget.BudgetExhausted as exc:
-        _write_outcome(run_dir, ctx, f"budget ({exc.reason})", error=str(exc))
-        raise
-    except PipelineCancelled as exc:
-        _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
-        raise
-    except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
-        _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
-                       error=str(exc))
-        raise
-    finally:
-        clear_budget()
-
-    _write_outcome(run_dir, ctx, "completed", summary=summary)
-    emit("state", state=ctx.state, state_text=ctx.state_text)
-    emit("pipeline_done", summary=summary)
-    return summary
+        run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    return run.summary
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Orchestrator + REPL
+# Stage entry points — a run started part-way, with an instruction
 # ═══════════════════════════════════════════════════════════════════════════
 
-def orchestrator_triage(user_input: str, history: list[dict]) -> dict:
-    """Ask the orchestrator whether this is chat or a design request."""
+#: Where the lead may start a run. `research` answers one question and builds
+#: nothing; `review` and `materials` act on the part as it stands; the other
+#: three BUILD (unless told to stop first), and so open a fresh document
+#: (LEAD_AGENT.md section 5).
+ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials")
+BUILDING_ENTRIES = ("requirements", "plan", "geometry")
+#: Stages a run may be told to stop after. The gate is always run whenever a
+#: plan was written or has changed — there is no value here that skips it.
+STOPS = ("requirements", "design gate", "geometry")
+
+
+class EntryRefused(PipelineError):
+    """A stage entry the harness will not start. NOTHING RAN: no run
+    directory, no ledger row, no Fusion request. The message says what is
+    missing, so the caller can choose an earlier stage."""
+
+
+def entry_refusal(sess: "design_session.DesignSession", start: str,
+                  instruction: str = "", *, discard_changes: bool = False,
+                  stop: str | None = None) -> str:
+    """Why *start* cannot run for *sess* now, or "" when it can.
+
+    Pure: reads the session and nothing else, so a refusal costs nothing. The
+    prerequisites are the harness's, not the lead's prompt's — a rule only a
+    model reads is a rule nothing enforces.
+    """
+    if start not in ENTRIES:
+        return f"there is no stage called {start!r}; the entries are {', '.join(ENTRIES)}"
+    if stop is not None and stop not in STOPS:
+        return f"a run can stop after {', '.join(STOPS)}, not {stop!r}"
+    if start == "research":
+        return "" if (instruction or "").strip() else "a lookup needs a question"
+    if start == "requirements" and not (sess.brief or instruction or "").strip():
+        return "there is no design yet — start one with a brief"
+    if start in ("plan", "materials") and not sess.requirements:
+        return f"there is no spec to {'plan from' if start == 'plan' else 'choose a material for'} yet — start at requirements"
+    if start == "geometry" and not sess.plan:
+        return "there is no plan to build yet — start at plan"
+    if start in ("review", "materials"):
+        if not sess.body_names():
+            return "nothing has been built in this design yet"
+        if sess.sync not in design_session.ON_THIS_DESIGN:
+            return (f"the open Fusion document is not this design "
+                    f"({sess.sync_detail or sess.sync}); {start} acts on the "
+                    f"part as it stands, so it would act on something else. "
+                    f"Rebuild it, or bring its document forward")
+    if (start in ("requirements", "plan", "geometry")
+            and sess.sync == design_session.DIVERGED and not discard_changes):
+        return ("the document was changed by hand since the last run ("
+                f"{sess.sync_detail}). A rebuild starts from the stored plan in "
+                "a fresh document, so those changes would not be carried over. "
+                "Ask the user; pass discard_changes only if they agree")
+    return ""
+
+
+def _guidance(instruction: str, user_words: str = "") -> list[str] | None:
+    """An instruction for a builder, in the form escalation already uses."""
+    if not (instruction or "").strip():
+        return None
+    out = [f"User guidance: {instruction.strip()}"]
+    words = (user_words or "").strip()
+    if words and words != instruction.strip():
+        out.append(f"The user's own words: {words}")
+    return out
+
+
+def _research_on_request(sess, question: str) -> str:
+    """One lookup for the session, outside any pipeline run.
+
+    Not metered and not in the ledger, like the fast path: it traverses no
+    stage and builds nothing, and `MAX_RESEARCH_STEPS` already bounds it. It
+    still gets a run directory, because the session is saved per run and a
+    looked-up fact has to survive a restart like everything else.
+    """
+    ctx = _context_from_session(sess)
+    ctx.entry, ctx.instruction = "lookup", question
+    run_dir = llm.create_run_log_dir(f"research {question}")
+    emit("pipeline_start", brief=f"Look up: {question}", entry="research")
+    outcome = stage_requested_research(ctx, question)
+    ctx.research_requests.append((question, outcome))
+    try:
+        (run_dir / "summary.txt").write_text(
+            f"RESEARCH REQUEST\n\nquestion: {question}\noutcome : {outcome}\n",
+            encoding="utf-8")
+    except OSError:
+        pass
+    _close_session(sess, ctx, run_dir, "completed")
+    emit("pipeline_done", summary=outcome)
+    return outcome
+
+
+def run_from(sess: "design_session.DesignSession", start: str,
+             instruction: str = "", *, user_words: str = "",
+             stop: str | None = None, reference_image: Path | None = None,
+             discard_changes: bool = False) -> str:
+    """Run the pipeline for *sess* from *start*, told *instruction*.
+
+    The lead's one way into the harness besides `run_pipeline`, and it goes
+    AROUND nothing:
+
+      * `_metered_run` wraps every entry that touches Fusion — the add-in
+        check, the log, the budget, the outcome on every exit, the ledger row
+        (which records the entry and the instruction), the session saved.
+      * Every entry that builds opens a fresh document, as `run_pipeline` does
+        (LEAD_AGENT.md section 5): a rebuild onto the old geometry is the
+        dirty-document chimera. Only `review` and `materials` act on the open
+        part, and only once `entry_refusal` has checked it is this design.
+      * A plan that was written this run, or is not the plan the gate last ran
+        on, is GATED before it is built. There is no argument that skips it.
+      * Preflight, the outcome guards, `check_geometry` and the stall and clock
+        guards are inside the stage functions this calls.
+
+    A run continues downstream from where it starts, so "change the spec" goes
+    on to plan, gate and build; *stop* ends it early after one of `STOPS`.
+    Raises `EntryRefused`, having run nothing, when the entry cannot start.
+    """
+    problem = entry_refusal(sess, start, instruction, stop=stop,
+                            discard_changes=discard_changes)
+    if problem:
+        raise EntryRefused(f"cannot start at {start}: {problem}.")
+    if start == "research":
+        return _research_on_request(sess, instruction.strip())
+
+    brief = sess.brief or instruction
+    ctx = _context_from_session(sess, brief, reference_image)
+    ctx.entry, ctx.instruction = start, (instruction or "").strip()
+    builds = start in BUILDING_ENTRIES
+    # Only a run that will reach the geometry build needs a clean document. A
+    # replan told to stop at the gate touches nothing in Fusion, and moving the
+    # user to a new tab for it would strand the part they are looking at.
+    will_build = builds and stop not in ("requirements", "design gate")
+
+    with _metered_run(ctx.brief, ctx.reference_image, session=sess, ctx=ctx,
+                      clean_document=will_build) as run:
+        log = run.log
+        if start == "review":
+            ctx.stage = STAGES[4]
+            verdict = stage_analysis(ctx, "geometry", log)
+            issues = verdict.get("issues") or []
+            run.summary = ("Reviewed the part: it passes."
+                           if verdict.get("pass") else
+                           f"Reviewed the part: {len(issues)} issue(s) — "
+                           + "; ".join(str(i) for i in issues[:3]))
+            ctx.stage = STAGES[7]
+        else:
+            if start == "requirements":
+                ctx.stage = STAGES[1]
+                stage_requirements(ctx, log=log, instruction=ctx.instruction,
+                                   user_words=user_words)
+                raise_if_cancelled()
+            if start in ("requirements", "plan") and stop != "requirements":
+                ctx.stage = STAGES[2]
+                if start == "plan":
+                    stage_plan(ctx, log=log, instruction=ctx.instruction,
+                               user_words=user_words)
+                else:
+                    stage_plan(ctx, log=log)
+                raise_if_cancelled()
+            needs_gate = (start in ("requirements", "plan")
+                          or ctx.gated != _plan_substance(ctx.plan))
+            if builds and stop != "requirements" and needs_gate:
+                ctx.stage = STAGES[3]
+                ctx.design_notes = []
+                stage_design_gate(ctx, log)
+                raise_if_cancelled()
+            if builds and stop not in ("requirements", "design gate"):
+                ctx.stage = STAGES[4]
+                _build_geometry_with_replan(
+                    ctx, log,
+                    guidance=(_guidance(ctx.instruction, user_words)
+                              if start == "geometry" else None))
+                raise_if_cancelled()
+            if stop is None:
+                # A new spec can mean a new material; a new plan or a rebuild
+                # keeps the one already chosen, re-applied to the new part.
+                if start in ("requirements", "materials") or not ctx.materials_plan:
+                    ctx.stage = STAGES[5]
+                    stage_materials_planning(
+                        ctx, log=log,
+                        instruction=ctx.instruction if start == "materials" else "",
+                        user_words=user_words)
+                    raise_if_cancelled()
+                ctx.stage = STAGES[6]
+                build_and_review("materialsAgent", ctx, "materials", log)
+            ctx.stage = STAGES[7] if stop is None else ctx.stage
+            ctx.refresh_state()
+            part = (ctx.requirements or {}).get("part", "the part")
+            done_what = {"requirements": "Updated the spec",
+                         "design gate": "Re-planned and checked the plan"}.get(
+                             stop, "Built")
+            run.summary = (f"{done_what} for {part}"
+                           + (f" in {ctx.materials_plan.get('material')}"
+                              if stop is None and ctx.materials_plan else "")
+                           + f". {len(ctx.state.get('bodies', []))} body(ies) "
+                             f"in the design.")
+    return run.summary
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The lead agent — the user's point of contact for a design
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Tools that cost at most a lookup and change no geometry. They may chain,
+#: within `MAX_LEAD_STEPS`, before the turn's final call.
+LEAD_CHEAP_TOOLS = ("note", "inspect", "research")
+#: Tools that start ONE pipeline run and end the turn, and the stage each
+#: enters at. `start_design` is `run_pipeline`, unchanged.
+LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
+                  "replan": "plan", "rebuild": "geometry", "review": "review",
+                  "materials": "materials"}
+#: Chat turns the lead is shown — the window the orchestrator's triage had.
+MAX_LEAD_HISTORY = 8
+
+
+@dataclass
+class LeadResult:
+    """What one lead turn did: a reply to show, or a run that happened."""
+
+    kind: str               #: "chat" or "run"
+    text: str
+    tool: str = ""
+    fallback: bool = False  #: True when the lead failed and the harness chose
+
+
+def _save_between_runs(sess: "design_session.DesignSession") -> None:
+    """Save a change made outside any run — a note, a synced edit.
+
+    Into the session's own file (`session.save_current`), never into a run's
+    `context.json`, which records that run and nothing after it.
+    """
+    design_session.save_current(sess, llm.LOG_DIR)
+
+
+def _lead_design_block(sess: "design_session.DesignSession",
+                       reference_image: Path | None) -> str:
+    """The session as the lead reads it: short, and the document's verdict."""
+    lines = [_hr("THE DESIGN IN THIS CONVERSATION")]
+    if not sess.has_design():
+        lines.append("No design yet in this conversation.")
+    else:
+        if sess.brief:
+            lines.append(f"brief: {sess.brief}")
+        spec = sess.requirements or {}
+        if spec:
+            dims = spec.get("dimensions_mm") or {}
+            dims_text = ", ".join(f"{k} {v}" for k, v in list(dims.items())[:8]) \
+                if isinstance(dims, dict) else ""
+            lines.append(f"spec: {spec.get('part', '?')}"
+                         + (f" — {dims_text} mm" if dims_text else ""))
+        plan = sess.plan or {}
+        steps = _step_strings(plan.get("steps") or [])
+        if steps:
+            gated = (sess.gated is not None
+                     and sess.gated == _plan_substance(plan))
+            lines.append(f"plan: {len(steps)} step(s), "
+                         + ("checked by the design gate"
+                            if gated else "CHANGED since the gate checked it")
+                         + ":")
+            lines += [f"  {str(s)[:110]}" for s in steps[:14]]
+            params = [p for p in (plan.get("parameters") or [])
+                      if isinstance(p, dict)]
+            if params:
+                lines.append("parameters: " + ", ".join(
+                    f"{p.get('name')}={p.get('value_mm')}" for p in params[:14]))
+        if sess.materials_plan:
+            lines.append(f"material: {sess.materials_plan.get('material', '?')}")
+        if sess.stage or sess.ended:
+            lines.append(f"last run: reached {sess.stage or '?'}, "
+                         f"ended {sess.ended or '?'}")
+        outcome = sess.build_outcome or {}
+        if outcome:
+            lines.append(
+                f"last build: {outcome.get('ended', '?')} after "
+                f"{outcome.get('scripts_run', 0)} script(s), "
+                f"{outcome.get('failures', 0)} failure(s)"
+                + (f"; last error: {str(outcome.get('final_error')).splitlines()[0][:120]}"
+                   if outcome.get("final_error") else ""))
+        verdict = sess.sync or "not checked"
+        lines.append(f"document: {verdict}"
+                     + (f" — {sess.sync_detail}" if sess.sync_detail else ""))
+        if sess.document:
+            lines.append(f"in Fusion now: {sess.document}")
+    notes = sess.note_texts()
+    if notes:
+        lines.append("notes agreed with the user:")
+        lines += [f"  - {n}" for n in notes[-12:]]
+    if reference_image is not None or sess.reference_image:
+        lines.append("The user has attached a reference photo; every run will "
+                     "use it.")
+    return "\n".join(lines)
+
+
+def _lead_prompt(user_input: str, history: list[dict],
+                 sess: "design_session.DesignSession",
+                 reference_image: Path | None,
+                 results: list[tuple[str, str]], step: int) -> str:
     hist_text = ""
     if history:
         hist_text = _hr("CONVERSATION SO FAR") + "\n" + "\n".join(
-            f"User: {t['user']}\nAssistant: {t['assistant']}"
-            for t in history[-MAX_ORCH_HISTORY:]
-        )
-    prompt = (
-        _instructions("orchestrator")
-        + hist_text
-        + _hr("USER MESSAGE") + "\n" + user_input
-        + _hr("YOUR TASK")
-        + "\nDecide: is this ordinary conversation ('chat') or a request to "
-          "design/modify a CAD part ('start_design')? Emit one JSON object."
-    )
-    decision = get_agent_decision("orchestrator", prompt, status="triaging...")
-    # 'resume' is meaningless at the top level; treat it as chat.
-    if decision["tool"] == "resume":
-        decision = {"tool": "chat", "message": decision.get("answer", ""),
-                    "thought": decision.get("thought", "")}
-    return decision
+            f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"
+            for t in history[-MAX_LEAD_HISTORY:])
+    done = ""
+    if results:
+        done = _hr("WHAT YOUR TOOLS RETURNED THIS TURN") + "\n" + "\n\n".join(
+            f"{call}\n→ {result}" for call, result in results)
+    last = step >= MAX_LEAD_STEPS
+    task = (f"\nThis is call {step} of {MAX_LEAD_STEPS} this turn. "
+            + ("It is your LAST: answer with chat or one run tool."
+               if last else
+               "Use a cheap tool if you need one, then chat or start one run."))
+    return (_instructions("leadAgent")
+            + _lead_design_block(sess, reference_image)
+            + hist_text
+            + _hr("USER MESSAGE") + "\n" + user_input
+            + done
+            + _hr("YOUR TASK") + task + " Emit one JSON object.")
 
+
+def _lead_inspect(sess: "design_session.DesignSession") -> str:
+    """What `inspect` returns: the part as Fusion reports it, never the plan."""
+    state = _quick_state()
+    if state is None:
+        return ("Fusion could not be read: the add-in is not running, no design "
+                "is open, or it did not answer within "
+                f"{SYNC_READ_SECONDS} s.")
+    out = [llm.state_digest(state)]
+    params = [p for p in state.get("parameters") or [] if isinstance(p, dict)]
+    if params:
+        out.append("parameters: " + ", ".join(
+            f"{p.get('name')}={p.get('expression') or p.get('value_mm')}"
+            for p in params[:16]))
+    if sess.sync:
+        out.append(f"relation to this design: {sess.sync}"
+                   + (f" — {sess.sync_detail}" if sess.sync_detail else ""))
+    outcome = sess.build_outcome or {}
+    if outcome:
+        out.append(f"last build ended {outcome.get('ended', '?')}"
+                   + (f": {outcome.get('summary')}" if outcome.get("summary") else ""))
+    return "\n".join(out)
+
+
+#: What makes a message read as a request for a part, for the one decision
+#: that needs it without a model: what to do when the lead itself has failed.
+_DESIGN_VERB = re.compile(
+    r"\b(?:design|redesign|make|build|create|model|print|3d[- ]?print|draw|"
+    r"sketch|generate|fabricate|cad)\b", re.IGNORECASE)
+_MEASUREMENT = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:(?:mm|cm|m|in|inch(?:es)?|deg(?:rees)?|ml|l)\b|[\"°])",
+    re.IGNORECASE)
+
+
+def reads_as_design_request(text: str) -> bool:
+    """Does *text* read as asking for a part? Deterministic, no model.
+
+    A design verb, a measurement, or an object the knowledge describes. Wide
+    on purpose — the alternative for a real request is a reply asking the user
+    to say it again — but "hello", "thanks" and "what can you do?" carry none
+    of the three, and those are the messages a lead failure used to turn into
+    an hour-long build of nothing.
+    """
+    text = text or ""
+    from agents import design_knowledge
+    return bool(_DESIGN_VERB.search(text) or _MEASUREMENT.search(text)
+                or design_knowledge.describes(text))
+
+
+def _lead_fallback(user_input: str, sess, reference_image, why: str) -> LeadResult:
+    """The lead failed. What the user said decides what happens next.
+
+    A message that reads as a request for a part becomes a new design with the
+    user's text as the brief verbatim — today's behaviour for a design, and
+    the one reading that cannot lose their words. Anything else gets a reply
+    saying the turn failed: starting a build because "hello" could not be
+    answered would spend the user's hour on a design nobody asked for.
+    """
+    emit("note", detail=True, text=f"lead failed: {why[:200]}")
+    if not reads_as_design_request(user_input):
+        return LeadResult(
+            "chat", "Sorry — I couldn't work out a reply just now. Try again, or "
+                    "describe the part you'd like and I'll start designing it.",
+            tool="chat", fallback=True)
+    emit("note", text=f"Could not read the lead's answer ({why[:160]}) — "
+                      f"treating your message as a new design.")
+    summary = run_pipeline(user_input, reference_image, session=sess)
+    return LeadResult("run", summary, tool="start_design", fallback=True)
+
+
+def lead_turn(user_input: str, history: list[dict],
+              sess: "design_session.DesignSession",
+              reference_image: Path | None = None) -> LeadResult:
+    """One user turn, directed by the lead. Returns what it did.
+
+    Four guarantees, all the harness's rather than the prompt's:
+
+      * AT MOST `MAX_LEAD_STEPS` CALLS, AND AT MOST ONE RUN. A run tool ends
+        the turn the moment it returns; the cheap tools chain before it.
+      * EVERY RUN GOES THROUGH `run_pipeline` OR `run_from`, so nothing the
+        lead chooses reaches Fusion around the gate, the preflight or the
+        outcome guards. A refused entry comes back to the lead as a result.
+      * THE DOCUMENT IS READ FIRST (`sync_session`), so the lead's view of the
+        part is what Fusion reports, and an edit made in Fusion is in the
+        stored plan before anything is decided about it.
+      * A LEAD THAT FAILS FALLS BACK to a new design with the user's text as
+        the brief — when that text reads as a request for a part
+        (`reads_as_design_request`); otherwise to a reply saying the turn
+        failed. A cancel or a spent budget is not a lead failure and is raised
+        as it always was.
+    """
+    before = (sess.sync, sess.plan)
+    sync_session(sess)
+    if (sess.sync, sess.plan) != before:
+        _save_between_runs(sess)
+    results: list[tuple[str, str]] = []
+    for step in range(1, MAX_LEAD_STEPS + 1):
+        raise_if_cancelled()
+        prompt = _lead_prompt(user_input, history, sess, reference_image,
+                              results, step)
+        try:
+            decision = get_agent_decision("leadAgent", prompt,
+                                          status="thinking...")
+        except PipelineCancelled:
+            raise
+        except Exception as exc:    # noqa: BLE001 — see the docstring
+            return _lead_fallback(user_input, sess, reference_image,
+                                  f"{type(exc).__name__}: {exc}")
+        tool = decision["tool"]
+        _thought(decision.get("thought", ""))
+
+        if tool == "chat":
+            return LeadResult("chat", decision.get("message", ""), tool="chat")
+
+        if tool in LEAD_CHEAP_TOOLS:
+            if tool == "note":
+                sess.add_note(decision["text"])
+                _save_between_runs(sess)
+                result = f"noted: {decision['text']}"
+            elif tool == "inspect":
+                result = _lead_inspect(sess)
+            else:
+                try:
+                    result = run_from(sess, "research", decision["question"])
+                except EntryRefused as exc:
+                    result = f"REFUSED: {exc}"
+            results.append((f"{tool} {json.dumps({k: v for k, v in decision.items() if k not in ('thought', 'tool')})}",
+                             result))
+            continue
+
+        # A run. It ends the turn whether it builds or is refused on the last
+        # call; a refusal on an earlier call goes back to the lead.
+        try:
+            if tool == "start_design":
+                summary = run_pipeline(decision["brief"], reference_image,
+                                       session=sess)
+            else:
+                stage = LEAD_RUN_TOOLS[tool]
+                build = decision.get("build", True)
+                summary = run_from(
+                    sess, stage, decision.get("instruction", ""),
+                    user_words=user_input,
+                    stop="design gate" if tool == "replan" and build is False else None,
+                    reference_image=reference_image,
+                    discard_changes=bool(decision.get("discard_changes") is True))
+        except EntryRefused as exc:
+            results.append((tool, f"REFUSED: {exc}"))
+            if step >= MAX_LEAD_STEPS:
+                return LeadResult("chat", f"I couldn't do that: {exc}", tool=tool)
+            continue
+        return LeadResult("run", summary, tool=tool)
+
+    # Every call was a cheap tool. The last result is the most useful thing
+    # to show, and saying nothing would read as the message being lost.
+    call, result = results[-1] if results else ("", "")
+    return LeadResult("chat", result or "I wasn't able to do anything with that.",
+                      tool=call.split(" ")[0])
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# One user turn + REPL
+# ═══════════════════════════════════════════════════════════════════════════
 
 def handle_input(user_input: str, history: list[dict],
-                 reference_image: Path | None = None) -> None:
-    """Triage one turn and, if it is a design request, run the pipeline.
+                 reference_image: Path | None = None,
+                 session: str | None = None) -> str | None:
+    """One user turn: the fast path, then the lead. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
-    reaches the screen. The one exception is the chat reply, which is returned
-    so the caller can render it — it is the agent's answer to the user, not
-    pipeline progress, and it has no event of its own.
+    reaches the screen. The one exception is the lead's reply, which is
+    returned so the caller can render it — it is the agent's answer to the
+    user, not pipeline progress, and it has no event of its own. A turn that
+    ran the pipeline returns None, as a design request always did.
 
     *reference_image* is the photo `/image` attached in the UI. This parameter
     is why that command can exist: `run_pipeline` has always taken one and
@@ -5843,30 +6682,32 @@ def handle_input(user_input: str, history: list[dict],
     WANTED cell of the reviewers' contact sheet, `_photo_origin`, the planner's
     and the design gate's copy of the picture — was reachable only from Python.
 
-    THE FAST PATH IS TRIED FIRST, before the orchestrator, because triage is
+    *session* is the front end's id for this conversation. The Mac app sends
+    each design's UUID, which it saves, so a design survives a restart; a
+    caller that sends none gets one session per process, which is a clean
+    slate on every launch exactly as before. See `get_session`.
+
+    THE FAST PATH IS TRIED FIRST, before the lead, because the lead's turn is
     itself an agent call at 60–1000 s and "make it 20 mm taller" should not
     cost one. It returns None for everything it does not handle, which is most
-    input, and nothing about the rest of this function changes.
+    input. Everything else is the lead's: see `lead_turn`, including what
+    happens when the lead itself fails.
     """
-    edited = try_parametric_edit(user_input, _last_requirements)
+    sess = get_session(session)
+    edited = try_parametric_edit(user_input, sess.requirements, session=sess)
     if edited is not None:
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})
         return None
 
-    decision = orchestrator_triage(user_input, history)
-
-    if decision["tool"] == "chat":
-        message = decision.get("message", "")
-        history.append({"user": user_input, "assistant": message})
-        return message
-
-    brief = decision.get("brief", user_input)
     try:
-        summary = run_pipeline(brief, reference_image)
+        result = lead_turn(user_input, history, sess, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise
-    history.append({"user": user_input, "assistant": f"[pipeline] {summary}"})
+    if result.kind == "chat":
+        history.append({"user": user_input, "assistant": result.text})
+        return result.text
+    history.append({"user": user_input, "assistant": f"[pipeline] {result.text}"})
     return None
 
 

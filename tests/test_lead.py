@@ -1,0 +1,409 @@
+"""The lead agent's turn: bounded, routed through the harness, and safe to fail.
+
+Drives the REAL `lead_turn` with the model and the Fusion bridge faked, and a
+scripted lead. What is asserted is what the harness DID — how many lead calls,
+which stages ran, which run tool reached `run_from`, what the next prompt
+carried — because the properties that matter are the harness's, not the
+prompt's:
+
+  * at most `MAX_LEAD_STEPS` calls a turn, and at most one run;
+  * every run goes through `run_pipeline` / `run_from`, and a refused entry is
+    handed back to the lead as a result rather than ending the turn silently;
+  * the document is read before the lead decides anything;
+  * a lead that fails falls back to a new design with the user's own words,
+    while a cancel or a spent budget is raised exactly as before.
+"""
+
+import json
+from pathlib import Path
+
+from _harness import check, report, section
+
+import budget as run_budget
+import llm
+import pipeline
+import session as S
+
+LOGS = Path(llm.LOG_DIR)
+
+STATE = {
+    "design_name": "T",
+    "bodies": [{"name": "MugBody", "volume_cm3": 90.0, "is_solid": True,
+                "face_count": 12, "edge_count": 20, "bbox_fill": 0.31,
+                "base_footprint_mm2": 2827.4,
+                "bounding_box_mm": {"min": [-42, -42, 0], "max": [42, 42, 95]}}],
+    "sketches": [],
+    "parameters": [{"name": "body_height", "value_mm": 95.0, "expression": "95 mm"}],
+    "timeline": [{"index": i, "name": n, "entity_type": e} for i, (n, e) in enumerate(
+        [("P", "Sketch"), ("R", "RevolveFeature"), ("S", "ShellFeature"),
+         ("F", "FilletFeature"), ("C", "ChamferFeature")])],
+}
+PLAN = {"thought": "p", "tool": "plan",
+        "design_intent": {"archetype": "Mug", "stance": "upright",
+                          "key_move": "one revolve", "finishing": "R2 rim",
+                          "signature": "A rim rolled to R2.",
+                          "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
+        "parameters": [{"name": "body_height", "value_mm": 95, "description": "H"}],
+        "steps": ["1. revolve", "2. shell", "3. fillet R2 / chamfer base"]}
+PIPE = {
+    "requirementsAgent": [{"thought": "s", "tool": "requirements",
+                           "spec": {"part": "mug", "process": "3d_print",
+                                    "dimensions_mm": {"height": 95}, "features": []}}],
+    "designPlannerAgent": [PLAN],
+    "designReviewAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
+    "geometryAgent": [{"thought": "b", "tool": "run_script", "script": "print(1)"},
+                      {"thought": "d", "tool": "done", "summary": "built"}],
+    "analysisAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
+    "critiqueAgent": [{"thought": "x", "tool": "proposals", "proposals": ["x"]}],
+    "materialsPlanningAgent": [{"thought": "m", "tool": "materials_plan",
+                                "material": "PLA", "process": "3d_print"}],
+    "materialsAgent": [{"thought": "d", "tool": "done", "summary": "ok"}],
+}
+CURSOR = {k: 0 for k in PIPE}
+LEAD: list = []            # scripted lead answers, consumed in order
+PROMPTS: dict[str, list[str]] = {}
+CALLS: list[str] = []
+SCRIPTS: list[str] = []
+
+
+def fake_decision(agent, prompt, image_path=None, status=None):
+    PROMPTS.setdefault(agent, []).append(prompt)
+    CALLS.append(agent)
+    if agent == "leadAgent":
+        if not LEAD:
+            # Loud, and past `except Exception`: an exhausted script would
+            # otherwise be read as a failing lead and FALL BACK to a full run,
+            # which makes any check about what ran pass for the wrong reason.
+            raise SystemExit("the scripted lead ran out of answers")
+        answer = LEAD.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, str):          # raw model text, parsed for real
+            return pipeline.parse_agent_output(answer, agent)
+        return pipeline.parse_agent_output(json.dumps(answer), agent)
+    i = CURSOR[agent]
+    CURSOR[agent] = min(i + 1, len(PIPE[agent]) - 1)
+    return pipeline.parse_agent_output(json.dumps(PIPE[agent][i]), agent)
+
+
+LIVE = {"state": STATE}
+
+
+def fake_script(script):
+    SCRIPTS.append(script)
+    return {"status": "success", "stdout": "ok", "error": None,
+            "render_updated": False,
+            "state": {**STATE, "timeline": STATE["timeline"] + [{"name": "X"}]}}
+
+
+pipeline.get_agent_decision = fake_decision
+pipeline.ensure_fusion_ready = lambda: None
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
+pipeline.run_script_in_fusion = fake_script
+pipeline.emit = lambda kind, **kw: None
+pipeline.ask_user = lambda q: "accept"
+pipeline.review_image = lambda *a, **k: None
+
+
+def reset(*lead):
+    for k in CURSOR:
+        CURSOR[k] = 0
+    LEAD[:] = list(lead)
+    PROMPTS.clear()
+    CALLS.clear()
+    SCRIPTS.clear()
+    LIVE["state"] = STATE
+
+
+def T(tool, **kw):
+    return {"thought": "t", "tool": tool, **kw}
+
+
+def built(sid):
+    reset()
+    sess = pipeline.get_session(sid)
+    pipeline.run_pipeline("a mug", session=sess)
+    reset()
+    return sess
+
+
+def turn(sess, text="hi", history=None, *lead):
+    reset(*lead)
+    return pipeline.lead_turn(text, history or [], sess)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("chat is one call and nothing else")
+sess = pipeline.get_session("chat")
+r = turn(sess, "hello", None, T("chat", message="Hi — what shall we make?"))
+check("a chat reply comes back as chat", r.kind == "chat" and "Hi" in r.text)
+check("  in exactly one lead call", CALLS == ["leadAgent"], CALLS)
+check("  and no script reached Fusion", not SCRIPTS)
+p = PROMPTS["leadAgent"][0]
+check("the prompt carries the design block and the user's message",
+      "THE DESIGN IN THIS CONVERSATION" in p and "hello" in p)
+check("  and says which call of the cap this is", "call 1 of 3" in p)
+
+section("cheap tools chain, and their results reach the next call")
+sess = built("cheap")
+run_record = (LOGS / sess.last_run / "context.json").read_text()
+r = turn(sess, "make it for a child", None,
+         T("note", text="it is for a child: keep it light"),
+         T("inspect"),
+         T("chat", message="Noted."))
+check("three lead calls", CALLS.count("leadAgent") == 3)
+check("  the note is on the session",
+      "it is for a child: keep it light" in sess.note_texts())
+check("  and saved, so a restart keeps it",
+      "it is for a child: keep it light"
+      in S.load("cheap", LOGS).note_texts())
+check("  without rewriting the last run's record",
+      (LOGS / sess.last_run / "context.json").read_text() == run_record)
+second, third = PROMPTS["leadAgent"][1], PROMPTS["leadAgent"][2]
+check("the second call sees the note's result", "noted: it is for a child" in second)
+check("the third sees what inspect read from Fusion",
+      "1 body(ies): MugBody" in third and "body_height=95 mm" in third)
+check("  and is told it is the last", "It is your LAST" in third)
+check("the turn ends with the reply", r.kind == "chat" and r.text == "Noted.")
+
+section("the cap holds: a lead that only looks things up is stopped at three")
+sess = built("cap")
+r = turn(sess, "what is it?", None, T("inspect"), T("inspect"), T("inspect"),
+         T("chat", message="never asked"))
+check("exactly MAX_LEAD_STEPS calls", CALLS.count("leadAgent") == pipeline.MAX_LEAD_STEPS)
+check("  the unused answer was never requested", len(LEAD) == 1)
+check("  and the last result is shown rather than nothing",
+      r.kind == "chat" and "MugBody" in r.text)
+
+section("research goes through run_from, and a lookup is not the turn's run")
+sess = built("lookup")
+real = pipeline.stage_requested_research
+pipeline.stage_requested_research = lambda ctx, q, log=None: f"VERIFIED: 85 mm ({q})"
+try:
+    r = turn(sess, "how big is a Pi 5?", None,
+             T("research", question="Raspberry Pi 5 board dimensions"),
+             T("chat", message="It is 85 x 56 mm."))
+finally:
+    pipeline.stage_requested_research = real
+check("the lookup's outcome reached the next call",
+      "VERIFIED: 85 mm (Raspberry Pi 5 board dimensions)" in PROMPTS["leadAgent"][1])
+check("  and the lead could still answer", r.text == "It is 85 x 56 mm.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a run tool ends the turn, and goes through run_from")
+sess = built("rebuild")
+r = turn(sess, "the handle feels flimsy", None,
+         T("rebuild", instruction="make the handle 12 mm thick"),
+         T("chat", message="must never be asked"))
+check("the turn is a run", r.kind == "run" and r.tool == "rebuild")
+check("  ONE lead call — nothing after the run", CALLS.count("leadAgent") == 1)
+check("  the builder got the instruction and the user's own words",
+      "User guidance: make the handle 12 mm thick" in PROMPTS["geometryAgent"][0]
+      and "the handle feels flimsy" in PROMPTS["geometryAgent"][0])
+check("  and the build went through a fresh document",
+      llm.FRESH_DOCUMENT_SCRIPT in SCRIPTS)
+
+section("replan with build false stops at the gate")
+sess = built("replan")
+r = turn(sess, "show me a plan with a wider foot first", None,
+         T("replan", instruction="a foot 10 mm wider", build=False))
+check("the plan was written and gated",
+      "designPlannerAgent" in CALLS and "designReviewAgent" in CALLS)
+check("  and nothing was built", "geometryAgent" not in CALLS)
+try:
+    pipeline.parse_agent_output(json.dumps(T("replan", instruction="x",
+                                             build="false")), "leadAgent")
+    check("  build='false' was rejected", False)
+except pipeline.PipelineError as exc:
+    check("  build='false' was rejected", "build" in str(exc))
+
+section("start_design is run_pipeline, and starts a new design")
+sess = built("start")
+sess.add_note("wall 3 mm")
+r = turn(sess, "now a vase please", None, T("start_design", brief="a slim vase"))
+check("start_design ran the full pipeline from requirements",
+      r.kind == "run" and "requirementsAgent" in CALLS)
+check("  the session is the new design", sess.brief == "a slim vase")
+check("  and the note made since the last run reached it",
+      "wall 3 mm" in PROMPTS["designPlannerAgent"][0])
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a refused entry goes back to the lead")
+sess = pipeline.get_session("refused")
+r = turn(sess, "check the part", None, T("review"),
+         T("chat", message="Nothing is built yet — what shall we make?"))
+check("the refusal was handed back", "REFUSED" in PROMPTS["leadAgent"][1]
+      and "nothing has been built" in PROMPTS["leadAgent"][1])
+check("  and the lead answered instead", r.kind == "chat" and "Nothing" in r.text)
+check("  having run nothing", not SCRIPTS)
+
+sess = pipeline.get_session("refused-last")
+r = turn(sess, "check it", None, T("inspect"), T("inspect"), T("review"))
+check("a refusal on the LAST call ends the turn saying why",
+      r.kind == "chat" and "couldn't do that" in r.text)
+
+section("a hand-edited document: the rebuild waits for the user's say-so")
+sess = built("div")
+LIVE["state"] = {**STATE, "timeline": STATE["timeline"] + [{"name": "HandMade"}]}
+reset(T("rebuild", instruction="rebuild it"),
+      T("chat", message="You changed it by hand — rebuild anyway?"))
+LIVE["state"] = {**STATE, "timeline": STATE["timeline"] + [{"name": "HandMade"}]}
+r = pipeline.lead_turn("rebuild it", [], sess)
+check("the lead saw the divergence before deciding",
+      "document: diverged" in PROMPTS["leadAgent"][0])
+check("  the rebuild without discard_changes was refused",
+      "REFUSED" in PROMPTS["leadAgent"][1] and "geometryAgent" not in CALLS)
+reset(T("rebuild", instruction="rebuild it", discard_changes=True))
+LIVE["state"] = {**STATE, "timeline": STATE["timeline"] + [{"name": "HandMade"}]}
+r = pipeline.lead_turn("yes, discard my changes", [], sess)
+check("  and with the user's agreement it builds", "geometryAgent" in CALLS)
+check("  as the rebuild itself, not a fallback",
+      r.kind == "run" and r.tool == "rebuild" and not r.fallback, r)
+
+section("the document is read before the lead decides")
+sess = built("sync")
+reset(T("chat", message="ok"))
+LIVE["state"] = {**STATE, "parameters": [{"name": "body_height", "value_mm": 120.0,
+                                          "expression": "120 mm"}],
+                 "bodies": [{**STATE["bodies"][0], "volume_cm3": 113.0}]}
+pipeline.lead_turn("what's the height now?", [], sess)
+p = PROMPTS["leadAgent"][0]
+check("an edit made in Fusion is already in the plan the lead reads",
+      "body_height=120" in p and "document: edited" in p)
+check("  and the lead is told the plan changed since the gate",
+      "CHANGED since the gate" in p)
+check("  what Fusion holds now is shown", "in Fusion now: 1 body(ies): MugBody" in p)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a lead that fails falls back to a new design with the user's words")
+for label, answer in (("an error", pipeline.PipelineError("gateway said no")),
+                      ("invalid output", "I think you want a mug, probably."),
+                      ("a raw exception", RuntimeError("socket closed"))):
+    sess = pipeline.get_session(f"fallback-{label}")
+    r = turn(sess, "a coffee mug for my dad", None, answer)
+    check(f"{label}: falls back to a full run", r.kind == "run" and r.fallback)
+    check(f"  {label}: the brief is the user's text verbatim",
+          sess.brief == "a coffee mug for my dad")
+    check(f"  {label}: and the pipeline really ran", "requirementsAgent" in CALLS)
+
+for text in ("hello", "thanks!", "what can you do?"):
+    sess = pipeline.get_session(f"fallback-chat-{text}")
+    r = turn(sess, text, None, pipeline.PipelineError("gateway said no"))
+    check(f"a lead failure on {text!r} is a reply, not a build",
+          r.kind == "chat" and r.fallback and "try again" in r.text.lower(), r)
+    check(f"  {text!r}: nothing ran", "requirementsAgent" not in CALLS and not SCRIPTS)
+for text in ("design a phone stand", "something 80 mm wide", 'about 3" across'):
+    check(f"{text!r} reads as a design request",
+          pipeline.reads_as_design_request(text))
+
+for label, exc in (("a cancel", pipeline.PipelineCancelled("stop")),
+                   ("a spent budget", run_budget.BudgetExhausted("wall clock"))):
+    sess = pipeline.get_session(f"raise-{label}")
+    try:
+        turn(sess, "a mug", None, exc)
+        check(f"{label} is raised, not a fallback", False)
+    except pipeline.PipelineCancelled:
+        check(f"{label} is raised, not a fallback", "requirementsAgent" not in CALLS)
+
+section("handle_input: the fast path first, then the lead, and the history")
+reset(T("chat", message="A mug it is — any size in mind?"))
+history: list = []
+reply = pipeline.handle_input("I'd like a mug", history, session="hi-chat")
+check("a lead reply is returned for the front end to show",
+      reply == "A mug it is — any size in mind?")
+check("  and recorded in the history", history[-1]["assistant"] == reply)
+reset(T("start_design", brief="a coffee mug"))
+history = []
+reply = pipeline.handle_input("a coffee mug, please", history, session="hi-run")
+check("a turn that ran the pipeline returns None, as before", reply is None)
+check("  and records the run's summary", history[-1]["assistant"].startswith("[pipeline] Built"))
+sess = built("hi-edit")
+edit_states = iter([STATE, {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
+                            "parameters": [{"name": "body_height", "value_mm": 115.0,
+                                            "expression": "115 mm"}]}])
+pipeline.get_fusion_state = lambda *a, **k: {"state": next(edit_states)}
+reset()                                       # no lead answers scripted at all
+history = []
+pipeline.handle_input("make it 20 mm taller", history, session="hi-edit")
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
+check("a one-parameter edit never reaches the lead", "leadAgent" not in CALLS)
+check("  and is recorded as an edit", history[-1]["assistant"].startswith("[edit]"))
+
+
+section("the pre-turn read of the document is bounded")
+sess = built("bounded")
+seen_kw = {}
+pipeline.get_fusion_state = lambda *a, **k: seen_kw.update(k) or {"state": LIVE["state"]}
+turn(sess, "hi", None, T("chat", message="hi"))
+check("the sync asks for the short timeout, not the bridge's 90 s",
+      seen_kw.get("timeout") == pipeline.SYNC_READ_SECONDS
+      and pipeline.SYNC_READ_SECONDS < llm.RESPONSE_TIMEOUT_SECONDS, seen_kw)
+slow = []
+pipeline.get_fusion_state = lambda *a, **k: slow.append(k) or (_ for _ in ()).throw(
+    pipeline.PipelineError("Timed out after 12s waiting for Fusion"))
+r = turn(sess, "hi", None, T("chat", message="hi"))
+check("a read that times out is 'unknown', and the turn goes on",
+      r.kind == "chat" and sess.sync != S.DIVERGED and slow)
+check("  the lead is told Fusion could not be read",
+      "in Fusion now" not in PROMPTS["leadAgent"][0])
+reads = []
+pipeline.get_fusion_state = lambda *a, **k: reads.append(k) or {"state": LIVE["state"]}
+real_gone = llm.addin_gone
+llm.addin_gone = lambda: True
+try:
+    turn(sess, "hi", None, T("chat", message="hi"))
+finally:
+    llm.addin_gone = real_gone
+check("an add-in whose Fusion process is gone is not waited on at all", not reads)
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
+
+import json as _json, os as _os
+real_ack = llm.ACK_PATH
+llm.ACK_PATH = LOGS / "ack-probe.json"
+try:
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": 2_000_000_000}))
+    check("addin_gone: a receipt naming a process that does not exist", llm.addin_gone())
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": _os.getpid()}))
+    check("  a live process is not gone", not llm.addin_gone())
+    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x"}))
+    check("  a receipt with no pid cannot tell, so it is not gone", not llm.addin_gone())
+    llm.ACK_PATH.unlink()
+    check("  and no receipt at all is not gone", not llm.addin_gone())
+finally:
+    llm.ACK_PATH = real_ack
+
+import time as _time
+real_paths = (llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH)
+llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = (
+    LOGS / "req.json", LOGS / "resp.json", LOGS / "ack.json")
+_t0 = _time.monotonic()
+try:
+    real_get = llm.get_fusion_state
+    real_get(timeout=0.5)
+    check("a get_state nobody answers raises", False)
+except pipeline.PipelineError as exc:
+    check("a get_state nobody answers gives up after the timeout it was given",
+          _time.monotonic() - _t0 < 5 and "0.5s" in str(exc), str(exc)[:80])
+finally:
+    llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = real_paths
+
+
+section("the prompt teaches exactly the tools the harness accepts")
+import agents
+text = agents.AGENTS["leadAgent"].INSTRUCTIONS
+described = set(__import__("re").findall(r'"tool":\s*"(\w+)"', text))
+check("every tool in the prompt is in AGENT_TOOL_SPECS",
+      described == set(pipeline.AGENT_TOOL_SPECS["leadAgent"]), described)
+check("every run tool maps to a stage run_from accepts, or to run_pipeline",
+      all(v is None or v in pipeline.ENTRIES for v in pipeline.LEAD_RUN_TOOLS.values()))
+check("cheap and run tools together are the whole spec, minus chat",
+      set(pipeline.LEAD_CHEAP_TOOLS) | set(pipeline.LEAD_RUN_TOOLS) | {"chat"}
+      == set(pipeline.AGENT_TOOL_SPECS["leadAgent"]))
+check("the prompt states the cap the harness enforces",
+      "up to two of these before your final call" in text
+      and pipeline.MAX_LEAD_STEPS == 3)
+
+raise SystemExit(report(min_checks=70))

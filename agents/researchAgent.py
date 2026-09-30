@@ -2,13 +2,13 @@
 researchAgent — looks the real object up, and is held to what it read.
 
 Pipeline position:
-    orchestrator → [researchAgent] → requirementsAgent
+    leadAgent → [researchAgent] → requirementsAgent
 
 Node schema
     id                  : researchAgent
     input requirements  : userPrompt (+ any pages the harness fetched from it)
     output artifacts    : research (checked facts about the real object)
-    dependencies        : orchestrator
+    dependencies        : leadAgent
     can pause the user  : yes
 
 This is the only agent with access to anything outside the process, and it is

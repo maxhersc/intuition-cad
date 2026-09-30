@@ -635,4 +635,33 @@ check("  ...and it defaults to none, so an older row reads as unadopted",
                  stage="finished").labelled == 0)
 
 
-raise SystemExit(report(min_checks=101))
+# ── where a run STARTED, which the grouped table must see through ─────────
+# The lead agent can start a run part-way. A run entered at geometry that
+# "reached geometry" did not die at geometry, so the comparison groups only
+# FULL runs — and an old row with no entry field is one, since it was.
+section("a part-way run is recorded, and kept out of the comparison")
+_cfg = {"model": "m", "provider": "cloud"}
+_full = ledger.row("full", ended="completed", stage="finished",
+                   config=_cfg, entry="research")
+_old = ledger.Row(run="old", ended="cancelled", stage="plan",
+                  reached=ledger.stage_ordinal("plan"), config=_cfg)
+_part = ledger.row("part", ended="completed", stage="finished", config=_cfg,
+                   entry="geometry", instruction="make the handle 12 mm")
+check("a row carries its entry and instruction",
+      (_part.entry, _part.instruction) == ("geometry", "make the handle 12 mm"))
+check("  and both survive the JSON round trip",
+      ledger.Row(**json.loads(_part.to_json())).entry == "geometry")
+check("an old row with no entry reads as a full run",
+      ledger.full_runs([_old]) == [_old])
+check("a part-way row is left out of full_runs", ledger.full_runs([_part]) == [])
+_g = ledger.compare([_full, _old, _part])
+check("compare groups only the full runs",
+      len(_g) == 1 and _g[0].runs == 2, [g.runs for g in _g])
+check("  so a part-way run cannot pull a median toward its entry",
+      all(r.run != "part" for r in _g[0].rows))
+check("an instruction is bounded like a brief",
+      len(ledger.row("x", instruction="y" * 10_000).instruction)
+      == ledger.MAX_BRIEF_CHARS)
+
+
+raise SystemExit(report(min_checks=108))

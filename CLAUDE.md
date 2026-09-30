@@ -32,6 +32,8 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
    (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
 2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
    This is the primary system, and the only one with a UI over it (below).
+   The user talks to `leadAgent`, which starts runs from any stage; see
+   **The lead agent** below.
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
 formatting, the NVIDIA client, logging, the Rich console. `pipeline.py` imports
@@ -147,6 +149,11 @@ Two gotchas that bite constantly:
   a rebuild. Pure functions over the parameter table the bridge already
   exports; no model and no Fusion, like `design_checks.py`. See **The
   parametric fast path** below.
+- `session.py` — the design a conversation is about, kept across turns and
+  restarts: spec, plan, research facts, last build, the gated plan's key,
+  notes agreed with the user, and a snapshot of the document. Plain JSON,
+  saved as `context.json` in every run directory with a `sessions/<id>.json`
+  pointer. No model and no Fusion, like `ledger.py`. See **The lead agent**.
 - `budget.py` — the run's wall-clock, token and call ceilings, and the meter
   that decides they are spent. Pure functions over three integers; no model and
   no Fusion, like `design_checks.py`. See **The run stops itself** below.
@@ -396,6 +403,58 @@ through `AppModel.apply`, the reducer every view reads. Run it with
 refuses to code-sign the test bundle over the `com.apple.provenance` attribute
 macOS puts on the fixture). Regenerate the fixture when the event stream
 changes shape.
+
+## The lead agent — the user talks to one agent about the design
+
+`leadAgent` replaced the orchestrator, which could only triage a message to
+chat or `start_design`, after which every run started from a blank
+`PipelineContext`. The lead plans with the user, looks things up, and starts a
+run **from any stage with an instruction**. `LEAD_AGENT.md` is the design note
+(the stage map, what `run_pipeline` does between stages, the decisions).
+
+A turn is `handle_input`: the **parametric fast path first** (no model call),
+then `lead_turn`. The pieces, each behind its own tests:
+
+- **`_metered_run`** is `run_pipeline`'s setup and teardown, extracted with no
+  behaviour change: add-in check, run log, budget meter, clean document, first
+  `state` event, outcome + ledger row on every exit. Every entry goes through
+  it, because a stage called bare loses the budget **silently**.
+- **`session.py` + `get_session`**, keyed by the front end's session id (the
+  Mac app sends each design's saved UUID; a caller with none gets one session
+  per process). Every run and fast edit writes its own `context.json` as a
+  record and never touches it again; the session's latest state — including a
+  note or a synced edit made between runs — lives in `sessions/<id>.json`
+  (`save_current`). It replaced
+  `_last_requirements`, one global the bridge shared across every design.
+- **`run_from(session, start, instruction)`** starts at `requirements`,
+  `plan`, `geometry`, `review`, `materials` or `research`. `entry_refusal` is
+  the harness's prerequisite check, and a refused entry runs nothing. A plan
+  written this run or changed since the gate ran on it is **gated before it is
+  built** (`ctx.gated`); nothing skips the gate. Every entry that builds opens
+  a **fresh document**, for the dirty-document reasons in the next section;
+  only `review` and `materials` act on the open part. Instructions reach the
+  stage under their own heading, with the user's verbatim words beside them,
+  never under the gate's "REJECTED" heading.
+- **The document is the source of truth.** `sync_session` runs before the
+  lead, bounded by `SYNC_READ_SECONDS` (12) rather than the bridge's 90 s and
+  skipped when the add-in's receipt names a dead Fusion process, so a stopped
+  add-in costs a chat turn seconds and reads as `unknown`: a parameter changed in Fusion is folded into the stored plan (so a
+  rebuild carries it, gated), a hand-made feature is `diverged` and **sticky**
+  — a rebuild that would discard it is refused until the user agrees
+  (`discard_changes`) — and another document is `foreign`.
+- **`lead_turn`** makes at most `MAX_LEAD_STEPS` (3) calls; the cheap tools
+  (`note`, `inspect`, `research`) chain, and one run ends the turn. A refused
+  run goes back to the lead as a result. **A lead that errors or answers
+  unparseably falls back to `run_pipeline` with the user's text as the brief —
+  only when that text reads as a request for a part**
+  (`reads_as_design_request`: a design verb, a measurement, or an object the
+  knowledge describes). "hello" gets a reply saying the turn failed rather than
+  an hour-long build. A cancel or a spent budget is raised as it always was.
+- **Ledger rows carry `entry` and `instruction`**, and the grouped comparison
+  counts only full runs: a run entered at geometry that "reached geometry" did
+  not die there.
+
+Not yet exercised against a live model or a live Fusion: see `LEAD_AGENT.md`.
 
 ## Every run starts in a clean document — it never used to, and that was the single most expensive fact about this system
 

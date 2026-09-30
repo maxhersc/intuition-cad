@@ -195,6 +195,14 @@ class Row:
     seconds: float = 0.0
     tokens: int = 0
     calls: int = 0
+    #: WHERE the run started and what it was told, when the lead agent chose a
+    #: stage other than the first. OUTCOME, not configuration, for the same
+    #: reason as the adoption fields: which stage a run entered at is a
+    #: property of the run, and filing it under `config` would split every
+    #: group. An old row has neither and reads as a full run, which is what it
+    #: was. See `FULL_RUN_ENTRIES` for why the grouped table needs it.
+    entry: str = ""
+    instruction: str = ""
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -322,7 +330,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         marked: int = 0, plan_steps: int = 0, actions: int = 0,
         batches: int = 0, labelled: int = 0,
         seconds: float = 0.0, usage: dict | None = None,
-        config: dict | None = None) -> Row:
+        config: dict | None = None, entry: str = "",
+        instruction: str = "") -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -352,6 +361,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         tokens=int(sum(r.get("tokens", 0) for r in usage.values())),
         calls=int(sum(r.get("calls", 0) for r in usage.values())),
         config=config_now() if config is None else dict(config),
+        entry=str(entry or ""),
+        instruction=(instruction or "")[:MAX_BRIEF_CHARS],
     )
 
 
@@ -471,8 +482,23 @@ class Group:
         return "?"
 
 
+#: The entries that make a row a FULL run: the empty string (every row written
+#: before entry stages existed) and the pipeline's first stage. A run the lead
+#: started at geometry that "reached geometry" did not die at geometry — it
+#: went nowhere it was not sent — and letting it into the grouped table would
+#: drag every median toward the stage it started from.
+FULL_RUN_ENTRIES = ("", "research")
+
+
+def full_runs(rows: list[Row]) -> list[Row]:
+    """The rows the configuration comparison is allowed to see."""
+    return [r for r in rows if (r.entry or "") in FULL_RUN_ENTRIES]
+
+
 def compare(rows: list[Row]) -> list[Group]:
     """Group runs by configuration, furthest-and-fastest first.
+
+    Only FULL runs are grouped (`full_runs`); `--rows` still prints the rest.
 
     The sort is median `reached` descending, then median seconds ascending:
     how far a configuration gets is the question, and how long it took is the
@@ -480,7 +506,7 @@ def compare(rows: list[Row]) -> list[Group]:
     quickly is not winning.
     """
     groups: dict[tuple, Group] = {}
-    for r in rows:
+    for r in full_runs(rows):
         key = config_key(r.config)
         # `normalised`, not the raw dict, so the config a group DISPLAYS is
         # the one it was keyed by: an old row and a new cloud row land in the
@@ -618,13 +644,18 @@ def main(argv: list[str] | None = None) -> int:
         for r in rows:
             marks = (f"{r.marked}/{r.plan_steps}" if r.plan_steps else "-")
             labels = (f"{r.labelled}/{r.scripts}" if r.scripts else "-")
+            entered = ("" if (r.entry or "") in FULL_RUN_ENTRIES else
+                       f"  [from {r.entry}: {r.instruction[:60]}]")
             print(f"{r.at}  {r.ended:<24} {r.stage:<14} "
                   f"{r.seconds:>7.0f}s {marks:>7} {r.actions:>5} "
                   f"{r.batches:>5} {labels:>5}  "
-                  f"{describe(r.config)[:34]:<34} {r.brief}")
+                  f"{describe(r.config)[:34]:<34} {r.brief}{entered}")
         return 0
 
-    print(f"{len(rows)} run(s) recorded.\n")
+    partial = len(rows) - len(full_runs(rows))
+    print(f"{len(rows)} run(s) recorded."
+          + (f" {partial} started part-way by the lead and are not grouped "
+             f"below (--rows lists them)." if partial else "") + "\n")
     for line in format_table(compare(rows)):
         print(line)
     return 0

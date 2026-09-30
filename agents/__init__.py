@@ -10,7 +10,7 @@ Teach an agent by editing the INSTRUCTIONS string in its own file.
 
 Mechanical nodes in the diagram (fusionBridge, fusion360Model,
 screenshotCapture, partPlan, parameters, improvementProposals, iterate,
-finishDesign, returnToOrchestrator) are not agents and have no instructions —
+finishDesign) are not agents and have no instructions —
 they appear in PIPELINE below for reference only.
 
 ────────────────────────────────────────────────────────────────────────────
@@ -18,7 +18,9 @@ PIPELINE — exact flow as drawn
 ────────────────────────────────────────────────────────────────────────────
 
     userPrompt
-        → orchestrator
+        → parametric fast path       (one parameter changed; no agent)
+        → leadAgent                  (the user's point of contact; starts ONE
+                                      run per turn, at the stage it chooses)
         → researchAgent                (only when the brief names something
                                         real to look up — see research.py)
         → requirementsAgent            (may pause to query the user)
@@ -50,14 +52,14 @@ PIPELINE — exact flow as drawn
               │               └─ Y ─► finishDesign
               │
               └─ Y ─► finishDesign
-        → returnToOrchestrator
+        → back to the user
 
-Any agent can pause the process to query the user; the user always messages
-with the orchestrator.
+Any agent can pause the process to query the user; the question is shown to
+them verbatim. Between runs, the user talks to the leadAgent.
 """
 
 from . import (
-    orchestrator,
+    leadAgent,
     researchAgent,
     requirementsAgent,
     designPlannerAgent,
@@ -71,7 +73,7 @@ from . import (
 
 # name → module, in pipeline order
 AGENTS = {
-    orchestrator.NAME: orchestrator,
+    leadAgent.NAME: leadAgent,
     researchAgent.NAME: researchAgent,
     requirementsAgent.NAME: requirementsAgent,
     designPlannerAgent.NAME: designPlannerAgent,
