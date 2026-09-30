@@ -1755,7 +1755,8 @@ for label, bounces_forever, expect_error in [
 ]:
     rounds = {"n": 0}
 
-    def _bar(agent_name, ctx, phase, log, _forever=bounces_forever, _r=rounds):
+    def _bar(agent_name, ctx, phase, log, guidance=None, _forever=bounces_forever,
+             _r=rounds):
         _r["n"] += 1
         if _forever or _r["n"] == 1:
             out = pipeline.BuildOutcome(phase=phase, ended="unknown_action")

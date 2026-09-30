@@ -508,6 +508,18 @@ class PipelineContext:
     #: the brief, because they are the user's words about the design just as
     #: the brief is. Empty for every run nobody talked about first.
     notes: list[str] = field(default_factory=list)
+    #: The stage this run was started at, and what it was told. A full run
+    #: starts at the first stage with no instruction; the lead agent can start
+    #: one part-way (`run_from`). Recorded in `summary.txt` and the ledger, and
+    #: read by nothing else — every stage that takes an instruction takes it
+    #: as an argument, so a replan inside a geometry run is not handed the
+    #: instruction meant for the build.
+    entry: str = "research"
+    instruction: str = ""
+    #: Whether this run moved to a clean document before its first stage. A
+    #: run that did has replaced the design in the session's eyes, so it resets
+    #: the sync; one that reviewed or finished the part as it stood did not.
+    clean_start: bool = False
 
     def ref_photo(self) -> Path | None:
         """The user's reference photo, if one was attached and still exists."""
@@ -2605,6 +2617,32 @@ def _request_outcome(result: research.Research) -> str:
 MAX_SPEC_REVISIONS = 1
 
 
+def _change_block(what: str, current, instruction: str,
+                  user_words: str = "") -> str:
+    """The user asked for a change to *what* — the current version and the ask.
+
+    Its own heading, never `_design_feedback_block`'s: that one says the DESIGN
+    REVIEW rejected the plan, and saying so about a user's request would be
+    the false-claim class `test_contracts` exists for. The user's verbatim
+    words travel beside the lead's instruction because an instruction is a
+    paraphrase, and a paraphrase is where the number gets dropped.
+    """
+    if not (instruction or "").strip():
+        return ""
+    out = ""
+    if current:
+        out += (_hr(f"THE CURRENT {what.upper()}")
+                + "\n" + json.dumps(current, indent=2, default=str))
+    out += (_hr(f"THE USER ASKED FOR THIS CHANGE TO THE {what.upper()}")
+            + "\n" + instruction.strip())
+    words = (user_words or "").strip()
+    if words and words != instruction.strip():
+        out += f"\n\nTheir own words: {words}"
+    return out + (f"\n\nApply exactly this change to the {what} above. Keep "
+                  f"everything it does not touch; do not restart from a blank "
+                  f"sheet, and ask if the change is ambiguous.")
+
+
 def _spec_issues_block(issues: list[str]) -> str:
     if not issues:
         return ""
@@ -2614,7 +2652,9 @@ def _spec_issues_block(issues: list[str]) -> str:
               "words, not opinions. Emit the corrected spec.")
 
 
-def stage_requirements(ctx: PipelineContext, log=None) -> dict:
+def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
+                       user_words: str = "") -> dict:
+    """Write the spec, or — given *instruction* — change the current one."""
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
@@ -2637,6 +2677,7 @@ def stage_requirements(ctx: PipelineContext, log=None) -> dict:
             + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
             + ref_note
             + _research_block(ctx)
+            + _change_block("spec", ctx.requirements, instruction, user_words)
             + _qa_block(qa)
             + _spec_issues_block(spec_issues)
             + _hr("YOUR TASK")
@@ -2741,7 +2782,8 @@ def _step_strings(steps):
 
 
 def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
-               log=None, findings: list | None = None) -> dict:
+               log=None, findings: list | None = None, instruction: str = "",
+               user_words: str = "") -> dict:
     """Write the plan, or rewrite it against the gate's objections.
 
     *findings* is `check_plan`'s output on the plan being replaced. THE PLANNER
@@ -2766,7 +2808,8 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     stated twice costs prompt, while losing the text that names the number costs
     a round at 138-700 s a call.
     """
-    _stage_banner("Re-planning" if feedback else "Planning", "designPlannerAgent")
+    _stage_banner("Re-planning" if (feedback or instruction) else "Planning",
+                  "designPlannerAgent")
 
     def build(qa):
         return (
@@ -2777,6 +2820,9 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
             + (_hr("REFERENCE PHOTO") + "\n" + _photo_origin(ctx) + " The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
+            # The user's change carries the plan it applies to itself.
+            + _change_block("plan", None if feedback else ctx.plan,
+                            instruction, user_words)
             # Silent when nothing was measured: `PLAN_CHECKS_CLEAN` is written
             # for a reviewer deciding whether to approve, and there is nothing
             # for a planner to do about a clean sheet.
@@ -5169,7 +5215,8 @@ def _escalate_cap(phase: str, issues: list[str], reason: str = "") -> str:
     return "" if answer.startswith("(no answer") else answer
 
 
-def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
+def _build_geometry_with_replan(ctx: PipelineContext, log,
+                                guidance: list[str] | None = None) -> None:
     """Build the geometry, replanning if the plan names an action we lack.
 
     The builder cannot invent an action and must not improvise around one, so
@@ -5184,7 +5231,8 @@ def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
     catches a second unbuildable action before any build step is spent on it,
     which is the whole reason the planner is shown the catalog.
     """
-    outcome = build_and_review("geometryAgent", ctx, "geometry", log)
+    outcome = build_and_review("geometryAgent", ctx, "geometry", log,
+                               guidance=guidance)
     for _ in range(MAX_ACTION_BOUNCES):
         if outcome is None or outcome.ended != "unknown_action":
             return
@@ -5222,7 +5270,8 @@ def _build_geometry_with_replan(ctx: PipelineContext, log) -> None:
 
 
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
-                     log) -> "BuildOutcome | None":
+                     log, guidance: list[str] | None = None
+                     ) -> "BuildOutcome | None":
     """Build, then loop analysis -> critique -> rebuild until pass or budget.
 
     Four things end the loop besides a pass, and all four hand back to the
@@ -5248,7 +5297,10 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     moves and the loop can run its full five rounds over unchanged geometry.
     """
     budget = MAX_PHASE_BUILDER_STEPS
-    outcome = run_builder(agent_name, ctx, phase, critique=None, log=log,
+    # *guidance* is the user's instruction for a build the lead started, in the
+    # form this loop already hands a builder after an escalation. None is every
+    # build `run_pipeline` starts, exactly as before.
+    outcome = run_builder(agent_name, ctx, phase, critique=guidance, log=log,
                           max_steps=budget)
     budget -= outcome.steps_used
     rebuilt = False
@@ -5365,7 +5417,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
 # Stage: materialsPlanningAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
-def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
+def stage_materials_planning(ctx: PipelineContext, log=None,
+                             instruction: str = "", user_words: str = "") -> dict:
     _stage_banner("Material planning", "materialsPlanningAgent")
     ctx.refresh_state()
 
@@ -5383,6 +5436,8 @@ def stage_materials_planning(ctx: PipelineContext, log=None) -> dict:
                  "material they want — read it from the photo rather than "
                  "inferring from the text alone, and say so in your rationale."
                if ctx.ref_photo() else "")
+            + _change_block("materials plan", ctx.materials_plan, instruction,
+                            user_words)
             + _qa_block(qa)
             + _hr("YOUR TASK")
             + "\nChoose one material and emit the materials_plan JSON."
@@ -5434,6 +5489,10 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
     because its epitaph could not be written.
     """
     lines = [f"ended:  {ended}", f"reached: {ctx.stage}", f"brief:  {ctx.brief}"]
+    if ctx.entry != STAGES[0] or ctx.instruction:
+        lines.append(f"entered at: {ctx.entry}")
+        if ctx.instruction:
+            lines.append(f"instruction: {ctx.instruction}")
     if summary:
         lines.append(f"summary: {summary}")
     if error:
@@ -5544,6 +5603,8 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         batches=sum(a.batched_turns for a in ctx.attempts),
         labelled=sum(a.labelled_scripts for a in ctx.attempts),
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
+        entry=ctx.entry,
+        instruction=ctx.instruction,
     ), log_dir=run_dir.parent)
 
 
@@ -5638,11 +5699,14 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
     sess.design_notes = list(ctx.design_notes)
     sess.stage = ctx.stage
     sess.ended = ended
-    # The state the run ended in is what the document is now; a run is the one
-    # thing that is ALLOWED to change the design, so it resets the sync.
+    # The state the run ended in is what the document is now. A run that
+    # BUILDS is the one thing allowed to replace the design, so it resets the
+    # sync; one that only reviewed or finished the part leaves a hand-made
+    # change exactly as flagged as it found it.
     if ctx.state:
         sess.snapshot = design_session.snapshot(ctx.state)
-    sess.sync, sess.sync_detail = design_session.MATCH, ""
+    if ctx.clean_start:
+        sess.sync, sess.sync_detail = design_session.MATCH, ""
 
 
 def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
@@ -5918,7 +5982,8 @@ class MeteredRun:
 @contextlib.contextmanager
 def _metered_run(brief: str, reference_image: Path | None = None, *,
                  session: "design_session.DesignSession | None" = None,
-                 ctx: PipelineContext | None = None):
+                 ctx: PipelineContext | None = None,
+                 clean_document: bool = True):
     """Everything a pipeline run does AROUND its stages, shared by every entry.
 
     The stage functions carry their own checks — preflight, the outcome guards
@@ -5953,7 +6018,10 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
         if response.get("render_updated") and RENDER_PATH.exists():
             shutil.copy2(RENDER_PATH, step_dir / "render.png")
 
-    emit("pipeline_start", brief=brief)
+    if ctx is not None and ctx.entry != STAGES[0]:
+        emit("pipeline_start", brief=brief, entry=ctx.entry)
+    else:
+        emit("pipeline_start", brief=brief)
     if ctx is None:
         ctx = PipelineContext(brief=brief, reference_image=reference_image)
     # Metering starts before the first agent call and covers every stage. It is
@@ -5984,7 +6052,10 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
         # Before the first `state` event, deliberately: the GUI records its
         # revert baseline from that event, so it has to describe the document
         # this run will actually build in.
-        note = start_in_clean_document(ctx)
+        # Only a run that BUILDS moves to a clean document; one that reviews or
+        # finishes the part as it stands must stay on it. See LEAD_AGENT.md 5.
+        ctx.clean_start = clean_document
+        note = start_in_clean_document(ctx) if clean_document else ""
         if note:
             emit("note", text=note)
         emit("state", state=ctx.state, state_text=ctx.state_text)
@@ -6067,6 +6138,208 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
         part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
         material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
         run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    return run.summary
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Stage entry points — a run started part-way, with an instruction
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Where the lead may start a run. `research` answers one question and builds
+#: nothing; `review` and `materials` act on the part as it stands; the other
+#: three BUILD (unless told to stop first), and so open a fresh document
+#: (LEAD_AGENT.md section 5).
+ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials")
+BUILDING_ENTRIES = ("requirements", "plan", "geometry")
+#: Stages a run may be told to stop after. The gate is always run whenever a
+#: plan was written or has changed — there is no value here that skips it.
+STOPS = ("requirements", "design gate", "geometry")
+
+
+class EntryRefused(PipelineError):
+    """A stage entry the harness will not start. NOTHING RAN: no run
+    directory, no ledger row, no Fusion request. The message says what is
+    missing, so the caller can choose an earlier stage."""
+
+
+def entry_refusal(sess: "design_session.DesignSession", start: str,
+                  instruction: str = "", *, discard_changes: bool = False,
+                  stop: str | None = None) -> str:
+    """Why *start* cannot run for *sess* now, or "" when it can.
+
+    Pure: reads the session and nothing else, so a refusal costs nothing. The
+    prerequisites are the harness's, not the lead's prompt's — a rule only a
+    model reads is a rule nothing enforces.
+    """
+    if start not in ENTRIES:
+        return f"there is no stage called {start!r}; the entries are {', '.join(ENTRIES)}"
+    if stop is not None and stop not in STOPS:
+        return f"a run can stop after {', '.join(STOPS)}, not {stop!r}"
+    if start == "research":
+        return "" if (instruction or "").strip() else "a lookup needs a question"
+    if start == "requirements" and not (sess.brief or instruction or "").strip():
+        return "there is no design yet — start one with a brief"
+    if start in ("plan", "materials") and not sess.requirements:
+        return f"there is no spec to {'plan from' if start == 'plan' else 'choose a material for'} yet — start at requirements"
+    if start == "geometry" and not sess.plan:
+        return "there is no plan to build yet — start at plan"
+    if start in ("review", "materials"):
+        if not sess.body_names():
+            return "nothing has been built in this design yet"
+        if sess.sync not in design_session.ON_THIS_DESIGN:
+            return (f"the open Fusion document is not this design "
+                    f"({sess.sync_detail or sess.sync}); {start} acts on the "
+                    f"part as it stands, so it would act on something else. "
+                    f"Rebuild it, or bring its document forward")
+    if (start in ("requirements", "plan", "geometry")
+            and sess.sync == design_session.DIVERGED and not discard_changes):
+        return ("the document was changed by hand since the last run ("
+                f"{sess.sync_detail}). A rebuild starts from the stored plan in "
+                "a fresh document, so those changes would not be carried over. "
+                "Ask the user; pass discard_changes only if they agree")
+    return ""
+
+
+def _guidance(instruction: str, user_words: str = "") -> list[str] | None:
+    """An instruction for a builder, in the form escalation already uses."""
+    if not (instruction or "").strip():
+        return None
+    out = [f"User guidance: {instruction.strip()}"]
+    words = (user_words or "").strip()
+    if words and words != instruction.strip():
+        out.append(f"The user's own words: {words}")
+    return out
+
+
+def _research_on_request(sess, question: str) -> str:
+    """One lookup for the session, outside any pipeline run.
+
+    Not metered and not in the ledger, like the fast path: it traverses no
+    stage and builds nothing, and `MAX_RESEARCH_STEPS` already bounds it. It
+    still gets a run directory, because the session is saved per run and a
+    looked-up fact has to survive a restart like everything else.
+    """
+    ctx = _context_from_session(sess)
+    ctx.entry, ctx.instruction = "lookup", question
+    run_dir = llm.create_run_log_dir(f"research {question}")
+    emit("pipeline_start", brief=f"Look up: {question}", entry="research")
+    outcome = stage_requested_research(ctx, question)
+    ctx.research_requests.append((question, outcome))
+    try:
+        (run_dir / "summary.txt").write_text(
+            f"RESEARCH REQUEST\n\nquestion: {question}\noutcome : {outcome}\n",
+            encoding="utf-8")
+    except OSError:
+        pass
+    _close_session(sess, ctx, run_dir, "completed")
+    emit("pipeline_done", summary=outcome)
+    return outcome
+
+
+def run_from(sess: "design_session.DesignSession", start: str,
+             instruction: str = "", *, user_words: str = "",
+             stop: str | None = None, reference_image: Path | None = None,
+             discard_changes: bool = False) -> str:
+    """Run the pipeline for *sess* from *start*, told *instruction*.
+
+    The lead's one way into the harness besides `run_pipeline`, and it goes
+    AROUND nothing:
+
+      * `_metered_run` wraps every entry that touches Fusion — the add-in
+        check, the log, the budget, the outcome on every exit, the ledger row
+        (which records the entry and the instruction), the session saved.
+      * Every entry that builds opens a fresh document, as `run_pipeline` does
+        (LEAD_AGENT.md section 5): a rebuild onto the old geometry is the
+        dirty-document chimera. Only `review` and `materials` act on the open
+        part, and only once `entry_refusal` has checked it is this design.
+      * A plan that was written this run, or is not the plan the gate last ran
+        on, is GATED before it is built. There is no argument that skips it.
+      * Preflight, the outcome guards, `check_geometry` and the stall and clock
+        guards are inside the stage functions this calls.
+
+    A run continues downstream from where it starts, so "change the spec" goes
+    on to plan, gate and build; *stop* ends it early after one of `STOPS`.
+    Raises `EntryRefused`, having run nothing, when the entry cannot start.
+    """
+    problem = entry_refusal(sess, start, instruction, stop=stop,
+                            discard_changes=discard_changes)
+    if problem:
+        raise EntryRefused(f"cannot start at {start}: {problem}.")
+    if start == "research":
+        return _research_on_request(sess, instruction.strip())
+
+    brief = sess.brief or instruction
+    ctx = _context_from_session(sess, brief, reference_image)
+    ctx.entry, ctx.instruction = start, (instruction or "").strip()
+    builds = start in BUILDING_ENTRIES
+    # Only a run that will reach the geometry build needs a clean document. A
+    # replan told to stop at the gate touches nothing in Fusion, and moving the
+    # user to a new tab for it would strand the part they are looking at.
+    will_build = builds and stop not in ("requirements", "design gate")
+
+    with _metered_run(ctx.brief, ctx.reference_image, session=sess, ctx=ctx,
+                      clean_document=will_build) as run:
+        log = run.log
+        if start == "review":
+            ctx.stage = STAGES[4]
+            verdict = stage_analysis(ctx, "geometry", log)
+            issues = verdict.get("issues") or []
+            run.summary = ("Reviewed the part: it passes."
+                           if verdict.get("pass") else
+                           f"Reviewed the part: {len(issues)} issue(s) — "
+                           + "; ".join(str(i) for i in issues[:3]))
+            ctx.stage = STAGES[7]
+        else:
+            if start == "requirements":
+                ctx.stage = STAGES[1]
+                stage_requirements(ctx, log=log, instruction=ctx.instruction,
+                                   user_words=user_words)
+                raise_if_cancelled()
+            if start in ("requirements", "plan") and stop != "requirements":
+                ctx.stage = STAGES[2]
+                if start == "plan":
+                    stage_plan(ctx, log=log, instruction=ctx.instruction,
+                               user_words=user_words)
+                else:
+                    stage_plan(ctx, log=log)
+                raise_if_cancelled()
+            needs_gate = (start in ("requirements", "plan")
+                          or ctx.gated != _plan_substance(ctx.plan))
+            if builds and stop != "requirements" and needs_gate:
+                ctx.stage = STAGES[3]
+                ctx.design_notes = []
+                stage_design_gate(ctx, log)
+                raise_if_cancelled()
+            if builds and stop not in ("requirements", "design gate"):
+                ctx.stage = STAGES[4]
+                _build_geometry_with_replan(
+                    ctx, log,
+                    guidance=(_guidance(ctx.instruction, user_words)
+                              if start == "geometry" else None))
+                raise_if_cancelled()
+            if stop is None:
+                # A new spec can mean a new material; a new plan or a rebuild
+                # keeps the one already chosen, re-applied to the new part.
+                if start in ("requirements", "materials") or not ctx.materials_plan:
+                    ctx.stage = STAGES[5]
+                    stage_materials_planning(
+                        ctx, log=log,
+                        instruction=ctx.instruction if start == "materials" else "",
+                        user_words=user_words)
+                    raise_if_cancelled()
+                ctx.stage = STAGES[6]
+                build_and_review("materialsAgent", ctx, "materials", log)
+            ctx.stage = STAGES[7] if stop is None else ctx.stage
+            ctx.refresh_state()
+            part = (ctx.requirements or {}).get("part", "the part")
+            done_what = {"requirements": "Updated the spec",
+                         "design gate": "Re-planned and checked the plan"}.get(
+                             stop, "Built")
+            run.summary = (f"{done_what} for {part}"
+                           + (f" in {ctx.materials_plan.get('material')}"
+                              if stop is None and ctx.materials_plan else "")
+                           + f". {len(ctx.state.get('bodies', []))} body(ies) "
+                             f"in the design.")
     return run.summary
 
 
