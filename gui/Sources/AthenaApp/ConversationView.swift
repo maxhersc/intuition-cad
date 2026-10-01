@@ -880,13 +880,8 @@ struct ContextReadoutView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Lead agent").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(readout.percent) of context used")
-                    .font(.system(size: 17, weight: .semibold))
-                Text(readout.window)
-                    .foregroundStyle(.secondary)
-            }
+            Text("\(readout.percent) of context used")
+                .font(.system(size: 17, weight: .semibold))
             Divider()
             HStack {
                 Text("Total used")
