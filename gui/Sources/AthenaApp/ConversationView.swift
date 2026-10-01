@@ -61,9 +61,11 @@ struct ConversationView: View {
 
     private var placeholder: String {
         switch design.status {
+        // A design exists only once its first prompt has been sent, so from
+        // then on the box asks for a change. A pending question is the one
+        // exception: the box is answering it.
         case .waiting: "Answer Athena"
-        case .running, .paused: "Athena is working…"
-        default: design.items.contains { $0.kind == .run } ? "Ask for a change" : "Describe a part"
+        default: "Describe a change"
         }
     }
 }
@@ -743,7 +745,7 @@ struct NewDesignView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
                     StatusBanner()
-                    Composer(placeholder: "Describe a part in plain English, or add a photo to copy")
+                    Composer(placeholder: "Describe a part")
                 }
                 .padding(.horizontal, 28)
                 .padding(.top, 8)
