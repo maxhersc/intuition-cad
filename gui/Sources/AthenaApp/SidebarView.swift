@@ -110,7 +110,7 @@ struct SidebarView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 12)
             .padding(.vertical, 12)
         }
         .alert("Rename project", isPresented: Binding(get: { renamingProject != nil },
