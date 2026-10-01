@@ -103,7 +103,7 @@ struct SidebarView: View {
         // A little transparent: the desktop shows through, blurred.
         .scrollContentBackground(.hidden)
         .background(BehindWindowBlur().ignoresSafeArea())
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             SettingsLink {
                 Label("Settings", systemImage: "gearshape")
                     .font(sidebarFont)
@@ -113,6 +113,18 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
+            // The rows scroll under this bar. It is the sidebar's own
+            // background laid over them, solid behind the button and fading to
+            // nothing upward, so they never run into its label.
+            .background(alignment: .bottom) {
+                BehindWindowBlur()
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                 .init(color: .black, location: 0.55),
+                                                 .init(color: .black, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(height: 96)
+                    .allowsHitTesting(false)
+            }
         }
         .alert("Rename project", isPresented: Binding(get: { renamingProject != nil },
                                                        set: { if !$0 { renamingProject = nil } })) {
