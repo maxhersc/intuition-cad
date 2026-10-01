@@ -82,20 +82,9 @@ private struct ModelSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Run models", selection: Binding(
-                    get: { model.providerName == "local" },
-                    set: { model.switchProvider(local: $0) })) {
-                    Text("In the cloud (NVIDIA)").tag(false)
-                    Text("On this Mac (Ollama)").tag(true)
-                }
                 if !model.providerShort.isEmpty {
                     LabeledContent("Using", value: model.providerShort)
                 }
-                if let notice = model.providerNotice {
-                    Text(notice).foregroundStyle(.orange)
-                }
-            }
-            Section {
                 LabeledContent("Status") {
                     Label(model.keyOK ? "A key is set" : "No key yet",
                           systemImage: model.keyOK ? "checkmark.circle" : "xmark.circle")

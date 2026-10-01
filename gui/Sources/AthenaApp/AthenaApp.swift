@@ -94,15 +94,6 @@ struct DesignCommands: Commands {
                 .keyboardShortcut(".")
                 .disabled(model.busySession == nil)
             Divider()
-            Picker("Models", selection: Binding(
-                get: { model.providerName == "local" },
-                set: { model.switchProvider(local: $0) })) {
-                Text("Cloud Models").tag(false)
-                Text("Local Models").tag(true)
-            }
-            .pickerStyle(.inline)
-            .disabled(model.busySession != nil)
-            Divider()
             Toggle("Keep Mac Awake During Runs", isOn: $model.keepAwake)
             Divider()
             Button("Run a Demo Design") { model.runDemo() }

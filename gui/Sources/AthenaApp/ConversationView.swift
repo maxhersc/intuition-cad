@@ -529,7 +529,7 @@ struct StatusBanner: View {
         case .running:
             break
         }
-        if !model.keyOK && model.providerName == "cloud" {
+        if !model.keyOK {
             return Problem(kind: .key, symbol: "key",
                            title: "Add your NVIDIA API key to run designs",
                            detail: "Get a free key at build.nvidia.com, or try the demo.")
@@ -620,8 +620,6 @@ struct Composer: View {
                 }
                 .help("Attach a reference photo (⇧⌘A)")
                 .accessibilityLabel("Attach reference photo")
-
-                ProviderMenu()
 
                 Spacer()
 
@@ -717,35 +715,6 @@ struct AttachmentChip: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
-    }
-}
-
-struct ProviderMenu: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Menu {
-            Picker("Models", selection: Binding(
-                get: { model.providerName == "local" },
-                set: { model.switchProvider(local: $0) })) {
-                Label("Cloud · NVIDIA", systemImage: "cloud").tag(false)
-                Label("This Mac · Ollama", systemImage: "desktopcomputer").tag(true)
-            }
-            .pickerStyle(.inline)
-            if !model.providerShort.isEmpty {
-                Divider()
-                Text(model.providerShort)
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Text(model.providerName == "local" ? "Local" : "Cloud").font(baseFont)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(model.providerNotice ?? "Where the models run")
     }
 }
 

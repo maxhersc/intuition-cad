@@ -215,9 +215,8 @@ final class AppModel {
     // Bridge status, from its `ready` event.
     var keyOK = true
     var fusion = FusionStatus()
-    var providerName = "cloud"
+    /// Which cloud models the pipeline is using, for Settings to show.
     var providerShort = ""
-    var providerNotice: String?
     var root = ""
     var installOutput: String?
     /// Help > Welcome to Athena replays the onboarding.
@@ -374,11 +373,6 @@ final class AppModel {
         selected?.attachment ?? (selection == nil ? draftAttachment : nil)
     }
 
-    func switchProvider(local: Bool) {
-        providerNotice = nil
-        bridge.send(["cmd": "provider", "which": local ? "local" : "cloud"])
-    }
-
     func installAddin() {
         installOutput = "Installing…"
         bridge.send(["cmd": "install_addin"])
@@ -504,8 +498,6 @@ final class AppModel {
         case "run_state": runState(e)
         case "provider":
             providerInfo(e["provider"] as? [String: Any])
-            let message = e["message"] as? String ?? ""
-            providerNotice = message.isEmpty ? nil : message
         default:
             guard let sid = e["session"] as? String, let id = UUID(uuidString: sid),
                   let i = index(of: id) else {
@@ -533,7 +525,6 @@ final class AppModel {
 
     private func providerInfo(_ p: [String: Any]?) {
         guard let p else { return }
-        providerName = p["name"] as? String ?? providerName
         providerShort = p["short"] as? String ?? providerShort
     }
 
