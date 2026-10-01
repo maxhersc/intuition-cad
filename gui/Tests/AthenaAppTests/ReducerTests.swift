@@ -219,4 +219,166 @@ struct ReducerTests {
         #expect(design.items.contains { $0.kind == .log })
         #expect(design.runDir == "/tmp/logs/20260925_160246")
     }
+
+    // MARK: Projects
+
+    private func scratchFolder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("athena-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func aDesignStartedFromAProjectIsFiledInIt() throws {
+        let model = AppModel(live: false)
+        let folder = try scratchFolder()
+        let project = model.addProject(folder)
+        #expect(model.draftProject == project.id, "the new-design screen is aimed at it")
+        model.send("a bracket")
+        #expect(model.designs[0].projectID == project.id)
+        #expect(model.draftProject == nil, "the next plain new design is not filed there")
+        model.busySession = nil   // the first send started a run; one at a time
+        model.newDesign()
+        model.send("a cube")
+        #expect(model.designs[0].projectID == nil)
+    }
+
+    @Test func addingTheSameFolderTwiceReusesTheProject() throws {
+        let model = AppModel(live: false)
+        let folder = try scratchFolder()
+        let first = model.addProject(folder)
+        let again = model.addProject(folder)
+        #expect(model.projects.count == 1)
+        #expect(again.id == first.id)
+        #expect(first.name == folder.lastPathComponent)
+    }
+
+    @Test func removingAProjectKeepsItsDesignsAndNeverTouchesTheFolder() throws {
+        let model = AppModel(live: false)
+        let folder = try scratchFolder()
+        let keep = folder.appendingPathComponent("render.png")
+        try Data("png".utf8).write(to: keep)
+        let project = model.addProject(folder)
+        model.designs = [Design(name: "Box", projectID: project.id), Design(name: "Loose")]
+        model.removeProject(project.id, deleteDesigns: false)
+        #expect(model.projects.isEmpty)
+        #expect(model.designs.map(\.name) == ["Box", "Loose"])
+        #expect(model.designs.allSatisfy { $0.projectID == nil }, "the kept design is unfiled")
+        #expect(FileManager.default.fileExists(atPath: keep.path), "the folder and its files stay")
+    }
+
+    @Test func removingAProjectCanDeleteItsDesignsButNotOthers() throws {
+        let model = AppModel(live: false)
+        let project = model.addProject(try scratchFolder())
+        let other = model.addProject(try scratchFolder())
+        model.designs = [Design(name: "Box", projectID: project.id),
+                         Design(name: "Mug", projectID: other.id),
+                         Design(name: "Loose")]
+        model.removeProject(project.id, deleteDesigns: true)
+        #expect(model.designs.map(\.name) == ["Mug", "Loose"])
+        #expect(model.designs[0].projectID == other.id)
+    }
+
+    @Test func aRunningDesignSurvivesItsProjectBeingRemovedWithItsDesigns() throws {
+        let model = AppModel(live: false)
+        let project = model.addProject(try scratchFolder())
+        let running = Design(name: "Box", status: .running, projectID: project.id)
+        model.designs = [running]
+        model.busySession = running.id
+        model.removeProject(project.id, deleteDesigns: true)
+        #expect(model.designs.count == 1, "a run cannot be deleted from under itself")
+        #expect(model.designs[0].projectID == nil)
+    }
+
+    @Test func renamingAProjectChangesOnlyItsLabel() throws {
+        let model = AppModel(live: false)
+        let folder = try scratchFolder()
+        let project = model.addProject(folder)
+        model.renameProject(project.id, to: "  Brackets  ")
+        #expect(model.projects[0].name == "Brackets")
+        #expect(model.projects[0].path == folder.standardizedFileURL.path)
+        model.renameProject(project.id, to: "   ")
+        #expect(model.projects[0].name == "Brackets", "an empty name is ignored")
+    }
+
+    @Test func theBridgeReportingASavedFolderIsRemembered() {
+        let model = AppModel(live: false)
+        let id = UUID()
+        model.designs = [Design(id: id, name: "Box")]
+        model.apply(["kind": "project_export", "session": id.uuidString,
+                     "dir": "/tmp/Brackets/20261001_184200 Box"])
+        #expect(model.designs[0].exportDir == "/tmp/Brackets/20261001_184200 Box")
+    }
+
+    @Test func aMissingFolderIsReportedAsMissing() {
+        #expect(!Project(name: "Gone", path: "/no/such/folder").exists)
+        #expect(Project(name: "Tmp", path: NSTemporaryDirectory()).exists)
+    }
+
+    @Test func designsSavedBeforeProjectsExistedStillLoad() throws {
+        let old = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"Mug","named":true,
+         "updated":0,"status":"finished","items":[],"history":[],"parameters":[],
+         "tokens":0,"imported":false}
+        """
+        let design = try JSONDecoder().decode(Design.self, from: Data(old.utf8))
+        #expect(design.projectID == nil)
+        #expect(design.exportDir == nil)
+    }
+
+    // MARK: Project order
+
+    private func threeProjects(_ model: AppModel) throws -> (Project, Project, Project) {
+        let c = model.addProject(try scratchFolder().appendingPathComponent("Charlie", isDirectory: true))
+        let a = model.addProject(try scratchFolder().appendingPathComponent("alpha", isDirectory: true))
+        let b = model.addProject(try scratchFolder().appendingPathComponent("Bravo", isDirectory: true))
+        return (c, a, b)
+    }
+
+    @Test func projectsStartInTheOrderTheyWereAdded() throws {
+        let model = AppModel(live: false)
+        let (c, a, b) = try threeProjects(model)
+        #expect(model.projectSort == .custom)
+        #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
+    }
+
+    @Test func draggingAFolderOntoAnotherTakesItsPlace() throws {
+        let model = AppModel(live: false)
+        let (c, a, b) = try threeProjects(model)
+        model.moveProject(c.id, onto: b.id)           // down
+        #expect(model.orderedProjects.map(\.id) == [a.id, b.id, c.id])
+        model.moveProject(c.id, onto: a.id)           // back up
+        #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
+        model.moveProject(a.id, onto: a.id)           // onto itself: nothing
+        #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
+    }
+
+    @Test func sortingByNameNeverChangesTheCustomOrder() throws {
+        let model = AppModel(live: false)
+        let (c, a, b) = try threeProjects(model)
+        model.projectSort = .name
+        #expect(model.orderedProjects.map(\.id) == [a.id, b.id, c.id], "alpha, Bravo, Charlie")
+        #expect(model.projects.map(\.id) == [c.id, a.id, b.id], "the stored order is untouched")
+        model.projectSort = .custom
+        #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
+    }
+
+    @Test func sortingByRecentActivityPutsTheBusiestFirstAndEmptyOnesLast() throws {
+        let model = AppModel(live: false)
+        let (c, a, b) = try threeProjects(model)
+        let old = Date(timeIntervalSince1970: 1_000), recent = Date(timeIntervalSince1970: 9_000)
+        model.designs = [Design(name: "x", updated: old, projectID: c.id),
+                         Design(name: "y", updated: recent, projectID: b.id)]
+        model.projectSort = .updated
+        #expect(model.orderedProjects.map(\.id) == [b.id, c.id, a.id])
+    }
+
+    @Test func draggingWhileSortedFreezesWhatTheUserSawAsTheirOrder() throws {
+        let model = AppModel(live: false)
+        let (c, a, b) = try threeProjects(model)
+        model.projectSort = .name                     // shown: alpha, Bravo, Charlie
+        model.moveProject(c.id, onto: a.id)           // Charlie to the top
+        #expect(model.projectSort == .custom)
+        #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
+    }
 }

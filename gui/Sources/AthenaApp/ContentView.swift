@@ -35,13 +35,20 @@ struct ContentView: View {
     private var main: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 340)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 // Our own toggle, drawn without the glass circle the system
-                // one sits in (see SidebarToggle).
+                // one sits in (see SidebarToggle), pushed to the sidebar's right
+                // edge so it sits in line with the folder button under it. A
+                // view laid over the title bar would not do: the toolbar takes
+                // the clicks.
                 .toolbar(removing: .sidebarToggle)
                 .toolbar {
+                    ToolbarSpacer(.flexible)
                     ToolbarItem {
+                        // 15.5 pt in from the toolbar's edge puts its centre over
+                        // the folder button below, whose left edge is the ages'.
                         SidebarToggle(columns: $columns)
+                            .padding(.trailing, 15.5)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }
@@ -114,14 +121,19 @@ struct DesignToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 8) {
-                Text(model.selected?.name ?? "New design")
-                    .font(.headline)
+                Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
+                    .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
                 if let design = model.selected {
                     Text(design.subtitle)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Menu {
+                        if let dir = design.exportDir {
+                            Button("Show Saved Files in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+                            }
+                        }
                         if let dir = design.runDir {
                             Button("Show Run Folder in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
@@ -182,7 +194,7 @@ struct LogView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(model.bridge.log.enumerated()), id: \.offset) { _, line in
                         Text(line)
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 13.5, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }

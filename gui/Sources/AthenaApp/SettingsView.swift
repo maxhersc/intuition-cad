@@ -45,7 +45,7 @@ private struct GeneralSettings: View {
                             model.startBridge()
                         }
                     }
-                    Button("Restart Pipeline") { model.startBridge() }
+                    Button { model.startBridge() } label: { Text("Restart Pipeline").font(baseFont) }
                 }
             } footer: {
                 Text("The pipeline runs from the project folder, and Fusion's add-in has to watch that same folder.")
@@ -136,13 +136,13 @@ private struct FusionSettings: View {
             }
             Section {
                 HStack {
-                    Button("Check Again") { model.refreshStatus() }
+                    Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
                     Spacer()
-                    Button("Point the Add-in Here…") { confirmInstall = true }
+                    Button { confirmInstall = true } label: { Text("Point the Add-in Here…").font(baseFont) }
                 }
                 if let output = model.installOutput {
                     Text(output)
-                        .font(.system(size: 12))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }

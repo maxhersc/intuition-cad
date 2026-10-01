@@ -105,6 +105,39 @@ struct Parameter: Codable, Hashable {
     var value: String
 }
 
+/// A real folder the user picked, like a Codex project. Designs started in it
+/// have their results copied there by the pipeline bridge; the pipeline's own
+/// logs stay where they always were. Removing a project never touches the
+/// folder or anything in it.
+struct Project: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var path: String
+    var expanded = true
+
+    var url: URL { URL(fileURLWithPath: path) }
+
+    /// False when the folder was moved or deleted after it was added.
+    var exists: Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+}
+
+/// How the Projects list is ordered. `custom` is whatever order the user
+/// dragged the folders into; the others are computed and never change it.
+enum ProjectSort: String, CaseIterable {
+    case custom, updated, name
+
+    var label: String {
+        switch self {
+        case .custom: "Custom order"
+        case .updated: "Recently updated"
+        case .name: "Name"
+        }
+    }
+}
+
 /// A design is one conversation: the brief, every run it started, and every
 /// follow-up. Past pipeline runs from before the app appear as `imported`
 /// designs, rebuilt from the ledger on every launch rather than saved.
@@ -123,6 +156,11 @@ struct Design: Identifiable, Codable, Hashable {
     var tokens = 0
     var imported = false
     var runDir: String?
+    /// The project this design belongs to. Optional (with the folder below) so
+    /// designs saved before projects existed still decode.
+    var projectID: Project.ID?
+    /// The folder the last run's results were copied into, inside the project.
+    var exportDir: String?
 
     var isActive: Bool { [.running, .waiting, .paused].contains(status) }
 
@@ -152,7 +190,17 @@ struct FusionStatus: Equatable {
 @Observable
 final class AppModel {
     var designs: [Design] = []
+    /// In the order the user arranged them. `orderedProjects` is what is shown.
+    var projects: [Project] = []
+    var projectSort: ProjectSort = .custom {
+        didSet {
+            guard live else { return }
+            UserDefaults.standard.set(projectSort.rawValue, forKey: "projectSort")
+        }
+    }
     var selection: Design.ID?
+    /// The project the next design started from the new-design screen goes into.
+    var draftProject: Project.ID?
     var search = ""
     /// Which design the pipeline is working on, if any. One at a time: Fusion
     /// has one active document.
@@ -191,6 +239,8 @@ final class AppModel {
         bridge.onEvent = { [weak self] event in self?.apply(event) }
         guard live else { return }
         designs = Store.load()
+        projects = Store.loadProjects()
+        projectSort = ProjectSort(rawValue: UserDefaults.standard.string(forKey: "projectSort") ?? "") ?? .custom
         startBridge()
     }
 
@@ -235,8 +285,9 @@ final class AppModel {
 
     // MARK: User actions
 
-    func newDesign() {
+    func newDesign(in project: Project.ID? = nil) {
         selection = nil
+        draftProject = project
         composerNotice = nil
     }
 
@@ -264,6 +315,8 @@ final class AppModel {
                 return
             }
             var design = Design(name: Self.name(from: text))
+            design.projectID = draftProject
+            draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
             designs.insert(design, at: 0)
@@ -285,6 +338,7 @@ final class AppModel {
             "history": designs[i].history, "demo": demo,
         ]
         if let image = designs[i].attachment { command["image"] = image }
+        if let project = project(of: designs[i]) { command["project"] = project.path }
         bridge.send(command)
         touch(i)
     }
@@ -335,6 +389,98 @@ final class AppModel {
         guard let i = index(of: id), !name.isEmpty else { return }
         designs[i].name = name
         designs[i].named = true
+        scheduleSave()
+    }
+
+    // MARK: Projects
+
+    func project(of design: Design) -> Project? {
+        guard let id = design.projectID else { return nil }
+        return projects.first { $0.id == id }
+    }
+
+    /// The project the new-design screen is currently aimed at.
+    var draftProjectValue: Project? {
+        guard let draftProject else { return nil }
+        return projects.first { $0.id == draftProject }
+    }
+
+    /// Add the folder as a project and aim the new-design screen at it. A
+    /// folder already added is selected rather than added twice.
+    @discardableResult
+    func addProject(_ url: URL) -> Project {
+        let path = url.standardizedFileURL.path
+        if let existing = projects.first(where: { $0.path == path }) {
+            newDesign(in: existing.id)
+            return existing
+        }
+        let project = Project(name: url.lastPathComponent, path: path)
+        projects.append(project)
+        newDesign(in: project.id)
+        scheduleSave()
+        return project
+    }
+
+    /// The projects in the order they are drawn.
+    var orderedProjects: [Project] {
+        switch projectSort {
+        case .custom:
+            return projects
+        case .name:
+            return projects.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .updated:
+            // A project with no designs has no activity: it keeps its custom
+            // position, after every project that has some.
+            func latest(_ project: Project) -> Date? {
+                designs.filter { $0.projectID == project.id }.map(\.updated).max()
+            }
+            let active = projects.compactMap { project in latest(project).map { (project, $0) } }
+                .sorted { $0.1 > $1.1 }.map(\.0)
+            return active + projects.filter { latest($0) == nil }
+        }
+    }
+
+    /// Drag `dragged` onto `target`: it takes the target's place. Purely a
+    /// display order kept in Athena's own data: no folder is renamed or moved.
+    /// Dragging while a computed sort is on first freezes the order that is
+    /// on screen as the custom one, so the result is what the user saw.
+    func moveProject(_ dragged: Project.ID, onto target: Project.ID) {
+        guard dragged != target else { return }
+        projects = orderedProjects
+        projectSort = .custom
+        guard let from = projects.firstIndex(where: { $0.id == dragged }),
+              let to = projects.firstIndex(where: { $0.id == target }) else { return }
+        projects.move(fromOffsets: IndexSet(integer: from), toOffset: from < to ? to + 1 : to)
+        scheduleSave()
+    }
+
+    func renameProject(_ id: Project.ID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, let i = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[i].name = name
+        scheduleSave()
+    }
+
+    func setExpanded(_ id: Project.ID, _ expanded: Bool) {
+        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[i].expanded = expanded
+        scheduleSave()
+    }
+
+    /// Take the project out of Athena. The folder on disk is never touched.
+    /// Its designs either stay (unfiled) or go with it; a design that is
+    /// running is always kept, since it cannot be deleted mid-run.
+    func removeProject(_ id: Project.ID, deleteDesigns: Bool) {
+        for i in designs.indices where designs[i].projectID == id {
+            // Unfiled when they are being kept, and also when one is running.
+            if !deleteDesigns || busySession == designs[i].id { designs[i].projectID = nil }
+        }
+        if deleteDesigns {
+            designs.removeAll { $0.projectID == id }
+        }
+        if let selection, !designs.contains(where: { $0.id == selection }) { self.selection = nil }
+        if draftProject == id { draftProject = nil }
+        projects.removeAll { $0.id == id }
         scheduleSave()
     }
 
@@ -408,6 +554,8 @@ final class AppModel {
         switch kind {
         case "pipeline_start":
             designs[i].items.append(Item(kind: .run, run: Run()))
+        case "project_export":
+            designs[i].exportDir = e["dir"] as? String
         case "run_meta":
             designs[i].runDir = e["dir"] as? String
             mutateRun(i) { run in
@@ -640,6 +788,7 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(0.8))
             guard let self, !Task.isCancelled else { return }
             Store.save(self.designs.filter { !$0.imported })
+            Store.saveProjects(self.projects)
         }
     }
 
@@ -805,6 +954,19 @@ enum Store {
         guard let data = try? Data(contentsOf: file),
               let designs = try? JSONDecoder().decode([Design].self, from: data) else { return [] }
         return designs
+    }
+
+    private static var projectsFile: URL { folder.appendingPathComponent("projects.json") }
+
+    static func loadProjects() -> [Project] {
+        guard let data = try? Data(contentsOf: projectsFile),
+              let projects = try? JSONDecoder().decode([Project].self, from: data) else { return [] }
+        return projects
+    }
+
+    static func saveProjects(_ projects: [Project]) {
+        guard let data = try? JSONEncoder().encode(projects) else { return }
+        try? data.write(to: projectsFile, options: .atomic)
     }
 
     static func save(_ designs: [Design]) {

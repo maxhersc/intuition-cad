@@ -319,6 +319,14 @@ Two gotchas that bite constantly:
   is `tui.Shell` minus the drawing — the same `set_event_sink` /
   `set_ask_handler` hooks, a worker thread per run, one run at a time. See
   **The Mac app** below.
+- `projects.py` — what a **project folder** gets. A project in the Mac app is a
+  real folder the user picked; after a run the bridge copies the request, the
+  summary, the spec-and-plan and the last render into
+  `<project>/<run id> <request>/`. The per-run logs deliberately STAY in
+  `self_correction_logs/`: `lessons.py` and `ledger.py` read that one tree
+  across every run, and relocating logs per project would silently starve
+  both. A copy that fails is a `notice`, never an exception, since the run has
+  already finished. No model and no Fusion, like `ledger.py`.
 - `gui/` — the SwiftUI app (a SwiftPM package; `gui/build-app.sh` wraps it into
   `Athena.app` and compiles `gui/Resources/AppIcon.icon`, an Icon Composer
   file, with `actool`).
