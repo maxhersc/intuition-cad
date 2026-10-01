@@ -191,37 +191,11 @@ struct SidebarView: View {
         model.searchActive = false
     }
 
-    private var filtered: [Design] {
-        let query = model.search.trimmingCharacters(in: .whitespaces)
-        let sorted = model.designs.sorted { $0.updated > $1.updated }
-        guard !query.isEmpty else { return sorted }
-        return sorted.filter { design in
-            design.name.localizedCaseInsensitiveContains(query)
-                || design.items.contains { $0.kind == .user && $0.text.localizedCaseInsensitiveContains(query) }
-        }
-    }
-
-    private func inProject(_ project: Project) -> [Design] {
-        filtered.filter { !$0.imported && $0.projectID == project.id }
-    }
-
-    /// While searching, only the projects with a match (or a matching name)
-    /// stay on screen; otherwise every project does, even an empty one.
-    private var visibleProjects: [Project] {
-        let query = model.search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return model.orderedProjects }
-        return model.orderedProjects.filter {
-            !inProject($0).isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    private var yours: [Design] {
-        filtered.filter { design in
-            !design.imported && (design.projectID == nil
-                || !model.projects.contains { $0.id == design.projectID })
-        }
-    }
-    private var earlier: [Design] { filtered.filter(\.imported) }
+    private var filtered: [Design] { model.filteredDesigns }
+    private func inProject(_ project: Project) -> [Design] { model.designs(in: project) }
+    private var visibleProjects: [Project] { model.visibleProjects }
+    private var yours: [Design] { model.standaloneDesigns }
+    private var earlier: [Design] { model.earlierDesigns }
 }
 
 /// "Projects", with the add-folder button always in view, a little in from the

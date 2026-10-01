@@ -209,6 +209,8 @@ final class AppModel {
         }
     }
     var selection: Design.ID?
+    /// The sidebar is folded away, leaving only the conversation.
+    var sidebarHidden = false
     /// The sidebar's search box is open, so the message box must not keep the
     /// keyboard focus the search box needs.
     var searchActive = false
@@ -444,6 +446,62 @@ final class AppModel {
                 .sorted { $0.1 > $1.1 }.map(\.0)
             return active + projects.filter { latest($0) == nil }
         }
+    }
+
+    // MARK: What the sidebar shows, top to bottom
+
+    /// The sidebar's search text, trimmed.
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
+
+    /// Every design matching the search, newest first.
+    var filteredDesigns: [Design] {
+        let sorted = designs.sorted { $0.updated > $1.updated }
+        guard !query.isEmpty else { return sorted }
+        return sorted.filter { design in
+            design.name.localizedCaseInsensitiveContains(query)
+                || design.items.contains { $0.kind == .user && $0.text.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    func designs(in project: Project) -> [Design] {
+        filteredDesigns.filter { !$0.imported && $0.projectID == project.id }
+    }
+
+    /// While searching, only the projects with a match (or a matching name)
+    /// stay on screen; otherwise every project does, even an empty one.
+    var visibleProjects: [Project] {
+        guard !query.isEmpty else { return orderedProjects }
+        return orderedProjects.filter {
+            !designs(in: $0).isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Designs that belong to no (known) project.
+    var standaloneDesigns: [Design] {
+        filteredDesigns.filter { design in
+            !design.imported && (design.projectID == nil
+                || !projects.contains { $0.id == design.projectID })
+        }
+    }
+
+    var earlierDesigns: [Design] { filteredDesigns.filter(\.imported) }
+
+    /// The designs in the order their rows are drawn: each open project's, then
+    /// the loose ones, then the earlier runs. A folded project's are not drawn,
+    /// so they are not counted: ⌘1 to ⌘9 reach what is on screen.
+    var sidebarOrder: [Design] {
+        var order: [Design] = []
+        for project in visibleProjects where project.expanded || !query.isEmpty {
+            order += designs(in: project)
+        }
+        return order + standaloneDesigns + earlierDesigns
+    }
+
+    /// Open the nth design (1 is the first row of the sidebar).
+    func selectDesign(number: Int) {
+        let order = sidebarOrder
+        guard order.indices.contains(number - 1) else { return }
+        selection = order[number - 1].id
     }
 
     /// Drag `dragged` onto `target`: it takes the target's place. Purely a
