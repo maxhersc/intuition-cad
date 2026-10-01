@@ -24,7 +24,6 @@ struct SidebarView: View {
     @State private var newName = ""
     @State private var renamingProject: Project.ID?
     @State private var removingProject: Project?
-    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -35,10 +34,9 @@ struct SidebarView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                             .imageScale(.small)
-                        TextField("Search designs", text: $model.search)
-                            .textFieldStyle(.plain)
-                            .focused($searchFocused)
-                            .onExitCommand { endSearch() }
+                        SidebarSearchField(text: $model.search, placeholder: "Search designs",
+                                           onEscape: endSearch)
+                            .frame(height: 20)
                         Button { endSearch() } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                         }
@@ -49,7 +47,7 @@ struct SidebarView: View {
                 } else {
                     NavRow(title: "Search", symbol: "magnifyingglass") {
                         searching = true
-                        searchFocused = true
+                        model.searchActive = true
                     }
                 }
             }
@@ -188,6 +186,7 @@ struct SidebarView: View {
     private func endSearch() {
         model.search = ""
         searching = false
+        model.searchActive = false
     }
 
     private var filtered: [Design] {
@@ -351,6 +350,58 @@ private struct ProjectRow: View {
         Divider()
         Button("Rename…", action: rename)
         Button("Remove…", role: .destructive, action: remove)
+    }
+}
+
+/// The search box. SwiftUI's own text field draws a white background, which is
+/// invisible on the white message box and a plain white rectangle on the grey
+/// sidebar, so this is an AppKit field that draws none. It takes focus as soon
+/// as it appears and gives it up on Escape.
+private struct SidebarSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let onEscape: () -> Void
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 15)
+        field.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 15)])
+        field.isEditable = true
+        field.isSelectable = true
+        field.lineBreakMode = .byTruncatingTail
+        field.stringValue = text
+        // A beat later than the view appearing, so it wins the focus the
+        // message box gives up when the search opens.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { field.window?.makeFirstResponder(field) }
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SidebarSearchField
+        init(_ parent: SidebarSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSTextField { parent.text = field.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            parent.onEscape()
+            return true
+        }
     }
 }
 

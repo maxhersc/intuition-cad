@@ -199,6 +199,9 @@ final class AppModel {
         }
     }
     var selection: Design.ID?
+    /// The sidebar's search box is open, so the message box must not keep the
+    /// keyboard focus the search box needs.
+    var searchActive = false
     /// The project the next design started from the new-design screen goes into.
     var draftProject: Project.ID?
     var search = ""
