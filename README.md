@@ -160,6 +160,11 @@ build, connecting a model key and Fusion, and a first brief. **Help > Welcome
 to Athena** shows it again. `make-dmg.sh` arranges the installer window through
 Finder, so its first run asks for permission to control Finder.
 
+The build needs only the Swift toolchain (the Command Line Tools are enough).
+The app icon is compiled by Xcode's `actool` when Xcode is installed; without
+it the build uses the compiled copy in `gui/Resources/Prebuilt`, so a change to
+`AppIcon.icon` shows up only after a build on a Mac with Xcode.
+
 The build writes this checkout's path and the `python3` on your PATH into the
 app; change either in **Settings > General**. Paste your NVIDIA key in
 **Settings > Models** (it is saved to this checkout's `.env`). If Fusion's

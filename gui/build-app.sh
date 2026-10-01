@@ -28,9 +28,20 @@ cp .build/release/AthenaApp "$APP/Contents/MacOS/Athena"
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
 # The app icon is an Icon Composer bundle; actool compiles it into the asset
 # catalog (Liquid Glass light/dark/tinted variants) plus a fallback .icns.
-xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
-  --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
-  --output-partial-info-plist build/icon-partial.plist >/dev/null
+# actool ships with Xcode, not with the Command Line Tools, so a Mac with only
+# the latter uses the copy compiled the last time someone had it. The icon is
+# an enhancement: a missing actool must never cost the build.
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --output-partial-info-plist build/icon-partial.plist >/dev/null
+  # Keep the fallback current with the icon it was compiled from.
+  cp "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/AppIcon.icns" Resources/Prebuilt/
+else
+  cp Resources/Prebuilt/Assets.car Resources/Prebuilt/AppIcon.icns "$APP/Contents/Resources/"
+  echo "note: Xcode's actool is not installed, so the icon is the prebuilt copy in" >&2
+  echo "      Resources/Prebuilt. A change to AppIcon.icon needs Xcode to show up." >&2
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
