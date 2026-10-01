@@ -41,12 +41,12 @@ struct ConversationView: View {
                 .padding(.bottom, 24)
                 .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity)
-                // Never shorter than the window, with the messages at the
-                // bottom of it. The system draws a separator where the content
-                // starts, so a short conversation hung from the bottom put it
-                // half way down the window; this keeps the content's top at
-                // the window's top, under the title, where that line belongs.
-                .frame(minHeight: viewportHeight, alignment: .bottom)
+                // Never shorter than the window, with the messages starting at
+                // the top of it like a page. The system draws a separator where
+                // the content starts, so content shorter than the window must
+                // still begin at the window's top, under the title. Once it is
+                // taller the view follows the newest message at the bottom.
+                .frame(minHeight: viewportHeight, alignment: .top)
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
             .defaultScrollAnchor(.bottom)
