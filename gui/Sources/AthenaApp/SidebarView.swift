@@ -41,6 +41,7 @@ struct SidebarView: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
+                        .help("Close search")
                     }
                     .font(sidebarFont)
                     .padding(.vertical, 3)
@@ -274,6 +275,7 @@ private struct ProjectRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .help("More actions")
             .opacity(hovering ? 1 : 0)
             Button(action: newDesign) {
                 Image(systemName: "square.and.pencil")

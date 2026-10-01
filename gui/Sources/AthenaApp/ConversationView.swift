@@ -637,6 +637,7 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
+                    .help("Dismiss")
                 }
                 .font(.system(size: 14.5))
             }
@@ -698,6 +699,7 @@ struct Composer: View {
                     // and the + beside it would no longer match. `send()`
                     // ignores an empty draft.
                     .keyboardShortcut(.return, modifiers: .command)
+                    .help("Send (↩)")
                     .accessibilityLabel("Send")
                 }
             }
@@ -811,6 +813,7 @@ struct ContextRing: View {
             ring
         }
         .buttonStyle(.plain)
+        .help("How much of the lead agent's context is used")
         .popover(isPresented: $showing, arrowEdge: .top) {
             ContextReadoutView(readout: readout)
         }

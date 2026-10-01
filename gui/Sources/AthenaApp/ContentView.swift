@@ -160,6 +160,7 @@ struct DesignToolbar: ToolbarContent {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
+                    .help("More actions")
                 }
             }
             .fixedSize()
