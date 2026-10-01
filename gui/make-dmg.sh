@@ -35,6 +35,9 @@ cp build/Athena.app/Contents/Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
 hdiutil create -volname "$VOLUME" -srcfolder "$STAGE" -ov -format UDRW -fs HFS+ "$RW" -quiet
 DEVICE=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | grep -E '^/dev/' | head -1 | awk '{print $1}')
 MOUNT="/Volumes/$VOLUME"
+# A failure below must not leave the working image mounted: the next run
+# would then mount as "Athena 1" and put every path wrong.
+trap '[[ -d "$MOUNT" ]] && hdiutil detach "$MOUNT" -quiet 2>/dev/null; rm -f "$RW"' EXIT
 SetFile -a C "$MOUNT"                 # use .VolumeIcon.icns as the disk's icon
 SetFile -a V "$MOUNT/.background" "$MOUNT/.VolumeIcon.icns"
 
@@ -42,6 +45,12 @@ SetFile -a V "$MOUNT/.background" "$MOUNT/.VolumeIcon.icns"
 # app and Applications on the two pools of light the background draws.
 osascript <<APPLESCRIPT
 tell application "Finder"
+  -- Finder learns of a new volume a moment after it mounts; asking for the
+  -- disk before then fails with "Can't get disk".
+  repeat 40 times
+    if exists disk "$VOLUME" then exit repeat
+    delay 0.25
+  end repeat
   tell disk "$VOLUME"
     open
     set current view of container window to icon view
@@ -63,6 +72,15 @@ tell application "Finder"
   end tell
 end tell
 APPLESCRIPT
+
+# Finder's pass above can take the volume icon away again (seen on macOS 27:
+# the file was in the image before it and gone after), so it is put back and
+# flagged once Finder is done.
+if [[ ! -f "$MOUNT/.VolumeIcon.icns" ]]; then
+  cp build/Athena.app/Contents/Resources/AppIcon.icns "$MOUNT/.VolumeIcon.icns"
+fi
+SetFile -a C "$MOUNT"
+SetFile -a V "$MOUNT/.VolumeIcon.icns"
 
 sync
 hdiutil detach "$DEVICE" -quiet
