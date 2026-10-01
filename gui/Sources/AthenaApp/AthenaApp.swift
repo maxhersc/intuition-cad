@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+/// The size text takes where nothing says otherwise: the system's own 13 pt
+/// default plus 2.
+let baseFont = Font.system(size: 15)
+
 @main
 struct AthenaApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
@@ -17,6 +21,7 @@ struct AthenaApp: App {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
+                .font(baseFont)
                 // Codex is monochrome: ink, greys, and colour only where it
                 // carries meaning (the +/− counts, a failure, a waiting dot).
                 .tint(.primary)
@@ -29,13 +34,14 @@ struct AthenaApp: App {
         }
 
         Window("Pipeline Log", id: "log") {
-            LogView().environment(model)
+            LogView().environment(model).font(baseFont)
         }
         .defaultSize(width: 760, height: 480)
 
         Settings {
             SettingsView()
                 .environment(model)
+                .font(baseFont)
         }
     }
 }

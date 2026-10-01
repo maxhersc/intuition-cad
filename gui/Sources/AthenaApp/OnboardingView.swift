@@ -41,7 +41,7 @@ struct OnboardingView: View {
             }
         }
         .environment(\.colorScheme, .light)
-        .font(.system(size: 14))
+        .font(.system(size: 16))
         .foregroundStyle(Color(white: 0.11))
         .tint(Color(white: 0.11))
     }
@@ -57,7 +57,7 @@ struct OnboardingView: View {
 
     private var footer: some View {
         HStack {
-            Button("Back") { go(step - 1) }
+            Button { go(step - 1) } label: { Text("Back").font(baseFont) }
                 .opacity(step > 0 ? 1 : 0)
                 .disabled(step == 0)
             Spacer()
@@ -71,16 +71,16 @@ struct OnboardingView: View {
             .animation(.smooth, value: step)
             Spacer()
             if step == 0 {
-                Button("Skip") { finish(.skip) }
+                Button { finish(.skip) } label: { Text("Skip").font(baseFont) }
             } else if step < steps - 1 {
-                Button("Continue") { advance() }
+                Button { advance() } label: { Text("Continue").font(baseFont) }
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button("Skip") { finish(.skip) }
+                Button { finish(.skip) } label: { Text("Skip").font(baseFont) }
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .medium))
+        .font(.system(size: 15, weight: .medium))
         .foregroundStyle(Color(white: 0.2))
         .padding(.horizontal, 32)
         .padding(.bottom, 26)
@@ -176,14 +176,14 @@ struct WelcomeScene: View {
                         .blur(radius: i < letters ? 0 : 6)
                 }
             }
-            .font(.system(size: 56, weight: .bold))
+            .font(.system(size: 58, weight: .bold))
             .tracking(-1)
 
             VStack(spacing: 6) {
                 Text("Describe a part in plain English.")
                 Text("Watch it get designed, built and checked in Fusion.")
             }
-            .font(.system(size: 17))
+            .font(.system(size: 19))
             .foregroundStyle(Color(white: 0.28))
             .opacity(showTagline ? 1 : 0)
             .offset(y: showTagline ? 0 : 10)
@@ -193,7 +193,7 @@ struct WelcomeScene: View {
                     Text("Get started")
                     Image(systemName: "arrow.right")
                 }
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 26)
                 .padding(.vertical, 12)
@@ -295,9 +295,9 @@ struct PreviewScene: View {
         VStack(spacing: 22) {
             VStack(spacing: 6) {
                 Text("You describe it. Athena builds it.")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 32, weight: .regular))
                 Text("It plans the part, checks the design, writes it into Fusion, and looks at the result.")
-                    .font(.system(size: 15))
+                    .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
             HStack(alignment: .top, spacing: 18) {
@@ -308,7 +308,7 @@ struct PreviewScene: View {
                 run += 1
             } label: {
                 Label("Play again", systemImage: "arrow.counterclockwise")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 14.5, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color(white: 0.35))
@@ -381,7 +381,7 @@ struct PreviewScene: View {
             }
             .frame(width: 170, height: 170)
             Text(solid ? "Rendered in Fusion" : built > 0 ? "Building…" : "Waiting for a plan")
-                .font(.system(size: 12))
+                .font(.system(size: 14))
                 .foregroundStyle(Color(white: 0.45))
                 .contentTransition(.opacity)
         }
@@ -448,10 +448,10 @@ struct ConnectScene: View {
         VStack(spacing: 22) {
             VStack(spacing: 6) {
                 Text(allSet ? "You're all set." : "Two things, and you're ready.")
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 32, weight: .regular))
                     .contentTransition(.opacity)
                 Text("Athena needs models to think with, and Fusion to build in.")
-                    .font(.system(size: 15))
+                    .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
             HStack(alignment: .top, spacing: 18) {
@@ -470,13 +470,13 @@ struct ConnectScene: View {
                         HStack {
                             Link("Get a key", destination: URL(string: "https://build.nvidia.com")!)
                             Spacer()
-                            Button("Save", action: saveKey)
+                            Button(action: saveKey) { Text("Save").font(baseFont) }
                                 .disabled(!key.hasPrefix("nvapi-"))
                         }
-                        Button("Or run the models on this Mac") { model.switchProvider(local: true) }
+                        Button { model.switchProvider(local: true) } label: { Text("Or run the models on this Mac").font(baseFont) }
                             .buttonStyle(.link)
                         if let message = keyMessage ?? model.providerNotice {
-                            Text(message).font(.system(size: 12)).foregroundStyle(.orange)
+                            Text(message).font(.system(size: 14)).foregroundStyle(.orange)
                         }
                     }
                 }
@@ -488,14 +488,14 @@ struct ConnectScene: View {
                         Step(n: 1, text: "Open Autodesk Fusion with a design open.",
                              done: model.fusion.responded)
                         Step(n: 2, text: "Point Athena's add-in at this app.", done: model.fusion.matches) {
-                            Button("Install") { confirmInstall = true }
+                            Button { confirmInstall = true } label: { Text("Install").font(baseFont) }
                         }
                         Step(n: 3, text: "In Fusion: Utilities › Add-Ins › Athena Action Runner › Run.",
                              done: model.fusion.responded && model.fusion.matches)
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
                             Text("Checking every few seconds…")
-                                .font(.system(size: 12))
+                                .font(.system(size: 14))
                                 .foregroundStyle(Color(white: 0.45))
                         }
                     }
@@ -547,10 +547,10 @@ struct SetupCard<Content: View>: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .symbolEffect(.bounce, value: done)
-                Text(title).font(.system(size: 17, weight: .semibold))
+                Text(title).font(.system(size: 19, weight: .semibold))
                 Spacer()
                 Text(done ? "Done" : "Step \(number)")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(done ? .green : Color(white: 0.45))
             }
             content
@@ -579,7 +579,7 @@ private struct Step<Trailing: View>: View {
             Spacer(minLength: 4)
             if !done { trailing }
         }
-        .font(.system(size: 13))
+        .font(.system(size: 15))
     }
 }
 
@@ -606,11 +606,11 @@ struct StartScene: View {
     var body: some View {
         VStack(spacing: 22) {
             Text("What will you design first?")
-                .font(.system(size: 34, weight: .bold))
+                .font(.system(size: 36, weight: .regular))
             HStack(spacing: 10) {
                 TextField("Describe a part…", text: $brief)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 16))
+                    .font(.system(size: 18))
                     .focused($focused)
                     .onSubmit { if !brief.isEmpty { finish(.brief(brief)) } }
                 Button {
@@ -646,7 +646,7 @@ struct StartScene: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .padding(14)
                         .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
                         .background(.white.opacity(0.8), in: .rect(cornerRadius: 14))
@@ -664,7 +664,7 @@ struct StartScene: View {
                 finish(.demo)
             } label: {
                 Label("Or watch a demo run first — no setup needed", systemImage: "play.circle")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color(white: 0.3))

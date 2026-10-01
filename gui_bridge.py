@@ -22,7 +22,10 @@ Commands (app -> bridge), one object per line:
 
     {"cmd": "hello"}                      -> ready, ledger
     {"cmd": "input", "session": id, "text": str, "image": path|null,
-     "history": [...], "demo": bool}      -> a run (or a chat reply)
+     "history": [...], "demo": bool,
+     "project": path|null}                -> a run (or a chat reply); with a
+                                             project, its results are also
+                                             copied into that folder
     {"cmd": "answer", "text": str}        -> unblocks a clarifying question
     {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
     {"cmd": "provider", "which": "cloud"|"local"}
@@ -32,7 +35,7 @@ Commands (app -> bridge), one object per line:
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `finished`, `failed`, `provider`, `notice`. A `stage` event gains a
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `notice`. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
@@ -70,6 +73,7 @@ import keepawake  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
+import projects  # noqa: E402
 import providers  # noqa: E402
 import tui  # noqa: E402 — for its stage names and the scripted demo
 
@@ -95,6 +99,10 @@ class Bridge:
         self.keep_awake = True
         self.keeper = keepawake.Keeper()
         self._timeline: int | None = None
+        #: The run folders this turn created, and the project folder (if any)
+        #: their results are copied into once the turn is over.
+        self._run_dirs: list[Path] = []
+        self._project: str | None = None
 
     # ── output ───────────────────────────────────────────────────────────
 
@@ -225,10 +233,12 @@ class Bridge:
                 self.awaiting = False
 
     def _run(self, session: str, text: str, image: str | None,
-             history: list, demo: bool) -> None:
+             history: list, demo: bool, project: str | None = None) -> None:
         llm.reset_cancel()
         llm.reset_tokens()
         self._timeline = None
+        self._run_dirs = []
+        self._project = project
         if self.keep_awake:
             result = self.keeper.start()
             if not result.active:
@@ -266,6 +276,7 @@ class Bridge:
             # In the finally for the reason tui.Shell gives: a run that died
             # on an error must not leave the machine awake as its legacy.
             self.keeper.stop()
+            self._export_to_project(session)
             self.session = None
             self.worker = None
             self.send("run_state", state="idle", session=session)
@@ -276,10 +287,31 @@ class Bridge:
 
         def create(user_prompt: str) -> Path:
             run_dir = original(user_prompt)
+            self._run_dirs.append(run_dir)
             self.send("run_meta", session=self.session, run=run_dir.name,
                       dir=str(run_dir))
             return run_dir
         llm.create_run_log_dir = create
+
+    def _export_to_project(self, session: str) -> None:
+        """Copy this turn's results into the project folder, when there is one.
+
+        Runs in `_run`'s `finally`, so it also covers a stopped or failed run:
+        what a cancelled run got as far as is still worth having. Reported
+        rather than raised, for the reason `projects` gives.
+        """
+        if not self._project:
+            return
+        for run_dir in self._run_dirs:
+            try:
+                saved = projects.export_run(run_dir, self._project)
+            except projects.ProjectError as exc:
+                self.send("notice", session=session, text=str(exc))
+            except Exception as exc:  # noqa: BLE001 — a copy must not end the turn
+                self.send("notice", session=session,
+                          text=f"Could not save this run to the project folder: {exc}")
+            else:
+                self.send("project_export", session=session, dir=str(saved))
 
     # ── commands ─────────────────────────────────────────────────────────
 
@@ -330,6 +362,8 @@ class Bridge:
         history = cmd.get("history")
         if not isinstance(history, list):
             history = []
+        project = cmd.get("project")
+        project = project if isinstance(project, str) and project else None
         self.session = session
         with self._answer_ready:
             self.answers.clear()
@@ -337,7 +371,7 @@ class Bridge:
         self.worker = threading.Thread(
             target=self._run, daemon=True,
             args=(session, str(cmd.get("text", "")), cmd.get("image"),
-                  history, bool(cmd.get("demo"))))
+                  history, bool(cmd.get("demo")), project))
         self.worker.start()
 
     def switch_provider(self, which: str) -> None:

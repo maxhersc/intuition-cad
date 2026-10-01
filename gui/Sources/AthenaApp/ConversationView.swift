@@ -2,9 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The reading size for the conversation column. A notch above the macOS
-/// 13 pt default, because this column is read like a document.
+/// The reading size for the conversation column. Measured against Codex's own
+/// window: its prose is about 14 pt, while its sidebar and message box are 15.
 let readingFont = Font.system(size: 14)
+
+/// How wide the conversation column and the message bar get. Wide, like Codex.
+let columnWidth: CGFloat = 1180
 
 /// The neutral card surface Codex uses for everything that is not prose.
 struct CardBackground: ViewModifier {
@@ -34,7 +37,7 @@ struct ConversationView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 16)
                 .padding(.bottom, 24)
-                .frame(maxWidth: 760)
+                .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
@@ -50,7 +53,7 @@ struct ConversationView: View {
             .padding(.horizontal, 28)
             .padding(.top, 8)
             .padding(.bottom, 18)
-            .frame(maxWidth: 760)
+            .frame(maxWidth: columnWidth)
             .frame(maxWidth: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
         }
@@ -163,7 +166,7 @@ struct ErrorCard: View {
                 Text("The run stopped with an error").fontWeight(.medium)
             }
             Text(message)
-                .font(.system(size: 13))
+                .font(.system(size: 15))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .lineLimit(expanded ? nil : 4)
@@ -192,7 +195,7 @@ struct LogCard: View {
                     Text("Run summary").fontWeight(.medium)
                     Spacer()
                     Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
@@ -204,7 +207,7 @@ struct LogCard: View {
             if expanded {
                 Divider()
                 Text(text)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 14, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
@@ -241,7 +244,7 @@ struct RenderCard: View {
                         }
                 }
                 Text("Latest render from Fusion · double-click to open")
-                    .font(.caption)
+                    .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
             }
@@ -363,7 +366,7 @@ struct StageRow: View {
             Color.clear.frame(width: 10)
         } else {
             Image(systemName: "chevron.down")
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(expanded ? 180 : 0))
                 .frame(width: 10)
@@ -407,7 +410,7 @@ struct DetailRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 glyph.frame(width: 16, alignment: .trailing)
                 if !detail.label.isEmpty {
-                    Text(detail.label).font(.system(size: 13, weight: .medium))
+                    Text(detail.label).font(.system(size: 15, weight: .medium))
                 }
                 Text(detail.text)
                     .foregroundStyle(detail.mark == .failed ? .primary : .secondary)
@@ -417,7 +420,7 @@ struct DetailRow: View {
                         showCode.toggle()
                     } label: {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
-                            .font(.caption)
+                            .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
@@ -427,7 +430,7 @@ struct DetailRow: View {
             if showCode, let code = detail.code {
                 ScrollView(.horizontal) {
                     Text(code)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(.system(size: 13.5, design: .monospaced))
                         .textSelection(.enabled)
                         .padding(10)
                 }
@@ -494,7 +497,7 @@ struct StatusBanner: View {
                 Spacer(minLength: 8)
                 actions
             }
-            .font(.system(size: 13))
+            .font(.system(size: 15))
             .padding(12)
             .card()
             .confirmationDialog("Point Fusion's add-in at this folder?", isPresented: $confirmInstall) {
@@ -551,15 +554,15 @@ struct StatusBanner: View {
     @ViewBuilder private var actions: some View {
         switch problem?.kind {
         case .bridge:
-            Button("Show Log") { openWindow(id: "log") }
-            Button("Restart") { model.startBridge() }
+            Button { openWindow(id: "log") } label: { Text("Show Log").font(baseFont) }
+            Button { model.startBridge() } label: { Text("Restart").font(baseFont) }
         case .key:
-            Button("Try the Demo") { model.runDemo() }
-            Button("Open Settings") { openSettings() }
+            Button { model.runDemo() } label: { Text("Try the Demo").font(baseFont) }
+            Button { openSettings() } label: { Text("Open Settings").font(baseFont) }
         case .addinElsewhere, .addinMissing:
-            Button("Point It Here…") { confirmInstall = true }
+            Button { confirmInstall = true } label: { Text("Point It Here…").font(baseFont) }
         case .fusionSilent:
-            Button("Check Again") { model.refreshStatus() }
+            Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
         case nil:
             EmptyView()
         }
@@ -574,7 +577,7 @@ struct StatusBanner: View {
 struct Composer: View {
     @Environment(AppModel.self) private var model
     let placeholder: String
-    var minLines = 2
+    var minLines = 1
     @State private var draft = ""
     @State private var choosingPhoto = false
     @FocusState private var focused: Bool
@@ -593,15 +596,18 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.tertiary)
                 }
-                .font(.system(size: 12.5))
+                .font(.system(size: 14.5))
             }
             if let photo = model.currentAttachment {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(readingFont)
+                .font(baseFont)
                 .lineLimit(minLines...10)
+                // About a line and a third tall at rest (15 pt text is ~18 pt
+                // a line), so the box is not cramped but not two lines either.
+                .frame(minHeight: 24, alignment: .topLeading)
                 .focused($focused)
                 .onSubmit(send)
                 .disabled(isWorking)
@@ -664,6 +670,10 @@ struct Composer: View {
             return true
         }
         .onAppear { focused = true }
+        // A disabled field gives up focus and nothing hands it back, so after
+        // a run (or a question from Athena) there was no caret until a click.
+        .onChange(of: isWorking) { _, working in if !working { focused = true } }
+        .onChange(of: model.selection) { focused = true }
     }
 
     /// This design is running and not waiting on the user.
@@ -701,7 +711,7 @@ struct AttachmentChip: View {
             .buttonStyle(.plain)
             .help("Remove the reference photo")
         }
-        .font(.system(size: 12.5))
+        .font(.system(size: 14.5))
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
@@ -726,7 +736,7 @@ struct ProviderMenu: View {
             }
         } label: {
             HStack(spacing: 3) {
-                Text(model.providerName == "local" ? "Local" : "Cloud")
+                Text(model.providerName == "local" ? "Local" : "Cloud").font(baseFont)
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
         }
@@ -743,48 +753,32 @@ extension Notification.Name {
 
 // MARK: - Empty state
 
-/// "What will you design?" — a centred title and the composer, like Codex's
-/// new-chat screen, with a few briefs to start from underneath.
+/// "What should we build?" — a centred title with the composer pinned to the
+/// bottom of the window, the same place it sits once a design is open.
 struct NewDesignView: View {
     @Environment(AppModel.self) private var model
-    private let examples = [
-        "A coffee mug my father can hold — he has arthritis",
-        "A hinged box for earrings, 3D printed",
-        "Three meshing spur gears on a base plate",
-    ]
+
+    /// "What should we build in Brackets?" once a project is selected.
+    private var heading: String {
+        guard let project = model.draftProjectValue else { return "What should we build?" }
+        return "What should we build in \(project.name)?"
+    }
 
     var body: some View {
-        VStack(spacing: 22) {
-            Spacer()
-            Text("What will you design?")
-                .font(.system(size: 28, weight: .semibold))
-            StatusBanner()
-            Composer(placeholder: "Describe a part, or attach a photo of one", minLines: 3)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(examples, id: \.self) { example in
-                    Divider()
-                    Button {
-                        model.send(example)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "arrow.turn.down.right").foregroundStyle(.tertiary)
-                            Text(example)
-                            Spacer()
-                        }
-                        .contentShape(.rect)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 14)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+        Text(heading)
+            .multilineTextAlignment(.center)
+            .font(.system(size: 30, weight: .regular))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 10) {
+                    StatusBanner()
+                    Composer(placeholder: "Describe a part in plain English, or add a photo to copy")
                 }
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 18)
+                .frame(maxWidth: columnWidth)
+                .frame(maxWidth: .infinity)
             }
-            .font(readingFont)
-            Spacer()
-            Spacer()
-        }
-        .padding(.horizontal, 28)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
     }
 }
