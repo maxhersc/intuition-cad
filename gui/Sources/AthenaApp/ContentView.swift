@@ -43,14 +43,19 @@ struct ContentView: View {
                 // the clicks.
                 .toolbar(removing: .sidebarToggle)
                 .toolbar {
-                    ToolbarSpacer(.flexible)
-                    ToolbarItem {
-                        // 15.5 pt in from the toolbar's edge puts its centre over
-                        // the folder button below, whose left edge is the ages'.
-                        SidebarToggle(columns: $columns)
-                            .padding(.trailing, 15.5)
+                    // Only while the sidebar is open: hidden, this item would be
+                    // pushed into the "more toolbar items" overflow instead.
+                    if columns != .detailOnly {
+                        ToolbarSpacer(.flexible)
+                        ToolbarItem {
+                            // 15.5 pt in from the toolbar's edge puts its centre
+                            // over the folder button below, whose left edge is
+                            // the ages'.
+                            SidebarToggle(columns: $columns)
+                                .padding(.trailing, 15.5)
+                        }
+                        .sharedBackgroundVisibility(.hidden)
                     }
-                    .sharedBackgroundVisibility(.hidden)
                 }
         } detail: {
             Group {
@@ -63,10 +68,16 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .textBackgroundColor))
             .toolbar(removing: .title)
-            // No toggle here: the sidebar's own toolbar item stays in the
-            // title bar when the sidebar is hidden, so a second one here
-            // drew two icons side by side.
             .toolbar {
+                // With the sidebar hidden its own toggle goes with it, so the
+                // title bar carries one, between the traffic lights and the
+                // design's name, until the sidebar is shown again.
+                if columns == .detailOnly {
+                    ToolbarItem(placement: .navigation) {
+                        SidebarToggle(columns: $columns)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
                 DesignToolbar()
             }
         }
