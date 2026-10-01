@@ -41,12 +41,12 @@ struct ConversationView: View {
                 .padding(.bottom, 24)
                 .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity)
-                // Never shorter than the window, with the messages at the
-                // bottom of it. The system draws a separator where the content
-                // starts, so a short conversation hung from the bottom put it
-                // half way down the window; this keeps the content's top at
-                // the window's top, under the title, where that line belongs.
-                .frame(minHeight: viewportHeight, alignment: .bottom)
+                // Never shorter than the window, with the messages starting at
+                // the top of it like a page. The system draws a separator where
+                // the content starts, so content shorter than the window must
+                // still begin at the window's top, under the title. Once it is
+                // taller the view follows the newest message at the bottom.
+                .frame(minHeight: viewportHeight, alignment: .top)
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
             .defaultScrollAnchor(.bottom)
@@ -645,9 +645,9 @@ struct Composer: View {
             }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(baseFont)
+                .font(.system(size: 17))
                 .lineLimit(minLines...10)
-                // About a line and a third tall at rest (15 pt text is ~18 pt
+                // About a line and a quarter tall at rest (17 pt text is ~20 pt
                 // a line), so the box is not cramped but not two lines either.
                 .frame(minHeight: 24, alignment: .topLeading)
                 .focused($focused)
@@ -658,17 +658,23 @@ struct Composer: View {
                 Button {
                     choosingPhoto = true
                 } label: {
+                    // Drawn like the send button, in the grey it has when the box
+                    // is empty: send is then the one control that lights up.
                     Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .textBackgroundColor))
+                        .frame(width: 28, height: 28)
+                        .background(.tertiary, in: .circle)
                 }
                 .help("Attach a reference photo (⇧⌘A)")
                 .accessibilityLabel("Attach reference photo")
 
                 Spacer()
 
-                // The gap to the send button is the 16 pt the send button sits
-                // in from the card's edge: the row's 14 plus 2.
+                // The gap to the send button is the 10 pt the send button sits
+                // in from the card's edge: the row's 14 less 4.
                 ContextRing(design: model.selected)
-                    .padding(.trailing, 2)
+                    .padding(.trailing, -4)
 
                 if isWorking {
                     Button(action: model.stop) {
@@ -688,13 +694,19 @@ struct Composer: View {
                             .frame(width: 28, height: 28)
                             .background(draft.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary), in: .circle)
                     }
-                    .disabled(draft.isEmpty)
+                    // Not `.disabled`: that dims the whole button a second time,
+                    // and the + beside it would no longer match. `send()`
+                    // ignores an empty draft.
                     .keyboardShortcut(.return, modifiers: .command)
                     .accessibilityLabel("Send")
                 }
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            // The text keeps its 16 pt; the buttons sit 10 pt in from the
+            // left and right edges, as they do from the bottom, so each
+            // corner button is the same distance from both edges it nears.
+            .padding(.horizontal, -6)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -868,13 +880,8 @@ struct ContextReadoutView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Lead agent").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(readout.percent) of context used")
-                    .font(.system(size: 17, weight: .semibold))
-                Text(readout.window)
-                    .foregroundStyle(.secondary)
-            }
+            Text("\(readout.percent) of context used")
+                .font(.system(size: 17, weight: .semibold))
             Divider()
             HStack {
                 Text("Total used")
