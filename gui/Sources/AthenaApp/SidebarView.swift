@@ -34,6 +34,7 @@ struct SidebarView: View {
                 if searching {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            .imageScale(.small)
                         TextField("Search designs", text: $model.search)
                             .textFieldStyle(.plain)
                             .focused($searchFocused)
@@ -362,6 +363,9 @@ private struct NavRow: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(sidebarFont)
+                // A step below the sidebar's usual icon size, so they sit
+                // lighter beside the text.
+                .imageScale(.small)
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
