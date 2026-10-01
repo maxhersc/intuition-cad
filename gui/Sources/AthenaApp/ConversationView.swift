@@ -694,7 +694,9 @@ struct Composer: View {
                             .frame(width: 28, height: 28)
                             .background(draft.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary), in: .circle)
                     }
-                    .disabled(draft.isEmpty)
+                    // Not `.disabled`: that dims the whole button a second time,
+                    // and the + beside it would no longer match. `send()`
+                    // ignores an empty draft.
                     .keyboardShortcut(.return, modifiers: .command)
                     .accessibilityLabel("Send")
                 }
