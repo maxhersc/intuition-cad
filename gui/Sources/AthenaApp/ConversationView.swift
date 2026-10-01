@@ -23,6 +23,8 @@ extension View {
 struct ConversationView: View {
     @Environment(AppModel.self) private var model
     let design: Design
+    /// How tall the scroll view is, so the conversation can fill it.
+    @State private var viewportHeight: CGFloat = 0
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -39,11 +41,23 @@ struct ConversationView: View {
                 .padding(.bottom, 24)
                 .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity)
+                // Never shorter than the window, with the messages at the
+                // bottom of it. The system draws a separator where the content
+                // starts, so a short conversation hung from the bottom put it
+                // half way down the window; this keeps the content's top at
+                // the window's top, under the title, where that line belongs.
+                .frame(minHeight: viewportHeight, alignment: .bottom)
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
             .defaultScrollAnchor(.bottom)
             .onChange(of: design.items.count) {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
+        }
+
+        // The line between the title and the chat.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Divider()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
@@ -196,26 +210,52 @@ struct LogCard: View {
                 HStack {
                     Text("Run summary").fontWeight(.medium)
                     Spacer()
-                    Image(systemName: "chevron.down")
+                    // Points right when closed and turns to point down when open.
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .contentShape(.rect)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
             .buttonStyle(.plain)
-            if expanded {
-                Divider()
-                Text(text)
-                    .font(.system(size: 14, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
+            Collapsible(expanded: expanded) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Text(text)
+                        .font(.system(size: 14, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                }
             }
         }
         .card()
+    }
+}
+
+/// A section that opens and closes by animating its HEIGHT, clipped to it, so
+/// what is inside can never draw over the row below while it moves. An
+/// inserted view appears at its full size at once while its neighbours slide
+/// to make room, which is what let a stage's details overlap the next stage.
+/// The content is kept laid out at its natural height (to measure it) and
+/// hidden from clicks and accessibility while closed.
+struct Collapsible<Content: View>: View {
+    let expanded: Bool
+    @ViewBuilder var content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+            .frame(height: expanded ? height : 0, alignment: .top)
+            .clipped()
+            .opacity(expanded ? 1 : 0)
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
     }
 }
 
@@ -342,7 +382,7 @@ struct StageRow: View {
             .contentShape(.rect)
             .onTapGesture { if !stage.details.isEmpty { withAnimation(.snappy) { expanded.toggle() } } }
 
-            if expanded {
+            Collapsible(expanded: expanded) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(stage.details) { detail in
                         DetailRow(detail: detail)
@@ -352,7 +392,6 @@ struct StageRow: View {
                 .padding(.trailing, 14)
                 .padding(.top, 2)
                 .padding(.bottom, 10)
-                .transition(.opacity)
             }
         }
         .accessibilityElement(children: .combine)
@@ -367,10 +406,11 @@ struct StageRow: View {
         if stage.details.isEmpty {
             Color.clear.frame(width: 10)
         } else {
-            Image(systemName: "chevron.down")
+            // Points right when closed and turns to point down when open.
+            Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(expanded ? 180 : 0))
+                .rotationEffect(.degrees(expanded ? 90 : 0))
                 .frame(width: 10)
         }
     }
@@ -625,6 +665,11 @@ struct Composer: View {
 
                 Spacer()
 
+                // The gap to the send button is the 16 pt the send button sits
+                // in from the card's edge: the row's 14 plus 2.
+                ContextRing(design: model.selected)
+                    .padding(.trailing, 2)
+
                 if isWorking {
                     Button(action: model.stop) {
                         Image(systemName: "stop.fill")
@@ -717,6 +762,135 @@ struct AttachmentChip: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+    }
+}
+
+/// How full the lead agent's context window is, as a ring the size of the send
+/// button: a faint track with an arc over it that starts at the top and runs
+/// clockwise. Neutral while there is room, orange from three quarters full and
+/// red from nine tenths, when the lead is about to lose the start of the
+/// conversation. Hover for the numbers.
+struct ContextRing: View {
+    /// The design the ring is for, or nil on the new-design screen, where the
+    /// lead has not been called and the ring is empty.
+    let design: Design?
+
+    /// The ring's thickness. The stroke is inset by half of it, so changing this
+    /// grows or shrinks the ring inward and its outer diameter stays 28 pt.
+    static let lineWidth: CGFloat = 3
+
+    /// The window to measure against until the lead reports its own.
+    static let defaultWindow = 128_000
+
+    private var used: Int { design?.contextUsed ?? 0 }
+    private var window: Int { design?.contextWindow ?? Self.defaultWindow }
+    private var fraction: Double { window > 0 ? min(1, Double(used) / Double(window)) : 0 }
+
+    private var tint: Color {
+        fraction >= 0.9 ? .red : fraction >= 0.75 ? .orange : Color.primary.opacity(0.55)
+    }
+
+    @State private var showing = false
+
+    var body: some View {
+        Button {
+            showing.toggle()
+        } label: {
+            ring
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showing, arrowEdge: .top) {
+            ContextReadoutView(readout: readout)
+        }
+        .accessibilityLabel("Context window")
+        .accessibilityValue(readout.spoken)
+        .accessibilityHint("Shows the lead agent's token use")
+    }
+
+    private var ring: some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: Self.lineWidth)
+            // A sliver is drawn for any use at all, so a lead that has been
+            // called never looks like one that has not.
+            Circle()
+                .trim(from: 0, to: used > 0 ? max(fraction, 0.02) : 0)
+                .stroke(tint, style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        // The stroke is centred on the circle's edge, so inset by half of it to
+        // keep the ring's outer diameter at the send button's 28 pt: a thicker
+        // ring therefore grows inward, not outward.
+        .padding(Self.lineWidth / 2)
+        .frame(width: 28, height: 28)
+        .contentShape(.circle)
+    }
+
+    /// What the pop-up says; a plain value so the tests can read it.
+    var readout: ContextReadout { ContextReadout(design: design) }
+
+    /// 1783 -> "1.8k", 128000 -> "128k".
+    static func tokens(_ n: Int) -> String {
+        guard n >= 1000 else { return "\(n)" }
+        let k = Double(n) / 1000
+        return k >= 100 ? "\(Int(k.rounded()))k" : String(format: "%.1fk", k)
+    }
+}
+
+/// The words in the context pop-up: how full the lead's window is, and what the
+/// lead has spent on this design in all.
+struct ContextReadout {
+    let percent: String        // "23%", "<1%", or "0%"
+    let window: String         // "30.0k of 128k tokens"
+    let total: String          // "87.2k tokens"
+    let estimated: Bool
+    let isEmpty: Bool
+
+    init(design: Design?) {
+        let used = design?.contextUsed ?? 0
+        let window = design?.contextWindow ?? ContextRing.defaultWindow
+        let fraction = window > 0 ? min(1, Double(used) / Double(window)) : 0
+        isEmpty = used == 0
+        percent = used == 0 ? "0%" : fraction < 0.01 ? "<1%" : "\(Int((fraction * 100).rounded()))%"
+        self.window = "\(ContextRing.tokens(used)) of \(ContextRing.tokens(window)) tokens"
+        total = "\(ContextRing.tokens(design?.leadTokens ?? 0)) tokens"
+        estimated = design?.contextEstimated == true
+    }
+
+    /// One sentence for VoiceOver.
+    var spoken: String {
+        isEmpty ? "Empty" : "\(percent) full, \(window), \(total) in total"
+    }
+}
+
+/// The small pop-up behind the ring: both numbers in one place.
+struct ContextReadoutView: View {
+    let readout: ContextReadout
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Lead agent").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(readout.percent) of context used")
+                    .font(.system(size: 17, weight: .semibold))
+                Text(readout.window)
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack {
+                Text("Total used")
+                Spacer(minLength: 24)
+                Text(readout.total).monospacedDigit()
+            }
+            if readout.estimated {
+                Text("Estimated: the model did not report its own count.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.system(size: 14))
+        .padding(16)
+        .frame(width: 230)
     }
 }
 

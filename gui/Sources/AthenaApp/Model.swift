@@ -159,6 +159,16 @@ struct Design: Identifiable, Codable, Hashable {
     /// The project this design belongs to. Optional (with the folder below) so
     /// designs saved before projects existed still decode.
     var projectID: Project.ID?
+    /// How full the lead agent's context window was after its latest call: the
+    /// tokens it held, and how many the window takes. Optional so designs saved
+    /// before the ring existed still decode; `contextEstimated` is true when the
+    /// count was worked out from the prompt rather than reported by the API.
+    var contextUsed: Int?
+    var contextWindow: Int?
+    var contextEstimated: Bool?
+    /// Every token the lead has spent on this design, summed over its calls. Each
+    /// `context` event reports one call's total, so this is their running sum.
+    var leadTokens: Int?
     /// The folder the last run's results were copied into, inside the project.
     var exportDir: String?
 
@@ -242,7 +252,6 @@ final class AppModel {
         guard live else { return }
         designs = Store.load()
         projects = Store.loadProjects()
-        projectSort = ProjectSort(rawValue: UserDefaults.standard.string(forKey: "projectSort") ?? "") ?? .custom
         startBridge()
     }
 
@@ -548,6 +557,11 @@ final class AppModel {
         switch kind {
         case "pipeline_start":
             designs[i].items.append(Item(kind: .run, run: Run()))
+        case "context":
+            designs[i].contextUsed = e["used"] as? Int
+            designs[i].contextWindow = e["window"] as? Int
+            designs[i].contextEstimated = e["estimated"] as? Bool
+            designs[i].leadTokens = (designs[i].leadTokens ?? 0) + (e["used"] as? Int ?? 0)
         case "project_export":
             designs[i].exportDir = e["dir"] as? String
         case "run_meta":

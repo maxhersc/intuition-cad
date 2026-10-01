@@ -552,6 +552,9 @@ class Renderer:
     def handle(self, ev: dict) -> None:
         getattr(self, f"_on_{ev.get('kind', '')}", self._on_unknown)(ev)
 
+    def _on_context(self, ev: dict) -> None:
+        pass        # a gauge for the Mac app; the terminal has no place for it
+
     def _on_unknown(self, ev: dict) -> None:
         # test_contracts pins every emitted kind to a handler, so reaching here
         # means a kind was added without it. Surfacing it beats vanishing.
