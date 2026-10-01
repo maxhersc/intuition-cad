@@ -336,3 +336,17 @@ now changed, each behind its own tests and mutation-checked:
    lives in `sessions/<id>.json` (`session.save_current`), which also means a
    note made before the first run survives a restart. A session file in the
    earlier pointer-only shape still loads, through the run it names.
+
+## 9. Hardening after merge
+
+- **Session files are written atomically**: a temp file in the same
+  directory, fsynced, then `os.replace`. A crash part way through leaves the
+  previous file intact. A truncated, empty, non-UTF-8 or wrongly typed file
+  loads as no saved session instead of raising.
+- **The lead's design block has a budget** (`LEAD_DESIGN_BLOCK_CHARS`, 3400)
+  and no longer lists the plan's steps, so it does not grow with the plan.
+  The worst case, every field filled, measures 3,138 characters.
+- **Research facts reach the lead with their labels.** Before this, the lead
+  saw research only in the turn it asked, as one outcome line that named the
+  verified facts and summarised the rest. `inspect` returns the document's
+  state and says nothing about research.

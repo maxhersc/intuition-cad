@@ -391,6 +391,136 @@ finally:
     llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = real_paths
 
 
+section("the design block does not grow with the plan's steps")
+
+
+def _planned(n_steps: int, n_params: int = 6) -> S.DesignSession:
+    """A built, gated session whose plan has *n_steps* steps. Nothing else
+    differs between two of these with the same *n_params*."""
+    plan = {"design_intent": {"archetype": "Jewellery box", "key_move": "a lid on a pin hinge",
+                              "signature": "a 2 mm finger notch in the lid front"},
+            "parameters": [{"name": f"param_{i}", "value_mm": 10 + i} for i in range(n_params)],
+            "steps": [f"{i + 1}. [extrude_rectangle] build the piece numbered {i + 1}, "
+                      f"standing from z=0, as a solid 'Piece{i + 1}'" for i in range(n_steps)]}
+    sess = S.DesignSession(id=f"size-{n_steps}-{n_params}", brief="a small hinged box",
+                           requirements={"part": "hinged box",
+                                         "dimensions_mm": {"length": 80, "width": 60, "height": 45}},
+                           plan=plan, snapshot={"bodies": ["Base", "Lid"], "parameters": {},
+                                                "timeline": n_steps},
+                           sync="match", stage="finished", ended="completed")
+    sess.gated = pipeline._plan_substance(plan)
+    return sess
+
+
+small, large, huge = _planned(3), _planned(30), _planned(300)
+b3 = pipeline._lead_design_block(small, None)
+b30 = pipeline._lead_design_block(large, None)
+b300 = pipeline._lead_design_block(huge, None)
+check("a 30-step plan's block is no longer than a 3-step one's, bar the count's digits",
+      0 <= len(b30) - len(b3) <= 1, f"{len(b3)} -> {len(b30)}")
+check("  nor is a 300-step one's", 0 <= len(b300) - len(b3) <= 2, f"{len(b3)} -> {len(b300)}")
+check("  and no step's text is in it",
+      "build the piece numbered" not in b30 and "Piece1" not in b30)
+check("  it still says how many steps, and that the gate checked them",
+      "plan: 30 step(s), checked by the design gate" in b30)
+check("  and the form in a line", "form: archetype Jewellery box" in b30)
+p3 = pipeline._lead_prompt("hi", [], small, None, [], 1)
+p30 = pipeline._lead_prompt("hi", [], large, None, [], 1)
+check("the whole lead prompt does not grow with the steps either",
+      0 <= len(p30) - len(p3) <= 1, f"{len(p3)} -> {len(p30)}")
+check("  realistic parameter growth stays inside the budget too",
+      len(pipeline._lead_design_block(_planned(30, n_params=60), None))
+      <= pipeline.LEAD_DESIGN_BLOCK_CHARS)
+
+section("the design block has a budget, and the worst case is inside it")
+LONG = "x" * 5000
+worst = S.DesignSession(
+    id="worst", brief=LONG,
+    requirements={"part": LONG, "dimensions_mm": {f"dimension_{i}_{LONG[:40]}": LONG
+                                                  for i in range(50)}},
+    plan={"design_intent": {"archetype": LONG, "key_move": LONG, "signature": LONG},
+          "parameters": [{"name": f"p{i}_{LONG[:60]}", "value_mm": i} for i in range(200)],
+          "steps": [LONG] * 400},
+    materials_plan={"material": LONG},
+    research={"subject": LONG,
+              "facts": [{"field": LONG, "value": LONG, "status": status}
+                        for status in ("RECALLED", "VERIFIED", "OBSERVED", "MISQUOTED",
+                                       "UNSUPPORTED") * 10]},
+    research_requests=[[LONG, LONG]] * 10,
+    reference_image="/tmp/photo.png",
+    build_outcome={"ended": LONG, "scripts_run": 10 ** 9, "failures": 10 ** 9,
+                   "final_error": LONG},
+    snapshot={"bodies": ["B"], "parameters": {}, "timeline": 1},
+    sync=LONG, sync_detail=LONG, document=LONG, stage=LONG, ended=LONG)
+for i in range(40):
+    worst.add_note(LONG)
+wb = pipeline._lead_design_block(worst, Path("/tmp/photo.png"))
+check(f"every field at its worst is inside LEAD_DESIGN_BLOCK_CHARS "
+      f"({pipeline.LEAD_DESIGN_BLOCK_CHARS})",
+      len(wb) <= pipeline.LEAD_DESIGN_BLOCK_CHARS, f"{len(wb)} chars")
+check("  the budget is not slack: the worst case uses most of it",
+      len(wb) >= 0.8 * pipeline.LEAD_DESIGN_BLOCK_CHARS, f"{len(wb)} chars")
+check("  and nothing was cut off the end — the notes and the photo are there",
+      wb.rstrip().endswith("every run will use it.") and "notes agreed" in wb)
+check("  no line is longer than the longest clip",
+      max(len(line) for line in wb.splitlines()) <= 260,
+      max(len(line) for line in wb.splitlines()))
+
+section("research facts keep their labels where the lead can see them")
+found = S.DesignSession(id="labels", brief="a bracket for a Raspberry Pi 5",
+                        requirements={"part": "bracket"},
+                        research={"subject": "Raspberry Pi 5", "facts": [
+                            {"field": "hole spacing", "value": "58 x 49 mm", "status": "RECALLED"},
+                            {"field": "board", "value": "85 x 56 mm", "status": "VERIFIED"},
+                            {"field": "colour", "value": "green board", "status": "OBSERVED"},
+                            {"field": "thickness", "value": "1.4 mm", "status": "MISQUOTED"},
+                            {"field": "weight", "value": "46 g", "status": "UNSUPPORTED"},
+                            {"field": "ports", "value": "2x USB 3", "status": "VERIFIED"}]},
+                        research_requests=[["mounting hole size?", "nothing VERIFIED — guesses"]])
+lb = pipeline._lead_design_block(found, None)
+check("a VERIFIED fact carries its label", "[VERIFIED] board = 85 x 56 mm" in lb, lb)
+check("  an OBSERVED one too", "[OBSERVED] colour = green board" in lb)
+check("  and a guess is labelled as one", "[UNSUPPORTED] weight = 46 g" in lb)
+check("  checked facts come first, guesses last",
+      lb.index("[VERIFIED] board") < lb.index("[OBSERVED]") < lb.index("[UNSUPPORTED]"))
+check("  past the cap the guesses are the ones left out, and they are counted",
+      "(+2 more)" in lb and "58 x 49" not in lb and "1.4 mm" not in lb)
+recalled_only = S.DesignSession(id="recalled", requirements={"part": "x"}, research={
+    "facts": [{"field": "hole spacing", "value": "58 x 49 mm", "status": "RECALLED"}]})
+check("a recalled number is never shown without its label",
+      "[RECALLED] hole spacing = 58 x 49 mm"
+      in pipeline._lead_design_block(recalled_only, None))
+no_status = S.DesignSession(id="nostatus", requirements={"part": "x"}, research={
+    "facts": [{"field": "width", "value": "85 mm"}]})
+check("  and a fact with no status reads as RECALLED, not as nothing",
+      "[RECALLED] width = 85 mm" in pipeline._lead_design_block(no_status, None))
+check("  what the labels mean is said once", "VERIFIED was checked against a fetched page" in lb)
+check("  and the last request, with what it found", "last asked: mounting hole size?" in lb)
+check("a design with no research has no research line",
+      "research:" not in pipeline._lead_design_block(small, None))
+sess = built("lookup-labels")
+real = pipeline.stage_requested_research
+
+
+def _fake_lookup(ctx, q, log=None):
+    ctx.research = pipeline.research.Research(
+        subject="Pi 5", facts=[pipeline.research.Fact(
+            field="width", value="85 mm", value_mm=85.0, status="VERIFIED")])
+    return "VERIFIED against a fetched page — width = 85 mm"
+
+
+pipeline.stage_requested_research = _fake_lookup
+try:
+    turn(sess, "how wide is a Pi 5?", None,
+         T("research", question="Raspberry Pi 5 width"), T("chat", message="85 mm"))
+finally:
+    pipeline.stage_requested_research = real
+reset(T("chat", message="still 85 mm"))
+pipeline.lead_turn("remind me?", [], sess)
+check("a fact looked up on an earlier turn is in the next turn's block, labelled",
+      "[VERIFIED] width = 85 mm" in PROMPTS["leadAgent"][0])
+
+
 section("the prompt teaches exactly the tools the harness accepts")
 import agents
 text = agents.AGENTS["leadAgent"].INSTRUCTIONS
@@ -406,4 +536,4 @@ check("the prompt states the cap the harness enforces",
       "up to two of these before your final call" in text
       and pipeline.MAX_LEAD_STEPS == 3)
 
-raise SystemExit(report(min_checks=70))
+raise SystemExit(report(min_checks=95))
