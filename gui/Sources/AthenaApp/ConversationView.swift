@@ -671,10 +671,10 @@ struct Composer: View {
 
                 Spacer()
 
-                // The gap to the send button is the 16 pt the send button sits
-                // in from the card's edge: the row's 14 plus 2.
+                // The gap to the send button is the 10 pt the send button sits
+                // in from the card's edge: the row's 14 less 4.
                 ContextRing(design: model.selected)
-                    .padding(.trailing, 2)
+                    .padding(.trailing, -4)
 
                 if isWorking {
                     Button(action: model.stop) {
@@ -701,6 +701,10 @@ struct Composer: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
+            // The text keeps its 16 pt; the buttons sit 10 pt in from the
+            // left and right edges, as they do from the bottom, so each
+            // corner button is the same distance from both edges it nears.
+            .padding(.horizontal, -6)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
