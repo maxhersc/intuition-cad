@@ -139,7 +139,9 @@ struct UserBubble: View {
                         .frame(width: 120, height: 90)
                         .clipShape(.rect(cornerRadius: 12))
                 }
+                // The size it was typed at in the message box.
                 Text(text)
+                    .font(.system(size: 17))
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
