@@ -658,13 +658,13 @@ struct Composer: View {
                 Button {
                     choosingPhoto = true
                 } label: {
-                    // The send button's size, as an outline so send stays the
-                    // one filled (primary) control.
+                    // Drawn like the send button: a filled primary circle with
+                    // the background colour for the symbol.
                     Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .textBackgroundColor))
                         .frame(width: 28, height: 28)
-                        .overlay(Circle().strokeBorder(.tertiary, lineWidth: 1))
-                        .contentShape(.circle)
+                        .background(.primary, in: .circle)
                 }
                 .help("Attach a reference photo (⇧⌘A)")
                 .accessibilityLabel("Attach reference photo")
