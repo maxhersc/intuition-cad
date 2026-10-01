@@ -8,8 +8,10 @@
 # with the python3 found on your PATH right now; both are written into the
 # bundle's Info.plist and can be changed later in Settings > General.
 set -euo pipefail
-cd "${0:A:h}"
-ROOT="${0:A:h:h}"
+# Resolve both before cd-ing: a relative $0 would resolve against the new cwd.
+HERE="${0:A:h}"
+ROOT="${HERE:h}"
+cd "$HERE"
 PYTHON="$(command -v python3)"
 
 if ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; then
@@ -25,9 +27,15 @@ cp .build/release/AthenaApp "$APP/Contents/MacOS/Athena"
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
 # The app icon is an Icon Composer bundle; actool compiles it into the asset
 # catalog (Liquid Glass light/dark/tinted variants) plus a fallback .icns.
-xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
-  --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
-  --output-partial-info-plist build/icon-partial.plist >/dev/null
+# actool ships with Xcode; with only the command line tools it is missing, so
+# the icon is skipped and the app shows the generic one.
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --output-partial-info-plist build/icon-partial.plist >/dev/null
+else
+  echo "note: actool (Xcode) not found - building without the app icon." >&2
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
