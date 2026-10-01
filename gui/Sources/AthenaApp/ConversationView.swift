@@ -93,7 +93,11 @@ struct ItemView: View {
         case .user:
             UserBubble(text: item.text, image: item.image)
         case .text:
+            // Athena's replies are set like what the user types in the
+            // message box (17 pt); everything else in the conversation keeps
+            // the reading size.
             Text(LocalizedStringKey(item.text))
+                .font(.system(size: 17))
                 .textSelection(.enabled)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +139,9 @@ struct UserBubble: View {
                         .frame(width: 120, height: 90)
                         .clipShape(.rect(cornerRadius: 12))
                 }
+                // The size it was typed at in the message box.
                 Text(text)
+                    .font(.system(size: 17))
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
