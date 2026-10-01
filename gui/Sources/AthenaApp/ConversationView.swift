@@ -674,6 +674,8 @@ struct Composer: View {
         // a run (or a question from Athena) there was no caret until a click.
         .onChange(of: isWorking) { _, working in if !working { focused = true } }
         .onChange(of: model.selection) { focused = true }
+        // Searching takes the keyboard; closing the search gives it back.
+        .onChange(of: model.searchActive) { _, active in focused = !active }
     }
 
     /// This design is running and not waiting on the user.
