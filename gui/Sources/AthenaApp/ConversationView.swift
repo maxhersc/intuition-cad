@@ -645,9 +645,9 @@ struct Composer: View {
             }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(baseFont)
+                .font(.system(size: 16))
                 .lineLimit(minLines...10)
-                // About a line and a third tall at rest (15 pt text is ~18 pt
+                // About a line and a quarter tall at rest (16 pt text is ~19 pt
                 // a line), so the box is not cramped but not two lines either.
                 .frame(minHeight: 24, alignment: .topLeading)
                 .focused($focused)
