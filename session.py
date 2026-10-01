@@ -29,7 +29,9 @@ See LEAD_AGENT.md, section 5a, for the verdicts and what each one allows.
 from __future__ import annotations
 
 import json
+import os
 import re
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -158,10 +160,32 @@ class DesignSession:
         if not isinstance(data.get("id"), str) or not data["id"]:
             return None
         known = {f for f in cls.__dataclass_fields__}
+        fields = {k: v for k, v in data.items() if k in known}
+        # A field of the wrong JSON type is a file nothing here wrote — hand
+        # edited, or from a future schema that forgot to bump SCHEMA — and
+        # every reader downstream assumes the shape. Not a session we can read.
+        for name, value in fields.items():
+            kinds = _FIELD_KINDS.get(name)
+            if kinds and not isinstance(value, kinds):
+                return None
         try:
-            return cls(**{k: v for k, v in data.items() if k in known})
+            return cls(**fields)
         except (TypeError, ValueError):
             return None
+
+
+#: The JSON types each field may hold. `bool` is excluded from `int` by
+#: listing them apart: a session id is never True.
+_FIELD_KINDS: dict[str, tuple] = {
+    "id": (str,), "brief": (str,), "reference_image": (str, type(None)),
+    "requirements": (dict, type(None)), "plan": (dict, type(None)),
+    "materials_plan": (dict, type(None)), "research": (dict, type(None)),
+    "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
+    "gated": (str, type(None)), "research_requests": (list,),
+    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,),
+    "sync": (str,), "sync_detail": (str,), "document": (str,),
+    "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),
+}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -178,13 +202,42 @@ def pointer_path(session_id: str, log_dir: Path) -> Path:
     return Path(log_dir) / POINTER_DIR / f"{safe_id(session_id)}.json"
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    """Write *text* to *path* so a reader sees the old file or the new one.
+
+    Into a temporary file in the SAME directory, flushed to disk, then
+    `os.replace`d over the target — a rename within one filesystem, which is
+    atomic on every platform this runs on. A plain `write_text` truncates the
+    target first, so a crash, a full disk or a killed bridge part way through
+    leaves a half-written session that the next restart cannot read: the
+    design is lost exactly when the user most needs it back. On any failure
+    the temporary file is removed and the error raised for the caller, so the
+    target is never touched by a write that did not finish.
+    """
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
 def _write_pointer(session: DesignSession, log_dir: Path) -> None:
     """The session's own file: its latest state, and the run it last saved."""
     pointer = pointer_path(session.id, log_dir)
     pointer.parent.mkdir(parents=True, exist_ok=True)
-    pointer.write_text(json.dumps({"session": session.id, "run": session.last_run,
-                                   "context": session.to_dict()},
-                                  indent=2, default=str), encoding="utf-8")
+    _atomic_write(pointer, json.dumps({"session": session.id,
+                                       "run": session.last_run,
+                                       "context": session.to_dict()},
+                                      indent=2, default=str))
 
 
 def save(session: DesignSession, run_dir: Path) -> bool:
@@ -204,8 +257,8 @@ def save(session: DesignSession, run_dir: Path) -> bool:
         session.last_run = run_dir.name
         session.updated = datetime.now().isoformat(timespec="seconds")
         run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / CONTEXT_FILE).write_text(
-            json.dumps(session.to_dict(), indent=2, default=str), encoding="utf-8")
+        _atomic_write(run_dir / CONTEXT_FILE,
+                      json.dumps(session.to_dict(), indent=2, default=str))
         _write_pointer(session, run_dir.parent)
         return True
     except Exception:       # noqa: BLE001 — a session file is never worth a raise
@@ -251,7 +304,10 @@ def load(session_id: str, log_dir: Path) -> DesignSession | None:
                 return None
             data = json.loads((Path(log_dir) / run / CONTEXT_FILE).read_text(
                 encoding="utf-8"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        # ValueError covers truncated JSON and a file that is not UTF-8 (a
+        # UnicodeDecodeError); AttributeError and TypeError a file that parses
+        # to something other than an object, or a "context" that is not one.
         return None
     found = DesignSession.from_dict(data)
     if found is None or found.id != session_id:

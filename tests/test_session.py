@@ -106,6 +106,126 @@ check("an id with path characters becomes a safe filename",
 check("save never raises, even into an impossible directory",
       S.save(s, Path("/dev/null/x")) is False)
 
+section("a write that dies part way leaves the previous session readable")
+# Simulated crash: any file opened for writing under the log directory gets
+# half its text and then the disk "fills". `Path.write_text` opens through
+# `Path.open` too, so a non-atomic write is hit exactly like the atomic one —
+# which is what lets this go red if the atomic write is ever taken out.
+
+real_path_open = Path.open
+
+
+class _HalfThenFail:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.handle.close()
+        return False
+
+    def write(self, data):
+        self.handle.write(data[: len(data) // 2])
+        self.handle.flush()
+        raise OSError(28, "No space left on device")
+
+    def flush(self):
+        self.handle.flush()
+
+    def fileno(self):
+        return self.handle.fileno()
+
+
+def _crashing_open(self, mode="r", *args, **kwargs):
+    handle = real_path_open(self, mode, *args, **kwargs)
+    if "w" in mode and str(self).startswith(str(logs)):
+        return _HalfThenFail(handle)
+    return handle
+
+
+durable = S.DesignSession(id="durable", brief="a mug", requirements={"part": "mug"})
+durable.add_note("before the crash")
+run_d = logs / "run_durable"
+S.save(durable, run_d)
+before_pointer = S.pointer_path("durable", logs).read_text()
+before_record = (run_d / "context.json").read_text()
+
+durable.add_note("lost in the crash")
+Path.open = _crashing_open
+try:
+    ok_current = S.save_current(durable, logs)
+    ok_save = S.save(durable, run_d)
+finally:
+    Path.open = real_path_open
+check("a crashed save_current reports failure rather than raising", ok_current is False)
+check("a crashed save reports failure rather than raising", ok_save is False)
+check("  the session file is byte-for-byte what it was",
+      S.pointer_path("durable", logs).read_text() == before_pointer)
+check("  the run's context.json is byte-for-byte what it was",
+      (run_d / "context.json").read_text() == before_record)
+reloaded = S.load("durable", logs)
+check("  so a restart loads the previous state, not nothing",
+      reloaded is not None and reloaded.note_texts() == ["before the crash"])
+leftovers = [p.name for d in (logs / S.POINTER_DIR, run_d) for p in d.iterdir()
+             if p.name.endswith(".tmp")]
+check("  and no temporary file is left behind", not leftovers, leftovers)
+
+real_replace = S.os.replace
+S.os.replace = lambda *a, **k: (_ for _ in ()).throw(OSError("rename failed"))
+try:
+    check("a failed rename reports failure", S.save_current(durable, logs) is False)
+finally:
+    S.os.replace = real_replace
+check("  the session file is untouched by it",
+      S.pointer_path("durable", logs).read_text() == before_pointer)
+check("  and its temporary file is removed",
+      not [p for p in (logs / S.POINTER_DIR).iterdir() if p.name.endswith(".tmp")])
+check("a write that succeeds is complete and loads",
+      S.save_current(durable, logs)
+      and S.load("durable", logs).note_texts() == ["before the crash", "lost in the crash"])
+
+section("a restart treats a corrupt session file as no saved session")
+import pipeline as _pipeline
+whole = S.pointer_path("durable", logs).read_text()
+cases = {
+    "truncated half way": whole[: len(whole) // 2],
+    "truncated to one byte": whole[:1],
+    "empty": "",
+    "not UTF-8": b"\xff\xfe\x00garbage",
+    "JSON null": "null",
+    "a JSON list": "[1, 2]",
+    "context that is a list": json.dumps({"session": "durable", "context": []}),
+    "a field of the wrong type": json.dumps(
+        {"session": "durable", "context": {**durable.to_dict(), "plan": "not a plan"}}),
+    "notes that are a string": json.dumps(
+        {"session": "durable", "context": {**durable.to_dict(), "notes": "oops"}}),
+    "deeply nested junk": "[" * 100_000,
+}
+for label, content in cases.items():
+    target = S.pointer_path("durable", logs)
+    if isinstance(content, bytes):
+        target.write_bytes(content)
+    else:
+        target.write_text(content)
+    try:
+        got = S.load("durable", logs)
+        check(f"{label}: load is None", got is None, got)
+    except Exception as exc:                                    # noqa: BLE001
+        check(f"{label}: load is None", False, f"raised {type(exc).__name__}: {exc}")
+    _pipeline._sessions.pop("durable", None)
+    try:
+        fresh = _pipeline.get_session("durable")
+        check(f"  {label}: a restart starts a new conversation, no raise",
+              fresh.id == "durable" and not fresh.has_design())
+    except Exception as exc:                                    # noqa: BLE001
+        check(f"  {label}: a restart starts a new conversation, no raise", False,
+              f"raised {type(exc).__name__}: {exc}")
+S.pointer_path("durable", logs).write_text(whole)
+_pipeline._sessions.pop("durable", None)
+
+
 section("research survives the trip, without the page text")
 import research as R
 found = R.Research(subject="Pi 5", summary="board",
@@ -358,4 +478,4 @@ check("  so a restart sees it",
 check("the one-global memory it replaces is gone",
       not hasattr(pipeline, "_last_requirements"))
 
-raise SystemExit(report(min_checks=70))
+raise SystemExit(report(min_checks=100))
