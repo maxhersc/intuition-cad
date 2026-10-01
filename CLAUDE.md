@@ -450,6 +450,14 @@ then `lead_turn`. The pieces, each behind its own tests:
   (`reads_as_design_request`: a design verb, a measurement, or an object the
   knowledge describes). "hello" gets a reply saying the turn failed rather than
   an hour-long build. A cancel or a spent budget is raised as it always was.
+- **The lead's design block is bounded**: `LEAD_DESIGN_BLOCK_CHARS` (3400),
+  every line clipped, no per-step listing — it used to grow from 567 to 1,619
+  characters between a 3-step and a 30-step plan. It carries research facts
+  WITH their labels (VERIFIED, OBSERVED, and the guesses), checked facts
+  first; before this the lead saw research only in the turn it asked.
+  `test_lead` fills every field to its worst case (3,138 characters) and fails
+  above the budget. Session files are written atomically (temp file +
+  `os.replace`), and a corrupt one loads as no session.
 - **Ledger rows carry `entry` and `instruction`**, and the grouped comparison
   counts only full runs: a run entered at geometry that "reached geometry" did
   not die there.

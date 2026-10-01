@@ -6418,22 +6418,88 @@ def _save_between_runs(sess: "design_session.DesignSession") -> None:
     design_session.save_current(sess, llm.LOG_DIR)
 
 
+#: The most the lead's design block may hold, in characters. It is resent on
+#: every lead call, up to `MAX_LEAD_STEPS` a turn, beside a prompt whose fixed
+#: part is about 6 KB — and it used to grow with the plan: 567 characters for a
+#: 3-step plan, 1,619 for a 30-step one, because it listed the steps. The lead
+#: never writes a step, so it no longer sees them; every line below is clipped,
+#: and the sum of the clips is inside this. `test_lead` drives the worst case.
+LEAD_DESIGN_BLOCK_CHARS = 3400
+
+#: Research facts the lead is shown; each is one clipped line.
+LEAD_RESEARCH_FACTS = 4
+
+#: The most recent notes shown. Older ones still reach every run's prompts in
+#: full (`_notes_block`); the lead needs the current decisions, not the record.
+LEAD_NOTES_SHOWN = 5
+
+#: The order facts are shown in: what was checked first, guesses last. Labels
+#: are research.py's own, verbatim — a recalled number shown without its label
+#: reads exactly like a verified one, which is the confusion that module exists
+#: to prevent.
+_FACT_ORDER = (research.VERIFIED, research.OBSERVED, research.UNSUPPORTED,
+               research.MISQUOTED, research.RECALLED)
+
+
+def _clip(text, limit: int) -> str:
+    """*text* on one line, at most *limit* characters, marked when cut."""
+    flat = " ".join(str(text or "").split())
+    return flat if len(flat) <= limit else flat[: max(0, limit - 1)] + "…"
+
+
+def _lead_research_lines(sess: "design_session.DesignSession") -> list[str]:
+    """What research found for this design, each fact WITH its label.
+
+    Bounded by count and by line, whatever the research returned. The labels
+    are the point: VERIFIED was checked against a page the harness fetched,
+    OBSERVED was read off a photo (form, never a size), and RECALLED,
+    MISQUOTED and UNSUPPORTED are guesses the harness could not stand behind.
+    """
+    found = sess.research if isinstance(sess.research, dict) else {}
+    facts = [f for f in (found.get("facts") or []) if isinstance(f, dict)]
+    asked = [r for r in (sess.research_requests or [])
+             if isinstance(r, (list, tuple)) and len(r) == 2]
+    if not facts and not asked:
+        return []
+    rank = {status: i for i, status in enumerate(_FACT_ORDER)}
+    facts.sort(key=lambda f: rank.get(f.get("status"), len(rank)))
+    lines = [_clip(f"research: {found.get('subject') or 'facts looked up'}"
+                   " — VERIFIED was checked against a fetched page; OBSERVED is "
+                   "form off a photo, never a size; anything else is a guess", 150)]
+    for fact in facts[:LEAD_RESEARCH_FACTS]:
+        lines.append("  " + _clip(f"[{fact.get('status') or research.RECALLED}] "
+                                  f"{fact.get('field', '?')} = {fact.get('value', '?')}",
+                                  90))
+    if len(facts) > LEAD_RESEARCH_FACTS:
+        lines.append(f"  (+{len(facts) - LEAD_RESEARCH_FACTS} more)")
+    for question, outcome in asked[-1:]:
+        lines.append("  " + _clip(f"last asked: {question} → {outcome}", 140))
+    return lines
+
+
 def _lead_design_block(sess: "design_session.DesignSession",
                        reference_image: Path | None) -> str:
-    """The session as the lead reads it: short, and the document's verdict."""
+    """The session as the lead reads it: short, bounded, and the document's verdict.
+
+    It does NOT list the plan's steps. The lead chooses where a run starts and
+    never writes a step, and listing them made this block grow with the plan
+    (see `LEAD_DESIGN_BLOCK_CHARS`). What it needs of the plan is whether one
+    exists, whether the gate has checked it as it stands, its form in a line,
+    and its parameters — the numbers a user talks about.
+    """
     lines = [_hr("THE DESIGN IN THIS CONVERSATION")]
     if not sess.has_design():
         lines.append("No design yet in this conversation.")
     else:
         if sess.brief:
-            lines.append(f"brief: {sess.brief}")
+            lines.append(_clip(f"brief: {sess.brief}", 240))
         spec = sess.requirements or {}
         if spec:
             dims = spec.get("dimensions_mm") or {}
             dims_text = ", ".join(f"{k} {v}" for k, v in list(dims.items())[:8]) \
                 if isinstance(dims, dict) else ""
-            lines.append(f"spec: {spec.get('part', '?')}"
-                         + (f" — {dims_text} mm" if dims_text else ""))
+            lines.append(_clip(f"spec: {spec.get('part', '?')}"
+                               + (f" — {dims_text} mm" if dims_text else ""), 200))
         plan = sess.plan or {}
         steps = _step_strings(plan.get("steps") or [])
         if steps:
@@ -6441,39 +6507,54 @@ def _lead_design_block(sess: "design_session.DesignSession",
                      and sess.gated == _plan_substance(plan))
             lines.append(f"plan: {len(steps)} step(s), "
                          + ("checked by the design gate"
-                            if gated else "CHANGED since the gate checked it")
-                         + ":")
-            lines += [f"  {str(s)[:110]}" for s in steps[:14]]
-            params = [p for p in (plan.get("parameters") or [])
-                      if isinstance(p, dict)]
-            if params:
-                lines.append("parameters: " + ", ".join(
-                    f"{p.get('name')}={p.get('value_mm')}" for p in params[:14]))
+                            if gated else "CHANGED since the gate checked it"))
+            intent = plan.get("design_intent")
+            if isinstance(intent, dict):
+                form = "; ".join(f"{k} {intent[k]}" for k in
+                                 ("archetype", "key_move", "signature")
+                                 if isinstance(intent.get(k), str) and intent[k].strip())
+                if form:
+                    lines.append(_clip(f"form: {form}", 200))
+        params = [p for p in (plan.get("parameters") or [])
+                  if isinstance(p, dict)] if isinstance(plan, dict) else []
+        if params:
+            shown = ", ".join(f"{p.get('name')}={p.get('value_mm')}" for p in params)
+            lines.append(_clip(f"parameters ({len(params)}): {shown}", 220))
         if sess.materials_plan:
-            lines.append(f"material: {sess.materials_plan.get('material', '?')}")
+            lines.append(_clip(
+                f"material: {sess.materials_plan.get('material', '?')}", 80))
         if sess.stage or sess.ended:
-            lines.append(f"last run: reached {sess.stage or '?'}, "
-                         f"ended {sess.ended or '?'}")
+            lines.append(_clip(f"last run: reached {sess.stage or '?'}, "
+                               f"ended {sess.ended or '?'}", 100))
         outcome = sess.build_outcome or {}
         if outcome:
-            lines.append(
+            error = str(outcome.get("final_error") or "").strip()
+            lines.append(_clip(
                 f"last build: {outcome.get('ended', '?')} after "
                 f"{outcome.get('scripts_run', 0)} script(s), "
                 f"{outcome.get('failures', 0)} failure(s)"
-                + (f"; last error: {str(outcome.get('final_error')).splitlines()[0][:120]}"
-                   if outcome.get("final_error") else ""))
+                + (f"; last error: {error.splitlines()[0]}" if error else ""), 180))
         verdict = sess.sync or "not checked"
-        lines.append(f"document: {verdict}"
-                     + (f" — {sess.sync_detail}" if sess.sync_detail else ""))
+        lines.append(_clip(f"document: {verdict}"
+                           + (f" — {sess.sync_detail}" if sess.sync_detail else ""),
+                           180))
         if sess.document:
-            lines.append(f"in Fusion now: {sess.document}")
+            lines.append(_clip(f"in Fusion now: {sess.document}", 160))
+    lines += _lead_research_lines(sess)
     notes = sess.note_texts()
     if notes:
         lines.append("notes agreed with the user:")
-        lines += [f"  - {n}" for n in notes[-12:]]
+        lines += ["  - " + _clip(n, 110) for n in notes[-LEAD_NOTES_SHOWN:]]
+        if len(notes) > LEAD_NOTES_SHOWN:
+            lines.append(f"  (+{len(notes) - LEAD_NOTES_SHOWN} earlier)")
     if reference_image is not None or sess.reference_image:
         lines.append("The user has attached a reference photo; every run will "
                      "use it.")
+    # No truncation of the whole: the clips above are what keep this inside
+    # `LEAD_DESIGN_BLOCK_CHARS`, and `test_lead` fills every field to its
+    # worst case and fails above it. A backstop here would make that test
+    # unable to fail, and a line added later without a clip would then be
+    # silently cut off the END of the block — which is where the notes are.
     return "\n".join(lines)
 
 
