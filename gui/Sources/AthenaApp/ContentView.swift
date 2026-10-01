@@ -188,7 +188,11 @@ struct DesignToolbar: ToolbarContent {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
+                // The glyphs sit as far in from the window's right edge as they
+                // do down from its top (measured: 19.9 pt); the toolbar's own
+                // trailing margin is 4 pt short of that.
+                .padding(.leading, 6)
+                .padding(.trailing, 10)
             }
             .sharedBackgroundVisibility(.hidden)
         }

@@ -381,4 +381,58 @@ struct ReducerTests {
         #expect(model.projectSort == .custom)
         #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
     }
+
+    // MARK: Context ring
+
+    @Test func theLeadsContextFiguresAreRememberedOnTheDesign() {
+        let model = AppModel(live: false)
+        let id = UUID()
+        model.designs = [Design(id: id, name: "Box")]
+        model.apply(["kind": "context", "session": id.uuidString, "agent": "leadAgent",
+                     "used": 4321, "window": 128000, "estimated": false])
+        #expect(model.designs[0].contextUsed == 4321)
+        #expect(model.designs[0].contextWindow == 128000)
+        #expect(model.designs[0].contextEstimated == false)
+    }
+
+    @Test func theRingsPopUpSaysHowFullTheTotalAndWhetherItIsAGuess() {
+        func design(_ used: Int, total: Int, estimated: Bool) -> Design {
+            var d = Design(name: "t"); d.contextUsed = used; d.contextWindow = 128000
+            d.leadTokens = total; d.contextEstimated = estimated; return d
+        }
+        #expect(ContextRing.tokens(1783) == "1.8k")
+        #expect(ContextRing.tokens(128000) == "128k")
+        #expect(ContextRing.tokens(640) == "640")
+        let empty = ContextReadout(design: nil)
+        #expect(empty.isEmpty && empty.percent == "0%" && empty.total == "0 tokens")
+        let some = ContextReadout(design: design(30000, total: 87200, estimated: false))
+        #expect(some.percent == "23%")
+        #expect(some.window == "30.0k of 128k tokens")
+        #expect(some.total == "87.2k tokens")
+        #expect(!some.estimated)
+        let tiny = ContextReadout(design: design(900, total: 900, estimated: true))
+        #expect(tiny.percent == "<1%" && tiny.estimated)
+    }
+
+    @Test func theLeadsTokensAddUpAcrossItsCalls() {
+        let model = AppModel(live: false)
+        let id = UUID()
+        model.designs = [Design(id: id, name: "Box")]
+        for used in [1800, 2400, 3100] {
+            model.apply(["kind": "context", "session": id.uuidString, "agent": "leadAgent",
+                         "used": used, "window": 128000, "estimated": false])
+        }
+        #expect(model.designs[0].leadTokens == 7300, "the running total")
+        #expect(model.designs[0].contextUsed == 3100, "while the window figure is the latest call's")
+    }
+
+    @Test func designsSavedBeforeTheRingExistedStillLoad() throws {
+        let old = """
+        {"id":"11111111-1111-1111-1111-111111111111","name":"Mug","named":true,
+         "updated":0,"status":"finished","items":[],"history":[],"parameters":[],
+         "tokens":0,"imported":false}
+        """
+        let design = try JSONDecoder().decode(Design.self, from: Data(old.utf8))
+        #expect(design.contextUsed == nil)
+    }
 }

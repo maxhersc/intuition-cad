@@ -6653,6 +6653,23 @@ def _lead_fallback(user_input: str, sess, reference_image, why: str) -> LeadResu
     return LeadResult("run", summary, tool="start_design", fallback=True)
 
 
+def _emit_lead_context(prompt: str) -> None:
+    """Tell the front ends how full the lead's context window is.
+
+    The lead is the one agent whose context persists across a whole
+    conversation (its history is handed back and forth every turn), so it is
+    the one worth a gauge. The count is the API's own for the call that just
+    returned; with no `usage` in the response it is estimated from the prompt
+    at ~3.7 characters a token, and the event says so.
+    """
+    used = llm.last_call_tokens("leadAgent")
+    estimated = used is None
+    if used is None:
+        used = max(1, int(len(prompt) / 3.7))
+    emit("context", agent="leadAgent", used=used,
+         window=llm.CONTEXT_WINDOW_TOKENS, estimated=estimated)
+
+
 def lead_turn(user_input: str, history: list[dict],
               sess: "design_session.DesignSession",
               reference_image: Path | None = None) -> LeadResult:
@@ -6691,6 +6708,7 @@ def lead_turn(user_input: str, history: list[dict],
         except Exception as exc:    # noqa: BLE001 — see the docstring
             return _lead_fallback(user_input, sess, reference_image,
                                   f"{type(exc).__name__}: {exc}")
+        _emit_lead_context(prompt)
         tool = decision["tool"]
         _thought(decision.get("thought", ""))
 

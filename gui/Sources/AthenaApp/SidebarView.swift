@@ -78,7 +78,7 @@ struct SidebarView: View {
                         }
                     }
                 } header: {
-                    ProjectsHeader(sort: $model.projectSort, add: addProject)
+                    ProjectsHeader(add: addProject)
                 }
             }
 
@@ -86,14 +86,15 @@ struct SidebarView: View {
                 Section {
                     ForEach(yours) { row($0) }
                 } header: {
-                    Text("Designs").font(.system(size: 15))
+                    // Space under the header, so it does not crowd the first design.
+                    Text("Designs").font(.system(size: 15)).padding(.bottom, 8)
                 }
             }
             if !earlier.isEmpty {
                 Section {
                     ForEach(earlier) { row($0) }
                 } header: {
-                    Text("Earlier runs").font(.system(size: 15))
+                    Text("Earlier runs").font(.system(size: 15)).padding(.bottom, 8)
                 }
             }
         }
@@ -222,49 +223,15 @@ struct SidebarView: View {
     private var earlier: [Design] { filtered.filter(\.imported) }
 }
 
-/// Three centred lines, widest on top and a lot shorter at the bottom. The
-/// system's own sort symbol tapers too little to read, so this one is drawn.
-private struct SortGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        // (share of the width, share of the height) for each line.
-        for (width, y) in [(1.0, 0.1), (0.6, 0.5), (0.2, 0.9)] as [(CGFloat, CGFloat)] {
-            let length = rect.width * width
-            let x = rect.midX - length / 2
-            path.move(to: CGPoint(x: x, y: rect.minY + rect.height * y))
-            path.addLine(to: CGPoint(x: x + length, y: rect.minY + rect.height * y))
-        }
-        return path
-    }
-}
-
 /// "Projects", with the add-folder button always in view, a little in from the
 /// edge so it lines up with the ages in the rows below.
 private struct ProjectsHeader: View {
-    @Binding var sort: ProjectSort
     let add: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             Text("Projects").font(.system(size: 15))
             Spacer()
-            Menu {
-                Picker("Sort projects", selection: $sort) {
-                    ForEach(ProjectSort.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                SortGlyph()
-                    .stroke(.foreground, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .frame(width: 19, height: 11.5)
-            }
-            // `.button` + `.plain` draws it exactly like the folder button
-            // beside it; the borderless menu style shrinks and greys the symbol.
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Sort projects")
             Button(action: add) {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 15))

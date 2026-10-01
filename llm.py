@@ -4046,6 +4046,19 @@ _tokens_used = 0
 #: bought a 5.9x recall gain rather than just that it was expensive.
 _usage_by_agent: dict[str, dict[str, float]] = {}
 
+#: How many tokens each agent's MOST RECENT call used, prompt and answer
+#: together — what its context window held at the end of that call. Only
+#: the API's own `usage.total_tokens` is recorded here, never an estimate: a
+#: caller that wants a number anyway estimates from its own prompt and says
+#: so (see `pipeline._lead_context`), because the Mac app draws this as a
+#: gauge and a guess drawn as a measurement is the failure to avoid.
+_last_call_tokens: dict[str, int] = {}
+
+#: How many tokens the model's context window holds, for the gauge's other
+#: half. 128k is the conservative figure for the models this runs on; set
+#: `NVIDIA_CONTEXT_TOKENS` when the model in use holds more or less.
+CONTEXT_WINDOW_TOKENS = int(os.environ.get("NVIDIA_CONTEXT_TOKENS") or 128_000)
+
 #: Who the next `note_usage` belongs to. A module global because the pipeline
 #: runs one agent at a time on one worker thread; `usage_scope` restores the
 #: previous value on exit so a nested call (the repair pass) attributes to the
@@ -4064,6 +4077,12 @@ def reset_tokens() -> None:
     global _tokens_used
     _tokens_used = 0
     _usage_by_agent.clear()
+    _last_call_tokens.clear()
+
+
+def last_call_tokens(agent: str) -> int | None:
+    """What *agent*'s latest call used in total, or None when the API did not say."""
+    return _last_call_tokens.get(agent)
 
 
 def tokens_used() -> int:
@@ -4156,6 +4175,7 @@ def note_usage(response) -> None:
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
+        _last_call_tokens[_usage_agent or UNATTRIBUTED] = int(total)
         return
     try:                       # ~4 chars per token is the usual rough ratio
         text = response.choices[0].message.content or ""

@@ -536,4 +536,85 @@ check("the prompt states the cap the harness enforces",
       "up to two of these before your final call" in text
       and pipeline.MAX_LEAD_STEPS == 3)
 
-raise SystemExit(report(min_checks=95))
+# ═══════════════════════════════════════════════════════════════════════════
+section("the lead reports how full its context window is")
+
+# The Mac app draws this as a ring beside the send button, so the numbers have
+# to be the API's own when there are any, and an ESTIMATE marked as one when
+# there are not: a guess drawn as a measurement is the failure to avoid.
+EVENTS: list = []
+pipeline.emit = lambda kind, **kw: EVENTS.append((kind, kw))
+
+
+def context_events():
+    return [kw for kind, kw in EVENTS if kind == "context"]
+
+
+sess = pipeline.get_session("ctx-gauge")
+turn(sess, "what's the height?", [], T("chat", message="95 mm"))
+seen = context_events()
+check("one context event per lead call", len(seen) == 1, seen)
+ev = seen[0] if seen else {}
+check("it names the lead", ev.get("agent") == "leadAgent")
+check("it carries the window the gauge is measured against",
+      ev.get("window") == llm.CONTEXT_WINDOW_TOKENS)
+check("with no usage from the API the count is an ESTIMATE and says so",
+      ev.get("estimated") is True)
+check("estimated from the prompt the lead was actually sent",
+      ev.get("used") == max(1, int(len(PROMPTS["leadAgent"][0]) / 3.7)), ev)
+
+EVENTS.clear()
+llm._last_call_tokens["leadAgent"] = 4321
+try:
+    turn(sess, "and the width?", [], T("chat", message="85 mm"))
+finally:
+    llm._last_call_tokens.pop("leadAgent", None)
+ev = context_events()[0] if context_events() else {}
+check("with the API's own figure it is used as given", ev.get("used") == 4321, ev)
+check("and is not marked as an estimate", ev.get("estimated") is False)
+
+EVENTS.clear()
+turn(sess, "hello again", [], T("note", text="n"), T("chat", message="ok"))
+check("every lead call in a turn reports, not just the last",
+      len(context_events()) == 2, context_events())
+
+# The llm half: what gets recorded, and what must not be.
+class _Usage:
+    def __init__(self, total):
+        self.total_tokens = total
+
+
+class _Resp:
+    def __init__(self, usage=None):
+        self.usage = usage
+        self.choices = []
+
+
+llm.reset_tokens()
+with llm.usage_scope("leadAgent"):
+    llm.note_usage(_Resp(_Usage(1500)))
+check("the API's total for a call is recorded under the agent",
+      llm.last_call_tokens("leadAgent") == 1500)
+with llm.usage_scope("leadAgent"):
+    llm.note_usage(_Resp(_Usage(2100)))
+check("the latest call replaces the earlier one (it is a level, not a sum)",
+      llm.last_call_tokens("leadAgent") == 2100)
+with llm.usage_scope("planner"):
+    llm.note_usage(_Resp(_Usage(9000)))
+check("another agent's call does not touch the lead's figure",
+      llm.last_call_tokens("leadAgent") == 2100
+      and llm.last_call_tokens("planner") == 9000)
+llm.reset_tokens()
+with llm.usage_scope("leadAgent"):
+    llm.note_usage(_Resp(None))
+check("a response with no usage records NOTHING (never an estimate)",
+      llm.last_call_tokens("leadAgent") is None)
+llm.note_usage(_Resp(_Usage(10)))
+llm.reset_tokens()
+check("resetting the counters clears it", llm.last_call_tokens(llm.UNATTRIBUTED) is None)
+check("the window defaults to a plain 128k when the model does not say",
+      llm.CONTEXT_WINDOW_TOKENS == 128_000 or "NVIDIA_CONTEXT_TOKENS" in __import__("os").environ)
+
+pipeline.emit = lambda kind, **kw: None
+
+raise SystemExit(report(min_checks=110))
