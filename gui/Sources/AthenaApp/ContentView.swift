@@ -3,7 +3,11 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("onboarded") private var onboarded = false
-    @State private var columns: NavigationSplitViewVisibility = .all
+    /// The sidebar's visibility, kept in the model so ⌘B can reach it.
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { model.sidebarHidden ? .detailOnly : .all },
+                set: { model.sidebarHidden = $0 == .detailOnly })
+    }
 
     var body: some View {
         if !onboarded || model.showWelcome {
@@ -33,7 +37,7 @@ struct ContentView: View {
     }
 
     private var main: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: columns) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 // Our own toggle, drawn without the glass circle the system
@@ -45,13 +49,13 @@ struct ContentView: View {
                 .toolbar {
                     // Only while the sidebar is open: hidden, this item would be
                     // pushed into the "more toolbar items" overflow instead.
-                    if columns != .detailOnly {
+                    if !model.sidebarHidden {
                         ToolbarSpacer(.flexible)
                         ToolbarItem {
                             // 15.5 pt in from the toolbar's edge puts its centre
                             // over the folder button below, whose left edge is
                             // the ages'.
-                            SidebarToggle(columns: $columns)
+                            SidebarToggle()
                                 .padding(.trailing, 15.5)
                         }
                         .sharedBackgroundVisibility(.hidden)
@@ -72,9 +76,9 @@ struct ContentView: View {
                 // With the sidebar hidden its own toggle goes with it, so the
                 // title bar carries one, between the traffic lights and the
                 // design's name, until the sidebar is shown again.
-                if columns == .detailOnly {
+                if model.sidebarHidden {
                     ToolbarItem(placement: .navigation) {
-                        SidebarToggle(columns: $columns)
+                        SidebarToggle()
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }
@@ -86,13 +90,11 @@ struct ContentView: View {
 
 /// The sidebar toggle as a bare symbol, like Codex's: no bezel, no glass.
 struct SidebarToggle: View {
-    @Binding var columns: NavigationSplitViewVisibility
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Button {
-            withAnimation(.smooth) {
-                columns = columns == .detailOnly ? .all : .detailOnly
-            }
+            withAnimation(.smooth) { model.sidebarHidden.toggle() }
         } label: {
             Image(systemName: "sidebar.leading")
                 .font(.system(size: 15))
@@ -101,8 +103,8 @@ struct SidebarToggle: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
-        .accessibilityLabel(columns == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
+        .help(model.sidebarHidden ? "Show Sidebar (⌘B)" : "Hide Sidebar (⌘B)")
+        .accessibilityLabel(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
     }
 }
 

@@ -382,6 +382,53 @@ struct ReducerTests {
         #expect(model.orderedProjects.map(\.id) == [c.id, a.id, b.id])
     }
 
+    // MARK: Keyboard shortcuts
+
+    /// Two projects' designs, two loose ones and one earlier run, all with
+    /// distinct ages so "newest first" is unambiguous.
+    private func shortcutModel() throws -> (AppModel, [String: Design]) {
+        let model = AppModel(live: false)
+        let (c, a, _) = try threeProjects(model)
+        func at(_ n: Double) -> Date { Date(timeIntervalSince1970: 1_000 + n) }
+        var old = Design(name: "old run", updated: at(0)); old.imported = true
+        let all = [Design(name: "in-charlie-1", updated: at(5), projectID: c.id),
+                   Design(name: "in-charlie-2", updated: at(4), projectID: c.id),
+                   Design(name: "in-alpha", updated: at(3), projectID: a.id),
+                   Design(name: "loose-new", updated: at(2)),
+                   Design(name: "loose-old", updated: at(1)),
+                   old]
+        model.designs = all
+        return (model, Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) }))
+    }
+
+    @Test func theNumberedShortcutsFollowTheSidebarTopToBottom() throws {
+        let (model, _) = try shortcutModel()
+        #expect(model.sidebarOrder.map(\.name) ==
+                ["in-charlie-1", "in-charlie-2", "in-alpha", "loose-new", "loose-old", "old run"])
+    }
+
+    @Test func aFoldedProjectsDesignsAreNotCounted() throws {
+        let (model, _) = try shortcutModel()
+        model.setExpanded(model.projects[0].id, false)       // Charlie
+        #expect(model.sidebarOrder.map(\.name) == ["in-alpha", "loose-new", "loose-old", "old run"])
+    }
+
+    @Test func searchingNumbersWhatTheSearchLeaves() throws {
+        let (model, _) = try shortcutModel()
+        model.search = "loose"
+        #expect(model.sidebarOrder.map(\.name) == ["loose-new", "loose-old"])
+    }
+
+    @Test func commandNOpensTheNthDesignAndANumberPastTheEndDoesNothing() throws {
+        let (model, designs) = try shortcutModel()
+        model.selectDesign(number: 3)
+        #expect(model.selection == designs["in-alpha"]?.id)
+        model.selectDesign(number: 9)
+        #expect(model.selection == designs["in-alpha"]?.id, "there is no ninth")
+        model.selectDesign(number: 0)
+        #expect(model.selection == designs["in-alpha"]?.id)
+    }
+
     // MARK: Context ring
 
     @Test func theLeadsContextFiguresAreRememberedOnTheDesign() {

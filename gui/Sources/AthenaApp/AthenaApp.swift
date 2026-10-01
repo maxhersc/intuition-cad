@@ -99,6 +99,25 @@ struct DesignCommands: Commands {
             Button("Run a Demo Design") { model.runDemo() }
                 .disabled(model.busySession != nil)
         }
+        // Replaces the system's own Show/Hide Sidebar so there is one item,
+        // with the shortcut most Mac apps use.
+        CommandGroup(replacing: .sidebar) {
+            Button(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") {
+                withAnimation(.smooth) { model.sidebarHidden.toggle() }
+            }
+            .keyboardShortcut("b")
+        }
+        // The first nine rows of the sidebar, as they are drawn.
+        CommandMenu("Go") {
+            let order = model.sidebarOrder
+            if order.isEmpty {
+                Text("No designs yet")
+            }
+            ForEach(Array(order.prefix(9).enumerated()), id: \.element.id) { index, design in
+                Button(design.name) { model.selectDesign(number: index + 1) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            }
+        }
         CommandGroup(replacing: .help) {
             Button("Welcome to Athena") { model.showWelcome = true }
         }
