@@ -457,9 +457,7 @@ struct ConnectScene: View {
             HStack(alignment: .top, spacing: 18) {
                 SetupCard(number: 1, title: "Models", symbol: "sparkles", done: modelsReady) {
                     if modelsReady {
-                        Text(model.providerName == "local"
-                             ? "Running on this Mac with Ollama."
-                             : "Your NVIDIA key is set. Models run in the cloud.")
+                        Text("Your NVIDIA key is set. Models run in the cloud.")
                             .foregroundStyle(Color(white: 0.35))
                     } else {
                         Text("Paste a free NVIDIA API key.")
@@ -473,9 +471,7 @@ struct ConnectScene: View {
                             Button(action: saveKey) { Text("Save").font(baseFont) }
                                 .disabled(!key.hasPrefix("nvapi-"))
                         }
-                        Button { model.switchProvider(local: true) } label: { Text("Or run the models on this Mac").font(baseFont) }
-                            .buttonStyle(.link)
-                        if let message = keyMessage ?? model.providerNotice {
+                        if let message = keyMessage {
                             Text(message).font(.system(size: 14)).foregroundStyle(.orange)
                         }
                     }
@@ -518,7 +514,7 @@ struct ConnectScene: View {
         }
     }
 
-    private var modelsReady: Bool { model.keyOK || model.providerName == "local" }
+    private var modelsReady: Bool { model.keyOK }
     private var fusionReady: Bool { model.fusion.matches && model.fusion.responded }
     private var allSet: Bool { modelsReady && fusionReady }
 
