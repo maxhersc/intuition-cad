@@ -464,6 +464,31 @@ with on_kernel():
               "Started a new design" in note and "1 body" in note
               and "Fusion" not in note, note)
         check("the context is re-read afterwards", ctx.state["bodies"] == [])
+
+        # "Make it 20 mm taller" on a design that has a `height`. On Fusion
+        # that is one parameter assignment. Here a parameter drives nothing.
+        built = {"bodies": [{"name": "Mug", "volume_cm3": 90.0}],
+                 "timeline": [{"name": "Revolve1"}],
+                 "parameters": [{"name": "height", "value_mm": 95.0,
+                                 "expression": "95 mm"}]}
+        pipeline.get_fusion_state = lambda *a, **k: {"state": built}
+        heard, real_sink = [], pipeline._event_sink
+        pipeline.set_event_sink(heard.append)
+        sent.clear()
+        try:
+            answer = pipeline.try_parametric_edit("make it 20 mm taller")
+        finally:
+            pipeline.set_event_sink(real_sink)
+        kinds = [e.get("kind") for e in heard]
+        check("a one-parameter edit is handed to the full pipeline on the "
+              "kernel", answer is None, answer)
+        check("...without announcing a run of its own, and without sending "
+              "Fusion's script to the kernel",
+              "pipeline_start" not in kinds and sent == [], (kinds, sent))
+        check("...and the user is told the part is being rebuilt, with the "
+              "value that was understood",
+              any("being rebuilt with height = 115 mm" in str(e.get("text"))
+                  for e in heard), heard)
     finally:
         pipeline.run_script_in_fusion = real_run
         llm.send_request_to_fusion = real_send

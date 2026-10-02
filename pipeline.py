@@ -5953,6 +5953,17 @@ def try_parametric_edit(request: str,
         emit("note", text=f"Not a one-parameter change: {edit.reason}.")
         return None
 
+    if backend.is_kernel():
+        # Said BEFORE a run is announced. Athena's own CAD models directly: a
+        # parameter is a recorded number and no solid is recomputed from it,
+        # so setting one changes nothing (CAD_BACKEND.md, decision 5). Left to
+        # fall through, this announced a run, failed preflight on a script
+        # written for Fusion, and the full pipeline then announced a second.
+        emit("note", text=f"{edit.why}. Athena's own CAD cannot change one "
+                          f"parameter and recompute the part yet, so the part "
+                          f"is being rebuilt with {edit.name} = {edit.new}.")
+        return None
+
     emit("pipeline_start", brief=request)
     _stage_banner("Editing parameter", "harness")
     emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} "
