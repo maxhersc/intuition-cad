@@ -698,6 +698,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl` — how far it got, how it ended, what it cost, and which models it used. `python ledger.py` groups the rows by configuration. See below. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding the part. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
+| `AI_CAD_KERNEL` | *(searched for)* | Where Athena's own CAD kernel is: a FreeCAD 1.1 `freecadcmd`, or a `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel` and then `/Applications`. See `CAD_BACKEND.md`. |
 
 > Model IDs on build.nvidia.com are namespaced (`publisher/model`). To swap models, set `NVIDIA_MODEL` to any ID from the catalog — e.g. `deepseek-ai/deepseek-r1` (reasoning). `NVIDIA_CODE_MODEL` defaults to whatever `NVIDIA_MODEL` is set to; point it at a coder model if you have one enabled (see the note below on why there isn't a hardcoded one).
 >

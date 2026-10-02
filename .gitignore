@@ -6,6 +6,7 @@ latest_actions.json
 execution_result.json
 latest_render.png
 ai_cad_action_runner.log
+athena_kernel.log
 self_correction_logs/
 project_path.txt
 fusion_response.json

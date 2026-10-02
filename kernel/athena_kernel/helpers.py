@@ -1,0 +1,298 @@
+"""Geometry helpers shared by the operations and by hand-written scripts.
+
+All lengths are millimetres. Outlines are lists of points in the plane they
+are drawn in; a third number on a point is the BULGE of the edge leaving it:
+the sagitta in mm, positive to the LEFT of travel. A list of plain pairs is a
+polygon.
+"""
+import math
+
+import FreeCAD as App
+import Part
+
+from . import model
+from .model import KernelError
+
+V = App.Vector
+
+
+# ── outlines ────────────────────────────────────────────────────────────────
+
+def _clean(points, who):
+    """Validate an outline. Returns [(x, y, bulge), ...]."""
+    out = []
+    for i, p in enumerate(points):
+        if len(p) not in (2, 3):
+            raise KernelError(
+                f"{who}: point {i} is {p!r}; a point is (x, y) or "
+                f"(x, y, bulge)")
+        out.append((float(p[0]), float(p[1]), float(p[2]) if len(p) == 3 else 0.0))
+    if len(out) >= 2 and math.hypot(out[0][0] - out[-1][0],
+                                    out[0][1] - out[-1][1]) < 1e-9:
+        out.pop()                        # a repeated closing point is harmless
+    if len(out) < 3:
+        raise KernelError(
+            f"{who}: {len(out)} point(s) cannot enclose an area; an outline "
+            f"needs at least 3")
+    for i in range(len(out)):
+        a, b = out[i], out[(i + 1) % len(out)]
+        if math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-7:
+            raise KernelError(
+                f"{who}: points {i} and {(i + 1) % len(out)} are the same "
+                f"spot ({a[0]:g}, {a[1]:g}), so the edge between them has no "
+                f"length. Two dimensions that were meant to differ have come "
+                f"out equal")
+    return out
+
+
+def _arc_mid(a, b, bulge):
+    """The point the arc from a to b passes through, for this bulge."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    return ((a[0] + b[0]) / 2.0 - dy / length * bulge,
+            (a[1] + b[1]) / 2.0 + dx / length * bulge)
+
+
+def _sampled(pts, per_arc=16):
+    """The outline as a polyline, arcs sampled, for the crossing test."""
+    out = []
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        out.append((a[0], a[1]))
+        if abs(a[2]) > 1e-9:
+            mid = _arc_mid(a, b, a[2])
+            cx, cy, r = _circle_through((a[0], a[1]), mid, (b[0], b[1]))
+            a0 = math.atan2(a[1] - cy, a[0] - cx)
+            a1 = math.atan2(b[1] - cy, b[0] - cx)
+            am = math.atan2(mid[1] - cy, mid[0] - cx)
+            ccw = (a1 - a0) % (2 * math.pi)
+            sweep = ccw if ((am - a0) % (2 * math.pi)) <= ccw else ccw - 2 * math.pi
+            for k in range(1, per_arc):
+                t = a0 + sweep * k / per_arc
+                out.append((cx + r * math.cos(t), cy + r * math.sin(t)))
+    return out
+
+
+def _circle_through(p0, p1, p2):
+    (x0, y0), (x1, y1), (x2, y2) = p0, p1, p2
+    det = 2.0 * (x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1))
+    if abs(det) < 1e-12:
+        raise KernelError("three arc points are collinear: there is no arc")
+    s0, s1, s2 = x0 * x0 + y0 * y0, x1 * x1 + y1 * y1, x2 * x2 + y2 * y2
+    cx = (s0 * (y1 - y2) + s1 * (y2 - y0) + s2 * (y0 - y1)) / det
+    cy = (s0 * (x2 - x1) + s1 * (x0 - x2) + s2 * (x1 - x0)) / det
+    return cx, cy, math.hypot(x0 - cx, y0 - cy)
+
+
+def _crosses(poly):
+    """The first pair of non-adjacent edges that cross, or None."""
+    def orient(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c, d = poly[j], poly[(j + 1) % n]
+            o1, o2 = orient(a, b, c), orient(a, b, d)
+            o3, o4 = orient(c, d, a), orient(c, d, b)
+            if (o1 * o2 < -1e-12) and (o3 * o4 < -1e-12):
+                return i, j
+    return None
+
+
+def outline_area(points):
+    """Signed area the outline encloses, arcs included (mm2)."""
+    pts = _clean(points, "outline")
+    poly = _sampled(pts, per_arc=64)
+    return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1]
+                     - poly[(i + 1) % len(poly)][0] * poly[i][1]
+                     for i in range(len(poly)))
+
+
+def outline_wire(points, to3d, who="outline"):
+    """A closed wire through *points*. *to3d* maps (u, v) to a Vector."""
+    pts = _clean(points, who)
+    hit = _crosses(_sampled(pts))
+    if hit is not None:
+        raise KernelError(
+            f"{who}: the outline crosses itself (around points {hit[0]} and "
+            f"{hit[1]}), so it does not bound one region. The points are "
+            f"probably out of order: list them walking once round the shape")
+    edges = []
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        if abs(a[2]) > 1e-9:
+            mid = _arc_mid(a, b, a[2])
+            edges.append(Part.Arc(to3d(a[0], a[1]), to3d(*mid),
+                                  to3d(b[0], b[1])).toShape())
+        else:
+            edges.append(Part.makeLine(to3d(a[0], a[1]), to3d(b[0], b[1])))
+    wire = Part.Wire(edges)
+    if not wire.isClosed():
+        raise KernelError(f"{who}: the outline did not close into a loop")
+    return wire
+
+
+def face_xy(points, z=0.0, who="outline"):
+    """A flat face in the XY plane at height *z*."""
+    return Part.Face(outline_wire(points, lambda x, y: V(x, y, z), who))
+
+
+def face_xz(points, who="profile"):
+    """A flat face in the XZ plane: points are (radius, height) pairs."""
+    return Part.Face(outline_wire(points, lambda r, z: V(r, 0.0, z), who))
+
+
+def round_loop(points, radius, who="outline"):
+    """*points* with every corner rounded at *radius* (a float, or one per
+    corner), as an outline with bulges. A radius of 0 leaves a corner sharp."""
+    pts = _clean(points, who)
+    if any(abs(p[2]) > 1e-9 for p in pts):
+        raise KernelError(
+            f"{who}: corner radii and curved edges cannot be combined; a "
+            f"corner radius is computed from two STRAIGHT edges")
+    n = len(pts)
+    radii = ([float(radius)] * n if isinstance(radius, (int, float))
+             else [float(r) for r in radius])
+    if len(radii) != n:
+        raise KernelError(f"{who}: {len(radii)} radii for {n} corners")
+    trims = []
+    for i in range(n):
+        r = radii[i]
+        if r < 0:
+            raise KernelError(f"{who}: the radius at point {i} is negative")
+        p, v, q = pts[i - 1], pts[i], pts[(i + 1) % n]
+        ux, uy = p[0] - v[0], p[1] - v[1]
+        wx, wy = q[0] - v[0], q[1] - v[1]
+        lu, lw = math.hypot(ux, uy), math.hypot(wx, wy)
+        cosang = max(-1.0, min(1.0, (ux * wx + uy * wy) / (lu * lw)))
+        ang = math.acos(cosang)
+        if r == 0 or abs(math.pi - ang) < 1e-3:
+            trims.append(None)
+            continue
+        d = r / math.tan(ang / 2.0)
+        trims.append((d, lu, lw, (ux / lu, uy / lu), (wx / lw, wy / lw), ang, r))
+    for i in range(n):
+        j = (i + 1) % n
+        need = (trims[i][0] if trims[i] else 0.0) + (trims[j][0] if trims[j] else 0.0)
+        side = math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1])
+        if need > side + 1e-9:
+            share = side / need if need else 0.0
+            biggest = min(r for r in (radii[i], radii[j]) if r > 0) * share
+            raise KernelError(
+                f"{who}: the corners at points {i} and {j} cannot both be "
+                f"rounded at that radius; the side between them is "
+                f"{side:.2f} mm and the two rounds need {need:.2f}. The "
+                f"largest radius that fits there is about {biggest:.2f} mm")
+    out = []
+    for i in range(n):
+        v = pts[i]
+        t = trims[i]
+        if t is None:
+            out.append((v[0], v[1], 0.0))
+            continue
+        d, _lu, _lw, u, w, ang, r = t
+        p1 = (v[0] + u[0] * d, v[1] + u[1] * d)
+        p2 = (v[0] + w[0] * d, v[1] + w[1] * d)
+        chord = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        sagitta = r - math.sqrt(max(0.0, r * r - (chord / 2.0) ** 2))
+        # The round bows AWAY from the corner's inside, i.e. toward v.
+        mx, my = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        left = (-dy / chord, dx / chord)
+        toward = (v[0] - mx) * left[0] + (v[1] - my) * left[1]
+        out.append((p1[0], p1[1], sagitta if toward > 0 else -sagitta))
+        out.append((p2[0], p2[1], 0.0))
+    return out
+
+
+# ── picking by which way a thing looks ──────────────────────────────────────
+
+def flat_faces(shape, direction):
+    """Planar faces whose outward normal points along *direction* (x, y, z)."""
+    dx, dy, dz = direction
+    out = []
+    for face in shape.Faces:
+        if not model.is_planar(face):
+            continue
+        n = model.outward(face)
+        if n[0] * dx + n[1] * dy + n[2] * dz > 1e-6:
+            out.append(face)
+    return out
+
+
+def cap_face(shape, which):
+    """The flat `top` or `bottom` cap, chosen by which way it LOOKS.
+
+    Never by an extreme coordinate alone: a revolved side runs the whole
+    height and ties with the cap, which is how thirteen mugs were shelled
+    down their own side under Fusion.
+    """
+    up = 1.0 if which == "top" else -1.0
+    flat = flat_faces(shape, (0.0, 0.0, up))
+    if not flat:
+        return None
+    key = (lambda f: model.bbox(f).ZMax) if which == "top" else (
+        lambda f: -model.bbox(f).ZMin)
+    return max(flat, key=key)
+
+
+def _real_edges(shape):
+    """Edges that bound two different faces: no seams, no degenerate edges."""
+    out = []
+    for edge in shape.Edges:
+        if edge.Degenerated:
+            continue
+        faces = shape.ancestorsOfType(edge, Part.Face)
+        if len(faces) == 2 and not faces[0].isSame(faces[1]):
+            out.append(edge)
+    return out
+
+
+EDGE_CHOICES = ("all", "top", "bottom", "vertical", "outer_vertical")
+
+
+def pick_edges(shape, where):
+    """(edges, description) for a `where` of the finishing actions."""
+    every = _real_edges(shape)
+    box = model.bbox(shape)
+    lo, hi = box.ZMin, box.ZMax
+    tol = 1e-3
+    if where == "all":
+        return every, "every edge"
+    if where == "top":
+        return ([e for e in every if e.BoundBox.ZMin >= hi - tol],
+                "the top edges")
+    if where == "bottom":
+        base = [e for e in every if e.BoundBox.ZMax <= lo + tol]
+        return base, "the edges in the base plane (%d of %d edges)" % (
+            len(base), len(every))
+    vert = [e for e in every
+            if e.BoundBox.ZLength > 1e-3 and e.BoundBox.XLength < 1e-3
+            and e.BoundBox.YLength < 1e-3]
+    if where == "vertical" or not vert:
+        return vert, "the vertical edges (%d of %d edges)" % (len(vert),
+                                                             len(every))
+    cx, cy = (box.XMin + box.XMax) / 2.0, (box.YMin + box.YMax) / 2.0
+    rad = [math.hypot(e.BoundBox.Center.x - cx, e.BoundBox.Center.y - cy)
+           for e in vert]
+    far = max(rad)
+    keep = [e for e, r in zip(vert, rad) if r >= far - 0.05]
+    return keep, ("the outermost vertical edges (%d of %d vertical, at "
+                  "r=%.1f mm from the axis)" % (len(keep), len(vert), far))
+
+
+def one_solid(shape):
+    """*shape* cleaned up after a boolean: coplanar faces merged."""
+    try:
+        cleaned = shape.removeSplitter()
+        if cleaned.isValid() and abs(cleaned.Volume - shape.Volume) < 1e-6 * max(
+                1.0, abs(shape.Volume)):
+            return cleaned
+    except Exception:
+        pass
+    return shape
