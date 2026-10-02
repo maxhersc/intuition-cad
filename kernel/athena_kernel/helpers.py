@@ -309,11 +309,24 @@ def pick_edges(shape, where):
 
 
 def one_solid(shape):
-    """*shape* cleaned up after a boolean: coplanar faces merged."""
+    """*shape* tidied after a boolean: coplanar faces merged, and a compound
+    holding one solid unwrapped to that solid.
+
+    The tidy-up runs on a COPY and is kept only when it is still a valid
+    solid of the same volume. Measured on FreeCAD 1.1.4: `removeSplitter` on
+    a box fused with a hinge knuckle returned an INVALID shape 577 mm3
+    heavier than what it was given, and left the shape it was called on
+    invalid too. A cosmetic step must never be able to do that to a part.
+    """
+    if len(shape.Solids) == 1 and shape.ShapeType != "Solid":
+        shape = shape.Solids[0]
     try:
-        cleaned = shape.removeSplitter()
-        if cleaned.isValid() and abs(cleaned.Volume - shape.Volume) < 1e-6 * max(
-                1.0, abs(shape.Volume)):
+        cleaned = shape.copy().removeSplitter()
+        if len(cleaned.Solids) == 1 and cleaned.ShapeType != "Solid":
+            cleaned = cleaned.Solids[0]
+        if (cleaned.isValid() and len(cleaned.Solids) == len(shape.Solids)
+                and abs(cleaned.Volume - shape.Volume)
+                < 1e-6 * max(1.0, abs(shape.Volume))):
             return cleaned
     except Exception:
         pass

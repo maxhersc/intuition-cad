@@ -492,6 +492,17 @@ check("a void starting at the floor's underside is refused: it takes the floor",
           "to_z_mm=96.0)"))
 fresh()
 ok(MUG)
+# The live run that first met this: a mug with a 1.5 mm foot recess under a
+# 3 mm floor, and a void stated from z=1.5. That is above the body's lowest
+# point, so the bottom check cannot see it; the hole count does.
+ok("ops.revolve_profile(body_name='Plug', rim_dia_mm=55, foot_dia_mm=55, "
+   "height_mm=1.5)\n"
+   "ops.combine(target_body='Mug', tool_body='Plug', operation='cut')")
+why = refused("ops.clear_void(body_name='Mug', inner_dia_mm=60.0, "
+              "from_z_mm=1.5, to_z_mm=96.0)")
+check("a void started inside the floor is refused, and told where the floor is",
+      "opened 1 new hole" in why and "solid up to z=3.50 on the axis" in why
+      and "start it at from_z_mm=3.50" in why, why)
 check("a diameter wider than the body is refused before anything is swept",
       "never wider than" in refused(
           "ops.sweep_handle(body_name='Mug', attach_dia_mm=120.0, "
@@ -874,6 +885,340 @@ check("a 1 x 1 pattern is refused",
           "spacing_x_mm=10)"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("Parts: filing, and a filed body is still reachable")
+
+BOX = ("ops.extrude_rectangle(body_name='Box', length_mm=80, width_mm=60, "
+       "height_mm=43)\n"
+       "ops.shell_body(body_name='Box', wall_mm=2.0, open_face='top')\n"
+       "ops.extrude_rectangle(body_name='Lid', length_mm=80, width_mm=60, "
+       "height_mm=2, base_z_mm=43)")
+fresh()
+ok(BOX)
+reply = ok("ops.make_component(component_name='BasePart', body_names='Box', "
+           "grounded='yes')")
+check("filing a body makes a part that holds it",
+      reply["state"]["components"] == [{
+          "name": "BasePart", "component_name": "BasePart", "body_count": 1,
+          "origin_mm": [0.0, 0.0, 0.0], "is_grounded": True}],
+      reply["state"]["components"])
+check("the body says which part it is in, and the other is still loose",
+      body(reply["state"], "Box")["component"] == "BasePart"
+      and body(reply["state"], "Lid")["component"] is None)
+check("loose bodies are listed first, as the Fusion export listed them",
+      names(reply["state"]) == ["Lid", "Box"], names(reply["state"]))
+check("filing is on the log", reply["state"]["timeline"][-1]["entity_type"]
+      == "ComponentFeature")
+reply = ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, "
+           "where='outer_vertical')")
+check("A FILED BODY CAN STILL BE FILLETED: filing is not a one-way door",
+      "filleted 4 edges" in reply["stdout"]
+      and body(reply["state"], "Box")["component"] == "BasePart",
+      reply["stdout"])
+check("a body cannot be filed twice",
+      "already belong to" in refused(
+          "ops.make_component(component_name='Again', body_names='Box')"))
+check("a part name cannot be reused",
+      "already exists" in refused(
+          "ops.make_component(component_name='BasePart', body_names='Lid')"))
+check("a body that does not exist cannot be filed",
+      "no body named ['Ghost']" in refused(
+          "ops.make_component(component_name='P', body_names='Lid,Ghost')"))
+reply = ok("ops.make_component(component_name='LidPart', body_names='Lid', "
+           "offset_z_mm=10)")
+check("an offset moves the part's bodies by exactly that much",
+      body(reply["state"], "Lid")["bounding_box_mm"]["min"][2] == 53.0
+      and reply["state"]["components"][1]["origin_mm"] == [0.0, 0.0, 10.0],
+      body(reply["state"], "Lid")["bounding_box_mm"])
+reply = ok("ops.unfile_component(component_name='LidPart')")
+check("unfiling leaves the body loose and exactly where it was",
+      body(reply["state"], "Lid")["component"] is None
+      and body(reply["state"], "Lid")["bounding_box_mm"]["min"][2] == 53.0
+      and len(reply["state"]["components"]) == 1, reply["state"]["components"])
+check("a part that does not exist cannot be unfiled",
+      "no part named 'Nope'" in refused(
+          "ops.unfile_component(component_name='Nope')"))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A hinge: knuckles, one bore, a free pin")
+
+
+def hinged(edge="max_y"):
+    fresh()
+    ok(BOX)
+    return ok(f"ops.hinge(base_body='Box', lid_body='Lid', edge='{edge}', "
+              f"pin_dia_mm=4)")
+
+
+reply = hinged()
+check("it adds exactly one body: the pin",
+      names(reply["state"]) == ["Box", "Lid", "HingePin"], names(reply["state"]))
+check("3 bored knuckles on the base, 2 on the lid: one hole through each",
+      body(reply["state"], "Box")["through_holes"] == 3
+      and body(reply["state"], "Lid")["through_holes"] == 2
+      and body(reply["state"], "HingePin")["through_holes"] == 0,
+      [(b["name"], b["through_holes"]) for b in reply["state"]["bodies"]])
+check("a knuckle is a boss at twice its bore, round a pin plus 0.35 a side",
+      "OD 9.40 round a Ø4.70 bore" in reply["stdout"], reply["stdout"])
+check("the pin runs the hinge's length: Ø4 x 64",
+      "pin HingePin Ø4 x 64.00 mm" in reply["stdout"]
+      and body(reply["state"], "HingePin")["volume_cm3"] == 0.8042,
+      body(reply["state"], "HingePin"))
+reply2 = ok("for part in ('Box', 'Lid'):\n"
+            "    print(round(body(part).distToShape(body('HingePin'))[0], 3))")
+check("the pin runs free: 0.35 mm from each part all round, by measurement",
+      reply2["stdout"].split() == ["0.35", "0.35"], reply2["stdout"])
+reply2 = ok("print(round(body('Box').common(body('Lid')).Volume, 4), "
+            "round(body('Box').distToShape(body('Lid'))[0], 3))")
+check("the two parts share nothing: a lid resting on its box, knuckles clear",
+      reply2["stdout"].split() == ["0.0", "0.0"], reply2["stdout"])
+check("the axis stands OUTSIDE the back face by a radius and the gap",
+      "HINGE AXIS along x through (0.00, 35.10, 43.00)" in reply["stdout"],
+      reply["stdout"])
+check("on max_y the lid opens at NEGATIVE angles",
+      "THE LID OPENS at NEGATIVE angles" in reply["stdout"]
+      and "-110 to 0" in reply["stdout"], reply["stdout"])
+check("on min_y it opens at POSITIVE angles",
+      "THE LID OPENS at POSITIVE angles" in hinged("min_y")["stdout"])
+check("on max_x it opens at POSITIVE angles, about y",
+      "POSITIVE" in hinged("max_x")["stdout"]
+      and "HINGE AXIS along y" in hinged("max_x")["stdout"])
+check("on min_x it opens at NEGATIVE angles",
+      "NEGATIVE" in hinged("min_x")["stdout"])
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Box', length_mm=80, width_mm=60, "
+   "height_mm=43)\n"
+   "ops.extrude_rectangle(body_name='Lid', length_mm=80, width_mm=60, "
+   "height_mm=2)")
+check("a lid built at z=0, inside its box, is refused with the fix",
+      "does not stand ON 'Box'" in refused(
+          "ops.hinge(base_body='Box', lid_body='Lid', edge='max_y', "
+          "pin_dia_mm=4)"))
+fresh()
+ok(BOX)
+# The outcome guards compare what was built with what the arithmetic says.
+# The kernel builds a hinge exactly, so each is driven with the measurement
+# it relies on made wrong for one call.
+GUARD = ("_real = {target}\n"
+         "{target} = {fake}\n"
+         "try:\n"
+         "    ops.hinge(base_body='Box', lid_body='Lid', edge='max_y', "
+         "pin_dia_mm=4)\n"
+         "finally:\n"
+         "    {target} = _real")
+why = refused(GUARD.format(target="model.genus", fake="lambda shape: 0"))
+check("a bore that does not put one hole through each knuckle is refused",
+      "bore missed a knuckle" in why, why)
+why = refused(GUARD.format(target="assembly.overlap_mm3",
+                           fake="lambda one, two: 5.0"))
+check("two parts left sharing material are refused",
+      "sharing" in why, why)
+check("and after both refusals the bodies are untouched",
+      names(K.request("get_state")["state"]) == ["Box", "Lid"]
+      and body(K.request("get_state")["state"], "Box")["through_holes"] == 0)
+check("an even knuckle count is refused",
+      "ODD whole number" in refused(
+          "ops.hinge(base_body='Box', lid_body='Lid', edge='max_y', "
+          "pin_dia_mm=4, knuckles=4)"))
+check("a hinge longer than the shared edge is refused",
+      "does not fit" in refused(
+          "ops.hinge(base_body='Box', lid_body='Lid', edge='max_y', "
+          "pin_dia_mm=4, span_mm=200)"))
+check("knuckles shorter than the pin is thick are refused",
+      "shorter than the pin is thick" in refused(
+          "ops.hinge(base_body='Box', lid_body='Lid', edge='max_y', "
+          "pin_dia_mm=4, knuckles=21, span_mm=40)"))
+check("a hinge between a body and itself is refused",
+      "joins TWO parts" in refused(
+          "ops.hinge(base_body='Box', lid_body='Box', edge='max_y', "
+          "pin_dia_mm=4)"))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Joints: the first part moves, and positive is right-handed")
+
+ASSEMBLE = ("ops.hinge(base_body='Box', lid_body='Lid', edge='{edge}', "
+            "pin_dia_mm=4)\n"
+            "ops.make_component(component_name='BasePart', body_names='Box', "
+            "grounded='yes')\n"
+            "ops.make_component(component_name='LidPart', "
+            "body_names='Lid,HingePin')\n")
+SWING = (         "for angle in ({angles}):\n"
+         "    assembly.pose({{'LidHinge': angle}})\n"
+         "    lid = assembly.part_shape('LidPart')\n"
+         "    hit = assembly.overlap_mm3(lid, assembly.part_shape('BasePart'))\n"
+         "    print(angle, round(bbox(lid).ZMax, 1), round(hit, 1))\n"
+         "assembly.pose({{}})")
+SIDES = {"min_y": ("x", (0.0, -35.1, 43.0), True),
+         "max_y": ("x", (0.0, 35.1, 43.0), False),
+         "min_x": ("y", (-45.1, 0.0, 43.0), False),
+         "max_x": ("y", (45.1, 0.0, 43.0), True)}
+for edge, (axis, origin, opens_positive) in SIDES.items():
+    fresh()
+    ok(BOX)
+    ok(ASSEMBLE.format(edge=edge))
+    reply = ok(f"ops.joint(joint_name='LidHinge', component_one='LidPart', "
+               f"component_two='BasePart', motion='revolute', "
+               f"origin_x_mm={origin[0]}, origin_y_mm={origin[1]}, "
+               f"origin_z_mm={origin[2]}, axis='{axis}')")
+    swing = ok(SWING.format(angles="60, -60"))["stdout"].split()
+    plus = (float(swing[1]), float(swing[2]))
+    minus = (float(swing[4]), float(swing[5]))
+    opening, closing = (plus, minus) if opens_positive else (minus, plus)
+    check(f"{edge}: at the sign the hinge named, the lid RISES and hits nothing",
+          opening[0] > 90.0 and opening[1] == 0.0, (plus, minus))
+    check(f"{edge}: at the other sign it is driven INTO the box",
+          closing[1] > 1000.0, (plus, minus))
+reply3 = ok("for value, hits in assembly.swept_check('LidHinge', [60, -60]):\n"
+            "    print(value, sorted(hits), round(sum(hits.values())))\n"
+            "print(round(bbox(body('Lid')).ZMin, 1))")
+lines = reply3["stdout"].splitlines()
+check("swept_check reports what each pose runs into, and what it clears",
+      lines[0].startswith("60 [] 0")
+      and lines[1].startswith("-60 ['BasePart']"), reply3["stdout"])
+check("and it leaves the assembly at rest, not at the last pose it tried",
+      lines[2] == "38.3", reply3["stdout"])
+check("the joint is in the state, with the lid as the part that moves",
+      reply["state"]["joints"] == [{
+          "name": "LidHinge", "motion": "revolute",
+          "occurrence_one": "LidPart", "occurrence_two": "BasePart",
+          "is_suppressed": False}], reply["state"]["joints"])
+check("the output says which part moves and which way is positive",
+      "'LidPart' turns about y" in reply["stdout"]
+      and "A POSITIVE value moves 'LidPart' right-handed about +y"
+      in reply["stdout"], reply["stdout"])
+# 38.3 is the underside of the lid's own knuckles: a Ø9.4 barrel on an axis
+# at z=43. Posed at 60 degrees the lid's lowest point is far from there.
+check("after the sweep the assembly is back at rest",
+      body(K.request("get_state")["state"], "Lid")["bounding_box_mm"]["min"][2]
+      == 38.3,
+      body(K.request("get_state")["state"], "Lid")["bounding_box_mm"])
+
+fresh()
+ok(BOX)
+ok(ASSEMBLE.format(edge="max_y"))
+reply = ok("ops.joint(joint_name='LidHinge', component_one='BasePart', "
+           "component_two='LidPart', motion='revolute', origin_x_mm=0, "
+           "origin_y_mm=35.1, origin_z_mm=43, axis='x')")
+check("naming the GROUNDED part first is recorded the other way, and says so",
+      reply["state"]["joints"][0]["occurrence_one"] == "LidPart"
+      and "'BasePart' is grounded, so the part this joint moves is 'LidPart'"
+      in reply["stdout"], reply["stdout"])
+check("a second joint under the same name is refused",
+      "already exists" in refused(
+          "ops.joint(joint_name='LidHinge', component_one='LidPart', "
+          "component_two='BasePart', motion='rigid', origin_x_mm=0, "
+          "origin_y_mm=0, origin_z_mm=0)"))
+check("a joint with no origin is refused",
+      "needs to know WHERE" in refused(
+          "ops.joint(joint_name='J2', component_one='LidPart', "
+          "component_two='BasePart', motion='revolute')"))
+check("a joint to a part that does not exist is refused",
+      "no part named 'Ghost'" in refused(
+          "ops.joint(joint_name='J2', component_one='Ghost', "
+          "component_two='BasePart', motion='rigid', origin_x_mm=0, "
+          "origin_y_mm=0, origin_z_mm=0)"))
+check("a joint between a part and itself is refused",
+      "connects TWO parts" in refused(
+          "ops.joint(joint_name='J2', component_one='LidPart', "
+          "component_two='LidPart', motion='rigid', origin_x_mm=0, "
+          "origin_y_mm=0, origin_z_mm=0)"))
+
+reply = ok("ops.joint_limit(joint_name='LidHinge', min_angle_deg=-110, "
+           "max_angle_deg=0)")
+check("a limit is recorded on the joint and reported",
+      "bounded -110 .. 0 deg" in reply["stdout"], reply["stdout"])
+reply = ok("got = assembly.pose({'LidHinge': 60}, clamp=True)\n"
+           "print(got['LidHinge'], round(bbox(assembly.part_shape("
+           "'LidPart')).ZMin, 1))\n"
+           "got = assembly.pose({'LidHinge': -170}, clamp=True)\n"
+           "print(got['LidHinge'])\n"
+           "assembly.pose({})")
+check("a pose past the limit is HELD at the limit: the lid cannot enter the box",
+      reply["stdout"].split()[:2] == ["0.0", "38.3"]
+      and reply["stdout"].split()[2] == "-110.0", reply["stdout"])
+check("travel on a revolute joint is refused",
+      "not a slider" in refused(
+          "ops.joint_limit(joint_name='LidHinge', min_travel_mm=0, "
+          "max_travel_mm=10)"))
+check("a limit with nothing in it is refused",
+      "no limit was given" in refused(
+          "ops.joint_limit(joint_name='LidHinge')"))
+check("a lower limit above the upper is refused",
+      "above the upper limit" in refused(
+          "ops.joint_limit(joint_name='LidHinge', min_angle_deg=10, "
+          "max_angle_deg=-10)"))
+check("a limit on a joint that does not exist is refused",
+      "no joint named 'Nope'" in refused(
+          "ops.joint_limit(joint_name='Nope', min_angle_deg=0, "
+          "max_angle_deg=90)"))
+reply = ok("ops.unfile_component(component_name='LidPart')")
+check("unfiling a jointed part takes its joint with it, and SAYS so",
+      reply["state"]["joints"] == []
+      and "THIS REMOVED the joints ['LidHinge']" in reply["stdout"],
+      reply["stdout"])
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Rail', length_mm=100, width_mm=20, "
+   "height_mm=10)\n"
+   "ops.extrude_rectangle(body_name='Block', length_mm=20, width_mm=20, "
+   "height_mm=10, base_z_mm=10)\n"
+   "ops.make_component(component_name='RailPart', body_names='Rail', "
+   "grounded='yes')\n"
+   "ops.make_component(component_name='BlockPart', body_names='Block')\n"
+   "ops.joint(joint_name='Slide', component_one='BlockPart', "
+   "component_two='RailPart', motion='slider', origin_x_mm=0, "
+   "origin_y_mm=0, origin_z_mm=10, axis='x')\n"
+   "ops.joint_limit(joint_name='Slide', min_travel_mm=-30, max_travel_mm=30)")
+reply = ok("assembly.pose({'Slide': 25})\n"
+           "print(round(bbox(assembly.part_shape('BlockPart')).XMin, 1))\n"
+           "got = assembly.pose({'Slide': 80}, clamp=True)\n"
+           "print(got['Slide'])\n"
+           "assembly.pose({})")
+check("a slider moves its part along +axis by the value, and stops at its limit",
+      reply["stdout"].split() == ["15.0", "30.0"], reply["stdout"])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A pin and its socket")
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Lower', length_mm=40, width_mm=40, "
+   "height_mm=10)\n"
+   "ops.extrude_rectangle(body_name='Upper', length_mm=40, width_mm=40, "
+   "height_mm=10, base_z_mm=10)")
+reply = ok("ops.pin_socket(pin_body='Lower', socket_body='Upper', "
+           "center_x_mm=10, center_y_mm=0, base_z_mm=10, pin_dia_mm=6, "
+           "pin_length_mm=5)")
+check("the pin stands 5 proud of its part",
+      body(reply["state"], "Lower")["bounding_box_mm"]["max"][2] == 15.0)
+check("the two are still two bodies, sharing nothing",
+      names(reply["state"]) == ["Lower", "Upper"]
+      and "0" == ok("print(round(body('Lower').common(body('Upper')).Volume))"
+                    )["stdout"].strip())
+check("the socket is 0.2 a side bigger and half a millimetre deeper",
+      "socket Ø6.40 x 5.50 deep" in reply["stdout"], reply["stdout"])
+check("the socket is blind", body(reply["state"], "Upper")["through_holes"] == 0)
+check("a zero clearance is refused: the pieces would weld",
+      "does not assemble" in refused(
+          "ops.pin_socket(pin_body='Lower', socket_body='Upper', "
+          "center_x_mm=-10, center_y_mm=0, base_z_mm=10, pin_dia_mm=6, "
+          "pin_length_mm=5, clearance_mm=0.0)"))
+check("a pin longer than the socket's body is refused",
+      "bore straight through" in refused(
+          "ops.pin_socket(pin_body='Lower', socket_body='Upper', "
+          "center_x_mm=-10, center_y_mm=0, base_z_mm=10, pin_dia_mm=6, "
+          "pin_length_mm=12)"))
+check("a pin placed off its part is refused",
+      "loose peg" in refused(
+          "ops.pin_socket(pin_body='Lower', socket_body='Upper', "
+          "center_x_mm=100, center_y_mm=0, base_z_mm=10, pin_dia_mm=6, "
+          "pin_length_mm=5)"))
+check("a pin and socket in the same body are refused",
+      "same body" in refused(
+          "ops.pin_socket(pin_body='Lower', socket_body='Lower', "
+          "center_x_mm=0, center_y_mm=0, base_z_mm=10, pin_dia_mm=6, "
+          "pin_length_mm=5)"))
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("A script either happens or it does not")
 
 fresh()
@@ -1085,4 +1430,4 @@ if saved is None:
 else:
     os.environ["AI_CAD_KERNEL"] = saved
 
-raise SystemExit(report(min_checks=205))
+raise SystemExit(report(min_checks=265))

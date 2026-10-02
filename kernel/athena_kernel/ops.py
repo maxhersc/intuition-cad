@@ -23,6 +23,8 @@ import math
 import Part
 
 from . import helpers, model
+from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
+                       pin_socket, unfile_component)
 from .helpers import V
 from .model import KernelError
 
@@ -495,12 +497,31 @@ def clear_void(body_name, inner_dia_mm, from_z_mm, to_z_mm,
     print(f"holes through the part: {genus_before} -> {genus_after}")
     if (isinstance(genus_before, int) and isinstance(genus_after, int)
             and genus_after > genus_before):
+        # Say where the floor actually is. The usual cause is a void started
+        # below the top of the floor, and "check from_z_mm" does not say what
+        # to change it to: the solid on the axis does.
+        floor = ""
+        try:
+            core = shape.common(Part.makeCylinder(
+                0.5, bb.ZLength, V(0, 0, bb.ZMin)))
+            # The run of solid on the axis that the void's start lands in.
+            top = max(model.bbox(piece).ZMax for piece in core.Solids
+                      if model.bbox(piece).ZMin - 0.01 <= from_z_mm
+                      < model.bbox(piece).ZMax)
+            if top > from_z_mm + 0.01:
+                floor = (f" The floor under the cavity is solid up to "
+                         f"z={top:.2f} on the axis and the void starts at "
+                         f"z={from_z_mm:g}, so it takes "
+                         f"{top - from_z_mm:.2f} mm of floor with it: start "
+                         f"it at from_z_mm={top:.2f}.")
+        except Exception:
+            pass
         raise KernelError(
             f"clearing the void opened {genus_after - genus_before} new "
             f"hole(s) through {body_name!r} ({genus_before} -> "
-            f"{genus_after}). A void re-cut can only take back what reached "
-            f"INTO it, so the part's topology must not change; a new hole "
-            f"means the cut broke out through a wall. Check from_z_mm, "
+            f"{genus_after}).{floor} A void re-cut can only take back what "
+            f"reached INTO it, so the part's topology must not change; a new "
+            f"hole means the cut broke out through a wall. Check from_z_mm, "
             f"to_z_mm and inner_dia_mm against the space that is actually "
             f"meant to be empty")
     if before - after <= 1e-6:

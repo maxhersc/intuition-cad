@@ -24,7 +24,8 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import PROTOCOL, helpers, mesh, model, ops, render, state  # noqa: E402
+from . import (PROTOCOL, assembly, helpers, mesh, model, ops,  # noqa: E402
+               render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -34,6 +35,7 @@ def script_globals():
     return {
         "App": App, "Part": Part, "math": math, "V": helpers.V,
         "ops": ops, "model": model, "helpers": helpers,
+        "assembly": assembly,
         "KernelError": model.KernelError,
         "doc": model.doc,
         "body": model.shape_of, "get_body": model.get_body,
@@ -318,7 +320,8 @@ def handle_describe(request):
     for name in dir(ops):
         target = getattr(ops, name)
         if (name.startswith("_") or not inspect.isfunction(target)
-                or target.__module__ != ops.__name__):
+                or not target.__module__.startswith(ops.__package__ + ".")
+                or target.__module__.endswith((".helpers", ".model"))):
             continue
         found[name] = [
             {"name": p.name, "required": p.default is inspect.Parameter.empty}

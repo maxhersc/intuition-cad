@@ -1585,7 +1585,8 @@ FUSION_SCRIPT_GLOBALS = frozenset({
 #: what lets a script be checked with no kernel running, and
 #: `tests/test_kernel.py` holds the two equal.
 KERNEL_SCRIPT_GLOBALS = frozenset({
-    "App", "Part", "math", "V", "ops", "model", "helpers", "KernelError",
+    "App", "Part", "math", "V", "ops", "model", "helpers", "assembly",
+    "KernelError",
     "doc", "body", "get_body", "add_body", "set_body", "remove_body",
     "rename_body", "body_names", "bbox", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",

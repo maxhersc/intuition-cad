@@ -96,6 +96,15 @@ check("every ported id is a real catalog action",
       fusion_actions.KERNEL_PORTED <= set(ALL),
       sorted(fusion_actions.KERNEL_PORTED - set(ALL)))
 
+# The catalog and preflight sections below run against a FIXED small set of
+# ported actions rather than the real one. The real set grows as actions are
+# ported, and a check that names "an action the kernel has not got" by a real
+# id goes vacuous, or red, the day that action lands.
+REAL_PORTED = fusion_actions.KERNEL_PORTED
+fusion_actions.KERNEL_PORTED = frozenset({
+    "user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+    "fillet_edges", "combine"})
+
 with on_kernel():
     ported = fusion_actions.ids()
     check("on the kernel the catalog is exactly the ported actions",
@@ -226,6 +235,8 @@ with on_kernel():
     check("a Fusion NameError is not read as a stale add-in",
           llm.missing_injected_helper(
               "NameError: name 'poly' is not defined") is None)
+
+fusion_actions.KERNEL_PORTED = REAL_PORTED
 
 check("on Fusion the script names are Fusion's",
       llm.script_globals() is llm.FUSION_SCRIPT_GLOBALS)
