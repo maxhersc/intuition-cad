@@ -171,33 +171,8 @@ struct DesignToolbar: ToolbarContent {
 
         ToolbarSpacer(.flexible)
 
-        if let design = model.selected, model.busySession == design.id {
-            ToolbarItem {
-                HStack(spacing: 14) {
-                    Button {
-                        model.togglePause()
-                    } label: {
-                        Image(systemName: design.status == .paused ? "play" : "pause")
-                    }
-                    .help(design.status == .paused ? "Resume the run" : "Pause the run")
-                    .accessibilityLabel(design.status == .paused ? "Resume" : "Pause")
-                    Button {
-                        model.stop()
-                    } label: {
-                        Image(systemName: "stop")
-                    }
-                    .help("Stop the run (⌘.)")
-                    .accessibilityLabel("Stop")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
-
-        // Last, so it is the control in the window's top right corner
-        // whether or not a run is showing its pause and stop beside it.
+        // The control in the window's top right corner. Pause and Stop are in
+        // the Design menu (and Stop is the message box's button while it runs).
         ToolbarItem {
             CADSwitcher()
                 // The toolbar's own trailing margin is 4 pt short of the
