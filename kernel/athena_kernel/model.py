@@ -118,6 +118,20 @@ def body_names():
     return [o.Label for o in bodies()]
 
 
+def param(name):
+    """A parameter's value, in mm (or its plain number when it has no unit).
+
+    There is one unit here, so there is nothing to convert: the number that
+    was set is the number that comes back.
+    """
+    params = meta()["params"]
+    if name not in params:
+        raise KernelError(
+            f"no parameter named {name!r}. The parameters are "
+            f"{sorted(params) if params else 'none yet'}")
+    return float(params[name]["value_mm"])
+
+
 def find_body(name):
     for obj in bodies():
         if obj.Label == name:

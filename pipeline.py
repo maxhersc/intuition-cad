@@ -1859,6 +1859,20 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
                 "document is measured here, so if the oversize is temporary, "
                 "carry on and re-read this after the boolean."
             )
+            # The first hinge built on Athena's own kernel (20261002_071405)
+            # was correct — three holes through the base, two through the
+            # lid — and was cut off again two steps later: the plan's envelope
+            # was the box alone, the knuckles stood 1.7 mm above it, and the
+            # paragraph above told the builder that something was too big.
+            if "hinge" in fusion_actions.focus_from_plan(ctx.plan):
+                act += (
+                    " THE OTHER INNOCENT CASE IS THIS PLAN'S [hinge]: its "
+                    "knuckles are part of both bodies, and they stand above "
+                    "the base's top and past the hinge face. If the hinge is "
+                    "built and that is the overshoot, the envelope left the "
+                    "knuckles out and the part is right. Do NOT trim a body "
+                    "back to the envelope: that cuts the hinge off."
+                )
         elif gross:
             act = (
                 "This is a factor of several, which no unbuilt feature can "

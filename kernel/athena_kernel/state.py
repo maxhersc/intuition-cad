@@ -35,10 +35,10 @@ def _undetectable(shape, planar):
     return not planar and len(shape.Faces) > 4
 
 
-def base_footprint_mm2(shape):
+def base_footprint_mm2(shape, planar=None):
     """Area of the planar faces at the body's lowest Z."""
     try:
-        planar = _planar_faces(shape)
+        planar = _planar_faces(shape) if planar is None else planar
         if _undetectable(shape, planar):
             return None
         bottom = model.bbox(shape).ZMin
@@ -47,10 +47,10 @@ def base_footprint_mm2(shape):
         return None
 
 
-def base_span_mm(shape):
+def base_span_mm(shape, planar=None):
     """How far apart the feet are: the widest extent of the base faces."""
     try:
-        planar = _planar_faces(shape)
+        planar = _planar_faces(shape) if planar is None else planar
         if _undetectable(shape, planar):
             return None
         bottom = model.bbox(shape).ZMin
@@ -64,7 +64,7 @@ def base_span_mm(shape):
         return None
 
 
-def top_opening_mm2(shape):
+def top_opening_mm2(shape, planar=None):
     """Area of the hole in the body's top face. 0.0 is measured-and-sealed.
 
     The exact area the inner loops enclose, where the Fusion export had to
@@ -73,7 +73,7 @@ def top_opening_mm2(shape):
     try:
         top = model.bbox(shape).ZMax
         best = None
-        for face in _planar_faces(shape):
+        for face in (_planar_faces(shape) if planar is None else planar):
             if not _flat_at(face, top):
                 continue
             if best is None or face.Area > best.Area:
@@ -92,15 +92,31 @@ def top_opening_mm2(shape):
 def tangent_edges(shape):
     """How many edges the two faces beside them meet TANGENTIALLY across."""
     try:
-        edges = [e for e in shape.Edges if not e.Degenerated]
-        if not edges:
+        # Which faces lie beside each edge, found in ONE pass over the faces.
+        # Asking the shape for each edge's neighbours instead walks the whole
+        # solid per edge: 3.3 s for one 40-tooth gear, on every request.
+        beside = {}
+        for face in shape.Faces:
+            flat = model.is_planar(face)
+            for edge in face.Edges:
+                if edge.Degenerated:
+                    continue
+                bucket = beside.setdefault(edge.hashCode(), [])
+                for known, faces, flats in bucket:
+                    if known.isSame(edge):
+                        faces.append(face)
+                        flats.append(flat)
+                        break
+                else:
+                    bucket.append((edge, [face], [flat]))
+        if not beside:
             return None
         seen = 0
-        for edge in edges:
-            faces = shape.ancestorsOfType(edge, Part.Face)
+        for edge, faces, flats in (entry for bucket in beside.values()
+                                   for entry in bucket):
             if len(faces) != 2:
-                continue                 # a seam, or a free edge
-            if model.is_planar(faces[0]) and model.is_planar(faces[1]):
+                continue                 # a seam (listed once), or a free edge
+            if all(flats):
                 continue                 # two planes meeting flat is one face
             a, b = edge.FirstParameter, edge.LastParameter
             smooth = True
@@ -118,12 +134,12 @@ def tangent_edges(shape):
         return None
 
 
-def max_overhang_deg(shape):
+def max_overhang_deg(shape, planar=None):
     """Steepest down-facing PLANAR face, in degrees from vertical."""
     try:
         bottom = model.bbox(shape).ZMin
         worst = None
-        for face in _planar_faces(shape):
+        for face in (_planar_faces(shape) if planar is None else planar):
             if abs(model.bbox(face).ZMax - bottom) <= _TOL:
                 continue                 # sits on the plate: supported
             nz = model.outward(face)[2]
@@ -152,6 +168,10 @@ def body_info(obj):
     box_volume = dims[0] * dims[1] * dims[2]
     part = model.part_of(obj)
     material = model.stamp_of(obj, "material") or {}
+    try:
+        planar = _planar_faces(shape)        # read once, used four times
+    except Exception:
+        planar = None
     return {
         "name": obj.Label,
         "material": material.get("name"),
@@ -163,13 +183,13 @@ def body_info(obj):
         "edge_count": len([e for e in shape.Edges if not e.Degenerated]),
         "bbox_fill": (round(shape.Volume / box_volume, 3)
                       if box_volume > 1e-6 else None),
-        "base_footprint_mm2": base_footprint_mm2(shape),
-        "base_span_mm": base_span_mm(shape),
+        "base_footprint_mm2": base_footprint_mm2(shape, planar),
+        "base_span_mm": base_span_mm(shape, planar),
         "tangent_edges": tangent_edges(shape),
-        "top_opening_mm2": top_opening_mm2(shape),
+        "top_opening_mm2": top_opening_mm2(shape, planar),
         "through_holes": model.genus(shape),
         "disjoint_lumps": lump_count(shape),
-        "max_overhang_deg": max_overhang_deg(shape),
+        "max_overhang_deg": max_overhang_deg(shape, planar),
         "bounding_box_mm": {
             "min": [round(bb.XMin, 3), round(bb.YMin, 3), round(bb.ZMin, 3)],
             "max": [round(bb.XMax, 3), round(bb.YMax, 3), round(bb.ZMax, 3)],

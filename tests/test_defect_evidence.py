@@ -276,6 +276,26 @@ check("  ...and is NOT told an unbuilt feature explains it",
       "still to come" not in big)
 check("  ...but is told the scratch-body case is the innocent one",
       "scratch body" in big)
+check("  ...and with no hinge in the plan, nothing is said about one",
+      "hinge" not in big)
+# 20261002_071405: a correct hinge was trimmed off two steps after it was
+# built, because the plan's envelope was the box alone and this paragraph told
+# the builder something was too big.
+hinged = ctx_with({"width": 80, "depth": 60, "height": 45},
+                  {"min": [-40, -30, 0], "max": [40, 37.8, 46.7]})
+hinged.plan["steps"] = [
+    "1. [extrude_rectangle] the box -> solid 'Box'",
+    "2. [hinge] Hinge 'Box' and 'Lid' on the back edge, pin 3 mm"]
+told = pipeline._envelope_check(hinged, "builder")
+check("a plan with a [hinge] is told its knuckles are the innocent overshoot",
+      "DOES NOT CLEAR ITSELF" in told and "PLAN'S [hinge]" in told
+      and "Do NOT trim" in told, told[-400:])
+hinged.plan["steps"] = ["1. [joint] revolute, at the axis the [hinge] "
+                        "action printed"]
+check("  ...read off the action a step RUNS or names, and a plan with no "
+      "hinge marker at all gets no such excuse",
+      "PLAN'S [hinge]" in pipeline._envelope_check(hinged, "builder")
+      and "PLAN'S [hinge]" not in big)
 short = pipeline._envelope_check(
     ctx_with(DECLARED, {"min": [0, 0, 0], "max": [84, 85, 95]}), "builder")
 check("a short builder still gets the unbuilt-feature reading",

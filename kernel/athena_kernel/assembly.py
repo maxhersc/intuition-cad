@@ -216,14 +216,14 @@ def joint(joint_name, component_one, component_two, motion,
             f"connects TWO parts")
     get_part(component_one)
     get_part(component_two)
+    from . import gears                  # gears imports this module
     if at_gear is not None:
-        gear = model.stamp_of(model.get_body(at_gear), "gear")
+        gear = gears.levels(model.get_body(at_gear))
         if not gear:
             raise KernelError(
                 f"{at_gear!r} is not a gear made by spur_gear, so it has no "
                 f"centre to put the joint at. State the origin instead")
-        level = gear[0] if isinstance(gear, list) else gear
-        origin = [level["cx"], level["cy"], level["z_lo"]]
+        origin = [gear[0]["cx"], gear[0]["cy"], gear[0]["z_lo"]]
         axis = "z"
     else:
         if origin_x_mm is None or origin_y_mm is None or origin_z_mm is None:
@@ -240,6 +240,22 @@ def joint(joint_name, component_one, component_two, motion,
             f"Exactly one part of an assembly is grounded")
     if mover in grounded:
         mover, fixed, swapped = fixed, mover, True
+    # A GEAR TURNS ON ITS FRAME. With nothing grounded and a gear in exactly
+    # one of the two parts, the other is the frame: it is grounded here and
+    # the gear is the part that moves. Left floating, dragging a gear carries
+    # the whole plate round with it, and a link between two such joints
+    # would be tying two frames together. Any other joint is only warned
+    # about: which of a hinge's two parts is the base is the plan's call.
+    grounded_frame = None
+    if not grounded:
+        holds = [any(gears.levels(o) for o in members(get_part(name)))
+                 for name in (component_one, component_two)]
+        if holds[0] != holds[1]:
+            mover, fixed = ((component_one, component_two) if holds[0]
+                            else (component_two, component_one))
+            swapped = mover != component_one
+            m["grounded"].append(fixed)
+            grounded_frame = fixed
     m["joints"].append({
         "name": joint_name, "motion": motion, "part_one": mover,
         "part_two": fixed, "origin": origin, "axis": axis, "value": 0.0,
@@ -262,10 +278,13 @@ def joint(joint_name, component_one, component_two, motion,
               f"joint {joint_name!r} (slider): {mover!r} slides along {axis} "
               f"through {where}, relative to {fixed!r}. A POSITIVE value "
               f"moves {mover!r} toward +{axis}")
-    if swapped:
+    if grounded_frame is not None:
+        print(f"{grounded_frame!r} is now GROUNDED: it is the frame the "
+              f"gear in {mover!r} turns on")
+    elif swapped:
         print(f"{component_one!r} is grounded, so the part this joint moves "
               f"is {mover!r}")
-    if not grounded:
+    if not grounded and grounded_frame is None:
         print("NOTHING IS GROUNDED yet: ground the part that stays put "
               "(make_component grounded='yes'), or the whole assembly floats")
 
@@ -692,6 +711,16 @@ def hinge(base_body, lid_body, edge, pin_dia_mm, knuckles=5, span_mm=0.0,
           f"{base_body}, {count['lid']} on {lid_body}), {k_len:.2f} mm long, "
           f"OD {2 * r:.2f} round a Ø{bore:.2f} bore; pin {pin_name} "
           f"Ø{pin_d:g} x {span:.2f} mm")
+    # Said outright, because the first live hinge on this kernel was cut
+    # off again one step later: the builder read the taller bounding box as
+    # excess height against the plan's envelope and trimmed both parts back
+    # to the lid's top, taking the knuckles with it.
+    print(f"THE KNUCKLES ARE PART OF BOTH BODIES NOW: they reach z "
+          f"{z_p + r:.2f} ({max(0.0, z_p + r - l_hi[2]):.2f} mm above the "
+          f"lid's top) and {2 * r + gap:.2f} mm past the {edge} face, so "
+          f"each body's bounding box is that much bigger than the box alone. "
+          f"That is the hinge, not excess: do NOT trim it back to the "
+          f"envelope")
     print(f"HINGE AXIS along {ax} through ({o[0]:.2f}, {o[1]:.2f}, "
           f"{o[2]:.2f}) — state the [joint] revolute there, axis {ax}")
     print(f"THE LID OPENS at {'POSITIVE' if opens_positive else 'NEGATIVE'} "

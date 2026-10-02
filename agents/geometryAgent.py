@@ -1208,6 +1208,8 @@ No markdown fences, no prose before or after. "thought" is always required.
   PREFERRED — perform one catalogued action, filling in its slots
     {"thought": "...", "tool": "run_action", "action": "shell_body",
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
+  A slot takes a NUMBER, never a parameter's name: read the value off the
+  Parameters line of the state ("wall_mm": 2, not "wall_mm": "wall").
 
   BEST — several catalogued actions in ONE call, run in the order given.
   Each one checks its own outcome and the run stops at the first that did
@@ -1294,6 +1296,7 @@ Already defined in every script — never import or redefine them:
   add_body(name, shape)   a NEW body. Names are unique: a taken name is refused
   remove_body(name)  rename_body(name, new_name)  body_names()
   bbox(shape)             the EXACT box: .XMin .XMax .XLength, same for Y and Z
+  param(name)             a parameter's value in mm: param('wall') -> 2.0
   genus(shape)            holes THROUGH the solid (a handle or a bore is 1)
   V(x, y, z)              a point or a direction
   ops.<action>(...)       every action above is also a function, same slots:

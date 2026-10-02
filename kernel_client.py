@@ -25,6 +25,7 @@ import json
 import os
 import queue
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -42,6 +43,21 @@ _SEARCH = (
 _RELATIVE = ("Contents/Resources/bin/freecadcmd", "Contents/MacOS/FreeCADCmd")
 
 START_TIMEOUT_SECONDS = 60.0
+
+
+def private_home() -> Path:
+    """Where the kernel keeps its own settings.
+
+    FreeCAD reads and writes a per-user configuration. Left alone, Athena's
+    kernel would share it with any FreeCAD the user has installed: it would
+    inherit that program's preferences and write its own back. So the kernel
+    is started with a settings folder of its own, under Athena's.
+    """
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "Athena"
+    else:
+        base = Path.home() / ".local" / "share" / "Athena"
+    return base / "kernel-home"
 
 
 class KernelError(RuntimeError):
@@ -88,10 +104,12 @@ class Kernel:
     """One kernel process."""
 
     def __init__(self, executable: Path | None = None,
-                 autosave: Path | None = None, log_path: Path | None = None):
+                 autosave: Path | None = None, log_path: Path | None = None,
+                 home: Path | None = None):
         self.executable = executable
         self.autosave = autosave
         self.log_path = log_path
+        self.home = home
         self.proc: subprocess.Popen | None = None
         self.info: dict = {}
         self._lines: queue.Queue = queue.Queue()
@@ -112,6 +130,9 @@ class Kernel:
             raise KernelError(install_hint())
         env = dict(os.environ)
         env["ATHENA_KERNEL_HOME"] = str(KERNEL_MAIN.parent)
+        home = Path(self.home) if self.home is not None else private_home()
+        home.mkdir(parents=True, exist_ok=True)
+        env["FREECAD_USER_HOME"] = str(home)
         if self.autosave is not None:
             env["ATHENA_KERNEL_AUTOSAVE"] = str(self.autosave)
         else:

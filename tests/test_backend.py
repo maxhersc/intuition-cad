@@ -339,6 +339,22 @@ try:
             said = ""
         except llm.PipelineError as exc:
             said = str(exc)
+        check("a gear train waits longer, by the gear levels it names: nine "
+              "pieces for three gears, twelve for a double among three",
+              llm.response_timeout(
+                  "ops.gear_train(teeth='20,30,15', module_mm=2.0)") == 162.0
+              and llm.response_timeout(
+                  "ops.gear_train(teeth='15,40/15,40', module_mm=2.0)")
+              == 186.0,
+              llm.response_timeout("ops.gear_train(teeth='20,30,15', "
+                                   "module_mm=2.0)"))
+        check("assembling gears waits by the gears it names",
+              llm.response_timeout(
+                  "ops.assemble_gears(frame_body='Plate', gears='A,B,C', "
+                  "fixed_bodies=None)") == 138.0)
+        check("and any other kernel call still waits exactly 90",
+              llm.response_timeout("ops.shell_body(body_name='M', wall_mm=3, "
+                                   "open_face='top')") == 90.0)
         check("a kernel timeout is a PipelineError that names the kernel",
               "waiting for the CAD kernel" in said and "Fusion" not in said, said)
         fake.error = kernel_client.KernelError(kernel_client.install_hint())

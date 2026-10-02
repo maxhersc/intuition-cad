@@ -18,70 +18,23 @@ import json
 import math
 import os
 import re
-import tempfile
-import time
 from pathlib import Path
 
 from _harness import check, report, section
 
 import kernel_client
 
-if kernel_client.find_kernel() is None:
-    print("SKIP  no CAD kernel installed — " + kernel_client.install_hint())
-    raise SystemExit(0)
-
-TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-test-"))
-K = kernel_client.Kernel(autosave=TMP / "autosave.FCStd",
-                         log_path=TMP / "kernel.log")
-INFO = K.start()
-
-#: Scripts that took longer than this are listed at the end. One operation
-#: here once took ten minutes and every assertion still passed.
-SLOW_SECONDS = 5.0
-SLOW = []
-
-
-def run(script, **extra):
-    started = time.monotonic()
-    reply = K.request("execute_script", script=script, timeout=120, **extra)
-    took = time.monotonic() - started
-    if took > SLOW_SECONDS:
-        SLOW.append((round(took, 1), script[:90]))
-    return reply
-
-
-def ok(script, **extra):
-    reply = run(script, **extra)
-    if reply["status"] != "success":
-        print("   unexpected failure:", reply["error"])
-    return reply
-
-
-def refused(script):
-    """The last line of the error when *script* is refused, else ''."""
-    reply = run(script)
-    if reply["status"] == "success":
-        return ""
-    return (reply["error"] or "?").splitlines()[-1]
-
-
-def fresh():
-    return K.request("new_document")["state"]
-
-
-def body(state, name):
-    return next((b for b in state["bodies"] if b["name"] == name), None)
-
-
-def names(state):
-    return [b["name"] for b in state["bodies"]]
-
+from _kernel_harness import (INFO, K, SLOW, TMP, body, fresh,  # noqa: E402
+                             names, ok, refused, run)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The kernel starts, headless, and says what it is")
 
 check("it reports ready", INFO.get("ready") is True, INFO)
 check("it names the protocol version", INFO.get("protocol") == 1, INFO)
+check("it keeps its settings in its OWN folder, not a FreeCAD the user has",
+      str(INFO.get("settings", "")).startswith(str((TMP / "home").resolve()))
+      or str(INFO.get("settings", "")).startswith(str(TMP / "home")), INFO)
 check("it names its own Python, which is not Athena's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
 described = K.request("describe")
@@ -113,6 +66,14 @@ check("a cylinder's base spans its full 60 mm", cyl["base_span_mm"] == 60.0, cyl
 check("a cylinder's top is sealed: 0.0, not None",
       cyl["top_opening_mm2"] == 0.0, cyl)
 check("a cylinder's volume is in cm3", cyl["volume_cm3"] == 282.7433, cyl)
+check("a cylinder has no blend on it: its seam is not a tangent edge",
+      cyl["tangent_edges"] == 0, cyl)
+split = ok("add_body('Split', Part.makeBox(10, 10, 10, V(300, 0, 0)).fuse("
+           "Part.makeBox(10, 10, 10, V(310, 0, 0))))")["state"]
+check("two flat faces meeting flat are one face, not a blend: a block "
+      "fused from two halves has no tangent edge",
+      body(split, "Split")["tangent_edges"] == 0
+      and body(split, "Split")["face_count"] > 6, body(split, "Split"))
 check("a cone on its apex has no base: 0.0",
       cone["base_footprint_mm2"] == 0.0 and cone["base_span_mm"] == 0.0, cone)
 check("a cone's apex does not count as half a hole",
@@ -165,6 +126,23 @@ check("writing one again updates it instead of failing",
 check("three names and two values is refused",
       "3 names but 2 values" in refused(
           "ops.user_parameters(names='a,b,c', values_mm='1,2')"))
+reply = ok("add_body('Tube', Part.makeCylinder(param('body_dia') / 2, "
+           "param('height')))")
+check("a script reads a parameter by name, in the millimetres it was set in",
+      body(reply["state"], "Tube")["bounding_box_mm"]["max"]
+      == [42.5, 42.5, 95.0], body(reply["state"], "Tube"))
+why = refused("print(param('hieght'))")
+check("a parameter that does not exist is refused, naming the ones that do",
+      "no parameter named 'hieght'" in why and "'body_dia', 'height', 'wall'"
+      in why, why)
+asked = K.request("lookup", query="shell_body")
+check("an action looked up by its bare name is the operation of that name",
+      "ops.shell_body(body_name, wall_mm, open_face" in asked["answer"],
+      asked["answer"][:200])
+asked = K.request("lookup", query="nonsense_name")
+check("a name that is nothing at all is still reported as such",
+      "is not a name a script has here" in asked["answer"],
+      asked["answer"][:200])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Body makers")

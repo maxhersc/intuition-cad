@@ -394,6 +394,7 @@ KERNEL_PORTED = frozenset({
     "emboss_text",
     "make_component", "unfile_component", "joint", "joint_limit",
     "pin_socket", "hinge",
+    "spur_gear", "stack_gear", "motion_link", "gear_train", "assemble_gears",
 })
 
 
@@ -5532,7 +5533,10 @@ else:
                      "joint's first part, so naming the base first inverts "
                      "the sign), and the [joint_limit] with the sign it "
                      "gives — on two of the four sides the lid opens at "
-                     "NEGATIVE angles.",
+                     "NEGATIVE angles. STATE envelope_mm WITH THE KNUCKLES "
+                     "IN: they reach pin + 0.7 mm above the base's top and "
+                     "2 x (pin + 0.7) + 0.4 mm past the hinge face, and a "
+                     "build measured over its envelope gets trimmed.",
         expect="each knuckle fuses to its own part and each part gains one "
                "hole through it per knuckle once the bore is cut; the pin is "
                "exactly one new body of the stated diameter and span",

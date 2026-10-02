@@ -25,6 +25,8 @@ import Part
 from . import helpers, model
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
+from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
+                    spur_gear, stack_gear)
 from .helpers import V
 from .model import KernelError
 from .surface import (angled_cut, emboss_text, flute_band,  # noqa: F401
@@ -549,6 +551,14 @@ def combine(target_body, tool_body, operation, result_name=None):
             f"combine needs two EXISTING bodies; the design holds "
             f"{model.body_names()}. If there is only one, a previous step "
             f"already joined them and there is nothing left to combine.")
+    if (operation == "join" and model.stamp_of(tool, "gear")
+            and not model.stamp_of(target, "gear")):
+        raise KernelError(
+            f"{tool_body!r} is a gear and {target_body!r} is not: joined "
+            f"into it, the gear is one solid with its frame and cannot "
+            f"turn. A gear stays its own body; its axle is what is fused "
+            f"into the frame (spur_gear axle_into). To fix something that "
+            f"turns WITH the gear, join that INTO the gear instead")
     a, b = model.shape_of(target), model.shape_of(tool)
     before = a.Volume
     bodies_before = len(model.bodies())

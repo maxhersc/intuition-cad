@@ -596,10 +596,28 @@ def _kernel_request(request_type: str, script: str | None = None,
         raise PipelineError(str(exc)) from None
 
 
+#: A gear train on the kernel is ONE call with no pieces to count, so its
+#: size is read off the call: the tooth counts it names, or the gears it
+#: assembles.
+_KERNEL_TRAIN = re.compile(r"ops\.gear_train\(\s*teeth='([^']*)'")
+_KERNEL_ASSEMBLE = re.compile(r"ops\.assemble_gears\([^)]*?gears='([^']*)'")
+
+
 def response_timeout(script: str | None) -> float:
     """How long to wait for this request: RESPONSE_TIMEOUT_SECONDS, plus
-    MACRO_PIECE_SECONDS for every piece a macro script announces."""
-    pieces = (script or "").count("print('── ")
+    MACRO_PIECE_SECONDS for every piece a macro script announces.
+
+    On the kernel a train is a single call, so the pieces are counted from
+    its arguments: each gear level is built, filed and jointed, and linked,
+    and a train with double gears measured 5 to 17 seconds for three or four
+    shafts. A script with no train in it still waits exactly the base time.
+    """
+    script = script or ""
+    pieces = script.count("print('── ")
+    for teeth in _KERNEL_TRAIN.findall(script):
+        pieces += 3 * len(re.findall(r"\d+", teeth))
+    for gears in _KERNEL_ASSEMBLE.findall(script):
+        pieces += 2 * len([g for g in gears.split(",") if g.strip()])
     return RESPONSE_TIMEOUT_SECONDS + MACRO_PIECE_SECONDS * pieces
 
 
@@ -1588,7 +1606,7 @@ KERNEL_SCRIPT_GLOBALS = frozenset({
     "App", "Part", "math", "V", "ops", "model", "helpers", "assembly",
     "KernelError",
     "doc", "body", "get_body", "add_body", "set_body", "remove_body",
-    "rename_body", "body_names", "bbox", "genus", "log", "face_xy",
+    "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
     "one_solid",
 })

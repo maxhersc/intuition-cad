@@ -42,6 +42,7 @@ def script_globals():
         "add_body": model.add_body, "set_body": model.set_shape,
         "remove_body": model.remove_body, "rename_body": model.rename_body,
         "body_names": model.body_names, "bbox": model.bbox,
+        "param": model.param,
         "genus": model.genus, "log": model.log,
         "face_xy": helpers.face_xy, "face_xz": helpers.face_xz,
         "round_loop": helpers.round_loop, "cap_face": helpers.cap_face,
@@ -281,6 +282,11 @@ def handle_lookup(request):
     scope.update({"Shape": Part.Shape, "Face": Part.Face, "Edge": Part.Edge,
                   "Wire": Part.Wire, "Solid": Part.Solid})
     parts = [p for p in query.split(".") if p]
+    # An action asked for by its bare name is the operation of that name:
+    # `joint` means `ops.joint`. The first live hinge asked exactly that and
+    # was told the name does not exist.
+    if parts and parts[0] not in scope and hasattr(ops, parts[0]):
+        parts.insert(0, "ops")
     if not parts:
         answer = ("Ask about a name: `ops.shell_body`, `Part.makeCylinder`, "
                   "`Shape.makeFillet`, `face_xy`. The operations are: "
@@ -352,10 +358,23 @@ def _send(payload):
     _OUT.flush()
 
 
+def _configure():
+    """Settings the kernel needs, written to its OWN settings folder.
+
+    A part is routinely named after the body filed in it ('Lid' in 'Lid').
+    FreeCAD renames the second of two equal labels unless told not to, and
+    bodies and parts are told apart here by kind, never by label.
+    """
+    App.ParamGet("User parameter:BaseApp/Preferences/Document").SetBool(
+        "DuplicateLabels", True)
+
+
 def main():
+    _configure()
     version = ".".join(str(v) for v in App.Version()[:3])
     _send({"ready": True, "protocol": PROTOCOL, "kernel": f"FreeCAD {version}",
-           "python": sys.version.split()[0], "pid": os.getpid()})
+           "python": sys.version.split()[0], "pid": os.getpid(),
+           "settings": App.getUserConfigDir()})
     stdin = os.fdopen(os.dup(0), "r", encoding="utf-8")
     for line in stdin:
         line = line.strip()
