@@ -86,6 +86,7 @@ from pathlib import Path
 
 
 import budget as run_budget
+import backend
 import design_checks
 import fusion_actions
 import ledger
@@ -1330,7 +1331,16 @@ def _qa_block(qa: list[tuple[str, str]]) -> str:
 
 
 def _instructions(agent_name: str) -> str:
-    return agents.AGENTS[agent_name].INSTRUCTIONS
+    """The agent's standing instructions for the CAD this run builds in.
+
+    Only the two builders differ by backend: they are the agents that write
+    for the CAD, and a Fusion cheatsheet handed to a builder driving the
+    kernel is 60 KB teaching an API that is not there.
+    """
+    module = agents.AGENTS[agent_name]
+    if backend.is_kernel():
+        return getattr(module, "KERNEL_INSTRUCTIONS", module.INSTRUCTIONS)
+    return module.INSTRUCTIONS
 
 
 def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
@@ -3194,7 +3204,9 @@ def check_addin_current() -> None:
     error here is left to `refresh_state` a moment later, which says something
     more useful about it than this function could.
     """
-    if not CHECK_ADDIN:
+    if not CHECK_ADDIN or backend.is_kernel():
+        # The kernel runs this checkout's own `kernel/`, loaded when the
+        # process starts: there is no second copy to be behind.
         return
     names = sorted(llm.FUSION_SCRIPT_GLOBALS)
     try:
@@ -3242,6 +3254,16 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
     if not FRESH_DOCUMENT:
         return ""
     leftovers = llm.document_leftovers(ctx.state)
+    if backend.is_kernel():
+        # The kernel has no startup document to inherit and no design intent
+        # to switch: a new design is one request, and it cannot fail to become
+        # the active one.
+        if not leftovers:
+            return ""
+        llm.send_request_to_fusion("new_document")
+        ctx.refresh_state()
+        return (f"Started a new design: the open one already held "
+                f"{', '.join(leftovers)}.")
     if not leftovers:
         # EMPTY IS NOT THE SAME AS USABLE. Fusion 2705 opens its startup document
         # with Part intent, which refuses a second component, and a run that found

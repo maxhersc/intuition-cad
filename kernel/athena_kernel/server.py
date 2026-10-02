@@ -245,14 +245,88 @@ def handle_render(request):
             "render_updated": "iso" in written, "views": written}
 
 
+def _describe(target, name):
+    """What *name* is and how to use it, from the live object."""
+    import inspect
+    lines = []
+    if callable(target):
+        try:
+            lines.append(f"{name}{inspect.signature(target)}")
+        except (TypeError, ValueError):
+            lines.append(f"{name}(...)")
+    else:
+        lines.append(f"{name}: {type(target).__name__}")
+    doc = inspect.getdoc(target) or ""
+    if doc:
+        lines.extend(doc.splitlines()[:14])
+    if inspect.ismodule(target) or inspect.isclass(target):
+        members = [m for m in dir(target) if not m.startswith("_")]
+        calls = [m for m in members if callable(getattr(target, m, None))]
+        reads = [m for m in members if m not in calls]
+        if calls:
+            lines.append("call: " + ", ".join(calls[:60])
+                         + (" ..." if len(calls) > 60 else ""))
+        if reads:
+            lines.append("read: " + ", ".join(reads[:40])
+                         + (" ..." if len(reads) > 40 else ""))
+    return "\n".join(lines)
+
+
+def handle_lookup(request):
+    """Answer a builder's question about a name, from the running kernel."""
+    query = str(request.get("query") or "").strip().strip("`()")
+    scope = dict(script_globals())
+    scope.update({"Shape": Part.Shape, "Face": Part.Face, "Edge": Part.Edge,
+                  "Wire": Part.Wire, "Solid": Part.Solid})
+    parts = [p for p in query.split(".") if p]
+    if not parts:
+        answer = ("Ask about a name: `ops.shell_body`, `Part.makeCylinder`, "
+                  "`Shape.makeFillet`, `face_xy`. The operations are: "
+                  + ", ".join(handle_describe({})["ops"]))
+    elif parts[0] not in scope:
+        import difflib
+        close = difflib.get_close_matches(parts[0], sorted(scope), n=3)
+        answer = (f"`{parts[0]}` is not a name a script has here."
+                  + (f" Closest: {', '.join(close)}." if close else "")
+                  + " A script can use: " + ", ".join(sorted(script_globals())))
+    else:
+        target, walked = scope[parts[0]], parts[0]
+        answer = None
+        for attr in parts[1:]:
+            if not hasattr(target, attr):
+                import difflib
+                have = [m for m in dir(target) if not m.startswith("_")]
+                close = difflib.get_close_matches(attr, have, n=4, cutoff=0.5)
+                answer = (f"`{walked}` has no `{attr}`."
+                          + (f" Closest: {', '.join(close)}." if close else ""))
+                break
+            target, walked = getattr(target, attr), walked + "." + attr
+        if answer is None:
+            answer = _describe(target, walked)
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "answer": answer}
+
+
 def handle_describe(request):
+    """What this kernel offers: script names, operations and their arguments.
+
+    The harness keeps its own copies of the first two so a script can be
+    checked with no kernel running; the tests hold those copies to this.
+    """
+    import inspect
+    found = {}
+    for name in dir(ops):
+        target = getattr(ops, name)
+        if (name.startswith("_") or not inspect.isfunction(target)
+                or target.__module__ != ops.__name__):
+            continue
+        found[name] = [
+            {"name": p.name, "required": p.default is inspect.Parameter.empty}
+            for p in inspect.signature(target).parameters.values()]
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": False,
             "globals": sorted(script_globals()),
-            "ops": sorted(n for n in dir(ops) if not n.startswith("_")
-                          and callable(getattr(ops, n))
-                          and getattr(getattr(ops, n), "__module__", "")
-                          == ops.__name__)}
+            "ops": sorted(found), "signatures": found}
 
 
 HANDLERS = {
@@ -266,6 +340,7 @@ HANDLERS = {
     "mesh": handle_mesh,
     "render": handle_render,
     "describe": handle_describe,
+    "lookup": handle_lookup,
 }
 
 

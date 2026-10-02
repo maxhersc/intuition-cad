@@ -1,0 +1,307 @@
+"""The pipeline's own builder loop, building in the real kernel.
+
+`test_kernel.py` proves the kernel. `test_backend.py` proves the switch with
+a fake kernel. This is where the two meet: `AI_CAD_BACKEND=kernel`, the REAL
+`pipeline.run_builder`, the REAL kernel process underneath, and only the
+model's replies scripted (`call_vision_model`, the mock point every other
+module uses).
+
+So what is asserted here is what a live run depends on and nothing else
+covers: that a catalog action rendered by `fusion_actions`, checked by
+`llm.check_script`, sent through `llm.run_script_in_fusion` and executed by
+the kernel leaves geometry that `design_checks.check_geometry` — the same
+arithmetic the review stage uses — has no blocking objection to.
+
+SKIPS when no kernel is installed.
+"""
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from _harness import check, report, section
+
+import kernel_client
+
+if kernel_client.find_kernel() is None:
+    print("SKIP  no CAD kernel installed — " + kernel_client.install_hint())
+    raise SystemExit(0)
+
+os.environ["AI_CAD_BACKEND"] = "kernel"
+
+import design_checks  # noqa: E402
+import fusion_actions  # noqa: E402
+import llm  # noqa: E402
+import pipeline  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-pipeline-"))
+# The review renders go where the sheet builder reads them. Pointed at a
+# temporary folder so a test run never overwrites a real run's pictures.
+llm.RENDER_PATH = TMP / "latest_render.png"
+llm.RENDER_VIEW_PATHS = {"FRONT": TMP / "latest_render_front.png",
+                         "RIGHT": TMP / "latest_render_right.png",
+                         "TOP": TMP / "latest_render_top.png"}
+llm.REVIEW_SHEET_PATH = TMP / "latest_review_sheet.png"
+
+KERNEL = kernel_client.Kernel(autosave=TMP / "design.FCStd",
+                              log_path=TMP / "kernel.log")
+kernel_client.shared = lambda: KERNEL
+
+PROMPTS: list[str] = []
+LOGGED: list[tuple] = []
+
+
+def drive(agent, phase, plan, decisions, *, max_steps=12, critique=None,
+          materials_plan=None, fresh=True):
+    """Run the real builder over scripted tool calls, in the real kernel."""
+    PROMPTS.clear()
+    LOGGED.clear()
+    at = {"i": 0}
+
+    def model(prompt, image_path=None, text_model=None):
+        PROMPTS.append(prompt)
+        i = min(at["i"], len(decisions) - 1)
+        at["i"] += 1
+        return json.dumps({"thought": "scripted", **decisions[i]})
+
+    real = pipeline.call_vision_model
+    pipeline.call_vision_model = model
+    try:
+        llm.ensure_fusion_ready()
+        if fresh:
+            llm.send_request_to_fusion("new_document")
+        ctx = pipeline.PipelineContext(brief="a coffee mug with a handle")
+        ctx.requirements = {"part": "Coffee mug", "process": "3d_print",
+                            "dimensions_mm": {"height": 95}}
+        ctx.plan = plan
+        ctx.materials_plan = materials_plan
+        ctx.refresh_state()
+        outcome = pipeline.run_builder(agent, ctx, phase, critique,
+                                       lambda *a: LOGGED.append(a),
+                                       max_steps=max_steps)
+        ctx.refresh_state()
+    finally:
+        pipeline.call_vision_model = real
+    return outcome, ctx
+
+
+def body(state, name):
+    return next((b for b in state["bodies"] if b["name"] == name), None)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("The harness's copies of what the kernel offers are the kernel's own")
+
+llm.ensure_fusion_ready()
+described = llm.send_request_to_fusion("describe")
+check("the script names llm checks against are the names the kernel injects",
+      set(described["globals"]) == set(llm.KERNEL_SCRIPT_GLOBALS),
+      sorted(set(described["globals"]) ^ set(llm.KERNEL_SCRIPT_GLOBALS)))
+extra = {"set_material", "material_of"}
+check("the ported actions are exactly the operations the kernel has",
+      set(described["ops"]) - extra == set(fusion_actions.KERNEL_PORTED),
+      sorted((set(described["ops"]) - extra)
+             ^ set(fusion_actions.KERNEL_PORTED)))
+for action in fusion_actions.available():
+    slots = {s.name: s.required for s in action.slots}
+    params = {p["name"]: p["required"]
+              for p in described["signatures"][action.id]}
+    check(f"`{action.id}`: the action's slots are the operation's arguments",
+          slots == params, (slots, params))
+check("and that loop ran over every ported action",
+      len(fusion_actions.available()) == len(fusion_actions.KERNEL_PORTED) >= 12)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A marked mug plan, built by the real builder loop in the real kernel")
+
+MUG_PLAN = {
+    "design_intent": {
+        "archetype": "A coffee mug with a loop handle",
+        "stance": "upright, Ø85 at the rim tapering to a Ø72 foot, 95 tall",
+        "key_move": "one unbroken taper from rim to foot",
+        "finishing": "R1 on the rim, a 1 mm chamfer under the foot",
+        "signature": "a rim rolled to R1 so the lip drinks clean",
+        "envelope_mm": {"width": 129, "depth": 85, "height": 95},
+    },
+    "parameters": [{"name": "body_dia", "value_mm": 85},
+                   {"name": "wall", "value_mm": 3.5}],
+    "steps": [
+        "1. [user_parameters] body_dia 85, foot_dia 72, height 95, wall 3.5",
+        "2. [revolve_profile] Revolve Ø85 at the rim tapering to Ø72 at the "
+        "foot, 95 tall -> solid 'Mug'",
+        "3. [shell_body] Shell 'Mug', wall 3.5, open at the top; the cavity "
+        "runs 91.5 deep",
+        "4. [sweep_handle] Sweep a Ø11 handle from z=18 to z=85, 30 clear",
+        "5. [fillet_edges] Fillet the rim R1",
+        "6. [chamfer_edges] Chamfer the base 1 mm",
+    ],
+}
+BUILD = [
+    {"tool": "run_actions", "plan_step": 1, "actions": [
+        {"action": "user_parameters",
+         "args": {"names": ["body_dia", "foot_dia", "height", "wall"],
+                  "values_mm": [85, 72, 95, 3.5]}},
+        {"action": "revolve_profile",
+         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
+                  "height_mm": 95}},
+        {"action": "shell_body",
+         "args": {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}}]},
+    {"tool": "run_action", "plan_step": 4, "action": "sweep_handle",
+     "args": {"body_name": "Mug", "attach_dia_mm": 83.6, "wall_mm": 3.5,
+              "top_z_mm": 85, "bottom_z_mm": 18, "clear_depth_mm": 30,
+              "section_dia_mm": 11, "attach_dia_bottom_mm": 74.5}},
+    {"tool": "run_actions", "plan_step": 5, "actions": [
+        {"action": "fillet_edges",
+         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
+        {"action": "chamfer_edges",
+         "args": {"body_name": "Mug", "distance_mm": 1, "where": "bottom"}}]},
+    {"tool": "done", "summary": "A shelled mug with a loop handle."},
+]
+outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, BUILD)
+mug = body(ctx.state, "Mug")
+check("the build ended `done`", outcome.ended == "done", outcome.ended)
+check("six operations ran in four model calls: batching works on the kernel",
+      outcome.scripts_run == 6 and len(PROMPTS) == 4,
+      (outcome.scripts_run, len(PROMPTS)))
+check("none of them failed", outcome.failures == 0, outcome.failures)
+check("there is one body, in one piece",
+      len(ctx.state["bodies"]) == 1 and mug["disjoint_lumps"] == 1, ctx.state)
+check("it is hollow and OPEN", mug["top_opening_mm2"] > 4000
+      and mug["bbox_fill"] < 0.2, mug)
+check("its handle is a loop", mug["through_holes"] == 1, mug)
+check("it stands on a real base", mug["base_footprint_mm2"] > 3000, mug)
+check("it is the size the plan declared: 95 tall",
+      mug["bounding_box_mm"]["max"][2] == 95.0, mug["bounding_box_mm"])
+kinds = [e["entity_type"] for e in ctx.state["timeline"]]
+check("the log reads as the plan: revolve, shell, sweep, fillet, chamfer",
+      kinds == ["RevolveFeature", "ShellFeature", "SweepFeature",
+                "FilletFeature", "ChamferFeature"], kinds)
+check("the fillet's radius is on record", ctx.state["fillet_radii_mm"] == [1.0])
+findings = design_checks.check_geometry(MUG_PLAN, ctx.state)
+blocking = [f for f in findings if getattr(f, "blocking", False)]
+check("THE REVIEW'S OWN ARITHMETIC HAS NO BLOCKING OBJECTION TO IT",
+      not blocking, [str(f) for f in blocking])
+check("the state text the next prompt carries describes that mug",
+      "Mug (solid)" in ctx.state_text and "top opening" in ctx.state_text
+      and "at x -42.4..80.5" in ctx.state_text
+      and "1 hole(s) through it" in ctx.state_text, ctx.state_text)
+check("the builder was sent the kernel sheet, with this plan's slots",
+      "Athena's CAD kernel" in PROMPTS[0] and "attach_dia_mm" in PROMPTS[0]
+      and "adsk" not in PROMPTS[0], PROMPTS[0][:200])
+check("all four review renders were written where the sheet reads them",
+      llm.RENDER_PATH.exists()
+      and all(p.exists() for p in llm.RENDER_VIEW_PATHS.values()),
+      [str(p) for p in [llm.RENDER_PATH, *llm.RENDER_VIEW_PATHS.values()]
+       if not p.exists()])
+sheet = llm.review_image()
+check("the review image the vision reviewer gets exists",
+      sheet is not None and Path(sheet).exists(), sheet)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A batch stops at the action that did not work, and keeps the rest")
+
+outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, [
+    {"tool": "run_actions", "actions": [
+        {"action": "revolve_profile",
+         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
+                  "height_mm": 95}},
+        {"action": "shell_body",
+         "args": {"body_name": "Mug", "wall_mm": 60, "open_face": "top"}},
+        {"action": "fillet_edges",
+         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}}]},
+    {"tool": "done", "summary": "stopped"}])
+mug = body(ctx.state, "Mug")
+check("the first action's body is there", mug is not None, ctx.state["bodies"])
+check("the impossible shell changed nothing: the mug is still solid",
+      mug["volume_cm3"] == 460.8337 and mug["top_opening_mm2"] == 0.0, mug)
+check("the action after the failure never ran: no fillet in the log",
+      [e["entity_type"] for e in ctx.state["timeline"]] == ["RevolveFeature"],
+      ctx.state["timeline"])
+check("two scripts were sent and one failed",
+      outcome.scripts_run == 2 and outcome.failures == 1,
+      (outcome.scripts_run, outcome.failures))
+check("the builder is told WHY, in the kernel's own words",
+      "leaves no cavity" in PROMPTS[1], PROMPTS[1][-1500:])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A hand-written script goes through preflight and the kernel")
+
+PEG = ("post = Part.makeCylinder(4, 20, V(0, 0, 8))\n"
+       "plate = body('Plate')\n"
+       "joined = one_solid(plate.fuse(post))\n"
+       "if len(joined.Solids) != 1:\n"
+       "    raise ValueError('the post did not fuse')\n"
+       "set_body('Plate', joined)\n"
+       "print('height', round(bbox(joined).ZLength, 1))")
+outcome, ctx = drive("geometryAgent", "geometry", {
+    "design_intent": {}, "parameters": [],
+    "steps": ["1. a 40 x 40 x 10 plate", "2. a Ø8 post on it"]}, [
+    {"tool": "run_action", "action": "extrude_rectangle",
+     "args": {"body_name": "Plate", "length_mm": 40, "width_mm": 40,
+              "height_mm": 10}},
+    {"tool": "run_script", "script": "sk = root.sketches.add(root.xYConstructionPlane)"},
+    {"tool": "run_script", "script": PEG},
+    {"tool": "done", "summary": "a plate with a post"}])
+plate = body(ctx.state, "Plate")
+check("a Fusion script is stopped by preflight and never reaches the kernel",
+      any("`root` is Fusion's" in p for p in PROMPTS), PROMPTS[-1][-800:])
+check("the kernel script ran: the plate is now 28 tall with its post",
+      plate["bounding_box_mm"]["max"][2] == 28.0, plate["bounding_box_mm"])
+check("a script's own change is on the log as what it did",
+      "JoinFeature" in ctx.state["timeline"][-1]["entity_type"],
+      ctx.state["timeline"])
+check("the build ended `done`: two steps on the log, one script refused",
+      outcome.ended == "done" and len(ctx.state["timeline"]) == 2
+      and outcome.failures == 1,
+      (outcome.ended, len(ctx.state["timeline"]), outcome.failures))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Materials: one call, and the build is not read as a stall")
+
+outcome, ctx = drive("materialsAgent", "materials", MUG_PLAN, [
+    {"tool": "run_script", "script": "ops.set_material(material='PETG')"},
+    {"tool": "done", "summary": "PETG applied."}],
+    materials_plan={"material": "PETG", "reason": "food safe"}, fresh=False)
+plate = body(ctx.state, "Plate")
+check("the body carries its material", plate["material"] == "PETG", plate)
+check("and its mass at that material's density",
+      abs(plate["mass_g"] - plate["volume_cm3"] * 1.27) < 0.01, plate)
+check("the state text shows it", "material PETG" in ctx.state_text,
+      ctx.state_text)
+check("the materials build ended `done`, not `stalled`",
+      outcome.ended == "done", outcome.ended)
+check("applying a material is a step on the log",
+      ctx.state["timeline"][-1]["entity_type"] == "MaterialFeature")
+check("the materials builder was sent the kernel sheet",
+      "ops.set_material" in PROMPTS[0] and "materialLibraries" not in PROMPTS[0])
+outcome, ctx = drive("materialsAgent", "materials", MUG_PLAN, [
+    {"tool": "run_script", "script": "ops.set_material(material='Unobtainium')"},
+    {"tool": "done", "summary": "could not apply it"}], fresh=False)
+check("a material the kernel does not know is refused with the ones it does",
+      "no material matches 'Unobtainium'" in PROMPTS[1]
+      and "stainless" in PROMPTS[1], PROMPTS[1][-600:])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A new run starts in a new design")
+
+ctx = pipeline.PipelineContext(brief="another part")
+ctx.refresh_state()
+check("the design still holds the last run's plate",
+      [b["name"] for b in ctx.state["bodies"]] == ["Plate"])
+note = pipeline.start_in_clean_document(ctx)
+check("the next run is moved to a new design and told so",
+      "Started a new design" in note and "1 body" in note, note)
+check("which is empty", ctx.state["bodies"] == [] and ctx.state["timeline"] == []
+      and ctx.state["parameters"] == [], ctx.state)
+
+answer = llm.api_lookup("ops.sweep_handle")
+check("an API lookup is answered from the live kernel, with the real arguments",
+      "attach_dia_mm" in answer and "clear_depth_mm" in answer, answer)
+answer = llm.api_lookup("Shape.makeFillet")
+check("and it knows the kernel's own solids", "makeFillet" in answer, answer)
+answer = llm.api_lookup("ops.shel_body")
+check("a misspelt name is answered with the nearest real one",
+      "shell_body" in answer, answer)
+
+KERNEL.stop()
+raise SystemExit(report(min_checks=50))

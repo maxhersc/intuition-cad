@@ -58,6 +58,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+import backend
+
 
 class ActionError(ValueError):
     """A slot value the catalog refuses to render."""
@@ -324,6 +326,9 @@ def render(action: Action, args: dict) -> str:
     if missing:
         raise ActionError(f"`{action.id}` is missing: " + "; ".join(missing))
 
+    if backend.is_kernel():
+        return _kernel_call(action, values)
+
     if action.expand is not None:
         import ast as _ast
         raw = {k: _ast.literal_eval(v) for k, v in values.items()}
@@ -370,6 +375,43 @@ def render(action: Action, args: dict) -> str:
             f"way.") from None
 
 
+#: The actions Athena's own kernel can perform (`kernel/athena_kernel/ops.py`).
+#:
+#: On the kernel backend THIS is the catalog: `ids()`, `get()` and all three
+#: views show these and nothing else, so a plan cannot name an action the
+#: kernel has not got, the gate blocks one that does, and the builder is never
+#: shown a slot list it cannot use. It grows as the actions are ported, and
+#: `tests/test_kernel.py` holds it equal to what the running kernel reports.
+KERNEL_PORTED = frozenset({
+    "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
+    "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
+    "clear_void", "combine", "delete_bodies",
+})
+
+
+def _kernel_call(action: Action, values: dict[str, str]) -> str:
+    """*action* as ONE call into the kernel's operation of the same name.
+
+    On the kernel an action is a function with its outcome guards in real,
+    tested code, not a script template: the slot values, already validated and
+    rendered as literals above, become its keyword arguments. Nothing the
+    builder wrote is spliced in as code.
+    """
+    if action.id not in KERNEL_PORTED:
+        raise ActionError(
+            f"`{action.id}` is not available on the CAD kernel yet. The "
+            f"actions it has are: {', '.join(sorted(KERNEL_PORTED))}.")
+    args = ", ".join(f"{name}={literal}" for name, literal in values.items())
+    return f"ops.{action.id}({args})"
+
+
+def available() -> tuple[Action, ...]:
+    """The catalog as the active backend has it."""
+    if backend.is_kernel():
+        return tuple(a for a in ACTIONS if a.id in KERNEL_PORTED)
+    return ACTIONS
+
+
 # ── the two views ────────────────────────────────────────────────────────────
 
 def planner_view() -> str:
@@ -411,7 +453,7 @@ def planner_view() -> str:
              "builder writes the Fusion code itself. Do not invent an action "
              "name for it; write the step in plain prose and leave the "
              "brackets off.", ""]
-    for action in ACTIONS:
+    for action in available():
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.planner_note:
             lines.append(f"      {action.planner_note}")
@@ -576,7 +618,7 @@ def reviewer_view() -> str:
         "ORDER IS DECIDED BY WHERE AN ACTION LOOKS:",
         _SCOPE_LEGEND,
     ]
-    for action in ACTIONS:
+    for action in available():
         lines.append(f"  [{action.id}] ({action_scope(action)}) "
                      f"{action.purpose}")
         # THE LIMITS LIVE HERE, not in the purpose line — see the docstring
@@ -618,10 +660,10 @@ def builder_view(focus: "Iterable[str] | None" = None) -> str:
     builder that could not see an existing action would bounce a plan the
     catalog can actually build.
     """
-    known = {a.id for a in ACTIONS}
+    known = {a.id for a in available()}
     wanted = known if focus is None else {a for a in focus if a in known}
     lines = []
-    for action in ACTIONS:
+    for action in available():
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.id in wanted:
             lines.extend(_slot_lines(action))
@@ -663,7 +705,7 @@ def focus_from_plan(plan: dict | None) -> set[str]:
     for step in steps:
         if isinstance(step, str):
             found.update(actions_named(step))
-    return {a for a in found if a in _BY_ID}
+    return {a for a in found if get(a) is not None}
 
 
 #: `[action_id]` as a plan step names it.
@@ -762,11 +804,14 @@ MANUAL_MARKER = "manual"
 
 
 def get(action_id: str) -> Action | None:
-    return _BY_ID.get(action_id)
+    action = _BY_ID.get(action_id)
+    if action is not None and backend.is_kernel() and action.id not in KERNEL_PORTED:
+        return None
+    return action
 
 
 def ids() -> list[str]:
-    return [a.id for a in ACTIONS]
+    return [a.id for a in available()]
 
 
 def suggest(action_id: str, n: int = 1) -> list[str]:

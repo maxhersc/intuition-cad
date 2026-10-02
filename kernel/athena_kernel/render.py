@@ -74,7 +74,7 @@ def _raster(tri, shade, zbuf, img, colour):
         light[:, None] * np.array(colour, dtype=float)).clip(0, 255)
 
 
-def _draw(bodies, basis, size, supersample):
+def _draw(bodies, basis, size, supersample, colours):
     right, up, toward = (np.array(v, dtype=float) for v in basis)
     width, height = size[0] * supersample, size[1] * supersample
     img = np.empty((height, width, 3), dtype=np.uint8)
@@ -111,7 +111,7 @@ def _draw(bodies, basis, size, supersample):
         # Two-sided: the inside of a cup is lit like its outside.
         shades = 0.34 + 0.66 * np.abs(
             np.array(normals, dtype=float).reshape(-1, 3) @ light)
-        colour = TINTS[index % len(TINTS)]
+        colour = colours[index] or TINTS[index % len(TINTS)]
         for tri in tris:
             _raster(screen[tri], shades[tri], zbuf, img, colour)
 
@@ -167,6 +167,9 @@ def render_views(paths, size=(1280, 960), supersample=2):
     shapes = [model.shape_of(o) for o in objs]
     deflection = mesh.deflection_for(shapes)
     bodies = [mesh.body_mesh(o, deflection) for o in objs]
+    # A body with a material is drawn in that material's colour.
+    colours = [tuple((model.stamp_of(o, "material") or {}).get("colour") or ())
+               or None for o in objs]
     triangles = sum(len(b[2]) for b in bodies)
     if triangles > 60000:
         supersample = 1
@@ -176,7 +179,7 @@ def render_views(paths, size=(1280, 960), supersample=2):
     for view in [v for v in ("front", "right", "top") if v in paths] + (
             ["iso"] if "iso" in paths else []):
         try:
-            pixels = _draw(bodies, VIEWS[view], size, supersample)
+            pixels = _draw(bodies, VIEWS[view], size, supersample, colours)
             picture = Image.fromarray(pixels, "RGB")
             if supersample > 1:
                 picture = picture.resize(size, Image.LANCZOS)

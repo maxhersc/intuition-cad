@@ -151,8 +151,12 @@ def body_info(obj):
     dims = (bb.XLength, bb.YLength, bb.ZLength)
     box_volume = dims[0] * dims[1] * dims[2]
     part = model.part_of(obj)
+    material = model.stamp_of(obj, "material") or {}
     return {
         "name": obj.Label,
+        "material": material.get("name"),
+        "mass_g": (round(shape.Volume / 1000.0 * material["density_g_cm3"], 2)
+                   if material.get("density_g_cm3") else None),
         "volume_cm3": round(shape.Volume / 1000.0, 4),
         "is_solid": bool(shape.Solids) and shape.isValid(),
         "face_count": len(shape.Faces),

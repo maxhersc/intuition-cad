@@ -37,7 +37,9 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import backend
 import fusion_api_surface
+import kernel_client
 import providers
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
@@ -543,6 +545,9 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
 
     Returns the full response dict.
     """
+    if backend.is_kernel():
+        return _kernel_request(request_type, script, timeout=timeout, **extra)
+
     request_id = str(uuid.uuid4())
     request: dict = {"request_id": request_id, "type": request_type, **extra}
     if script is not None:
@@ -554,6 +559,41 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
 
     return _wait_for_response(
         request_id, response_timeout(script) if timeout is None else timeout)
+
+
+def _kernel_request(request_type: str, script: str | None = None,
+                    *, timeout: float | None = None, **extra) -> dict:
+    """The same request, sent to Athena's own kernel instead of to Fusion.
+
+    Everything above this function is unchanged by which CAD is underneath:
+    the request types, the response's keys and the state inside it are the
+    contract both backends keep. What differs is what cannot go wrong. There
+    is no installed copy to be stale, no window for a dialog to block or for
+    macOS to throttle, and a kernel that dies is restarted with the design at
+    its last good step.
+
+    A script that succeeds is rendered to the same four files the add-in
+    wrote, so the review sheet is built exactly as before.
+    """
+    fields = dict(extra)
+    if script is not None:
+        fields["script"] = script
+    if request_type == "execute_script":
+        fields["render"] = {"iso": str(RENDER_PATH),
+                            **{label.lower(): str(path)
+                               for label, path in RENDER_VIEW_PATHS.items()}}
+    wait = response_timeout(script) if timeout is None else timeout
+    try:
+        return kernel_client.shared().request(
+            request_type, timeout=wait, poll=raise_if_cancelled, **fields)
+    except kernel_client.KernelTimeout:
+        raise PipelineError(
+            f"Timed out after {wait:g}s waiting for the CAD kernel. It is "
+            f"still working on that operation; one this slow is usually a "
+            f"boolean over hundreds of faces, so build it in smaller pieces."
+        ) from None
+    except kernel_client.KernelError as exc:
+        raise PipelineError(str(exc)) from None
 
 
 def response_timeout(script: str | None) -> float:
@@ -722,6 +762,8 @@ def addin_gone() -> bool:
     longer exists. Anything that cannot be told — no receipt, no pid, a
     platform where the question cannot be asked — is False, so a caller skips
     a read only on positive evidence that nothing would answer it."""
+    if backend.is_kernel():
+        return False                 # the kernel is restarted on demand
     ack = _read_ack()
     return bool(ack) and _pid_alive(ack.get("pid")) is False
 
@@ -883,7 +925,16 @@ def ensure_fusion_ready():
     Check that the Fusion add-in has been started at least once (i.e.,
     fusion_response.json exists).  Raises PipelineError with helpful
     instructions if not.
+
+    On the kernel backend this STARTS the kernel instead: there is nothing for
+    the user to open, so "ready" is something Athena does rather than checks.
     """
+    if backend.is_kernel():
+        try:
+            kernel_client.shared().start()
+        except kernel_client.KernelError as exc:
+            raise PipelineError(str(exc)) from None
+        return
     if not RESPONSE_PATH.exists():
         raise PipelineError(
             "Fusion has not started the Athena Action Runner add-in yet.\n"
@@ -1270,6 +1321,15 @@ def format_state_for_prompt(state: dict | None) -> str:
             # that could not read the flag must not report a part as having no
             # blends anywhere, which is the D0 rule the base and the opening
             # already follow.
+            # What it is made of. Only the kernel reports this: Fusion's
+            # state never carried a material, which is why a correct materials
+            # build read as five scripts that changed nothing.
+            material = b.get("material")
+            if isinstance(material, str) and material:
+                mass = b.get("mass_g")
+                extra += (f"  material {material}"
+                          + (f" ({mass:g} g)" if isinstance(mass, (int, float))
+                             and not isinstance(mass, bool) else ""))
             tangent = b.get("tangent_edges")
             if isinstance(tangent, int) and not isinstance(tangent, bool):
                 if tangent > 0:
@@ -1519,6 +1579,24 @@ FUSION_SCRIPT_GLOBALS = frozenset({
     "poly", "arc_poly", "round_poly", "round_loop", "mirror_poly",
     "profile_of",
 })
+
+#: What a script running in Athena's own kernel can use without importing
+#: anything. The kernel's own answer (`describe`) is the truth; this copy is
+#: what lets a script be checked with no kernel running, and
+#: `tests/test_kernel.py` holds the two equal.
+KERNEL_SCRIPT_GLOBALS = frozenset({
+    "App", "Part", "math", "V", "ops", "model", "helpers", "KernelError",
+    "doc", "body", "get_body", "add_body", "set_body", "remove_body",
+    "rename_body", "body_names", "bbox", "genus", "log", "face_xy",
+    "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
+    "one_solid",
+})
+
+
+def script_globals() -> frozenset:
+    """The names the active backend injects into a script."""
+    return KERNEL_SCRIPT_GLOBALS if backend.is_kernel() else FUSION_SCRIPT_GLOBALS
+
 
 #: Helpers that are bare names, never attributes. Reaching for
 #: `adsk.core.val_deg` (or the non-existent `adsk.core.degrees`) is a mistake
@@ -3251,6 +3329,9 @@ def check_script(script: str) -> str | None:
     if not script or not script.strip():
         return "The script is empty — send the code you want Fusion to run."
 
+    if backend.is_kernel():
+        return _check_kernel_script(script)
+
     try:
         tree = ast.parse(script)
     except SyntaxError as exc:
@@ -3322,6 +3403,79 @@ def check_script(script: str) -> str | None:
     )
 
 
+def _check_kernel_script(script: str) -> str | None:
+    """`check_script` for a script bound for Athena's own kernel.
+
+    Far shorter than the Fusion one, and that is the point of the move rather
+    than a gap in it. Nine of the Fusion checks exist because that API works
+    in centimetres behind helpers that take millimetres, and the kernel works
+    in millimetres throughout; the rest police an API surface (properties
+    called as methods, members that do not exist on this build, lists where a
+    collection is wanted) the kernel does not have.
+
+    What is left is what is certainly wrong whatever the CAD: a syntax error,
+    a name nothing defines, Fusion's API reached for out of habit, and an
+    operation the kernel does not have.
+    """
+    try:
+        tree = ast.parse(script)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        return (f"SyntaxError{where}: {exc.msg}. The script was NOT sent — "
+                f"fix the syntax and resend.")
+
+    problems: list[str] = []
+    import fusion_actions
+    known_ops = fusion_actions.KERNEL_PORTED | {"set_material"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            module = (node.module if isinstance(node, ast.ImportFrom)
+                      else node.names[0].name) or ""
+            if module.split(".")[0] == "adsk":
+                problems.append(
+                    "`adsk` is Fusion's API and there is no Fusion here: this "
+                    "design is built in Athena's own kernel. Use `ops.<action>"
+                    "(...)` or the `Part` module, in millimetres.")
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id == "ops" and not node.attr.startswith("_")
+                and node.attr not in known_ops):
+            close = difflib.get_close_matches(node.attr, sorted(known_ops),
+                                              n=1, cutoff=0.6)
+            hint = f" Did you mean `ops.{close[0]}`?" if close else ""
+            problems.append(
+                f"`ops.{node.attr}` does not exist.{hint} The operations are: "
+                + ", ".join(sorted(known_ops)) + ".")
+    bound = _BoundNames()
+    bound.visit(tree)
+    known = bound.names | KERNEL_SCRIPT_GLOBALS | set(dir(builtins))
+    undefined = sorted({
+        n.id for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        and n.id not in known
+    })
+    for name in undefined:
+        if name in FUSION_SCRIPT_GLOBALS:
+            problems.append(
+                f"`{name}` is Fusion's and does not exist here. Lengths are "
+                f"plain millimetres; a body is `body('Name')`, a point is "
+                f"`V(x, y, z)`.")
+            continue
+        # Suggest from what the SCRIPT and the kernel define, never from the
+        # builtins: `shpe` is one letter off `shape` and four off `super`.
+        close = difflib.get_close_matches(
+            name, sorted(bound.names | KERNEL_SCRIPT_GLOBALS), n=1, cutoff=0.6)
+        hint = f" Did you mean `{close[0]}`?" if close else ""
+        problems.append(f"`{name}` is not defined.{hint}")
+
+    if not problems:
+        return None
+    return (
+        "The script was NOT sent — it would have failed immediately:\n"
+        + "\n".join(f"{PREFLIGHT_BULLET}{p}" for p in dict.fromkeys(problems))
+        + "\nFix these and resend. Nothing in the design has changed."
+    )
+
+
 #: How each problem is marked in a check_script() message, so the objections
 #: can be read back out of one. Kept beside the renderer deliberately: a parser
 #: that lives somewhere else silently returns nothing the moment the format
@@ -3380,6 +3534,8 @@ def missing_injected_helper(error: str) -> str | None:
     cannot distinguish the two, so `stale_addin_note` covers both and leads
     with the reload.
     """
+    if backend.is_kernel():
+        return None      # the kernel runs this checkout's own code: no stale copy
     match = _NAME_ERROR.search(error or "")
     if match and match.group(1) in FUSION_SCRIPT_GLOBALS:
         return match.group(1)
@@ -3738,6 +3894,15 @@ def api_lookup(query: str) -> str:
     reaches that builder and costs no step; this reaches the one that hesitates
     before writing, which is the cheaper problem but a real one.
     """
+    if backend.is_kernel():
+        # The kernel answers from its own live objects: what a name is, how
+        # it is called and what it says about itself. No generated table.
+        try:
+            reply = send_request_to_fusion("lookup", query=query, timeout=20)
+        except PipelineError as exc:
+            return f"Could not look that up: {exc}"
+        return str(reply.get("answer") or reply.get("error")
+                   or "Nothing is known about that name.")
     return fusion_api_surface.lookup(query)
 
 

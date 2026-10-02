@@ -733,3 +733,60 @@ def sweep_handle(body_name, attach_dia_mm, wall_mm, top_z_mm, bottom_z_mm,
     print(f"holes through the part: {genus} (a handle is a loop: at least 1)")
     model.set_shape(obj, result)
     model.log("SweepFeature", body=body_name)
+
+
+# ── materials ───────────────────────────────────────────────────────────────
+
+#: name -> (density g/cm3, colour). What a material IS to this kernel: what a
+#: part weighs and what it looks like. Matched loosely, because the planner
+#: writes "PLA", "PLA plastic" and "pla (matte white)" for one thing.
+MATERIALS = {
+    "pla": (1.24, (226, 226, 220)), "petg": (1.27, (206, 222, 232)),
+    "abs": (1.04, (232, 228, 214)), "asa": (1.07, (224, 224, 216)),
+    "nylon": (1.14, (236, 234, 224)), "tpu": (1.21, (72, 76, 84)),
+    "resin": (1.18, (198, 206, 214)), "polycarbonate": (1.20, (214, 226, 234)),
+    "polypropylene": (0.90, (236, 238, 236)), "acrylic": (1.18, (212, 230, 238)),
+    "aluminium": (2.70, (196, 200, 206)), "aluminum": (2.70, (196, 200, 206)),
+    "stainless": (7.93, (188, 192, 198)), "steel": (7.85, (150, 156, 164)),
+    "brass": (8.50, (204, 174, 104)), "copper": (8.96, (196, 124, 88)),
+    "titanium": (4.51, (168, 172, 178)), "bronze": (8.80, (176, 132, 84)),
+    "oak": (0.75, (196, 160, 112)), "walnut": (0.65, (120, 88, 64)),
+    "wood": (0.70, (198, 166, 122)), "plywood": (0.68, (208, 180, 136)),
+    "glass": (2.50, (206, 228, 232)), "ceramic": (2.40, (236, 232, 222)),
+    "stoneware": (2.30, (214, 204, 188)), "porcelain": (2.40, (242, 240, 234)),
+    "silicone": (1.10, (220, 96, 88)), "rubber": (1.20, (58, 60, 64)),
+}
+
+
+def material_of(name):
+    """(key, density, colour) for a material name, or None when unknown."""
+    text = str(name).lower()
+    for key in sorted(MATERIALS, key=len, reverse=True):
+        if key in text:
+            return (key,) + MATERIALS[key]
+    return None
+
+
+def set_material(material, body_names=None):
+    """Assign a material to the named bodies, or to every body."""
+    known = material_of(material)
+    if known is None:
+        raise KernelError(
+            f"no material matches {material!r}. Known: "
+            f"{', '.join(sorted(MATERIALS))}. Name the closest one.")
+    key, density, colour = known
+    names = _split(body_names) if body_names else model.body_names()
+    if not names:
+        raise KernelError("there is no body to give a material to")
+    for name in names:
+        obj = model.get_body(name)
+        model.stamp(obj, "material", {"name": str(material), "key": key,
+                                      "density_g_cm3": density,
+                                      "colour": list(colour)})
+        got = model.stamp_of(obj, "material") or {}
+        if got.get("key") != key:
+            raise KernelError(f"the material did not take on {name!r}")
+        grams = model.shape_of(obj).Volume / 1000.0 * density
+        print(f"{name}: {material} ({key}, {density} g/cm3) — {grams:.1f} g")
+    model.log("MaterialFeature", base="Material", material=str(material),
+              bodies=names)
