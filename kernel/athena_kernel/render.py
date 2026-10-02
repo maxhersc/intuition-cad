@@ -22,9 +22,6 @@ except Exception:                        # pragma: no cover - bundle has both
 
 BACKGROUND = (246, 247, 249)
 EDGE = (38, 44, 54)
-#: One tint per body, so two parts that touch still read as two.
-TINTS = ((172, 186, 204), (204, 190, 168), (176, 204, 184),
-         (204, 176, 186), (186, 180, 208), (200, 202, 172))
 
 
 def _unit(v):
@@ -111,7 +108,7 @@ def _draw(bodies, basis, size, supersample, colours):
         # Two-sided: the inside of a cup is lit like its outside.
         shades = 0.34 + 0.66 * np.abs(
             np.array(normals, dtype=float).reshape(-1, 3) @ light)
-        colour = colours[index] or TINTS[index % len(TINTS)]
+        colour = colours[index]
         for tri in tris:
             _raster(screen[tri], shades[tri], zbuf, img, colour)
 
@@ -167,9 +164,7 @@ def render_views(paths, size=(1280, 960), supersample=2):
     shapes = [model.shape_of(o) for o in objs]
     deflection = mesh.deflection_for(shapes)
     bodies = [mesh.body_mesh(o, deflection) for o in objs]
-    # A body with a material is drawn in that material's colour.
-    colours = [tuple((model.stamp_of(o, "material") or {}).get("colour") or ())
-               or None for o in objs]
+    colours = mesh.colours(objs)
     triangles = sum(len(b[2]) for b in bodies)
     if triangles > 60000:
         supersample = 1

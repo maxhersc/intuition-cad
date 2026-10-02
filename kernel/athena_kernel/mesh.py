@@ -99,18 +99,36 @@ def body_mesh(obj, deflection):
     return vertices, normals, triangles, lines
 
 
+#: One tint per body, so two parts that touch still read as two.
+TINTS = ((172, 186, 204), (204, 190, 168), (176, 204, 184),
+         (204, 176, 186), (186, 180, 208), (200, 202, 172))
+
+
+def colours(objs):
+    """The colour each body is drawn in: its material's, else a tint by its
+    place in the design. The review pictures and the app's own view both
+    read this, so they cannot disagree about what a part looks like."""
+    out = []
+    for index, obj in enumerate(objs):
+        own = (model.stamp_of(obj, "material") or {}).get("colour")
+        out.append(tuple(own) if own else TINTS[index % len(TINTS)])
+    return out
+
+
 def scene(deflection=None):
     """Every body's mesh. The payload the Mac app's own view is drawn from."""
     objs = model.bodies()
     shapes = [model.shape_of(o) for o in objs]
     deflection = deflection or deflection_for(shapes)
     out = []
-    for obj in objs:
+    for obj, colour in zip(objs, colours(objs)):
         vertices, normals, triangles, lines = body_mesh(obj, deflection)
         part = model.part_of(obj)
         out.append({
             "name": obj.Label,
             "component": part.Label if part is not None else None,
+            "material": (model.stamp_of(obj, "material") or {}).get("name"),
+            "colour": [int(c) for c in colour],
             "vertices": [round(c, 4) for v in vertices for c in v],
             "normals": [round(c, 4) for n in normals for c in n],
             "triangles": [i for t in triangles for i in t],

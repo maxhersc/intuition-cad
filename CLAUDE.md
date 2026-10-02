@@ -501,13 +501,32 @@ Five things are load-bearing:
   folder is among them, because a mismatch otherwise surfaces only as a 90 s
   timeout that reads like a dead add-in.
 
+**On Athena's own kernel the app draws the part itself.** There is no CAD
+window to look at, so after every `state` event the bridge asks the kernel
+for the design's triangles, moves the file into place whole
+(`latest_mesh.json`) and sends a `mesh` event. The app keeps its own copy per
+run and shows it as a part that can be turned (`gui/Sources/AthenaApp/
+PartView.swift`, SceneKit), from the same direction and in the same colours
+as the review pictures: `mesh.colours` in the kernel is the one colour rule
+both read. The bridge's `ready` event carries `cad` (which backend, and
+whether the kernel is on the machine), a `backend` command switches it, and
+it is refused mid-run for the reason a model switch is. Settings > CAD is
+the picker; the onboarding's second card asks for Fusion only when Fusion is
+the CAD in use.
+
 The app's own logic is tested without a screen: `gui/Tests` replays
 `demo-run.jsonl` — a real bridge session recorded from the scripted demo —
-through `AppModel.apply`, the reducer every view reads. Run it with
-`swift test --build-system native` from `gui/` (the default build system
-refuses to code-sign the test bundle over the `com.apple.provenance` attribute
-macOS puts on the fixture). Regenerate the fixture when the event stream
-changes shape.
+through `AppModel.apply`, the reducer every view reads, and `PartTests` loads a real
+kernel mesh, builds the scene and DRAWS it off-screen, asserting on the
+pixels (the mug is there, its edges are inked, and it stands on its coaster
+rather than under it) and leaving the picture in the temp folder to be looked
+at. Run it with `gui/test.sh`. That is `swift test --build-system native`
+from `gui/` (the default build system refuses to code-sign the test bundle
+over the `com.apple.provenance` attribute macOS puts on the fixture), plus,
+on a machine with only the Command Line Tools, the search path for Apple's
+Testing framework: without it the tests fail to compile with "no such module
+'Testing'". Regenerate `demo-run.jsonl` when the event stream changes shape,
+and `part-mesh.json` when the mesh's does.
 
 ## The lead agent — the user talks to one agent about the design
 

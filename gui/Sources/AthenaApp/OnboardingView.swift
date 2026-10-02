@@ -450,7 +450,9 @@ struct ConnectScene: View {
                 Text(allSet ? "You're all set." : "Two things, and you're ready.")
                     .font(.system(size: 32, weight: .regular))
                     .contentTransition(.opacity)
-                Text("Athena needs models to think with, and Fusion to build in.")
+                Text(model.cad.isKernel
+                     ? "Athena needs models to think with. It builds the part itself."
+                     : "Athena needs models to think with, and Fusion to build in.")
                     .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
@@ -476,8 +478,26 @@ struct ConnectScene: View {
                         }
                     }
                 }
-                SetupCard(number: 2, title: "Fusion", symbol: "cube", done: fusionReady) {
-                    if fusionReady {
+                SetupCard(number: 2, title: model.cad.isKernel ? "CAD" : "Fusion",
+                          symbol: "cube", done: fusionReady) {
+                    if model.cad.isKernel {
+                        // Athena's own CAD: nothing to open and nothing to
+                        // install into. The only thing that can be missing is
+                        // the kernel itself.
+                        Text(model.cad.kernelFound
+                             ? "Athena's own CAD is ready. Nothing else has to be open."
+                             : "Athena's own CAD was not found on this Mac.")
+                            .foregroundStyle(Color(white: 0.35))
+                        if !model.cad.kernelFound {
+                            Text(model.cad.hint)
+                                .font(.system(size: 14))
+                                .foregroundStyle(Color(white: 0.45))
+                                .textSelection(.enabled)
+                            Button { model.chooseCAD("fusion") } label: {
+                                Text("Use Fusion Instead").font(baseFont)
+                            }
+                        }
+                    } else if fusionReady {
                         Text("Fusion is connected and listening.")
                             .foregroundStyle(Color(white: 0.35))
                     } else {
@@ -515,7 +535,12 @@ struct ConnectScene: View {
     }
 
     private var modelsReady: Bool { model.keyOK }
-    private var fusionReady: Bool { model.fusion.matches && model.fusion.responded }
+    /// The CAD half of being ready: Athena's own kernel found, or Fusion's
+    /// add-in watching this folder and answering.
+    private var fusionReady: Bool {
+        model.cad.isKernel ? model.cad.kernelFound
+                           : model.fusion.matches && model.fusion.responded
+    }
     private var allSet: Bool { modelsReady && fusionReady }
 
     private func saveKey() {

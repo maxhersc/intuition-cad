@@ -1710,6 +1710,9 @@ reply = K.request("mesh", path=str(TMP / "mesh.json"))
 scene = json.loads((TMP / "mesh.json").read_text())
 part = scene["bodies"][0]
 check("the mesh names the body it is of", part["name"] == "Mug", part["name"])
+check("an unassigned body is drawn in the first tint, the one the review "
+      "pictures use",
+      part["colour"] == [172, 186, 204] and part["material"] is None, part["colour"])
 check("it has triangles, and a normal for every vertex",
       len(part["triangles"]) > 300 and len(part["triangles"]) % 3 == 0
       and len(part["normals"]) == len(part["vertices"]),
@@ -1734,6 +1737,12 @@ reply = K.request("open_document", path=str(TMP / "saved.FCStd"))
 check("a saved design opens again with its body and its log",
       names(reply["state"]) == ["Mug"] and len(reply["state"]["timeline"]) == 2,
       reply.get("error") or reply["state"]["timeline"])
+ok("ops.set_material(material='brass')")
+K.request("mesh", path=str(TMP / "mesh.json"))
+part = json.loads((TMP / "mesh.json").read_text())["bodies"][0]
+check("a body with a material carries that material's colour and name",
+      part["material"] == "brass" and part["colour"] != [172, 186, 204]
+      and len(part["colour"]) == 3, (part["material"], part["colour"]))
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The kernel dying does not take the design with it")

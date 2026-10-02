@@ -64,7 +64,9 @@ struct Item: Identifiable, Codable, Hashable {
         case text
         /// A pipeline run, drawn as the stage card.
         case run
-        /// The latest render. `image` is Athena's own copy of the file.
+        /// The part as it now stands. `image` is Athena's own copy of the
+        /// latest picture; `mesh`, on Athena's own CAD, is its copy of the
+        /// triangles the part is drawn from, and is shown in its place.
         case render
         /// A clarifying question; `answered` once the user has replied.
         case question
@@ -80,6 +82,8 @@ struct Item: Identifiable, Codable, Hashable {
     var kind: Kind
     var text: String = ""
     var image: String?
+    /// Optional so designs saved before the app drew the part still decode.
+    var mesh: String?
     var run: Run?
     var answered = false
 }
@@ -197,6 +201,18 @@ struct FusionStatus: Equatable {
     var matches = false
 }
 
+/// Which CAD a run builds in, from the bridge's `ready` event.
+struct CADStatus: Equatable {
+    /// `fusion`, or `kernel` for Athena's own.
+    var backend = "fusion"
+    /// Whether Athena's own CAD is on this machine at all.
+    var kernelFound = false
+    /// Where to put it, when it is not.
+    var hint = ""
+
+    var isKernel: Bool { backend == "kernel" }
+}
+
 @Observable
 final class AppModel {
     var designs: [Design] = []
@@ -227,6 +243,7 @@ final class AppModel {
     // Bridge status, from its `ready` event.
     var keyOK = true
     var fusion = FusionStatus()
+    var cad = CADStatus()
     /// Which cloud models the pipeline is using, for Settings to show.
     var providerShort = ""
     var root = ""
@@ -246,9 +263,19 @@ final class AppModel {
     /// False in tests: no pipeline process, and nothing read from or written
     /// to the user's saved designs.
     private let live: Bool
+    /// Where the app keeps its own copies of pictures and meshes. A folder
+    /// of its own in tests, so they never write into the user's.
+    let rendersFolder: URL
 
     init(live: Bool = true) {
         self.live = live
+        if live {
+            rendersFolder = Store.rendersFolder
+        } else {
+            rendersFolder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("athena-tests-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: rendersFolder, withIntermediateDirectories: true)
+        }
         keepAwake = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true
         bridge.onEvent = { [weak self] event in self?.apply(event) }
         guard live else { return }
@@ -278,6 +305,17 @@ final class AppModel {
         }
         bridge.start(python: pythonPath, root: projectPath)
         bridge.send(["cmd": "set", "keep_awake": keepAwake])
+        // The CAD the user chose in Settings, when they have chosen one. With
+        // no choice made the pipeline's own configuration stands.
+        if let chosen = UserDefaults.standard.string(forKey: "cadBackend"), !chosen.isEmpty {
+            bridge.send(["cmd": "backend", "which": chosen])
+        }
+    }
+
+    /// Build the next design in Athena's own CAD (`kernel`) or in Fusion.
+    func chooseCAD(_ which: String) {
+        if live { UserDefaults.standard.set(which, forKey: "cadBackend") }
+        bridge.send(["cmd": "backend", "which": which])
     }
 
     // MARK: Lookups
@@ -582,6 +620,11 @@ final class AppModel {
         keyOK = e["key_ok"] as? Bool ?? true
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
+        if let c = e["cad"] as? [String: Any] {
+            cad = CADStatus(backend: c["backend"] as? String ?? "fusion",
+                            kernelFound: c["kernel_found"] as? Bool ?? false,
+                            hint: c["hint"] as? String ?? "")
+        }
         if let f = e["fusion"] as? [String: Any] {
             fusion = FusionStatus(responded: f["responded"] as? Bool ?? false,
                                   installed: f["installed"] as? Bool ?? false,
@@ -664,6 +707,12 @@ final class AppModel {
             }
         case "render":
             if let path = e["path"] as? String { addRender(i, from: path) }
+        case "mesh":
+            // An empty design sends an empty mesh. The last part drawn is
+            // left on screen rather than replaced with nothing.
+            if let path = e["path"] as? String, (e["bodies"] as? Int ?? 0) > 0 {
+                addMesh(i, from: path)
+            }
         case "requirements":
             let spec = e["spec"] as? [String: Any] ?? [:]
             if let part = spec["part"] as? String, !part.isEmpty, !designs[i].named {
@@ -823,7 +872,7 @@ final class AppModel {
         let designID = designs[i].id
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
-        let dest = Store.rendersFolder
+        let dest = rendersFolder
             .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).png")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
@@ -837,6 +886,33 @@ final class AppModel {
             designs[i].items[r].image = dest.path
         } else {
             let item = Item(kind: .render, image: dest.path)
+            designs[i].items.append(item)
+            mutateRun(i) { $0.renderItem = item.id }
+        }
+    }
+
+    /// Keep Athena's own copy of the part's triangles on the run's render
+    /// item. The bridge overwrites its file on every change, so the copy is
+    /// what lets an older design still show its part, and a new path per
+    /// mesh is what tells the view it has something new to draw.
+    private func addMesh(_ i: Int, from path: String) {
+        let designID = designs[i].id
+        let runCount = designs[i].items.filter { $0.kind == .run }.count
+        let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
+        let dest = rendersFolder
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).mesh.json")
+        do {
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
+        } catch {
+            return
+        }
+        var existing: UUID?
+        mutateRun(i) { existing = $0.renderItem }
+        if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {
+            if let old = designs[i].items[r].mesh { try? FileManager.default.removeItem(atPath: old) }
+            designs[i].items[r].mesh = dest.path
+        } else {
+            let item = Item(kind: .render, mesh: dest.path)
             designs[i].items.append(item)
             mutateRun(i) { $0.renderItem = item.id }
         }
@@ -949,7 +1025,7 @@ final class AppModel {
         case "run_script": "Writing a script"
         case "run_action", "run_actions": "Running catalog actions"
         case "get_state": "Reading the design"
-        case "lookup_api": "Looking up the Fusion API"
+        case "lookup_api": "Looking up the CAD's API"
         case "research": "Looking something up"
         case "done": "Wrapping up"
         default: tool

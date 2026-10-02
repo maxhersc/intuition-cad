@@ -143,6 +143,13 @@ check("and which folders the installed add-in watches",
 check("and whether that includes this one", isinstance(fusion.get("matches"), bool))
 provider = ready.get("provider") or {}
 check("it names the active model provider", provider.get("name") in {"cloud", "local"})
+cad = ready.get("cad") or {}
+check("it names the CAD a run builds in, and says whether Athena's own "
+      "kernel is on this machine",
+      cad.get("backend") in {"fusion", "kernel"}
+      and isinstance(cad.get("kernel_found"), bool), cad)
+check("with no kernel it says where to put one; with one, where it is",
+      bool(cad.get("hint")) != bool(cad.get("kernel")), cad)
 ledger_ev = s.wait_for("ledger", timeout=30)
 check("the ledger follows", ledger_ev is not None)
 check("with a list of rows", isinstance((ledger_ev or {}).get("rows"), list))
@@ -242,9 +249,79 @@ idle_notice = s.wait_for("notice", timeout=10)
 check("stop with nothing running says so",
       idle_notice is not None and "Nothing is running" in idle_notice.get("text", ""))
 
+s.send({"cmd": "backend", "which": "plasticine"})
+answer = s.wait_for("notice", timeout=10)
+check("a CAD it has never heard of is refused",
+      answer is not None and "Unknown CAD" in answer.get("text", ""))
+s.send({"cmd": "backend", "which": "fusion"})
+back = s.wait_for("ready", timeout=30)
+check("choosing Fusion is answered with the status again",
+      (back or {}).get("cad", {}).get("backend") == "fusion", back)
+s.send({"cmd": "input", "session": "s5", "text": "a bracket", "demo": True})
+s.wait_for("pause", timeout=30, session="s5")
+s.send({"cmd": "backend", "which": "kernel"})
+busy = s.wait_for("notice", timeout=10)
+check("the CAD cannot be switched under a run",
+      busy is not None and "Stop the run" in busy.get("text", ""), busy)
+s.send({"cmd": "stop"})
+s.wait_for("run_state", timeout=30, state="idle", session="s5")
+
 s.close()
 not_json = [line for line in s.lines if not line.strip().startswith("{")]
 check("every stdout line of the whole session was JSON", not not_json, not_json[:3])
 check("the bridge exits when the app closes its stdin", s.proc.returncode is not None)
 
-raise SystemExit(report(min_checks=45))
+# ─────────────────────────────────────────────────────────────────────────────
+section("on Athena's own kernel the app is sent the part to draw")
+
+import kernel_client  # noqa: E402
+
+if kernel_client.find_kernel() is None:
+    print("SKIP  no CAD kernel installed: the mesh half is not driven")
+    raise SystemExit(report(min_checks=50))
+
+DRAW = (
+    "import json, os, sys\n"
+    "os.environ['AI_CAD_BACKEND'] = 'kernel'\n"
+    "import gui_bridge, llm, kernel_client\n"
+    "b = gui_bridge.Bridge()\n"
+    "b.session = 'k1'\n"
+    "llm.ensure_fusion_ready()\n"
+    "llm.send_request_to_fusion('new_document')\n"
+    "b.sink({'kind': 'state', 'state': llm.get_fusion_state()})\n"
+    "llm.run_script_in_fusion(\"add_body('Cyl', Part.makeCylinder(10, 20))\")\n"
+    "b.sink({'kind': 'state', 'state': llm.get_fusion_state()})\n"
+    "os.environ['AI_CAD_BACKEND'] = 'fusion'\n"
+    "b.sink({'kind': 'state', 'state': {}})\n"
+    "kernel_client.stop_shared()\n")
+mesh_file = ROOT / "latest_mesh.json"
+done = subprocess.run([sys.executable, "-c", DRAW], cwd=str(ROOT),
+                      capture_output=True, text=True, timeout=300)
+events = [json.loads(line) for line in done.stdout.splitlines()
+          if line.strip().startswith("{")]
+kinds = [e["kind"] for e in events]
+check("every state on the kernel is followed by a mesh, and a state on "
+      "Fusion is not",
+      kinds == ["state", "mesh", "state", "mesh", "state"],
+      (kinds, done.stderr[-400:]))
+meshes = [e for e in events if e["kind"] == "mesh"]
+check("an empty design is sent as an empty mesh, so the app can clear",
+      bool(meshes) and meshes[0]["bodies"] == 0, meshes[:1])
+last = meshes[-1] if meshes else {}
+check("the mesh event names the session, the file and a rising version",
+      last.get("session") == "k1" and last.get("path") == str(mesh_file)
+      and [m["version"] for m in meshes] == [1, 2] and last.get("bodies") == 1,
+      last)
+drawn = json.loads(mesh_file.read_text()) if mesh_file.exists() else {}
+solid = (drawn.get("bodies") or [{}])[0]
+check("the file holds the body as triangles, with a colour to draw it in",
+      solid.get("name") == "Cyl" and len(solid.get("triangles", [])) > 30
+      and len(solid.get("colour", [])) == 3, list(solid)[:8])
+check("the file was moved into place whole: no half-written copy is left",
+      not (ROOT / "latest_mesh.writing.json").exists())
+check("and stdout carried nothing but the events",
+      all(line.strip().startswith("{") for line in done.stdout.splitlines()
+          if line.strip()), done.stdout[:200])
+mesh_file.unlink(missing_ok=True)
+
+raise SystemExit(report(min_checks=56))

@@ -434,7 +434,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
 | 3 to 6 the catalog | done: all 41 actions run on the kernel |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
-| 8 display | partly: the kernel tessellates and draws the four review views. The Mac app does not draw the part |
+| 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
 | 10 delete Fusion | not started |
 
@@ -545,8 +545,14 @@ linear; it is now under 2. A cold start is about a second.
   decision 5 is not built.
 - **Sessions.** The kernel can save and open a design file, and the session
   code does not use that yet: a new process starts from an empty design.
-- **The Mac app.** It still shows the Fusion onboarding and draws nothing
-  itself. `gui_bridge.py` does not forward the mesh.
+- **The Mac app on a screen.** The app compiles, its reducer is tested, and
+  its 3-D view was drawn off-screen by a test from a real kernel mesh and
+  looked at as a picture. Nobody has launched it and turned the part with a
+  mouse, or seen the new Settings tab and onboarding card: the laptop's lid
+  was closed for the whole session. Fusion is still the app's default; the
+  kernel is chosen in Settings > CAD.
+- **A demo design in the app draws no part.** The scripted demo sends no
+  mesh, so on the kernel it still shows only its stage cards.
 - **The licence position.** Section 2b and the note on decision 2 are an
   engineer's reading, not a lawyer's. The bundle as downloaded contains GPL
   programs (`ccx`, `gmsh`) that must not ship.
@@ -558,8 +564,8 @@ linear; it is now under 2. A cold start is about a second.
 1. A live hinged-box run on the three hinge fixes, and one gear-train run.
 2. Tell the planner, the gate and the reviewers what is different on the
    kernel: filing order, sketches, what a finishing pass can reach.
-3. The Mac app: forward the mesh from `gui_bridge.py`, draw it, and replace
-   the Fusion onboarding with starting the kernel.
+3. Launch the Mac app on the kernel and look at it: the part view, the CAD
+   tab, the onboarding. Then make the kernel the app's default.
 4. Parameter replay, so "make it 20 mm taller" is an edit again.
 5. The fork: repository, a headless build without the GUI and without the
    GPL programs, and bundling inside Athena.app.

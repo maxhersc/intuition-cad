@@ -85,6 +85,7 @@ struct ConversationView: View {
 }
 
 struct ItemView: View {
+    @Environment(AppModel.self) private var model
     let item: Item
     let design: Design
 
@@ -106,7 +107,11 @@ struct ItemView: View {
                 StageCard(run: run, ticking: design.status == .running && run.ended == nil)
             }
         case .render:
-            if let path = item.image { RenderCard(path: path) }
+            if let mesh = item.mesh, FileManager.default.fileExists(atPath: mesh) {
+                PartCard(mesh: mesh, image: item.image)
+            } else if let path = item.image {
+                RenderCard(path: path, fromKernel: model.cad.isKernel)
+            }
         case .question:
             QuestionCard(question: item.text, answered: item.answered)
         case .error:
@@ -268,6 +273,8 @@ struct Collapsible<Content: View>: View {
 /// Fusion's render, as Athena's own message on the leading side.
 struct RenderCard: View {
     let path: String
+    /// The picture came from Athena's own CAD rather than from Fusion.
+    var fromKernel = false
 
     var body: some View {
         HStack {
@@ -291,7 +298,8 @@ struct RenderCard: View {
                             }
                         }
                 }
-                Text("Latest render from Fusion · double-click to open")
+                Text(fromKernel ? "Latest picture of the part · double-click to open"
+                                : "Latest render from Fusion · double-click to open")
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)

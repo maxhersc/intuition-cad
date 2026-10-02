@@ -36,3 +36,5 @@ fusion_api_surface.json
 # SwiftUI app (gui/): SwiftPM build products and the assembled prototype bundle.
 gui/.build/
 gui/build/
+latest_mesh.json
+latest_mesh.writing.json

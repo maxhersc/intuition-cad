@@ -23,7 +23,9 @@ let package = Package(
             name: "AthenaAppTests",
             dependencies: ["AthenaApp"],
             path: "Tests/AthenaAppTests",
-            resources: [.copy("demo-run.jsonl")],
+            // part-mesh.json is a real mesh from the kernel: a mug with a
+            // handle standing on a coaster, two bodies.
+            resources: [.copy("demo-run.jsonl"), .copy("part-mesh.json")],
             swiftSettings: [.defaultIsolation(MainActor.self)]
         ),
     ]
