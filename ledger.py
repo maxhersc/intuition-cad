@@ -95,6 +95,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import backend
 import llm
 
 __all__ = [
@@ -250,6 +251,10 @@ def config_now() -> dict[str, str]:
         # would put the word "None" in a column of model names.
         "vision_model": str(llm.VISION_MODEL or NO_VISION),
         "no_think": "1" if getattr(llm, "NO_THINK", False) else "0",
+        # Which CAD built it. The same models driving a different kernel are
+        # a different configuration: what an operation costs, and which ones
+        # fail, both change underneath them.
+        "cad": backend.name(),
     }
 
 
@@ -270,6 +275,12 @@ def config_now() -> dict[str, str]:
 #: recorded something odd and stays distinguishable.
 PRE_PROVIDER = "cloud"
 
+#: What a row with no `cad` field was built in. Until the kernel existed there
+#: was one CAD a run could use, so this recovers a certainty in exactly the
+#: way `PRE_PROVIDER` does, and for its reason: without it every run in the
+#: record would sit in a different group from the next Fusion run.
+PRE_KERNEL = "fusion"
+
 #: The `vision_model` value for a provider that has none. See `config_now`.
 NO_VISION = "(none)"
 
@@ -279,6 +290,8 @@ def normalised(config: dict | None) -> dict:
     out = dict(config or {})
     if out and "provider" not in out:
         out["provider"] = PRE_PROVIDER
+    if out and "cad" not in out:
+        out["cad"] = PRE_KERNEL
     return out
 
 
@@ -322,6 +335,9 @@ def describe(config: dict | None) -> str:
             parts.append(f"{label}={value}")
     if str(config.get("no_think", "0")) == "1":
         parts.append("+no_think")
+    cad = str(config.get("cad") or "")
+    if cad and cad != PRE_KERNEL:
+        parts.append(f"cad={cad}")
     return " ".join(parts)
 
 

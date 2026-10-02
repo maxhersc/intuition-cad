@@ -129,9 +129,40 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the two do not merge into one configuration",
           len(ledger.compare(rows)) == 2)
 
-check("config_now reads the four roles, the switch and the provider",
+check("config_now reads the four roles, the switch, the provider and the CAD",
       set(ledger.config_now()) == {"provider", "model", "code_model",
-                                   "review_model", "vision_model", "no_think"})
+                                   "review_model", "vision_model", "no_think",
+                                   "cad"})
+
+# Which CAD built the run is part of what a row is a row OF.
+import os as _os  # noqa: E402
+_on_fusion = ledger.config_now()
+_os.environ["AI_CAD_BACKEND"] = "kernel"
+try:
+    _on_kernel = ledger.config_now()
+finally:
+    _os.environ.pop("AI_CAD_BACKEND")
+check("config_now names the CAD in force",
+      _on_fusion["cad"] == "fusion" and _on_kernel["cad"] == "kernel",
+      f"{_on_fusion['cad']} / {_on_kernel['cad']}")
+check("the same models on a different CAD are a different configuration",
+      ledger.config_key(_on_fusion) != ledger.config_key(_on_kernel))
+check("  ...and the two rows do not merge",
+      len(ledger.compare([ledger.row("f", config=_on_fusion),
+                          ledger.row("k", config=_on_kernel)])) == 2)
+check("the label names the kernel, and says nothing for Fusion",
+      "cad=kernel" in ledger.describe(_on_kernel)
+      and "cad=" not in ledger.describe(_on_fusion),
+      f"{ledger.describe(_on_kernel)} | {ledger.describe(_on_fusion)}")
+_before_kernel = {k: v for k, v in _on_fusion.items() if k != "cad"}
+check("a row from before the kernel existed groups with today's Fusion runs",
+      ledger.config_key(_before_kernel) == ledger.config_key(_on_fusion))
+_os.environ["AI_CAD_BACKEND"] = "kernel"
+try:
+    check("  ...and that recovered value does not follow the live switch",
+          ledger.normalised(_before_kernel)["cad"] == "fusion")
+finally:
+    _os.environ.pop("AI_CAD_BACKEND")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
