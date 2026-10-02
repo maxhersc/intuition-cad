@@ -1232,6 +1232,11 @@ def format_state_for_prompt(state: dict | None) -> str:
     lines = [f"Design: \"{state.get('design_name', 'Untitled')}\""]
 
     bodies = state.get("bodies", [])
+    # The parts that are fixed in place. When there is one, it is the part
+    # that stands, and a body anywhere else is not judged for standing.
+    grounded = {str(c.get("name")) for c in (state.get("components") or [])
+                if isinstance(c, dict) and c.get("is_grounded") is True
+                and c.get("name")}
     if bodies:
         lines.append(f"Bodies ({len(bodies)}):")
         for b in bodies:
@@ -1291,7 +1296,17 @@ def format_state_for_prompt(state: dict | None) -> str:
             span = b.get("base_span_mm")
             if foot is not None:
                 extra += f"  base {foot:.0f} mm²"
-                if foot < 1.0:
+                if foot < 1.0 and grounded and b.get("component") not in grounded:
+                    # A hinge pin lies on its side and a lid's lowest point
+                    # is a knuckle: neither stands on anything, and neither
+                    # is meant to. Shouted as a fault, this was read by the
+                    # inspector as the BOX having no base, in two live runs
+                    # (20261002_071405, 20261002_095255) whose box measured
+                    # 4578.56 and 4796.57 mm2.
+                    extra += (" (not a fault: this body does not stand on its "
+                              f"own; {' / '.join(sorted(grounded))} is the "
+                              "part that stands)")
+                elif foot < 1.0:
                     # Nothing touches at all, so the span says nothing extra.
                     extra += " (NO FLAT BASE — cannot stand)"
                 elif isinstance(span, (int, float)) and not isinstance(span, bool) \

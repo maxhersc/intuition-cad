@@ -483,7 +483,32 @@ review looped: the inspector read the loose hinge pin's zero footprint (a pin
 lies on its side) as the box having no base, and the critic kept asking for
 one. The state the kernel exported was right: the box's base was 4578.56 mm².
 
-The same run found three smaller things, all fixed: the builder passed a
+**Live run 3, `20261002_095255`: the hinged box again, on those fixes.** The
+hinge survived. The plan's envelope included the knuckles (80 x 70 x 52), its
+order was right (fillets, hinge, file, joint with the lid first, limit), and
+the build ran all thirteen steps as catalog actions in 13.5 minutes: three
+holes through the base, two through the lid, a free pin, both parts filed,
+a revolute joint bounded 0 to 110 degrees on the side that opens at positive
+angles. Nothing was trimmed.
+
+The inspector then failed it on four issues, and every one was a misreading:
+that the base had no flat face (it measured 4796.57 mm²; the zero belonged to
+the pin and to the lid), and that the fillets had failed (two R2 fillets were
+in the timeline; the failures were extra ones the builder tried afterwards).
+The critic asked for a rebuild, and the rebuild began by unfiling both parts
+and deleting all three bodies with `delete_bodies`, which took no measurable
+time. That is the teardown that hung Fusion at 170% CPU for five minutes in
+`20260916_205543`. The run was still rebuilding when the session's two-hour
+limit and the laptop's sleep stopped it, so it has no summary either.
+
+Two things the reviewers are told were fixed because of it. The state text
+no longer says "NO FLAT BASE, cannot stand" about a body outside the grounded
+part: a pin lies on its side and a lid's lowest point is a knuckle. And a
+measurement that came back empty is no longer reported as an out-of-date
+Fusion add-in: after a hinge a box has no flat top to measure an opening in,
+and that is a different thing from a bridge too old to send the field.
+
+Run 2 found three smaller things, all fixed: the builder passed a
 parameter's NAME where a slot takes a number; a script had no way to read a
 parameter (`param('wall')` now does); and an API lookup for a bare action
 name answered that the name does not exist.
@@ -519,8 +544,12 @@ linear; it is now under 2. A cold start is about a second.
   the upstream release. Windows, Intel and Linux are untested.
 - **Design quality.** Two live runs. Whether parts built on the kernel are
   as good as Fusion's has not been compared on the same brief.
-- **A hinge that survives to the end of a run.** Run 2 built one and removed
-  it. The three fixes above have not been through a live run.
+- **A hinged box that a run finishes.** Run 3's build completed with the
+  hinge intact, and no run has yet carried one through inspection to
+  `finished`. The reviewer wording changed after run 3 and has not been
+  through a live run.
+- **The hinge driven.** The kernel's tests swing a hinge and measure it; the
+  live run's hinge was built and bounded and nobody drove it.
 - **Gears in a live run.** The gear operations are tested against the real
   kernel and through the real builder loop with a scripted model. No live
   model has asked for one on the kernel.
@@ -533,9 +562,10 @@ linear; it is now under 2. A cold start is about a second.
   a test module that takes two minutes took from 13 to 45 (with other work
   running beside it). The guards refuse those placements before the boolean
   is asked for; nothing bounds one that gets through.
-- **Who a zero footprint belongs to.** A hinge pin or an axle lies on its
-  side and has no flat base. The state reports that truthfully per body, and
-  run 2's inspector read it as the box having none.
+- **Live runs on this laptop.** With the lid closed the Mac sleeps in cycles
+  whatever is asked of it, so a 35-second test took seven minutes and a model
+  call stalled for forty. Runs 2 and 3 were both cut off that way. Do the
+  next ones with the lid open.
 - **Fillets on hard geometry.** The spike and the tests cover boxes, mugs
   and shelled vessels. OpenCASCADE's fillet is weaker than Fusion's and the
   failures are refused, not worked round.
@@ -561,7 +591,8 @@ linear; it is now under 2. A cold start is about a second.
 
 ### Next, in order
 
-1. A live hinged-box run on the three hinge fixes, and one gear-train run.
+1. With the lid open: a hinged-box run through to `finished`, and one
+   gear-train run.
 2. Tell the planner, the gate and the reviewers what is different on the
    kernel: filing order, sketches, what a finishing pass can reach.
 3. Launch the Mac app on the kernel and look at it: the part view, the CAD

@@ -5531,21 +5531,46 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
                # Every part is one part, so this one is never out of scope —
                # unlike a cavity or a foot, which only some families have.
                "any": True}
-    absent = [(field, what) for field, (what, scope) in _REQUIRED_FIELDS.items()
-              if applies[scope] and all(b.get(field) is None for b in bodies)]
-    if not absent:
-        return []
-    return [Finding(
-        "D0",
-        "The Fusion bridge did not report "
-        + ", ".join(f"`{field}`" for field, _ in absent)
-        + " for any body, so these checks could not run at all:\n"
-        + "\n".join(f"  - {what}" for _, what in absent)
-        + "\nThat is an out-of-date add-in, not a clean result — "
-          "`python install_action_runner_addin.py`, then stop and re-run the "
-          "add-in in Fusion. Until then judge these by eye; their silence "
-          "above means nothing.",
-        blocking=False)]
+    # TWO DIFFERENT SILENCES, and they want different responses. A field that
+    # is not in the state at all is a bridge too old to send it. A field that
+    # is there and reads None on every body was asked for and could not be
+    # answered on this geometry: a box whose hinge knuckles stand above its
+    # rim has no flat top face, so there is no top opening to measure. Told
+    # that this was an out-of-date add-in, a user reinstalls a bridge that is
+    # fine, and on Athena's own kernel there is no add-in to reinstall.
+    unanswered = [(field, what)
+                  for field, (what, scope) in _REQUIRED_FIELDS.items()
+                  if applies[scope] and all(b.get(field) is None for b in bodies)]
+    absent = [(field, what) for field, what in unanswered
+              if all(field not in b for b in bodies)]
+    unreadable = [pair for pair in unanswered if pair not in absent]
+    findings = []
+    if absent:
+        findings.append(Finding(
+            "D0",
+            "The Fusion bridge did not report "
+            + ", ".join(f"`{field}`" for field, _ in absent)
+            + " for any body, so these checks could not run at all:\n"
+            + "\n".join(f"  - {what}" for _, what in absent)
+            + "\nThat is an out-of-date add-in, not a clean result — "
+              "`python install_action_runner_addin.py`, then stop and re-run "
+              "the add-in in Fusion. Until then judge these by eye; their "
+              "silence above means nothing.",
+            blocking=False))
+    if unreadable:
+        findings.append(Finding(
+            "D0",
+            ", ".join(f"`{field}`" for field, _ in unreadable)
+            + " could not be measured on any body, so these checks could not "
+              "run:\n"
+            + "\n".join(f"  - {what}" for _, what in unreadable)
+            + "\nThe bridge asked and the geometry gave no answer — a body "
+              "with no flat top face has no top opening to measure, and a "
+              "hinge's knuckles standing above a box's rim do exactly that. "
+              "It is not a fault in the part and not a stale bridge. Judge "
+              "these by eye; their silence above means nothing.",
+            blocking=False))
+    return findings
 
 
 def _applied(entry: dict) -> bool:

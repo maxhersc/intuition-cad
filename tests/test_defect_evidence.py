@@ -153,6 +153,28 @@ check("  ...named as a rim, not left to be inferred", "stands on a rim" in ring)
 check("  ...and the wrong reading is contradicted outright",
       "NOT an unstable base" in ring)
 check("  ...without claiming it has no base", "NO FLAT BASE" not in ring)
+# A hinge pin lies on its side and a lid's lowest point is a knuckle. In two
+# live runs the inspector read their zero as the BOX having no base.
+HINGED = {"bodies": [
+    dict(body("HingePin", base_footprint_mm2=0), component=None),
+    dict(body("Base", base_footprint_mm2=4796.57), component="BasePart"),
+    dict(body("Lid", base_footprint_mm2=0), component="LidPart")],
+    "components": [{"name": "BasePart", "is_grounded": True},
+                   {"name": "LidPart", "is_grounded": False}]}
+hinged_text = llm.format_state_for_prompt(HINGED)
+check("with a grounded part, a pin and a lid are not told they cannot stand",
+      "NO FLAT BASE" not in hinged_text
+      and hinged_text.count("does not stand on its own") == 2
+      and "BasePart is the part that stands" in hinged_text, hinged_text)
+SUNK = {"bodies": [dict(body("Base", base_footprint_mm2=0),
+                        component="BasePart")],
+        "components": [{"name": "BasePart", "is_grounded": True}]}
+check("the grounded part itself is still told when it has no base",
+      "NO FLAT BASE" in llm.format_state_for_prompt(SUNK))
+LOOSE = dict(HINGED, components=[{"name": "BasePart", "is_grounded": False},
+                                 {"name": "LidPart", "is_grounded": False}])
+check("with nothing grounded every body is still judged, as before",
+      llm.format_state_for_prompt(LOOSE).count("NO FLAT BASE") == 2)
 
 # The false-positive direction, which matters more: an ORDINARY flat base must
 # never be described as a rim. It spans the same full width — only the area
