@@ -498,8 +498,10 @@ in the timeline; the failures were extra ones the builder tried afterwards).
 The critic asked for a rebuild, and the rebuild began by unfiling both parts
 and deleting all three bodies with `delete_bodies`, which took no measurable
 time. That is the teardown that hung Fusion at 170% CPU for five minutes in
-`20260916_205543`. The run was still rebuilding when the session's two-hour
-limit and the laptop's sleep stopped it, so it has no summary either.
+`20260916_205543`. The run was still rebuilding when it was interrupted two
+hours in, and it left no summary: a Ctrl-C went past every arm that records
+how a run ended. That is fixed. An interrupted run is now recorded as
+cancelled, with the stage it was in.
 
 Two things the reviewers are told were fixed because of it. The state text
 no longer says "NO FLAT BASE, cannot stand" about a body outside the grounded

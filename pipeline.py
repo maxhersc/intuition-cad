@@ -6159,6 +6159,16 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
         _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
         _close_session(session, ctx, run_dir, "cancelled")
         raise
+    except KeyboardInterrupt:
+        # Ctrl-C in the plain REPL, which is how an unattended run is driven
+        # and how it is stopped. It is not an Exception, so it went past
+        # every arm here: 20261002_095255 built a hinged box, was interrupted
+        # two hours in, printed "Stopped.", and left no summary and no ledger
+        # row. A stop is a stop whichever key delivered it.
+        _write_outcome(run_dir, ctx, "cancelled",
+                       error="interrupted from the keyboard")
+        _close_session(session, ctx, run_dir, "cancelled")
+        raise
     except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is
         _write_outcome(run_dir, ctx, f"failed ({type(exc).__name__})",
                        error=str(exc))
