@@ -84,7 +84,7 @@ FreeCAD 1.1 that Athena starts and stops itself, with no window and nothing
 to install into. `CAD_BACKEND.md` is the design note and records what is
 built and what is not verified.
 
-**Choosing the CAD.** In the Mac app, the menu in the message box (also
+**Choosing the CAD.** In the Mac app, the switcher in the window's top right corner (also
 Design > Build In, and Settings > CAD) switches between Athena's own CAD and
 Autodesk Fusion. In the terminal, `/cad` says which is in use, and
 `/cad athena` or `/cad fusion` switches. The choice cannot be changed while a

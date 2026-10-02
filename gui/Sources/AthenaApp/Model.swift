@@ -228,7 +228,7 @@ struct CADStatus: Equatable {
     var isKernel: Bool { backend == "kernel" }
     /// What the CAD in use is called.
     var title: String { choices.first { $0.id == backend }?.title ?? backend }
-    /// The same, short enough for the message box.
+    /// The same, short enough for the title bar.
     var shortTitle: String { isKernel ? "Athena CAD" : "Fusion" }
 }
 

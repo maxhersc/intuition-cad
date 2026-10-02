@@ -48,7 +48,7 @@ these from `llm.py`; don't duplicate them.
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
 `/cad` chooses the CAD a design is built in (Athena's own, or Fusion); the Mac
-app has the same choice in its message box. See **The Mac app** below.
+app has the same choice in its window's top right corner. See **The Mac app** below.
 
 `/cloud` and `/local` inside the app switch where the models run — NVIDIA, or
 `qwen2.5-coder:7b` on Ollama. See **The models can run on this machine** below;
@@ -516,8 +516,9 @@ both read. The onboarding's second card asks for Fusion only when Fusion is
 the CAD in use.
 
 **The user chooses the CAD, and one function decides whether they may.**
-The picker is in the message box (`CADMenu`), in the Design menu and in
-Settings > CAD; in the terminal it is `/cad`, `/cad athena` and
+The picker is in the window's top right corner (`CADSwitcher`, in the look of
+Codex's "open in" control: the app in use by its icon, the others under a
+chevron), in the Design menu and in Settings > CAD; in the terminal it is `/cad`, `/cad athena` and
 `/cad fusion`. All of them end at `backend.choose`, which refuses a switch
 under a run (a run cannot move between CADs, and the ledger stamps one
 configuration), a word that names neither CAD, and Athena's own CAD on a

@@ -684,8 +684,6 @@ struct Composer: View {
                 .help("Attach a reference photo (⇧⌘A)")
                 .accessibilityLabel("Attach reference photo")
 
-                CADMenu()
-
                 Spacer()
 
                 // The gap to the send button is the 10 pt the send button sits
@@ -766,17 +764,26 @@ struct Composer: View {
     }
 }
 
-/// The rows of the CAD picker, wherever it is drawn: the message box, the
+/// The rows of the CAD picker, wherever it is drawn: the title bar, the
 /// Design menu and Settings. One view, so a CAD that is not on this Mac reads
 /// the same in all three. Handed its rows rather than reading the model from
 /// the environment, because the menu bar has no environment to read it from.
 struct CADChoices: View {
     let choices: [CADChoice]
+    /// Each row led by its app's icon, as the title bar's menu shows them.
+    var icons = false
 
     var body: some View {
         ForEach(choices) { choice in
-            Text(choice.available ? choice.title : "\(choice.title) (not on this Mac)")
-                .tag(choice.id)
+            let title = choice.available ? choice.title : "\(choice.title) (not on this Mac)"
+            Group {
+                if icons {
+                    Label { Text(title) } icon: { CADIcon(id: choice.id, size: 16) }
+                } else {
+                    Text(title)
+                }
+            }
+            .tag(choice.id)
         }
     }
 }
@@ -786,44 +793,6 @@ extension AppModel {
     /// the pipeline answers, so a refused choice never shows as made.
     var cadSelection: Binding<String> {
         Binding(get: { self.cad.backend }, set: { self.chooseCAD($0) })
-    }
-}
-
-/// Which CAD builds the design, in the message box where the design is
-/// asked for: Athena's own, or Fusion. It was only in Settings, where a
-/// choice that changes what has to be open before a run was easy to miss.
-struct CADMenu: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Menu {
-            Picker("Build designs in", selection: model.cadSelection) {
-                CADChoices(choices: model.cad.choices)
-            }
-            .pickerStyle(.inline)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: model.cad.isKernel ? "cube.fill" : "cube.transparent")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(model.cad.shortTitle)
-                    .font(.system(size: 13.5, weight: .medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(.fill.tertiary, in: .capsule)
-            .contentShape(.capsule)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(!model.canChooseCAD)
-        .help(model.canChooseCAD
-              ? "Designs are built in \(model.cad.title). Click to change."
-              : "Stop the run before switching the CAD.")
-        .accessibilityLabel("CAD")
-        .accessibilityValue(model.cad.title)
     }
 }
 

@@ -191,14 +191,116 @@ struct DesignToolbar: ToolbarContent {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                // The glyphs sit as far in from the window's right edge as they
-                // do down from its top (measured: 19.9 pt); the toolbar's own
-                // trailing margin is 4 pt short of that.
-                .padding(.leading, 6)
-                .padding(.trailing, 10)
+                .padding(.horizontal, 6)
             }
             .sharedBackgroundVisibility(.hidden)
         }
+
+        // Last, so it is the control in the window's top right corner
+        // whether or not a run is showing its pause and stop beside it.
+        ToolbarItem {
+            CADSwitcher()
+                // The toolbar's own trailing margin is 4 pt short of the
+                // distance the control sits down from the window's top.
+                .padding(.trailing, 4)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// Which CAD builds the design, in the window's top right corner: the place
+/// and the look of Codex's "open in" control, which shows the app in use by
+/// its icon and lists the others under a chevron. Here the apps are Athena's
+/// own CAD and Autodesk Fusion.
+struct CADSwitcher: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Section("Build designs in") {
+                Picker("Build designs in", selection: model.cadSelection) {
+                    CADChoices(choices: model.cad.choices, icons: true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                CADIcon(id: model.cad.backend, size: 16)
+                Text(model.cad.shortTitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 7)
+            .padding(.trailing, 8)
+            .frame(height: 26)
+            .background(.background, in: .rect(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.separator, lineWidth: 1))
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!model.canChooseCAD)
+        .help(model.canChooseCAD
+              ? "Designs are built in \(model.cad.title). Click to change."
+              : "Stop the run before switching the CAD.")
+        .accessibilityLabel("CAD")
+        .accessibilityValue(model.cad.title)
+    }
+}
+
+/// A CAD's icon: the app's own, the way Codex shows the editor it opens.
+/// Athena's own CAD is Athena, so it wears Athena's icon; Fusion wears
+/// Fusion's when Fusion is installed. A symbol stands in when the app is not
+/// on this Mac, so the row is never blank.
+struct CADIcon: View {
+    let id: String
+    let size: CGFloat
+
+    var body: some View {
+        if let image = Self.appIcon(id) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: id == "kernel" ? "cube.fill" : "cube.transparent")
+                .font(.system(size: size * 0.8, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: size, height: size)
+        }
+    }
+
+    /// Fusion under either identifier it ships with: its own installer's and
+    /// the Mac App Store's.
+    static let fusionBundles = ["com.autodesk.fusion360", "com.autodesk.mas.fusion360"]
+
+    private static var found: [String: NSImage?] = [:]
+
+    /// The icon of the app behind a CAD, or nil when there is none to show.
+    /// Looked up once: finding an app by its identifier is not free and the
+    /// title bar redraws often.
+    static func appIcon(_ id: String) -> NSImage? {
+        if let known = found[id] { return known }
+        var image: NSImage?
+        if id == "kernel" {
+            // Only inside the built app. Run bare, the "application icon" is
+            // the system's generic one, which says nothing; the symbol is
+            // the better stand-in.
+            if Bundle.main.bundleURL.pathExtension == "app" {
+                image = NSApp?.applicationIconImage
+            }
+        } else if id == "fusion", let url = fusionBundles.lazy.compactMap({
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+            image = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        found[id] = .some(image)
+        return image
     }
 }
 

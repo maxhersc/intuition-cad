@@ -67,25 +67,30 @@ struct CADTests {
         #expect(model.canChooseCAD)
     }
 
-    @Test func theMessageBoxSaysWhichCADInAFewWords() {
+    @Test func theTitleBarSaysWhichCADInAFewWords() {
         let model = AppModel(live: false)
         #expect(model.cad.shortTitle == "Fusion")
         model.apply(Self.ready("kernel"))
         #expect(model.cad.shortTitle == "Athena CAD")
     }
 
-    /// Draws the message box off-screen with each CAD chosen and leaves the
-    /// pictures in the temp folder to be looked at. What is asserted is only
-    /// that something was drawn: a menu's label is the system's to render.
-    @Test func theMessageBoxDrawsWithEitherCAD() throws {
+    /// Draws the title bar's switcher off-screen with each CAD chosen and
+    /// leaves the pictures in the temp folder to be looked at. What is
+    /// asserted is only that something was drawn: a menu's label is the
+    /// system's to render.
+    @Test func theSwitcherDrawsWithEitherCAD() throws {
         for backend in ["fusion", "kernel"] {
             let model = AppModel(live: false)
             model.apply(Self.ready(backend))
-            let view = Composer(placeholder: "Describe a part")
-                .environment(model)
-                .frame(width: 560)
-                .padding(24)
-                .background(Color(nsColor: .windowBackgroundColor))
+            let view = HStack {
+                Text("New design").font(.system(size: 15, weight: .semibold))
+                Spacer()
+                CADSwitcher()
+            }
+            .environment(model)
+            .padding(.horizontal, 16)
+            .frame(width: 520, height: 52)
+            .background(Color(nsColor: .textBackgroundColor))
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(origin: .zero, size: host.fittingSize)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless],
@@ -94,11 +99,17 @@ struct CADTests {
             host.layoutSubtreeIfNeeded()
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
-            #expect(rep.pixelsWide > 400 && rep.pixelsHigh > 60)
+            #expect(rep.pixelsWide > 400 && rep.pixelsHigh > 40)
             if let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: FileManager.default.temporaryDirectory
-                    .appendingPathComponent("athena-composer-\(backend).png"))
+                    .appendingPathComponent("athena-switcher-\(backend).png"))
             }
         }
+    }
+
+    @Test func aCADWithNoAppOnThisMacHasNoAppIcon() {
+        #expect(CADIcon.appIcon("plasticine") == nil, "the symbol stands in")
+        #expect(CADIcon.appIcon("kernel") == nil,
+                "run outside the built app there is no Athena icon to show, only the system's generic one")
     }
 }
