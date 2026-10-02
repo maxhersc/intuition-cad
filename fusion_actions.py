@@ -390,6 +390,8 @@ KERNEL_PORTED = frozenset({
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
     "counterbore", "slot_cut", "groove", "pattern_circular",
     "pattern_rectangular",
+    "flute_band", "perforate_surface", "radial_ribs", "angled_cut",
+    "emboss_text",
     "make_component", "unfile_component", "joint", "joint_limit",
     "pin_socket", "hinge",
 })

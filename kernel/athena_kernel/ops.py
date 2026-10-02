@@ -27,6 +27,8 @@ from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .helpers import V
 from .model import KernelError
+from .surface import (angled_cut, emboss_text, flute_band,  # noqa: F401
+                      perforate_surface, radial_ribs)
 
 MAX_DELETE_BODIES = 64
 

@@ -15,8 +15,11 @@ SKIPS when no kernel is installed. That is a result, not a failure: a fresh
 clone has none, and `run_tests.py` reports the skip as such.
 """
 import json
+import math
 import os
+import re
 import tempfile
+import time
 from pathlib import Path
 
 from _harness import check, report, section
@@ -32,9 +35,19 @@ K = kernel_client.Kernel(autosave=TMP / "autosave.FCStd",
                          log_path=TMP / "kernel.log")
 INFO = K.start()
 
+#: Scripts that took longer than this are listed at the end. One operation
+#: here once took ten minutes and every assertion still passed.
+SLOW_SECONDS = 5.0
+SLOW = []
+
 
 def run(script, **extra):
-    return K.request("execute_script", script=script, timeout=120, **extra)
+    started = time.monotonic()
+    reply = K.request("execute_script", script=script, timeout=120, **extra)
+    took = time.monotonic() - started
+    if took > SLOW_SECONDS:
+        SLOW.append((round(took, 1), script[:90]))
+    return reply
 
 
 def ok(script, **extra):
@@ -847,6 +860,393 @@ check("a groove deeper than the wall severs the vessel, and is refused",
       "2 pieces" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("Flutes, ribs and holes on a round side")
+
+
+def lens(big, small, apart):
+    """Area two circles share. Independent of anything the kernel computes."""
+    a = small * small * math.acos(
+        (apart * apart + small * small - big * big) / (2 * apart * small))
+    b = big * big * math.acos(
+        (apart * apart + big * big - small * small) / (2 * apart * big))
+    c = 0.5 * math.sqrt((-apart + small + big) * (apart + small - big)
+                        * (apart - small + big) * (apart + small + big))
+    return a + b - c
+
+
+FLUTE = ("ops.flute_band(body_name='{body}', count={n}, flute_dia_mm={d}, "
+         "depth_mm={depth}, from_z_mm={lo}, to_z_mm={hi}{more})")
+
+
+def flute(body="Cyl", n=8, d=6, depth=1.5, lo=20, hi=60, more=""):
+    return FLUTE.format(body=body, n=n, d=d, depth=depth, lo=lo, hi=hi,
+                        more=more)
+
+
+HOLES = ("ops.perforate_surface(body_name='{body}', hole_dia_mm={d}, "
+         "count={n}, from_z_mm={lo}, to_z_mm={hi}, surface_dia_bottom_mm="
+         "{dlo}, surface_dia_top_mm={dhi}, depth_mm={depth}{more})")
+
+
+def pierce(body="Pot", d=4, n=8, lo=20, hi=50, dlo=60, dhi=60, depth=5,
+           more=""):
+    return HOLES.format(body=body, d=d, n=n, lo=lo, hi=hi, dlo=dlo, dhi=dhi,
+                        depth=depth, more=more)
+
+
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+reply = ok(flute())
+took = 282743.3388 - body(reply["state"], "Cyl")["volume_cm3"] * 1000
+check("eight flutes each remove the lens a Ø6 cutter shares with the body",
+      abs(took - 8 * lens(30, 3, 31.5) * 40) < 1.0,
+      (took, 8 * lens(30, 3, 31.5) * 40))
+check("a flute that stays in the wall opens no hole",
+      body(reply["state"], "Cyl")["through_holes"] == 0)
+before = body(reply["state"], "Cyl")["volume_cm3"] * 1000
+reply = ok(flute(n=6, depth=2, lo=70, hi=90, more=", operation='raise'"))
+grew = body(reply["state"], "Cyl")["volume_cm3"] * 1000 - before
+check("raised, each adds its circle less the same kind of lens",
+      abs(grew - 6 * (math.pi * 9 - lens(30, 3, 29)) * 20) < 1.0,
+      (grew, 6 * (math.pi * 9 - lens(30, 3, 29)) * 20))
+check("...and the body is one piece 2 mm wider each side",
+      body(reply["state"], "Cyl")["bounding_box_mm"]["max"][0] == 32.0
+      and body(reply["state"], "Cyl")["disjoint_lumps"] == 1,
+      body(reply["state"], "Cyl"))
+why = refused(flute(n=40))
+check("flutes that would merge into each other are refused, by arithmetic",
+      "overlap each other" in why and "5.3 mm" in why, why)
+check("with a band raised, the widest diameter is no longer the surface: "
+      "flutes placed off it cut air",
+      "removed no material" in refused(flute(n=32, lo=5, hi=15)))
+check("32 Ø6 flutes at r=31.5 are 6.17 mm apart, and build",
+      ok(flute(n=32, lo=5, hi=15, more=", surface_dia_mm=60"))["status"]
+      == "success")
+check("ribs stated inside the surface add nothing, and are refused",
+      "added no material" in refused(
+          flute(depth=2, lo=62, hi=68,
+                more=", operation='raise', surface_dia_mm=40")))
+check("fewer than three is not a band",
+      "3 to 64" in refused(flute(n=2)))
+check("a raised flute thinner than it stands proud would float",
+      "cannot stand" in refused(flute(d=2, depth=3,
+                                      more=", operation='raise'")))
+check("a band above the body is refused",
+      "lies outside" in refused(flute(lo=120, hi=140)))
+check("one end diameter without the other is refused",
+      "only mean anything together" in refused(
+          flute(more=", surface_dia_top_mm=60")))
+check("a diameter the body never has is refused",
+      "never wider" in refused(flute(more=", surface_dia_mm=70")))
+
+fresh()
+ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
+   "height_mm=100)")
+why = refused(flute(body="Tum", n=10))
+check("on a taper, flutes placed off the WIDEST diameter cut air",
+      "removed no material" in why, why)
+why = refused(flute(body="Tum", n=10, depth=5, more=", operation='raise'"))
+check("...and ribs raised off it float clear of the body",
+      "11 pieces" in why and "ribs loose" in why, why)
+why = refused(pierce(body="Tum", n=6, lo=70, hi=80, dlo=70, dhi=70, depth=2,
+                     more=", through='no'"))
+check("blind dimples stated a millimetre outside the surface mostly cut "
+      "air, and are refused",
+      "cutting air" in why, why)
+TAPER = ", surface_dia_bottom_mm=63.6, surface_dia_top_mm=66.8"
+reply = ok(flute(body="Tum", n=10, more=TAPER))
+took = 342538.3 - body(reply["state"], "Tum")["volume_cm3"] * 1000
+check("stated at both ends they follow the surface: the same bite all the "
+      "way up, within the taper's own range",
+      10 * lens(31.8, 3, 33.3) * 40 - 5 < took < 10 * lens(33.4, 3, 34.9) * 40 + 5,
+      (took, 10 * lens(31.8, 3, 33.3) * 40, 10 * lens(33.4, 3, 34.9) * 40))
+ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
+why = refused(flute(body="Tum", n=10, depth=3, lo=70, hi=90,
+                    more=", surface_dia_bottom_mm=67.6, "
+                         "surface_dia_top_mm=69.2"))
+check("flutes deeper than the wall open the cavity, and are refused",
+      "went THROUGH" in why and "0 -> 10" in why, why)
+
+fresh()
+ok("add_body('Pot', Part.makeCylinder(30, 60))")
+ok("ops.shell_body(body_name='Pot', wall_mm=3, open_face='top')")
+why = refused(pierce(depth=2))
+check("holes stated THROUGH that stop inside the wall are refused",
+      "moved by 0, where 8 was expected" in why
+      and "stopped inside the wall" in why, why)
+reply = ok(pierce(depth=2, more=", through='no'"))
+check("the same holes stated blind are dimples: no passage opened",
+      body(reply["state"], "Pot")["through_holes"] == 0
+      and body(reply["state"], "Pot")["volume_cm3"] < 39.1034)
+why = refused(pierce(depth=5, lo=2, hi=18, more=", through='no'"))
+check("blind holes that come out of the far side are refused",
+      "stated blind" in why and "0 -> 8" in why, why)
+reply = ok(pierce(n=6, lo=5, hi=50, more=", rings=2"))
+check("two rings of six through holes are twelve passages, at z 20 and 35",
+      body(reply["state"], "Pot")["through_holes"] == 12
+      and "at z 20.0, 35.0" in reply["stdout"], reply["stdout"])
+around = K.request("execute_script", script=(
+    "s = body('Pot')\n"
+    "for deg in (0, 20, 60, 120, 180, 240, 300):\n"
+    "    a = math.radians(deg)\n"
+    "    print(deg, s.isInside(V(28.5 * math.cos(a), 28.5 * math.sin(a), 35), "
+    "1e-6, True))"))
+check("the six are spread round the WHOLE turn: the wall is open every 60 "
+      "degrees and solid between",
+      around["stdout"].split() == ["0", "False", "20", "True", "60", "False",
+                                   "120", "False", "180", "False", "240",
+                                   "False", "300", "False"],
+      around["stdout"])
+check("holes that would run into each other are refused",
+      "run into each other" in refused(pierce(n=60)))
+check("rings that would run into each other are refused",
+      "between them" in refused(pierce(lo=20, hi=30, more=", rings=3")))
+check("a depth that reaches the axis is refused",
+      "reaches the axis" in refused(pierce(depth=40)))
+check("a field past the ceiling is refused",
+      "128 is the ceiling" in refused(pierce(d=1, n=20, more=", rings=7")))
+
+fresh()
+ok("add_body('Sealed', Part.makeCylinder(30, 60).cut("
+   "Part.makeCylinder(27, 54, V(0, 0, 3))))")
+reply = ok(pierce(body="Sealed", n=4, lo=20, hi=40))
+check("the first hole into a SEALED cavity merges two shells instead of "
+      "adding a passage: four holes read three, and that is accepted",
+      body(reply["state"], "Sealed")["through_holes"] == 3
+      and "shells 2 -> 1" in reply["stdout"], reply["stdout"])
+
+fresh()
+ok("ops.revolve_profile(body_name='Cone', rim_dia_mm=30, foot_dia_mm=80, "
+   "height_mm=40)")
+ok("ops.shell_body(body_name='Cone', wall_mm=3, open_face='bottom')")
+reply = ok(pierce(body="Cone", d=5, lo=10, hi=30, dlo=67.5, dhi=42.5,
+                  depth=3.4))
+check("on a steep cone the holes run along the surface normal and all "
+      "eight break through",
+      body(reply["state"], "Cone")["through_holes"] == 8, reply["stdout"])
+
+fresh()
+ok("ops.revolve_profile(body_name='Dish', rim_dia_mm=10, foot_dia_mm=90, "
+   "height_mm=15)")
+ok("ops.shell_body(body_name='Dish', wall_mm=3, open_face='bottom')")
+reply = ok(pierce(body="Dish", d=1.5, n=8, lo=4, hi=10, dlo=68.667,
+                  dhi=36.667, depth=4))
+check("on a shallow dish a hole drilled RADIALLY would run along the wall; "
+      "drilled along the normal, 4 mm clears a 3 mm wall",
+      body(reply["state"], "Dish")["through_holes"] == 8, reply["stdout"])
+
+fresh()
+ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
+   "height_mm=100)")
+why = refused("_real = model.genus\n"
+              "model.genus = lambda shape: None\n"
+              "try:\n    " + pierce(body="Tum", n=6, lo=10, hi=20, dlo=70,
+                                      dhi=70, depth=2) + "\n"
+              "finally:\n    model.genus = _real")
+check("when the passages cannot be counted, holes that cut air are still "
+      "refused",
+      "removed no material" in why, why)
+
+RIBS = ("ops.radial_ribs(body_name='{body}', count={n}, from_z_mm={lo}, "
+        "to_z_mm={hi}, surface_dia_bottom_mm={dlo}, surface_dia_top_mm={dhi}"
+        ", thickness_mm={t}, height_bottom_mm={hlo}, height_top_mm={hhi}"
+        "{more})")
+
+
+def ribs(body="Boss", n=6, lo=10, hi=40, dlo=40, dhi=40, t=3, hlo=5, hhi=0,
+         more=""):
+    return RIBS.format(body=body, n=n, lo=lo, hi=hi, dlo=dlo, dhi=dhi, t=t,
+                       hlo=hlo, hhi=hhi, more=more)
+
+
+fresh()
+ok("add_body('Boss', Part.makeCylinder(20, 50))")
+reply = ok(ribs())
+grew = body(reply["state"], "Boss")["volume_cm3"] * 1000 - 62831.853
+check("six ribs fading to nothing: each a 5 x 30 triangle, 3 thick",
+      6 * 225 < grew < 6 * 228, grew)
+check("...standing 5 mm out at the bottom and fused into one piece",
+      body(reply["state"], "Boss")["bounding_box_mm"]["max"][0] == 25.0
+      and body(reply["state"], "Boss")["disjoint_lumps"] == 1,
+      body(reply["state"], "Boss"))
+before = body(reply["state"], "Boss")["volume_cm3"]
+reply = ok(ribs(n=8, lo=42, hi=48, t=2, hlo=1.5, hhi=1.5,
+                more=", operation='cut'"))
+check("cut, they are grooves: material comes off and no passage opens",
+      body(reply["state"], "Boss")["volume_cm3"] < before
+      and body(reply["state"], "Boss")["through_holes"] == 0)
+check("no height at either end is no rib",
+      "there is no rib" in refused(ribs(hlo=0, hhi=0)))
+check("a negative height is refused",
+      "neither can be negative" in refused(ribs(hlo=-2, hhi=3)))
+check("ribs thicker than the gap between them are refused",
+      "run into each other" in refused(ribs(n=60, hlo=2, hhi=2)))
+
+check("ribs stated inside the surface add nothing",
+      "added no material" in refused(ribs(dlo=20, dhi=20, hlo=3, hhi=3)))
+
+fresh()
+ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=50, "
+   "height_mm=100)")
+check("grooves stated outside the surface cut air",
+      "removed no material" in refused(
+          ribs(body="Tum", dlo=70, dhi=70, hlo=3, hhi=3,
+               more=", operation='cut'")))
+why = refused(ribs(body="Tum", dlo=70, dhi=70, hlo=3, hhi=3))
+check("ribs stood off the widest diameter of a taper never reach it",
+      "7 pieces" in why and "loose" in why, why)
+ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
+why = refused(ribs(body="Tum", dlo=52, dhi=58, hlo=3, hhi=3,
+                   more=", operation='cut'"))
+check("grooves deeper than the wall open the cavity, and are refused",
+      "changed the count of holes" in why and "0 -> 6" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A face on a slant")
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Blk', length_mm=40, width_mm=40, "
+   "height_mm=40)")
+reply = ok("ops.angled_cut(body_name='Blk', center_z_mm=30, angle_deg=20)")
+blk = body(reply["state"], "Blk")
+check("a 20 degree face through z=30 leaves exactly the 30 mm average",
+      blk["volume_cm3"] == 48.0, blk["volume_cm3"])
+check("it rises toward +x: the high edge is at 30 + 20 tan 20",
+      blk["bounding_box_mm"]["max"][2] == round(30 + 20 * math.tan(
+          math.radians(20)), 3), blk["bounding_box_mm"])
+check("the face it made is ON the plane asked for",
+      "0.00 deg off" in reply["stdout"] and "0.000 mm off" in reply["stdout"],
+      reply["stdout"])
+reply = ok("ops.angled_cut(body_name='Blk', center_z_mm=5, angle_deg=-10, "
+           "tilt_about='x', keep='above')")
+blk = body(reply["state"], "Blk")
+check("tilted about x and keeping what is ABOVE: a wedged foot, 8 cm3 gone",
+      blk["volume_cm3"] == 40.0 and blk["bounding_box_mm"]["min"][2]
+      == round(5 - 20 * math.tan(math.radians(10)), 3), blk)
+# The cut is built from the plane's own points, so its face is on the plane
+# by construction. Each half of the check is driven with the measurement it
+# relies on made wrong for one call.
+SLANT = ("_real = {target}\n"
+         "{target} = {fake}\n"
+         "try:\n"
+         "    ops.angled_cut(body_name='Blk', center_z_mm=20, angle_deg=15)\n"
+         "finally:\n"
+         "    {target} = _real")
+why = refused(SLANT.format(target="model.outward",
+                           fake="lambda face: (0.0, 0.0, 1.0)"))
+check("a cut whose face does not point the way the plane does is refused",
+      "not along the plane" in why and "15.00 deg" in why, why)
+why = refused(SLANT.format(
+    target="helpers.one_solid",
+    fake="lambda shape: _real(shape).translated(V(0, 0, 1))"))
+check("a face at the right angle that is NOT on the plane is refused",
+      "not along the plane" in why and "0.00 deg and 0.97 mm" in why, why)
+check("and neither changed the block",
+      body(K.request("get_state")["state"], "Blk")["volume_cm3"] == 40.0)
+check("a flat trim is refused: its face could not be told from the old one",
+      "flat trim" in refused(
+          "ops.angled_cut(body_name='Blk', center_z_mm=30, angle_deg=0.2)"))
+check("a nearly vertical cut is refused",
+      "nearly vertical" in refused(
+          "ops.angled_cut(body_name='Blk', center_z_mm=30, angle_deg=85)"))
+check("a plane that misses the part is refused",
+      "misses the part" in refused(
+          "ops.angled_cut(body_name='Blk', center_z_mm=90, angle_deg=20)"))
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Far', length_mm=40, width_mm=40, "
+   "height_mm=40, center_x_mm=100)")
+check("a cut that removes nothing is refused",
+      "removed nothing" in refused(
+          "ops.angled_cut(body_name='Far', center_z_mm=5, angle_deg=45)"))
+check("a cut that removes everything is refused",
+      "entirely" in refused(
+          "ops.angled_cut(body_name='Far', center_z_mm=5, angle_deg=45, "
+          "keep='above')"))
+check("...and the body is untouched by either",
+      body(K.request("get_state")["state"], "Far")["volume_cm3"] == 64.0)
+
+fresh()
+ok("ops.extrude_rectangle(body_name='U', length_mm=60, width_mm=20, "
+   "height_mm=40)")
+ok("ops.cut_pocket(body_name='U', center_x_mm=0, center_y_mm=0, "
+   "length_mm=30, width_mm=20, depth_mm=30)")
+why = refused("ops.angled_cut(body_name='U', center_z_mm=20, angle_deg=1, "
+              "keep='above')")
+check("a plane that leaves two loose prongs is refused",
+      "2 separate pieces" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A label")
+
+TEXT = ("ops.emboss_text(body_name='Plate', text={text!r}, center_x_mm={x}, "
+        "center_y_mm={y}, base_z_mm={z}, cap_height_mm={cap}, "
+        "depth_mm={depth}{more})")
+
+
+def label(text, x=0, y=9, z=5, cap=4, depth=1, more=""):
+    return TEXT.format(text=text, x=x, y=y, z=z, cap=cap, depth=depth,
+                       more=more)
+
+
+fresh()
+ok("ops.extrude_rectangle(body_name='Plate', length_mm=80, width_mm=30, "
+   "height_mm=5)")
+reply = ok(label("ATHENA", y=0, cap=8))
+plate = body(reply["state"], "Plate")
+moved = re.search(r"\(([\d.]+) of the ([\d.]+) mm3", reply["stdout"])
+check("an engraved label removes its letters' own area times the depth",
+      moved is not None and moved.group(1) == moved.group(2)
+      and abs((12.0 - plate["volume_cm3"]) * 1000 - float(moved.group(2)))
+      < 0.06 and float(moved.group(2)) > 80, reply["stdout"])
+check("...without cutting through, and the plate is still 5 thick",
+      plate["through_holes"] == 0
+      and plate["bounding_box_mm"]["max"][2] == 5.0, plate)
+width = float(re.search(r"([\d.]+) mm wide", reply["stdout"]).group(1))
+picture = K.request("execute_script", script=(
+    "s = body('Plate')\n"
+    "floor = [f for f in s.Faces if abs(bbox(f).ZMin - 4.0) < 1e-6 "
+    "and abs(bbox(f).ZMax - 4.0) < 1e-6]\n"
+    "box = bbox(Part.makeCompound(floor))\n"
+    "print(len(floor), round(box.XMin + box.XMax, 3), "
+    "round(box.YMax - box.YMin, 3), round(box.XLength, 1))"))
+found = picture["stdout"].split()
+check("six letters, centred on x=0, capitals exactly 8 mm tall",
+      found[0] == "6" and abs(float(found[1])) < 0.01
+      and abs(float(found[2]) - 8.0) < 0.2 and float(found[3]) == width,
+      picture["stdout"])
+before = plate["volume_cm3"]
+reply = ok(label("it's 350 ml", y=-10, depth=0.6, more=", mode='raise'"))
+plate = body(reply["state"], "Plate")
+check("a raised label, apostrophe and all, stands 0.6 proud in one piece",
+      plate["bounding_box_mm"]["max"][2] == 5.6
+      and plate["disjoint_lumps"] == 1 and plate["volume_cm3"] > before,
+      plate)
+why = refused(label("LOW", z=3))
+check("engraving from below the surface takes what is above it: refused",
+      "is not the flat surface" in why, why)
+check("engraving above the surface cuts air: refused",
+      "moved 0.0 mm3" in refused(label("HIGH", z=8)))
+why = refused(label("HIGH", z=8, more=", mode='raise'"))
+check("raising above the surface leaves loose letters: refused",
+      "pieces" in why and "stand clear" in why, why)
+why = refused(label("EDGE", x=38))
+check("letters that land off the edge are refused",
+      "land off the edge" in why, why)
+check("an O as deep as the plate drops its middle out: refused",
+      "2 pieces" in refused(label("O", x=30, depth=5)))
+why = refused(label("H", x=30, depth=5))
+check("an H as deep as the plate cuts through: refused",
+      "cut through" in why, why)
+check("an empty label is refused",
+      "empty" in refused(label("   ")))
+check("a label too long to cut is refused",
+      "at most 48" in refused(label("A" * 60)))
+check("nothing above changed the plate after the two labels that built",
+      body(K.request("get_state")["state"], "Plate")["volume_cm3"]
+      == plate["volume_cm3"])
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("Patterns make exactly the number asked for")
 
 fresh()
@@ -1430,4 +1830,9 @@ if saved is None:
 else:
     os.environ["AI_CAD_KERNEL"] = saved
 
-raise SystemExit(report(min_checks=265))
+for took, script in SLOW:
+    print(f"SLOW  {took:6.1f}s  {script}")
+check("no operation took longer than a minute",
+      all(took < 60 for took, _ in SLOW), SLOW)
+
+raise SystemExit(report(min_checks=325))
