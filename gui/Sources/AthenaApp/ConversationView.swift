@@ -33,6 +33,9 @@ struct ConversationView: View {
                     ForEach(design.items) { item in
                         ItemView(item: item, design: design)
                     }
+                    if showsThinking {
+                        ThinkingRow()
+                    }
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .font(readingFont)
@@ -52,6 +55,9 @@ struct ConversationView: View {
             .defaultScrollAnchor(.bottom)
             .onChange(of: design.items.count) {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: showsThinking) { _, shown in
+                if shown { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
         }
 
@@ -73,6 +79,15 @@ struct ConversationView: View {
         }
     }
 
+    /// Athena is working on this design but nothing on screen says so: a chat
+    /// turn shows no progress card, so until its reply lands there would be
+    /// nothing. A running pipeline has its own live card and needs no row.
+    private var showsThinking: Bool {
+        guard model.busySession == design.id, design.status == .running else { return false }
+        if let run = design.currentRun, run.ended == nil { return false }
+        return true
+    }
+
     private var placeholder: String {
         switch design.status {
         // A design exists only once its first prompt has been sent, so from
@@ -81,6 +96,30 @@ struct ConversationView: View {
         case .waiting: "Answer Athena"
         default: "Describe a change"
         }
+    }
+}
+
+/// "Thinking…" with three dots that pulse in turn, in the conversation's
+/// secondary colour: the sign that a message was received and is being worked on.
+struct ThinkingRow: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            TimelineView(.animation(minimumInterval: 0.2)) { context in
+                let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { dot in
+                        Circle()
+                            .frame(width: 6, height: 6)
+                            .opacity(dot == phase ? 0.9 : 0.3)
+                    }
+                }
+            }
+            Text("Thinking")
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Athena is thinking")
     }
 }
 
@@ -666,8 +705,9 @@ struct Composer: View {
                 // a line), so the box is not cramped but not two lines either.
                 .frame(minHeight: 24, alignment: .topLeading)
                 .focused($focused)
+                // Typing stays open while Athena works, so the next message
+                // can be written ahead; it is sent once the run is over.
                 .onSubmit(send)
-                .disabled(isWorking)
 
             HStack(spacing: 14) {
                 Button {
@@ -744,8 +784,7 @@ struct Composer: View {
             return true
         }
         .onAppear { focused = true }
-        // A disabled field gives up focus and nothing hands it back, so after
-        // a run (or a question from Athena) there was no caret until a click.
+        // Hand the caret back when a run ends.
         .onChange(of: isWorking) { _, working in if !working { focused = true } }
         .onChange(of: model.selection) { focused = true }
         // Searching takes the keyboard; closing the search gives it back.
@@ -759,7 +798,8 @@ struct Composer: View {
     }
 
     private func send() {
-        guard !draft.isEmpty else { return }
+        // Return while a run is going keeps the draft; the button is Stop then.
+        guard !draft.isEmpty, !isWorking else { return }
         model.send(draft)
         draft = ""
     }
