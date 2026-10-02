@@ -386,6 +386,10 @@ KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
     "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
+    "revolve_curved_profile", "revolve_outline", "extrude_outline",
+    "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
+    "counterbore", "slot_cut", "groove", "pattern_circular",
+    "pattern_rectangular",
 })
 
 

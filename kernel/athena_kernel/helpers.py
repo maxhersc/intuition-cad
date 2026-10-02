@@ -30,11 +30,13 @@ def _clean(points, who):
     if len(out) >= 2 and math.hypot(out[0][0] - out[-1][0],
                                     out[0][1] - out[-1][1]) < 1e-9:
         out.pop()                        # a repeated closing point is harmless
-    if len(out) < 3:
+    # Two points enclose an area only when an edge between them is curved: a
+    # half disc is one arc and its chord.
+    if len(out) < 3 and not (len(out) == 2 and any(p[2] for p in out)):
         raise KernelError(
             f"{who}: {len(out)} point(s) cannot enclose an area; an outline "
             f"needs at least 3")
-    for i in range(len(out)):
+    for i in range(len(out) if len(out) > 2 else 1):
         a, b = out[i], out[(i + 1) % len(out)]
         if math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-7:
             raise KernelError(
@@ -110,6 +112,26 @@ def outline_area(points):
     return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1]
                      - poly[(i + 1) % len(poly)][0] * poly[i][1]
                      for i in range(len(poly)))
+
+
+def exact_area(points):
+    """The area an outline encloses, exactly: the polygon through its points
+    plus or minus each arc's circular segment."""
+    pts = _clean(points, "outline")
+    n = len(pts)
+    shoelace = 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1]
+                         - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
+    segments = 0.0
+    for i, (x, y, bulge) in enumerate(pts):
+        if not bulge:
+            continue
+        nxt = pts[(i + 1) % n]
+        half = math.hypot(nxt[0] - x, nxt[1] - y) / 2.0
+        radius = (bulge * bulge + half * half) / (2.0 * abs(bulge))
+        angle = 2.0 * math.atan2(half, radius - abs(bulge))
+        segments += math.copysign(
+            radius * radius / 2.0 * (angle - math.sin(angle)), bulge)
+    return abs(shoelace - segments)
 
 
 def outline_wire(points, to3d, who="outline"):
@@ -296,3 +318,77 @@ def one_solid(shape):
     except Exception:
         pass
     return shape
+
+
+# ── what a revolved outline must weigh ──────────────────────────────────────
+#
+# Green's theorem: the first moment of the enclosed area about the axis is the
+# contour integral of x^2/2 dy, so V = pi * |integral of x^2 dy|, and that
+# integral is elementary for both kinds of edge an outline has. It is what
+# lets an arbitrary curved silhouette assert its own outcome: a revolve that
+# came out mirrored, or with an arc collapsed to its chord, builds cleanly
+# and weighs something else. Ported unchanged from the Fusion action, where
+# it was checked against a cylinder, a cone, a frustum, a sphere and a torus.
+
+def _arc_sweep(a, b, bulge):
+    """Centre, radius, start angle and SIGNED sweep of the arc as drawn."""
+    mid = _arc_mid((a[0], a[1], bulge), b, bulge)
+    cx, cy, radius = _circle_through((a[0], a[1]), mid, (b[0], b[1]))
+
+    def ang(p):
+        return math.atan2(p[1] - cy, p[0] - cx)
+
+    def wrap(t):
+        return (t + math.pi) % (2.0 * math.pi) - math.pi
+
+    start = ang(a)
+    to_end = wrap(ang(b) - start)
+    to_mid = wrap(ang(mid) - start)
+    if (to_end == 0.0 or (to_mid > 0.0) != (to_end > 0.0)
+            or abs(to_mid) > abs(to_end)):
+        to_end -= math.copysign(2.0 * math.pi, to_end or 1.0)
+    return (cx, cy), radius, start, to_end
+
+
+def revolved_volume(loop):
+    """Volume (mm3) of a closed (x, y[, bulge]) loop revolved about x = 0."""
+    total = 0.0
+    n = len(loop)
+    for i in range(n):
+        a, b = loop[i], loop[(i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        x0, y0, x1, y1 = a[0], a[1], b[0], b[1]
+        if not bulge:
+            total += (y1 - y0) * (x0 * x0 + x0 * x1 + x1 * x1) / 3.0
+            continue
+        (cx, _cy), r, start, to_end = _arc_sweep((x0, y0), (x1, y1), bulge)
+
+        def f(t):
+            return r * (cx * cx * math.sin(t)
+                        + cx * r * (t + math.sin(2.0 * t) / 2.0)
+                        + r * r * (math.sin(t) - math.sin(t) ** 3 / 3.0))
+
+        total += f(start + to_end) - f(start)
+    return abs(math.pi * total)
+
+
+def loop_min_x(loop):
+    """(smallest x anywhere on the loop, the edge it is on). An arc between
+    two good stations can still swing past the axis."""
+    best, where = None, 0
+    n = len(loop)
+    for i in range(n):
+        a, b = loop[i], loop[(i + 1) % n]
+        bulge = a[2] if len(a) > 2 else 0.0
+        candidates = [a[0], b[0]]
+        if bulge:
+            (cx, _cy), r, start, to_end = _arc_sweep(
+                (a[0], a[1]), (b[0], b[1]), bulge)
+            lo, hi = min(start, start + to_end), max(start, start + to_end)
+            k = math.ceil((lo - math.pi) / (2.0 * math.pi))
+            if lo <= math.pi + 2.0 * math.pi * k <= hi:
+                candidates.append(cx - r)
+        here = min(candidates)
+        if best is None or here < best:
+            best, where = here, i
+    return best, where

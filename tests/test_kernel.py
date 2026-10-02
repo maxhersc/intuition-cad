@@ -250,12 +250,13 @@ check("a pocket that breaks into the cavity below is refused: it is a hole",
 # nothing (measured). The size guard above normally stops that before it is
 # asked, so the outcome checks are driven here against a kernel that behaves
 # that way, with both shell routes replaced for the length of one script.
-STUB = ("_real = (ops._shell_direct, ops._shell_by_offset)\n"
+STUB = ("_real = (ops._shell_direct, ops._shell_resolved, ops._shell_by_offset)\n"
         "try:\n"
-        "    ops._shell_direct = ops._shell_by_offset = {fake}\n"
+        "    ops._shell_direct = ops._shell_resolved = ops._shell_by_offset = {fake}\n"
         "    ops.shell_body(body_name='Stub', wall_mm=2.0, open_face='top')\n"
         "finally:\n"
-        "    ops._shell_direct, ops._shell_by_offset = _real")
+        "    (ops._shell_direct, ops._shell_resolved,\n"
+        "     ops._shell_by_offset) = _real")
 ok("ops.extrude_rectangle(body_name='Stub', length_mm=30.0, width_mm=30.0, "
    "height_mm=30.0, center_x_mm=-100.0)")
 why = refused(STUB.format(fake="lambda shape, face, wall, up: shape"))
@@ -498,6 +499,381 @@ check("a diameter wider than the body is refused before anything is swept",
           "clear_depth_mm=30.0, section_dia_mm=11.0)"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("Curved and stepped revolves weigh what their outline says")
+
+fresh()
+# A sphere, as two quarter-circle runs. Its volume is 4/3 pi R3 by a formula
+# that shares nothing with the Green's-theorem sum the operation checks
+# itself against, so this is the independent test of the ARC term.
+reply = ok("ops.revolve_outline(body_name='Ball', stations_mm="
+           "[(0, 0, 5.857864), (20, 20, 5.857864), (0, 40)])")
+ball = body(reply["state"], "Ball")
+check("a sphere stated as two arcs weighs 4/3 pi R3: 33.5103 cm3",
+      ball["volume_cm3"] == 33.5103, ball["volume_cm3"])
+check("and is exactly 40 across: a positive bulge bows OUTWARD",
+      ball["bounding_box_mm"]["max"][:2] == [20.0, 20.0], ball["bounding_box_mm"])
+reply = ok("ops.revolve_outline(body_name='Shaft', "
+           "stations_mm='10,0; 10,20; 5,20; 5,50')")
+check("a stepped shaft is the sum of its cylinders: 8.6394 cm3",
+      body(reply["state"], "Shaft")["volume_cm3"] == 8.6394)
+check("with no blend anywhere on it",
+      body(reply["state"], "Shaft")["tangent_edges"] == 0)
+reply = ok("ops.revolve_outline(body_name='Soft', "
+           "stations_mm='10,0; 10,20; 5,20; 5,50', corner_r_mm=2.0)")
+soft = body(reply["state"], "Soft")
+check("rounding its corners changes the volume and adds tangent edges",
+      soft["volume_cm3"] == 8.5411 and soft["tangent_edges"] == 8, soft)
+check("the output says how many runs are curved",
+      "(4 curved)" in reply["stdout"], reply["stdout"])
+reply = ok("ops.revolve_outline(body_name='Cone', "
+           "stations_mm='30,0; 15,40')")
+check("a slanted straight run is a frustum: 65.9734 cm3",
+      body(reply["state"], "Cone")["volume_cm3"] == 65.9734,
+      body(reply["state"], "Cone")["volume_cm3"])
+# The volume identity is a comparison between what the kernel built and what
+# the outline must weigh. The kernel builds these exactly, so the guard is
+# driven here with the expected figure made wrong for one call: it has to
+# refuse rather than accept whatever came out.
+why = refused("_real = helpers.revolved_volume\n"
+              "helpers.revolved_volume = lambda loop: _real(loop) * 1.5\n"
+              "try:\n"
+              "    ops.revolve_outline(body_name='Liar', "
+              "stations_mm='10,0; 10,20')\n"
+              "finally:\n"
+              "    helpers.revolved_volume = _real")
+check("a revolve that does not weigh what its outline says is refused",
+      "is not the one stated" in why, why)
+why = refused("ops.revolve_outline(body_name='X', "
+              "stations_mm=[(10, 0), (10, 20, -40), (12, 40)])")
+check("a bulge that swings past the axis is refused",
+      "PAST the axis" in why, why)
+check("a station below the one before it is refused",
+      "BELOW station 1" in refused(
+          "ops.revolve_outline(body_name='X', "
+          "stations_mm=[(10, 0), (10, 20), (5, 10)])"))
+check("corner radii and bulges together are refused",
+      "State one or the other" in refused(
+          "ops.revolve_outline(body_name='X', "
+          "stations_mm=[(10, 0, 2), (10, 20), (5, 30)], corner_r_mm=1.0)"))
+check("a bulge on the last station is refused: nothing leaves it",
+      "nothing leaves it" in refused(
+          "ops.revolve_outline(body_name='X', "
+          "stations_mm=[(10, 0), (10, 20, 3)])"))
+check("a negative radius is refused",
+      "wrong side of the axis" in refused(
+          "ops.revolve_outline(body_name='X', "
+          "stations_mm=[(10, 0), (-5, 20)])"))
+
+fresh()
+reply = ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=60, "
+           "foot_dia_mm=60, height_mm=100, bulge_mm=10)")
+vase = body(reply["state"], "Vase")
+check("a positive bulge swells: wider than its rim, heavier than a cylinder",
+      vase["bounding_box_mm"]["max"][0] == 40.0 and vase["volume_cm3"] == 426.3521,
+      vase)
+reply = ok("ops.revolve_curved_profile(body_name='Waist', rim_dia_mm=60, "
+           "foot_dia_mm=60, height_mm=100, bulge_mm=-10, profile_kind='spline')")
+waist = body(reply["state"], "Waist")
+check("a negative bulge waists: no wider than its rim, lighter than a cylinder",
+      waist["bounding_box_mm"]["max"][0] == 30.0 and waist["volume_cm3"] < 282.7,
+      waist)
+check("a bulge too small to curve anything is refused",
+      "too small to curve" in refused(
+          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=60, "
+          "foot_dia_mm=60, height_mm=100, bulge_mm=0.01)"))
+check("a waist that crosses the axis is refused",
+      "crosses the axis" in refused(
+          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=20, "
+          "foot_dia_mm=20, height_mm=100, bulge_mm=-12)"))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Outlines, polygons, ovals and lofts")
+
+fresh()
+reply = ok("ops.extrude_outline(body_name='L', "
+           "outline_mm='0,0; 40,0; 40,10; 10,10; 10,30; 0,30', height_mm=5)")
+check("an L-shaped outline is its area times its height: 3.0 cm3",
+      body(reply["state"], "L")["volume_cm3"] == 3.0)
+reply = ok("ops.extrude_outline(body_name='D', outline_mm="
+           "[(100, 0, -10), (120, 0), (120, 20), (100, 20)], height_mm=10)")
+d = body(reply["state"], "D")
+check("an edge bulged OUT adds its half-disc: 5.5708 cm3",
+      d["volume_cm3"] == 5.5708, d["volume_cm3"])
+check("and the body reaches 10 mm past the edge it bulges from",
+      d["bounding_box_mm"]["min"][1] == -10.0, d["bounding_box_mm"])
+reply = ok("ops.extrude_outline(body_name='R', outline_mm="
+           "'200,0; 240,0; 240,10; 210,10; 210,30; 200,30', height_mm=5, "
+           "corner_r_mm=2, base_z_mm=10)")
+r = body(reply["state"], "R")
+check("rounded corners change the volume, add blends, and it stands at z=10",
+      r["volume_cm3"] == 2.9828 and r["tangent_edges"] == 12
+      and r["bounding_box_mm"]["min"][2] == 10.0, r)
+why = refused("_real = helpers.exact_area\n"
+              "helpers.exact_area = lambda pts: _real(pts) * 1.5\n"
+              "try:\n"
+              "    ops.extrude_outline(body_name='Liar', "
+              "outline_mm='0,0; 10,0; 10,10; 0,10', height_mm=5)\n"
+              "finally:\n"
+              "    helpers.exact_area = _real")
+check("an extrude that does not weigh area x height is refused",
+      "not the outline that was asked for" in why, why)
+check("an outline that crosses itself is refused",
+      "crosses itself" in refused(
+          "ops.extrude_outline(body_name='X', "
+          "outline_mm='0,0; 10,10; 10,0; 0,10', height_mm=5)"))
+check("a corner radius too big for a side is refused with the one that fits",
+      "largest radius that fits" in refused(
+          "ops.extrude_outline(body_name='X', "
+          "outline_mm='0,0; 10,0; 10,10; 0,10', height_mm=5, corner_r_mm=6)"))
+reply = ok("ops.extrude_polygon(body_name='Hex', sides=6, across_mm=20, "
+           "height_mm=10)")
+hexa = body(reply["state"], "Hex")
+check("a hexagon 20 across FLATS is 20 across flats and 23.094 across corners",
+      hexa["bounding_box_mm"]["max"][:2] == [11.547, 10.0]
+      and hexa["volume_cm3"] == 3.4641, hexa)
+check("an odd polygon has no across-flats size, and says so",
+      "VERTEX opposite every flat" in refused(
+          "ops.extrude_polygon(body_name='X', sides=5, across_mm=20, "
+          "height_mm=10)"))
+check("two sides is not a polygon",
+      "3 to 24 sides" in refused(
+          "ops.extrude_polygon(body_name='X', sides=2, across_mm=20, "
+          "height_mm=10)"))
+reply = ok("ops.extrude_ellipse(body_name='Oval', center_x_mm=0, "
+           "center_y_mm=100, major_dia_mm=40, minor_dia_mm=20, height_mm=10, "
+           "rotate_deg=90)")
+oval = body(reply["state"], "Oval")
+check("an oval turned 90 degrees has its long axis along Y",
+      oval["bounding_box_mm"] == {"min": [-10.0, 80.0, 0.0],
+                                  "max": [10.0, 120.0, 10.0]}
+      and oval["volume_cm3"] == 6.2832, oval)
+check("a minor diameter bigger than the major is refused",
+      "MAJOR one is the long diameter" in refused(
+          "ops.extrude_ellipse(body_name='X', center_x_mm=0, center_y_mm=0, "
+          "major_dia_mm=10, minor_dia_mm=20, height_mm=5)"))
+reply = ok("ops.loft(body_name='Neck', bottom_dia_mm=60, top_dia_mm=30, "
+           "height_mm=40, base_z_mm=50)")
+neck = body(reply["state"], "Neck")
+check("a loft is the frustum between its two circles, at its own height",
+      neck["volume_cm3"] == 65.9734
+      and neck["bounding_box_mm"]["min"][2] == 50.0
+      and neck["bounding_box_mm"]["max"][2] == 90.0, neck)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Cuts into a side, an underside, and along an axis")
+
+
+def block():
+    fresh()
+    return ok("ops.extrude_rectangle(body_name='Blk', length_mm=60, "
+              "width_mm=40, height_mm=20)")
+
+
+block()
+reply = ok("ops.face_pocket(body_name='Blk', face='front', center_x_mm=0, "
+           "center_y_mm=-20, center_z_mm=10, length_mm=20, width_mm=10, "
+           "depth_mm=5)")
+blk = body(reply["state"], "Blk")
+check("a pocket in the FRONT face removes length x width x depth",
+      blk["volume_cm3"] == 47.0 and "(100%)" in reply["stdout"], reply["stdout"])
+check("it is blind: no hole through the part", blk["through_holes"] == 0)
+reply = ok("ops.face_pocket(body_name='Blk', face='bottom', center_x_mm=0, "
+           "center_y_mm=0, center_z_mm=0, length_mm=20, depth_mm=4, "
+           "shape='round')")
+blk = body(reply["state"], "Blk")
+check("a round recess in the UNDERSIDE takes its disc off the base",
+      blk["base_footprint_mm2"] == 2085.84, blk["base_footprint_mm2"])
+check("and the box is unchanged: the recess is inside the part",
+      blk["bounding_box_mm"]["min"][2] == 0.0)
+check("a pocket deeper than the part is refused: it would be a hole",
+      "came out of the far side" in refused(
+          "ops.face_pocket(body_name='Blk', face='right', center_x_mm=30, "
+          "center_y_mm=0, center_z_mm=10, length_mm=10, width_mm=5, "
+          "depth_mm=70)"))
+check("a pocket hanging off the face is refused as cutting air",
+      "cutting air" in refused(
+          "ops.face_pocket(body_name='Blk', face='top', center_x_mm=34, "
+          "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=20, "
+          "depth_mm=3)"))
+check("a rect pocket with no width is refused",
+      "needs width_mm" in refused(
+          "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "
+          "center_y_mm=0, center_z_mm=20, length_mm=20, depth_mm=3)"))
+check("a round pocket with a width is refused",
+      "is one diameter" in refused(
+          "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "
+          "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=5, "
+          "depth_mm=3, shape='round')"))
+ok("add_body('Drum', Part.makeCylinder(20, 30, V(100, 0, 0)))")
+check("a round side has no flat face to pocket",
+      "no flat front face" in refused(
+          "ops.face_pocket(body_name='Drum', face='front', center_x_mm=100, "
+          "center_y_mm=-20, center_z_mm=15, length_mm=5, width_mm=5, "
+          "depth_mm=2)"))
+
+block()
+reply = ok("ops.counterbore(body_name='Blk', center_x_mm=-20, center_y_mm=10, "
+           "clearance_dia_mm=5, head_dia_mm=10, head_depth_mm=4)")
+check("a counterbore is a through hole with a wider recess: 47.3717 cm3",
+      body(reply["state"], "Blk")["volume_cm3"] == 47.3717
+      and body(reply["state"], "Blk")["through_holes"] == 1,
+      body(reply["state"], "Blk"))
+check("a head no wider than its shank is refused",
+      "must be WIDER" in refused(
+          "ops.counterbore(body_name='Blk', center_x_mm=0, center_y_mm=0, "
+          "clearance_dia_mm=6, head_dia_mm=6, head_depth_mm=3)"))
+check("a recess as deep as the part is refused",
+      "as deep as the whole part" in refused(
+          "ops.counterbore(body_name='Blk', center_x_mm=0, center_y_mm=0, "
+          "clearance_dia_mm=4, head_dia_mm=8, head_depth_mm=20)"))
+reply = ok("ops.slot_cut(body_name='Blk', center_x_mm=10, center_y_mm=-8, "
+           "length_mm=20, width_mm=6)")
+check("a through slot removes its obround and adds a hole",
+      "holes 1 -> 2" in reply["stdout"]
+      and "removed 2245.5 of an expected 2245.5" in reply["stdout"],
+      reply["stdout"])
+reply = ok("ops.slot_cut(body_name='Blk', center_x_mm=10, center_y_mm=10, "
+           "length_mm=20, width_mm=6, depth_mm=3, through='no', "
+           "rotate_deg=0)")
+check("a blind slot stops inside: the hole count does not move",
+      "holes 2 -> 2" in reply["stdout"], reply["stdout"])
+check("a slot no longer than it is wide is refused",
+      "must exceed its width" in refused(
+          "ops.slot_cut(body_name='Blk', center_x_mm=0, center_y_mm=0, "
+          "length_mm=6, width_mm=6)"))
+check("a blind slot as deep as the part is refused",
+      "as deep as 'Blk' is tall" in refused(
+          "ops.slot_cut(body_name='Blk', center_x_mm=-20, center_y_mm=-10, "
+          "length_mm=12, width_mm=4, depth_mm=20, through='no')"))
+check("a through slot running off the edge is refused: a notch is not a slot",
+      "clipped an edge" in refused(
+          "ops.slot_cut(body_name='Blk', center_x_mm=34, center_y_mm=-15, "
+          "length_mm=20, width_mm=4, rotate_deg=0)"))
+check("a blind slot running off the edge is refused as cutting air",
+      "cutting air" in refused(
+          "ops.slot_cut(body_name='Blk', center_x_mm=38, center_y_mm=-15, "
+          "length_mm=20, width_mm=4, depth_mm=3, through='no')"))
+
+block()
+reply = ok("ops.rod(body_name='Pin', axis='x', start_x_mm=-10, start_y_mm=60, "
+           "start_z_mm=5, length_mm=20, dia_mm=6, operation='new')")
+pin = body(reply["state"], "Pin")
+check("a new rod along X runs from its start, the length asked for",
+      pin["bounding_box_mm"] == {"min": [-10.0, 57.0, 2.0],
+                                 "max": [10.0, 63.0, 8.0]}, pin["bounding_box_mm"])
+reply = ok("ops.rod(body_name='Blk', axis='y', start_x_mm=-25, "
+           "start_y_mm=-25, start_z_mm=10, length_mm=50, dia_mm=4, "
+           "operation='cut')")
+check("a rod cut along Y bores the part through its side",
+      body(reply["state"], "Blk")["through_holes"] == 1
+      and body(reply["state"], "Blk")["volume_cm3"] == 47.4973,
+      body(reply["state"], "Blk"))
+reply = ok("ops.rod(body_name='Blk', axis='z', start_x_mm=25, start_y_mm=15, "
+           "start_z_mm=18, length_mm=12, dia_mm=6, operation='join')")
+check("a rod joined from INSIDE the part stands 10 proud of it",
+      body(reply["state"], "Blk")["bounding_box_mm"]["max"][2] == 30.0)
+check("a rod that only touches the surface is refused",
+      "only touches" in refused(
+          "ops.rod(body_name='Blk', axis='z', start_x_mm=25, start_y_mm=-15, "
+          "start_z_mm=20, length_mm=12, dia_mm=6, operation='join')"))
+check("a rod joined nowhere near the part is refused",
+      "pieces" in refused(
+          "ops.rod(body_name='Blk', axis='z', start_x_mm=125, start_y_mm=0, "
+          "start_z_mm=30, length_mm=12, dia_mm=6, operation='join')"))
+check("a rod cut that misses is refused",
+      "does not pass through" in refused(
+          "ops.rod(body_name='Blk', axis='y', start_x_mm=200, start_y_mm=-25, "
+          "start_z_mm=10, length_mm=50, dia_mm=4, operation='cut')"))
+check("a new rod cannot take a name that exists, and is pointed at join/cut",
+      "needs a name of its own" in refused(
+          "ops.rod(body_name='Pin', axis='z', start_x_mm=0, start_y_mm=0, "
+          "start_z_mm=0, length_mm=5, dia_mm=2, operation='new')"))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Rings turned about the axis, and a shell that follows them")
+
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=50, width_mm=6, "
+           "depth_mm=2)")
+check("a groove cut removes its ring: pi (30^2 - 28^2) 6",
+      body(reply["state"], "Cyl")["volume_cm3"] == 280.5568,
+      body(reply["state"], "Cyl")["volume_cm3"])
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=20, width_mm=6, "
+           "depth_mm=2, operation='raise')")
+check("a raised band adds its ring and widens the body to 64",
+      body(reply["state"], "Cyl")["volume_cm3"] == 282.8941
+      and body(reply["state"], "Cyl")["bounding_box_mm"]["max"][0] == 32.0,
+      body(reply["state"], "Cyl"))
+check("a ring outside the body's height is refused",
+      "lies outside" in refused(
+          "ops.groove(body_name='Cyl', center_z_mm=150, width_mm=6, "
+          "depth_mm=2)"))
+check("one edge diameter without the other is refused",
+      "only mean anything together" in refused(
+          "ops.groove(body_name='Cyl', center_z_mm=50, width_mm=6, "
+          "depth_mm=2, surface_dia_bottom_mm=60)"))
+
+fresh()
+ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
+   "height_mm=100)")
+why = refused("ops.groove(body_name='Tum', center_z_mm=12, width_mm=4, "
+              "depth_mm=1.5, operation='raise')")
+check("a band raised off the WIDEST diameter of a taper floats, and is refused",
+      "2 pieces" in why and "surface diameter" in why, why)
+reply = ok("ops.groove(body_name='Tum', center_z_mm=12, width_mm=4, "
+           "depth_mm=1.5, operation='raise', surface_dia_mm=62.96)")
+check("stated at the diameter the surface has THERE, it fuses",
+      "pieces 1" in reply["stdout"], reply["stdout"])
+reply = ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
+check("the banded tumbler still shells, by the second route",
+      "crossings resolved" in reply["stdout"]
+      and body(reply["state"], "Tum")["top_opening_mm2"] > 3000,
+      reply["stdout"])
+why = refused("ops.groove(body_name='Tum', center_z_mm=60, width_mm=4, "
+              "depth_mm=3, surface_dia_mm=66.8)")
+check("a groove deeper than the wall severs the vessel, and is refused",
+      "2 pieces" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Patterns make exactly the number asked for")
+
+fresh()
+ok("add_body('Peg', Part.makeCylinder(3, 10, V(20, 0, 0)))")
+reply = ok("ops.pattern_circular(body_name='Peg', count=4)")
+check("four about Z is the original and three named copies",
+      names(reply["state"]) == ["Peg", "Peg_2", "Peg_3", "Peg_4"],
+      names(reply["state"]))
+check("each a quarter turn on: the second sits on +Y",
+      body(reply["state"], "Peg_2")["bounding_box_mm"]["min"][:2] == [-3.0, 17.0])
+check("naming the copies again is refused rather than doubled up",
+      "'Peg_2' already exists" in refused(
+          "ops.pattern_circular(body_name='Peg', count=3)")
+      and names(K.request("get_state")["state"]) == ["Peg", "Peg_2", "Peg_3",
+                                                     "Peg_4"])
+check("a pattern of one is refused",
+      "makes no copies" in refused(
+          "ops.pattern_circular(body_name='Peg_4', count=1)"))
+ok("add_body('Arm', Part.makeBox(10, 2, 2, V(40, -1, 0)))")
+reply = ok("ops.pattern_circular(body_name='Arm', count=3, angle_deg=90)")
+check("three over 90 degrees are 45 apart: the last points along +Y",
+      "45.00 deg apart" in reply["stdout"]
+      and body(reply["state"], "Arm_3")["bounding_box_mm"]["min"][1] == 40.0,
+      reply["stdout"])
+ok("add_body('Foot', Part.makeBox(4, 4, 2, V(100, 0, 0)))")
+reply = ok("ops.pattern_rectangular(body_name='Foot', count_x=3, "
+           "spacing_x_mm=10, count_y=2, spacing_y_mm=20)")
+feet = [b for b in reply["state"]["bodies"] if b["name"].startswith("Foot")]
+check("3 x 2 is SIX: the original and exactly five copies",
+      len(feet) == 6, [b["name"] for b in feet])
+check("the last copy is two columns and one row on",
+      body(reply["state"], "Foot_6")["bounding_box_mm"]["min"][:2] == [120.0, 20.0])
+check("a 1 x 1 pattern is refused",
+      "would build nothing" in refused(
+          "ops.pattern_rectangular(body_name='Foot_6', count_x=1, "
+          "spacing_x_mm=10)"))
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("A script either happens or it does not")
 
 fresh()
@@ -709,4 +1085,4 @@ if saved is None:
 else:
     os.environ["AI_CAD_KERNEL"] = saved
 
-raise SystemExit(report(min_checks=135))
+raise SystemExit(report(min_checks=205))

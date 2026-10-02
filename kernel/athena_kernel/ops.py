@@ -37,6 +37,19 @@ def _split(value):
     return [p.strip() for p in str(value).split(",") if p.strip()]
 
 
+def _points(value, who):
+    """An outline given as a list of tuples, or as `x,y; x,y,bulge; ...`."""
+    if isinstance(value, str):
+        value = [[n.strip() for n in group.split(",")]
+                 for group in value.split(";") if group.strip()]
+    try:
+        return [tuple(float(n) for n in point) for point in value]
+    except (TypeError, ValueError):
+        raise KernelError(
+            f"{who}: give the points as `x,y; x,y; ...` in mm, or as a list "
+            f"of (x, y) pairs") from None
+
+
 def _need_solid(shape, what):
     if shape is None or shape.isNull() or not shape.isValid():
         raise KernelError(f"{what} produced an invalid solid")
@@ -162,6 +175,16 @@ def _shell_direct(shape, face, wall, up):
     return shape.makeThickness([face], -wall, 1e-3)
 
 
+def _shell_resolved(shape, face, wall, up):
+    """The same shell with the kernel resolving where offset faces cross.
+
+    Measured on FreeCAD 1.1.4: a tapered tumbler with a raised band round its
+    foot fails the plain shell ("command not done") and builds a valid one
+    this way. Slower, so it is the second thing tried rather than the first.
+    """
+    return shape.makeThickness([face], -wall, 1e-3, True)
+
+
 def _shell_by_offset(shape, face, wall, up):
     """Fallback hollowing: offset the whole solid inward and cut it out,
     carried through the open face so the cavity is open."""
@@ -222,7 +245,9 @@ def shell_body(body_name, wall_mm, open_face):
         return result, how
 
     result, why = None, ""
-    for how, attempt in (("shell", _shell_direct), ("offset cut", _shell_by_offset)):
+    for how, attempt in (("shell", _shell_direct),
+                         ("shell, crossings resolved", _shell_resolved),
+                         ("offset cut", _shell_by_offset)):
         try:
             result, why = checked(attempt(shape, face, float(wall_mm), up), how)
         except Exception as exc:
@@ -733,6 +758,773 @@ def sweep_handle(body_name, attach_dia_mm, wall_mm, top_z_mm, bottom_z_mm,
     print(f"holes through the part: {genus} (a handle is a loop: at least 1)")
     model.set_shape(obj, result)
     model.log("SweepFeature", body=body_name)
+
+
+# ── more body makers ────────────────────────────────────────────────────────
+
+def _stand_check(body_name, solid, lo, hi):
+    z_lo, z_hi = _zr(solid)
+    if abs(z_lo - lo) > 0.05 or abs(z_hi - hi) > 0.05:
+        raise KernelError(
+            f"{body_name} was asked to stand z {lo:.1f}..{hi:.1f} mm and "
+            f"landed z {z_lo:.1f}..{z_hi:.1f} mm")
+    return z_lo, z_hi
+
+
+def revolve_curved_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
+                           bulge_mm, profile_kind="arc"):
+    """A solid of revolution whose side is ONE curve from foot to rim."""
+    rim_r, foot_r = rim_dia_mm / 2.0, foot_dia_mm / 2.0
+    h, bulge = float(height_mm), float(bulge_mm)
+    if abs(bulge) < 0.1:
+        raise KernelError(
+            f"bulge {bulge} mm is too small to curve anything — three "
+            f"collinear points are not an arc. For a straight side use "
+            f"revolve_profile; to curve this one, state a bulge of at least "
+            f"0.1 mm either way")
+    mid_r = (rim_r + foot_r) / 2.0
+    if mid_r + bulge <= 0.0:
+        raise KernelError(
+            f"a bulge of {bulge} mm waists the middle to radius "
+            f"{mid_r + bulge:.2f} mm, which crosses the axis it is revolved "
+            f"about — there would be nothing left to turn")
+    if profile_kind == "arc":
+        side = Part.Arc(V(foot_r, 0, 0), V(mid_r + bulge, 0, h / 2.0),
+                        V(rim_r, 0, h)).toShape()
+    else:
+        stations = []
+        for i in range(9):
+            t = i / 8.0
+            r = foot_r + (rim_r - foot_r) * t + bulge * math.sin(math.pi * t)
+            if r <= 0.0:
+                raise KernelError(
+                    f"spline station {i} lands at radius {r:.2f} mm, on or "
+                    f"past the axis — reduce the bulge or widen the diameters")
+            stations.append(V(r, 0, h * t))
+        spline = Part.BSplineCurve()
+        spline.interpolate(stations)
+        side = spline.toShape()
+    wire = Part.Wire([Part.makeLine(V(0, 0, 0), V(foot_r, 0, 0)), side,
+                      Part.makeLine(V(rim_r, 0, h), V(0, 0, h)),
+                      Part.makeLine(V(0, 0, h), V(0, 0, 0))])
+    solid = _need_solid(Part.Face(wire).revolve(V(0, 0, 0), V(0, 0, 1), 360),
+                        "the revolve")
+    built = solid.Volume
+    frustum = math.pi * h / 3.0 * (rim_r ** 2 + rim_r * foot_r + foot_r ** 2)
+    delta = built - frustum
+    z_lo, z_hi = _zr(solid)
+    print(f"{body_name} volume {built:.1f} mm3 vs straight frustum "
+          f"{frustum:.1f} mm3 ({delta:+.1f}), z {z_lo:.1f}..{z_hi:.1f} mm")
+    if abs(delta) < 0.005 * frustum:
+        raise KernelError(
+            f"the silhouette came out straight: volume {built:.1f} mm3 is "
+            f"the frustum {frustum:.1f} mm3 to within 0.5%. The curve "
+            f"collapsed to its chord")
+    if (delta > 0) != (bulge > 0):
+        raise KernelError(
+            f"a bulge of {bulge} mm should have moved the volume "
+            f"{'up' if bulge > 0 else 'down'} from the frustum, and it went "
+            f"the other way ({delta:+.1f} mm3) — the profile is mirrored")
+    _stand_check(body_name, solid, 0.0, h)
+    model.add_body(body_name, solid)
+    model.log("RevolveFeature", body=body_name)
+
+
+def revolve_outline(body_name, stations_mm, corner_r_mm=0.0):
+    """A solid of revolution from any number of (radius, height) stations."""
+    corner_r = float(corner_r_mm)
+    prof = [(p[0], p[1], p[2] if len(p) > 2 else 0.0)
+            for p in _points(stations_mm, "stations_mm")]
+    if corner_r < 0:
+        raise KernelError(
+            f"corner_r_mm {corner_r_mm} cannot be negative — a corner rounds "
+            f"inward or not at all")
+    if corner_r and any(b for _r, _z, b in prof):
+        raise KernelError(
+            f"corner_r_mm {corner_r_mm} rounds every corner of a "
+            f"straight-sided silhouette, and these stations already carry "
+            f"bulges ({[b for _r, _z, b in prof if b]}). State one or the "
+            f"other: put the curve in as bulges if the runs differ, or drop "
+            f"the bulges and round the corners")
+    for i, (r, _z, _b) in enumerate(prof):
+        if r < 0:
+            raise KernelError(
+                f"station {i} has radius {r} mm. A half-profile is measured "
+                f"OUT from the axis, so every radius is zero or more — a "
+                f"negative one is the profile written on the wrong side of "
+                f"the axis")
+    for i in range(len(prof) - 1):
+        if prof[i + 1][1] < prof[i][1] - 1e-9:
+            raise KernelError(
+                f"station {i + 1} sits at height {prof[i + 1][1]} mm, BELOW "
+                f"station {i} at {prof[i][1]} mm. State the silhouette from "
+                f"the foot upward; two stations at the same height are a "
+                f"horizontal step and are fine")
+        if prof[i][2] and abs(prof[i + 1][1] - prof[i][1]) < 1e-9:
+            raise KernelError(
+                f"station {i} bulges {prof[i][2]} mm into a run that ends at "
+                f"the same height {prof[i][1]} mm. That step is a flat ring, "
+                f"so there is no outward for the bulge to mean — round the "
+                f"corner with corner_r_mm, or give the two stations different "
+                f"heights")
+    if prof[-1][2]:
+        raise KernelError(
+            f"the last station carries a bulge of {prof[-1][2]} mm, but "
+            f"nothing leaves it — a bulge curves the run from its own "
+            f"station to the NEXT one. Put it on the station below, or add "
+            f"the station it was meant to curve towards")
+    if max(r for r, _z, _b in prof) <= 0:
+        raise KernelError("every station is on the axis — there is nothing "
+                          "to turn")
+    z_lo = min(z for _r, z, _b in prof)
+    z_hi = max(z for _r, z, _b in prof)
+    if z_hi - z_lo <= 0:
+        raise KernelError(
+            f"every station is at height {z_lo} mm, so the profile is a flat "
+            f"line and revolving it makes a disc with no thickness")
+    # Drawn with HEIGHT NEGATED, so that travelling up the silhouette has
+    # "left of travel" pointing AWAY from the axis: a positive bulge then
+    # bows outward, which is the convention the slot states.
+    loop = [(r, -z, b) for r, z, b in prof]
+    for corner in ((0.0, -z_hi, 0.0), (0.0, -z_lo, 0.0)):
+        if (abs(loop[-1][0] - corner[0]) > 1e-9
+                or abs(loop[-1][1] - corner[1]) > 1e-9):
+            loop.append(corner)
+    if (abs(loop[-1][0] - loop[0][0]) < 1e-9
+            and abs(loop[-1][1] - loop[0][1]) < 1e-9):
+        loop.pop()
+    if corner_r:
+        radii = [corner_r if abs(pt[0]) > 1e-9 else 0.0 for pt in loop]
+        if not any(radii):
+            raise KernelError(
+                f"corner_r_mm {corner_r_mm} has no corner to round — every "
+                f"station sits on the axis")
+        loop = helpers.round_loop([(x, y) for x, y, _b in loop], radii,
+                                  "revolve_outline")
+    expected = helpers.revolved_volume(loop)
+    if expected <= 0:
+        raise KernelError(
+            "the stations enclose no volume once revolved — check the radii")
+    min_x, edge = helpers.loop_min_x(loop)
+    if min_x < -1e-6:
+        raise KernelError(
+            f"the silhouette reaches {min_x:.2f} mm on the run leaving point "
+            f"{edge} — that is PAST the axis it is revolved about, so the "
+            f"solid would pass through itself. It is a bulge that swings "
+            f"across: reduce it, or widen the stations it runs between")
+    wire = helpers.outline_wire(loop, lambda x, y: V(x, 0.0, -y),
+                                "revolve_outline")
+    solid = _need_solid(Part.Face(wire).revolve(V(0, 0, 0), V(0, 0, 1), 360),
+                        "the revolve")
+    built = solid.Volume
+    curves = sum(1 for pt in loop if len(pt) > 2 and pt[2])
+    z0, z1 = _zr(solid)
+    print(f"{body_name} volume {built:.1f} mm3 of an expected "
+          f"{expected:.1f} mm3 over {len(prof)} stations ({curves} curved), "
+          f"z {z0:.1f}..{z1:.1f} mm")
+    if abs(built - expected) > 0.01 * expected:
+        raise KernelError(
+            f"the body came out {built:.1f} mm3 where the outline describes "
+            f"{expected:.1f} mm3 ({100 * built / expected:.0f}%). The profile "
+            f"that got revolved is not the one stated")
+    _stand_check(body_name, solid, z_lo, z_hi)
+    model.add_body(body_name, solid)
+    model.log("RevolveFeature", body=body_name)
+
+
+def extrude_outline(body_name, outline_mm, height_mm, corner_r_mm=0.0,
+                    base_z_mm=0.0):
+    """A solid from any closed outline of straight edges and arcs."""
+    pts = _points(outline_mm, "outline_mm")
+    r = float(corner_r_mm)
+    flat = [(p[0], p[1]) for p in pts]
+    bulges = [(p[2] if len(p) > 2 else 0.0) for p in pts]
+    if r < 0:
+        raise KernelError(f"corner_r_mm {corner_r_mm} cannot be negative")
+    if r and any(bulges):
+        raise KernelError(
+            f"corner_r_mm {corner_r_mm} rounds EVERY corner of a "
+            f"straight-sided outline, and this outline already states curves "
+            f"of its own (bulges {[b for b in bulges if b]}). State one or "
+            f"the other: put the radius in as bulges if the corners differ, "
+            f"or drop the bulges")
+    drawn = helpers.round_loop(flat, r, "extrude_outline") if r else pts
+    face = helpers.face_xy(drawn, float(base_z_mm), "extrude_outline")
+    area = helpers.exact_area(drawn)
+    if area <= 1e-9:
+        raise KernelError(
+            "the outline encloses no area — its points are collinear, or "
+            "every arc cancels the polygon they close. Check the coordinates")
+    solid = _need_solid(face.extrude(V(0, 0, height_mm)), "the extrude")
+    built, want = solid.Volume, area * height_mm
+    b = model.bbox(solid)
+    print(f"{body_name} volume {built:.1f} mm3 from a {area:.1f} mm2 outline "
+          f"x {height_mm} mm, corner R{corner_r_mm}, "
+          f"{b.XLength:.1f} x {b.YLength:.1f} mm, "
+          f"z {b.ZMin:.1f}..{b.ZMax:.1f} mm")
+    if abs(built - want) > 0.002 * want:
+        raise KernelError(
+            f"the body came out {built:.1f} mm3 where the outline's own "
+            f"{area:.1f} mm2 over {height_mm} mm is {want:.1f} mm3 "
+            f"({100 * built / want:.0f}%). The profile is not the outline "
+            f"that was asked for — check the coordinates and the height")
+    _stand_check(body_name, solid, float(base_z_mm),
+                 float(base_z_mm) + height_mm)
+    model.add_body(body_name, solid)
+    model.log("ExtrudeFeature", body=body_name)
+
+
+def extrude_polygon(body_name, sides, across_mm, height_mm,
+                    measured_across="flats", rotate_deg=0.0):
+    """A regular polygon prism."""
+    n = int(sides)
+    if n < 3 or n > 24:
+        raise KernelError(
+            f"a polygon has 3 to 24 sides here, not {n} — for a round body "
+            f"use revolve_profile or loft, which build a real circle rather "
+            f"than a 24-sided approximation of one")
+    if measured_across == "flats" and n % 2:
+        raise KernelError(
+            f"a {n}-sided polygon has a VERTEX opposite every flat, so there "
+            f"is no across-flats distance to build to. State measured_across "
+            f"as 'corners' (the circle through the vertices) and give that "
+            f"diameter")
+    radius = ((across_mm / 2.0) / math.cos(math.pi / n)
+              if measured_across == "flats" else across_mm / 2.0)
+    start = math.radians(rotate_deg)
+    pts = [(radius * math.cos(start + 2.0 * math.pi * k / n),
+            radius * math.sin(start + 2.0 * math.pi * k / n))
+           for k in range(n)]
+    solid = _need_solid(helpers.face_xy(pts, 0.0, "extrude_polygon").extrude(
+        V(0, 0, height_mm)), "the extrude")
+    built = solid.Volume
+    area = (n / 2.0) * radius * radius * math.sin(2.0 * math.pi / n)
+    want = area * height_mm
+    flats = 2.0 * radius * math.cos(math.pi / n)
+    print(f"{body_name}: {n} sides, {2 * radius:.2f} mm across corners / "
+          f"{flats:.2f} mm across flats, volume {built:.1f} mm3 "
+          f"(expected {want:.1f})")
+    if abs(built - want) > 0.005 * want:
+        raise KernelError(
+            f"{body_name} came out {built:.1f} mm3 where a {n}-gon "
+            f"{2 * radius:.2f} mm across corners by {height_mm} mm tall is "
+            f"{want:.1f} mm3")
+    model.add_body(body_name, solid)
+    model.log("ExtrudeFeature", body=body_name)
+
+
+def extrude_ellipse(body_name, center_x_mm, center_y_mm, major_dia_mm,
+                    minor_dia_mm, height_mm, rotate_deg=0.0, base_z_mm=0.0):
+    """An oval prism."""
+    a, b = major_dia_mm / 2.0, minor_dia_mm / 2.0
+    if b > a:
+        raise KernelError(
+            f"minor_dia_mm {minor_dia_mm} is larger than major_dia_mm "
+            f"{major_dia_mm}. The MAJOR one is the long diameter — swap them "
+            f"rather than turning the oval, or the rotate_deg you state will "
+            f"be measured from the wrong axis")
+    t = math.radians(rotate_deg)
+    cx, cy, z = float(center_x_mm), float(center_y_mm), float(base_z_mm)
+    if abs(a - b) < 1e-9:
+        edge = Part.makeCircle(a, V(cx, cy, z))
+    else:
+        edge = Part.Ellipse(
+            V(cx + a * math.cos(t), cy + a * math.sin(t), z),
+            V(cx - b * math.sin(t), cy + b * math.cos(t), z),
+            V(cx, cy, z)).toShape()
+    solid = _need_solid(Part.Face(Part.Wire([edge])).extrude(
+        V(0, 0, height_mm)), "the extrude")
+    built = solid.Volume
+    want = math.pi / 4.0 * major_dia_mm * minor_dia_mm * height_mm
+    z_lo, z_hi = _zr(solid)
+    print(f"{body_name} volume {built:.1f} mm3 of an expected {want:.1f} "
+          f"mm3, Ø{major_dia_mm} x Ø{minor_dia_mm} turned {rotate_deg} deg, "
+          f"z {z_lo:.1f}..{z_hi:.1f} mm")
+    if abs(built - want) > 0.01 * want:
+        raise KernelError(
+            f"the body came out {built:.1f} mm3 where an Ø{major_dia_mm} x "
+            f"Ø{minor_dia_mm} ellipse {height_mm} mm tall is {want:.1f} mm3 "
+            f"({100 * built / want:.0f}%) — the section that got extruded is "
+            f"not the oval that was asked for")
+    _stand_check(body_name, solid, z, z + height_mm)
+    model.add_body(body_name, solid)
+    model.log("ExtrudeFeature", body=body_name)
+
+
+def loft(body_name, bottom_dia_mm, top_dia_mm, height_mm, base_z_mm=0.0):
+    """A straight blend between two round sections: a frustum between two
+    heights."""
+    z0 = float(base_z_mm)
+    r_lo, r_hi = bottom_dia_mm / 2.0, top_dia_mm / 2.0
+    lower = Part.Wire([Part.makeCircle(r_lo, V(0, 0, z0))])
+    upper = Part.Wire([Part.makeCircle(r_hi, V(0, 0, z0 + height_mm))])
+    solid = _need_solid(Part.makeLoft([lower, upper], True, True), "the loft")
+    want = math.pi / 3.0 * height_mm * (r_lo * r_lo + r_lo * r_hi + r_hi * r_hi)
+    built = solid.Volume
+    print(f"{body_name} volume {built:.1f} mm3 (frustum expects {want:.1f})")
+    if abs(built - want) > 0.01 * want:
+        raise KernelError(
+            f"the loft weighs {built:.1f} mm3 where the frustum between "
+            f"{bottom_dia_mm} and {top_dia_mm} over {height_mm} mm is "
+            f"{want:.1f} — it is not the shape those numbers describe")
+    _stand_check(body_name, solid, z0, z0 + height_mm)
+    model.add_body(body_name, solid)
+    model.log("LoftFeature", body=body_name)
+
+
+def rod(body_name, axis, start_x_mm, start_y_mm, start_z_mm, length_mm,
+        dia_mm, operation):
+    """A cylinder along X, Y or Z from a start point: new, joined or cut."""
+    u = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}[axis]
+    start = V(start_x_mm, start_y_mm, start_z_mm)
+    target = model.find_body(body_name)
+    if operation == "new" and target is not None:
+        raise KernelError(
+            f"a body named {body_name!r} already exists — a new rod needs a "
+            f"name of its own, or use operation 'join'/'cut' to act on that "
+            f"body")
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} the rod into. The "
+            f"design holds {model.body_names()}")
+    cyl = Part.makeCylinder(dia_mm / 2.0, length_mm, start, V(*u))
+    full = math.pi / 4.0 * dia_mm * dia_mm * length_mm
+    k = "xyz".index(axis)
+    s0 = (start_x_mm, start_y_mm, start_z_mm)[k]
+    if operation == "new":
+        b = model.bbox(cyl)
+        lo = (b.XMin, b.YMin, b.ZMin)[k]
+        hi = (b.XMax, b.YMax, b.ZMax)[k]
+        print(f"rod {body_name} along {axis}: {lo:.2f} -> {hi:.2f} mm, "
+              f"volume {cyl.Volume:.1f} of {full:.1f} mm3")
+        if abs(lo - s0) > 0.05 or abs(hi - (s0 + length_mm)) > 0.05:
+            raise KernelError(
+                f"the rod runs {lo:.2f} -> {hi:.2f} along {axis}, not {s0} -> "
+                f"{s0 + length_mm}")
+        if abs(cyl.Volume - full) > 0.01 * full:
+            raise KernelError(
+                f"the rod weighs {cyl.Volume:.1f} mm3 where a Ø{dia_mm} x "
+                f"{length_mm} cylinder is {full:.1f}")
+        model.add_body(body_name, cyl)
+        model.log("ExtrudeFeature", base="Rod", body=body_name)
+        return
+    shape = model.shape_of(target)
+    before = shape.Volume
+    result = helpers.one_solid(shape.fuse(cyl) if operation == "join"
+                               else shape.cut(cyl))
+    _need_solid(result, f"the rod {operation}")
+    moved = result.Volume - before
+    print(f"rod {operation} on {body_name} along {axis}: volume "
+          f"{before:.1f} -> {result.Volume:.1f} mm3 (a free rod is "
+          f"{full:.1f})")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the rod {operation} left {body_name!r} in "
+            f"{len(result.Solids)} pieces. A join that does not overlap the "
+            f"body leaves the rod loose; a cut that crosses it severs it")
+    if operation == "join" and not 1e-6 < moved <= full * 1.001:
+        raise KernelError(
+            f"the join added {moved:.1f} mm3 — the rod lies wholly inside "
+            f"{body_name!r} already, so nothing was added")
+    if operation == "join" and moved >= 0.999 * full:
+        raise KernelError(
+            f"the join added {moved:.1f} mm3, the whole of the rod's "
+            f"{full:.1f}: it only touches {body_name!r}. Start it INSIDE the "
+            f"body so the two share material")
+    if operation == "cut" and not 1e-6 < -moved <= full * 1.001:
+        raise KernelError(
+            f"the cut removed {-moved:.1f} mm3 — the rod does not pass "
+            f"through {body_name!r} where it was stated")
+    model.set_shape(target, result)
+    model.log("JoinFeature" if operation == "join" else "CutFeature",
+              base="Rod", body=body_name)
+
+
+# ── more cuts ───────────────────────────────────────────────────────────────
+
+_FACE_DIRS = {"top": (0.0, 0.0, 1.0), "bottom": (0.0, 0.0, -1.0),
+              "front": (0.0, -1.0, 0.0), "back": (0.0, 1.0, 0.0),
+              "left": (-1.0, 0.0, 0.0), "right": (1.0, 0.0, 0.0)}
+_FACE_AXES = {"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+              "bottom": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+              "front": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+              "back": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+              "left": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+              "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}
+
+
+def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
+                length_mm, depth_mm, shape="rect", width_mm=None,
+                corner_r_mm=0.0):
+    """A blind pocket, rectangular or round, cut into a picked flat face."""
+    obj = model.get_body(body_name)
+    solid = model.shape_of(obj)
+    if shape == "rect" and not width_mm:
+        raise KernelError(
+            "a rect pocket needs width_mm as well as length_mm — those are "
+            "its two sides. For a single diameter, state shape='round'")
+    if shape == "round" and width_mm:
+        raise KernelError(
+            f"a round pocket is one diameter, and length_mm already carries "
+            f"it ({length_mm} mm). Drop width_mm, or state shape='rect'")
+    if shape == "round" and corner_r_mm:
+        raise KernelError("a round pocket has no corners to round")
+    n = _FACE_DIRS[face]
+    flat = [f for f in solid.Faces if model.is_planar(f)
+            and sum(a * b for a, b in zip(model.outward(f), n)) > 0.9]
+    if not flat:
+        raise KernelError(
+            f"{body_name!r} has no flat {face} face to cut into. A round "
+            f"side is a cylinder, not a plane — flatten it first, or cut "
+            f"from a face that is flat")
+
+    def along(f):
+        c = f.CenterOfMass
+        return c.x * n[0] + c.y * n[1] + c.z * n[2]
+
+    face_obj = max(flat, key=along)
+    level = along(face_obj)
+    centre = V(center_x_mm, center_y_mm, center_z_mm)
+    off = centre.x * n[0] + centre.y * n[1] + centre.z * n[2] - level
+    centre = centre - V(*n) * off             # dropped onto the face's plane
+    normal = V(*n)
+    start = centre + normal * 1.0             # one mm outside, cutting inward
+    if shape == "round":
+        tool = Part.makeCylinder(length_mm / 2.0, depth_mm + 1.0, start,
+                                 normal * -1.0)
+        area = math.pi / 4.0 * length_mm * length_mm
+    else:
+        u, v = (V(*a) for a in _FACE_AXES[face])
+        ha, hb = length_mm / 2.0, width_mm / 2.0
+        corners = [(-ha, -hb), (ha, -hb), (ha, hb), (-ha, hb)]
+        outline = (helpers.round_loop(corners, float(corner_r_mm),
+                                      "face_pocket")
+                   if corner_r_mm else corners)
+        wire = helpers.outline_wire(
+            outline, lambda a, b: start + u * a + v * b, "face_pocket")
+        tool = Part.Face(wire).extrude(normal * -(depth_mm + 1.0))
+        area = helpers.exact_area(outline)
+    before, genus_before = solid.Volume, model.genus(solid)
+    shells_before = len(solid.Shells)
+    result = _need_solid(helpers.one_solid(solid.cut(tool)), "the pocket")
+    removed, want = before - result.Volume, area * depth_mm
+    print(f"{face} pocket in {body_name}: removed {removed:.1f} mm3 of an "
+          f"expected {want:.1f} mm3 ({100.0 * removed / want:.0f}%), "
+          f"volume {before:.1f} -> {result.Volume:.1f} mm3")
+    if removed <= 1e-6:
+        raise KernelError(
+            f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
+            f"{center_z_mm}) is not on the {face} face of {body_name!r}, or "
+            f"it is off the edge of it")
+    genus_after = model.genus(result)
+    print(f"holes through the part: {genus_before} -> {genus_after}")
+    if (isinstance(genus_before, int) and isinstance(genus_after, int)
+            and genus_after > genus_before):
+        raise KernelError(
+            f"the pocket opened {genus_after - genus_before} new hole(s) "
+            f"through {body_name!r} ({genus_before} -> {genus_after}) — it "
+            f"came out of the far side. A pocket is blind, and resending "
+            f"this cannot succeed: reduce depth_mm below the part's "
+            f"thickness, or — if the opening is meant to go through — make "
+            f"it `hole` if round, or its own `extrude_rectangle` body removed "
+            f"with `combine` operation cut")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the cut severed {body_name!r} into {len(result.Solids)} "
+            f"pieces. The pocket is deeper than the material behind it")
+    if removed < 0.6 * want:
+        raise KernelError(
+            f"the pocket removed only {removed:.1f} mm3 of the {want:.1f} it "
+            f"describes, so most of it is cutting air — it hangs off the "
+            f"edge of the {face} face. Shrink it or move it onto solid "
+            f"material")
+    if len(result.Shells) > shells_before:
+        raise KernelError(
+            f"the pocket left a SEALED void inside {body_name!r}: nothing "
+            f"shows on the outside. Check which face looks {face} at "
+            f"({center_x_mm}, {center_y_mm}, {center_z_mm})")
+    model.set_shape(obj, result)
+    model.log("PocketFeature", body=body_name, face=face)
+
+
+def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
+                head_dia_mm, head_depth_mm):
+    """A through hole for a screw's shank with a recess for its head."""
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    if head_dia_mm <= clearance_dia_mm:
+        raise KernelError(
+            f"the head recess must be WIDER than the shank hole — "
+            f"{head_dia_mm} is not wider than {clearance_dia_mm}")
+    lo, hi = _zr(shape)
+    if head_depth_mm >= hi - lo:
+        raise KernelError(
+            "the head recess is as deep as the whole part, which leaves no "
+            "material for the screw to pull against")
+    before, genus_before = shape.Volume, model.genus(shape)
+    shank = Part.makeCylinder(clearance_dia_mm / 2.0, (hi - lo) + 2.0,
+                              V(center_x_mm, center_y_mm, lo - 1.0))
+    head = Part.makeCylinder(head_dia_mm / 2.0, head_depth_mm + 1.0,
+                             V(center_x_mm, center_y_mm, hi - head_depth_mm))
+    result = _need_solid(helpers.one_solid(shape.cut(shank.fuse(head))),
+                         "the counterbore")
+    genus_after = model.genus(result)
+    print(f"counterbore Ø{clearance_dia_mm} shank, Ø{head_dia_mm} head "
+          f"{head_depth_mm} deep; volume {before:.1f} -> "
+          f"{result.Volume:.1f} mm3; holes {genus_before} -> {genus_after}")
+    if result.Volume >= before - 1e-6:
+        raise KernelError(
+            "the counterbore removed no material — its centre is outside "
+            "the body")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the counterbore cut {body_name!r} into {len(result.Solids)} "
+            f"pieces")
+    if (isinstance(genus_before, int) and isinstance(genus_after, int)
+            and genus_after <= genus_before):
+        raise KernelError(
+            f"the counterbore did not go THROUGH {body_name!r}: it clipped "
+            f"an edge. Check its centre lands on solid material")
+    want = (math.pi / 4.0 * clearance_dia_mm ** 2 * (hi - lo - head_depth_mm)
+            + math.pi / 4.0 * head_dia_mm ** 2 * head_depth_mm)
+    if before - result.Volume < 0.6 * want:
+        raise KernelError(
+            f"the counterbore removed {before - result.Volume:.1f} mm3 of "
+            f"the {want:.1f} it describes: the head recess hangs off the "
+            f"part")
+    model.set_shape(obj, result)
+    model.log("HoleFeature", base="Counterbore", body=body_name)
+
+
+def slot_cut(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
+             depth_mm=1.0, through="yes", rotate_deg=0.0):
+    """An obround slot, through the body or to a depth from the top."""
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    if length_mm <= width_mm:
+        raise KernelError(
+            f"a slot's length ({length_mm} mm) must exceed its width "
+            f"({width_mm} mm): equal is just a round hole, so use `hole`; "
+            f"smaller means the two are the wrong way round")
+    lo, hi = _zr(shape)
+    span = hi - lo
+    is_through = through == "yes"
+    if not is_through and depth_mm >= span - 0.01:
+        raise KernelError(
+            f"a {depth_mm} mm slot is as deep as {body_name!r} is tall "
+            f"({span:.2f} mm), so it would cut through rather than stop "
+            f"inside. Reduce depth_mm, or set through to 'yes'")
+    depth = span + 2.0 if is_through else float(depth_mm)
+    r = width_mm / 2.0
+    c = (length_mm - width_mm) / 2.0
+    ang = math.radians(rotate_deg)
+    ca, sa = math.cos(ang), math.sin(ang)
+    z = hi - depth + (1.0 if is_through else 0.0)
+
+    def at(u, v):
+        return V(center_x_mm + u * ca - v * sa, center_y_mm + u * sa + v * ca, z)
+
+    wire = Part.Wire([
+        Part.makeLine(at(-c, r), at(c, r)),
+        Part.Arc(at(c, r), at(c + r, 0.0), at(c, -r)).toShape(),
+        Part.makeLine(at(c, -r), at(-c, -r)),
+        Part.Arc(at(-c, -r), at(-c - r, 0.0), at(-c, r)).toShape()])
+    tool = Part.Face(wire).extrude(V(0, 0, depth + 1.0))
+    before, genus_before = shape.Volume, model.genus(shape)
+    result = _need_solid(helpers.one_solid(shape.cut(tool)), "the slot")
+    removed = before - result.Volume
+    area = math.pi * r * r + (length_mm - width_mm) * width_mm
+    want = area * min(depth, span)
+    genus_after = model.genus(result)
+    print(f"{length_mm}x{width_mm} slot "
+          f"({'through' if is_through else str(depth_mm) + ' deep'}); volume "
+          f"{before:.1f} -> {result.Volume:.1f} mm3, removed {removed:.1f} "
+          f"of an expected {want:.1f} mm3; holes {genus_before} -> "
+          f"{genus_after}")
+    if removed <= 1e-6:
+        raise KernelError(
+            "the slot removed no material — its centre is outside the body")
+    if isinstance(genus_before, int) and isinstance(genus_after, int):
+        if is_through and genus_after <= genus_before:
+            raise KernelError(
+                f"the slot was meant to go THROUGH {body_name!r} and the "
+                f"part gained no hole ({genus_before} -> {genus_after}) — it "
+                f"clipped an edge and took a notch instead")
+        if not is_through and genus_after > genus_before:
+            raise KernelError(
+                f"the slot opened {genus_after - genus_before} new hole(s) "
+                f"through {body_name!r} ({genus_before} -> {genus_after}) — "
+                f"a blind slot must stop inside. Reduce depth_mm, or set "
+                f"through to 'yes' if it really is meant to break out")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the slot split {body_name!r} into pieces — it cut across the "
+            f"whole part rather than through a wall of it")
+    if removed < 0.6 * want:
+        raise KernelError(
+            f"the slot removed only {removed:.1f} mm3 of the {want:.1f} mm3 "
+            f"it describes, so most of it is cutting air: it reaches "
+            f"{length_mm / 2.0:.1f} mm either side of ({center_x_mm}, "
+            f"{center_y_mm}) and is running off the material. Shorten it or "
+            f"move it onto solid material")
+    model.set_shape(obj, result)
+    model.log("PocketFeature", base="Slot", body=body_name)
+
+
+def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
+           surface_dia_mm=None, surface_dia_bottom_mm=None,
+           surface_dia_top_mm=None):
+    """A ring turned about Z at a stated height: cut in, or raised out."""
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    bb = model.bbox(shape)
+    r_widest = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax), abs(bb.YMin))
+    edge_lo, edge_hi = surface_dia_bottom_mm, surface_dia_top_mm
+    if (edge_lo is None) != (edge_hi is None):
+        raise KernelError(
+            "surface_dia_bottom_mm and surface_dia_top_mm state the diameter "
+            "at the ring's two edges and only mean anything together — give "
+            "both, or give surface_dia_mm alone for a surface that does not "
+            "change across the ring")
+    if edge_lo is not None and surface_dia_mm:
+        raise KernelError(
+            f"surface_dia_mm Ø{surface_dia_mm} says the surface is one "
+            f"diameter across the ring and the edge pair Ø{edge_lo}/"
+            f"Ø{edge_hi} says it is not. State one or the other")
+    if edge_lo is not None:
+        r_lo, r_hi = edge_lo / 2.0, edge_hi / 2.0
+    else:
+        r_lo = r_hi = (surface_dia_mm / 2.0) if surface_dia_mm else r_widest
+    for which, r in (("lower edge", r_lo), ("upper edge", r_hi)):
+        if r > r_widest + 0.05:
+            raise KernelError(
+                f"you gave {body_name!r} Ø{2 * r:.1f} at its {which} where "
+                f"it is never wider than Ø{2 * r_widest:.1f} — read the "
+                f"diameter off the state at the height the ring actually "
+                f"lands")
+    z_lo = center_z_mm - width_mm / 2.0
+    z_hi = center_z_mm + width_mm / 2.0
+    if z_hi <= bb.ZMin or z_lo >= bb.ZMax:
+        raise KernelError(
+            f"a ring spanning z {z_lo:.1f}..{z_hi:.1f} mm lies outside "
+            f"{body_name!r}, which runs z {bb.ZMin:.1f}..{bb.ZMax:.1f} mm")
+
+    def edges(r):
+        if operation == "cut":
+            return r - depth_mm, r + 1.0
+        return r - 1.0, r + depth_mm
+
+    in_lo, out_lo = edges(r_lo)
+    in_hi, out_hi = edges(r_hi)
+    if min(in_lo, in_hi) <= 0.0:
+        raise KernelError(
+            f"depth {depth_mm} mm is not less than the radius of "
+            f"{body_name!r} ({min(r_lo, r_hi):.1f} mm), so the ring would "
+            f"cross the axis it is turned about")
+    ring = helpers.face_xz([(in_lo, z_lo), (out_lo, z_lo), (out_hi, z_hi),
+                            (in_hi, z_hi)], "groove").revolve(
+        V(0, 0, 0), V(0, 0, 1), 360)
+    before = shape.Volume
+    result = helpers.one_solid(shape.cut(ring) if operation == "cut"
+                               else shape.fuse(ring))
+    _need_solid(result, "the ring")
+    pieces = len(result.Solids)
+    print(f"{operation} ring on {body_name}: z {z_lo:.1f}..{z_hi:.1f} mm, "
+          f"depth {depth_mm} mm off r {(r_lo + r_hi) / 2.0:.1f} mm; "
+          f"pieces {pieces}; volume {before:.1f} -> {result.Volume:.1f} mm3")
+    if pieces != 1:
+        raise KernelError(
+            f"the ring left {body_name!r} in {pieces} pieces. Cut deeper "
+            f"than the wall it severs the body into loose rings; raised "
+            f"clear of the surface it leaves a floating band. Reduce "
+            f"depth_mm below the wall thickness, or state the surface "
+            f"diameter at the ring's own height")
+    if operation == "cut" and result.Volume >= before - 1e-6:
+        raise KernelError(
+            "the groove removed no material — at that height the ring sits "
+            "outside the surface. State the surface diameter at the ring's "
+            "own height")
+    if operation == "raise" and result.Volume <= before + 1e-6:
+        raise KernelError(
+            "the raised band added no material — at that height it sits "
+            "inside the surface, so nothing is standing proud of anything")
+    model.set_shape(obj, result)
+    model.log("RevolveFeature", base="Groove", body=body_name,
+              operation=operation)
+
+
+# ── patterns ────────────────────────────────────────────────────────────────
+
+def _copies(body_name, shapes):
+    """Add each shape as a new body named after the original."""
+    names = [f"{body_name}_{n}" for n in range(2, len(shapes) + 2)]
+    for name, shape in zip(names, shapes):      # a taken name is refused here
+        model.add_body(name, shape)
+    return names
+
+
+def pattern_circular(body_name, count, axis="z", angle_deg=360.0):
+    """N copies of a body about an axis through the origin."""
+    obj = model.get_body(body_name)
+    count = int(count)
+    if count < 2:
+        raise KernelError(
+            f"count {count} makes no copies — a pattern of one is the body "
+            f"you already have. State how many there are AFTERWARDS")
+    if not 0 < angle_deg <= 360:
+        raise KernelError(f"angle_deg {angle_deg} must be over 0 and at "
+                          f"most 360")
+    direction = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}[axis]
+    step = angle_deg / count if angle_deg >= 360 else angle_deg / (count - 1)
+    shape = model.shape_of(obj)
+    made = []
+    for k in range(1, count):
+        copy = shape.copy()
+        copy.rotate(V(0, 0, 0), direction, step * k)
+        made.append(copy)
+    before = len(model.bodies())
+    names = _copies(body_name, made)
+    after = len(model.bodies())
+    print(f"patterned {body_name} into {count} about {axis} over "
+          f"{angle_deg} deg ({step:.2f} deg apart): bodies {before} -> "
+          f"{after}; the copies are {names}")
+    if after - before != count - 1:
+        raise KernelError(
+            f"asked for {count} and the body count moved by {after - before}")
+    model.log("CircularPatternFeature", base="Pattern", body=body_name,
+              count=count)
+
+
+def pattern_rectangular(body_name, count_x, spacing_x_mm, count_y=1,
+                        spacing_y_mm=1.0):
+    """Copies of a body in a row or a grid."""
+    obj = model.get_body(body_name)
+    nx, ny = int(count_x), int(count_y)
+    if nx < 1 or ny < 1:
+        raise KernelError("a pattern count is at least 1 (1 means no repeat)")
+    if nx == 1 and ny == 1:
+        raise KernelError(
+            "count_x and count_y are both 1, so this pattern would build "
+            "nothing")
+    shape = model.shape_of(obj)
+    made = []
+    for iy in range(ny):
+        for ix in range(nx):
+            if ix == 0 and iy == 0:
+                continue
+            copy = shape.copy()
+            copy.translate(V(ix * spacing_x_mm, iy * spacing_y_mm, 0))
+            made.append(copy)
+    before = len(model.bodies())
+    names = _copies(body_name, made)
+    after = len(model.bodies())
+    print(f"patterned {body_name} {nx}x{ny}; bodies {before} -> {after} "
+          f"(expected {before + nx * ny - 1}); the copies are {names}")
+    if after != before + nx * ny - 1:
+        raise KernelError(
+            f"expected {before + nx * ny - 1} bodies and got {after}")
+    model.log("RectangularPatternFeature", base="Pattern", body=body_name,
+              count=nx * ny)
 
 
 # ── materials ───────────────────────────────────────────────────────────────
