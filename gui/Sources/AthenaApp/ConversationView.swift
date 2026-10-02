@@ -665,13 +665,14 @@ struct Composer: View {
                 Button {
                     choosingPhoto = true
                 } label: {
-                    // Drawn like the send button, in the grey it has when the box
-                    // is empty: send is then the one control that lights up.
+                    // Drawn like the send button when the box is empty, in the
+                    // same pale grey as the context ring at 0: send is then the
+                    // one control that lights up.
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(Color(nsColor: .textBackgroundColor))
                         .frame(width: 28, height: 28)
-                        .background(.tertiary, in: .circle)
+                        .background(ContextRing.restingFill, in: .circle)
                 }
                 .help("Attach a reference photo (⇧⌘A)")
                 .accessibilityLabel("Attach reference photo")
@@ -699,7 +700,7 @@ struct Composer: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Color(nsColor: .textBackgroundColor))
                             .frame(width: 28, height: 28)
-                            .background(draft.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary), in: .circle)
+                            .background(draft.isEmpty ? ContextRing.restingFill : Color.primary, in: .circle)
                     }
                     // Not `.disabled`: that dims the whole button a second time,
                     // and the + beside it would no longer match. `send()`
@@ -798,6 +799,11 @@ struct ContextRing: View {
     /// The ring's thickness. The stroke is inset by half of it, so changing this
     /// grows or shrinks the ring inward and its outer diameter stays 28 pt.
     static let lineWidth: CGFloat = 3
+    /// The ring's empty track, and what the + and an empty send button are
+    /// filled with, so the three read as one pale grey at rest.
+    static let restingFill = Color.primary.opacity(0.12)
+    /// The ring's arc colour.
+    private static let restingGlyph = Color.primary.opacity(0.55)
 
     /// The window to measure against until the lead reports its own.
     static let defaultWindow = 128_000
@@ -807,7 +813,7 @@ struct ContextRing: View {
     private var fraction: Double { window > 0 ? min(1, Double(used) / Double(window)) : 0 }
 
     private var tint: Color {
-        fraction >= 0.9 ? .red : fraction >= 0.75 ? .orange : Color.primary.opacity(0.55)
+        fraction >= 0.9 ? .red : fraction >= 0.75 ? .orange : Self.restingGlyph
     }
 
     @State private var showing = false
@@ -830,7 +836,7 @@ struct ContextRing: View {
 
     private var ring: some View {
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: Self.lineWidth)
+            Circle().stroke(Self.restingFill, lineWidth: Self.lineWidth)
             // A sliver is drawn for any use at all, so a lead that has been
             // called never looks like one that has not.
             Circle()
