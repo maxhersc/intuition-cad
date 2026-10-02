@@ -3404,6 +3404,61 @@ def check_script(script: str) -> str | None:
     )
 
 
+#: Calls that change the design. A failure of one of these must be allowed to
+#: raise.
+_KERNEL_MUTATORS = frozenset({"set_body", "add_body", "remove_body",
+                              "rename_body"})
+
+
+def _swallowed_failures(tree: ast.AST) -> list[str]:
+    """A `try` round an operation whose `except` does not re-raise.
+
+    From the first live run on the kernel (20261001_223224, step 27): the
+    builder wrapped three fillets in `try: ... except Exception as e:
+    print(...)`. Two of them failed, the script printed that they had, and it
+    was recorded as a SUCCESS — the shape CLAUDE.md already records for
+    Fusion, where "Failed: ..." printed from an `except` read as a clean step
+    and a delete-and-rebuild loop became invisible to every stall guard.
+
+    On the kernel the cost is specific. A script that raises changes nothing
+    at all: the transaction is aborted and the builder is told why. A script
+    that swallows the failure keeps whatever ran before it, reports success,
+    and tells nobody which operation did not happen.
+
+    Scoped to a `try` whose body CHANGES the design. A probe that reads
+    something and falls back is left alone.
+    """
+    problems = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        changes = False
+        for inner in node.body:
+            for call in ast.walk(inner):
+                if not isinstance(call, ast.Call):
+                    continue
+                func = call.func
+                if (isinstance(func, ast.Attribute)
+                        and isinstance(func.value, ast.Name)
+                        and func.value.id == "ops"):
+                    changes = True
+                if isinstance(func, ast.Name) and func.id in _KERNEL_MUTATORS:
+                    changes = True
+        if not changes:
+            continue
+        for handler in node.handlers:
+            if not any(isinstance(n, ast.Raise) for n in ast.walk(handler)):
+                problems.append(
+                    f"line {handler.lineno}: this `except` swallows a failed "
+                    f"operation, so the script would report success with that "
+                    f"step not done, and keep whatever ran before it. Remove "
+                    f"the try/except and let the operation raise: a script "
+                    f"that raises changes nothing at all and you are told "
+                    f"exactly why. Run operations that may each fail as "
+                    f"separate calls.")
+    return problems
+
+
 def _check_kernel_script(script: str) -> str | None:
     """`check_script` for a script bound for Athena's own kernel.
 
@@ -3446,6 +3501,8 @@ def _check_kernel_script(script: str) -> str | None:
             problems.append(
                 f"`ops.{node.attr}` does not exist.{hint} The operations are: "
                 + ", ".join(sorted(known_ops)) + ".")
+    problems += _swallowed_failures(tree)
+
     bound = _BoundNames()
     bound.visit(tree)
     known = bound.names | KERNEL_SCRIPT_GLOBALS | set(dir(builtins))

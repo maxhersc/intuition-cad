@@ -1386,6 +1386,8 @@ STRATEGY
 3. READ THE STATE after each step and confirm it before moving on.
 4. A FAILED STEP CHANGED NOTHING. Retry only the operation that failed, and
    change something: resending the same call gives the same answer.
+   NEVER wrap an operation in try/except: a failure you catch is a step
+   reported as done that was not, and it is refused before it runs.
 5. MAKE THE PART FUNCTIONAL. A vessel is hollow and open. A part described as
    one object ends as one body. A handle is a loop fingers pass through.
 6. NEVER SKIP THE FINISHING PASS. Round what a hand touches; chamfer an

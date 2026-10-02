@@ -228,6 +228,32 @@ with on_kernel():
     why = llm.check_script("ops.shell(body_name='M')\nops.shell(body_name='N')") or ""
     check("the same objection is stated once, not once per line",
           why.count("`ops.shell` does not exist") == 1, why)
+    # The first live run on the kernel, step 27: three fillets each in a
+    # try/except that printed the failure. Two failed and the step was
+    # recorded as a success.
+    SWALLOW = ("try:\n"
+               "    ops.fillet_edges(body_name='Mug', radius_mm=1.5, "
+               "where='top')\n"
+               "    print('rim filleted')\n"
+               "except Exception as e:\n"
+               "    print('rim fillet failed:', e)")
+    why = llm.check_script(SWALLOW) or ""
+    check("an except that swallows a failed operation is refused",
+          "swallows a failed operation" in why and "line 4" in why, why)
+    check("...and so is one round a direct body change",
+          "swallows" in (llm.check_script(
+              "try:\n    set_body('M', body('M').cut(body('T')))\n"
+              "except Exception:\n    pass") or ""))
+    check("an except that re-raises is fine",
+          llm.check_script(
+              "try:\n    ops.shell_body(body_name='M', wall_mm=3)\n"
+              "except Exception as e:\n"
+              "    raise ValueError('the shell failed: ' + str(e))")
+          is None)
+    check("a try that only READS is left alone: a probe may fall back",
+          llm.check_script(
+              "try:\n    size = bbox(body('M')).ZLength\n"
+              "except Exception:\n    size = 0\nprint(size)") is None)
     check("a rejection is in the form the override reads back",
           len(llm.preflight_objections(why)) == 1)
     check("the kernel's script names are what `script_globals` returns",
@@ -348,6 +374,15 @@ with on_kernel():
           pipeline._instructions("geometryAgent") is geometry.KERNEL_INSTRUCTIONS)
     check("and so does the materials builder",
           pipeline._instructions("materialsAgent") is materials.KERNEL_INSTRUCTIONS)
+    planning = agents.AGENTS["materialsPlanningAgent"]
+    check("the materials planner picks from the kernel's materials",
+          pipeline._instructions("materialsPlanningAgent")
+          is planning.KERNEL_INSTRUCTIONS
+          and "stainless steel" in planning.KERNEL_INSTRUCTIONS
+          and "Fusion" not in planning.KERNEL_INSTRUCTIONS,
+          planning.KERNEL_INSTRUCTIONS[-700:])
+    check("and on Fusion it is unchanged",
+          "Fusion's material library" in planning.INSTRUCTIONS)
     check("an agent with no kernel sheet keeps its own",
           pipeline._instructions("designPlannerAgent")
           is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)

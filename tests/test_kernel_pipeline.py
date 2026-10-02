@@ -281,6 +281,18 @@ check("a material the kernel does not know is refused with the ones it does",
       "no material matches 'Unobtainium'" in PROMPTS[1]
       and "stainless" in PROMPTS[1], PROMPTS[1][-600:])
 
+import agents  # noqa: E402
+
+known = llm.run_script_in_fusion(
+    "for name in " + repr(list(
+        agents.AGENTS["materialsPlanningAgent"].KERNEL_MATERIALS))
+    + ":\n    print(name, '->', (ops.material_of(name) or ['UNKNOWN'])[0])")
+check("every material the planner is told it may pick is one the kernel has",
+      known["status"] == "success" and "UNKNOWN" not in known["stdout"]
+      and len(known["stdout"].splitlines()) >= 20, known["stdout"])
+check("the longest matching name wins: stainless steel is not plain steel",
+      "stainless steel -> stainless" in known["stdout"], known["stdout"])
+
 # ═════════════════════════════════════════════════════════════════════════════
 section("A new run starts in a new design")
 
