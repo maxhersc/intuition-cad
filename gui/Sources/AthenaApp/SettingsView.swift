@@ -116,12 +116,10 @@ private struct FusionSettings: View {
     var body: some View {
         Form {
             Section {
-                Picker("Build designs in", selection: Binding(
-                    get: { model.cad.backend },
-                    set: { model.chooseCAD($0) })) {
-                    Text("Athena's own CAD").tag("kernel")
-                    Text("Autodesk Fusion").tag("fusion")
+                Picker("Build designs in", selection: model.cadSelection) {
+                    CADChoices(choices: model.cad.choices)
                 }
+                .disabled(!model.canChooseCAD)
                 if model.cad.isKernel || !model.cad.kernelFound {
                     row("Athena's CAD is on this Mac", model.cad.kernelFound)
                 }

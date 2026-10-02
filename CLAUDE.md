@@ -47,6 +47,9 @@ these from `llm.py`; don't duplicate them.
 | `python pipeline.py [--demo] [-v]` | The same pipeline in the terminal (`tui.py`). |
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
+`/cad` chooses the CAD a design is built in (Athena's own, or Fusion); the Mac
+app has the same choice in its message box. See **The Mac app** below.
+
 `/cloud` and `/local` inside the app switch where the models run — NVIDIA, or
 `qwen2.5-coder:7b` on Ollama. See **The models can run on this machine** below;
 it is the same `openai` client against an OpenAI-compatible `/v1`, not a second
@@ -215,7 +218,8 @@ on a signal, and check the tree after any interrupted run.
 
 - `backend.py` — which CAD a run builds in: `fusion` (the add-in) or
   `kernel`. One function reads `AI_CAD_BACKEND` at call time, so a test or a
-  session can switch it.
+  session can switch it. `choose()` is the switch both front ends use, and
+  `choices()` names the picker's rows.
 - `kernel_client.py` — Athena's side of the kernel: find it, start it, send a
   request, restart it after a crash. No model and no Fusion.
 - `kernel/` — the code that runs INSIDE the kernel process (FreeCAD's own
@@ -508,11 +512,29 @@ for the design's triangles, moves the file into place whole
 run and shows it as a part that can be turned (`gui/Sources/AthenaApp/
 PartView.swift`, SceneKit), from the same direction and in the same colours
 as the review pictures: `mesh.colours` in the kernel is the one colour rule
-both read. The bridge's `ready` event carries `cad` (which backend, and
-whether the kernel is on the machine), a `backend` command switches it, and
-it is refused mid-run for the reason a model switch is. Settings > CAD is
-the picker; the onboarding's second card asks for Fusion only when Fusion is
+both read. The onboarding's second card asks for Fusion only when Fusion is
 the CAD in use.
+
+**The user chooses the CAD, and one function decides whether they may.**
+The picker is in the message box (`CADMenu`), in the Design menu and in
+Settings > CAD; in the terminal it is `/cad`, `/cad athena` and
+`/cad fusion`. All of them end at `backend.choose`, which refuses a switch
+under a run (a run cannot move between CADs, and the ledger stamps one
+configuration), a word that names neither CAD, and Athena's own CAD on a
+machine that has none. Three things are load-bearing:
+
+- **The app's picker only ASKS.** The bridge answers a `backend` command
+  with a `cad` event (accepted or not), a `notice` when refused, and `ready`
+  again. The app moves its picker and remembers the choice only on an
+  accepted `cad` event, so a CAD that was refused is not sent again at the
+  next launch. `ready` cannot carry that: it says what is in force, not
+  whether anything asked.
+- **The picker's rows come from the bridge** (`backend.choices()` in the
+  `ready` event's `cad.choices`), so the menu, Settings and the terminal
+  call each CAD the same thing. Athena's own CAD is listed even when it is
+  not on the machine, marked as missing.
+- **With no choice made, `AI_CAD_BACKEND` stands.** The app sends a CAD at
+  start-up only when the user has picked one.
 
 The app's own logic is tested without a screen: `gui/Tests` replays
 `demo-run.jsonl` — a real bridge session recorded from the scripted demo —

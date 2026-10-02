@@ -32,12 +32,14 @@ Commands (app -> bridge), one object per line:
     {"cmd": "set", "keep_awake": bool}
     {"cmd": "install_addin"}              -> points Fusion's add-in here
     {"cmd": "backend", "which": "kernel"|"fusion"}
-                                          -> which CAD the next run builds in
+                                          -> cad, then ready: which CAD the
+                                             next run builds in. A refusal
+                                             is a notice as well.
     {"cmd": "refresh"}                    -> ready, ledger again
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `project_export`, `finished`, `failed`, `provider`, `notice`. A `stage` event gains a
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `notice`. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
@@ -241,9 +243,13 @@ class Bridge:
         so the only thing that can be missing is the kernel itself.
         """
         found = kernel_client.find_kernel()
+        # The picker's rows come from `backend.choices`: the app draws what
+        # it is sent, so a CAD is called the same thing in its menu, in
+        # Settings and by the terminal's `/cad`.
         return {"backend": backend.name(), "kernel_found": found is not None,
                 "kernel": str(found) if found else None,
-                "hint": "" if found else kernel_client.install_hint()}
+                "hint": "" if found else kernel_client.install_hint(),
+                "choices": backend.choices()}
 
     def ready(self) -> None:
         self.send("ready", version=PROTOCOL_VERSION, root=str(ROOT),
@@ -459,22 +465,20 @@ class Bridge:
     def switch_backend(self, which: str) -> None:
         """Choose the CAD the next run builds in.
 
-        Refused mid-run for the reason a model switch is: the ledger stamps
-        ONE configuration at the end, and a run cannot move between CADs.
-        Choosing the kernel when there is none on the machine is refused with
-        where to put one, rather than accepted and failed forty calls in.
+        `backend.choose` decides, and the terminal's `/cad` asks the same
+        function: refused mid-run, refused for a CAD it has never heard of,
+        and refused for Athena's own when there is none on the machine.
         """
-        if self.worker is not None:
-            self.send("notice", text="Stop the run before switching the CAD.")
-            return
-        if which not in (backend.FUSION, backend.KERNEL):
-            self.send("notice", text=f"Unknown CAD {which!r}.")
-            return
-        if which == backend.KERNEL and kernel_client.find_kernel() is None:
-            self.send("notice", text=kernel_client.install_hint())
-            self.ready()
-            return
-        os.environ["AI_CAD_BACKEND"] = which
+        choice = backend.choose(which, running=self.worker is not None)
+        # `cad` is the answer to THIS request, which `ready` cannot be: the
+        # app remembers a choice only once it was accepted, and a status
+        # event says what is in force without saying whether anything asked.
+        self.send("cad", ok=choice.ok, backend=choice.backend,
+                  changed=choice.changed, message=choice.message)
+        if not choice.ok:
+            self.send("notice", text=choice.message)
+        # Answered with the status either way: the app redraws its picker
+        # from `cad.backend`, so a refusal has to put the picker back.
         self.ready()
 
     def install_addin(self) -> None:

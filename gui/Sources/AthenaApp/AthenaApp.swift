@@ -96,6 +96,11 @@ struct DesignCommands: Commands {
             Divider()
             Toggle("Keep Mac Awake During Runs", isOn: $model.keepAwake)
             Divider()
+            Picker("Build In", selection: model.cadSelection) {
+                CADChoices(choices: model.cad.choices)
+            }
+            .disabled(!model.canChooseCAD)
+            Divider()
             Button("Run a Demo Design") { model.runDemo() }
                 .disabled(model.busySession != nil)
         }

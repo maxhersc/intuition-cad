@@ -510,7 +510,143 @@ text = llm.format_state_for_prompt({"bodies": [{
 check("a body with none says nothing about material: Fusion's state is unchanged",
       "material" not in text, text)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("Choosing the CAD: one switch, asked by the app and by the terminal")
+
+import tui  # noqa: E402
+
+os.environ.pop("AI_CAD_BACKEND", None)
+REAL_FIND = kernel_client.find_kernel
+kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
+
+for word in ("athena", "kernel", "native", "Athena ", "KERNEL"):
+    check(f"{word!r} names Athena's own CAD", backend.resolve(word) == backend.KERNEL)
+for word in ("fusion", "Fusion", "autodesk"):
+    check(f"{word!r} names Fusion", backend.resolve(word) == backend.FUSION)
+for word in ("", None, "plasticine", "kern", "fusion kernel"):
+    check(f"{word!r} names neither", backend.resolve(word) is None)
+check("the first word for each is one it answers to itself",
+      all(backend.resolve(words[0]) == which for which, words in backend.WORDS.items()))
+check("every CAD that can be chosen has a title",
+      set(backend.TITLES) == set(backend.WORDS) == {backend.KERNEL, backend.FUSION})
+
+choice = backend.choose("athena")
+check("choosing Athena's own CAD switches to it",
+      choice.ok and choice.changed and choice.backend == backend.KERNEL
+      and backend.is_kernel(), choice)
+again = backend.choose("kernel")
+check("choosing the CAD already in use is neither a refusal nor a switch",
+      again.ok and not again.changed and again.backend == backend.KERNEL
+      and "Already" in again.message, again)
+busy = backend.choose("fusion", running=True)
+check("under a run the switch is refused and nothing moves",
+      not busy.ok and busy.backend == backend.KERNEL and backend.is_kernel()
+      and "Stop the run" in busy.message, busy)
+unknown = backend.choose("plasticine")
+check("a CAD it has never heard of is refused, and the answer names both real ones",
+      not unknown.ok and backend.is_kernel() and "Unknown CAD" in unknown.message
+      and "athena" in unknown.message and "fusion" in unknown.message, unknown)
+back = backend.choose("fusion")
+check("choosing Fusion switches back",
+      back.ok and back.changed and backend.name() == backend.FUSION, back)
+
+kernel_client.find_kernel = lambda: None
+missing = backend.choose("athena")
+check("Athena's own CAD is refused on a machine that has none, with where to put one",
+      not missing.ok and missing.backend == backend.FUSION
+      and backend.name() == backend.FUSION
+      and missing.message == kernel_client.install_hint(), missing)
+check("  and Fusion is still offered there: it is never probed",
+      backend.choose("fusion").ok)
+rows = backend.choices()
+check("with no kernel the picker still lists Athena's own CAD, marked as not here",
+      [r["id"] for r in rows] == [backend.KERNEL, backend.FUSION]
+      and rows[0]["available"] is False, rows)
+check("  and Fusion is offered as available all the same",
+      rows[1]["available"] is True, rows)
+kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
+rows = backend.choices()
+check("with a kernel both rows are available, under the titles a menu shows",
+      [r["available"] for r in rows] == [True, True]
+      and [r["title"] for r in rows] == [backend.title(backend.KERNEL),
+                                         backend.title(backend.FUSION)], rows)
+
+
+def said(renderable) -> str:
+    return renderable.plain
+
+
+check("/cad is offered in the terminal", "/cad" in tui.COMMANDS, list(tui.COMMANDS))
+check("  and its blurb names both words to type",
+      "/cad athena" in tui.COMMANDS["/cad"] and "/cad fusion" in tui.COMMANDS["/cad"],
+      tui.COMMANDS["/cad"])
+asked = said(tui.run_cad("", running=False))
+check("bare /cad says which CAD is in use and changes nothing",
+      "Autodesk Fusion" in asked.splitlines()[0] and backend.name() == backend.FUSION,
+      asked)
+check("  and how to get the other one", "/cad athena" in asked, asked)
+moved = said(tui.run_cad(" athena", running=False))
+check("/cad athena switches, and says nothing else has to be open",
+      backend.is_kernel() and "now building in Athena's own CAD" in moved
+      and "nothing else has to be open" in moved, moved)
+asked = said(tui.run_cad("", running=False))
+check("bare /cad then names Athena's own CAD and offers Fusion",
+      "Athena's own CAD" in asked.splitlines()[0] and "/cad fusion" in asked, asked)
+held = said(tui.run_cad("fusion", running=True))
+check("/cad is refused mid-run, saying what is still in use",
+      backend.is_kernel() and "not switched" in held and "Stop the run" in held
+      and "still building in Athena's own CAD" in held, held)
+check("/cad with a word it does not know is refused the same way",
+      "not switched" in said(tui.run_cad("plasticine", running=False))
+      and backend.is_kernel())
+moved = said(tui.run_cad("fusion", running=False))
+check("/cad fusion switches back, and says what has to be open",
+      backend.name() == backend.FUSION and "now building in Autodesk Fusion" in moved
+      and "Athena Action Runner" in moved, moved)
+check("/cad fusion again says so rather than reporting a switch",
+      "already building in Autodesk Fusion" in said(tui.run_cad("fusion", running=False)))
+
+# The call sites. Every check above passes with `/cad` wired to nothing, so
+# both front ends are driven: the plain loop here, the bridge in
+# test_gui_bridge, and the full-screen shell's dispatch by source below.
+import io  # noqa: E402
+
+from rich.console import Console  # noqa: E402
+
+
+class _Idle:
+    running = False
+
+
+_real_console = tui.console
+tui.console = Console(file=io.StringIO(), width=80, force_terminal=False, no_color=True)
+try:
+    keep_going = tui.run_command("/cad athena", _Idle())
+    printed = tui.console.file.getvalue()
+finally:
+    tui.console = _real_console
+check("typed at the plain prompt, /cad athena switches the CAD",
+      keep_going is not False and backend.is_kernel()
+      and "now building in Athena's own CAD" in printed, printed)
+import inspect  # noqa: E402
+
+check("the full-screen shell dispatches /cad to the same function",
+      'name == "/cad"' in inspect.getsource(tui.Shell._command)
+      and "run_cad(" in inspect.getsource(tui.Shell._command))
+
+banner = tui._banner_renderable(80).plain
+check("the banner says which CAD builds the part",
+      "builds in Athena's own CAD" in banner, banner[-200:])
+os.environ.pop("AI_CAD_BACKEND", None)
+check("  read fresh, so it follows a switch",
+      "builds in Autodesk Fusion" in tui._banner_renderable(80).plain)
+check("  and dropped where it does not fit, like the line above it",
+      "builds in" not in tui._banner_renderable(24).plain)
+
+kernel_client.find_kernel = REAL_FIND
+os.environ.pop("AI_CAD_BACKEND", None)
+
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=80))
+raise SystemExit(report(min_checks=121))

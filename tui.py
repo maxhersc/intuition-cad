@@ -45,6 +45,7 @@ from rich.panel import Panel
 from rich.live import Live
 from rich.text import Text
 
+import backend
 import filepicker
 import keepawake
 import llm
@@ -1361,6 +1362,7 @@ COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/cloud": "run the models on NVIDIA (the default)",
     "/local": f"run them on {providers.OLLAMA_MODEL} through Ollama",
+    "/cad":   "build in Athena's own CAD or in Fusion — /cad athena, /cad fusion",
     "/awake": "keep the machine awake until the run ends",
     "/pause": "hold the current run — /pause again to resume",
     "/stop":  "stop the current run",
@@ -1613,6 +1615,47 @@ def run_provider(command: str, arg: str, running: bool) -> Text:
     return _switched(llm.use_provider(wanted))
 
 
+# `/cad` is the terminal's half of the picker the Mac app has in its message
+# box. One command with an argument rather than two bare words, which is the
+# opposite of `/cloud` and `/local` and for a reason: those two restore whole
+# configurations, while this names one of two CADs and is as often typed to
+# ASK which one is in use. Bare `/cad` answers that and changes nothing.
+
+def run_cad(arg: str, running: bool) -> Text:
+    """Apply `/cad`, and return the lines that report it.
+
+    Both front ends call this, and the decision itself is `backend.choose`,
+    which the Mac app's bridge calls too: refused mid-run, refused for a CAD
+    it has never heard of, and refused for Athena's own on a machine with
+    none. Only the wording is this function's.
+    """
+    words = arg.split()
+    if not words:
+        other = backend.FUSION if backend.is_kernel() else backend.KERNEL
+        return (_line(f"building in {backend.title()}", NORM)
+                .append("\n" + " " * (_INDENT + 2)
+                        + f"/cad {backend.WORDS[other][0]} builds in "
+                        f"{backend.title(other)} instead", style=FAINT))
+    choice = backend.choose(words[0], running=running)
+    if not choice.ok:
+        return (Text(" " * (_INDENT + 2))
+                .append("not switched — " + choice.message + "\n", style=FAINT)
+                .append(" " * (_INDENT + 2)
+                        + f"still building in {backend.title(choice.backend)}",
+                        style=FAINT))
+    if not choice.changed:
+        return _line(f"already building in {backend.title(choice.backend)}.")
+    line = _line(f"now building in {backend.title(choice.backend)}", NORM)
+    # What the switch asks of the user, which is the one thing that differs:
+    # one CAD needs nothing opened and the other needs Fusion and its add-in.
+    line.append("\n" + " " * (_INDENT + 2)
+                + ("nothing else has to be open."
+                   if choice.backend == backend.KERNEL else
+                   "open Fusion and run the Athena Action Runner add-in."),
+                style=FAINT)
+    return line
+
+
 def _switched(provider) -> Text:
     """Report a switch, and say what it costs where it costs something.
 
@@ -1699,6 +1742,8 @@ def run_command(name: str, renderer: Renderer,
     elif name in PROVIDER_COMMANDS:
         console.print(run_provider(name, text[len(text.split()[0]):],
                                    renderer.running))
+    elif name == "/cad":
+        console.print(run_cad(text[len(text.split()[0]):], renderer.running))
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
@@ -2007,6 +2052,8 @@ class Shell:
         elif name in PROVIDER_COMMANDS:
             self.say(run_provider(name, text[len(text.split()[0]):],
                                   self.renderer.running))
+        elif name == "/cad":
+            self.say(run_cad(text[len(text.split()[0]):], self.renderer.running))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/pause":
@@ -2167,6 +2214,11 @@ def _banner_renderable(width: int):
     host = llm.ACTIVE.short()
     if width >= len(host) + _INDENT * 2:
         body.append(" " * _INDENT + host + "\n", style=FAINT)
+    # And which CAD builds the part, for the same reason: with `/cad` there
+    # are two answers, and one of them needs Fusion open.
+    cad = "builds in " + backend.title()
+    if width >= len(cad) + _INDENT * 2:
+        body.append(" " * _INDENT + cad + "\n", style=FAINT)
     return body
 
 

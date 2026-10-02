@@ -84,15 +84,21 @@ FreeCAD 1.1 that Athena starts and stops itself, with no window and nothing
 to install into. `CAD_BACKEND.md` is the design note and records what is
 built and what is not verified.
 
+**Choosing the CAD.** In the Mac app, the menu in the message box (also
+Design > Build In, and Settings > CAD) switches between Athena's own CAD and
+Autodesk Fusion. In the terminal, `/cad` says which is in use, and
+`/cad athena` or `/cad fusion` switches. The choice cannot be changed while a
+design is running. To start in Athena's own CAD:
+
 ```bash
 AI_CAD_BACKEND=kernel python pipeline.py
 ```
 
 The kernel is looked for under `~/Library/Application Support/Athena/kernel`
 and then in `/Applications`; `AI_CAD_KERNEL` names one directly. Fusion is
-still the default, and the Mac app does not draw the part itself yet: on the
-kernel the review pictures are drawn by the kernel and written to the same
-`latest_render*.png` files.
+still the default. On the kernel there is no CAD window, so the Mac app draws
+the part itself, and the review pictures are drawn by the kernel and written
+to the same `latest_render*.png` files.
 
 All 41 catalog actions run on the kernel, and every one is executed against
 the real kernel by the test suite (`tests/test_kernel*.py`, which skip when

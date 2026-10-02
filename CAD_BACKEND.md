@@ -582,7 +582,10 @@ linear; it is now under 2. A cold start is about a second.
   looked at as a picture. Nobody has launched it and turned the part with a
   mouse, or seen the new Settings tab and onboarding card: the laptop's lid
   was closed for the whole session. Fusion is still the app's default; the
-  kernel is chosen in Settings > CAD.
+  kernel is chosen from the menu in the message box, from Design > Build In
+  or in Settings > CAD, and in the terminal with `/cad athena`. The message
+  box with that menu was also drawn off-screen and looked at; the menu has
+  not been opened by a person.
 - **A demo design in the app draws no part.** The scripted demo sends no
   mesh, so on the kernel it still shows only its stage cards.
 - **The licence position.** Section 2b and the note on decision 2 are an

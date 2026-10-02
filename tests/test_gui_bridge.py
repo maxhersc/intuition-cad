@@ -150,6 +150,13 @@ check("it names the CAD a run builds in, and says whether Athena's own "
       and isinstance(cad.get("kernel_found"), bool), cad)
 check("with no kernel it says where to put one; with one, where it is",
       bool(cad.get("hint")) != bool(cad.get("kernel")), cad)
+rows = cad.get("choices") or []
+check("it names the picker's rows: Athena's own CAD and Fusion, in that order",
+      [r.get("id") for r in rows] == ["kernel", "fusion"]
+      and all(isinstance(r.get("title"), str) and r["title"] for r in rows), rows)
+check("  Fusion is always offered, and Athena's own only when it is on this machine",
+      rows and rows[1].get("available") is True
+      and rows[0].get("available") is cad.get("kernel_found"), rows)
 ledger_ev = s.wait_for("ledger", timeout=30)
 check("the ledger follows", ledger_ev is not None)
 check("with a list of rows", isinstance((ledger_ev or {}).get("rows"), list))
@@ -250,12 +257,22 @@ check("stop with nothing running says so",
       idle_notice is not None and "Nothing is running" in idle_notice.get("text", ""))
 
 s.send({"cmd": "backend", "which": "plasticine"})
+refused = s.wait_for("cad", timeout=10)
+check("a CAD it has never heard of is answered as refused, naming the one still in use",
+      refused is not None and refused.get("ok") is False
+      and refused.get("backend") in {"fusion", "kernel"}, refused)
 answer = s.wait_for("notice", timeout=10)
-check("a CAD it has never heard of is refused",
+check("  and the reason is put in front of the user",
       answer is not None and "Unknown CAD" in answer.get("text", ""))
+check("  and the status follows, so the picker is put back",
+      s.wait_for("ready", timeout=30) is not None)
 s.send({"cmd": "backend", "which": "fusion"})
+accepted = s.wait_for("cad", timeout=10)
+check("choosing Fusion is answered as accepted",
+      accepted is not None and accepted.get("ok") is True
+      and accepted.get("backend") == "fusion", accepted)
 back = s.wait_for("ready", timeout=30)
-check("choosing Fusion is answered with the status again",
+check("  and with the status again",
       (back or {}).get("cad", {}).get("backend") == "fusion", back)
 s.send({"cmd": "input", "session": "s5", "text": "a bracket", "demo": True})
 s.wait_for("pause", timeout=30, session="s5")
@@ -278,7 +295,7 @@ import kernel_client  # noqa: E402
 
 if kernel_client.find_kernel() is None:
     print("SKIP  no CAD kernel installed: the mesh half is not driven")
-    raise SystemExit(report(min_checks=50))
+    raise SystemExit(report(min_checks=55))
 
 DRAW = (
     "import json, os, sys\n"
@@ -324,4 +341,4 @@ check("and stdout carried nothing but the events",
           if line.strip()), done.stdout[:200])
 mesh_file.unlink(missing_ok=True)
 
-raise SystemExit(report(min_checks=56))
+raise SystemExit(report(min_checks=61))
