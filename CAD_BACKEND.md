@@ -417,3 +417,151 @@ at run time inside the kernel process and contain no FreeCAD source. That is
 proprietary FreeCAD add-on, so they can stay closed. This revises point 3 of
 section 2b, which proposed making the bridge LGPL: that is still the
 conservative option, and it is the one thing here to put to a lawyer.
+
+## 10. Status — 2026-10-02
+
+Sections 1 to 9 are the plan and the spike. This is what exists.
+
+### Built
+
+`AI_CAD_BACKEND=kernel` runs the whole pipeline on a headless FreeCAD 1.1.4
+that Athena starts itself. Fusion is still the default and is untouched.
+
+| step of section 6 | state |
+|---|---|
+| 0 spike | done (section 9) |
+| 1 the seam | done differently: `backend.py` is the switch and `llm.py` routes each bridge function. Nothing was extracted into a new module |
+| 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
+| 3 to 6 the catalog | done: all 41 actions run on the kernel |
+| 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
+| 8 display | partly: the kernel tessellates and draws the four review views. The Mac app does not draw the part |
+| 9 the fork | not started |
+| 10 delete Fusion | not started |
+
+Where each group of operations lives, and how it is tested. Every operation
+is executed against the real kernel on every run of the suite, and every
+guard was mutation-checked: broken on purpose, and required to turn a test
+red.
+
+| operations | module | tests | mutations |
+|---|---|---|---|
+| parameters, body makers, shell, fillet, chamfer, hole, pocket, void, combine, delete, handle | `ops.py` | `test_kernel` | checked per commit |
+| curved and stepped revolves, outlines, polygon, ellipse, loft, rod, face pocket, counterbore, slot, groove, patterns | `ops.py` | `test_kernel` | checked per commit |
+| parts, joints, limits, pin and socket, hinge | `assembly.py` | `test_kernel` | checked per commit |
+| flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught |
+| gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
+
+### Measured
+
+**Live run 1, `20261001_223224`: a coffee mug.** Completed and reached
+`finished`: 33 model calls, 574,512 tokens, 41 minutes, no Fusion running.
+The first build stalled on `clear_void` (the void was started inside the
+floor); given the fix as guidance, the rebuild batched four actions in one
+call and the inspector passed it. It is the ledger's first row with
+`cad=kernel`. It found two gaps, both fixed: the materials planner was told
+to pick from Fusion's library, and a script that wrapped three fillets in
+`try/except` recorded two failures as a success.
+
+**Live run 2, `20261002_071405`: a hinged box.** The first assembly on the
+kernel. The build ran `[hinge]` through the pipeline and it was correct:
+three holes through the base, two through the lid, a free pin, the parts
+filed and a revolute joint stated, which the plan had left out. Then the
+builder CUT THE HINGE OFF. The plan's envelope was the box alone, the
+knuckles stand 1.7 mm above it, and the harness's over-envelope instruction
+told the builder something was too big. It trimmed both bodies back to the
+lid's top. The inspector passed the result. That is a harness fault on
+either backend, found here because the hinge got far enough to be damaged.
+Three fixes: the over-envelope instruction names a planned hinge's knuckles
+as an innocent overshoot; the kernel's `hinge` says where its knuckles reach
+and not to trim them; and the hinge's planner note tells the planner to state
+the envelope with the knuckles in. No measured check for "a hinge was built
+and then removed" exists yet.
+
+That run left no `summary.txt` and no ledger row. It was stopped at step 50
+by a two-hour limit on the session that was driving it, while its materials
+review looped: the inspector read the loose hinge pin's zero footprint (a pin
+lies on its side) as the box having no base, and the critic kept asking for
+one. The state the kernel exported was right: the box's base was 4578.56 mm².
+
+The same run found three smaller things, all fixed: the builder passed a
+parameter's NAME where a slot takes a number; a script had no way to read a
+parameter (`param('wall')` now does); and an API lookup for a bare action
+name answered that the name does not exist.
+
+**Speed.** A kernel request costs what the operation costs: tens of
+milliseconds for a mug step, about 4 seconds for a three-gear train, 5 to 17
+seconds for a train with double gears. The state export was 6 seconds per
+request on a design holding gears until the tangent-edge count was made
+linear; it is now under 2. A cold start is about a second.
+
+### Changed from the plan
+
+- **Sketches.** With direct modelling nothing is sketched, so
+  `state["sketches"]` is always empty and the two checks that read sketches
+  are silent on the kernel. `_consumed_gear_findings` is replaced by a
+  refusal in `combine` itself: a gear is never joined into something that is
+  not a gear.
+- **Patterns and surface features** are made by copying a solid with an exact
+  rotation. There is no pattern feature whose count has to be checked.
+- **A gear train is a function**, not a macro of a dozen rendered pieces. It
+  is still one request in one transaction, so it builds whole or not at all.
+- **Filing is not a one-way door.** A body in a part is still found by name.
+  The planner and the gate have not been told, so they still order plans the
+  Fusion way. That costs nothing but a replan on a plan that would have run.
+- **The kernel has its own settings folder** (`FREECAD_USER_HOME`), so it
+  neither reads nor writes a FreeCAD the user has installed.
+- **Text** is drawn in the DejaVu Sans that FreeCAD ships. The fork should
+  carry its own font file; `kernel/fonts/` is looked in first.
+
+### Not verified
+
+- **Any machine but this Mac.** One Apple-silicon laptop, FreeCAD 1.1.4 from
+  the upstream release. Windows, Intel and Linux are untested.
+- **Design quality.** Two live runs. Whether parts built on the kernel are
+  as good as Fusion's has not been compared on the same brief.
+- **A hinge that survives to the end of a run.** Run 2 built one and removed
+  it. The three fixes above have not been through a live run.
+- **Gears in a live run.** The gear operations are tested against the real
+  kernel and through the real builder loop with a scripted model. No live
+  model has asked for one on the kernel.
+- **Long trains.** The longest train measured has four shafts. The wait for
+  a train is scaled by the gear levels it names (8 seconds for each of three
+  pieces per level, on top of 90), which is an estimate from those
+  measurements and has not been tried on a long one.
+- **Booleans between gears that overlap deeply.** With a guard deliberately
+  removed, so that a gear was built inside its frame or through another gear,
+  a test module that takes two minutes took from 13 to 45 (with other work
+  running beside it). The guards refuse those placements before the boolean
+  is asked for; nothing bounds one that gets through.
+- **Who a zero footprint belongs to.** A hinge pin or an axle lies on its
+  side and has no flat base. The state reports that truthfully per body, and
+  run 2's inspector read it as the box having none.
+- **Fillets on hard geometry.** The spike and the tests cover boxes, mugs
+  and shelled vessels. OpenCASCADE's fillet is weaker than Fusion's and the
+  failures are refused, not worked round.
+- **Parametric edits.** `revise.py`'s fast path sets a parameter and expects
+  the part to follow. On the kernel a parameter drives nothing, so the fast
+  path reports that nothing moved and the full pipeline runs. The replay in
+  decision 5 is not built.
+- **Sessions.** The kernel can save and open a design file, and the session
+  code does not use that yet: a new process starts from an empty design.
+- **The Mac app.** It still shows the Fusion onboarding and draws nothing
+  itself. `gui_bridge.py` does not forward the mesh.
+- **The licence position.** Section 2b and the note on decision 2 are an
+  engineer's reading, not a lawyer's. The bundle as downloaded contains GPL
+  programs (`ccx`, `gmsh`) that must not ship.
+- **Nothing has been pushed.** The work is local commits on
+  `claude/open-source-cad-fork-abec82`. No fork repository exists.
+
+### Next, in order
+
+1. A live hinged-box run on the three hinge fixes, and one gear-train run.
+2. Tell the planner, the gate and the reviewers what is different on the
+   kernel: filing order, sketches, what a finishing pass can reach.
+3. The Mac app: forward the mesh from `gui_bridge.py`, draw it, and replace
+   the Fusion onboarding with starting the kernel.
+4. Parameter replay, so "make it 20 mm taller" is an edit again.
+5. The fork: repository, a headless build without the GUI and without the
+   GPL programs, and bundling inside Athena.app.
+6. Make the kernel the default. Then delete the Fusion add-in, installers,
+   API surface and self-test, and rename the `fusion_*` files.

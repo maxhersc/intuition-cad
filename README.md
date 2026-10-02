@@ -77,6 +77,29 @@ Prompts without `/design` are treated as normal chat.
 
 ---
 
+## Running without Fusion (preview)
+
+Athena is moving off Fusion 360 onto its own CAD kernel: a headless
+FreeCAD 1.1 that Athena starts and stops itself, with no window and nothing
+to install into. `CAD_BACKEND.md` is the design note and records what is
+built and what is not verified.
+
+```bash
+AI_CAD_BACKEND=kernel python pipeline.py
+```
+
+The kernel is looked for under `~/Library/Application Support/Athena/kernel`
+and then in `/Applications`; `AI_CAD_KERNEL` names one directly. Fusion is
+still the default, and the Mac app does not draw the part itself yet: on the
+kernel the review pictures are drawn by the kernel and written to the same
+`latest_render*.png` files.
+
+All 41 catalog actions run on the kernel, and every one is executed against
+the real kernel by the test suite (`tests/test_kernel*.py`, which skip when
+no kernel is installed).
+
+---
+
 ## Quick Start
 
 ### 1. Install the Fusion Add-in
