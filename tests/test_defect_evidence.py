@@ -153,6 +153,28 @@ check("  ...named as a rim, not left to be inferred", "stands on a rim" in ring)
 check("  ...and the wrong reading is contradicted outright",
       "NOT an unstable base" in ring)
 check("  ...without claiming it has no base", "NO FLAT BASE" not in ring)
+# A hinge pin lies on its side and a lid's lowest point is a knuckle. In two
+# live runs the inspector read their zero as the BOX having no base.
+HINGED = {"bodies": [
+    dict(body("HingePin", base_footprint_mm2=0), component=None),
+    dict(body("Base", base_footprint_mm2=4796.57), component="BasePart"),
+    dict(body("Lid", base_footprint_mm2=0), component="LidPart")],
+    "components": [{"name": "BasePart", "is_grounded": True},
+                   {"name": "LidPart", "is_grounded": False}]}
+hinged_text = llm.format_state_for_prompt(HINGED)
+check("with a grounded part, a pin and a lid are not told they cannot stand",
+      "NO FLAT BASE" not in hinged_text
+      and hinged_text.count("does not stand on its own") == 2
+      and "BasePart is the part that stands" in hinged_text, hinged_text)
+SUNK = {"bodies": [dict(body("Base", base_footprint_mm2=0),
+                        component="BasePart")],
+        "components": [{"name": "BasePart", "is_grounded": True}]}
+check("the grounded part itself is still told when it has no base",
+      "NO FLAT BASE" in llm.format_state_for_prompt(SUNK))
+LOOSE = dict(HINGED, components=[{"name": "BasePart", "is_grounded": False},
+                                 {"name": "LidPart", "is_grounded": False}])
+check("with nothing grounded every body is still judged, as before",
+      llm.format_state_for_prompt(LOOSE).count("NO FLAT BASE") == 2)
 
 # The false-positive direction, which matters more: an ORDINARY flat base must
 # never be described as a rim. It spans the same full width — only the area
@@ -276,6 +298,26 @@ check("  ...and is NOT told an unbuilt feature explains it",
       "still to come" not in big)
 check("  ...but is told the scratch-body case is the innocent one",
       "scratch body" in big)
+check("  ...and with no hinge in the plan, nothing is said about one",
+      "hinge" not in big)
+# 20261002_071405: a correct hinge was trimmed off two steps after it was
+# built, because the plan's envelope was the box alone and this paragraph told
+# the builder something was too big.
+hinged = ctx_with({"width": 80, "depth": 60, "height": 45},
+                  {"min": [-40, -30, 0], "max": [40, 37.8, 46.7]})
+hinged.plan["steps"] = [
+    "1. [extrude_rectangle] the box -> solid 'Box'",
+    "2. [hinge] Hinge 'Box' and 'Lid' on the back edge, pin 3 mm"]
+told = pipeline._envelope_check(hinged, "builder")
+check("a plan with a [hinge] is told its knuckles are the innocent overshoot",
+      "DOES NOT CLEAR ITSELF" in told and "PLAN'S [hinge]" in told
+      and "Do NOT trim" in told, told[-400:])
+hinged.plan["steps"] = ["1. [joint] revolute, at the axis the [hinge] "
+                        "action printed"]
+check("  ...read off the action a step RUNS or names, and a plan with no "
+      "hinge marker at all gets no such excuse",
+      "PLAN'S [hinge]" in pipeline._envelope_check(hinged, "builder")
+      and "PLAN'S [hinge]" not in big)
 short = pipeline._envelope_check(
     ctx_with(DECLARED, {"min": [0, 0, 0], "max": [84, 85, 95]}), "builder")
 check("a short builder still gets the unbuilt-feature reading",

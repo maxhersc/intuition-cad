@@ -1074,7 +1074,8 @@ REQS = {line.split(">=")[0].split("==")[0].strip().lower()
         for line in (ROOT / "requirements.txt").read_text().splitlines()
         if line.strip() and not line.startswith("#")}
 DIST_ALIAS = {"pil": "pillow", "dotenv": "python-dotenv", "webview": "pywebview"}
-LOCAL = {p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "_harness"}
+LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests"}
+         | {p.stem for p in (ROOT / "tests").glob("_*.py")})
 import sys as _sys  # noqa: E402
 
 unlisted = set()

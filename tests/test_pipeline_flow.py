@@ -1041,6 +1041,26 @@ check("  ...saying it was cancelled, not that it finished",
 check("  ...and naming the stage it died in",
       "reached: plan" in cancelled, cancelled.splitlines()[1])
 
+# Ctrl-C is how an unattended run is stopped, and it is not an Exception:
+# 20261002_095255 was interrupted two hours in and left nothing behind.
+interrupted = outcome_of("stage_plan", KeyboardInterrupt())
+check("a run interrupted from the keyboard writes a summary too",
+      "ended:  cancelled" in interrupted
+      and "interrupted from the keyboard" in interrupted
+      and "reached: plan" in interrupted, interrupted[:200])
+llm.create_run_log_dir = lambda brief: Path(tempfile.mkdtemp(prefix="ai_cad_ki_"))
+_plan = pipeline.stage_plan
+pipeline.stage_plan = lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt())
+try:
+    pipeline.run_pipeline("make me a mug")
+    reached_caller = False
+except KeyboardInterrupt:
+    reached_caller = True
+finally:
+    pipeline.stage_plan = _plan
+check("  ...and the interrupt still reaches the caller, which prints Stopped",
+      reached_caller)
+
 failed = outcome_of("stage_design_gate", llm.PipelineError("gate blew up"))
 check("a failed run writes one too", failed != "")
 check("  ...naming the exception type, which the pile of steps cannot show",

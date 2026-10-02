@@ -1,0 +1,412 @@
+"""The request loop: one JSON object per line in, one per line out.
+
+STDOUT BELONGS TO THE PROTOCOL. FreeCAD prints progress and solver chatter to
+file descriptor 1, so the real stdout is duplicated and fd 1 is pointed at
+stderr before anything that could print is imported. `gui_bridge.py` makes
+the same move for the same reason.
+
+A SCRIPT EITHER HAPPENS OR IT DOES NOT. Each one runs inside a document
+transaction; an exception aborts it, which restores every body and the
+operation log exactly as they were (measured: section 9 of CAD_BACKEND.md).
+"""
+import contextlib
+import io
+import json
+import math
+import os
+import sys
+import time
+import traceback
+
+_OUT = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+os.dup2(2, 1)
+
+import FreeCAD as App  # noqa: E402
+import Part  # noqa: E402
+
+from . import (PROTOCOL, assembly, helpers, mesh, model, ops,  # noqa: E402
+               render, state)
+
+SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
+
+#: What a script can use without importing anything. `kernel_client` pins the
+#: harness's copy of this list against the kernel's own answer.
+def script_globals():
+    return {
+        "App": App, "Part": Part, "math": math, "V": helpers.V,
+        "ops": ops, "model": model, "helpers": helpers,
+        "assembly": assembly,
+        "KernelError": model.KernelError,
+        "doc": model.doc,
+        "body": model.shape_of, "get_body": model.get_body,
+        "add_body": model.add_body, "set_body": model.set_shape,
+        "remove_body": model.remove_body, "rename_body": model.rename_body,
+        "body_names": model.body_names, "bbox": model.bbox,
+        "param": model.param,
+        "genus": model.genus, "log": model.log,
+        "face_xy": helpers.face_xy, "face_xz": helpers.face_xz,
+        "round_loop": helpers.round_loop, "cap_face": helpers.cap_face,
+        "flat_faces": helpers.flat_faces, "pick_edges": helpers.pick_edges,
+        "one_solid": helpers.one_solid,
+    }
+
+
+#: Kernel calls that change geometry, and the feature a hand-written script
+#: using one is logged as. The checks read these names: a fillet has to read
+#: as a fillet whether an operation made it or a script did.
+_CALL_KINDS = (
+    ("makeFillet", "FilletFeature"), ("makeChamfer", "ChamferFeature"),
+    ("makeThickness", "ShellFeature"), ("makeOffsetShape", "ShellFeature"),
+    ("revolve", "RevolveFeature"), ("extrude", "ExtrudeFeature"),
+    ("makePipeShell", "SweepFeature"), ("makePipe", "SweepFeature"),
+    ("makeLoft", "LoftFeature"), (".fuse", "JoinFeature"),
+    (".cut", "CutFeature"), (".common", "IntersectFeature"),
+)
+
+
+def _script_kind(script):
+    kinds = []
+    for needle, kind in _CALL_KINDS:
+        if needle in script and kind not in kinds:
+            kinds.append(kind)
+    return "+".join(kinds) if kinds else "ScriptFeature"
+
+
+def _short_error():
+    """The traceback, cut down to the caller's own frames and the message.
+
+    The frames inside this package are noise to whoever wrote the script, and
+    the harness keeps only the END of a long error, where a refusal written
+    here carries its meaning at the start.
+    """
+    kind, value, tb = sys.exc_info()
+    lines = ["Traceback (most recent call last):"]
+    for frame in traceback.extract_tb(tb):
+        if frame.filename == SCRIPT_NAME:
+            lines.append(f'  File "{SCRIPT_NAME}", line {frame.lineno}')
+    name = "ValueError" if isinstance(value, model.KernelError) else kind.__name__
+    lines.append(f"{name}: {value}")
+    return "\n".join(lines)
+
+
+def _state():
+    try:
+        return state.export()
+    except Exception as exc:
+        return {"error": f"state export failed: {exc}", "bodies": [],
+                "sketches": [], "parameters": [], "timeline": [],
+                "components": [], "joints": [], "motion_links": []}
+
+
+def _autosave():
+    path = os.environ.get("ATHENA_KERNEL_AUTOSAVE")
+    if not path:
+        return
+    try:
+        model.doc().saveCopy(path)
+    except Exception:
+        pass
+
+
+def _render(request):
+    paths = request.get("render")
+    if not isinstance(paths, dict) or not paths:
+        return False
+    try:
+        return "iso" in render.render_views(paths)
+    except Exception:
+        return False
+
+
+def handle_execute_script(request):
+    script = request.get("script") or ""
+    document = model.doc()
+    out = io.StringIO()
+    before_log = len(model.timeline())
+    before = model.fingerprint()
+    before.pop("params", None)
+    document.openTransaction("script")
+    try:
+        code = compile(script, SCRIPT_NAME, "exec")
+        with contextlib.redirect_stdout(out):
+            exec(code, script_globals())
+        # A script that changed the design without going through an
+        # operation still has to show up in the log, or the harness reads it
+        # as one that built nothing. Parameters alone are not a build step:
+        # they were never on Fusion's timeline either, and a step that only
+        # writes them is what the no-progress guard is meant to count.
+        after = model.fingerprint()
+        after.pop("params", None)
+        if len(model.timeline()) == before_log and after != before:
+            model.log(_script_kind(script), base="Script")
+        document.recompute()
+        document.commitTransaction()
+    except BaseException:
+        error = _short_error()
+        try:
+            document.abortTransaction()
+        except Exception as exc:
+            error += f"\n(rollback failed: {exc})"
+        return {"status": "failure", "stdout": out.getvalue(), "error": error,
+                "state": _state(), "render_updated": False,
+                "rollback": {"aborted": True}}
+    model.remember(document)
+    _autosave()
+    return {"status": "success", "stdout": out.getvalue(), "error": None,
+            "state": _state(), "render_updated": _render(request)}
+
+
+def handle_get_state(request):
+    return {"status": "success", "stdout": "", "error": None,
+            "state": _state(), "render_updated": False}
+
+
+def handle_revert(request):
+    """Take the design back to a recorded baseline."""
+    document = model.doc()
+    wanted = str(request.get("design_name") or "")
+    if wanted and wanted != document.Label:
+        return {"status": "failure", "stdout": "", "state": _state(),
+                "error": (f"refusing to revert: the baseline was recorded in "
+                          f"{wanted!r} and the open design is "
+                          f"{document.Label!r}"), "render_updated": False}
+    marker = int(request.get("timeline_marker") or 0)
+    keep = set(request.get("param_names") or [])
+    dropped = model.revert_to(marker, keep, document)
+    if dropped is None:
+        return {"status": "failure", "stdout": "", "state": _state(),
+                "error": ("could not revert: the kernel has no record of the "
+                          "design that early (it was restarted since)"),
+                "render_updated": False,
+                "rollback": {"undone": 0, "complete": False}}
+    _autosave()
+    return {"status": "success", "stdout": "", "error": None,
+            "state": _state(), "render_updated": False,
+            "rollback": {"undone": dropped, "complete": True}}
+
+
+def handle_new_document(request):
+    model.new_document(str(request.get("label") or "Athena"))
+    return {"status": "success", "stdout": "NEW DOCUMENT", "error": None,
+            "state": _state(), "render_updated": False}
+
+
+def handle_open_document(request):
+    path = str(request.get("path") or "")
+    opened = App.openDocument(path)
+    opened.UndoMode = 1
+    App.setActiveDocument(opened.Name)
+    if opened.getObject(model.META) is None:
+        raise model.KernelError(f"{path} is not an Athena design")
+    model.history(opened)
+    return {"status": "success", "stdout": "", "error": None,
+            "state": _state(), "render_updated": False}
+
+
+def handle_save_document(request):
+    path = str(request.get("path") or "")
+    model.doc().saveCopy(path)
+    return {"status": "success", "stdout": path, "error": None,
+            "state": {}, "render_updated": False}
+
+
+def handle_export(request):
+    """Write the bodies to STEP, STL or 3MF, chosen by the path's extension."""
+    path = str(request.get("path") or "")
+    names = request.get("bodies")
+    objs = [o for o in model.bodies() if not names or o.Label in names]
+    if not objs:
+        raise model.KernelError("there is nothing to export")
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".step", ".stp"):
+        Part.export(objs, path)
+    elif ext in (".stl", ".3mf", ".obj"):
+        import Mesh
+        Mesh.export(objs, path)
+    else:
+        raise model.KernelError(
+            f"cannot export to {ext!r}: use .step, .stl, .3mf or .obj")
+    return {"status": "success", "stdout": path, "error": None, "state": {},
+            "render_updated": False, "bytes": os.path.getsize(path)}
+
+
+def handle_mesh(request):
+    payload = mesh.scene(request.get("deflection_mm"))
+    path = request.get("path")
+    if path:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        payload = {"path": path, "bodies": len(payload["bodies"]),
+                   "deflection_mm": payload["deflection_mm"]}
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "mesh": payload}
+
+
+def handle_render(request):
+    written = render.render_views(request.get("render") or {})
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": "iso" in written, "views": written}
+
+
+def _describe(target, name):
+    """What *name* is and how to use it, from the live object."""
+    import inspect
+    lines = []
+    if callable(target):
+        try:
+            lines.append(f"{name}{inspect.signature(target)}")
+        except (TypeError, ValueError):
+            lines.append(f"{name}(...)")
+    else:
+        lines.append(f"{name}: {type(target).__name__}")
+    doc = inspect.getdoc(target) or ""
+    if doc:
+        lines.extend(doc.splitlines()[:14])
+    if inspect.ismodule(target) or inspect.isclass(target):
+        members = [m for m in dir(target) if not m.startswith("_")]
+        calls = [m for m in members if callable(getattr(target, m, None))]
+        reads = [m for m in members if m not in calls]
+        if calls:
+            lines.append("call: " + ", ".join(calls[:60])
+                         + (" ..." if len(calls) > 60 else ""))
+        if reads:
+            lines.append("read: " + ", ".join(reads[:40])
+                         + (" ..." if len(reads) > 40 else ""))
+    return "\n".join(lines)
+
+
+def handle_lookup(request):
+    """Answer a builder's question about a name, from the running kernel."""
+    query = str(request.get("query") or "").strip().strip("`()")
+    scope = dict(script_globals())
+    scope.update({"Shape": Part.Shape, "Face": Part.Face, "Edge": Part.Edge,
+                  "Wire": Part.Wire, "Solid": Part.Solid})
+    parts = [p for p in query.split(".") if p]
+    # An action asked for by its bare name is the operation of that name:
+    # `joint` means `ops.joint`. The first live hinge asked exactly that and
+    # was told the name does not exist.
+    if parts and parts[0] not in scope and hasattr(ops, parts[0]):
+        parts.insert(0, "ops")
+    if not parts:
+        answer = ("Ask about a name: `ops.shell_body`, `Part.makeCylinder`, "
+                  "`Shape.makeFillet`, `face_xy`. The operations are: "
+                  + ", ".join(handle_describe({})["ops"]))
+    elif parts[0] not in scope:
+        import difflib
+        close = difflib.get_close_matches(parts[0], sorted(scope), n=3)
+        answer = (f"`{parts[0]}` is not a name a script has here."
+                  + (f" Closest: {', '.join(close)}." if close else "")
+                  + " A script can use: " + ", ".join(sorted(script_globals())))
+    else:
+        target, walked = scope[parts[0]], parts[0]
+        answer = None
+        for attr in parts[1:]:
+            if not hasattr(target, attr):
+                import difflib
+                have = [m for m in dir(target) if not m.startswith("_")]
+                close = difflib.get_close_matches(attr, have, n=4, cutoff=0.5)
+                answer = (f"`{walked}` has no `{attr}`."
+                          + (f" Closest: {', '.join(close)}." if close else ""))
+                break
+            target, walked = getattr(target, attr), walked + "." + attr
+        if answer is None:
+            answer = _describe(target, walked)
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "answer": answer}
+
+
+def handle_describe(request):
+    """What this kernel offers: script names, operations and their arguments.
+
+    The harness keeps its own copies of the first two so a script can be
+    checked with no kernel running; the tests hold those copies to this.
+    """
+    import inspect
+    found = {}
+    for name in dir(ops):
+        target = getattr(ops, name)
+        if (name.startswith("_") or not inspect.isfunction(target)
+                or not target.__module__.startswith(ops.__package__ + ".")
+                or target.__module__.endswith((".helpers", ".model"))):
+            continue
+        found[name] = [
+            {"name": p.name, "required": p.default is inspect.Parameter.empty}
+            for p in inspect.signature(target).parameters.values()]
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False,
+            "globals": sorted(script_globals()),
+            "ops": sorted(found), "signatures": found}
+
+
+HANDLERS = {
+    "execute_script": handle_execute_script,
+    "get_state": handle_get_state,
+    "revert": handle_revert,
+    "new_document": handle_new_document,
+    "open_document": handle_open_document,
+    "save_document": handle_save_document,
+    "export": handle_export,
+    "mesh": handle_mesh,
+    "render": handle_render,
+    "describe": handle_describe,
+    "lookup": handle_lookup,
+}
+
+
+def _send(payload):
+    _OUT.write(json.dumps(payload) + "\n")
+    _OUT.flush()
+
+
+def _configure():
+    """Settings the kernel needs, written to its OWN settings folder.
+
+    A part is routinely named after the body filed in it ('Lid' in 'Lid').
+    FreeCAD renames the second of two equal labels unless told not to, and
+    bodies and parts are told apart here by kind, never by label.
+    """
+    App.ParamGet("User parameter:BaseApp/Preferences/Document").SetBool(
+        "DuplicateLabels", True)
+
+
+def main():
+    _configure()
+    version = ".".join(str(v) for v in App.Version()[:3])
+    _send({"ready": True, "protocol": PROTOCOL, "kernel": f"FreeCAD {version}",
+           "python": sys.version.split()[0], "pid": os.getpid(),
+           "settings": App.getUserConfigDir()})
+    stdin = os.fdopen(os.dup(0), "r", encoding="utf-8")
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except ValueError:
+            _send({"request_id": None, "status": "failure",
+                   "error": "request was not JSON"})
+            continue
+        kind = request.get("type")
+        if kind == "quit":
+            break
+        handler = HANDLERS.get(kind)
+        started = time.time()
+        if handler is None:
+            reply = {"status": "failure", "stdout": "", "state": {},
+                     "error": f"unknown request type {kind!r}",
+                     "render_updated": False}
+        else:
+            try:
+                reply = handler(request)
+            except BaseException as exc:
+                reply = {"status": "failure", "stdout": "",
+                         "error": f"{type(exc).__name__}: {exc}",
+                         "state": _state(), "render_updated": False}
+        reply["request_id"] = request.get("request_id")
+        reply["seconds"] = round(time.time() - started, 3)
+        reply["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        _send(reply)
+    _send({"bye": True})
+    _OUT.flush()
+    os._exit(0)
+

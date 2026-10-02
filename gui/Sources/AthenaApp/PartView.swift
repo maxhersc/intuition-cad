@@ -1,0 +1,305 @@
+import AppKit
+import SceneKit
+import SwiftUI
+
+// The part, drawn by Athena itself.
+//
+// On Athena's own CAD kernel there is no CAD window to look at: the kernel
+// has none. After every change the bridge sends a `mesh` event naming a file
+// of triangles, and this is where they become the part on screen. The mesh is
+// in millimetres with Z up, exactly as the kernel holds it, and it is drawn
+// from the same direction and in the same colours as the pictures the
+// reviewers are shown, so the user and the reviewer look at one thing.
+
+/// One body, as the kernel tessellated it.
+struct PartBody: Equatable {
+    var name: String
+    /// x, y, z for each vertex, in millimetres.
+    var vertices: [Float]
+    /// One normal per vertex.
+    var normals: [Float]
+    /// Three vertex indices per triangle.
+    var triangles: [Int32]
+    /// The solid's own edges, each a run of x, y, z points.
+    var edges: [[Float]]
+    /// 0...1 red, green, blue.
+    var colour: [CGFloat]
+
+    var triangleCount: Int { triangles.count / 3 }
+}
+
+enum PartMesh {
+    /// The colour a body is drawn in when the file names none.
+    static let plain: [CGFloat] = [172.0 / 255, 186.0 / 255, 204.0 / 255]
+    static let ink = NSColor(calibratedRed: 38.0 / 255, green: 44.0 / 255, blue: 54.0 / 255, alpha: 1)
+    static let paper = NSColor(calibratedRed: 246.0 / 255, green: 247.0 / 255, blue: 249.0 / 255, alpha: 1)
+
+    /// Read a mesh file. A body with no triangles, a normal count that does
+    /// not match, or an index past the last vertex is dropped rather than
+    /// drawn wrong; nil when nothing in the file can be drawn.
+    static func load(path: String) -> [PartBody]? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let listed = root["bodies"] as? [[String: Any]] else { return nil }
+        let bodies = listed.compactMap(body)
+        return bodies.isEmpty ? nil : bodies
+    }
+
+    static func body(_ raw: [String: Any]) -> PartBody? {
+        let vertices = floats(raw["vertices"])
+        let normals = floats(raw["normals"])
+        let triangles = (raw["triangles"] as? [NSNumber] ?? []).map(\.int32Value)
+        let count = vertices.count / 3
+        guard count > 0, vertices.count % 3 == 0, normals.count == vertices.count,
+              !triangles.isEmpty, triangles.count % 3 == 0,
+              triangles.allSatisfy({ $0 >= 0 && Int($0) < count }) else { return nil }
+        let edges = (raw["edges"] as? [[NSNumber]] ?? [])
+            .map { $0.map(\.floatValue) }
+            .filter { $0.count >= 6 && $0.count % 3 == 0 }
+        let listed = (raw["colour"] as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
+        return PartBody(name: raw["name"] as? String ?? "", vertices: vertices, normals: normals,
+                        triangles: triangles, edges: edges,
+                        colour: listed.count == 3 ? listed : plain)
+    }
+
+    private static func floats(_ value: Any?) -> [Float] {
+        (value as? [NSNumber] ?? []).map(\.floatValue)
+    }
+
+    /// The smallest box round every body: (min, max) in millimetres.
+    static func bounds(_ bodies: [PartBody]) -> (SIMD3<Float>, SIMD3<Float>) {
+        var low = SIMD3<Float>(repeating: .greatestFiniteMagnitude)
+        var high = SIMD3<Float>(repeating: -.greatestFiniteMagnitude)
+        for body in bodies {
+            for i in stride(from: 0, to: body.vertices.count, by: 3) {
+                let p = SIMD3(body.vertices[i], body.vertices[i + 1], body.vertices[i + 2])
+                low = simd_min(low, p)
+                high = simd_max(high, p)
+            }
+        }
+        return (low, high)
+    }
+
+    /// The scene: one node per body, its edges inked over it, and a camera
+    /// looking from the direction the review pictures are drawn from.
+    static func scene(_ bodies: [PartBody]) -> SCNScene {
+        let scene = SCNScene()
+        scene.background.contents = paper
+        // The kernel's Z is up and SceneKit's Y is: everything the kernel
+        // made hangs off one node turned to stand it upright.
+        let part = SCNNode()
+        part.name = "part"
+        part.eulerAngles.x = -.pi / 2
+        scene.rootNode.addChildNode(part)
+
+        let (low, high) = bounds(bodies)
+        let reach = max(simd_length(high - low) / 2, 1)
+        for body in bodies {
+            let node = SCNNode(geometry: surface(body))
+            node.name = body.name
+            if let lines = outline(body, lift: reach * 0.004) {
+                let inked = SCNNode(geometry: lines)
+                inked.name = body.name + " edges"
+                node.addChildNode(inked)
+            }
+            part.addChildNode(node)
+        }
+
+        // Kernel coordinates, then stood upright with the part: (x, y, z)
+        // becomes (x, z, -y).
+        func upright(_ v: SIMD3<Float>) -> SCNVector3 {
+            SCNVector3(CGFloat(v.x), CGFloat(v.z), CGFloat(-v.y))
+        }
+        let centre = (low + high) / 2
+        let toward = simd_normalize(SIMD3<Float>(1, -1, 1))
+        let camera = SCNCamera()
+        camera.usesOrthographicProjection = true
+        camera.orthographicScale = Double(reach * 1.08)
+        camera.zNear = 0.1
+        camera.zFar = Double(reach * 8)
+        let eye = SCNNode()
+        eye.name = "camera"
+        eye.camera = camera
+        eye.position = upright(centre + toward * reach * 3)
+        eye.look(at: upright(centre), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        scene.rootNode.addChildNode(eye)
+
+        // Lit from over the viewer's shoulder, so it turns with the view and
+        // no side of the part is ever in the dark.
+        let key = SCNLight()
+        key.type = .directional
+        key.intensity = 820
+        let lamp = SCNNode()
+        lamp.light = key
+        lamp.eulerAngles = SCNVector3(-0.5, 0.45, 0)
+        eye.addChildNode(lamp)
+        let fill = SCNLight()
+        fill.type = .ambient
+        fill.intensity = 430
+        let glow = SCNNode()
+        glow.light = fill
+        scene.rootNode.addChildNode(glow)
+        return scene
+    }
+
+    static func surface(_ body: PartBody) -> SCNGeometry {
+        let count = body.vertices.count / 3
+        let points = SCNGeometrySource(
+            data: Data(bytes: body.vertices, count: body.vertices.count * MemoryLayout<Float>.size),
+            semantic: .vertex, vectorCount: count, usesFloatComponents: true,
+            componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0, dataStride: MemoryLayout<Float>.size * 3)
+        let normals = SCNGeometrySource(
+            data: Data(bytes: body.normals, count: body.normals.count * MemoryLayout<Float>.size),
+            semantic: .normal, vectorCount: count, usesFloatComponents: true,
+            componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0, dataStride: MemoryLayout<Float>.size * 3)
+        let faces = SCNGeometryElement(
+            data: Data(bytes: body.triangles, count: body.triangles.count * MemoryLayout<Int32>.size),
+            primitiveType: .triangles, primitiveCount: body.triangleCount,
+            bytesPerIndex: MemoryLayout<Int32>.size)
+        let geometry = SCNGeometry(sources: [points, normals], elements: [faces])
+        let material = SCNMaterial()
+        material.lightingModel = .blinn
+        material.diffuse.contents = NSColor(calibratedRed: body.colour[0], green: body.colour[1],
+                                            blue: body.colour[2], alpha: 1)
+        material.specular.contents = NSColor(calibratedWhite: 0.18, alpha: 1)
+        material.shininess = 0.25
+        // The inside of a cup is seen through its mouth.
+        material.isDoubleSided = true
+        geometry.materials = [material]
+        return geometry
+    }
+
+    /// The body's edges as line segments, or nil when it has none. Drawn a
+    /// hair in front of the surface they lie on (`lift`, in millimetres
+    /// toward the viewer), or the two fight for the same pixels.
+    static func outline(_ body: PartBody, lift: Float) -> SCNGeometry? {
+        var points: [Float] = []
+        var pairs: [Int32] = []
+        for run in body.edges {
+            let first = Int32(points.count / 3)
+            points.append(contentsOf: run)
+            let n = Int32(run.count / 3)
+            for k in 0..<(n - 1) {
+                pairs.append(first + k)
+                pairs.append(first + k + 1)
+            }
+        }
+        guard !pairs.isEmpty else { return nil }
+        let source = SCNGeometrySource(
+            data: Data(bytes: points, count: points.count * MemoryLayout<Float>.size),
+            semantic: .vertex, vectorCount: points.count / 3, usesFloatComponents: true,
+            componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0, dataStride: MemoryLayout<Float>.size * 3)
+        let element = SCNGeometryElement(
+            data: Data(bytes: pairs, count: pairs.count * MemoryLayout<Int32>.size),
+            primitiveType: .line, primitiveCount: pairs.count / 2,
+            bytesPerIndex: MemoryLayout<Int32>.size)
+        let geometry = SCNGeometry(sources: [source], elements: [element])
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = ink
+        material.shaderModifiers = [.geometry: """
+            uniform float lift;
+            vec4 seen = u_modelViewTransform * _geometry.position;
+            seen.z += lift;
+            _geometry.position = u_inverseModelViewTransform * seen;
+            """]
+        material.setValue(NSNumber(value: lift), forKey: "lift")
+        geometry.materials = [material]
+        return geometry
+    }
+
+    /// The scene as a picture, with no window. What the tests look at.
+    static func snapshot(_ bodies: [PartBody], size: CGSize) -> NSImage {
+        let renderer = SCNRenderer(device: nil, options: nil)
+        let drawn = scene(bodies)
+        renderer.scene = drawn
+        renderer.pointOfView = drawn.rootNode.childNode(withName: "camera", recursively: false)
+        return renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
+    }
+}
+
+/// An `SCNView` that turns the part when dragged and leaves the scroll wheel
+/// to the conversation it sits in.
+final class PartSceneView: SCNView {
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
+}
+
+struct PartView: NSViewRepresentable {
+    let path: String
+
+    func makeNSView(context: Context) -> PartSceneView {
+        let view = PartSceneView()
+        view.allowsCameraControl = true
+        view.antialiasingMode = .multisampling4X
+        view.backgroundColor = PartMesh.paper
+        view.defaultCameraController.interactionMode = .orbitTurntable
+        context.coordinator.show(path, in: view)
+        return view
+    }
+
+    func updateNSView(_ view: PartSceneView, context: Context) {
+        context.coordinator.show(path, in: view)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        private var shown: String?
+
+        /// Load the file once per path. A new mesh arrives under a new
+        /// path, so the same path is the same part and the user's view of
+        /// it is left where they turned it.
+        func show(_ path: String, in view: SCNView) {
+            guard shown != path else { return }
+            shown = path
+            guard let bodies = PartMesh.load(path: path) else {
+                view.scene = nil
+                return
+            }
+            let scene = PartMesh.scene(bodies)
+            view.scene = scene
+            view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: false)
+        }
+    }
+}
+
+/// The part in the conversation: drag to turn it.
+struct PartCard: View {
+    let mesh: String
+    let image: String?
+    /// Bumped to put the view back where it started.
+    @State private var reset = 0
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                PartView(path: mesh)
+                    .id(reset)
+                    .frame(width: 420, height: 300)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .card()
+                    .onTapGesture(count: 2) { reset += 1 }
+                    .contextMenu {
+                        Button("Reset View") { reset += 1 }
+                        if let image {
+                            Button("Open the Picture in Preview") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: image))
+                            }
+                        }
+                    }
+                Text("The part as built · drag to turn, double-click to reset")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+            }
+            Spacer(minLength: 80)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("The part, in three dimensions")
+    }
+}

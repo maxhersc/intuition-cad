@@ -64,7 +64,9 @@ struct Item: Identifiable, Codable, Hashable {
         case text
         /// A pipeline run, drawn as the stage card.
         case run
-        /// The latest render. `image` is Athena's own copy of the file.
+        /// The part as it now stands. `image` is Athena's own copy of the
+        /// latest picture; `mesh`, on Athena's own CAD, is its copy of the
+        /// triangles the part is drawn from, and is shown in its place.
         case render
         /// A clarifying question; `answered` once the user has replied.
         case question
@@ -80,6 +82,8 @@ struct Item: Identifiable, Codable, Hashable {
     var kind: Kind
     var text: String = ""
     var image: String?
+    /// Optional so designs saved before the app drew the part still decode.
+    var mesh: String?
     var run: Run?
     var answered = false
 }
@@ -197,6 +201,37 @@ struct FusionStatus: Equatable {
     var matches = false
 }
 
+/// One CAD a design can be built in: a row of the picker.
+struct CADChoice: Equatable, Identifiable {
+    /// `kernel` for Athena's own, or `fusion`.
+    var id: String
+    var title: String
+    /// False when it is not on this Mac. Still shown, so the picker says
+    /// what is missing rather than hiding that there is a choice.
+    var available = true
+}
+
+/// Which CAD a run builds in, from the bridge's `ready` event.
+struct CADStatus: Equatable {
+    /// `fusion`, or `kernel` for Athena's own.
+    var backend = "fusion"
+    /// Whether Athena's own CAD is on this machine at all.
+    var kernelFound = false
+    /// Where to put it, when it is not.
+    var hint = ""
+    /// The picker's rows. The bridge names them, so the app, Settings and
+    /// the terminal call each CAD the same thing; these stand in until it
+    /// has answered.
+    var choices = [CADChoice(id: "kernel", title: "Athena's own CAD"),
+                   CADChoice(id: "fusion", title: "Autodesk Fusion")]
+
+    var isKernel: Bool { backend == "kernel" }
+    /// What the CAD in use is called.
+    var title: String { choices.first { $0.id == backend }?.title ?? backend }
+    /// The same, short enough for the title bar.
+    var shortTitle: String { isKernel ? "Athena CAD" : "Fusion" }
+}
+
 @Observable
 final class AppModel {
     var designs: [Design] = []
@@ -227,6 +262,16 @@ final class AppModel {
     // Bridge status, from its `ready` event.
     var keyOK = true
     var fusion = FusionStatus()
+    var cad = CADStatus()
+    /// The CAD the user last chose and the pipeline accepted, sent again each
+    /// time the pipeline starts. Nil until they choose: the pipeline's own
+    /// configuration stands.
+    var rememberedCAD: String? {
+        didSet {
+            guard live else { return }
+            UserDefaults.standard.set(rememberedCAD, forKey: "cadBackend")
+        }
+    }
     /// Which cloud models the pipeline is using, for Settings to show.
     var providerShort = ""
     var root = ""
@@ -246,10 +291,23 @@ final class AppModel {
     /// False in tests: no pipeline process, and nothing read from or written
     /// to the user's saved designs.
     private let live: Bool
+    /// Where the app keeps its own copies of pictures and meshes. A folder
+    /// of its own in tests, so they never write into the user's.
+    let rendersFolder: URL
 
     init(live: Bool = true) {
         self.live = live
+        if live {
+            rendersFolder = Store.rendersFolder
+        } else {
+            rendersFolder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("athena-tests-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: rendersFolder, withIntermediateDirectories: true)
+        }
         keepAwake = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true
+        if live, let chosen = UserDefaults.standard.string(forKey: "cadBackend"), !chosen.isEmpty {
+            rememberedCAD = chosen
+        }
         bridge.onEvent = { [weak self] event in self?.apply(event) }
         guard live else { return }
         designs = Store.load()
@@ -278,7 +336,25 @@ final class AppModel {
         }
         bridge.start(python: pythonPath, root: projectPath)
         bridge.send(["cmd": "set", "keep_awake": keepAwake])
+        // The CAD the user chose, when they have chosen one. With no choice
+        // made the pipeline's own configuration stands.
+        if let chosen = rememberedCAD {
+            bridge.send(["cmd": "backend", "which": chosen])
+        }
     }
+
+    /// Build the next design in Athena's own CAD (`kernel`) or in Fusion.
+    ///
+    /// Asked, not assumed: the pipeline refuses a CAD that is not on this Mac
+    /// and refuses any switch under a run, so the picker moves, and the
+    /// choice is remembered, only when its `cad` answer says it was accepted.
+    func chooseCAD(_ which: String) {
+        guard which != cad.backend else { return }
+        bridge.send(["cmd": "backend", "which": which])
+    }
+
+    /// A run holds the CAD, so it cannot be switched until the run ends.
+    var canChooseCAD: Bool { busySession == nil }
 
     // MARK: Lookups
 
@@ -565,6 +641,14 @@ final class AppModel {
         case "run_state": runState(e)
         case "provider":
             providerInfo(e["provider"] as? [String: Any])
+        case "cad":
+            // The answer to a choice. A refusal changes nothing here: its
+            // reason arrives as a notice and the status that follows puts
+            // the picker back.
+            if e["ok"] as? Bool == true, let which = e["backend"] as? String {
+                cad.backend = which
+                rememberedCAD = which
+            }
         default:
             guard let sid = e["session"] as? String, let id = UUID(uuidString: sid),
                   let i = index(of: id) else {
@@ -582,6 +666,18 @@ final class AppModel {
         keyOK = e["key_ok"] as? Bool ?? true
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
+        if let c = e["cad"] as? [String: Any] {
+            var status = CADStatus(backend: c["backend"] as? String ?? "fusion",
+                                   kernelFound: c["kernel_found"] as? Bool ?? false,
+                                   hint: c["hint"] as? String ?? "")
+            let rows = (c["choices"] as? [[String: Any]] ?? []).compactMap { row -> CADChoice? in
+                guard let id = row["id"] as? String, let title = row["title"] as? String else { return nil }
+                return CADChoice(id: id, title: title, available: row["available"] as? Bool ?? true)
+            }
+            // An older pipeline sends no rows; the stand-ins are kept.
+            if !rows.isEmpty { status.choices = rows }
+            cad = status
+        }
         if let f = e["fusion"] as? [String: Any] {
             fusion = FusionStatus(responded: f["responded"] as? Bool ?? false,
                                   installed: f["installed"] as? Bool ?? false,
@@ -664,6 +760,12 @@ final class AppModel {
             }
         case "render":
             if let path = e["path"] as? String { addRender(i, from: path) }
+        case "mesh":
+            // An empty design sends an empty mesh. The last part drawn is
+            // left on screen rather than replaced with nothing.
+            if let path = e["path"] as? String, (e["bodies"] as? Int ?? 0) > 0 {
+                addMesh(i, from: path)
+            }
         case "requirements":
             let spec = e["spec"] as? [String: Any] ?? [:]
             if let part = spec["part"] as? String, !part.isEmpty, !designs[i].named {
@@ -823,7 +925,7 @@ final class AppModel {
         let designID = designs[i].id
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
-        let dest = Store.rendersFolder
+        let dest = rendersFolder
             .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).png")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
@@ -837,6 +939,33 @@ final class AppModel {
             designs[i].items[r].image = dest.path
         } else {
             let item = Item(kind: .render, image: dest.path)
+            designs[i].items.append(item)
+            mutateRun(i) { $0.renderItem = item.id }
+        }
+    }
+
+    /// Keep Athena's own copy of the part's triangles on the run's render
+    /// item. The bridge overwrites its file on every change, so the copy is
+    /// what lets an older design still show its part, and a new path per
+    /// mesh is what tells the view it has something new to draw.
+    private func addMesh(_ i: Int, from path: String) {
+        let designID = designs[i].id
+        let runCount = designs[i].items.filter { $0.kind == .run }.count
+        let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
+        let dest = rendersFolder
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).mesh.json")
+        do {
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
+        } catch {
+            return
+        }
+        var existing: UUID?
+        mutateRun(i) { existing = $0.renderItem }
+        if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {
+            if let old = designs[i].items[r].mesh { try? FileManager.default.removeItem(atPath: old) }
+            designs[i].items[r].mesh = dest.path
+        } else {
+            let item = Item(kind: .render, mesh: dest.path)
             designs[i].items.append(item)
             mutateRun(i) { $0.renderItem = item.id }
         }
@@ -949,7 +1078,7 @@ final class AppModel {
         case "run_script": "Writing a script"
         case "run_action", "run_actions": "Running catalog actions"
         case "get_state": "Reading the design"
-        case "lookup_api": "Looking up the Fusion API"
+        case "lookup_api": "Looking up the CAD's API"
         case "research": "Looking something up"
         case "done": "Wrapping up"
         default: tool

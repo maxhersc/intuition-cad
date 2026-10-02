@@ -191,14 +191,223 @@ struct DesignToolbar: ToolbarContent {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                // The glyphs sit as far in from the window's right edge as they
-                // do down from its top (measured: 19.9 pt); the toolbar's own
-                // trailing margin is 4 pt short of that.
-                .padding(.leading, 6)
-                .padding(.trailing, 10)
+                .padding(.horizontal, 6)
             }
             .sharedBackgroundVisibility(.hidden)
         }
+
+        // Last, so it is the control in the window's top right corner
+        // whether or not a run is showing its pause and stop beside it.
+        ToolbarItem {
+            CADSwitcher()
+                // The toolbar's own trailing margin is 4 pt short of the
+                // distance the control sits down from the window's top.
+                .padding(.trailing, 4)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// Which CAD builds the design, in the window's top right corner: the place
+/// and the look of Codex's "open in" control, which shows the app in use by
+/// its icon and lists the others under a chevron. Here the apps are Athena's
+/// own CAD and Autodesk Fusion.
+struct CADSwitcher: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Section("Build designs in") {
+                Picker("Build designs in", selection: model.cadSelection) {
+                    CADChoices(choices: model.cad.choices, icons: true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                CADIcon(id: model.cad.backend, size: 16)
+                Text(model.cad.shortTitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 7)
+            .padding(.trailing, 8)
+            .frame(height: 26)
+            .background(.background, in: .rect(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.separator, lineWidth: 1))
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!model.canChooseCAD)
+        .help(model.canChooseCAD
+              ? "Designs are built in \(model.cad.title). Click to change."
+              : "Stop the run before switching the CAD.")
+        .accessibilityLabel("CAD")
+        .accessibilityValue(model.cad.title)
+    }
+}
+
+/// A CAD's icon. Fusion wears Fusion's own app icon when it is installed,
+/// the way Codex shows the editor it opens. Athena's own CAD wears its mark,
+/// the column (`AthenaCADGlyph`). A symbol stands in for anything else, so a
+/// row is never blank.
+struct CADIcon: View {
+    let id: String
+    let size: CGFloat
+
+    var body: some View {
+        if id == "kernel" {
+            // A template, so it takes the text colour in light and dark.
+            Image(nsImage: AthenaCADGlyph.image)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+        } else if let image = Self.appIcon(id) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: "cube.transparent")
+                .font(.system(size: size * 0.8, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: size, height: size)
+        }
+    }
+
+    /// Fusion under either identifier it ships with: its own installer's and
+    /// the Mac App Store's.
+    static let fusionBundles = ["com.autodesk.fusion360", "com.autodesk.mas.fusion360"]
+
+    private static var found: [String: NSImage?] = [:]
+
+    /// The icon of the app behind a CAD, or nil when there is none to show.
+    /// Looked up once: finding an app by its identifier is not free and the
+    /// title bar redraws often.
+    static func appIcon(_ id: String) -> NSImage? {
+        if let known = found[id] { return known }
+        var image: NSImage?
+        if id == "fusion", let url = fusionBundles.lazy.compactMap({
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+            image = NSWorkspace.shared.icon(forFile: url.path)
+        }
+        found[id] = .some(image)
+        return image
+    }
+}
+
+/// The mark beside "Athena CAD": an Ionic column, its capital curling into a
+/// volute at each end over four flutes.
+///
+/// Drawn, not loaded. The app's only bundled picture (`Clouds.jpg`) exists
+/// only inside the built `.app`, and a title-bar icon has to be there when
+/// the app is run bare and in the tests too. As a drawing it is also sharp at
+/// 16 pt and at any other size, and as a template it follows the text colour.
+///
+/// The numbers are the artwork's own, measured off the picture it was given
+/// as (361 x 289 units); `CADTests` draws this at that size and compares it
+/// with that picture, so the two cannot drift.
+enum AthenaCADGlyph {
+    /// The artwork's box, in its own units, y running DOWN.
+    static let box = CGSize(width: 361, height: 289)
+
+    /// The template image every view and menu row shows.
+    static let image: NSImage = {
+        let image = NSImage(size: box, flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            draw(in: context, rect: rect)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
+    /// Draw the mark in black, fitted into *rect* and centred, in a context
+    /// whose y runs down.
+    static func draw(in context: CGContext, rect: CGRect) {
+        let scale = min(rect.width / box.width, rect.height / box.height)
+        context.saveGState()
+        context.translateBy(x: rect.midX - box.width * scale / 2,
+                            y: rect.midY - box.height * scale / 2)
+        context.scaleBy(x: scale, y: scale)
+        context.setFillColor(.black)
+        context.setStrokeColor(.black)
+
+        // The slab across the top, between the two volutes.
+        context.fill(CGRect(x: 49, y: 0, width: 263, height: 26))
+
+        // The block under it, a little wider at its top edge.
+        let block = CGMutablePath()
+        block.move(to: CGPoint(x: 96, y: 50))
+        block.addLine(to: CGPoint(x: 265, y: 50))
+        block.addQuadCurve(to: CGPoint(x: 261, y: 58), control: CGPoint(x: 261.5, y: 52))
+        block.addLine(to: CGPoint(x: 261, y: 71))
+        block.addLine(to: CGPoint(x: 100, y: 71))
+        block.addLine(to: CGPoint(x: 100, y: 58))
+        block.addQuadCurve(to: CGPoint(x: 96, y: 50), control: CGPoint(x: 99.5, y: 52))
+        block.closeSubpath()
+        context.addPath(block)
+        context.fillPath()
+
+        // Four flutes: wide, narrow, narrow, wide.
+        for (x, width) in [(100.0, 31.0), (153, 17), (196, 19), (229, 32)] {
+            context.fill(CGRect(x: x, y: 95, width: width, height: 194))
+        }
+
+        // The volutes, each one line: out of the slab, round the corner, down
+        // the outside and curled back up inside to a rounded end. Drawn on
+        // the left and mirrored about the middle for the right.
+        func arc(_ centre: CGPoint, _ radius: CGFloat, from: CGFloat, to: CGFloat) -> [CGPoint] {
+            (0...48).map { step in
+                let angle = (from + (to - from) * CGFloat(step) / 48) * .pi / 180
+                // y runs down, so a growing angle turns clockwise on screen.
+                return CGPoint(x: centre.x + radius * cos(angle), y: centre.y + radius * sin(angle))
+            }
+        }
+        // The corner, from the slab's centre line down to the outer limb...
+        let corner = arc(CGPoint(x: 49, y: 49), 36, from: 270, to: 180)
+        // ...and the curl, from the limb round the bottom and back up.
+        let curl = arc(CGPoint(x: 38.5, y: 58), 25.25, from: 180, to: -10)
+        for mirrored in [false, true] {
+            let place = { (p: CGPoint) in mirrored ? CGPoint(x: box.width - p.x, y: p.y) : p }
+            context.setLineJoin(.round)
+            context.setLineCap(.butt)
+            context.setLineWidth(26)
+            context.addLines(between: (corner + [CGPoint(x: 13, y: 58)]).map(place))
+            context.strokePath()
+            context.setLineCap(.round)
+            context.setLineWidth(23)
+            context.addLines(between: curl.map(place))
+            context.strokePath()
+        }
+        context.restoreGState()
+    }
+
+    /// The mark as greyscale pixels at the artwork's own size, black on
+    /// white, one byte a pixel, top row first. What the test compares.
+    static func pixels() -> [UInt8] {
+        let width = Int(box.width), height = Int(box.height)
+        var bytes = [UInt8](repeating: 255, count: width * height)
+        bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            // A bitmap context's y runs up; turn it over so it runs down.
+            context.translateBy(x: 0, y: box.height)
+            context.scaleBy(x: 1, y: -1)
+            draw(in: context, rect: CGRect(origin: .zero, size: box))
+        }
+        return bytes
     }
 }
 

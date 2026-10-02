@@ -6,7 +6,7 @@ struct SettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Models", systemImage: "cpu") { ModelSettings() }
-            Tab("Fusion", systemImage: "cube") { FusionSettings() }
+            Tab("CAD", systemImage: "cube") { FusionSettings() }
         }
         .frame(width: 560, height: 400)
         .scenePadding()
@@ -48,7 +48,7 @@ private struct GeneralSettings: View {
                     Button { model.startBridge() } label: { Text("Restart Pipeline").font(baseFont) }
                 }
             } footer: {
-                Text("The pipeline runs from the project folder, and Fusion's add-in has to watch that same folder.")
+                Text("The pipeline runs from the project folder. When building in Fusion, its add-in has to watch that same folder.")
                     .foregroundStyle(.secondary)
             }
             Section {
@@ -116,6 +116,39 @@ private struct FusionSettings: View {
     var body: some View {
         Form {
             Section {
+                Picker("Build designs in", selection: model.cadSelection) {
+                    CADChoices(choices: model.cad.choices)
+                }
+                .disabled(!model.canChooseCAD)
+                if model.cad.isKernel || !model.cad.kernelFound {
+                    row("Athena's CAD is on this Mac", model.cad.kernelFound)
+                }
+                if !model.cad.kernelFound && !model.cad.hint.isEmpty {
+                    Text(model.cad.hint)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            } footer: {
+                Text(model.cad.isKernel
+                     ? "Athena builds the part itself and draws it in the conversation. Nothing else has to be open."
+                     : "Athena builds the part in Fusion, through its add-in.")
+                    .foregroundStyle(.secondary)
+            }
+            if !model.cad.isKernel {
+                fusionSections
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Point Fusion's add-in at this folder?", isPresented: $confirmInstall) {
+            Button("Install Add-in") { model.installAddin() }
+        } message: {
+            Text("This replaces the installed Athena Action Runner with the copy in \(model.root).")
+        }
+    }
+
+    @ViewBuilder private var fusionSections: some View {
+            Section {
                 row("Add-in installed", model.fusion.installed)
                 row("Watching this project folder", model.fusion.matches)
                 row("Fusion has answered", model.fusion.responded)
@@ -139,13 +172,6 @@ private struct FusionSettings: View {
                 Text("After installing, open Fusion and choose Utilities > Add-Ins, select Athena Action Runner, then Stop and Run.")
                     .foregroundStyle(.secondary)
             }
-        }
-        .formStyle(.grouped)
-        .confirmationDialog("Point Fusion's add-in at this folder?", isPresented: $confirmInstall) {
-            Button("Install Add-in") { model.installAddin() }
-        } message: {
-            Text("This replaces the installed Athena Action Runner with the copy in \(model.root).")
-        }
     }
 
     private func row(_ title: String, _ ok: Bool) -> some View {

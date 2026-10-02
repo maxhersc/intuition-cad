@@ -86,6 +86,7 @@ from pathlib import Path
 
 
 import budget as run_budget
+import backend
 import design_checks
 import fusion_actions
 import ledger
@@ -1330,7 +1331,16 @@ def _qa_block(qa: list[tuple[str, str]]) -> str:
 
 
 def _instructions(agent_name: str) -> str:
-    return agents.AGENTS[agent_name].INSTRUCTIONS
+    """The agent's standing instructions for the CAD this run builds in.
+
+    Only the two builders differ by backend: they are the agents that write
+    for the CAD, and a Fusion cheatsheet handed to a builder driving the
+    kernel is 60 KB teaching an API that is not there.
+    """
+    module = agents.AGENTS[agent_name]
+    if backend.is_kernel():
+        return getattr(module, "KERNEL_INSTRUCTIONS", module.INSTRUCTIONS)
+    return module.INSTRUCTIONS
 
 
 def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
@@ -1849,6 +1859,20 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
                 "document is measured here, so if the oversize is temporary, "
                 "carry on and re-read this after the boolean."
             )
+            # The first hinge built on Athena's own kernel (20261002_071405)
+            # was correct — three holes through the base, two through the
+            # lid — and was cut off again two steps later: the plan's envelope
+            # was the box alone, the knuckles stood 1.7 mm above it, and the
+            # paragraph above told the builder that something was too big.
+            if "hinge" in fusion_actions.focus_from_plan(ctx.plan):
+                act += (
+                    " THE OTHER INNOCENT CASE IS THIS PLAN'S [hinge]: its "
+                    "knuckles are part of both bodies, and they stand above "
+                    "the base's top and past the hinge face. If the hinge is "
+                    "built and that is the overshoot, the envelope left the "
+                    "knuckles out and the part is right. Do NOT trim a body "
+                    "back to the envelope: that cuts the hinge off."
+                )
         elif gross:
             act = (
                 "This is a factor of several, which no unbuilt feature can "
@@ -3194,7 +3218,9 @@ def check_addin_current() -> None:
     error here is left to `refresh_state` a moment later, which says something
     more useful about it than this function could.
     """
-    if not CHECK_ADDIN:
+    if not CHECK_ADDIN or backend.is_kernel():
+        # The kernel runs this checkout's own `kernel/`, loaded when the
+        # process starts: there is no second copy to be behind.
         return
     names = sorted(llm.FUSION_SCRIPT_GLOBALS)
     try:
@@ -3242,6 +3268,16 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
     if not FRESH_DOCUMENT:
         return ""
     leftovers = llm.document_leftovers(ctx.state)
+    if backend.is_kernel():
+        # The kernel has no startup document to inherit and no design intent
+        # to switch: a new design is one request, and it cannot fail to become
+        # the active one.
+        if not leftovers:
+            return ""
+        llm.send_request_to_fusion("new_document")
+        ctx.refresh_state()
+        return (f"Started a new design: the open one already held "
+                f"{', '.join(leftovers)}.")
     if not leftovers:
         # EMPTY IS NOT THE SAME AS USABLE. Fusion 2705 opens its startup document
         # with Part intent, which refuses a second component, and a run that found
@@ -5917,6 +5953,17 @@ def try_parametric_edit(request: str,
         emit("note", text=f"Not a one-parameter change: {edit.reason}.")
         return None
 
+    if backend.is_kernel():
+        # Said BEFORE a run is announced. Athena's own CAD models directly: a
+        # parameter is a recorded number and no solid is recomputed from it,
+        # so setting one changes nothing (CAD_BACKEND.md, decision 5). Left to
+        # fall through, this announced a run, failed preflight on a script
+        # written for Fusion, and the full pipeline then announced a second.
+        emit("note", text=f"{edit.why}. Athena's own CAD cannot change one "
+                          f"parameter and recompute the part yet, so the part "
+                          f"is being rebuilt with {edit.name} = {edit.new}.")
+        return None
+
     emit("pipeline_start", brief=request)
     _stage_banner("Editing parameter", "harness")
     emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} "
@@ -6110,6 +6157,16 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
         raise
     except PipelineCancelled as exc:
         _write_outcome(run_dir, ctx, "cancelled", error=str(exc))
+        _close_session(session, ctx, run_dir, "cancelled")
+        raise
+    except KeyboardInterrupt:
+        # Ctrl-C in the plain REPL, which is how an unattended run is driven
+        # and how it is stopped. It is not an Exception, so it went past
+        # every arm here: 20261002_095255 built a hinged box, was interrupted
+        # two hours in, printed "Stopped.", and left no summary and no ledger
+        # row. A stop is a stop whichever key delivered it.
+        _write_outcome(run_dir, ctx, "cancelled",
+                       error="interrupted from the keyboard")
         _close_session(session, ctx, run_dir, "cancelled")
         raise
     except Exception as exc:    # noqa: BLE001 — recorded, then re-raised as-is

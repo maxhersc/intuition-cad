@@ -47,6 +47,9 @@ these from `llm.py`; don't duplicate them.
 | `python pipeline.py [--demo] [-v]` | The same pipeline in the terminal (`tui.py`). |
 | `python llm.py` | Original single-agent loop (`/design ...`) |
 
+`/cad` chooses the CAD a design is built in (Athena's own, or Fusion); the Mac
+app has the same choice in its window's top right corner. See **The Mac app** below.
+
 `/cloud` and `/local` inside the app switch where the models run — NVIDIA, or
 `qwen2.5-coder:7b` on Ollama. See **The models can run on this machine** below;
 it is the same `openai` client against an OpenAI-compatible `/v1`, not a second
@@ -125,8 +128,106 @@ Two gotchas that bite constantly:
   `--dry-run` to see what it would change first; it reports the checkout an
   existing install points at, and warns when the path it found is only a guess.
 
+## The CAD kernel — Fusion's replacement, behind `AI_CAD_BACKEND=kernel`
+
+Athena is moving off Fusion 360. `CAD_BACKEND.md` is the design note: why
+FreeCAD, why the kernel is hidden inside Athena, how Athena stays closed
+source, what the spike measured, and (section 10) what is built and what is
+not verified. Read it before touching anything under `kernel/`.
+
+With `AI_CAD_BACKEND=kernel` the same pipeline builds in a headless
+FreeCAD 1.1 that Athena starts itself. Fusion is still the default. Nothing
+has to be opened or installed into: `llm.ensure_fusion_ready()` starts the
+process, and every bridge function (`run_script_in_fusion`,
+`get_fusion_state`, `api_lookup`) is routed to it by `backend.is_kernel()`.
+
+Three contracts are held fixed, which is why everything above the bridge runs
+unchanged: the bridge protocol (execute_script / get_state / revert and the
+response keys), the state dict (the keys the Fusion add-in exported), and the
+catalog (action ids, slots and planner notes). `design_checks.py`,
+`revise.py`, `session.py`, `ledger.py`, `lessons.py`, `budget.py` and
+`research.py` have no backend in them at all.
+
+What is different underneath, and each of these is load-bearing:
+
+- **There is one copy.** The code the kernel runs is `kernel/` in this
+  checkout, loaded when the process starts. No installed add-in to go stale,
+  no module kept in memory, no checkout to be pointed at. Restarting the
+  kernel is the whole of "reinstall".
+- **An action is a function, not a script template.** On the kernel
+  `fusion_actions.render` returns ONE call, `ops.<id>(slot=literal, ...)`,
+  into `kernel/athena_kernel/ops.py`. The outcome guards live there as real
+  code, executed against the real kernel on every run of the suite. The
+  Fusion templates are untouched and still what Fusion gets.
+- **Direct modelling.** Each body is one named solid; an operation replaces
+  its shape. There is no feature tree, so there are no sketches left behind:
+  `state["sketches"]` is always `[]`, and the two checks that read sketches
+  (`_sketch_debris_findings`, `_consumed_gear_findings`) are silent on the
+  kernel. `timeline` is the kernel's own operation log.
+- **A script either happens or it does not.** Each one runs in a
+  transaction, and a raise aborts it, so a refused operation changes nothing
+  at all. That is why the kernel preflight refuses an `except` that swallows
+  a failed operation: the first live run did exactly that and recorded two
+  failed fillets as a success.
+- **Athena owns the kinematics.** A joint is a record; a pose is computed by
+  turning or sliding the moving part about its stated axis; a link by its
+  ratio; a collision by a boolean. The part named first moves, and a
+  positive value turns it right-handed about the axis. That is a definition,
+  so the "which part did Fusion turn" history above cannot repeat. Gear links
+  are still DRIVEN and measured, because the definition says nothing about
+  whether the teeth were placed to mesh.
+- **Three silent failures are guarded because the spike measured them.** An
+  impossible shell returns the solid unchanged. An oversize fillet returns an
+  invalid solid. `Shape.BoundBox` is loose on curved faces, so every size is
+  read with `model.bbox` (`optimalBoundingBox`).
+- **A filed body is still reachable.** `make_component` is not a one-way door
+  here: operations find a body by name whether or not it is in a part. The
+  gate's filing-order findings still fire on a kernel plan, which costs a
+  replan and never a wrong part. Not yet changed.
+- **The kernel keeps its own settings.** It is started with
+  `FREECAD_USER_HOME` under Athena's support folder, so it neither reads nor
+  writes a FreeCAD the user has installed. It sets `DuplicateLabels`, because
+  a part is routinely named after the body filed in it and bodies and parts
+  are told apart by kind, never by label.
+- **Stdout belongs to the protocol**, the rule `gui_bridge.py` already
+  follows: the server keeps a duplicate of fd 1 and points fd 1 at stderr
+  before FreeCAD can print.
+- **A crash is recoverable.** The kernel saves the design after every script
+  that succeeded; if the process dies, the next request restarts it, reopens
+  that file, and answers with a failure that says the operation itself is
+  what stopped it.
+
+The tests that drive the real kernel are `test_kernel` (the bridge, the state
+and every single-body and assembly operation), `test_kernel_gears` (gears,
+double gears, links and trains) and `test_kernel_pipeline` (the real
+`run_builder` against the real kernel, with only the model scripted).
+`test_backend` covers the switch with a fake kernel. The first three print
+`SKIP` and pass when no kernel is installed, which is the ordinary case for a
+fresh clone. `tests/_kernel_harness.py` starts one kernel per module with its
+own settings folder.
+
+Two things worth knowing before running them. **They are slow when the Mac
+sleeps**: a run that takes 35 seconds of work took fifteen minutes with the
+lid closed, and every assertion still passed. Wrap long runs in
+`caffeinate -is`. And **a mutation run that is killed leaves its mutation in
+the file**: `kernel/athena_kernel/surface.py` was left with one in it while
+it was still untracked, so there was no git copy to compare against. Restore
+on a signal, and check the tree after any interrupted run.
+
 ## Layout
 
+- `backend.py` — which CAD a run builds in: `fusion` (the add-in) or
+  `kernel`. One function reads `AI_CAD_BACKEND` at call time, so a test or a
+  session can switch it. `choose()` is the switch both front ends use, and
+  `choices()` names the picker's rows.
+- `kernel_client.py` — Athena's side of the kernel: find it, start it, send a
+  request, restart it after a crash. No model and no Fusion.
+- `kernel/` — the code that runs INSIDE the kernel process (FreeCAD's own
+  Python, not Athena's): `server.py` (the request loop), `model.py` (bodies,
+  parts, history), `state.py` (the state dict), `ops.py`, `surface.py`,
+  `assembly.py` and `gears.py` (the catalog's operations), `mesh.py` and
+  `render.py` (triangles and the review pictures). See **The CAD kernel**
+  above.
 - `llm.py` — single-agent loop **+ shared infra** (IPC, state, NVIDIA client, logging,
   the multi-view review sheet)
 - `instructions.py` — the single-agent system prompt (Fusion API cheatsheet)
@@ -404,13 +505,58 @@ Five things are load-bearing:
   folder is among them, because a mismatch otherwise surfaces only as a 90 s
   timeout that reads like a dead add-in.
 
+**On Athena's own kernel the app draws the part itself.** There is no CAD
+window to look at, so after every `state` event the bridge asks the kernel
+for the design's triangles, moves the file into place whole
+(`latest_mesh.json`) and sends a `mesh` event. The app keeps its own copy per
+run and shows it as a part that can be turned (`gui/Sources/AthenaApp/
+PartView.swift`, SceneKit), from the same direction and in the same colours
+as the review pictures: `mesh.colours` in the kernel is the one colour rule
+both read. The onboarding's second card asks for Fusion only when Fusion is
+the CAD in use.
+
+**The user chooses the CAD, and one function decides whether they may.**
+The picker is in the window's top right corner (`CADSwitcher`, in the look of
+Codex's "open in" control: the app in use by its icon, the others under a
+chevron), in the Design menu and in Settings > CAD; in the terminal it is `/cad`, `/cad athena` and
+`/cad fusion`. All of them end at `backend.choose`, which refuses a switch
+under a run (a run cannot move between CADs, and the ledger stamps one
+configuration), a word that names neither CAD, and Athena's own CAD on a
+machine that has none. Three things are load-bearing:
+
+- **The app's picker only ASKS.** The bridge answers a `backend` command
+  with a `cad` event (accepted or not), a `notice` when refused, and `ready`
+  again. The app moves its picker and remembers the choice only on an
+  accepted `cad` event, so a CAD that was refused is not sent again at the
+  next launch. `ready` cannot carry that: it says what is in force, not
+  whether anything asked.
+- **The picker's rows come from the bridge** (`backend.choices()` in the
+  `ready` event's `cad.choices`), so the menu, Settings and the terminal
+  call each CAD the same thing. Athena's own CAD is listed even when it is
+  not on the machine, marked as missing.
+- **Each CAD wears an icon** (`CADIcon`). Fusion's is its own app icon,
+  found by bundle identifier. Athena's own CAD wears the column mark
+  (`AthenaCADGlyph`), which is DRAWN from numbers measured off the supplied
+  artwork rather than loaded: the app's bundled pictures exist only inside
+  the built `.app`, and the title bar needs the mark when run bare and in
+  tests. `CADTests` draws it at the artwork's size and requires 95% shared
+  ink with `athena-cad-glyph.png` (it measures 97.7%).
+- **With no choice made, `AI_CAD_BACKEND` stands.** The app sends a CAD at
+  start-up only when the user has picked one.
+
 The app's own logic is tested without a screen: `gui/Tests` replays
 `demo-run.jsonl` — a real bridge session recorded from the scripted demo —
-through `AppModel.apply`, the reducer every view reads. Run it with
-`swift test --build-system native` from `gui/` (the default build system
-refuses to code-sign the test bundle over the `com.apple.provenance` attribute
-macOS puts on the fixture). Regenerate the fixture when the event stream
-changes shape.
+through `AppModel.apply`, the reducer every view reads, and `PartTests` loads a real
+kernel mesh, builds the scene and DRAWS it off-screen, asserting on the
+pixels (the mug is there, its edges are inked, and it stands on its coaster
+rather than under it) and leaving the picture in the temp folder to be looked
+at. Run it with `gui/test.sh`. That is `swift test --build-system native`
+from `gui/` (the default build system refuses to code-sign the test bundle
+over the `com.apple.provenance` attribute macOS puts on the fixture), plus,
+on a machine with only the Command Line Tools, the search path for Apple's
+Testing framework: without it the tests fail to compile with "no such module
+'Testing'". Regenerate `demo-run.jsonl` when the event stream changes shape,
+and `part-mesh.json` when the mesh's does.
 
 ## The lead agent — the user talks to one agent about the design
 

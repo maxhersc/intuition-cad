@@ -1740,6 +1740,31 @@ check("an unreported opening is NOT read as sealed",
 check("  ...but D0 says the check could not run",
       "D0" in {f.code for f in check_geometry(
           plan(), state({"top_opening_mm2": None}))})
+# Two silences. None on every body is "asked, and the geometry gave no
+# answer" — a hinged box whose knuckles stand above its rim has no flat top to
+# measure an opening in (20261002_095255). A field that is not there at all
+# is a bridge too old to send it. Only the second is an add-in to reinstall.
+_none = [f.text for f in check_geometry(plan(), state({"top_opening_mm2": None}))
+         if f.code == "D0"]
+check("a measurement that came back None is NOT called a stale add-in",
+      len(_none) == 1 and "could not be measured" in _none[0]
+      and "install_action_runner_addin" not in _none[0]
+      and "not a stale bridge" in _none[0], _none)
+_gone = state()
+del _gone["bodies"][0]["top_opening_mm2"]
+_gone = [f.text for f in check_geometry(plan(), _gone) if f.code == "D0"]
+check("a measurement the state does not carry at all still is",
+      len(_gone) == 1 and "install_action_runner_addin" in _gone[0]
+      and "`top_opening_mm2`" in _gone[0], _gone)
+_both = state({"top_opening_mm2": None})
+del _both["bodies"][0]["disjoint_lumps"]
+_both = [f.text for f in check_geometry(plan(), _both) if f.code == "D0"]
+check("each kind of silence is reported under its own heading",
+      len(_both) == 2
+      and sum("install_action_runner_addin" in t for t in _both) == 1
+      and any("`disjoint_lumps`" in t and "install_action" in t for t in _both)
+      and any("`top_opening_mm2`" in t and "could not be measured" in t
+              for t in _both), _both)
 check("  ...and D0 stays quiet for a non-vessel, which never needed it",
       "D0" not in {f.code for f in check_geometry(
           plan("Coaster", (95, 95, 8)),
@@ -2081,8 +2106,12 @@ section("D0 — a check that could not run must not read as a clean pass")
 # calling those defects MEASURED. An observed run (20260727_125220) was built
 # through an add-in predating _is_planar, so it reported neither field: D4 and
 # D6 were inert for the whole build and nothing said so.
-blind = check_geometry(plan(), state({"bbox_fill": None,
-                                      "base_footprint_mm2": None}))
+# An old add-in does not send the fields AT ALL, which is what separates it
+# from a current bridge that asked and got no answer (None).
+_old_state = state()
+for _field in ("bbox_fill", "base_footprint_mm2"):
+    del _old_state["bodies"][0][_field]
+blind = check_geometry(plan(), _old_state)
 check("the missing measurements are reported", "D0" in {f.code for f in blind})
 check("  ...naming both checks that went unrun",
       "D4" in blind[0].text and "D6" in blind[0].text)

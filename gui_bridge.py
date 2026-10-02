@@ -31,14 +31,23 @@ Commands (app -> bridge), one object per line:
     {"cmd": "provider", "which": "cloud"|"local"}
     {"cmd": "set", "keep_awake": bool}
     {"cmd": "install_addin"}              -> points Fusion's add-in here
+    {"cmd": "backend", "which": "kernel"|"fusion"}
+                                          -> cad, then ready: which CAD the
+                                             next run builds in. A refusal
+                                             is a notice as well.
     {"cmd": "refresh"}                    -> ready, ledger again
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `project_export`, `finished`, `failed`, `provider`, `notice`. A `stage` event gains a
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `notice`. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
+
+ON ATHENA'S OWN KERNEL the app draws the part itself. Every `state` event is
+followed by a `mesh` event naming a file of triangles (`latest_mesh.json`),
+which the kernel wrote and this module moved into place whole, so the app
+never reads a half-written one.
 """
 
 from __future__ import annotations
@@ -67,9 +76,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import filepicker  # noqa: E402 — must follow _claim_stdout
+import backend  # noqa: E402 — must follow _claim_stdout
+import filepicker  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
+import kernel_client  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
@@ -83,6 +94,8 @@ SUMMARY_CHARS = 6000
 #: Ledger rows sent at startup. The sidebar lists them; older ones stay in
 #: `self_correction_logs/` where `python ledger.py` can still read them.
 LEDGER_ROWS = 60
+#: The triangles the app draws the part from, on Athena's own kernel.
+MESH_PATH = ROOT / "latest_mesh.json"
 #: A placeholder is a key someone was told to replace. Reading it as a key
 #: would let the app say "ready" and then fail every agent call.
 PLACEHOLDER_KEYS = {"", "nvapi-your-key-here"}
@@ -99,6 +112,7 @@ class Bridge:
         self.keep_awake = True
         self.keeper = keepawake.Keeper()
         self._timeline: int | None = None
+        self._mesh_version = 0
         #: The run folders this turn created, and the project folder (if any)
         #: their results are copied into once the turn is over.
         self._run_dirs: list[Path] = []
@@ -132,6 +146,37 @@ class Bridge:
         elif kind == "pause_answered":
             self.send("run_state", state="running", session=self.session)
         self.send(kind, **ev)
+        if kind == "state":
+            self.send_mesh()
+
+    def send_mesh(self) -> None:
+        """After a state: the triangles of the design as it now stands.
+
+        Only on Athena's own kernel, which can tessellate; Fusion's part is
+        seen in Fusion. The kernel writes the file under another name and it
+        is moved into place in one step, because the app reads it the moment
+        the event arrives. Best-effort: a view that could not be refreshed
+        must not end a run, so a failure is a notice and nothing more.
+        """
+        if not backend.is_kernel():
+            return
+        try:
+            scratch = MESH_PATH.with_suffix(".writing.json")
+            reply = llm.send_request_to_fusion("mesh", path=str(scratch),
+                                               timeout=60)
+            info = reply.get("mesh") or {}
+            if reply.get("status") != "success" or not scratch.exists():
+                return
+            os.replace(scratch, MESH_PATH)
+            self._mesh_version += 1
+            self.send("mesh", session=self.session, path=str(MESH_PATH),
+                      bodies=int(info.get("bodies") or 0),
+                      version=self._mesh_version)
+        except pipeline.PipelineCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the view is an enhancement
+            self.send("notice", session=self.session,
+                      text=f"The 3-D view could not be refreshed: {exc}")
 
     def _state(self, ev: dict) -> dict:
         """The part of a state a screen shows, plus the feature delta.
@@ -191,10 +236,26 @@ class Bridge:
                 "fusion_found": found, "watching": watching,
                 "matches": str(ROOT) in watching}
 
+    def cad_info(self) -> dict:
+        """Which CAD a run builds in, and whether Athena's own is there.
+
+        On the kernel there is nothing to open and nothing to install into,
+        so the only thing that can be missing is the kernel itself.
+        """
+        found = kernel_client.find_kernel()
+        # The picker's rows come from `backend.choices`: the app draws what
+        # it is sent, so a CAD is called the same thing in its menu, in
+        # Settings and by the terminal's `/cad`.
+        return {"backend": backend.name(), "kernel_found": found is not None,
+                "kernel": str(found) if found else None,
+                "hint": "" if found else kernel_client.install_hint(),
+                "choices": backend.choices()}
+
     def ready(self) -> None:
         self.send("ready", version=PROTOCOL_VERSION, root=str(ROOT),
                   python=sys.executable, provider=self.provider_info(),
                   key_ok=self.key_ok(), fusion=self.fusion_info(),
+                  cad=self.cad_info(),
                   keep_awake=self.keep_awake,
                   running=self.worker is not None, session=self.session)
 
@@ -350,6 +411,8 @@ class Bridge:
                 self.keep_awake = bool(cmd["keep_awake"])
         elif name == "install_addin":
             self.install_addin()
+        elif name == "backend":
+            self.switch_backend(str(cmd.get("which", "")))
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -397,6 +460,25 @@ class Bridge:
         else:
             self.send("notice", text=f"Unknown provider {which!r}.")
             return
+        self.ready()
+
+    def switch_backend(self, which: str) -> None:
+        """Choose the CAD the next run builds in.
+
+        `backend.choose` decides, and the terminal's `/cad` asks the same
+        function: refused mid-run, refused for a CAD it has never heard of,
+        and refused for Athena's own when there is none on the machine.
+        """
+        choice = backend.choose(which, running=self.worker is not None)
+        # `cad` is the answer to THIS request, which `ready` cannot be: the
+        # app remembers a choice only once it was accepted, and a status
+        # event says what is in force without saying whether anything asked.
+        self.send("cad", ok=choice.ok, backend=choice.backend,
+                  changed=choice.changed, message=choice.message)
+        if not choice.ok:
+            self.send("notice", text=choice.message)
+        # Answered with the status either way: the app redraws its picker
+        # from `cad.backend`, so a refusal has to put the picker back.
         self.ready()
 
     def install_addin(self) -> None:

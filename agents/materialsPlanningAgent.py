@@ -71,3 +71,28 @@ Example:
 
 Do NOT write Fusion code and do NOT change geometry — only choose the material.
 """
+
+
+#: The materials Athena's own kernel knows (`kernel/athena_kernel/ops.py`,
+#: MATERIALS). `tests/test_kernel_pipeline.py` holds every name here to one
+#: the kernel accepts, so the planner cannot be told to pick a material the
+#: next agent is then refused.
+KERNEL_MATERIALS = (
+    "PLA", "PETG", "ABS", "ASA", "nylon", "TPU", "resin", "polycarbonate",
+    "polypropylene", "acrylic", "aluminium", "steel", "stainless steel",
+    "brass", "copper", "bronze", "titanium", "oak", "walnut", "plywood",
+    "glass", "ceramic", "stoneware", "porcelain", "silicone", "rubber")
+
+_FUSION_PICK = """Pick ONE material, and prefer a name that exists in Fusion's material library
+so the next agent can apply it directly — e.g. "Aluminum", "ABS Plastic",
+"Steel, Mild", "Plastic - Glossy (Yellow)"."""
+assert _FUSION_PICK in INSTRUCTIONS
+
+# The same agent on Athena's own CAD kernel: only the list it picks from and
+# the closing line differ.
+KERNEL_INSTRUCTIONS = INSTRUCTIONS.replace(
+    _FUSION_PICK,
+    "Pick ONE material, by one of these names, so the next agent can apply "
+    "it directly:\n  " + ", ".join(KERNEL_MATERIALS) + "."
+).replace('"material": "Aluminum"', '"material": "aluminium"').replace(
+    "Do NOT write Fusion code", "Do NOT write code")
