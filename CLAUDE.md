@@ -534,6 +534,13 @@ machine that has none. Three things are load-bearing:
   `ready` event's `cad.choices`), so the menu, Settings and the terminal
   call each CAD the same thing. Athena's own CAD is listed even when it is
   not on the machine, marked as missing.
+- **Each CAD wears an icon** (`CADIcon`). Fusion's is its own app icon,
+  found by bundle identifier. Athena's own CAD wears the column mark
+  (`AthenaCADGlyph`), which is DRAWN from numbers measured off the supplied
+  artwork rather than loaded: the app's bundled pictures exist only inside
+  the built `.app`, and the title bar needs the mark when run bare and in
+  tests. `CADTests` draws it at the artwork's size and requires 95% shared
+  ink with `athena-cad-glyph.png` (it measures 97.7%).
 - **With no choice made, `AI_CAD_BACKEND` stands.** The app sends a CAD at
   start-up only when the user has picked one.
 

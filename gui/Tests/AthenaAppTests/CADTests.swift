@@ -107,9 +107,45 @@ struct CADTests {
         }
     }
 
-    @Test func aCADWithNoAppOnThisMacHasNoAppIcon() {
+    @Test func onlyFusionWearsAnAppsIcon() {
         #expect(CADIcon.appIcon("plasticine") == nil, "the symbol stands in")
-        #expect(CADIcon.appIcon("kernel") == nil,
-                "run outside the built app there is no Athena icon to show, only the system's generic one")
+        #expect(CADIcon.appIcon("kernel") == nil, "Athena's own CAD wears its mark, not an app's icon")
+    }
+
+    /// The mark beside "Athena CAD" is DRAWN from numbers, and this holds
+    /// the drawing to the picture it was measured from: the same pixels
+    /// inked, to within the soft edge of the original.
+    @Test func theAthenaCADMarkIsThePictureItWasDrawnFrom() throws {
+        let url = try #require(Bundle.module.url(forResource: "athena-cad-glyph", withExtension: "png"))
+        let picture = try #require(NSBitmapImageRep(data: try Data(contentsOf: url)))
+        let width = Int(AthenaCADGlyph.box.width), height = Int(AthenaCADGlyph.box.height)
+        #expect(picture.pixelsWide == width && picture.pixelsHigh == height)
+        let drawn = AthenaCADGlyph.pixels()
+        var both = 0, either = 0, inked = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let wanted = (picture.colorAt(x: x, y: y)?.whiteComponent ?? 1) < 0.5
+                let got = drawn[y * width + x] < 128
+                if got { inked += 1 }
+                if wanted && got { both += 1 }
+                if wanted || got { either += 1 }
+            }
+        }
+        #expect(inked > 20_000, "something was drawn at all: \(inked) pixels")
+        let overlap = Double(both) / Double(max(either, 1))
+        #expect(overlap > 0.95, "the drawing and the picture share \(overlap) of their ink")
+        #expect(AthenaCADGlyph.image.isTemplate, "a template, so it takes the text colour")
+
+        // Left to be looked at, beside the pictures of the switcher.
+        if let provider = CGDataProvider(data: Data(drawn) as CFData),
+           let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                               bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: false,
+                               intent: .defaultIntent),
+           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+            try? png.write(to: FileManager.default.temporaryDirectory
+                .appendingPathComponent("athena-cad-glyph-drawn.png"))
+        }
     }
 }
