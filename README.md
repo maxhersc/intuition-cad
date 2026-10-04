@@ -715,7 +715,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `OLLAMA_MODEL` | `qwen2.5-coder:7b` | The model `/local` switches to. Nothing needs setting to use `/local`; this only moves where it points. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama's OpenAI-compatible endpoint |
 | `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real — a link, a brand and model, or something the part must fit. See below. |
-| `AI_CAD_SEARCH_URL` | DuckDuckGo HTML | Search endpoint, `{q}` is the url-encoded query. Keyless by default. |
+| `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | Search endpoint, `{q}` is the url-encoded query. Keyless by default. Set it and only that endpoint is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch the product photo off the page and show it to the researcher. Needs Pillow; switches itself off without it. |
 | `AI_CAD_CHECK_ADDIN` | `1` | Check the **running** Fusion add-in before a run builds anything. Fusion holds a loaded module until the add-in is stopped and re-run, and a stale bridge fails as `NameError: poly` *and* silently drops two of the nine design checks. Costs one bridge round-trip; stops the run with the fix rather than warning. |

@@ -178,6 +178,14 @@ that describes only the part itself has left the article nowhere to go, and
 nothing downstream can see it: every measured check in this system looks at
 the part, never at what the part is for.
 
+A CASE IS SIZED BY THE DEVICE, AND A DEVICE IS NOT ITS CIRCUIT BOARD. A
+board's length and width are its footprint; its HEIGHT is the tallest thing
+on it (a connector stack, header pins, a cooler) plus whatever it stands on,
+and a case built round a bare 1.6 mm board is a case the device does not fit.
+Every connector the user plugs into sits on an edge and needs its own opening
+in the wall it faces, the connector's size plus clearance; a header pointing
+UP is reached through the lid, never through a side wall.
+
 ANYTHING THAT TURNS HAS AN AXIS, AND THE AXIS IS HALF THE FIT. Say which way
 it runs before choosing a sketch plane — "the roll turns about X" — because a
 rotating article sweeps a cylinder, its outer diameter across and its own

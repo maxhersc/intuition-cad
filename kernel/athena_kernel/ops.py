@@ -276,6 +276,100 @@ def shell_body(body_name, wall_mm, open_face):
 
 # ── finishing ───────────────────────────────────────────────────────────────
 
+#: (document, body) -> the solid before its first edge break, every break made
+#: since, and what the solid looked like after the last one. In memory only,
+#: and trusted only while the body still IS that last result: a script that
+#: was rolled back, a cut made since, a new document or a restarted kernel all
+#: fail the comparison, and the record is then dropped rather than used.
+_FINISHES = {}
+
+
+def _look(shape):
+    """Enough of a solid to tell whether it is still the one last recorded."""
+    box = shape.BoundBox
+    return (round(shape.Volume, 3), round(shape.Area, 3), len(shape.Faces),
+            len(shape.Edges), round(box.XMin, 3), round(box.YMin, 3),
+            round(box.ZMin, 3), round(box.XMax, 3), round(box.YMax, 3),
+            round(box.ZMax, 3))
+
+
+def _break(shape, kind, size, picked):
+    out = (shape.makeFillet(float(size), picked) if kind == "fillet"
+           else shape.makeChamfer(float(size), picked))
+    if out.isNull() or not out.isValid() or len(out.Solids) != 1:
+        raise KernelError("invalid solid")
+    return out
+
+
+def _corners_first(record, kind, size, where):
+    """The body with THIS pass made first and its earlier passes after it.
+
+    The kernel rounds a vertical corner before the loop it ends on and never
+    after. A plan asks for them in either order, and the only remedy used to
+    be the builder rebuilding the body by hand: 20261002_145745 deleted and
+    rebuilt its whole part four times over one fillet. The earlier passes are
+    re-picked on the new solid by their own `where`, so the result is what
+    the right order would have made. None when any pass fails.
+    """
+    shape = record["base"]
+    for kind_, size_, where_ in [(kind, size, where)] + record["passes"]:
+        picked, _ = helpers.pick_edges(shape, where_)
+        if not picked:
+            return None
+        try:
+            shape = _break(shape, kind_, size_, picked)
+        except Exception:
+            # An earlier pass may itself have skipped a loop it could not
+            # take; re-applying it skips the same loop.
+            saved = _loops_that_take(shape, kind_, size_, picked)
+            if saved is None:
+                return None
+            shape = saved[0]
+    return shape
+
+
+def _edge_loops(edges):
+    """*edges* grouped into runs that share end points."""
+    def ends(edge):
+        return {(round(v.Point.x, 4), round(v.Point.y, 4), round(v.Point.z, 4))
+                for v in edge.Vertexes}
+    groups = []
+    for edge in edges:
+        points, mine = ends(edge), [edge]
+        for group in [g for g in groups if g[0] & points]:
+            points |= group[0]
+            mine += group[1]
+            groups.remove(group)
+        groups.append((points, mine))
+    return [members for _points, members in groups]
+
+
+def _loops_that_take(shape, kind, size, picked):
+    """(result, skipped loops) with every loop that CAN be broken, broken.
+
+    A `where` selects by position, so "top" on a lid with a 0.3 mm label
+    recess is the lid's rim AND the recess's: the recess cannot take a 0.5 mm
+    round, and the whole pass used to fail for it. None when nothing can be
+    saved — a single loop, or no loop that works on its own.
+    """
+    loops = _edge_loops(picked)
+    if len(loops) < 2:
+        return None
+    good, bad = [], []
+    for loop in loops:
+        try:
+            _break(shape, kind, size, loop)
+            good.append(loop)
+        except Exception:
+            bad.append(loop)
+    if not good or not bad:
+        return None
+    try:
+        return _break(shape, kind, size, [e for loop in good for e in loop]), bad
+    except Exception:
+        return None
+
+
 def _finish(body_name, size, where, kind):
     """Shared body of fillet_edges and chamfer_edges."""
     word = "fillet" if kind == "fillet" else "chamfer"
@@ -291,35 +385,69 @@ def _finish(body_name, size, where, kind):
             f"{len(helpers._real_edges(shape))} edges in total")
     faces_before = len(shape.Faces)
     ext_before = _exts(shape)
+    key = (model.doc().Name, body_name)
+    record = _FINISHES.get(key)
+    if record is not None and record["after"] != _look(shape):
+        record = None
+    passes = (record["passes"] if record else []) + [(kind, float(size), where)]
+    base = record["base"] if record else shape
+    note = ""
     try:
-        result = (shape.makeFillet(float(size), picked) if kind == "fillet"
-                  else shape.makeChamfer(float(size), picked))
+        result = _break(shape, kind, size, picked)
     except Exception as exc:
+        result = None
         # Measured on FreeCAD 1.1.4: vertical corners round cleanly BEFORE the
         # base loop and fail after it, because each corner edge then ends on a
         # round the kernel cannot carry a second round across.
-        order = ""
-        if where in ("vertical", "outer_vertical") and any(
-                kind_ in str(e.get("entity_type", "")) and e.get("body") == body_name
-                for e in model.timeline() for kind_ in ("Fillet", "Chamfer")):
-            order = (f" {body_name!r} already has broken edges: the vertical "
-                     f"corners have to be done FIRST and the top or base "
-                     f"loop after them. Rebuild the body and break its edges "
-                     f"in that order.")
-        raise KernelError(
-            f"the kernel could not {word} {len(picked)} edges of "
-            f"{body_name!r} at {size} mm ({desc}): {str(exc)[:100]}.{order} "
-            f"Otherwise the {label} is too large for a face beside one of "
-            f"those edges — on a thin wall the two sides meet when it reaches "
-            f"half the wall. Use a smaller {label}, or narrow `where` "
-            f"(outer_vertical and bottom are the safest on a shelled body). "
-            f"Resending this cannot succeed") from None
-    if result.isNull() or not result.isValid() or len(result.Solids) != 1:
-        raise KernelError(
-            f"the {word} left {body_name!r} as an invalid solid: at {size} mm "
-            f"the {label} is larger than a face beside one of the "
-            f"{len(picked)} edges ({desc}). Use a smaller {label}, or narrow "
-            f"`where` — resending this cannot succeed")
+        if where in ("vertical", "outer_vertical") and record:
+            result = _corners_first(record, kind, size, where)
+            if result is not None:
+                passes = [(kind, float(size), where)] + record["passes"]
+                note = (f". Done FIRST, with the {len(record['passes'])} "
+                        f"earlier edge pass(es) on {body_name!r} re-applied "
+                        f"after it: the kernel rounds a corner before the "
+                        f"loop it ends on.")
+        if result is None:
+            saved = _loops_that_take(shape, kind, size, picked)
+            if saved is not None:
+                result, skipped = saved
+                left = sum(len(loop) for loop in skipped)
+                boxes = "; ".join(
+                    "x %.1f..%.1f y %.1f..%.1f z %.1f..%.1f" % (
+                        min(e.BoundBox.XMin for e in loop),
+                        max(e.BoundBox.XMax for e in loop),
+                        min(e.BoundBox.YMin for e in loop),
+                        max(e.BoundBox.YMax for e in loop),
+                        min(e.BoundBox.ZMin for e in loop),
+                        max(e.BoundBox.ZMax for e in loop))
+                    for loop in skipped[:3])
+                note = (f". LEFT SHARP: {left} of the {len(picked)} edges "
+                        f"could not take {size} mm and were skipped — the "
+                        f"loop(s) at {boxes}. A recess shallower than the "
+                        f"{label}, usually; break those at a smaller {label} "
+                        f"if they matter.")
+                picked = [e for e in picked
+                          if not any(e.isSame(s) for loop in skipped for s in loop)]
+        if result is None:
+            order = ""
+            if where in ("vertical", "outer_vertical") and any(
+                    kind_ in str(e.get("entity_type", ""))
+                    and e.get("body") == body_name
+                    for e in model.timeline() for kind_ in ("Fillet", "Chamfer")):
+                order = (f" {body_name!r} already has broken edges and the "
+                         f"kernel could not redo them in the order it needs "
+                         f"(vertical corners FIRST, then the top or base "
+                         f"loop) because the body has changed since. Leave "
+                         f"these corners sharp, or rebuild the body and "
+                         f"break its vertical corners before anything else.")
+            raise KernelError(
+                f"the kernel could not {word} {len(picked)} edges of "
+                f"{body_name!r} at {size} mm ({desc}): {str(exc)[:100]}.{order} "
+                f"Otherwise the {label} is too large for a face beside one of "
+                f"those edges — on a thin wall the two sides meet when it "
+                f"reaches half the wall. Use a smaller {label}, or narrow "
+                f"`where` (outer_vertical and bottom are the safest on a "
+                f"shelled body). Resending this cannot succeed") from None
     ext_after = _exts(result)
     for axis, b, a in zip("xyz", ext_before, ext_after):
         if a > b + 0.01:
@@ -335,13 +463,15 @@ def _finish(body_name, size, where, kind):
                 f"edges — resending this cannot succeed")
     faces_after = len(result.Faces)
     print(f"{done} {len(picked)} edges at {size} mm — {desc}; "
-          f"faces {faces_before} -> {faces_after}")
+          f"faces {faces_before} -> {faces_after}{note}")
     if faces_after <= faces_before:
         raise KernelError(
             f"the {word} added no faces, so nothing was changed: "
             f"{len(picked)} edges were selected at {size} mm and the count "
             f"stayed at {faces_before}")
     model.set_shape(obj, result)
+    _FINISHES[key] = {"base": base, "passes": passes,
+                      "after": _look(model.shape_of(obj))}
     if kind == "fillet":
         model.log("FilletFeature", body=body_name, radius_mm=float(size),
                   where=where)
@@ -1188,8 +1318,14 @@ _FACE_AXES = {"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
 
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
-                corner_r_mm=0.0):
-    """A blind pocket, rectangular or round, cut into a picked flat face."""
+                corner_r_mm=0.0, through="no"):
+    """A pocket cut into a picked flat face: blind, or THROUGH the wall there.
+
+    `through='yes'` is a window: a port cut-out, a header slot, a vent. It
+    must open exactly one passage, so a depth short of the wall is refused
+    and so is one that carries on through the wall opposite.
+    """
+    is_through = through == "yes"
     obj = model.get_body(body_name)
     solid = model.shape_of(obj)
     if shape == "rect" and not width_mm:
@@ -1251,21 +1387,37 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
             f"it is off the edge of it")
     genus_after = model.genus(result)
     print(f"holes through the part: {genus_before} -> {genus_after}")
-    if (isinstance(genus_before, int) and isinstance(genus_after, int)
-            and genus_after > genus_before):
+    counted = isinstance(genus_before, int) and isinstance(genus_after, int)
+    # A window is one new passage. Breaking into a SEALED cavity merges two
+    # shells instead of adding a handle, so that counts as the passage too.
+    opened = ((genus_after - genus_before)
+              + max(0, shells_before - len(result.Shells))) if counted else None
+    if is_through and counted and opened < 1:
+        raise KernelError(
+            f"the opening was meant to go THROUGH {body_name!r} and it "
+            f"opened no passage ({genus_before} -> {genus_after}): "
+            f"depth_mm {depth_mm} stops inside the material at "
+            f"({center_x_mm}, {center_y_mm}, {center_z_mm}). Make depth_mm "
+            f"at least the wall's thickness there")
+    if is_through and counted and opened > 1:
+        raise KernelError(
+            f"the opening went through {opened} walls of {body_name!r}, not "
+            f"one: depth_mm {depth_mm} carries it across the cavity and out "
+            f"of the far side. Make depth_mm the thickness of the one wall")
+    if not is_through and counted and genus_after > genus_before:
         raise KernelError(
             f"the pocket opened {genus_after - genus_before} new hole(s) "
             f"through {body_name!r} ({genus_before} -> {genus_after}) — it "
-            f"came out of the far side. A pocket is blind, and resending "
-            f"this cannot succeed: reduce depth_mm below the part's "
-            f"thickness, or — if the opening is meant to go through — make "
-            f"it `hole` if round, or its own `extrude_rectangle` body removed "
-            f"with `combine` operation cut")
+            f"came out of the far side. A pocket is blind unless it is sent "
+            f"with through='yes', and resending this cannot succeed: if the "
+            f"opening is MEANT to go through the wall (a port, a slot, a "
+            f"window), send the same call with through='yes'; otherwise "
+            f"reduce depth_mm below the part's thickness")
     if len(result.Solids) != 1:
         raise KernelError(
             f"the cut severed {body_name!r} into {len(result.Solids)} "
             f"pieces. The pocket is deeper than the material behind it")
-    if removed < 0.6 * want:
+    if not is_through and removed < 0.6 * want:
         raise KernelError(
             f"the pocket removed only {removed:.1f} mm3 of the {want:.1f} it "
             f"describes, so most of it is cutting air — it hangs off the "
@@ -1277,7 +1429,8 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
             f"shows on the outside. Check which face looks {face} at "
             f"({center_x_mm}, {center_y_mm}, {center_z_mm})")
     model.set_shape(obj, result)
-    model.log("PocketFeature", body=body_name, face=face)
+    model.log("PocketFeature", body=body_name, face=face,
+              through=is_through)
 
 
 def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,

@@ -2998,9 +2998,15 @@ if removed < 0.6 * expected:
     ),
     Action(
         id="slot_cut",
-        purpose="Cut an obround slot — a rounded rectangle — through a body or "
-                "to a depth. The adjustable-fixing hole.",
-        planner_note="A slot is what lets an assembly be ADJUSTED after it is "
+        purpose="Cut an obround slot — a rounded rectangle — DOWN through a "
+                "body or to a depth. The adjustable-fixing hole.",
+        planner_note="CUTS STRAIGHT DOWN FROM THE TOP, ALONG Z, and nowhere "
+                     "else: its centre is an X and a Y, and it has no height. "
+                     "A slot or window in a SIDE wall is [face_pocket] with "
+                     "`through`, on the face that wall looks out of — asked "
+                     "of this action it takes a notch out of the wall's top "
+                     "edge and is refused. "
+                     "A slot is what lets an assembly be ADJUSTED after it is "
                      "made: a bracket whose screw can slide, a mount with "
                      "travel in it. `hole` pins a position exactly; this one "
                      "leaves a run of them. State the OVERALL length (end to "
@@ -6230,8 +6236,8 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
     ),
     Action(
         id="face_pocket",
-        purpose="Cut a pocket or a round hole into a picked FACE of a body — "
-                "a side, an end, the underside, not only the top.",
+        purpose="Cut a pocket, or a window THROUGH a wall, into a picked "
+                "FACE of a body — a side, an end, the underside, the top.",
         planner_note="Every other cut in this catalog is sketched on a plane "
                      "square to Z and driven down, so a recess in the SIDE of "
                      "a part could not be expressed at all: a cable exit, a "
@@ -6242,12 +6248,15 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                      "coordinates; the action finds the face, converts the "
                      "point onto it and cuts INWARD. State a round shape for "
                      "anything a cable or a fastener passes into. A POCKET "
-                     "IS BLIND: a depth as deep as the part is thick is "
-                     "refused. An opening THROUGH a part is [hole] if round, "
-                     "or its own [extrude_rectangle] body removed with "
-                     "[combine] cut.",
-        expect="the body loses about the pocket's own volume, is still ONE "
-               "body, and gains no hole through it — a pocket is blind",
+                     "IS BLIND unless the step says THROUGH: a depth as deep "
+                     "as the part is thick is refused. A WINDOW THROUGH A "
+                     "WALL — a port cut-out, a header slot, a vent, an "
+                     "opening in a shelled box — is this action with "
+                     "`through` and a depth of that ONE wall's thickness; it "
+                     "is the only action that opens a side wall.",
+        expect="the body loses about the pocket's own volume and is still ONE "
+               "body; a blind pocket adds no hole through it and a through "
+               "one adds exactly one",
         tags=("cut",),
         slots=(
             Slot("body_name", "name", "the body to cut into"),
@@ -6272,6 +6281,10 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
             Slot("corner_r_mm", "coord",
                  "round the rectangle's four corners by this much, drawn into "
                  "the profile", required=False, default=0.0),
+            Slot("through", "enum",
+                 "yes: a window through the wall behind this face, and "
+                 "depth_mm is that wall's thickness. no: a blind pocket",
+                 choices=("yes", "no"), required=False, default="no"),
         ),
         template='''\
 import math
@@ -6283,6 +6296,7 @@ if body is None:
         f"no body named {body_name} in the root; it holds {{have}}. A body "
         f"already moved into a component cannot be reached from here")
 shape = {shape}
+_through = {through} == "yes"
 _w = {width_mm}
 if shape == "rect" and not _w:
     raise ValueError(
@@ -6437,27 +6451,45 @@ if removed <= 0:
         f"{center_z_mm}) is not on the {face} face of {body_name}, or it is "
         f"off the edge of it")
 genus_after = _genus_of(body)
+shells_after = _shells(body)
 print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
-if (isinstance(genus_before, int) and isinstance(genus_after, int)
-        and genus_after > genus_before):
+_counted = isinstance(genus_before, int) and isinstance(genus_after, int)
+# A WINDOW IS ONE NEW PASSAGE. Breaking into a sealed cavity merges two shells
+# instead of adding a handle, so that counts as the passage as well.
+_merged = (max(0, shells_before - shells_after)
+           if isinstance(shells_before, int) and isinstance(shells_after, int)
+           else 0)
+_opened = (genus_after - genus_before) + _merged if _counted else None
+if _through and _counted and _opened < 1:
+    raise ValueError(
+        f"the opening was meant to go THROUGH {body_name} and it opened no "
+        f"passage ({{genus_before}} -> {{genus_after}}): depth_mm {depth_mm} "
+        f"stops inside the material. Make depth_mm at least the wall's "
+        f"thickness there")
+if _through and _counted and _opened > 1:
+    raise ValueError(
+        f"the opening went through {{_opened}} walls of {body_name}, not one: "
+        f"depth_mm {depth_mm} carries it across the cavity and out of the far "
+        f"side. Make depth_mm the thickness of the one wall")
+if not _through and _counted and genus_after > genus_before:
     raise ValueError(
         f"the pocket opened {{genus_after - genus_before}} new hole(s) through "
         f"{body_name} ({{genus_before}} -> {{genus_after}}) — it came out of "
-        f"the far side. A pocket is blind, and resending this cannot "
-        f"succeed: reduce depth_mm below the part's thickness, or — if the "
-        f"opening is meant to go through — make it `hole` if round, or its "
-        f"own `extrude_rectangle` body removed with `combine` operation cut")
+        f"the far side. A pocket is blind unless it is sent with through "
+        f"'yes', and resending this cannot succeed: if the opening is MEANT "
+        f"to go through the wall (a port, a slot, a window), send the same "
+        f"call with through 'yes'; otherwise reduce depth_mm below the part's "
+        f"thickness")
 if root.bRepBodies.count != bodies_before:
     raise ValueError(
         f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "
         f"the cut severed {body_name} into pieces. The pocket is deeper than "
         f"the material behind it")
-if removed < 0.6 * expected:
+if not _through and removed < 0.6 * expected:
     raise ValueError(
         f"the pocket removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
         f"it describes, so most of it is cutting air — it hangs off the edge "
         f"of the {face} face. Shrink it or move it onto solid material")
-shells_after = _shells(body)
 if (isinstance(shells_before, int) and isinstance(shells_after, int)
         and shells_after > shells_before):
     raise ValueError(

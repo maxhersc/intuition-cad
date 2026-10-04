@@ -3966,6 +3966,91 @@ check("malformed input degrades to silence",
       design_checks._through_pocket_findings({"steps": 42}) == []
       and design_checks._through_pocket_findings(None) == []
       and design_checks._pocket_reach_findings(None) == [])
+check("  ...silent on a [face_pocket] that SAYS it goes through: the action allows it",
+      design_checks._through_pocket_findings(
+          {**_NOTCH, "steps": [_NOTCH["steps"][0],
+                               _NOTCH["steps"][1].replace(
+                                   "cut a rectangular pocket",
+                                   "cut a rectangular window THROUGH it,")]}) == [])
+
+section("a [slot_cut] cannot open a side wall — 20261002_145745")
+# The three plans that run's first gate saw, verbatim. `slot_cut` cuts down
+# along Z; its note never said so, and nothing arithmetic caught it either.
+_PI_PARAMS = [{"name": "wall_thickness", "value_mm": 2.0},
+              {"name": "external_width", "value_mm": 60.9},
+              {"name": "gpio_slot_width", "value_mm": 6.0}]
+_PI_SLOTS = [
+    "5. [slot_cut] Cut a through slot on the side face of 'Bottom' (face at Y "
+    "= -external_width/2): width slot_width, length slot_length, through=true, "
+    "centered at X=0, Z=external_height/2.",
+    "4. [slot_cut] Cut GPIO slot in 'Bottom': on outer face at Y = "
+    "-external_width/2, width gpio_slot_width, length gpio_slot_length, "
+    "through=true, centered at X=0, Z=(bottom_height + lid_height)/2.",
+]
+for _step in _PI_SLOTS:
+    _sr = design_checks._slot_reach_findings({"steps": [_step]})
+    check(f"blocked: {_step[:58]}…",
+          len(_sr) == 1 and _sr[0].blocking and "[face_pocket]" in _sr[0].text
+          and "`through`" in _sr[0].text, f"{_sr}")
+for _fine in (
+        "3. [slot_cut] Cut an adjustment slot through 'Plate', 20 long, 5 "
+        "wide, centred at X=10, Y=0.",
+        "3. [slot_cut] A blind slot 3 deep in the top of 'Rail', 4 mm from "
+        "its side wall, centered at X=0, Y=6.",
+        "3. [face_pocket] A window through the front face of 'Box', instead "
+        "of a [slot_cut], centered at X=0, Z=7.5.",
+        "3. Cut a slot on the side face of 'Box', centered at Z=5."):
+    check(f"silent: {_fine[:58]}…",
+          design_checks._slot_reach_findings({"steps": [_fine]}) == [])
+check("check_plan carries it, blocking",
+      any(f.blocking and "[slot_cut] cuts straight DOWN" in f.text
+          for f in check_plan({"steps": _PI_SLOTS[:1]})))
+check("  and malformed input degrades to silence",
+      design_checks._slot_reach_findings({"steps": 42}) == []
+      and design_checks._slot_reach_findings(None) == [])
+
+section("a blind [face_pocket] as deep as the shelled wall it is cut into")
+# The replan that followed: "[face_pocket] ... depth wall_thickness" on a body
+# step 3 had shelled at wall_thickness. A pocket is blind, so the action
+# refused it, three times across two builds.
+_SHELL = ("3. [shell_body] Shell 'BottomBase' with wall_thickness, removing "
+          "the top face -> solid 'Bottom'.")
+_WINDOW = ("4. [face_pocket] Cut GPIO slot in 'Bottom' on outer face at Y = "
+           "-external_width/2: length gpio_slot_length, width gpio_slot_width, "
+           "depth wall_thickness, centered at X=0, Y=-external_width/2, "
+           "Z=external_height/2.")
+_ww = design_checks._wall_window_findings(
+    {"parameters": _PI_PARAMS, "steps": [_SHELL, _WINDOW]})
+check("it is reported, with both numbers resolved through the table",
+      len(_ww) == 1 and "2 mm [face_pocket]" in _ww[0].text
+      and "shelled to a 2 mm wall" in _ww[0].text, f"{_ww}")
+check("  ADVISORY, and it names the fix: say THROUGH",
+      _ww and not _ww[0].blocking and "say THROUGH" in _ww[0].text)
+check("  silent once the step says it goes through",
+      design_checks._wall_window_findings(
+          {"parameters": _PI_PARAMS,
+           "steps": [_SHELL, _WINDOW.replace("Cut GPIO slot",
+                                             "Cut a window THROUGH")]}) == [])
+check("  silent for a recess shallower than the wall",
+      design_checks._wall_window_findings(
+          {"parameters": _PI_PARAMS + [{"name": "recess", "value_mm": 0.8}],
+           "steps": [_SHELL, _WINDOW.replace("depth wall_thickness",
+                                             "depth recess")]}) == [])
+check("  silent on a body nothing shelled",
+      design_checks._wall_window_findings(
+          {"parameters": _PI_PARAMS, "steps": [_WINDOW]}) == [])
+check("  silent on the top face, which is _through_pocket_findings' to judge",
+      design_checks._wall_window_findings(
+          {"parameters": _PI_PARAMS,
+           "steps": [_SHELL, _WINDOW.replace("on outer face at Y = "
+                                             "-external_width/2", "on the top "
+                                             "face")]}) == [])
+check("  check_plan carries it",
+      any("breaks into the cavity" in f.text for f in check_plan(
+          {"parameters": _PI_PARAMS, "steps": [_SHELL, _WINDOW]})))
+check("  and malformed input degrades to silence",
+      design_checks._wall_window_findings({"steps": 42, "parameters": 7}) == []
+      and design_checks._wall_window_findings(None) == [])
 
 
 section("[hinge] comes after the finishing pass, and D1 lets it")
@@ -4464,4 +4549,4 @@ check("  ...and on a max_y hinge it is silent, because it is correct there",
 
 
 
-raise SystemExit(report(min_checks=826))
+raise SystemExit(report(min_checks=846))

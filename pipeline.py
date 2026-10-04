@@ -76,6 +76,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 import contextlib
 import dataclasses
 import difflib
+import concurrent.futures
 import json
 import os
 import re
@@ -200,6 +201,9 @@ MAX_RESEARCH_STEPS     = 4
 # quietly answered — the rule `lookup_api` already follows, for its reason: a
 # cap that still answers describes nothing.
 MAX_RESEARCH_REQUESTS  = 2
+#: Search results the harness reads for the researcher, together, after a
+#: search. Three pages of about 8 KB are what one researcher prompt carries.
+RESEARCH_PREFETCH      = 3
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 #: How long the lead's pre-turn read of the document may take. That read is a
 #: convenience, not a stage: with the add-in stopped but its response file
@@ -512,6 +516,11 @@ class PipelineContext:
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
+    #: Every change the design reviewer has asked for in THIS run, across
+    #: every gate it ran. A gate after a builder bounce starts with no memory
+    #: of the one before it, and 20261002_145745's first gate asked for a
+    #: lip and groove that its second gate then asked to have removed.
+    gate_requests: list[str] = field(default_factory=list)
     # How the last build attempt ended. Read by the reviewers, and by the next
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
@@ -2051,6 +2060,24 @@ def _gate_history_block(previous_plan: dict | None,
     return "\n\n".join(lines)
 
 
+def _gate_earlier_block(earlier: list[str]) -> str:
+    """What this reviewer already asked for earlier in the run, and got.
+
+    Shown on the first round of a gate that is NOT the run's first: after the
+    builder sent a plan back, the planner rewrote it and the gate ran again
+    with nothing to say it had ever spoken. Bounded, because it is prompt.
+    """
+    if not earlier:
+        return ""
+    shown = earlier[-6:]
+    return (_hr("WHAT YOU ALREADY ASKED FOR IN THIS RUN — AND THE PLANNER DID")
+            + "\n" + "\n".join(f"  - {_clip(item, 260)}" for item in shown)
+            + "\n\nThose were your own requests about an earlier version of "
+              "this plan, and the planner made them. They are settled. Do NOT "
+              "ask for the opposite of one now — a feature you asked for is "
+              "moved or resized if it is wrong, never removed.")
+
+
 def _invented_action_note(issues: list[str]) -> list[str]:
     """The harness answering a review that asks for an action this system lacks.
 
@@ -2231,6 +2258,26 @@ def _research_task_block(targets: research.Targets,
         parts.append(research.UNTRUSTED_FRAME)
         for source in sources:
             parts.append("\n" + research.page_block(source))
+    stated = [(source, research.sizes_stated(source.text)) for source in sources
+              if source.ok]
+    stated = [(source, sizes) for source, sizes in stated if sizes]
+    if len(stated) > 1:
+        # THE ONE COMPARISON A READER OF SEVERAL PAGES HAS TO MAKE. A quote is
+        # checked against the page it came from and against nothing else, so
+        # a page that is simply wrong verifies perfectly.
+        parts.append(_hr("SIZES EACH PAGE STATES — DO THEY AGREE?"))
+        for source, sizes in stated:
+            parts.append(f"  {source.final_url or source.url}\n      "
+                         + "; ".join(sizes))
+        parts.append(
+            "\nThe harness pulled these out of the pages above; it has not "
+            "judged them. A page can be WRONG, and one listing several models "
+            "states several sizes. Before you report a size, find it on more "
+            "than one page, for THIS object by name. Where pages disagree, "
+            "report the size the more specific or the maker's page gives, and "
+            "say in `summary` that the sources disagree and which you "
+            "trusted. A size only one page states, against others, is not "
+            "worth reporting as fact.")
     if photo is not None and photo.ok:
         parts.append(_hr("THE PRODUCT PHOTO FROM THAT PAGE — SHOWN TO YOU AS AN IMAGE"))
         parts.append(
@@ -2362,6 +2409,19 @@ def _adopt_research_photo(ctx: PipelineContext, result: research.Research) -> No
     # provenance for a photo no stage can see.
     if shot is None or not Path(shot.path).exists() or ctx.ref_photo() is not None:
         return
+    # ONLY A PAGE THE USER LINKED IS A PICTURE OF THE THING TO MAKE. "Copy
+    # this vase <url>" is; a page the harness found by searching for "Raspberry
+    # Pi 5 dimensions" is a picture of what the case goes ROUND. Adopted as
+    # the reference it tells the planner and the gate "the part must read as
+    # THAT object" about a circuit board, and — because a reference photo
+    # moves both of those calls onto the vision model — has a 100 KB plan
+    # written by the smallest model in the run. Seen on the first live run
+    # after search was repaired, which is the first time a searched page ever
+    # supplied a photo. The researcher still sees the picture.
+    linked = set(research.targets(ctx.brief).urls)
+    linked |= {s.final_url for s in result.sources if s.url in linked}
+    if shot.page not in linked:
+        return
     ctx.reference_image = Path(shot.path)
     ctx.photo_is_researched = True
     emit("note", text=f"Using the product photo from {shot.page} as the reference.")
@@ -2417,14 +2477,63 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         emit("photo", url=shot.url, ok=shot.ok, error=shot.error,
              width=shot.width, height=shot.height)
 
+    #: What this pass is looking for, in words, so a long page is cut to the
+    #: lines about it rather than to its first 8,000 characters.
+    focus = " ".join([targets.question, *targets.subjects, *targets.unfamiliar,
+                      ctx.brief])
+
     def _fetch(url: str) -> None:
         if any(s.url == url or s.final_url == url for s in sources):
             return              # already read; re-reading buys nothing
-        source = research.fetch(url)
+        source = research.fetch(url, focus=focus)
         sources.append(source)
         emit("source", url=url, title=source.title, ok=source.ok,
              error=source.error, chars=len(source.text))
         _photo_from(source)
+
+    # A NETWORK THAT IS DOWN IS DOWN FOR EVERY PASS. 20261002_145745 made
+    # three research passes and each found the same certificate failure on
+    # its own, twelve researcher calls between them, for nothing. When the
+    # last attempts this process made all failed in transport, this pass
+    # costs no agent call and says why in one line.
+    offline = research.unreachable()
+    if offline:
+        result.skipped = (f"the web could not be reached from this machine "
+                          f"({offline[:160]}) — not tried again for this pass")
+        emit("note", text=f"Research skipped: the web is unreachable ({offline[:120]}).")
+        return result
+
+    def _search(query: str) -> None:
+        """Search, then READ the results — the harness, not the researcher.
+
+        A result is a title and a URL, and the researcher used to spend a
+        turn per page finding out which could be read. Run live on the Pi 5
+        brief after search itself was fixed, it picked a PDF, a 403 and a
+        page that timed out, and was out of turns with nothing. The top
+        results are fetched here, together, so the turn after a search has
+        pages in it. A PDF is skipped: the fetcher cannot read one.
+        """
+        results = research.search(query)
+        hits.append((query, results))
+        emit("note", detail=True, text=f"searched: {query}")
+        have = {s.url for s in sources} | {s.final_url for s in sources}
+        urls = [url for _title, url in results
+                if url not in have
+                and not url.lower().split("?")[0].endswith(".pdf")]
+        # A marketplace or an aggregator is read only when nothing else was
+        # found: see `research.WEAK_HOSTS` for the page that earned this.
+        urls = ([u for u in urls if not research.weak_source(u)]
+                or urls)[:RESEARCH_PREFETCH]
+        if not urls:
+            return
+        with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
+            fetched = list(pool.map(
+                lambda url: research.fetch(url, focus=focus), urls))
+        for source in fetched:
+            sources.append(source)
+            emit("source", url=source.url, title=source.title, ok=source.ok,
+                 error=source.error, chars=len(source.text))
+            _photo_from(source)
 
     # The link in the brief is fetched BEFORE the first agent call, so the
     # headline case — "copy this vase <url>" — costs exactly one call: the
@@ -2432,9 +2541,25 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     for url in targets.urls:
         raise_if_cancelled()
         _fetch(url)
+    # And with no link, the harness searches for the thing itself before the
+    # first call, for the same reason: a DIRECT QUESTION is searched as
+    # asked, a named product or an object class by its dimensions.
+    if not targets.urls:
+        named = (targets.subjects or targets.unfamiliar or [""])[0]
+        query = targets.question or (f"{named} dimensions mm" if named else "")
+        if query:
+            raise_if_cancelled()
+            _search(query)
 
     for turn in range(MAX_RESEARCH_STEPS):
         raise_if_cancelled()
+        offline = research.unreachable()
+        if offline and (sources or hits):
+            result.skipped = (f"the web could not be reached from this machine "
+                              f"({offline[:160]})")
+            emit("note", text=f"Research stopped: the web is unreachable "
+                              f"({offline[:120]}).")
+            break
         shot = next((p for p in photos if p.ok), None)
         prompt = (_instructions("researchAgent")
                   + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
@@ -2454,6 +2579,32 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         _thought(decision.get("thought", ""))
         tool = decision["tool"]
 
+        # A DIRECT QUESTION IS NOT GIVEN UP ON WITH RESULTS UNREAD. Someone
+        # asked for this figure by name — a stage that cannot proceed without
+        # it, or the lead on the user's behalf — and 20261002_145314's
+        # researcher answered on its first turn that it had "no time to
+        # search". The lead then asked the user. Refused once, when nothing
+        # readable is in hand and there is still somewhere to look: no search
+        # was made, or one returned results nobody has fetched. A search that
+        # came back EMPTY is an answer, and a skip after it is accepted.
+        nothing_found = tool == "skip" or (tool == "findings"
+                                           and not (decision.get("facts") or []))
+        tried = {s.url for s in sources} | {s.final_url for s in sources}
+        unread = [url for _query, results in hits for _title, url in results
+                  if url not in tried]
+        if (nothing_found and targets.question and not refusals
+                and not any(s.ok for s in sources) and (unread or not hits)
+                and turn < MAX_RESEARCH_STEPS - 1):
+            refusals.append(
+                "You were asked a direct question and gave up with nothing "
+                "read. " + ("The search results above include pages nobody "
+                            "has fetched: `fetch` one of them."
+                            if unread else "`search` for it first.")
+                + " Report that nothing was found only when there is nowhere "
+                  "left to look.")
+            emit("note", detail=True,
+                 text="gave up on a direct question with results unread — refused")
+            continue
         if tool == "findings":
             facts_in = decision.get("facts") or []
             # An unsourced fact is exactly the shape a RECALLED guess takes,
@@ -2467,20 +2618,36 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             # exempt, because the prompt itself already tells the agent a
             # search now would be thrown away, and refusing here would demand
             # an attempt nothing downstream can use.
-            if (_unsourced_facts(facts_in) and not sources and not hits
+            # ...and the same once when PAGES ARE IN HAND. The harness now
+            # searches and reads the top results before the first call, so
+            # "nothing was tried" is rarely true any more; what is true is
+            # that a fact recalled beside a page that may state it has not
+            # been looked for. One refusal, never two: a second unsourced
+            # answer is the researcher saying no page states it.
+            untried = not sources and not hits
+            unread = any(s.ok for s in sources) and not refusals
+            if (_unsourced_facts(facts_in) and (untried or unread)
                     and turn < MAX_RESEARCH_STEPS - 1):
                 refusals.append(
-                    "You reported at least one fact with no `source` before "
-                    "trying a single `fetch` or `search` this pass. Try one "
-                    "now — fall back to an honest RECALLED guess only if it "
-                    "comes back with nothing usable."
-                )
+                    ("You reported at least one fact with no `source` before "
+                     "trying a single `fetch` or `search` this pass. Try one "
+                     "now — fall back to an honest RECALLED guess only if it "
+                     "comes back with nothing usable.") if untried else
+                    ("You reported at least one fact with no `source`, and "
+                     "the pages above were fetched for you. Quote it from "
+                     "one of them, or search again; report it unsourced only "
+                     "if no page states it."))
                 emit("note", detail=True,
-                     text="findings refused — nothing fetched or searched yet")
+                     text="findings refused — " + (
+                         "nothing fetched or searched yet" if untried
+                         else "an unsourced fact beside fetched pages"))
                 continue
             result.subject = str(decision.get("subject") or "").strip()
             result.summary = str(decision.get("summary") or "").strip()
-            result.facts = research.verify(facts_in, sources, photos)
+            linked = tuple(targets.urls) + tuple(
+                s.final_url for s in sources if s.url in targets.urls)
+            result.facts = research.verify(facts_in, sources, photos,
+                                           trusted=linked)
             break
         if tool == "skip":
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
@@ -2489,9 +2656,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             _fetch(str(decision.get("url") or ""))
             continue
         if tool == "search":
-            query = str(decision.get("query") or "").strip()
-            hits.append((query, research.search(query)))
-            emit("note", detail=True, text=f"searched: {query}")
+            _search(str(decision.get("query") or "").strip())
             continue
         if tool == "pause":
             qa.append((decision["question"], ask_user(decision["question"])))
@@ -3026,6 +3191,7 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     previous_plan: dict | None = None
     previous_issues: list[str] = []
     previous_measured: list[str] = []
+    earlier_requests = list(ctx.gate_requests)
     # Every plan this gate has already judged, by its buildable substance. A set
     # rather than "the last one" so an A → B → A oscillation stops too: the
     # findings on a plan already seen are the findings already returned.
@@ -3066,6 +3232,7 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
                 + _plan_check_block(_findings)
                 + _gate_history_block(_prev_plan, _prev_issues,
                                       _prev_measured, _measured)
+                + ("" if _prev_plan else _gate_earlier_block(earlier_requests))
                 + (_hr("REFERENCE PHOTO") + "\n" + _photo_origin(ctx) + " The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
@@ -3126,12 +3293,10 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         passed = not issues and (bool(verdict.get("pass")) or bool(raised))
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
 
+        ctx.gate_requests += [i for i in issues if i not in measured]
         if passed or last:
             if not passed:
-                # Out of replans, but the findings still stand — hand them to
-                # the builder rather than dropping them on the floor.
-                ctx.design_notes = issues
-                emit("note", text="building anyway — design revision cap reached")
+                _fold_final_review(ctx, issues, findings, seen_substance, log)
             return verdict
 
         previous_plan, previous_issues = ctx.plan, issues
@@ -3168,6 +3333,51 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         seen_substance.add(substance)
 
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
+
+
+def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
+                       seen_substance: set[str], log) -> None:
+    """Out of review rounds with findings standing: put them INTO the plan.
+
+    They used to go to the builder as "UNRESOLVED DESIGN-REVIEW NOTES — APPLY
+    THESE AS YOU BUILD", beside a plan that said otherwise. The builder then
+    held two instructions for the same step and followed both, one after the
+    other: 20261002_145745 cut the lid's grooves where the plan put them,
+    deleted the lid, cut them where the notes put them, and rebuilt that lid
+    three times; its second build applied a note asking for one more fillet
+    in an order the kernel cannot do, and tore the whole part down four times
+    over it. The planner is the only agent that can act on a finding about a
+    plan, so it gets one last pass and the builder gets ONE artifact.
+
+    One planner call and NO further review: the arithmetic is re-run on the
+    result, and that is all. What still blocks goes to the builder as the
+    notes always did. Three ways it keeps the plan it had, each with the
+    notes exactly as before: the replan is unreadable, it changes nothing the
+    builder executes, or it fails a check the reviewed plan passed.
+    """
+    reviewed = ctx.plan
+    before = set(design_checks.blocking_texts(findings))
+
+    def keep(why: str) -> None:
+        ctx.plan = reviewed
+        ctx.design_notes = issues
+        emit("note", text=f"building anyway — design revision cap reached ({why})")
+
+    try:
+        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
+                   log=log, findings=findings)
+    except PipelineError as exc:
+        return keep(f"the last replan came back unreadable: {str(exc)[:100]}")
+    if _plan_substance(ctx.plan) in seen_substance:
+        return keep("the last replan changed no parameter, step or envelope")
+    after = design_checks.blocking_texts(design_checks.check_plan(
+        ctx.plan, ctx.requirements, brief=ctx.brief,
+        evidenced=ctx.has_reference_evidence()))
+    if set(after) - before:
+        return keep("the last replan failed a check the reviewed plan passed")
+    ctx.design_notes = after
+    emit("note", text="building the revised plan — the last review's "
+                      f"{len(issues)} point(s) were written into it")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -3403,18 +3613,65 @@ def _pieces_block(ctx: PipelineContext) -> str:
     )
 
 
-def _plan_step_of(decision: dict) -> dict:
+def _plan_step_of(decision: dict, ctx: PipelineContext | None = None) -> dict:
     """The `plan_step` a tool call carries, as the `extra` a step records.
 
     Empty when absent or unusable, so a builder that never labels anything
     records exactly the steps it always did. The type is already enforced by
     `_shape_violations`; this re-checks it because a step dict is also built
     by tests and replayed from older logs, which never crossed that boundary.
+
+    A number past the end of the plan is NOT a plan step. 20261002_145745's
+    builder labelled scripts 15, 18, 25, 38, 46 and 58 on a 14-step plan —
+    its own step count, not the plan's — and each one ticked nothing while
+    looking like a label. It is recorded as `bad_plan_step` instead, which
+    `_plan_block` turns into one line saying what the number means.
     """
     which = decision.get("plan_step")
-    if isinstance(which, int) and not isinstance(which, bool) and which >= 1:
-        return {"plan_step": which}
-    return {}
+    if not (isinstance(which, int) and not isinstance(which, bool) and which >= 1):
+        return {}
+    planned = _plan_steps_count(ctx)
+    if planned and which > planned:
+        return {"bad_plan_step": which}
+    return {"plan_step": which}
+
+
+def _plan_steps_count(ctx: PipelineContext | None) -> int:
+    plan = getattr(ctx, "plan", None)
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    return len(steps) if isinstance(steps, list) else 0
+
+
+def _infer_plan_step(ctx: PipelineContext, action_id: str, args: dict,
+                     taken: set[int]) -> int | None:
+    """The plan step an UNLABELLED catalog action is building, when certain enough.
+
+    A batch is one model call carrying several actions, and a builder labels
+    the call at most once: 20261002_145745's batches for plan steps 8-10 and
+    11-14 carried no label at all, so those steps stayed unticked, the tick
+    list told the builder they were unreached, and it built the lid three
+    times and then bounced a finished build back to the planner.
+
+    Read off the plan's own markers, never its prose: the first step not yet
+    claimed whose marker IS this action. A step that quotes body names must
+    quote the one this action works on, so a scratch `extrude_rectangle` for a
+    cutting tool does not tick the plan's "[extrude_rectangle] ... 'Lid'".
+    When either test fails nothing is inferred — an unticked step is a
+    weaker claim than a wrong tick.
+    """
+    planned = _step_strings((ctx.plan or {}).get("steps") or [])
+    named = {str(args.get(k)) for k in ("body_name", "target_body",
+                                        "component_name", "tool_body")
+             if args.get(k)}
+    claimed = taken
+    for index, step in enumerate(planned, 1):
+        if index in claimed or fusion_actions.step_action(step) != action_id:
+            continue
+        quoted = set(re.findall(r"'([^'\n]{1,60})'", step))
+        if quoted and named and not (named & quoted):
+            continue
+        return index
+    return None
 
 
 def _claimed_plan_steps(steps: list[dict]) -> dict[int, bool]:
@@ -3490,13 +3747,21 @@ def _plan_block(ctx: PipelineContext, phase: str,
         for i, s in enumerate(ctx.plan.get("steps", []), 1)
     )
     if claimed:
-        steps += ("\n\n[x] built, [!] tried and still failing, [ ] not reached. "
-                  "Ticked from the `plan_step` you sent with each script, so a "
-                  "step you never labelled shows as unreached whatever you "
-                  "built. Before `done`, every box is ticked or named in your "
+        steps += ("\n\n[x] built, [!] tried and still failing, [ ] no script "
+                  "was labelled with it. Ticked from the `plan_step` on each "
+                  "call, so [ ] is NOT evidence a step is unbuilt: before "
+                  "building anything again, read the state, and if what the "
+                  "step makes is there, it is built — do not build it twice. "
+                  "Before `done`, every step is built or named in your "
                   "summary as something you could not build — the summary is "
                   "what reaches the reviewer, and the last steps of a plan are "
                   "its finishing and its one considered detail.")
+    bad = sorted({s.get("bad_plan_step") for s in builder_steps or []
+                  if s.get("bad_plan_step")})
+    if bad:
+        steps += (f"\n\n`plan_step` {', '.join(map(str, bad))} is not a step of "
+                  f"this plan, which has {len(ctx.plan.get('steps', []))}. It is "
+                  f"the number in the list above, not your own count of calls.")
     intent = _design_intent_block(ctx)
     if intent:
         intent += ("\n\nThe geometry you build must deliver that intent, not just "
@@ -4470,6 +4735,117 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
     return _hr("HOW THE LAST BUILD ATTEMPT ENDED") + "\n" + "\n".join(lines)
 
 
+def _batch_plan_steps(ctx: PipelineContext, decision: dict,
+                      batch: list[tuple[str, dict]], labels: list[dict],
+                      steps: list[dict]) -> list[dict]:
+    """The plan-step record for each action of one call, in order.
+
+    An action's own `plan_step` wins. The CALL's label goes to the one action
+    whose marker matches that step (or to the only action there is) — a
+    batch labelled 5 that builds steps 5 to 8 used to tick step 5 four times
+    and 6, 7 and 8 never. Anything still unlabelled is inferred from the
+    plan's markers (`_infer_plan_step`) or left unlabelled.
+    """
+    taken = {i for i, ok in _claimed_plan_steps(steps).items() if ok}
+    planned = _step_strings((ctx.plan or {}).get("steps") or [])
+    turn = _plan_step_of(decision, ctx)
+    turn_step = turn.get("plan_step")
+    out: list[dict] = []
+    used: set[int] = set()
+    for (action_id, args), label in zip(batch, labels):
+        own = _plan_step_of(label, ctx) if label else {}
+        if own:
+            record = own
+        elif turn.get("bad_plan_step"):
+            record = dict(turn)
+        elif turn_step and turn_step not in used and (
+                len(batch) == 1 or (turn_step <= len(planned) and
+                                    fusion_actions.step_action(
+                                        planned[turn_step - 1]) == action_id)):
+            record = {"plan_step": turn_step}
+        else:
+            guess = _infer_plan_step(ctx, action_id, args, taken)
+            record = {"plan_step": guess, "plan_step_inferred": True} if guess else {}
+        if record.get("plan_step"):
+            taken.add(record["plan_step"])
+            used.add(record["plan_step"])
+        out.append(record)
+    # A call labelled with a step none of its actions is the marker of is
+    # building that step ANOTHER WAY (a slot cut as a block and a boolean).
+    # The label is the builder's own statement and goes on the action that
+    # finishes the work, so the step ticks only if the whole call succeeded.
+    if turn_step and turn_step not in used and out:
+        out[-1] = {"plan_step": turn_step}
+    return out
+
+
+def _resolve_slot_names(action, args: dict, ctx: PipelineContext) -> dict:
+    """A number slot given a PARAMETER'S NAME, given its value instead.
+
+    The plan states its steps in its parameters' names ("length
+    external_length, height bottom_height"), and the builder copies them:
+    20261002_145745 sent `"length_mm": "external_length"` three times, each a
+    refusal costing a model call. The value is read off the design's own
+    parameter table (falling back to the plan's), and simple arithmetic over
+    names is evaluated — through `design_checks._eval_coord`, which parses
+    and never evals. A name nobody declared is left for the slot check to
+    refuse, exactly as before.
+    """
+    table: dict[str, float] = {}
+    for source in ((ctx.plan or {}).get("parameters") or [],
+                   (ctx.state or {}).get("parameters") or []):
+        for param in source if isinstance(source, list) else []:
+            if isinstance(param, dict) and param.get("name") is not None:
+                value = param.get("value_mm")
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    table[design_checks._dim_name(str(param["name"]))] = float(value)
+    if not table:
+        return args
+    out = dict(args)
+    for slot in action.slots:
+        value = out.get(slot.name)
+        if slot.kind not in ("mm", "coord", "deg", "num") or not isinstance(value, str):
+            continue
+        try:
+            float(value)
+            continue
+        except ValueError:
+            pass
+        number = design_checks._eval_coord(value, table)
+        if number is not None:
+            out[slot.name] = round(number, 6)
+    return out
+
+
+def _unknown_action_refusal(steps: list[dict], missing: str, why: str) -> str:
+    """Why this `unknown_action` is answered instead of ending the build, or "".
+
+    Refused ONCE per build, and only once something has been built: on an
+    empty build the bounce costs nothing yet, and a second request after the
+    answer below is a builder that has weighed it and still means it.
+    """
+    if any(s.get("refused_bounce") for s in steps):
+        return ""
+    built = [s for s in _scripts(steps) if s.get("status") == "success"]
+    if not built:
+        return ""
+    exists = fusion_actions.get(missing) is not None
+    # UNDER `llm.ERROR_PREVIEW_CHARS`, because `_condense_error` cuts a long
+    # message from the FRONT — and the front is the part that says what
+    # happened. `test_actions` holds it to that.
+    return (
+        f"NOT SENT BACK YET. `{missing}` "
+        + ("EXISTS in the catalog; it cannot do what this step asks. "
+           if exists else "is not in the catalog. ")
+        + f"Sending the plan back throws away this build's {len(built)} "
+          "working script(s) for a replan, a review and a new build. If what "
+          "the step asks for is already in the design, built another way, it "
+          "is DONE. If not, build it with other actions or a run_script. "
+          "Then call `done`, naming anything you could not build. Send "
+          "unknown_action again only if the part cannot be finished unless "
+          "the planner changes the plan.")
+
+
 def run_builder(
     agent_name: str,
     ctx: PipelineContext,
@@ -4553,6 +4929,8 @@ def run_builder(
         logged = {"tool": "run_action", "thought": thought,
                   "action": action_id, "args": args}
         action = fusion_actions.get(action_id)
+        if action is not None and isinstance(args, dict):
+            args = _resolve_slot_names(action, args, ctx)
         if action is None:
             # A mistyped id is the builder's own error and is answered here
             # rather than bounced: the planner is not involved in a typo,
@@ -4949,6 +5327,22 @@ def run_builder(
             # different operation, so the build ends here and goes back to it.
             missing = str(decision.get("action") or "").strip()
             why = str(decision.get("why") or "").strip()
+            # ...EXCEPT THE FIRST TIME, ON A BUILD THAT HAS ALREADY BUILT
+            # SOMETHING. A bounce throws the build away and buys a replan, a
+            # gate and a new build — 57 minutes in 20261002_145745, whose
+            # builder bounced at its 39th step over `slot_cut`, which exists,
+            # for a slot it had already cut another way at step 17. A second
+            # `unknown_action` is honoured.
+            refusal = _unknown_action_refusal(steps, missing, why)
+            if refusal:
+                steps.append({"tool": "unknown_action", "thought": thought,
+                              "status": "failure", "error": refusal,
+                              "preflight": True, "refused_bounce": True})
+                emit("note", detail=True,
+                     text="unknown_action answered rather than obeyed — the "
+                          "build has already built most of the plan")
+                log(agent_name, decision, {"status": "refused", "error": refusal})
+                continue
             emit("note", text=f"plan needs an action this system lacks: {missing}")
             log(agent_name, decision, {"status": "unknown_action",
                                        "action": missing, "why": why})
@@ -4963,14 +5357,23 @@ def run_builder(
             # step of it is the cost this exists to remove.
             raw = decision.get("actions") or []
             batch: list[tuple[str, dict]] = []
+            labels: list[dict] = []
             problem = ""
+            # TOO MANY IS RUN AS FAR AS THE CAP, AND SAID SO. It used to be
+            # refused whole, and 20261002_145745 spent three model calls —
+            # minutes each — being told to send the first five, which is what
+            # it then did. Nothing is silent: the last element's record names
+            # every action that was not run, and the batch stops at a failure
+            # exactly as before.
+            unsent = []
+            if isinstance(raw, list) and len(raw) > MAX_ACTIONS_PER_TURN:
+                unsent = [str((item or {}).get("action") or "?")
+                          if isinstance(item, dict) else "?"
+                          for item in raw[MAX_ACTIONS_PER_TURN:]]
+                raw = raw[:MAX_ACTIONS_PER_TURN]
             if not raw:
                 problem = ("`actions` was empty. Send the actions to run, in "
                            "order, or call `done` if the build is finished.")
-            elif len(raw) > MAX_ACTIONS_PER_TURN:
-                problem = (f"{len(raw)} actions is more than the "
-                           f"{MAX_ACTIONS_PER_TURN} one call may run. Send the "
-                           f"first {MAX_ACTIONS_PER_TURN} and the rest next.")
             elif len(raw) > max_steps - spent + 1:
                 # REFUSED RATHER THAN TRUNCATED. Running the first three of a
                 # four-action batch and saying nothing builds a part the agent
@@ -4998,7 +5401,13 @@ def run_builder(
                                f"slot names.")
                 if problem:
                     break
-                batch.append((action_id, args or {}))
+                args = dict(args or {})
+                # `plan_step` belongs on the call; a builder that wrote it into
+                # the slots meant the same thing (20261002_145745, step 114).
+                stray = args.pop("plan_step", None)
+                labels.append(item if "plan_step" in item
+                              else ({"plan_step": stray} if stray is not None else {}))
+                batch.append((action_id, args))
             if problem:
                 message = f"{llm.PREFLIGHT_BULLET}run_actions: {problem}"
                 steps.append({"tool": "run_actions", "thought": thought,
@@ -5028,6 +5437,7 @@ def run_builder(
 
             emit("note", detail=True,
                  text="actions " + ", ".join(a for a, _ in scripts))
+            extras = _batch_plan_steps(ctx, decision, batch, labels, steps)
             attempted = 0
             for action_id, script in scripts:
                 attempted += 1
@@ -5043,11 +5453,15 @@ def run_builder(
                 # signature and must not pick up a counter that changes each
                 # time the same failure recurs.
                 where = f"[action {attempted} of {len(scripts)}: {action_id}] "
+                if unsent and attempted == len(scripts):
+                    where += (f"(NOT RUN — only {MAX_ACTIONS_PER_TURN} actions "
+                              f"run per call: {', '.join(unsent)}; send those "
+                              f"next) ")
                 if not _execute(script, {**decision, "action": action_id,
                                          "script": script}, where + thought,
                                 {"action": action_id, "batch_index": attempted,
                                  "batch_size": len(scripts),
-                                 **_plan_step_of(decision)}):
+                                 **extras[attempted - 1]}):
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
@@ -5056,8 +5470,11 @@ def run_builder(
             continue
 
         if tool == "run_action":
+            slots = decision.get("args")
+            if isinstance(slots, dict) and "plan_step" in slots:
+                slots = {k: v for k, v in slots.items() if k != "plan_step"}
             script = _render_action(str(decision.get("action") or "").strip(),
-                                    decision.get("args"), thought)
+                                    slots, thought)
             if script is None:
                 continue
             emit("note", detail=True, text="action "
@@ -5067,15 +5484,19 @@ def run_builder(
             # a formality for it — and must stay, because a template referring
             # to a body that does not exist is still a real failure.
             decision = {**decision, "script": script}
+            action_id = str(decision.get("action") or "").strip()
+            args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
+            label = ({"plan_step": args["plan_step"]} if "plan_step" in args
+                     and "plan_step" not in decision else decision)
             _execute(script, decision, thought,
-                     {"action": str(decision.get("action") or "").strip(),
-                      "batch_index": 1, "batch_size": 1,
-                      **_plan_step_of(decision)})
+                     {"action": action_id, "batch_index": 1, "batch_size": 1,
+                      **_batch_plan_steps(ctx, label, [(action_id, args)],
+                                          [{}], steps)[0]})
             continue
 
         # tool == "run_script"
         _execute(decision["script"], decision, thought,
-                 _plan_step_of(decision))
+                 _plan_step_of(decision, ctx))
 
     emit("build_capped", agent=agent_name, phase=phase, steps=len(steps))
     return _record_outcome(ctx, phase, "cap", steps, "")
@@ -5297,16 +5718,29 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
         if outcome is None or outcome.ended != "unknown_action":
             return
         missing = outcome.missing_action or "an unnamed action"
-        emit("note", text=f"replanning — the plan needs `{missing}`, "
-                          f"which this system cannot build")
+        # TWO DIFFERENT FACTS, and the message used to state the wrong one:
+        # "`slot_cut`, which is not one of the build actions this system has"
+        # about an action that is in the catalog and simply cuts along Z.
+        # The planner answered by swapping in another action that could not
+        # do it either.
+        exists = fusion_actions.get(missing) is not None
+        emit("note", text="replanning — " + (
+            f"`{missing}` cannot do what the plan asks of it" if exists else
+            f"the plan needs `{missing}`, which this system cannot build"))
         feedback = [
-            f"The geometry builder could not execute this plan: it asks for "
-            f"`{missing}`, which is not one of the build actions this system "
-            f"has. " + (f"The builder said: {outcome.missing_action_why} "
-                        if outcome.missing_action_why else "")
-            + "Re-plan that step using only the actions listed for you. If the "
-              "part genuinely cannot be made without that operation, say so in "
-              "design_intent rather than renaming it."
+            (f"The geometry builder could not build a step of this plan with "
+             f"`{missing}`. That action EXISTS, and cannot do what the step "
+             f"asks of it — read its entry in the catalog for which way it "
+             f"cuts and which faces it reaches. " if exists else
+             f"The geometry builder could not execute this plan: it asks for "
+             f"`{missing}`, which is not one of the build actions this system "
+             f"has. ")
+            + (f"The builder said: {outcome.missing_action_why} "
+               if outcome.missing_action_why else "")
+            + "Re-plan that step using only the actions listed for you, and "
+              "keep every other step as it is. If the part genuinely cannot "
+              "be made without that operation, say so in design_intent "
+              "rather than renaming it."
         ]
         raise_if_cancelled()
         ctx.stage = STAGES[2]
@@ -5316,6 +5750,17 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
         stage_design_gate(ctx, log)
         raise_if_cancelled()
         ctx.stage = STAGES[4]
+        # A NEW PLAN IS BUILT IN A CLEAN DOCUMENT, like every other entry that
+        # builds. The abandoned build's bodies and parts were left in place,
+        # so the next builder started step 1 of a new plan on top of them
+        # with an empty tick list: 20261002_145745's second build patched the
+        # first one's lid, and ended on "a part named 'BottomPart' already
+        # exists".
+        ctx.refresh_state()
+        note = start_in_clean_document(ctx)
+        if note:
+            emit("note", text=note)
+        emit("state", state=ctx.state, state_text=ctx.state_text)
         outcome = build_and_review("geometryAgent", ctx, "geometry", log)
 
     if outcome is not None and outcome.ended == "unknown_action":
@@ -6456,6 +6901,95 @@ LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
 MAX_LEAD_HISTORY = 8
 
 
+#: Questions the lead may put to the user before a design exists. The next
+#: question it tries to ask starts the design instead, from the user's words.
+#:
+#: 20261002_145745 is why. "make a case for a pi5" was answered with a
+#: question, and so was every answer after it — for the dimensions, the
+#: features, the wall, the board's size and the height — four questions and
+#: two failed lookups before anything started, while the user said "decide
+#: yourself" twice. Every one of those is a number the requirements stage
+#: derives or assumes and records where the user can change it.
+MAX_LEAD_QUESTIONS = 1
+
+#: A history entry the harness wrote for a run or an edit, not a reply.
+_RUN_ENTRY = ("[pipeline]", "[pipeline failed]", "[edit]")
+
+
+def _since_last_run(history: list[dict]) -> list[dict]:
+    """The conversation since the last run or edit — the request in progress."""
+    out: list[dict] = []
+    for turn in reversed(history or []):
+        if str(turn.get("assistant", "")).startswith(_RUN_ENTRY):
+            break
+        out.append(turn)
+    return list(reversed(out))
+
+
+def _lead_questions(history: list[dict]) -> int:
+    """How many replies since the last run asked the user something."""
+    return sum("?" in str(t.get("assistant", "")) for t in _since_last_run(history))
+
+
+def _user_request(history: list[dict], user_input: str) -> str:
+    """Everything the user has said since the last run, in their own words."""
+    said = [str(t.get("user", "")).strip() for t in _since_last_run(history)]
+    said.append((user_input or "").strip())
+    return "\n".join(line for line in said if line)
+
+
+_BRIEF_MEASUREMENT = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(?:mm|cm|m|in|inch(?:es)?|deg(?:rees)?|°|ml|l|g|kg)\b",
+    re.IGNORECASE)
+_ANY_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+def _invented_measurements(brief: str, sources: str) -> list[str]:
+    """Measurements in the lead's *brief* whose number appears nowhere in *sources*.
+
+    The lead is told not to add a dimension the user did not give, and that
+    was a rule only a model read. 20261002_145745's brief said "external
+    height of 15 mm" and "2 mm wall thickness"; the user had said neither, and
+    the spec then treated both as the user's — a case 15 mm tall for a board
+    whose connectors stand 16 mm off it. A number is matched by value, so the
+    user's "85.6 mm" may come back as "85.6mm" or "85.6 × 56.5 mm".
+    """
+    def value(text):
+        try:
+            return float(text.replace(",", "."))
+        except ValueError:
+            return None
+    known = {value(n) for n in _ANY_NUMBER.findall(sources or "")}
+    return [m.group(0) for m in _BRIEF_MEASUREMENT.finditer(brief or "")
+            if value(m.group(1)) not in known]
+
+
+def _lead_brief(brief: str, history: list[dict], user_input: str,
+                sess: "design_session.DesignSession") -> str:
+    """The brief a `start_design` actually runs on.
+
+    The lead's paraphrase, with the user's own words after it — every stage
+    downstream is told the brief IS their words (`_brief_block`), and on this
+    path it never was. When the paraphrase carries a measurement the user,
+    the notes and the verified research never stated, the user's words are
+    used alone: a paraphrase is where an invented number becomes the part.
+    """
+    said = _user_request(history, user_input)
+    found = sess.research if isinstance(sess.research, dict) else {}
+    facts = " ".join(str(f.get("value", "")) for f in (found.get("facts") or [])
+                     if isinstance(f, dict) and f.get("status") == research.VERIFIED)
+    sources = " ".join([said, " ".join(sess.note_texts()), facts,
+                        " ".join(str(t.get("user", "")) for t in history or [])])
+    invented = _invented_measurements(brief, sources)
+    if invented:
+        emit("note", text="Starting from your own words: the summary of them "
+                          f"added {', '.join(invented)}, which you did not say.")
+        return said
+    if not said or said.strip() == (brief or "").strip():
+        return brief
+    return f"{(brief or '').strip()}\n\nThe user's own words:\n{said}"
+
+
 @dataclass
 class LeadResult:
     """What one lead turn did: a reply to show, or a run that happened."""
@@ -6770,7 +7304,20 @@ def lead_turn(user_input: str, history: list[dict],
         _thought(decision.get("thought", ""))
 
         if tool == "chat":
-            return LeadResult("chat", decision.get("message", ""), tool="chat")
+            message = decision.get("message", "")
+            request = _user_request(history, user_input)
+            # THE SECOND QUESTION STARTS THE DESIGN. Enforced here because
+            # the prompt alone did not hold: see MAX_LEAD_QUESTIONS.
+            if ("?" in message and not sess.has_design()
+                    and _lead_questions(history) >= MAX_LEAD_QUESTIONS
+                    and reads_as_design_request(request)):
+                emit("note", text="Starting the design now. Anything you have "
+                                  "not said is worked out by the design "
+                                  "stages, and they list what they assumed.")
+                summary = run_pipeline(request, reference_image, session=sess)
+                return LeadResult("run", summary, tool="start_design",
+                                  fallback=True)
+            return LeadResult("chat", message, tool="chat")
 
         if tool in LEAD_CHEAP_TOOLS:
             if tool == "note":
@@ -6784,6 +7331,13 @@ def lead_turn(user_input: str, history: list[dict],
                     result = run_from(sess, "research", decision["question"])
                 except EntryRefused as exc:
                     result = f"REFUSED: {exc}"
+                if not result.startswith("VERIFIED"):
+                    # Said where the decision is made: 20261002_145703's lead
+                    # read "nothing found" and asked the user for the
+                    # board's dimensions.
+                    result += (" — Do not ask the user for this. Start the "
+                               "design: the requirements stage works from "
+                               "what is known and states what it assumed.")
             results.append((f"{tool} {json.dumps({k: v for k, v in decision.items() if k not in ('thought', 'tool')})}",
                              result))
             continue
@@ -6792,8 +7346,9 @@ def lead_turn(user_input: str, history: list[dict],
         # call; a refusal on an earlier call goes back to the lead.
         try:
             if tool == "start_design":
-                summary = run_pipeline(decision["brief"], reference_image,
-                                       session=sess)
+                summary = run_pipeline(
+                    _lead_brief(decision["brief"], history, user_input, sess),
+                    reference_image, session=sess)
             else:
                 stage = LEAD_RUN_TOOLS[tool]
                 build = decision.get("build", True)

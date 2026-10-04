@@ -179,6 +179,13 @@ A new `agents/leadAgent.py` and an `AGENT_TOOL_SPECS` entry:
   the result into history. The lead cannot chain three runs on one message,
   and a turn that is only chat costs one call, which is what triage costs
   today.
+- **One question before a design exists, then the run.** `MAX_LEAD_QUESTIONS`
+  (1). A second question, while the conversation reads as a request for a
+  part, is replaced by `run_pipeline` on the user's own words. And a
+  `start_design` brief stating a measurement the user never gave is replaced
+  by those words too (`_lead_brief`); a clean brief is kept with the user's
+  words after it. Both from run `20261002_145745`, whose lead asked four
+  questions on "make a case for a pi5" and then invented the case's height.
 - **What the lead cannot do, by construction.** Its only way into the harness
   is `run_from` / `run_pipeline`. There is no tool that writes `ctx.plan`,
   `ctx.requirements` or `design_notes`, sends a script, or skips the gate.
