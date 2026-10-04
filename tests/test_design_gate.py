@@ -108,8 +108,12 @@ pipeline.stage_design_gate(ctx, lambda *a, **k: None)
 section("approving with issues is treated as rework")
 check("pass-with-issues did not end the gate", CALLS.count("designReviewAgent") > 1,
       f"{CALLS.count('designReviewAgent')} gate calls")
-check("it forced replans up to the cap",
-      CALLS.count("designPlannerAgent") == pipeline.MAX_DESIGN_REVISIONS)
+# One planner call per revision, and ONE more after the final review: that
+# review's findings are written into the plan rather than handed to the
+# builder beside a plan that says otherwise. See the fold section below.
+check("it forced replans up to the cap, plus the one that folds the last review in",
+      CALLS.count("designPlannerAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
+      CALLS.count("designPlannerAgent"))
 check("the gate stopped at the cap, not forever",
       CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
 check("the replan prompt carried the ignored finding",
@@ -777,4 +781,105 @@ finally:
     pipeline.get_agent_decision = _saved
 check("  ...while a /stop during the replan still stops the run", _stopped)
 
-raise SystemExit(report(min_checks=106))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the last review's findings go INTO the plan — 20261002_145745")
+# ═══════════════════════════════════════════════════════════════════════════
+# They used to go to the builder as notes beside a plan that said otherwise.
+# That run's builder cut its lid's grooves where the plan put them, deleted
+# the lid, cut them where the notes put them, and rebuilt the lid three times;
+# its second build applied a note in an order the kernel cannot do and tore
+# the whole part down four times.
+_REJECT = {"thought": "no", "tool": "verdict", "pass": False,
+           "issues": ["The lid is created at Z=0, inside the base."]}
+_BASE = {k: PLAN[k] for k in ("design_intent", "parameters", "steps")}
+
+
+def _gate(planner_replies, reviewer=_REJECT, plan=_BASE):
+    """Run the real gate over scripted replans. Returns (ctx, call list)."""
+    SCRIPT["designPlannerAgent"] = planner_replies
+    SCRIPT["designReviewAgent"] = [reviewer]
+    CALLS.clear()
+    PROMPTS.clear()
+    c = pipeline.PipelineContext(brief="mug")
+    c.requirements = {"part": "mug"}
+    c.plan = json.loads(json.dumps(plan))
+    pipeline.stage_design_gate(c, lambda *a, **k: None)
+    return c, list(CALLS)
+
+
+_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 3)])
+check("the cap is still MAX_DESIGN_REVISIONS + 1 reviews",
+      _calls.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
+check("  and the final review is followed by one planner call, not a builder note",
+      _calls[-1] == "designPlannerAgent"
+      and _calls.count("designPlannerAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
+      _calls)
+check("  that call was shown the final review's finding",
+      "created at Z=0" in PROMPTS["designPlannerAgent"][-1])
+check("the builder gets the REVISED plan",
+      any(p.get("name") == "aux3" for p in _c.plan["parameters"]))
+check("  and no notes contradicting it", _c.design_notes == [], _c.design_notes)
+check("  with the gate recorded as having run on THAT plan",
+      _c.gated == pipeline._plan_substance(_c.plan))
+check("the builder's prompt has no review-notes heading at all",
+      "UNRESOLVED DESIGN-REVIEW NOTES" not in pipeline._plan_block(_c, "geometry"))
+
+_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 2)])
+check("a last replan that changed nothing keeps the reviewed plan AND its notes",
+      _c.design_notes == _REJECT["issues"]
+      and any(p.get("name") == "aux2" for p in _c.plan["parameters"]))
+
+#: BAD is the same mug with no finishing step and no shell: two blocking
+#: findings the reviewed plan did not have.
+_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(BAD, 3)])
+check("a last replan that FAILS a check the reviewed plan passed is not built",
+      any(p.get("name") == "aux2" for p in _c.plan["parameters"])
+      and not any(p.get("name") == "aux3" for p in _c.plan["parameters"]),
+      [p.get("name") for p in _c.plan["parameters"]])
+check("  and the notes travel with the plan that is", _c.design_notes == _REJECT["issues"])
+
+_c, _calls = _gate([vary(BAD, 1), vary(BAD, 2), vary(BAD, 3)], plan={
+    k: BAD[k] for k in ("design_intent", "parameters", "steps")})
+check("arithmetic that still blocks after the fold reaches the builder as it always did",
+      any("D1:" in n for n in _c.design_notes), _c.design_notes)
+
+section("the gate remembers what it asked for across a builder bounce")
+# 20261002_145745's first gate asked for a lip and groove to hold the lid on.
+# The builder then sent the plan back, the gate ran again with no memory of
+# itself, and its first verdict asked for the lips to be REMOVED.
+_c = pipeline.PipelineContext(brief="mug")
+_c.requirements = {"part": "mug"}
+_c.plan = json.loads(json.dumps(_BASE))
+SCRIPT["designPlannerAgent"] = [vary(PLAN, 4)]
+SCRIPT["designReviewAgent"] = [
+    {"thought": "no", "tool": "verdict", "pass": False,
+     "issues": ["No mating feature: add a lip and groove to locate the lid."]},
+    {"thought": "ok", "tool": "verdict", "pass": True, "issues": []}]
+CALLS.clear()
+PROMPTS.clear()
+pipeline.stage_design_gate(_c, lambda *a, **k: None)
+check("a reviewer's request is recorded on the run",
+      _c.gate_requests == ["No mating feature: add a lip and groove to locate the lid."])
+check("  and is not shown as 'earlier' inside the gate that made it",
+      all("WHAT YOU ALREADY ASKED FOR IN THIS RUN" not in p
+          for p in PROMPTS["designReviewAgent"]))
+SCRIPT["designReviewAgent"] = [{"thought": "ok", "tool": "verdict",
+                                "pass": True, "issues": []}]
+CALLS.clear()
+PROMPTS.clear()
+pipeline.stage_design_gate(_c, lambda *a, **k: None)
+_later = PROMPTS["designReviewAgent"][0]
+check("a LATER gate in the same run is shown it, and told not to reverse it",
+      "WHAT YOU ALREADY ASKED FOR IN THIS RUN" in _later
+      and "add a lip and groove" in _later
+      and "Do NOT ask for the opposite" in _later)
+check("a measured finding is the harness's, and is never recorded as the reviewer's request",
+      pipeline._gate_earlier_block([]) == "")
+check("the reviewer is told to report every defect at once, and to check the catalog",
+      "REPORT EVERY DEFECT YOU FIND, IN THIS ONE VERDICT"
+      in pipeline.agents.INSTRUCTIONS["designReviewAgent"]
+      and "EVERY ACTION DOES ONLY WHAT ITS CATALOG ENTRY SAYS"
+      in pipeline.agents.INSTRUCTIONS["designReviewAgent"])
+
+raise SystemExit(report(min_checks=122))

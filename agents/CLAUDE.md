@@ -250,6 +250,14 @@ the harness supplies it.
   escalations, the summary); `test_contracts` holds the lead's prompt to the
   harness claim by claim. Wire a new job in `pipeline.py` first; the prompt
   follows the harness, not the other way round. See `LEAD_AGENT.md`.
+  **It starts a design rather than interviewing for one.** Its prompt used to
+  say "when you are not sure what they want, ask", and on "make a case for a
+  pi5" it asked four questions in a row and then wrote two numbers the user
+  never gave into the brief. A message naming the object is a complete
+  request; a missing size is the requirements stage's to work out and record.
+  The harness holds it to that: one question before a design exists
+  (`MAX_LEAD_QUESTIONS`), and a brief carrying a measurement the user did not
+  state is replaced by the user's own words.
 - **`designPlannerAgent`** is the only agent that decides the part's actual
   design (form, proportions, feature order, finishing) rather than just its
   mechanics or manufacturability, so it gets the whole of `DESIGN_KNOWLEDGE`.

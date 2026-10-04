@@ -9,3 +9,9 @@ prompt_toolkit
 # pillow stitches the Fusion ortho views into one contact sheet for design
 # review. Without it, reviewers fall back to the single ISO render.
 pillow>=10.1
+# certifi is the CA bundle research.py verifies https with when Python's own
+# store is empty — which it is on a python.org macOS install until "Install
+# Certificates.command" has been run. It already arrives with openai (httpx
+# depends on it); without it the system bundle is used, and without either a
+# web lookup fails its certificate check and says so.
+certifi

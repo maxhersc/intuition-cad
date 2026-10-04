@@ -306,10 +306,59 @@ shelled_box()
 reply = ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, where='bottom')")
 check("bottom means the base PLANE: 4 edges, none of them vertical",
       "(4 of 24 edges)" in reply["stdout"], reply["stdout"])
+# THE KERNEL ROUNDS A CORNER BEFORE THE LOOP IT ENDS ON AND NEVER AFTER. A
+# plan asks for them in either order, and the refusal used to tell the builder
+# to rebuild the body: 20261002_145745 deleted and rebuilt its whole part four
+# times over it and ended with an empty document. The action now does the
+# reordering itself, from the solid it remembers from before the first pass.
+reply = ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, "
+           "where='outer_vertical')")
+check("base loop first, then corners, now BUILDS: the corners are done first",
+      reply["status"] == "success" and "Done FIRST" in reply["stdout"],
+      reply["stdout"] or reply["error"])
+late = body(reply["state"], "Box")
+shelled_box()
+ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, where='outer_vertical')")
+reply = ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, where='bottom')")
+right = body(reply["state"], "Box")
+check("  ...and the solid is the one the right order makes",
+      late["face_count"] == right["face_count"]
+      and abs(late["volume_cm3"] - right["volume_cm3"]) < 1e-4
+      and late.get("tangent_edges") == right.get("tangent_edges"),
+      (late["face_count"], right["face_count"], late["volume_cm3"],
+       right["volume_cm3"]))
+
+shelled_box()
+ok("ops.fillet_edges(body_name='Box', radius_mm=1.0, where='bottom')")
+ok("ops.hole(body_name='Box', center_x_mm=0, center_y_mm=0, dia_mm=5)")
 why = refused("ops.fillet_edges(body_name='Box', radius_mm=1.0, "
               "where='outer_vertical')")
-check("base loop first, then corners, is refused with the order to use",
-      "vertical corners have to be done FIRST" in why, why)
+check("a body CHANGED since its loop was rounded is not silently rewound",
+      "has changed since" in why and "cannot succeed" in why, why)
+state = K.request("get_state")["state"]
+check("  ...and the hole cut in between is still there",
+      body(state, "Box")["through_holes"] == 1, body(state, "Box"))
+
+# A `where` selects by position, so "top" on a lid with a shallow label recess
+# is the lid's rim AND the recess's. The recess cannot take the radius, and
+# the whole pass used to fail for it.
+fresh()
+ok("ops.extrude_rectangle(body_name='Lid', length_mm=90, width_mm=60, "
+   "height_mm=2, base_z_mm=13)")
+ok("ops.face_pocket(body_name='Lid', face='top', center_x_mm=0, center_y_mm=0, "
+   "center_z_mm=15, length_mm=20, width_mm=10, depth_mm=0.3)")
+reply = ok("ops.fillet_edges(body_name='Lid', radius_mm=0.5, where='top')")
+check("a loop that cannot take the radius is skipped, and the rest is rounded",
+      reply["status"] == "success" and "filleted 4 edges" in reply["stdout"],
+      reply["stdout"] or reply["error"])
+check("  ...and the action SAYS which loop it left sharp",
+      "LEFT SHARP: 4 of the 8 edges" in reply["stdout"]
+      and "x -10.0..10.0 y -5.0..5.0" in reply["stdout"], reply["stdout"])
+reply = ok("ops.fillet_edges(body_name='Lid', radius_mm=0.5, "
+           "where='outer_vertical')")
+check("  and the corners can still be rounded after it",
+      reply["status"] == "success" and "Done FIRST" in reply["stdout"],
+      reply["stdout"] or reply["error"])
 
 shelled_box()
 why = refused("ops.fillet_edges(body_name='Box', radius_mm=2.0, where='all')")
@@ -706,6 +755,45 @@ check("a round pocket with a width is refused",
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "
           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=5, "
           "depth_mm=3, shape='round')"))
+# A WINDOW THROUGH A WALL. Nothing in the catalog could open a side wall:
+# 20261002_145745 asked `slot_cut` (which cuts down, along Z) and then a blind
+# `face_pocket` (refused for coming out the far side) for a GPIO opening,
+# three refusals in all, before cutting it as a block and a boolean.
+shelled_box()
+window = ("ops.face_pocket(body_name='Box', face='front', center_x_mm=0, "
+          "center_y_mm=-30, center_z_mm=20, length_mm=40, width_mm=6, "
+          "depth_mm={depth}{extra})")
+why = refused(window.format(depth=3, extra=""))
+check("a blind pocket as deep as the wall is still refused",
+      "opened 1 new hole" in why, why)
+check("  ...and now says how to ask for a window", "through='yes'" in why, why)
+reply = ok(window.format(depth=3, extra=", through='yes'"))
+check("the same call with through='yes' opens the wall",
+      reply["status"] == "success"
+      and body(reply["state"], "Box")["through_holes"] == 1,
+      reply["stdout"] or reply["error"])
+check("  ...and the box is still one body with its top open",
+      len(reply["state"]["bodies"]) == 1
+      and body(reply["state"], "Box")["top_opening_mm2"] > 0)
+why = refused("ops.face_pocket(body_name='Box', face='back', center_x_mm=0, "
+              "center_y_mm=30, center_z_mm=20, length_mm=20, width_mm=6, "
+              "depth_mm=1, through='yes')")
+check("a through cut shallower than the wall is refused: it opened nothing",
+      "opened no passage" in why and "at least the wall" in why, why)
+why = refused("ops.face_pocket(body_name='Box', face='left', center_x_mm=-40, "
+              "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=6, "
+              "depth_mm=85, through='yes')")
+check("  and one that carries on through the wall opposite is refused too",
+      "through 2 walls" in why, why)
+reply = ok("ops.face_pocket(body_name='Box', face='right', center_x_mm=40, "
+           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=6, "
+           "depth_mm=6, through='yes')")
+check("  a depth past the wall and short of the far side is one window",
+      reply["status"] == "success"
+      and body(reply["state"], "Box")["through_holes"] == 2,
+      reply["stdout"] or reply["error"])
+
+block()
 ok("add_body('Drum', Part.makeCylinder(20, 30, V(100, 0, 0)))")
 check("a round side has no flat face to pocket",
       "no flat front face" in refused(

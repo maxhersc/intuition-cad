@@ -80,6 +80,10 @@ WHAT THE SPEC MUST COVER
                 "module_mm": 2}, lower level first. Gears are PART of a
                 design, never all of it: list the housing, lid, crank or
                 pointer beside them as the features they are.
+                A CASE FOR A DEVICE lists the device's outside size as a
+                constraint, its HEIGHT included (the tallest connector, not
+                the bare board), and each opening the user needs (a port, a
+                header, a vent) as a feature on the face it is reached from.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

@@ -58,19 +58,18 @@ No markdown fences, no prose before or after. "thought" is always required.
   action covers
     {"thought": "...", "tool": "run_script", "script": "sketch = root.sketches.add(root.xYConstructionPlane)"}
 
-  SAY WHICH PLAN STEP YOU ARE BUILDING. Every run_script, run_action and
-  run_actions may carry `"plan_step": N`, the step number in the APPROVED
-  BUILD PLAN this call is building. Optional, and nothing is rejected without
-  it — send it anyway:
+  SAY WHICH PLAN STEP YOU ARE BUILDING. Every run_script and run_action, and
+  EACH action inside run_actions, may carry `"plan_step": N` — the number of
+  the step in the APPROVED BUILD PLAN, never your own count of calls:
     {"thought": "...", "tool": "run_script", "plan_step": 3, "script": "..."}
+    {"action": "shell_body", "plan_step": 3, "args": {...}}
   It ticks the plan back to you every turn, so you can see what is left
   instead of reading it out of a history whose older scripts have been
-  elided. A step nothing ever claims is reported to the reviewers as
-  unreached, and that matters most at the END of a plan: the last steps are
-  the finishing pass and the one considered detail, and a part missing them
-  measures perfectly correct, so nothing else downstream can notice. A step
-  you tried and could not build is not one to hide — leave it unticked and
-  NAME it in your `done` summary.
+  elided. A step with no tick is one no call was labelled with — check the
+  state before building it again. The last steps of a plan are its finishing
+  pass and its one considered detail, and a part missing them measures
+  perfectly correct, so nothing downstream can notice. A step you tried and
+  could not build is not one to hide — NAME it in your `done` summary.
 
   Refresh the design state without running code
     {"thought": "...", "tool": "get_state"}
@@ -1208,8 +1207,8 @@ No markdown fences, no prose before or after. "thought" is always required.
   PREFERRED — perform one catalogued action, filling in its slots
     {"thought": "...", "tool": "run_action", "action": "shell_body",
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
-  A slot takes a NUMBER, never a parameter's name: read the value off the
-  Parameters line of the state ("wall_mm": 2, not "wall_mm": "wall").
+  A number slot takes a number. A parameter's name, or simple arithmetic
+  over names ("external_width/2"), is read off the parameter table for you.
 
   BEST — several catalogued actions in ONE call, run in the order given.
   Each one checks its own outcome and the run stops at the first that did
@@ -1223,21 +1222,23 @@ No markdown fences, no prose before or after. "thought" is always required.
         "wall_mm": 3.5, "open_face": "top"}}]}
 
   Say the plan needs an OPERATION this system cannot perform at all. This
-  ends the build and sends the plan back to the planner, which is the only
-  agent that can choose a different operation.
+  THROWS THE BUILD AWAY and sends the plan back to the planner, so it is for
+  the first steps of a build, not the last: when a step's action cannot do
+  what the step asks, build it another way and carry on.
     {"thought": "...", "tool": "unknown_action", "action": "emboss_text",
      "why": "step 4 asks for engraved text; nothing here can make it"}
 
   Run a Python script in the kernel — for a step no action covers
     {"thought": "...", "tool": "run_script", "script": "add_body('Peg', Part.makeCylinder(4, 20))"}
 
-  SAY WHICH PLAN STEP YOU ARE BUILDING. Every run_script, run_action and
-  run_actions may carry `"plan_step": N`, the step number in the APPROVED
-  BUILD PLAN this call is building. Optional — send it anyway:
+  SAY WHICH PLAN STEP YOU ARE BUILDING. Every run_script and run_action, and
+  EACH action inside run_actions, may carry `"plan_step": N` — the number of
+  the step in the APPROVED BUILD PLAN, never your own count of calls:
     {"thought": "...", "tool": "run_script", "plan_step": 3, "script": "..."}
-  It ticks the plan back to you every turn. A step nothing ever claims is
-  reported to the reviewers as unreached. A step you tried and could not
-  build is not one to hide — leave it unticked and NAME it in your `done`
+    {"action": "shell_body", "plan_step": 3, "args": {...}}
+  It ticks the plan back to you every turn. A step with no tick is one no
+  call was labelled with — check the state before building it again. A step
+  you tried and could not build is not one to hide: NAME it in your `done`
   summary.
 
   Refresh the design state without running code

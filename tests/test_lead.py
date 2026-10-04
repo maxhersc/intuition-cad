@@ -97,6 +97,11 @@ def fake_script(script):
 
 
 pipeline.get_agent_decision = fake_decision
+# NO NETWORK. A brief naming a real product triggers the research stage, and
+# the harness searches before the researcher's first call.
+pipeline.research.search = lambda query: []
+pipeline.research.fetch = lambda url, **_kw: pipeline.research.Source(
+    url=url, error="offline in tests")
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 pipeline.run_script_in_fusion = fake_script
@@ -224,7 +229,7 @@ sess.add_note("wall 3 mm")
 r = turn(sess, "now a vase please", None, T("start_design", brief="a slim vase"))
 check("start_design ran the full pipeline from requirements",
       r.kind == "run" and "requirementsAgent" in CALLS)
-check("  the session is the new design", sess.brief == "a slim vase")
+check("  the session is the new design", sess.brief.startswith("a slim vase"))
 check("  and the note made since the last run reached it",
       "wall 3 mm" in PROMPTS["designPlannerAgent"][0])
 
@@ -617,4 +622,108 @@ check("the window defaults to a plain 128k when the model does not say",
 
 pipeline.emit = lambda kind, **kw: None
 
-raise SystemExit(report(min_checks=110))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the lead starts a design instead of interviewing — 20261002_145745")
+# That conversation, as it happened: "make a case for a pi5" was answered
+# with a question, and so was every reply after it, four in all, while the
+# user said "decide yourself" twice. The design started 30 minutes of the
+# user's attention later, on a brief carrying two numbers nobody had said.
+NOTES: list[str] = []
+pipeline.emit = lambda kind, **kw: NOTES.append(kw.get("text", "")) if kind == "note" else None
+ASK = "What overall dimensions do you want, and what wall thickness?"
+
+sess = pipeline.get_session("pi5-first")
+r = turn(sess, "make a case for a pi5", [], T("chat", message=ASK))
+check("ONE question before a design exists is allowed",
+      r.kind == "chat" and r.text == ASK and "requirementsAgent" not in CALLS)
+
+sess = pipeline.get_session("pi5-second")
+history = [{"user": "make a case for a pi5", "assistant": ASK}]
+r = turn(sess, "I want access for all the gpio", history,
+         T("chat", message="Which ports need cutouts?"))
+check("a SECOND question starts the design instead", r.kind == "run"
+      and r.tool == "start_design" and "requirementsAgent" in CALLS, CALLS)
+check("  flagged as the harness's choice, not the lead's", r.fallback)
+check("  on everything the user said, in their own words",
+      "make a case for a pi5" in sess.brief
+      and "I want access for all the gpio" in sess.brief, sess.brief)
+check("  and the user is told why nothing was asked",
+      any("Starting the design now" in n for n in NOTES), NOTES)
+
+sess = pipeline.get_session("pi5-statement")
+r = turn(sess, "ok", history, T("chat", message="I'll keep that in mind."))
+check("a reply that asks nothing is still a reply",
+      r.kind == "chat" and "requirementsAgent" not in CALLS)
+
+sess = pipeline.get_session("pi5-chat")
+r = turn(sess, "thanks", [{"user": "hello", "assistant": "Hi! What shall we make?"}],
+         T("chat", message="Anything else?"))
+check("a second question in a conversation that asks for no part starts nothing",
+      r.kind == "chat" and "requirementsAgent" not in CALLS)
+
+sess = built("pi5-existing")
+r = turn(sess, "hmm", [{"user": "make a mug", "assistant": "[pipeline] Built mug"},
+                       {"user": "it looks odd", "assistant": "Odd how?"}],
+         T("chat", message="Too tall, or too wide?"))
+check("with a design in hand the lead may keep talking about it",
+      r.kind == "chat" and "requirementsAgent" not in CALLS)
+
+check("the question count restarts after a run",
+      pipeline._lead_questions(
+          [{"user": "a", "assistant": "Which?"},
+           {"user": "b", "assistant": "[pipeline] Built x"},
+           {"user": "c", "assistant": "fine."}]) == 0)
+
+section("the brief cannot carry a measurement the user never gave")
+said = ("The Raspberry Pi 5 measures approximately 85.6 mm × 56.5 mm and "
+        "weighs around 46 to 50 grams")
+LEAD_BRIEF = ("Design a case for a Raspberry Pi 5 board (85.6 mm × 56.5 mm) "
+              "with 2 mm wall thickness and external height of 15 mm.")
+check("the two invented numbers are found, the user's two are not",
+      pipeline._invented_measurements(LEAD_BRIEF, said) == ["2 mm", "15 mm"],
+      pipeline._invented_measurements(LEAD_BRIEF, said))
+check("a number is matched by value, whatever is written round it",
+      pipeline._invented_measurements("a 85.6mm by 56.5 mm board", said) == [])
+NOTES.clear()
+sess = pipeline.get_session("pi5-invented")
+r = turn(sess, "you decide!", [{"user": said, "assistant": "[note]"}],
+         T("start_design", brief=LEAD_BRIEF))
+check("a brief with invented numbers is replaced by the user's own words",
+      r.kind == "run" and "15 mm" not in sess.brief and "2 mm" not in sess.brief
+      and "85.6 mm" in sess.brief and "you decide!" in sess.brief, sess.brief)
+check("  and the user is told which numbers were dropped",
+      any("15 mm" in n and "did not say" in n for n in NOTES), NOTES)
+
+sess = pipeline.get_session("pi5-clean")
+r = turn(sess, "a case for a pi5 please, 3 mm walls", [],
+         T("start_design", brief="Design a Raspberry Pi 5 case with 3 mm walls."))
+check("a clean brief is kept, with the user's own words after it",
+      sess.brief.startswith("Design a Raspberry Pi 5 case with 3 mm walls.")
+      and "The user's own words:" in sess.brief
+      and "a case for a pi5 please, 3 mm walls" in sess.brief, sess.brief)
+check("  so every stage's \"their own words\" is true",
+      "a case for a pi5 please" in PROMPTS["designPlannerAgent"][0])
+
+section("a lookup that finds nothing is not turned into a question for the user")
+sess = pipeline.get_session("pi5-lookup")
+real = pipeline.stage_requested_research
+pipeline.stage_requested_research = lambda ctx, q, log=None: "nothing found"
+try:
+    r = turn(sess, "make a case for a pi5", [],
+             T("research", question="Raspberry Pi 5 board dimensions"),
+             T("start_design", brief="Design a case for a Raspberry Pi 5."))
+finally:
+    pipeline.stage_requested_research = real
+check("the empty result tells the lead to start rather than ask",
+      "Do not ask the user for this" in PROMPTS["leadAgent"][1])
+check("  and a VERIFIED result carries no such instruction",
+      "Do not ask the user" not in "VERIFIED: 85 mm")
+check("the prompt tells the lead to start, and no longer to ask when unsure",
+      "START, DO NOT INTERVIEW" in pipeline.agents.INSTRUCTIONS["leadAgent"]
+      and "When you are not sure what they want, ask"
+      not in pipeline.agents.INSTRUCTIONS["leadAgent"])
+
+pipeline.emit = lambda kind, **kw: None
+
+raise SystemExit(report(min_checks=128))

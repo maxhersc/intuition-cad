@@ -34,7 +34,8 @@ REQUIRED_IMPORTS = {"openai": "openai", "dotenv": "python-dotenv", "rich": "rich
 #: `test_review_sheet` and `test_tui_shell` SKIP when they are absent, which is
 #: a result rather than a problem. A runner that refused to start over either
 #: would assert the opposite of what those two modules exist to prove.
-OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit"}
+OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit",
+                    "certifi": "certifi"}
 
 
 def missing_dependencies() -> list[str]:

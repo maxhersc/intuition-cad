@@ -1074,8 +1074,20 @@ check("  ...and that it cuts only into the TOP face, routing the rest away",
       and "[face_pocket]" in _blocks.get("cut_pocket", "")
       and "lid rebate" not in _blocks.get("cut_pocket", ""))
 check("face_pocket's note says it is blind too, and how to cut through",
-      "BLIND" in _blocks.get("face_pocket", "")
-      and "[combine] cut" in _blocks.get("face_pocket", ""))
+      "BLIND unless the step says THROUGH" in _blocks.get("face_pocket", "")
+      and "WINDOW THROUGH A WALL" in _blocks.get("face_pocket", ""))
+# 20261002_145745 asked [slot_cut] for an opening in a case's SIDE wall. The
+# note never said which way the action cuts, and nothing in the catalog could
+# open a wall at all: the builder met three refusals and then bounced.
+check("slot_cut's note says it cuts DOWN, and names what opens a side wall",
+      "ALONG Z" in _blocks.get("slot_cut", "")
+      and "[face_pocket]" in _blocks.get("slot_cut", ""))
+check("  ...and that is what its template does: one sketch plane, square to Z",
+      "xYConstructionPlane" in fusion_actions.get("slot_cut").template
+      and "xZConstructionPlane" not in fusion_actions.get("slot_cut").template)
+check("face_pocket has a `through` slot, off unless asked for",
+      fusion_actions.get("face_pocket").slot("through") is not None
+      and fusion_actions.get("face_pocket").slot("through").default == "no")
 # 20260911_143823 built the hinge and then stalled on a lid fillet that had to
 # run round the knuckles; the note used to say to call [hinge] BEFORE the
 # finishing pass. It now says finish first, and the planner's MODELING ORDER
@@ -1528,7 +1540,7 @@ _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 LOGGED: list[tuple] = []
 
 
-def _drive(decisions, max_steps=8, fail_marker=None):
+def _drive(decisions, max_steps=8, fail_marker=None, params=None):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1567,7 +1579,8 @@ def _drive(decisions, max_steps=8, fail_marker=None):
     try:
         ctx = pipeline.PipelineContext(brief="a mug")
         ctx.requirements = {"part": "mug", "process": "3d_print"}
-        ctx.plan = {"parameters": [], "design_intent": {"archetype": "Mug"},
+        ctx.plan = {"parameters": params or [],
+                    "design_intent": {"archetype": "Mug"},
                     "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
                               "3. [hole] z"]}
         ctx.refresh_state()
@@ -1633,7 +1646,6 @@ check("  ...and so does an action id that does not exist", len(_gs) == 0)
 
 for _label, _actions in (
         ("an empty list", []),
-        ("more than the cap", [_A1] * (pipeline.MAX_ACTIONS_PER_TURN + 1)),
         ("an entry that is not an object", [_A1, "fillet_edges"]),
         ("an entry naming no action", [{"args": {}}]),
         ("args that are not an object", [{"action": "fillet_edges",
@@ -1641,6 +1653,21 @@ for _label, _actions in (
     _o, _s, _p = _drive([{"tool": "run_actions", "actions": _actions}, _DONE])
     check(f"a batch with {_label} is refused before Fusion", len(_s) == 0,
           f"{len(_s)} script(s) reached Fusion")
+
+# TOO MANY IS RUN AS FAR AS THE CAP, AND SAID SO. It used to be refused whole,
+# and 20261002_145745 spent three model calls, minutes each, being told to
+# send the first five — which is what it then sent.
+_many = [_A1, _A2, _A3, _A1, _A2, _A3, _A1]
+_ov, _ovs, _ovp = _drive([{"tool": "run_actions", "actions": _many},
+                          {"tool": "get_state"}, _DONE], max_steps=12)
+check("a batch longer than the cap runs its first MAX_ACTIONS_PER_TURN",
+      len(_ovs) == pipeline.MAX_ACTIONS_PER_TURN, f"{len(_ovs)} script(s)")
+check("  ...and the next prompt NAMES the ones that were not run",
+      len(_ovp) > 1 and "NOT RUN" in _ovp[1]
+      and "hole, fillet_edges; send those next" in _ovp[1],
+      _ovp[1][-900:] if len(_ovp) > 1 else "")
+check("  ...and each of them still spent one of the phase's steps",
+      _ov.scripts_run == pipeline.MAX_ACTIONS_PER_TURN)
 
 # "you are told exactly which one failed" is a PROMISE the geometryAgent prompt
 # makes about this tool, and without a position on each step it is not kept:
@@ -7831,12 +7858,119 @@ check("  ...and is counted", _oa.unreached == [2, 3], f"{_oa.unreached}")
 
 _ob, _sb, _pb = _drive([{"tool": "run_actions", "actions": [_A1, _A2],
                          "plan_step": 2}, _DONE])
-check("a labelled run_actions batch ticks its step for every element",
+check("a labelled run_actions batch ticks the step its label names",
       "[x] 2." in _pb[1], "the batch call site")
-check("  ...and every element of the batch carries it, so one failing "
-      "element does not lose the label",
-      _ob.unreached == [3] and _ob.unlabelled == [1],
+# ONE LABEL IS ONE STEP. It used to be stamped on every action of the call,
+# so a batch labelled 5 that built steps 5 to 8 ticked 5 four times and the
+# rest never: 20261002_145745's builder then read steps 6-14 as unreached,
+# built its lid three times over, and bounced a finished build to the planner.
+check("  ...and the batch's OTHER action ticks the step whose marker it is",
+      "[x] 1." in _pb[1] and _ob.unreached == [3] and _ob.unlabelled == [],
       f"{_ob.unreached} {_ob.unlabelled}")
+
+_oe, _se, _pe = _drive([{"tool": "run_actions", "actions": [
+    {**_A3, "plan_step": 3}, {**_A1, "plan_step": 1}]}, _DONE])
+check("each action of a batch may carry its own plan_step",
+      "[x] 1." in _pe[1] and "[ ] 2." in _pe[1] and "[x] 3." in _pe[1])
+
+_oi, _si, _pi = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]}, _DONE])
+check("an unlabelled batch of the plan's own marked actions ticks them all",
+      all(f"[x] {n}." in _pi[1] for n in (1, 2, 3)) and _oi.unreached == [],
+      _pi[1][_pi[1].find("Steps:"):][:300])
+_oj, _sj, _pj = _drive([{"tool": "run_action", **_A2}, _DONE])
+check("  ...and so does a single unlabelled run_action", "[x] 2." in _pj[1])
+_ok, _sk, _pk = _drive([{"tool": "run_action", **_A1}, {"tool": "run_action", **_A1},
+                        _DONE])
+check("  a second action of the same kind does not tick a step it is not",
+      "[x] 1." in _pk[2] and "[ ] 2." in _pk[2] and "[ ] 3." in _pk[2])
+
+
+def _named_plan_ticks(body):
+    """Whether an unlabelled extrude_rectangle making *body* ticks the lid step."""
+    ctx = pipeline.PipelineContext(brief="x")
+    ctx.plan = {"steps": ["1. [extrude_rectangle] Create the lid -> solid 'Lid'."]}
+    return pipeline._infer_plan_step(ctx, "extrude_rectangle",
+                                     {"body_name": body}, set())
+
+
+check("an inferred tick needs the step's own body: a scratch cutter is not the lid",
+      _named_plan_ticks("Lid") == 1 and _named_plan_ticks("SlotTool") is None)
+
+_ox, _sx, _px = _drive([{**_S1, "plan_step": 25}, _DONE])
+check("a plan_step past the end of the plan ticks nothing",
+      "[x]" not in _px[1] and _ox.labelled_scripts == 0)
+check("  ...and the builder is told what the number means",
+      "`plan_step` 25 is not a step of this plan, which has 3" in _px[1])
+
+_ow, _sw, _pw = _drive([{"tool": "run_action", "action": "fillet_edges",
+                         "args": {"body_name": "Cup", "radius_mm": 2,
+                                  "plan_step": 1}}, _DONE])
+check("a plan_step written into the slots is read as the label, not refused",
+      len(_sw) == 1 and "[x] 1." in _pw[1], f"{len(_sw)} script(s)")
+
+# ── a number slot given a parameter's NAME ──────────────────────────────────
+# The plan writes its steps in its parameters' names and the builder copies
+# them: 20261002_145745 sent "length_mm": "external_length" three times, each
+# a refusal and a model call.
+_PARAMS = [{"name": "rim_r", "value_mm": 2.0}, {"name": "hole_dia", "value_mm": 6.0}]
+_on, _sn, _pn = _drive(
+    [{"tool": "run_action", "action": "fillet_edges",
+      "args": {"body_name": "Cup", "radius_mm": "rim_r"}},
+     {"tool": "run_action", "action": "hole",
+      "args": {"body_name": "Cup", "center_x_mm": "hole_dia * 2 - 2",
+               "center_y_mm": 0, "dia_mm": "hole_dia"}}, _DONE], params=_PARAMS)
+check("a parameter's name in a number slot is read off the parameter table",
+      len(_sn) == 2 and "2.0" in _sn[0], f"{len(_sn)} script(s) reached Fusion")
+check("  ...and so is simple arithmetic over names",
+      len(_sn) == 2 and "10.0" in _sn[1] and "6.0" in _sn[1])
+_om, _sm, _pm = _drive(
+    [{"tool": "run_action", "action": "fillet_edges",
+      "args": {"body_name": "Cup", "radius_mm": "no_such_param"}}, _DONE],
+    params=_PARAMS)
+check("  a name nobody declared is still refused, with the slot named",
+      len(_sm) == 0 and "`radius_mm` must be a number" in _pm[1])
+check("  and a NAME slot is never resolved: 'rim_r' may be a body's name",
+      pipeline._resolve_slot_names(
+          fusion_actions.get("fillet_edges"),
+          {"body_name": "rim_r", "radius_mm": 1},
+          _types.SimpleNamespace(plan={"parameters": _PARAMS}, state={})
+      )["body_name"] == "rim_r")
+
+# ── unknown_action on a build that has already built things ─────────────────
+# 20261002_145745's builder cut its GPIO opening another way at step 8, built
+# the rest of the plan, and at step 30 sent the plan back to the planner over
+# `slot_cut` — which exists. The replan, the gate and the second build that
+# followed cost 57 minutes and ended with an empty document.
+_UA = {"tool": "unknown_action", "action": "hole",
+       "why": "step 3 asks for a hole in a side wall"}
+_ou1, _su1, _pu1 = _drive([{"tool": "run_action", **_A1}, _UA, _DONE])
+check("the first unknown_action on a build with work in it does NOT end it",
+      _ou1.ended == "done", f"ended={_ou1.ended}")
+check("  the builder is told what a bounce costs and what to do instead",
+      "NOT SENT BACK YET" in _pu1[2] and "throws away this build's 1" in _pu1[2]
+      and "it is DONE" in _pu1[2])
+check("  the whole of it fits the error preview, which cuts from the FRONT",
+      len(pipeline._unknown_action_refusal(
+          [{"tool": "run_script", "status": "success"}] * 88,
+          "perforate_surface", "x")) < llm.ERROR_PREVIEW_CHARS)
+check("  and that the action it named EXISTS",
+      "`hole` EXISTS in the catalog" in _pu1[2])
+_ou2, _su2, _pu2 = _drive([{"tool": "run_action", **_A1}, _UA, _UA, _DONE])
+check("a SECOND unknown_action is honoured",
+      _ou2.ended == "unknown_action" and _ou2.missing_action == "hole")
+_ou3, _su3, _pu3 = _drive([_UA, _DONE])
+check("on a build that has built nothing it is honoured at once",
+      _ou3.ended == "unknown_action" and len(_pu3) == 1)
+_ou4, _su4, _pu4 = _drive([{"tool": "run_action", **_A1},
+                           {**_UA, "action": "emboss_hologram"}, _DONE])
+check("an action that is NOT in the catalog is said to be missing, not to exist",
+      "`emboss_hologram` is not in the catalog" in _pu4[2])
+check("the refusal is not a failed script: no stall counter moves on it",
+      _ou1.failures == 0 and _ou1.scripts_run == 1)
+
+check("the legend no longer tells the builder an unticked step is unreached",
+      "is NOT evidence a step is unbuilt" in _pr[1]
+      and "shows as unreached whatever you built" not in _pr[1])
 
 # 20260923_190310: the builder filed four parts in one batch labelled step 4,
 # so steps 6, 8 and 10 of a 15-step plan carried no label while 11-15 did.
@@ -8698,6 +8832,47 @@ check("a pocket that leaves a SEALED void inside the part is refused",
 _d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0))
 check("  ...and an ordinary pocket, same volume, still builds", _err is None,
       f"{_err}")
+
+# A WINDOW THROUGH A WALL — the same template with `through` set. The genus
+# guard runs the other way: a window must open exactly one passage. Stubs
+# only: this branch has not been executed against a live Fusion.
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                genus=(0, 1), through="yes")
+check("a through pocket that opened one passage builds", _err is None, f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                genus=(0, 1))
+check("  the same cut WITHOUT through is still refused as a blind pocket",
+      isinstance(_err, ValueError) and "through 'yes'" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                genus=(0, 0), through="yes")
+check("a through pocket that opened nothing is refused",
+      isinstance(_err, ValueError) and "opened no passage" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),
+                                genus=(1, 3), through="yes")
+check("  and one that went through two walls",
+      isinstance(_err, ValueError) and "2 walls" in str(_err), f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 300.0),
+                                genus=(0, 1), through="yes")
+check("a window's volume is bounded by the wall: under 60% of area x depth is fine",
+      _err is None, f"{_err}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 300.0), genus=(0, 0))
+check("  while a BLIND pocket cutting mostly air is still refused",
+      isinstance(_err, ValueError) and "cutting air" in str(_err), f"{_err}")
+import os as _os_fp
+_was_backend = _os_fp.environ.get("AI_CAD_BACKEND")
+_os_fp.environ["AI_CAD_BACKEND"] = "kernel"
+try:
+    _kernel_call = fusion_actions.render(
+        fusion_actions.get("face_pocket"),
+        {**SAMPLE["face_pocket"], "through": "yes"})
+finally:
+    if _was_backend is None:
+        _os_fp.environ.pop("AI_CAD_BACKEND", None)
+    else:
+        _os_fp.environ["AI_CAD_BACKEND"] = _was_backend
+check("on the kernel the slot reaches the operation as a keyword",
+      _kernel_call.startswith("ops.face_pocket(") and "through='yes'" in _kernel_call,
+      _kernel_call)
 
 section("reviewer_view — what the design gate is shown")
 _RV = fusion_actions.reviewer_view()

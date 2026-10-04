@@ -1066,7 +1066,9 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _move_step_findings(plan)
     findings += _ring_on_square_findings(plan)
     findings += _pocket_reach_findings(plan)
+    findings += _slot_reach_findings(plan)
     findings += _through_pocket_findings(plan)
+    findings += _wall_window_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
     return findings
@@ -2345,6 +2347,130 @@ def _pocket_reach_findings(plan: dict | None) -> list[Finding]:
     return findings
 
 
+#: A [slot_cut] asked for a wall rather than the top: a side face or wall the
+#: slot is to be cut ON or THROUGH, or a centre stated at a HEIGHT — the action
+#: takes an X and a Y and has nowhere to put a Z.
+_SLOT_SIDE = re.compile(
+    r"\b(?:on|in|into|through)\s+(?:the\s+|a\s+|an\s+|one\s+)?"
+    r"(?:outer\s+|long\s+|short\s+)?"
+    r"(?:front|back|rear|side|end|outer)[\s-]*(?:face|surface|wall)\b"
+    r"|\bface\s+at\s+[XY]\s*=", re.I)
+_SLOT_HEIGHT = re.compile(r"\bcent(?:er|re)d?\b[^.;]*\bZ\s*=", re.I)
+
+
+def _slot_reach_findings(plan: dict | None) -> list[Finding]:
+    """A [slot_cut] asked to cut a side wall, which it cannot reach.
+
+    `slot_cut` sketches on a plane square to Z and cuts straight down. Its
+    note never said so, and 20261002_145745's planner asked it for the GPIO
+    opening in a case's side wall: "on outer face at Y = -external_width/2 ...
+    centered at X=0, Z=7.5". The action took a notch out of the wall's top
+    edge and refused itself twice, the builder cut the opening another way,
+    and thirty-five steps later bounced the finished build to the planner
+    over that step — which then replanned it with another action that could
+    not do it either.
+
+    BLOCKING on `_pocket_reach_findings`' footing: the claim is about the
+    action, the step cannot make what it says, and the remedy names the
+    action that can. Two direct phrases only — a side face or wall the slot
+    is cut on or through, and a centre given a Z.
+    """
+    findings: list[Finding] = []
+    for index, line in enumerate(_step_lines(plan), start=1):
+        if fusion_actions.step_action(line) != "slot_cut":
+            continue
+        side = _SLOT_SIDE.search(line)
+        height = _SLOT_HEIGHT.search(line)
+        if not (side or height):
+            continue
+        asked = (f"\"{' '.join(side.group(0).split())}\"" if side
+                 else "a centre stated at a height (Z=)")
+        findings.append(Finding(
+            "D9",
+            f"step {index} asks [slot_cut] for {asked}. [slot_cut] cuts "
+            f"straight DOWN from the top face, along Z: its centre is an X "
+            f"and a Y, and it cannot open a side wall — it would notch the "
+            f"wall's top edge and be refused. An opening in a wall is "
+            f"[face_pocket] with `through`, on the face the wall looks out of "
+            f"(front, back, left, right), centred at its X, Y and Z, with a "
+            f"depth of that wall's thickness.",
+            blocking=True))
+    return findings
+
+
+def _step_lines(plan: dict | None) -> list[str]:
+    steps = (plan or {}).get("steps")
+    return ([steps] if isinstance(steps, str)
+            else [s for s in steps if isinstance(s, str)]
+            if isinstance(steps, list) else [])
+
+
+_SIDE_FACE = re.compile(
+    r"\b(?:front|back|rear|left|right|side|end|outer)[\s-]*(?:face|surface|wall)\b"
+    r"|\bface\s+at\s+[XY]\s*=", re.I)
+_SAYS_THROUGH = re.compile(r"\bthrough\b", re.I)
+
+
+def _wall_window_findings(plan: dict | None) -> list[Finding]:
+    """A [face_pocket] as deep as the shelled wall it is cut into, not said THROUGH.
+
+    A pocket is blind, so a depth equal to the wall of a shelled body breaks
+    into the cavity and the action refuses it. 20261002_145745's replan cut
+    its GPIO opening with "[face_pocket] ... depth wall_thickness" on a body
+    step 3 had shelled at `wall_thickness`; the builder met the refusal three
+    times across two builds. Both numbers are in the plan.
+
+    Read off the plan's own words: the body a [shell_body] step shelled and
+    the wall it stated, then a [face_pocket] on a SIDE face of that body
+    whose depth resolves to at least that wall, in a step that does not say
+    "through". ADVISORY: the depth and the wall come out of prose.
+    """
+    raw = (plan or {}).get("parameters")
+    params = {_dim_name(p.get("name")): p.get("value_mm")
+              for p in (raw if isinstance(raw, list) else [])
+              if isinstance(p, dict) and p.get("name")}
+
+    def value(term):
+        return _eval_coord(term.strip().strip("()"), params) if term else None
+
+    shelled: dict[str, tuple[int, float]] = {}
+    findings: list[Finding] = []
+    for index, line in enumerate(_step_lines(plan), start=1):
+        performs = fusion_actions.step_action(line)
+        words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
+        if performs == "shell_body":
+            wall = _SHELL_WALL.search(line)
+            thickness = value(wall.group(1)) if wall else None
+            if thickness:
+                for word in words:
+                    shelled[word] = (index, thickness)
+            continue
+        if performs != "face_pocket" or _SAYS_THROUGH.search(line):
+            continue
+        if not _SIDE_FACE.search(line):
+            continue
+        depth_match = _DEPTH_TERM.search(line)
+        depth = value(depth_match.group(1)) if depth_match else None
+        if depth is None:
+            continue
+        for word in dict.fromkeys(words):
+            if word not in shelled:
+                continue
+            at, wall = shelled[word]
+            if depth >= wall - 0.01:
+                findings.append(Finding(
+                    "D9",
+                    f"step {index} cuts a {depth:g} mm [face_pocket] into a "
+                    f"side of '{word}', which step {at} shelled to a "
+                    f"{wall:g} mm wall — so it breaks into the cavity, and a "
+                    f"blind pocket is refused for that. If it is meant to be "
+                    f"an opening through the wall, say THROUGH in the step "
+                    f"(the action's `through` slot); if it is a recess, make "
+                    f"it shallower than the wall.",
+                    blocking=False))
+    return findings
+
+
 #: One dimension in a step: a parenthesised expression, a parameter name or a
 #: number, with an optional unit.
 _DIM_TERM = r"(\([^()]*\)|[A-Za-z_]\w*|\d+(?:\.\d+)?)(?:\s*mm)?"
@@ -2363,6 +2489,10 @@ _EXTRUDERS = frozenset({"extrude_rectangle", "extrude_outline",
                         "extrude_ellipse", "extrude_polygon"})
 _TOP_OR_BOTTOM = re.compile(
     r"\b(?:top|bottom|base|under)[\s-]*(?:face|surface)\b|\bunderside\b", re.I)
+#: The wall a [shell_body] step states: "with wall_thickness", "wall 2",
+#: "to a 2 mm wall".
+_SHELL_WALL = re.compile(
+    rf"\b(?:with|wall(?:[\s_]*thickness)?|to\s+a)\s*(?:=|:|of)?\s*{_DIM_TERM}", re.I)
 
 
 def _through_pocket_findings(plan: dict | None) -> list[Finding]:
@@ -2421,6 +2551,8 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
         words = re.findall(r"['\"`]([A-Z][\w .\-]*)['\"`]", line)
         # A [face_pocket] in a SIDE is measured against the block's width,
         # not its height, so only the top and the underside are judged.
+        if performs == "face_pocket" and _SAYS_THROUGH.search(line):
+            continue                # a window, said so: the action allows it
         if performs in ("cut_pocket", "face_pocket") and (
                 performs == "cut_pocket" or _TOP_OR_BOTTOM.search(line)):
             depth_match = _DEPTH_TERM.search(line)
@@ -2437,11 +2569,12 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
                         f"thick with [{maker}] — so it goes clean through, "
                         f"and [{performs}] refuses that: a pocket is blind. "
                         f"If the opening is meant to go through (a frame, a "
-                        f"window, a rim round an open middle), make the "
-                        f"opening its own [extrude_rectangle] body standing "
-                        f"through '{word}' and remove it with [combine] cut "
-                        f"([hole] if round). If it is a recess, make it "
-                        f"shallower than the part.",
+                        f"window, a rim round an open middle), make it a "
+                        f"[face_pocket] that says THROUGH, or the opening's "
+                        f"own [extrude_rectangle] body standing through "
+                        f"'{word}' and removed with [combine] cut ([hole] if "
+                        f"round). If it is a recess, make it shallower than "
+                        f"the part.",
                         blocking=False))
             continue
         results = [m.group(1) or m.group(2)

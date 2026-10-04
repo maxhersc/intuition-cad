@@ -117,6 +117,17 @@ planner can act on it without guessing:
   BAD:  "The design could be more elegant."   BAD: "Consider a nicer shape."
 
 Rules of engagement:
+- REPORT EVERY DEFECT YOU FIND, IN THIS ONE VERDICT. Walk all six checks
+  before you answer and write down each defect, not the first. Every
+  rejection costs a replan and another review, and a defect held back for a
+  later round costs both again. A later round is for checking that these
+  were fixed, not for a second list.
+- EVERY ACTION DOES ONLY WHAT ITS CATALOG ENTRY SAYS. For each marked step,
+  check the entry: which way the action cuts, which face it reaches, whether
+  it goes through, where it stands the body. A step asking an action for
+  something its entry does not say is a defect — name the action that does.
+- DO NOT REVERSE YOURSELF. A feature an earlier review asked for is moved or
+  resized when it is wrong, never asked to be removed.
 - BE DECISIVE, NOT PRECIOUS. Reject for the defects below, never for taste.
   If the plan is sound and merely plain where plainness suits the part, PASS.
 - Rejecting costs one replan; approving a bad plan costs a whole build and

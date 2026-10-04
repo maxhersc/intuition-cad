@@ -146,6 +146,16 @@ tables for every stage after you. A fact that fails is passed on marked
 RECALLED, MISQUOTED or UNSUPPORTED, and every later stage is told in those words
 to treat it as a guess.
 
+VERIFIED MEANS THE PAGE SAYS IT, NOT THAT IT IS TRUE. Pages are wrong, and a
+page listing several models states several sizes. When you are shown more than
+one page, compare them before you report a size: it should be stated for THIS
+object by name, and on more than one page. If the pages disagree, trust the
+maker's own page or the more specific one, and say in "summary" that they
+disagree. A marketplace listing is the weakest source there is.
+
+NAME EACH FIELD FOR WHAT THE NUMBER IS — "length", "width", "height",
+"board_thickness" — never the example's field name for a different thing.
+
 So:
 - COPY the characters out of the page text. Do not retype from memory, do not
   fix the punctuation, do not translate, do not join two sentences into one.

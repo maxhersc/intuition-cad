@@ -1812,6 +1812,58 @@ for label, bounces_forever, expect_error in [
         check("  ...having replanned exactly once", rounds["n"] == 2,
               f"{rounds['n']} builds")
 
+section("a bounce tells the planner the truth, and rebuilds in a clean document")
+# 20261002_145745: the builder bounced over `slot_cut`, and the planner was
+# told it "is not one of the build actions this system has". It is; it cuts
+# along Z and was asked for a side wall. The planner swapped in another action
+# that could not do it either, and the rebuild then started step 1 of the new
+# plan on top of the abandoned build's bodies and filed parts.
+for _missing, _exists in (("slot_cut", True), ("emboss_hologram", False)):
+    _events: list[str] = []
+    _fed: list[list[str]] = []
+
+    def _bounce_once(agent_name, ctx, phase, log, guidance=None, _m=_missing):
+        _events.append("build")
+        if _events.count("build") == 1:
+            out = pipeline.BuildOutcome(phase=phase, ended="unknown_action")
+            out.missing_action = _m
+            out.missing_action_why = "step 4 asks for a slot in a side wall"
+            return out
+        return None
+
+    def _plan(ctx, feedback=None, log=None):
+        _events.append("plan")
+        _fed.append(feedback)
+        return PLAN_V2
+
+    _saved = (pipeline.build_and_review, pipeline.stage_plan,
+              pipeline.stage_design_gate, pipeline.start_in_clean_document)
+    pipeline.build_and_review = _bounce_once
+    pipeline.stage_plan = _plan
+    pipeline.stage_design_gate = lambda ctx, log: _events.append("gate") or {"pass": True}
+    pipeline.start_in_clean_document = lambda ctx: _events.append("clean") or ""
+    _rp = pipeline.PipelineContext(brief="case")
+    _rp.plan = PLAN_V2
+    try:
+        pipeline._build_geometry_with_replan(_rp, lambda *a, **k: None)
+    finally:
+        (pipeline.build_and_review, pipeline.stage_plan,
+         pipeline.stage_design_gate, pipeline.start_in_clean_document) = _saved
+    _said = " ".join(_fed[0]) if _fed else ""
+    if _exists:
+        check("an action that EXISTS is not reported to the planner as missing",
+              "EXISTS" in _said and "is not one of the build actions" not in _said,
+              _said)
+        check("  ...and the builder's own reason travels with it",
+              "slot in a side wall" in _said)
+        check("  ...and the planner is told to keep the steps that were fine",
+              "keep every other step as it is" in _said)
+        check("the rebuild after a bounce starts in a clean document",
+              _events == ["build", "plan", "gate", "clean", "build"], _events)
+    else:
+        check("an action that does not exist is still reported as missing",
+              "is not one of the build actions this system has" in _said, _said)
+
 section("a run checks the RUNNING add-in before it builds anything")
 # `ensure_fusion_ready` only checks the add-in ran at some POINT. Fusion holds
 # a loaded module until the add-in is stopped and re-run, so a correct file on

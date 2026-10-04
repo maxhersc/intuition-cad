@@ -60,6 +60,8 @@ project's requirements.txt has four entries for a reason.
 
 from __future__ import annotations
 
+import base64
+import errno
 import gzip
 import io
 import ipaddress
@@ -67,6 +69,8 @@ import json
 import os
 import re
 import socket
+import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -93,7 +97,19 @@ RESEARCH_MODE = (os.environ.get("AI_CAD_RESEARCH", "auto") or "auto").strip().lo
 #: fresh checkout with no account and no API key anywhere. Point it at whatever
 #: you have (an SearxNG instance, a corporate proxy) if you would rather.
 SEARCH_URL = (os.environ.get("AI_CAD_SEARCH_URL")
-              or "https://html.duckduckgo.com/html/?q={q}")
+              or "https://lite.duckduckgo.com/lite/?q={q}")
+
+#: Every endpoint a search tries, in order, until one returns results. A
+#: configured `AI_CAD_SEARCH_URL` is the only one tried: someone who pointed
+#: this at their own proxy did not ask for queries to go anywhere else.
+#:
+#: The default used to be DuckDuckGo's `html` endpoint alone. Measured
+#: 2026-10-02: it answers this client 202 with an empty challenge page, so a
+#: search returned nothing whatever the query. `lite` answers 200.
+SEARCH_URLS = ((SEARCH_URL,) if os.environ.get("AI_CAD_SEARCH_URL") else
+               (SEARCH_URL,
+                "https://html.duckduckgo.com/html/?q={q}",
+                "https://www.bing.com/search?q={q}"))
 
 #: Seconds per request. Short on purpose: a hung fetch would sit in front of a
 #: pipeline whose whole problem is wall-clock time, and a page that cannot be
@@ -658,8 +674,132 @@ class _GuardedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+#: Where a CA bundle lives when Python's own store is empty, most useful first.
+#: `certifi` is not a dependency of this module, but it is one of `openai`'s
+#: (through httpx), so it is present wherever the pipeline can call a model.
+_CA_FALLBACKS = ("/etc/ssl/cert.pem",                       # macOS, the BSDs
+                 "/etc/ssl/certs/ca-certificates.crt",      # Debian, Ubuntu
+                 "/etc/pki/tls/certs/ca-bundle.crt")        # Fedora, RHEL
+
+_TLS: ssl.SSLContext | None = None
+
+
+def _ca_bundles() -> list[str]:
+    """CA bundles to add when the default store holds none, best first."""
+    found = []
+    try:
+        import certifi
+        found.append(certifi.where())
+    except Exception:                         # noqa: BLE001 — optional
+        pass
+    return found + [p for p in _CA_FALLBACKS if os.path.exists(p)]
+
+
+def tls_context() -> ssl.SSLContext:
+    """A verifying TLS context that has certificates to verify WITH.
+
+    EVERY FETCH THIS MODULE EVER MADE ON A python.org MAC BUILD FAILED, and
+    read as a dead link each time. That installer ships no CA bundle (it
+    expects "Install Certificates.command" to be run by hand), so
+    `ssl.create_default_context()` verifies against an EMPTY store and every
+    https page answers `CERTIFICATE_VERIFY_FAILED`. Run 20261002_145745 spent
+    twelve researcher calls on it, the lead then asked the USER for a
+    Raspberry Pi's dimensions, and the design was built from a recalled
+    footprint and an invented height. The model client was never affected:
+    httpx carries certifi's bundle and does not ask Python's store.
+
+    Verification is never switched off. An empty store gets a bundle added,
+    and that is all: certifi's when it is installed, else the system's.
+    A store read lazily from a directory (`capath`) also counts zero here, so
+    this can add a bundle to a store that was fine, which only widens the
+    trust anchors to Mozilla's list.
+    """
+    global _TLS
+    if _TLS is None:
+        context = ssl.create_default_context()
+        if not context.cert_store_stats().get("x509_ca"):
+            for bundle in _ca_bundles():
+                try:
+                    context.load_verify_locations(cafile=bundle)
+                    break
+                except (OSError, ssl.SSLError):
+                    continue
+        _TLS = context
+    return _TLS
+
+
 def _opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_GuardedRedirects)
+    return urllib.request.build_opener(
+        _GuardedRedirects, urllib.request.HTTPSHandler(context=tls_context()))
+
+
+# ── is the web reachable at all ─────────────────────────────────────────────
+
+#: How long a network that just failed is assumed to still be failing.
+OUTAGE_SECONDS = 300.0
+#: Transport failures in a row, with no success between, that count as one.
+OUTAGE_AFTER = 2
+
+_transport = {"failures": 0, "reason": "", "at": 0.0}
+
+
+def _local_fault(exc: BaseException) -> bool:
+    """Is *exc* this machine failing to reach the web, rather than one site?
+
+    A certificate that will not verify, a name that will not resolve, a
+    network that is down. NOT a timeout or a reset: one slow server says
+    nothing about the next, and counting it would stop a pass that was two
+    slow pages away from a good one.
+    """
+    chain, seen = [exc], set()
+    while chain:
+        node = chain.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, (ssl.SSLCertVerificationError, socket.gaierror)):
+            return True
+        if isinstance(node, OSError) and node.errno in (
+                errno.ENETUNREACH, errno.ENETDOWN, errno.EHOSTUNREACH):
+            return True
+        text = str(node)
+        if "CERTIFICATE_VERIFY_FAILED" in text or "Network is unreachable" in text:
+            return True
+        reason = getattr(node, "reason", None)
+        chain += [reason if isinstance(reason, BaseException) else None,
+                  node.__cause__, node.__context__]
+    return False
+
+
+def _note_transport(error: str | None) -> None:
+    """Record one network attempt: None for a response, else why there was none."""
+    if error is None:
+        _transport.update(failures=0, reason="", at=0.0)
+    else:
+        _transport.update(failures=_transport["failures"] + 1, reason=error,
+                          at=time.monotonic())
+
+
+def unreachable() -> str:
+    """Why the web cannot be reached from here right now, or "" when it can.
+
+    A statement about THIS MACHINE'S NETWORK, never about a page: an HTTP
+    status is a server answering and resets it. `OUTAGE_AFTER` failures in a
+    row with no response between them, the last within `OUTAGE_SECONDS`.
+
+    It exists so a dead network costs one researcher call and not twelve. The
+    run above made three separate research passes, each of which found the
+    same certificate error on its own and spent its turns on it.
+    """
+    if _transport["failures"] < OUTAGE_AFTER:
+        return ""
+    if time.monotonic() - _transport["at"] > OUTAGE_SECONDS:
+        return ""
+    return _transport["reason"]
+
+
+def reset_reachability() -> None:
+    _transport.update(failures=0, reason="", at=0.0)
 
 
 class _Fetched:
@@ -716,20 +856,113 @@ def _read(url: str, accept: str, allowed: tuple[str, ...],
                     return f"unreadable gzip response ({exc})"
             charset = response.headers.get_content_charset() or "utf-8"
     except urllib.error.HTTPError as exc:
+        _note_transport(None)                 # a server answered: the web is up
         return f"HTTP {exc.code} {exc.reason}"
     except _Refused as exc:                   # raised out of a redirect hop
         return str(exc)
     except Exception as exc:                  # noqa: BLE001 — offline is a note, not a crash
-        return f"{type(exc).__name__}: {exc}"
+        reason = f"{type(exc).__name__}: {exc}"
+        if _local_fault(exc):
+            _note_transport(reason)
+        return reason
+    _note_transport(None)
     return _Fetched(final_url, ctype, raw, truncated, charset)
 
 
-def fetch(url: str) -> Source:
+#: Of a long page, how much of its opening is always kept: the title, the
+#: description and the first paragraph say what the page is about.
+EXCERPT_HEAD_CHARS = 1_500
+#: A search result page is nothing but links, and the wrapped ones are long.
+SEARCH_PAGE_CHARS = 60_000
+
+#: A number with a unit of LENGTH. Deliberately not a bare `2 × 2.0`: on a
+#: specification page that is a port count far more often than a size.
+_MEASURE = re.compile(
+    r"\d(?:[\d.,]*\d)?\s*(?:mm|cm|µm|in(?:ch(?:es)?)?\b|[\"″])", re.IGNORECASE)
+#: Two or three lengths multiplied: an overall size, the best line on the page.
+_SIZE = re.compile(
+    r"\d(?:[\d.,]*\d)?\s*(?:mm|cm)?\s*[x×]\s*\d(?:[\d.,]*\d)?\s*(?:mm|cm)",
+    re.IGNORECASE)
+#: The same, taking a third dimension when one follows.
+_SIZE_LONG = re.compile(
+    _SIZE.pattern + r"(?:\s*[x×]\s*\d(?:[\d.,]*\d)?\s*(?:mm|cm))?", re.IGNORECASE)
+_EXCERPT_NOTE = ("[the page is long — below are only its lines that state a "
+                 "measurement, in page order]")
+_FOCUS_STOP = frozenset(
+    "the and for with what that this from are its has have how does was "
+    "overall board length width height thickness dimension dimensions size "
+    "sizes diameter depth".split())
+
+
+def _focus_words(focus: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]{2,}", (focus or "").lower())
+            if w not in _FOCUS_STOP and (len(w) > 2 or w.isdigit())]
+
+
+def excerpt(text: str, limit: int = MAX_TEXT_CHARS, focus: str = "") -> str:
+    """At most *limit* characters of *text*, chosen for the facts in them.
+
+    A page no longer than *limit* is returned whole. A longer one used to be
+    cut at the limit, and a dimension is rarely in the first 8,000 characters
+    of anything: Wikipedia's Raspberry Pi article states the board's size
+    168,000 characters in. So the opening is kept, and the rest of the budget
+    goes to the lines that state a measurement, the ones naming a word of
+    *focus* first. Every line is a verbatim piece of the page, so a quote from
+    it still verifies; a line too long to keep whole is cut to windows around
+    its own measurements.
+    """
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n", 0, EXCERPT_HEAD_CHARS)
+    head = text[:cut if cut > 0 else EXCERPT_HEAD_CHARS]
+    words = _focus_words(focus)
+    lines = text[len(head):].split("\n")
+    scored = []
+    for index, line in enumerate(lines):
+        spans = [m.span() for m in _MEASURE.finditer(line)]
+        if not spans:
+            continue
+        score = (2 if _SIZE.search(line) else 0) + min(
+            3, sum(word in line.lower() for word in words))
+        if len(line) > 600:
+            pieces, end = [], -1
+            for start, stop in spans:
+                if start <= end:
+                    continue
+                lo, end = max(0, start - 160), min(len(line), stop + 160)
+                pieces.append(line[lo:end])
+                if sum(len(piece) for piece in pieces) > 600:
+                    break
+            line = " … ".join(pieces)
+        # A table cell says "85.6 × 56.5 mm" and the line above it says what
+        # that is the size OF. A short unmeasured line just before is a label.
+        label = next((l.strip() for l in reversed(lines[max(0, index - 3):index])
+                      if l.strip()), "")
+        if label and len(label) <= 80 and not _MEASURE.search(label):
+            line = f"{label}\n{line}"
+        scored.append((score, -index, line))
+    budget = limit - len(head) - len(_EXCERPT_NOTE) - 2
+    kept = []
+    for _score, neg_index, line in sorted(scored, reverse=True):
+        if len(line) + 1 > budget:
+            continue
+        budget -= len(line) + 1
+        kept.append((-neg_index, line))
+    if not kept:
+        return text[:limit]
+    return "\n".join([head, _EXCERPT_NOTE] + [line for _, line in sorted(kept)])
+
+
+def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Source:
     """Read one page and extract its text. Never raises.
 
     Every failure — refused, offline, 404, timeout, a PDF, a page of nothing —
     comes back as a Source carrying `error`. The agent is shown that error and
     can try somewhere else; the pipeline is never at risk from it.
+
+    *focus* is what is being looked for, in words, and steers which part of a
+    long page is kept (see `excerpt`). None keeps the page's opening and
+    nothing else, which is what a page of search results wants.
     """
     got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
                 TEXT_TYPES, MAX_BYTES)
@@ -746,13 +979,14 @@ def fetch(url: str) -> Source:
     # the URL the document was finally served from — a relative "/img/a.jpg"
     # means nothing without it, and that is the common form on a shop page.
     images = [urllib.parse.urljoin(got.final_url, src) for src in images]
-    if got.truncated:
-        text += "\n[page truncated by the fetcher]"
     if not text.strip():
         return Source(url=url, final_url=got.final_url, title=title,
                       error="page had no readable text (scripted page?)")
+    tail = "\n[page truncated by the fetcher]" if got.truncated else ""
+    room = limit - len(tail)
+    text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
     return Source(url=url, final_url=got.final_url, title=title,
-                  text=text[:MAX_TEXT_CHARS], images=images)
+                  text=text, images=images)
 
 
 @dataclass
@@ -845,29 +1079,101 @@ def best_photo_url(source: Source) -> str:
 
 
 def search(query: str) -> list[tuple[str, str]]:
-    """(title, url) for a web search. Empty on any failure, including no network."""
-    try:
-        endpoint = SEARCH_URL.format(q=urllib.parse.quote_plus(query))
-    except (KeyError, IndexError):
-        endpoint = SEARCH_URL + urllib.parse.quote_plus(query)
-    page = fetch(endpoint)
-    if not page.ok:
-        return []
-    return _search_hits(page.text)[:MAX_SEARCH_HITS]
+    """(title, url) for a web search. Empty on any failure, including no network.
+
+    Tries each of `SEARCH_URLS` until one returns results. A search page that
+    loads and lists nothing is the engine declining the request, which is what
+    the first endpoint did to every query this module ever sent it.
+    """
+    for template in SEARCH_URLS:
+        try:
+            endpoint = template.format(q=urllib.parse.quote_plus(query))
+        except (KeyError, IndexError):
+            endpoint = template + urllib.parse.quote_plus(query)
+        page = fetch(endpoint, focus=None, limit=SEARCH_PAGE_CHARS)
+        if not page.ok:
+            continue
+        hits = _search_hits(page.text)[:MAX_SEARCH_HITS]
+        if hits:
+            return hits
+    return []
 
 
 #: Result lines in the extracted text of a search page, as `[title](url)`.
 #: `extract` keeps link targets for exactly this reason — the result list of a
 #: search engine IS its links, and text-only extraction throws away the answer.
-_LINK_RE = re.compile(r"\[([^\]\n]{3,120})\]\((https?://[^\s\)]+)\)")
+_LINK_RE = re.compile(r"\[([^\]\n]{3,160})\]\((https?://[^\s\)]+)\)")
+
+_ENGINE_HOSTS = ("duckduckgo.com", "google.", "bing.com", "microsoft.com",
+                 "mojeek.com")
+
+
+#: Hosts whose pages SELL or AGGREGATE rather than specify. A marketplace
+#: listing and the generated "wiki" articles such sites publish state sizes
+#: with nobody answerable for them: on 2026-10-02 one said, in a sentence the
+#: quote check passed, that a Raspberry Pi 5 is 65 mm × 30 mm — a Pi Zero's
+#: size — and the run that read it specified a case for that. They are read
+#: only when a search offers nothing else.
+WEAK_HOSTS = ("aliexpress.", "alibaba.", "amazon.", "ebay.", "temu.",
+              "walmart.", "etsy.", "pinterest.", "dhgate.", "made-in-china.",
+              "wish.", "banggood.", "quora.", "reddit.")
+
+
+def weak_source(url: str) -> bool:
+    """Is *url* on a host that sells or aggregates rather than specifies?"""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return any(("." + host).find("." + weak) >= 0 for weak in WEAK_HOSTS)
+
+
+def sizes_stated(text: str, limit: int = 6) -> list[str]:
+    """The distinct overall sizes a page states ("85mm x 56mm"), in page order.
+
+    For the one comparison a reader of three pages has to make and a model
+    skips: do they AGREE. Not a fact and not a check — a list of what each
+    page says, set side by side.
+    """
+    out: list[str] = []
+    for match in _SIZE_LONG.finditer(text or ""):
+        size = " ".join(match.group(0).split())
+        if size.lower() not in {s.lower() for s in out}:
+            out.append(size)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _unwrap(url: str) -> str:
+    """The page a search engine's redirect link leads to, or *url* unchanged.
+
+    Engines wrap every result in a link back through themselves. The hit
+    filter below drops the engine's own host, so without this it dropped every
+    result: `duckduckgo.com/l/?uddg=<the page>` and `bing.com/ck/a?...&u=a1
+    <the page, base64>` are both results and both look like chrome.
+    """
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    query = urllib.parse.parse_qs(parts.query)
+    if "duckduckgo.com" in host and query.get("uddg"):
+        return query["uddg"][0]
+    if "bing.com" in host and query.get("u"):
+        token = query["u"][0]
+        if token.startswith("a1"):
+            raw = token[2:] + "=" * (-len(token[2:]) % 4)
+            try:
+                target = base64.urlsafe_b64decode(raw).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                return url
+            if target.startswith("http"):
+                return target
+    return url
 
 
 def _search_hits(text: str) -> list[tuple[str, str]]:
     hits, seen = [], set()
     for match in _LINK_RE.finditer(text):
-        title, url = match.group(1).strip(), match.group(2)
+        title, url = match.group(1).strip(), _unwrap(match.group(2))
         host = urllib.parse.urlsplit(url).hostname or ""
-        if "duckduckgo.com" in host or "google." in host or "bing.com" in host:
+        if any(engine in host for engine in _ENGINE_HOSTS):
             continue                          # the engine's own chrome, not a result
         if url in seen:
             continue
@@ -961,8 +1267,11 @@ class _Extractor(HTMLParser):
                    or attrs.get("src") or "")
             if src and not src.startswith("data:"):
                 self.photos["img"].append(src.strip())
-        elif tag == "a" and attrs.get("href", "").startswith("http"):
-            self._href = attrs["href"]
+        elif tag == "a" and attrs.get("href", "").startswith(("http", "//")):
+            # `//host/path` is a link too. DuckDuckGo writes every result that
+            # way, so dropping it dropped every search result there has been.
+            href = attrs["href"]
+            self._href = "https:" + href if href.startswith("//") else href
             self._link_text = []
         elif tag in ("td", "th"):
             self.parts.append(" | ")
@@ -1312,7 +1621,8 @@ def _profile_scale_problem(stations, quote: str) -> str:
     return ""
 
 
-def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
+def verify(raw_facts, sources: list[Source], photos=(),
+           trusted: tuple[str, ...] = ()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
 
     This is the whole point of the module. An agent asked to "research the
@@ -1428,6 +1738,18 @@ def verify(raw_facts, sources: list[Source], photos=()) -> list[Fact]:
             if scale:
                 fact.status = UNSUPPORTED
                 fact.note = scale
+            elif weak_source(fact.source) and fact.source not in trusted:
+                # THE QUOTE IS REAL AND THE PAGE IS NOT EVIDENCE. A marketplace
+                # article said "Raspberry Pi 5 dimensions are 65 mm × 30 mm",
+                # the check above passed it, and VERIFIED outranks everything
+                # a later stage knows — so a case was specified for a board
+                # that size. The number still travels, as the guess it is.
+                # *trusted* is the pages the USER linked: a shop listing they
+                # pointed at is the object they want, whatever the host.
+                fact.status = UNSUPPORTED
+                fact.note = ("quoted correctly, from a marketplace or "
+                             "aggregator page — which states sizes with "
+                             "nobody answerable for them")
             else:
                 fact.status = VERIFIED
         graded.append(fact)

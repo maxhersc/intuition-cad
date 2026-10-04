@@ -36,6 +36,9 @@ import pipeline
 import research
 from agents import design_knowledge
 
+#: The module's own search, before any case below replaces it.
+_REAL_SEARCH = research.search
+
 # ═══════════════════════════════════════════════════════════════════════════
 section("the trigger stays silent on briefs with nothing to look up")
 # ═══════════════════════════════════════════════════════════════════════════
@@ -415,6 +418,13 @@ check("being offline is a note, not a crash",
 check("  ...and search returns nothing rather than raising",
       research.search("anything") == [])
 
+check("  one such failure is not yet an outage", research.unreachable() == "")
+research.fetch("https://example.com/y")
+check("  ...two in a row are remembered as THIS MACHINE'S fault, so the next "
+      "pass is not spent on it",
+      "unreachable" in research.unreachable(), research.unreachable())
+research.reset_reachability()
+
 research._opener = _real_opener
 research.socket.getaddrinfo = _real_getaddrinfo
 for var, value in _saved_proxy.items():
@@ -545,6 +555,7 @@ finally:
 
 research._opener = _real_opener
 research.socket.getaddrinfo = _real_getaddrinfo
+research.reset_reachability()
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("verification: a quote must really be on the page")
@@ -771,7 +782,7 @@ _saved_decision = pipeline.get_agent_decision
 pipeline.get_agent_decision = lambda *a, **kw: (_ for _ in ()).throw(
     pipeline.PipelineError("model exploded"))
 _saved_fetch = research.fetch
-research.fetch = lambda url: research.Source(url=url, error="offline")
+research.fetch = lambda url, **_kw: research.Source(url=url, error="offline")
 ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
 check("an agent failure inside research does not fail the run",
       pipeline.stage_research(ctx) is None and ctx.research is None)
@@ -807,7 +818,7 @@ def _one_call(agent_name, prompt, image_path=None, status=""):
 
 
 pipeline.get_agent_decision = _one_call
-research.fetch = lambda url: SOURCE
+research.fetch = lambda url, **_kw: SOURCE
 ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
 out = pipeline.stage_research(ctx)
 check("a link in the brief is fetched BEFORE the first agent call", calls["n"] == 1,
@@ -852,7 +863,7 @@ def _findings_only(agent_name, prompt, image_path=None, status=""):
 
 seen_prompt, seen_image = [], []
 pipeline.get_agent_decision = _findings_only
-research.fetch = lambda url: research.Source(
+research.fetch = lambda url, **_kw: research.Source(
     url=url, final_url=url, title="Vase", text="Height | 22 cm",
     images=["https://example.com/img/vase.jpg"])
 # A real file on disk: `_adopt_research_photo` checks the photo EXISTS before
@@ -884,6 +895,22 @@ check("THE USER'S OWN PHOTO IS NEVER REPLACED", str(mine.ref_photo()) == __file_
       "a fetched photo is evidence; the user's is a statement of what they want")
 check("  ...and it is still described as theirs",
       "The user attached" in pipeline._photo_origin(mine))
+
+# ONLY A PAGE THE USER LINKED IS A PICTURE OF THE THING TO MAKE. A page the
+# harness found by searching for a product named in the brief is a picture of
+# what the part goes ROUND: on the first live Pi 5 run after search was
+# repaired, a photo of the BOARD became the reference for its case, and the
+# planner and the gate were moved onto the vision model to look at it.
+_saved_search_p = research.search
+research.search = lambda q: [("Board page", "https://example.com/board")]
+found = pipeline.PipelineContext(brief="make a case for a Raspberry Pi 5")
+seen_image.clear()
+pipeline.stage_research(found)
+research.search = _saved_search_p
+check("a photo off a page the harness SEARCHED for is still shown to the researcher",
+      bool(seen_image) and seen_image[0] is not None, str(seen_image))
+check("  ...and is NOT adopted as the design's reference",
+      found.ref_photo() is None and not found.photo_is_researched)
 
 _saved_images = research.IMAGES
 research.IMAGES = False
@@ -1097,7 +1124,7 @@ def _planning_ctx():
 
 _saved_decision = pipeline.get_agent_decision
 _saved_fetch = research.fetch
-research.fetch = lambda url: _TAPE_PAGE
+research.fetch = lambda url, **_kw: _TAPE_PAGE
 
 pipeline.get_agent_decision, _seen = _script({
     "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
@@ -1285,7 +1312,7 @@ check("  ...while the verified facts it already held survive",
 _SPEC_JSON = {"thought": "spec", "tool": "requirements",
               "spec": {"part": "tape dispenser", "process": "3d_print",
                        "dimensions_mm": {"core_dia": 25.4}, "features": []}}
-research.fetch = lambda url: _TAPE_PAGE
+research.fetch = lambda url, **_kw: _TAPE_PAGE
 pipeline.get_agent_decision, _seen = _script({
     "requirementsAgent": [_REQUEST_JSON, _SPEC_JSON],
     "researchAgent": [{"thought": "fetch", "tool": "fetch",
@@ -1310,7 +1337,7 @@ _req_shot.write_bytes(b"exists")
 _saved_fetch_image = research.fetch_image
 research.fetch_image = lambda url, dest, page="": research.Photo(
     url=url, path=str(_req_shot), page=page, width=800, height=600)
-research.fetch = lambda url: research.Source(
+research.fetch = lambda url, **_kw: research.Source(
     url=url, final_url=url, title="Tape",
     text="Core diameter: 25.4 mm", images=["https://example.com/img/tape.jpg"])
 pipeline.get_agent_decision, _seen = _script({
@@ -1320,10 +1347,18 @@ pipeline.get_agent_decision, _seen = _script({
 })
 _ctx = _planning_ctx()
 pipeline.stage_plan(_ctx)
-check("a photo found by a requested pass is shown to the stage that asked",
-      _seen["images"]["designPlannerAgent"][0] is None
-      and _seen["images"]["designPlannerAgent"][1] is not None,
+# It used to be handed to the stage that asked, as the design's reference. A
+# planner asking for a tape ROLL's core diameter is designing a DISPENSER,
+# and "the part must read as THAT object" about the roll is wrong — besides
+# moving the planner's call onto the vision model. Only a page the user
+# linked supplies a reference now; see `_adopt_research_photo`.
+check("a photo found by a requested pass is NOT made the asking stage's reference",
+      _seen["images"]["designPlannerAgent"] == [None, None]
+      and _ctx.ref_photo() is None,
       str(_seen["images"]["designPlannerAgent"]))
+check("  ...though the researcher itself was shown it",
+      any(i is not None for i in _seen["images"].get("researchAgent", [])),
+      str(_seen["images"].get("researchAgent")))
 research.fetch_image = _saved_fetch_image
 
 pipeline.get_agent_decision = _saved_decision
@@ -1336,7 +1371,7 @@ research.fetch = _saved_fetch
 # truthy on its own. A generic brief is the case where all three brief-derived
 # fields are empty, which is exactly when a stage has to ask, so the question
 # is the only thing that can make the request real.
-research.fetch = lambda url: research.Source(url=url, error="offline")
+research.fetch = lambda url, **_kw: research.Source(url=url, error="offline")
 pipeline.get_agent_decision = lambda *a, **kw: {
     "tool": "skip", "thought": "t", "reason": "no page states it"}
 _generic = pipeline.PipelineContext(brief="a standard coffee mug")
@@ -1438,7 +1473,7 @@ pipeline.get_agent_decision, _seen = _script({
     "researchAgent": [{"thought": "fetch it", "tool": "fetch",
                        "url": "https://example.com/tape"}, _FINDINGS_JSON],
 })
-research.fetch = lambda url: _TAPE_PAGE
+research.fetch = lambda url, **_kw: _TAPE_PAGE
 _asked_user: list[str] = []
 _saved_ask = pipeline.ask_user
 pipeline.ask_user = lambda q: (_asked_user.append(q), "not asked")[1]
@@ -1619,7 +1654,7 @@ def _guess_then_search_then_fetch_then_verify(agent, prompt, image_path=None,
 
 pipeline.get_agent_decision = _guess_then_search_then_fetch_then_verify
 research.search = lambda q: [("Lemon facts", "https://example.com/lemon")]
-research.fetch = lambda url: research.Source(
+research.fetch = lambda url, **_kw: research.Source(
     url=url, final_url=url, title="Lemon facts",
     text="Average diameter: 55 mm")
 _ctx = pipeline.PipelineContext(brief="Design a lemon squeezer.")
@@ -1671,4 +1706,315 @@ research.fetch = _saved_fetch
 research.search = _saved_search
 
 
-raise SystemExit(report(min_checks=183))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("research could not reach the web at all — 20261002_145745")
+# ═══════════════════════════════════════════════════════════════════════════
+# Three defects, each of which alone made every lookup return nothing, and the
+# run that showed them spent twelve researcher calls finding that out three
+# separate times before the lead asked the USER how big a Raspberry Pi is.
+import ssl
+
+context = research.tls_context()
+check("the TLS context verifies, and has certificates to verify WITH",
+      context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+      and (context.cert_store_stats().get("x509_ca", 0) > 0
+           or not research._ca_bundles()),
+      context.cert_store_stats())
+check("  and the opener that fetches uses it",
+      any(isinstance(h, research.urllib.request.HTTPSHandler)
+          and getattr(h, "_context", None) is context
+          for h in _real_opener().handlers))
+
+_DDG = ('<html><body><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2F'
+        'example.com%2Fpi5%2Dspec&amp;rut=abc" class="result-link">Pi 5 mechanical '
+        'drawing</a><a href="//duckduckgo.com/about">About DuckDuckGo</a></body></html>')
+_title, _text, _imgs = research.extract(_DDG)
+check("a protocol-relative link is still a link",
+      "(https://duckduckgo.com/l/?uddg=" in _text, _text)
+check("a search engine's redirect is unwrapped to the page it leads to",
+      research._search_hits(_text) == [("Pi 5 mechanical drawing",
+                                        "https://example.com/pi5-spec")],
+      research._search_hits(_text))
+import base64 as _b64
+_bing = ("https://www.bing.com/ck/a?!&&p=1&u=a1"
+         + _b64.urlsafe_b64encode(b"https://example.com/brief").decode().rstrip("=")
+         + "&ntb=1")
+check("  Bing's base64 form too", research._unwrap(_bing) == "https://example.com/brief",
+      research._unwrap(_bing))
+check("  and the engine's own chrome is still dropped",
+      all("duckduckgo" not in url for _t, url in research._search_hits(_text)))
+
+_tried: list[str] = []
+
+
+def _first_engine_declines(url, focus="", limit=0):
+    _tried.append(url)
+    if len(_tried) == 1:
+        return research.Source(url=url, final_url=url, text="DuckDuckGo")
+    return research.Source(url=url, final_url=url,
+                           text="[A spec page](https://example.com/spec)")
+
+
+_saved_fetch2, research.fetch = research.fetch, _first_engine_declines
+try:
+    _hits = _REAL_SEARCH("pi 5 dimensions")
+finally:
+    research.fetch = _saved_fetch2
+check("a search page that lists nothing is the engine declining: the next is tried",
+      len(_tried) == 2 and _hits == [("A spec page", "https://example.com/spec")],
+      f"{_tried} -> {_hits}")
+
+_filler = "\n".join(f"Paragraph {i} about history and software." for i in range(900))
+_long = ("Raspberry Pi\nA series of small computers.\n" + _filler
+         + "\nSize\n| 85.6 × 56.5 mm (3.37 × 2.22 in)\nUSB\n| 2 × 2.0\n" + _filler)
+_cut = research.excerpt(_long, research.MAX_TEXT_CHARS, "Raspberry Pi 5 dimensions")
+check("a long page is cut to its measurements, not to its first 8,000 characters",
+      len(_long) > 3 * research.MAX_TEXT_CHARS and "85.6 × 56.5 mm" in _cut
+      and len(_cut) <= research.MAX_TEXT_CHARS, len(_cut))
+check("  the label above a table cell travels with it", "Size\n| 85.6" in _cut)
+check("  a port count is not a measurement", "| 2 × 2.0" not in _cut)
+check("  the page's opening is kept", _cut.startswith("Raspberry Pi\nA series"))
+check("  every kept line is verbatim page text, so a quote from it still verifies",
+      all(line in _long for line in _cut.split("\n")
+          if line and line != research._EXCERPT_NOTE))
+check("a short page is returned whole", research.excerpt("a\nb", 100, "x") == "a\nb")
+
+section("a dead network costs one line, not twelve researcher calls")
+_calls = {"n": 0}
+
+
+def _counted(agent, prompt, image_path=None, status=""):
+    _calls["n"] += 1
+    return {"thought": "t", "tool": "skip", "reason": "nothing"}
+
+
+pipeline.get_agent_decision = _counted
+research.reset_reachability()
+for _ in range(research.OUTAGE_AFTER):
+    research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
+_ctx3 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+_out3 = pipeline.stage_requested_research(_ctx3, "Raspberry Pi 5 board dimensions")
+check("with the web unreachable a pass makes NO agent call", _calls["n"] == 0, _calls)
+check("  and says why, in the outcome the asking stage reads",
+      "could not be reached" in _out3 and "CERTIFICATE_VERIFY_FAILED" in _out3, _out3)
+research._note_transport(None)
+check("one response from anywhere clears it", research.unreachable() == "")
+research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
+check("a single failure is not an outage", research.unreachable() == "")
+check("a slow site is one site's fault, a certificate failure is this machine's",
+      not research._local_fault(TimeoutError("timed out"))
+      and research._local_fault(ssl.SSLCertVerificationError(
+          1, "[SSL: CERTIFICATE_VERIFY_FAILED]")))
+# ...AT THE CALL SITE. The check above passes with `_read` counting every
+# failure, and then two slow pages in a row end a pass that was one fetch
+# away from a good one.
+research.reset_reachability()
+research.socket.getaddrinfo = _fake_dns({"example.com": "93.184.216.34"})
+_with_response(TimeoutError("The read operation timed out"))
+for _ in range(research.OUTAGE_AFTER + 1):
+    research.fetch("https://example.com/slow")
+check("  two timeouts in a row are NOT an outage", research.unreachable() == "",
+      research.unreachable())
+_with_response(urllib.error.URLError(ssl.SSLCertVerificationError(
+    1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")))
+for _ in range(research.OUTAGE_AFTER):
+    research.fetch("https://example.com/x")
+check("  two certificate failures in a row are",
+      "CERTIFICATE_VERIFY_FAILED" in research.unreachable(), research.unreachable())
+_with_response(urllib.error.HTTPError("https://example.com/x", 403, "Forbidden", {}, None))
+research.fetch("https://example.com/x")
+check("  and a server answering 403 is the web being UP", research.unreachable() == "")
+research._opener = _real_opener
+research.socket.getaddrinfo = _real_getaddrinfo
+research.reset_reachability()
+
+section("a direct question is not given up on with results unread")
+_seen: list[str] = []
+_HITS = [(f"Page {n}", f"https://example.com/p{n}") for n in range(1, 5)]
+
+
+def _gives_up_then_fetches(agent, prompt, image_path=None, status=""):
+    _seen.append(prompt)
+    if len(_seen) == 1:
+        return {"thought": "no time", "tool": "skip",
+                "reason": "No fetched page available and no time to search"}
+    if len(_seen) == 2:
+        return {"thought": "ok", "tool": "fetch", "url": "https://example.com/p4"}
+    return {"thought": "found", "tool": "findings", "subject": "Pi 5",
+            "summary": "board thickness",
+            "facts": [{"field": "thickness", "value": "1.6 mm", "value_mm": 1.6,
+                       "source": "https://example.com/p4",
+                       "quote": "The board is 1.6 mm thick"}]}
+
+
+def _only_the_fourth_reads(url, **_kw):
+    if url.endswith("/p4"):
+        return research.Source(url=url, final_url=url, title="Spec",
+                               text="The board is 1.6 mm thick")
+    return research.Source(url=url, error="HTTP 403 Forbidden")
+
+
+pipeline.get_agent_decision = _gives_up_then_fetches
+_saved_search2, research.search = research.search, lambda q: list(_HITS)
+_saved_fetch3, research.fetch = research.fetch, _only_the_fourth_reads
+try:
+    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+    _out4 = pipeline.stage_requested_research(_ctx4, "Raspberry Pi 5 board thickness")
+finally:
+    research.search, research.fetch = _saved_search2, _saved_fetch3
+check("the harness searched and read the top results before the first call",
+      "SEARCH RESULTS" in _seen[0] and "example.com/p1" in _seen[0]
+      and "HTTP 403" in _seen[0], _seen[0][-1500:])
+check("  never more than RESEARCH_PREFETCH of them",
+      "https://example.com/p4" in _seen[0]
+      and _seen[0].count("HTTP 403 Forbidden") == pipeline.RESEARCH_PREFETCH)
+check("a `skip` with a result still unread is refused, and the page is fetched",
+      len(_seen) == 3 and "gave up with nothing read" in _seen[1]
+      and "`fetch` one of them" in _seen[1], len(_seen))
+check("  and the fact it held comes back VERIFIED",
+      _out4.startswith("VERIFIED against a fetched page"), _out4)
+
+section("a page can be wrong — the first live run after search was fixed")
+# One of the three pages the harness read was a marketplace's generated
+# article saying "Raspberry Pi 5 dimensions are 65 mm × 30 mm" — a Pi Zero's
+# size. The quote was on the page, so it came back VERIFIED, and the spec was
+# written for a 65 x 30 board.
+check("a marketplace or an aggregator is a weak source",
+      research.weak_source("https://www.aliexpress.com/s/wiki-ssr/article/x")
+      and research.weak_source("https://www.amazon.co.uk/dp/B0")
+      and not research.weak_source("https://www.raspberrypi.com/products/x")
+      and not research.weak_source("https://camazon.org/x"))
+_read: list[str] = []
+_MIXED = [("Shop", "https://www.aliexpress.com/a"), ("Spec", "https://example.com/spec"),
+          ("Shop 2", "https://www.amazon.com/b"), ("Drawing", "https://example.com/d.pdf"),
+          ("Blog", "https://example.org/blog")]
+
+
+def _record_fetch(url, **_kw):
+    _read.append(url)
+    return research.Source(url=url, final_url=url, title="t",
+                           text="Raspberry Pi 5: 85mm x 56mm" if "spec" in url
+                           else "The board is 65 mm × 30 mm")
+
+
+def _one_finding(agent, prompt, image_path=None, status=""):
+    _one_finding.prompt = prompt
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+pipeline.get_agent_decision = _one_finding
+_saved_search2, research.search = research.search, lambda q: list(_MIXED)
+_saved_fetch3, research.fetch = research.fetch, _record_fetch
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="make a case for a Raspberry Pi 5"))
+    check("the harness reads the pages that SPECIFY, never the shop beside them",
+          sorted(_read) == ["https://example.com/spec", "https://example.org/blog"],
+          _read)
+    _read.clear()
+    research.search = lambda q: _MIXED[:1] + _MIXED[2:4]
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="make a case for a Raspberry Pi 5"))
+    check("  ...unless a search found nothing else to read",
+          sorted(_read) == ["https://www.aliexpress.com/a", "https://www.amazon.com/b"],
+          _read)
+    research.search = lambda q: list(_MIXED)
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="make a case for a Raspberry Pi 5"))
+finally:
+    research.search, research.fetch = _saved_search2, _saved_fetch3
+check("pages that state different sizes are set side by side for the researcher",
+      "SIZES EACH PAGE STATES — DO THEY AGREE?" in _one_finding.prompt
+      and "85mm x 56mm" in _one_finding.prompt
+      and "65 mm × 30 mm" in _one_finding.prompt)
+check("  with the instruction that a page can be wrong",
+      "A page can be WRONG" in _one_finding.prompt)
+_shop = research.Source(url="https://www.aliexpress.com/a",
+                        final_url="https://www.aliexpress.com/a",
+                        text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
+_claim = [{"field": "length", "value": "65 mm", "value_mm": 65,
+           "source": "https://www.aliexpress.com/a",
+           "quote": "Raspberry Pi 5 dimensions are 65 mm × 30 mm"}]
+_graded = research.verify(_claim, [_shop])
+check("a correct quote from a marketplace page is NOT verified",
+      _graded[0].status == research.UNSUPPORTED
+      and "marketplace" in _graded[0].note, f"{_graded[0].status}: {_graded[0].note}")
+check("  ...and travels on as a guess, like any other unverified fact",
+      _graded[0] in research.Research(facts=_graded).unverified())
+check("  ...unless it is the page the USER linked: that is the object they want",
+      research.verify(_claim, [_shop], trusted=("https://www.aliexpress.com/a",))[0]
+      .status == research.VERIFIED)
+_spec = research.Source(url="https://example.com/spec", final_url="https://example.com/spec",
+                        text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
+check("  the same quote on an ordinary page is still verified",
+      research.verify([{**_claim[0], "source": "https://example.com/spec"}],
+                      [_spec])[0].status == research.VERIFIED)
+# ...AT THE CALL SITE: the unit check above passes with `trusted` never
+# passed by `_run_research`, and then a shop page the user LINKED — "copy this
+# one" — would have its own numbers handed on as guesses.
+
+
+def _quotes_the_shop(agent, prompt, image_path=None, status=""):
+    return {"thought": "t", "tool": "findings", "subject": "the linked case",
+            "summary": "s", "facts": [{**_claim[0],
+                                       "source": "https://www.aliexpress.com/item/1"}]}
+
+
+pipeline.get_agent_decision = _quotes_the_shop
+_saved_fetch4, research.fetch = research.fetch, lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Listing",
+    text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
+try:
+    _linked = pipeline.PipelineContext(
+        brief="copy this case https://www.aliexpress.com/item/1")
+    pipeline.stage_research(_linked)
+finally:
+    research.fetch = _saved_fetch4
+check("a shop page the user LINKED is verified through the real stage",
+      _linked.research is not None and len(_linked.research.verified()) == 1,
+      [(f.status, f.note) for f in (_linked.research.facts if _linked.research else [])])
+check("sizes_stated lists each size once, and a port count is not one",
+      research.sizes_stated("B+ 85mm x 56mm x 17mm; Zero 65mm x 30mm; again "
+                            "85mm x 56mm x 17mm; 2 × 2.0 ports")
+      == ["85mm x 56mm x 17mm", "65mm x 30mm"])
+check("the researcher is told VERIFIED means the page says it, not that it is true",
+      "VERIFIED MEANS THE PAGE SAYS IT, NOT THAT IT IS TRUE"
+      in pipeline.agents.INSTRUCTIONS["researchAgent"])
+
+_empty = {"n": 0}
+
+
+def _skips_after_an_empty_search(agent, prompt, image_path=None, status=""):
+    _empty["n"] += 1
+    return {"thought": "nothing out there", "tool": "skip",
+            "reason": "the search returned nothing"}
+
+
+pipeline.get_agent_decision = _skips_after_an_empty_search
+_saved_search2, research.search = research.search, lambda q: []
+try:
+    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+    _out6 = pipeline.stage_requested_research(_ctx6, "Raspberry Pi 5 board thickness")
+finally:
+    research.search = _saved_search2
+check("a search that came back EMPTY is an answer: the skip costs one call",
+      _empty["n"] == 1 and "the search returned nothing" in _out6, (_empty, _out6))
+
+_generic = {"n": 0}
+
+
+def _skips(agent, prompt, image_path=None, status=""):
+    _generic["n"] += 1
+    return {"thought": "t", "tool": "skip", "reason": "generic brief"}
+
+
+pipeline.get_agent_decision = _skips
+_ctx5 = pipeline.PipelineContext(brief="Design a tape dispenser.")
+pipeline.stage_research(_ctx5)
+check("a brief-triggered pass may still skip on its first turn",
+      _generic["n"] == 1, _generic)
+pipeline.get_agent_decision = _saved_decision
+
+raise SystemExit(report(min_checks=232))
+

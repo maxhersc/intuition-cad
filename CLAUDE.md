@@ -1990,7 +1990,9 @@ the guesses would tell every later stage to discount the object's actual form,
 which is the whole reason the photo was fetched.
 
 **The fetched photo then becomes `ctx.reference_image` when the user attached
-none**, which is where it earns its keep for free: `ctx.ref_photo()` is already
+none — and only when it came off a page the USER linked** (see **One run,
+thirteen causes**: a page the harness searched for is a picture of what the
+part goes round, not of the part). That is where it earns its keep for free: `ctx.ref_photo()` is already
 wired to the planner, the design gate and the materials stage, and composited
 into the reviewers' contact sheet as the `WANTED` cell — the cell that was
 empty on every "copy this one" request until now. **The user's own photo is
@@ -2871,8 +2873,11 @@ mistake is the more useful reading at a factor of four.
 
 Three review flaws worth not reintroducing: the design gate must never approve
 while listing issues (`stage_design_gate` enforces this in code, because the
-prompt alone did not hold); unresolved gate findings are carried to the builder
-via `ctx.design_notes` rather than dropped; and **a reviewer's verdict is not
+prompt alone did not hold); unresolved gate findings are never dropped — the
+planner writes them into the plan in one last pass, and what the arithmetic
+still blocks is carried to the builder via `ctx.design_notes` (see **One run,
+thirteen causes** below for why they stopped going to the builder as prose);
+and **a reviewer's verdict is not
 the last word on anything the harness can measure** — `designReviewAgent`
 defaults to the same `NVIDIA_MODEL` as the planner whose numbers it is judging,
 so it shares that model's blind spots by construction. A measurement does not,
@@ -3269,7 +3274,11 @@ and `tests/test_contracts.py`**:
   vocabulary guess that had just cost this project a reverted check — a plan
   stating `widest_diameter` read as a plan with no belly in it. A wrong ✓ is
   worse than no ✓: it tells the builder it has already built something it has
-  not.
+  not. **One narrow inference was added later and it reads MARKERS, not
+  prose**: an unlabelled catalog action ticks the first unclaimed step whose
+  own marker is that action, and only when the step's quoted body names
+  include the body the action works on. See **One run, thirteen causes** for
+  the run a missing tick cost an hour.
 - **NO LABELS MEANS NO CLAIM.** `_unbuilt_plan_steps` returns `[]` when nothing
   was labelled, because with no labels there is no evidence either way — and
   reading that as "it built none of them" would report every build in this
@@ -4500,9 +4509,9 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | measured 2026-09-10 |
 |---|---|---|
-| the cheatsheet | 42,405 | **68,488** |
-| the whole builder prompt, prose plan | 42,405 | **99,331** (re-measured 2026-09-23) |
-| fully marked | 27,879 (**34%** off) | 78,648 (re-measured 2026-09-23, after `spur_gear` and `motion_link`) |
+| the cheatsheet | 42,405 | **69,924** |
+| the whole builder prompt, prose plan | 42,405 | **103,176** (re-measured 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 82,856 (re-measured 2026-10-02, after `face_pocket`'s `through` slot and the gear actions) |
 | the share no rule could cut | about a third | **49.3%** |
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
@@ -12970,6 +12979,254 @@ double/compound/stacked/cluster, a count of N or 2N now agrees with them.
 `requirementsAgent` is told a double gear is ONE feature,
 `{"type": "double gear", "teeth": [40, 15]}`, and that gears sit beside the
 housing, lid and crank as features of a larger design.
+
+## One run, thirteen causes — 20261002_145745, "make a case for a pi5"
+
+Reported as: it took so long, it asked unnecessary questions, the research was
+no good, and it kept remaking things as though the design check knew things
+the designer did not. All four are right, and the run's own log says where each
+came from. On Athena's own kernel, `nvidia/nemotron-3-super-120b-a12b`
++no_think: **105 model calls, 2.09 M tokens, 85 minutes, cancelled by the user
+with an empty document.**
+
+| | minutes | what happened |
+|---|---|---|
+| the conversation | (the user's) | four questions and two failed lookups before anything started |
+| research, three passes | 1.5 | 12 calls, 0 verified facts |
+| first gate | 10.5 | 3 plans, 3 rejections, a different objection each round |
+| build 1 | 15 | **complete at 11 minutes**; then the lid rebuilt twice more; then bounced |
+| replan + second gate | 12 | 3 plans, 3 rejections, one of them the opposite of round 1 |
+| build 2 | 41 | whole part deleted and rebuilt four times; hit the 60-step cap empty |
+
+**Build 1 had finished the part 24 minutes into the run.** Everything after
+that — 61 minutes — was the system undoing and redoing its own work.
+
+### The lead interviewed instead of starting
+
+"make a case for a pi5" was answered with a question, and so was every reply
+after it: the dimensions, the features, the wall, the board's size, the height.
+The user said "decide yourself" twice. The prompt said *"When you are not sure
+what they want, ask"*, beside a rule that later stages fill in what is missing.
+The lead then wrote "2 mm wall thickness and external height of 15 mm" into the
+brief. The user had said neither, every stage is told the brief is the user's
+own words, and a Pi 5's connectors stand about 16 mm off its board.
+
+- **The prompt now says START, DO NOT INTERVIEW.** A message naming the object
+  is a complete request; a missing size is something the stages work out and
+  record as an assumption.
+- **`MAX_LEAD_QUESTIONS` is 1, and the harness enforces it.** Before a design
+  exists, the lead's second question is not shown: the design starts from the
+  user's own words. Scoped to a conversation that reads as a request for a
+  part, so "thanks" followed by a question starts nothing.
+- **A measurement the user never gave cannot enter the brief**
+  (`_invented_measurements`). Numbers are matched by value against the user's
+  messages, the notes and the VERIFIED research facts. A brief carrying one is
+  replaced by the user's words; a clean brief is kept with their words after it,
+  which makes `_brief_block`'s "their own words" true on this path for the
+  first time.
+- **An empty lookup tells the lead not to ask the user for it.** That run's lead
+  read "nothing found" and asked the user for the board's dimensions.
+
+### Research could not reach the web, for three separate reasons
+
+Each alone made every lookup return nothing, and none is about the model.
+
+- **No certificates.** A python.org macOS build ships no CA bundle, so
+  `ssl.create_default_context()` verified against an EMPTY store and every
+  https fetch answered `CERTIFICATE_VERIFY_FAILED`. The model client never
+  showed it: httpx carries certifi's bundle. `research.tls_context()` adds
+  certifi's bundle, or the system's, to an empty store. Verification is never
+  switched off.
+- **The search endpoint declined every query.** DuckDuckGo's `html` endpoint
+  answers this client 202 with an empty challenge page. `search()` now tries
+  `lite`, then `html`, then Bing, moving on when a page lists nothing.
+- **Every result link was thrown away.** DuckDuckGo writes results as
+  `//duckduckgo.com/l/?uddg=<page>`. The extractor kept only `http` links, and
+  `_search_hits` dropped the engine's own host. Protocol-relative links are
+  kept now and redirects are unwrapped (`_unwrap`, Bing's base64 form too).
+
+So the note this file carries — *"5 research turns across every run on record,
+0 ever called fetch or search"* — was half the story: when a researcher did
+search, it got nothing back.
+
+Three more changes, each from this run:
+
+- **A long page is cut to its measurements** (`research.excerpt`). The cap was
+  the first 8,000 characters, and Wikipedia states the board's size 168,000
+  characters in. The opening is kept, then the lines stating a length, those
+  naming a word of the question first, each with the label above it.
+- **A dead network costs one line** (`research.unreachable`). Two transport
+  failures in a row that are this machine's fault — a certificate, DNS, no
+  route; never a slow site — stop the pass and skip the next ones for five
+  minutes, with no agent call. The run made three passes and each rediscovered
+  the same failure.
+- **A direct question is not skipped untried.** The first lookup's researcher
+  answered on turn one that it had "no time to search". Refused once, as an
+  unsourced finding already is.
+
+Search working was not enough, and the first live pass after it showed why:
+the researcher searched, then fetched a PDF, a page answering 403 and a page
+that timed out, and was out of turns with nothing.
+
+- **The harness reads the results** (`RESEARCH_PREFETCH`, 3 pages, fetched
+  together, PDFs skipped), and it searches BEFORE the first call when the brief
+  carries no link: a direct question as asked, a named product or an
+  unfamiliar object by its dimensions. The researcher's first turn has pages
+  in it, as it always did for a linked page.
+- **An unsourced fact beside fetched pages is refused once**, and a skip on a
+  direct question is refused once while results are unread. A search that
+  came back empty is an answer, and a skip after it costs one call.
+- **A photo off a page the harness SEARCHED for is not the design's
+  reference.** `_adopt_research_photo` took any fetched photo, which was right
+  for "copy this vase <url>" and had never met a searched page, since search
+  never worked. On the first live run it made a picture of the BOARD the
+  reference for its case — "the part must read as THAT object" — and moved the
+  planner and the gate onto the vision model to look at it. Only a page the
+  user linked supplies a reference now. The researcher still sees the photo.
+
+### And then a page that was simply wrong came back VERIFIED
+
+The second live run after search was repaired read three pages. One was a
+marketplace's generated article stating, in so many words, *"Raspberry Pi 5
+dimensions are 65 mm × 30 mm"* — a Pi Zero's size. The quote was on the page
+and the number was in the quote, so `verify` passed it, VERIFIED outranks
+everything a later stage knows, and the spec came out as a case for a 65 × 30
+board. **A quote check proves provenance and nothing else**, which this file
+already says about relevance; this is the same hole for truth, and it had never
+been reachable because no search had ever returned a page.
+
+- **A marketplace or an aggregator is read only when a search offers nothing
+  else** (`research.WEAK_HOSTS`), and a fact quoted from one is graded
+  UNSUPPORTED — quoted correctly, from a page nobody answers for. It travels
+  on as a guess. A page the USER linked is exempt whatever its host: a shop
+  listing they pointed at is the object they want.
+- **The researcher is shown what each page says, side by side**
+  (`research.sizes_stated`), under "DO THEY AGREE?", and told VERIFIED means
+  the page says it, not that it is true.
+
+**Measured live on the Pi 5 brief, 2026-10-02, three passes after that:** two
+returned no verified size and said why ("sources either do not list the Pi 5 or
+give conflicting measurements"), and one fetched the marketplace page itself
+and reported 65 × 30 — which is now UNSUPPORTED. Each took 4 calls. So the
+honest state is: **research can now reach the web and can tell a weak page
+from a specification, and for this product the specification is not readable.**
+The maker's pages answer 403 and its drawings are PDFs, which the fetcher
+refuses. A spec stage with nothing verified falls back on what the model knows
+and records it as an assumption, which is what it did before search worked.
+Reading PDFs is the next thing that would change this.
+
+### The gate asked for one thing per round, and then for the opposite
+
+Six reviews, six rejections, eleven different objections, none repeated. Round
+one asked for a lip and groove; the first review after the bounce asked for
+the lips to be removed. The last round of each gate is told to approve unless
+the part would be wrong or unusable, and rejected for sharp edges both times.
+
+- **The reviewer is told to report every defect in one verdict**, to check each
+  marked step against its catalog entry, and not to reverse itself.
+- **`ctx.gate_requests` carries its requests across a bounce**, and a later
+  gate's first round is shown them. A gate after a bounce used to start with
+  no record that it had ever spoken.
+- **The last review's findings are written INTO the plan**
+  (`_fold_final_review`). They used to reach the builder as notes beside a plan
+  that said otherwise, and the builder did both: it cut the lid's grooves
+  where the plan put them, deleted the lid, cut them where the notes put them.
+  One more planner call and no further review. The arithmetic is re-run, and
+  the reviewed plan is kept, with the notes as before, when the replan is
+  unreadable, changes nothing, or fails a check the reviewed plan passed.
+
+### The planner asked actions for things they cannot do
+
+- **`[slot_cut]` for an opening in a side wall.** It cuts down, along Z, and its
+  note never said so. `_slot_reach_findings` BLOCKS it, on
+  `_pocket_reach_findings`' footing. Replayed over 159 logged plans it fires on
+  this run's three and nothing else; the record holds no other `[slot_cut]`
+  step, so its silence on a correct one rests on the four cases in the test.
+- **A blind `[face_pocket]` as deep as the shelled wall.** Refused by the action
+  three times across two builds. `_wall_window_findings` reports it, advisory.
+- **Nothing in the catalog could open a wall at all.** `face_pocket` has a
+  `through` slot now: a window must open exactly ONE passage, so a depth short
+  of the wall is refused and so is one that carries on through the wall
+  opposite. Breaking into a sealed cavity merges two shells rather than adding
+  a handle, and counts as the passage.
+
+### The tick list told the builder its finished work was unreached
+
+A batch is one model call, and the builder labelled the call at most once. The
+batches that built plan steps 8–10 and 11–14 carried no label, so those steps
+stayed unticked under a legend reading *"a step you never labelled shows as
+unreached whatever you built. Before `done`, every box is ticked"*. The builder
+built the lid a third time, still could not tick the boxes, and sent the plan
+back to the planner over `slot_cut` — at its 30th step, on a slot it had cut
+another way at its 8th.
+
+- **Each action of a batch carries its own `plan_step`**, the call's label goes
+  to the action whose marker matches that step, and an unlabelled catalog
+  action ticks the first unclaimed step with its marker (`_infer_plan_step`),
+  provided the step's quoted names include the body it works on.
+- **A number past the end of the plan is not a label.** That builder sent 15,
+  18, 25, 38, 46 and 58 on a 14-step plan: its own count of calls.
+- **The legend says an unticked step is not evidence of an unbuilt one.**
+- **The first `unknown_action` on a build that has built something is answered,
+  not obeyed** (`_unknown_action_refusal`). It says what a bounce costs and
+  whether the action exists. A second one is honoured.
+- **The bounce no longer tells the planner an existing action is missing.** The
+  message read "`slot_cut`, which is not one of the build actions this system
+  has", and the planner swapped in another action that could not do it either.
+- **A rebuild after a bounce starts in a clean document.** It used to start
+  step 1 of a new plan on the abandoned build's bodies and filed parts, and
+  ended on "a part named 'BottomPart' already exists".
+
+### Four calls lost to form, each a minute or more
+
+- **A parameter's NAME in a number slot** (`"length_mm": "external_length"`),
+  three times. `_resolve_slot_names` reads the value off the parameter table,
+  and simple arithmetic over names, through `_eval_coord`.
+- **A batch of six**, three times: refused whole and resent as five. It now
+  runs the first `MAX_ACTIONS_PER_TURN` and the last record names what was not
+  run.
+- **`plan_step` written into the slots**: read as the label.
+
+### The kernel rounds a corner before a loop, and the remedy was "rebuild the body"
+
+On the kernel a vertical corner can be rounded before the top or base loop it
+ends on and never after. The refusal said so and told the builder to rebuild
+the body. One review note asked for one more fillet, the builder applied it in
+the wrong order, and the whole part was deleted and rebuilt four times.
+
+- **`fillet_edges` and `chamfer_edges` reorder for themselves.** The kernel
+  remembers each body's solid from before its first edge pass. When a corner
+  pass fails after a loop pass, it starts from that solid, makes the corner
+  pass first and re-applies the earlier ones. Measured on FreeCAD 1.1.4: the
+  result is the solid the right order makes (26 faces, 10.9294 cm³, 48 tangent
+  edges both ways). The memory is trusted only while the body still is the
+  last result it recorded, so a cut made in between gets the old refusal.
+- **A loop that cannot take the radius is skipped, and said so.** `where: top`
+  on a lid with a 0.3 mm label recess is the rim AND the recess, and the pass
+  used to fail for the recess. The action now prints `LEFT SHARP: 4 of the 8
+  edges ...` with where they are.
+
+### What is and is not proven
+
+All of the kernel behaviour above is executed against the real kernel in
+`test_kernel` (372 assertions). **The Fusion `face_pocket` `through` branch is
+proven against stubs only**, and this file's base rate for a template's first
+contact with real Fusion is 6 of 29 broken. The reorder and the skipped loop
+are kernel code; Fusion's own fillet has neither problem.
+
+All 54 mutations of these mechanisms fail the suite. One was MISSED first:
+counting a slow site as an outage. The unit check on `_local_fault` passed
+with `_read` recording every failure, because nothing drove the call site —
+the trap this file records for the settled-row chip at `_settle`.
+
+**No live run has COMPLETED on the fixed code.** Three were started on
+2026-10-02 and each was stopped early: the first two exposed the photo and
+wrong-page defects above, and the third (`20261002_173629`) was stopped at
+the requirements stage when the session ended. In all three the lead started
+the design on the first message, with no question. What is measured is each
+mechanism: the lead against the real model (3 of 3 samples start the design),
+search and fetch against the real web, the kernel against FreeCAD. Whether a
+Pi 5 case now comes out in one build is still a question for a run.
 
 ## Conventions & workflow
 
