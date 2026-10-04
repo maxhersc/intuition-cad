@@ -430,6 +430,34 @@ check("  ...and a one-off error is not reported as recurring",
           [{"tool": "run_script", "status": "failure", "error": FILLET_ERR},
            {"tool": "run_script", "status": "success"}], "ok").recurring == [])
 
+# A build that FINISHED and still carries errors. Every failed script is
+# rolled back, so those errors left nothing behind; the inspector read "fillet
+# failed 2x" beside a timeline holding the fillet and called the part
+# unfinished (live hinged-box runs 20261002_071405 / _095255).
+finished = pipeline.PipelineContext(brief="hinged box")
+pipeline._record_outcome(
+    finished, "geometry", "done",
+    [{"tool": "run_script", "status": "success"}] * 6
+    + [{"tool": "run_script", "status": "failure", "error": FILLET_ERR}] * 2
+    + [{"tool": "run_script", "status": "success"}],
+    "Box, lid and pin built.")
+fin_rev = pipeline._build_outcome_block(finished, "reviewer", "geometry")
+check("a finished build with recurring errors tells the reviewer it FINISHED",
+      "This build FINISHED" in fin_rev, fin_rev)
+check("  ...that the failed scripts left nothing behind",
+      "rolled back" in fin_rev and "Judge the part by the state" in fin_rev)
+check("  ...and not that a feature is missing because the build stopped",
+      "because the build stopped" not in fin_rev)
+check("  ...while the recurring error is still listed",
+      "2x" in fin_rev and "input argument is invalid" in fin_rev)
+fin_build = pipeline._build_outcome_block(finished, "builder", "geometry")
+check("the builder's copy of a finished build is unchanged",
+      "This build FINISHED" not in fin_build
+      and "Do not re-send a call" in fin_build)
+check("a capped build is never told it finished",
+      "This build FINISHED"
+      not in pipeline._build_outcome_block(capped, "reviewer", "geometry"))
+
 # Wiring, not just behaviour: the reviewers read this through _intent_block.
 check("the reviewers' shared block carries it",
       "HOW THE LAST BUILD ATTEMPT ENDED"
@@ -1977,4 +2005,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=282))
+raise SystemExit(report(min_checks=317))

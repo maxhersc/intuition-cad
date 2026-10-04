@@ -4717,6 +4717,23 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
                 "get working first, so a stop leaves a usable part behind, and "
                 "leave the operation that failed until last."
             )
+    elif (outcome.ended == "done" and not outcome.unreached
+            and (outcome.recurring or outcome.final_error)):
+        # A build that FINISHED and still carries errors. Every failed script
+        # is rolled back, so those errors are attempts that left nothing
+        # behind, and the state below is what was built. Without this the
+        # inspector read "fillet failed 2x" beside a timeline holding a
+        # FilletFeature and reported the part unfinished (live, twice, on a
+        # hinged box whose extra fillet attempts were refused after the real
+        # ones had landed).
+        lines.append(
+            "\nThis build FINISHED. Every failed script is rolled back, so the "
+            "errors above are attempts that left nothing behind — they say "
+            "nothing about what is in the part. The state and timeline below "
+            "are what was built: a feature listed there succeeded, whatever "
+            "failed beside it. Judge the part by the state, and raise one of "
+            "these errors only if the feature it was for is absent from it."
+        )
     else:
         lines.append(
             "\nWeigh this when you judge the part. A feature the build never "
@@ -5580,8 +5597,16 @@ def _mechanism_block(state: dict | None) -> str:
     """
     state = state or {}
     joints = state.get("joints") or []
+    stance = _stance_lines(state)
     if not joints:
-        return ""
+        # Several bodies, one standing and others not (a box, its lid and its
+        # pin before they are filed): the stance alone is still worth saying,
+        # because the inspector read the pin's zero footprint as the box's.
+        if not stance:
+            return ""
+        return "\n".join(
+            [_hr("WHAT STANDS, AS MEASURED — read this before judging stance")]
+            + stance) + "\n"
     parts = state.get("components") or []
     links = state.get("motion_links") or []
     grounded = [c.get("name") for c in parts if c.get("is_grounded")]
@@ -5607,7 +5632,48 @@ def _mechanism_block(state: dict | None) -> str:
         "Bodies filed into parts appear in the state below with [part: ...] — "
         "they exist. Do not report as missing, unbuilt or unlinked anything "
         "this block lists; judge whether it is RIGHT.")
+    lines.extend(stance)
+    if len(parts) >= 2:
+        # 20261002_071405 / _095255 and the hinged-box runs before them: the
+        # assembly's height included the knuckles and was read as "lying on
+        # its side", and a hinged box was failed against the Coffee mug H/D
+        # band. Neither is a property of any one part.
+        lines.append(
+            f"This is an ASSEMBLY of {len(parts)} parts. Its overall bounding "
+            "box includes every part — hinge knuckles and pin, a lid, a crank "
+            "— so a height or width that counts them is not the part lying on "
+            "its side or the wrong size. Judge each part for what it is; a "
+            "single-object family band (a mug's, a vase's H/D) does not apply "
+            "to the assembly as a whole.")
     return "\n".join(lines) + "\n"
+
+
+def _stance_lines(state: dict) -> list[str]:
+    """Which body stands, when a design has several and not all of them do.
+
+    A hinge pin lies on its side and a lid's lowest point is a knuckle, so
+    both measure a base of 0 mm2 — correctly, and not as a fault. In two live
+    runs (20261002_071405, 20261002_095255) the inspector read that zero as
+    "the box has no flat base" while the box measured 4578.56 and 4796.57 mm2.
+    Silent unless at least one body stands AND at least one does not: a lone
+    body with no base is a real D6, and every single-body run reads as before.
+    """
+    def foot(b):
+        f = b.get("base_footprint_mm2")
+        return f if isinstance(f, (int, float)) and not isinstance(f, bool) \
+            else None
+    bodies = [b for b in (state.get("bodies") or []) if isinstance(b, dict)]
+    stands = [b for b in bodies if (foot(b) or 0) >= 1.0]
+    rests = [b for b in bodies if foot(b) is not None and foot(b) < 1.0]
+    if not stands or not rests:
+        return []
+    return [
+        "Stands on its base: " + ", ".join(
+            f"{b.get('name')} ({foot(b):.0f} mm2)" for b in stands) + ".",
+        "Measure 0 mm2 because they rest on or hang from another part, which "
+        "is what they are for: " + ", ".join(str(b.get("name")) for b in rests)
+        + ". A pin, a lid or a gear is not judged for standing; the design "
+        "stands if the body above does."]
 
 
 def _approved_plan_block(ctx: PipelineContext, phase: str) -> str:
