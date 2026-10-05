@@ -9853,6 +9853,68 @@ for _agent in ("analysisAgent", "critiqueAgent"):
           "the call site, not just the function")
 
 
+section("a lid and a pin are not the box with no base — 20261002_071405")
+# Its inspector failed a hinged box on D6, "no flat base (base 0 mm2)", about
+# a state where the box measured 4578.56 mm2 and only the lid and the pin
+# read 0 — neither of which is meant to stand.
+def _bb(z0, z1):
+    return {"min": [0, 0, z0], "max": [80, 60, z1]}
+
+
+_stance_state = {"bodies": [
+    {"name": "Box", "base_footprint_mm2": 4578.56, "bounding_box_mm": _bb(0, 43)},
+    {"name": "Lid", "base_footprint_mm2": 0.0, "bounding_box_mm": _bb(38, 47)},
+    {"name": "HingePin", "base_footprint_mm2": 0.0,
+     "bounding_box_mm": _bb(41, 45)}]}
+_sl = _pl._stance_lines(_stance_state)
+check("a box beside a lid and a pin names the box as what stands",
+      _sl and "Stands on its base: Box (4579 mm2)" in _sl[0], _sl)
+check("  ...and names the lid and the pin as not judged for standing",
+      len(_sl) == 2 and "Lid, HingePin" in _sl[1], _sl)
+check("a lone body with no base is left to the D6 check",
+      _pl._stance_lines({"bodies": [_stance_state["bodies"][1]]}) == [])
+check("bodies that all stand need no stance lines",
+      _pl._stance_lines({"bodies": [_stance_state["bodies"][0],
+                                    {**_stance_state["bodies"][0],
+                                     "name": "Box2"}]}) == [])
+check("a footprint that could not be read is not counted as zero",
+      _pl._stance_lines({"bodies": [_stance_state["bodies"][0],
+                                    {"name": "Lid"}]}) == [])
+_smb = _pl._mechanism_block(_stance_state)
+check("with no joint, the block still says what stands",
+      "WHAT STANDS, AS MEASURED" in _smb and "Stands on its base: Box" in _smb,
+      _smb)
+_hinged = {**_stance_state,
+           "components": [{"name": "BoxPart:1", "is_grounded": True},
+                          {"name": "LidPart:1", "is_grounded": False}],
+           "joints": [{"name": "Hinge", "motion": "revolute",
+                       "occurrence_one": "LidPart:1",
+                       "occurrence_two": "BoxPart:1"}]}
+_hmb = _pl._mechanism_block(_hinged)
+check("a filed assembly is named as one, so a mug's band is not applied",
+      "ASSEMBLY of 2 parts" in _hmb and "does not apply" in _hmb, _hmb)
+check("  ...and still says what stands",
+      "Stands on its base: Box" in _hmb, _hmb)
+check("one part jointed to nothing else is not called an assembly",
+      "ASSEMBLY of" not in _pl._mechanism_block(
+          {**_hinged, "components": _hinged["components"][:1]}))
+_srp = _review_prompts(_stance_state)
+for _agent in ("analysisAgent", "critiqueAgent"):
+    _text = _srp.get(_agent, "")
+    check(f"{_agent} is told what stands, ahead of the state",
+          "WHAT STANDS" in _text
+          and _text.index("WHAT STANDS") < _text.index("CURRENT FUSION"),
+          "the call site, not just the function")
+
+# The state text keeps saying NO FLAT BASE with nothing grounded, on purpose:
+# a cone beside a mug must still be flagged (test_design_gate,
+# test_defect_evidence). The correction for a lid or a pin lives in the
+# reviewer's own block above, which names what stands.
+_fs = llm.format_state_for_prompt(_stance_state)
+check("the state itself is unchanged: an ungrounded lid still reads NO FLAT BASE",
+      "NO FLAT BASE" in _fs, _fs)
+
+
 section("a gear stays a gear — 20260923_155029")
 # The reviewer asked to fuse the axle; the builder combined Gear1 INTO the
 # plate, and a gear fused to its frame cannot turn.
@@ -10233,4 +10295,4 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-raise SystemExit(report(min_checks=1185))
+raise SystemExit(report(min_checks=1560))

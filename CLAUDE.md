@@ -13228,6 +13228,39 @@ mechanism: the lead against the real model (3 of 3 samples start the design),
 search and fetch against the real web, the kernel against FreeCAD. Whether a
 Pi 5 case now comes out in one build is still a question for a run.
 
+## The inspector read a hinged box as a mug with no base — 20261002_071405, 20261002_095255
+
+Two finished hinged-box runs were failed by `analysisAgent` for things that
+were not wrong. The lid and the pin read `base 0 mm2`, so the box "has no flat
+base"; the knuckles raise the height, so it "lies on its side"; the
+Coffee-mug H/D band was applied to a box; and three extra fillet attempts that
+failed and rolled back were read as "the fillets failed" on a part whose plan
+fillets had all built.
+
+Each reading is the reviewer reasoning from a number with no context. The fixes
+give it that context in its own prompt:
+
+- **`_mechanism_block` says WHAT STANDS.** When some body stands (footprint
+  ≥ 1 mm²) and another reads none, the block names the body that stands on its
+  base and says the others ride on it. This is ahead of CURRENT FUSION STATE,
+  for both reviewers, with or without joints.
+- **An assembly of two or more parts says so,** and says one object's family
+  proportion band does not apply to it.
+- **A finished build's failed scripts are described as ROLLED BACK.**
+  `_build_outcome_block` used to be silent, or worse, on a `done` build that
+  carried recurring errors. Now it says the build finished, that each failed
+  script left nothing behind, and to judge the part by the state.
+
+**The state text is deliberately unchanged.** `format_state_for_prompt` still
+prints NO FLAT BASE for an ungrounded lid: a cone beside a mug must stay
+flagged, and `test_design_gate` and `test_defect_evidence` pin that. The
+correction lives only where the reviewer reads it. A first version put it in
+the state formatter and broke both.
+
+**Not confirmed by a live run.** The prompts are asserted in `test_actions` and
+`test_pipeline_flow`, and every change fails a test when reverted. Whether the
+inspector now passes a correct hinged box needs a run on the Mac.
+
 ## Conventions & workflow
 
 - **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
