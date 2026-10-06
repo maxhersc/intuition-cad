@@ -937,7 +937,7 @@ def _by_agent(agent, prompt, image_path=None, status=None):
     if agent == "analysisAgent":
         return pipeline.parse_agent_output(json.dumps(
             {"thought": "unfinished", "tool": "verdict", "pass": False,
-             "issues": ["D1: no fillets."]}), agent)
+             "issues": ["D1: no fillets; fillet_radii_mm is empty."]}), agent)
     return pipeline.parse_agent_output(json.dumps(
         {"thought": "fix", "tool": "proposals",
          "proposals": ["Fillet the rim at R2."]}), agent)
@@ -985,7 +985,7 @@ def _never_done(agent, prompt, image_path=None, status=None):
     if agent == "analysisAgent":
         return pipeline.parse_agent_output(json.dumps(
             {"thought": "not yet", "tool": "verdict", "pass": False,
-             "issues": ["D1: no fillets."]}), agent)
+             "issues": ["D1: no fillets; fillet_radii_mm is empty."]}), agent)
     return pipeline.parse_agent_output(json.dumps(
         {"thought": "fix", "tool": "proposals", "proposals": ["Fillet R2."]}), agent)
 
@@ -1282,7 +1282,7 @@ def _never_builds(agent, prompt, image_path=None, status=None):
         "geometryAgent": {"thought": "nothing to do", "tool": "done",
                           "summary": "left as-is"},
         "analysisAgent": {"thought": "still sharp", "tool": "verdict",
-                          "pass": False, "issues": ["D1: no fillets."]},
+                          "pass": False, "issues": ["D1: no fillets; fillet_radii_mm is empty."]},
         "critiqueAgent": {"thought": "fix", "tool": "proposals",
                           "proposals": ["Fillet the rim at R2."]},
     }[agent]
