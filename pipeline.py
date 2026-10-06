@@ -179,7 +179,7 @@ MAX_BUILDER_STEPS      = 60   # run_script/get_state calls per build attempt
 # no longer describes. 90 keeps the SAME ratio the 40/60 pair had — a full
 # first build plus a half-length remedial pass — scaled to the new floor.
 MAX_PHASE_BUILDER_STEPS = 90
-MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
+MAX_REVIEW_ITERATIONS  = 2    # analysis passes per review loop before escalating
 MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # fetch/search turns the researcher gets before the harness takes what it has.
@@ -5840,6 +5840,34 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
               "different way.")
 
 
+#: What makes an inspector's objection MEASURED: a number with a unit, or a
+#: field of the exported state named outright. "D1: no fillets" is a reading of
+#: the render; "bbox_fill 0.785" and "rim 3.3 mm" are readings of the part.
+_MEASURED_EVIDENCE = re.compile(
+    r"\d(?:\.\d+)?\s*(?:mm2|mm3|mm²|mm³|mm|cm3|cm³|cm|%|deg\b|°)"
+    r"|\b(?:bbox_fill|base_footprint_mm2|base_span_mm|top_opening_mm2|"
+    r"through_holes|volume(?:_cm3)?|disjoint_lumps|max_overhang_deg|"
+    r"fillet_radii_mm|tangent_edges|bounding_box_mm)\b",
+    re.IGNORECASE)
+
+
+def _rebuild_warranted(ctx: PipelineContext, issues: list) -> bool:
+    """Whether a failed review is worth a critique and a whole rebuild.
+
+    A rebuild is the most expensive thing the review loop buys — a critique
+    call and a builder phase at ~50 s a call — and a verdict that names no
+    measurement is the reviewer's opinion of a picture. So a rebuild is bought
+    only when `check_geometry` holds a BLOCKING finding on the part as built,
+    or an issue cites measured evidence (a number with a unit, or a state field
+    by name). Anything else is accepted rather than rebuilt.
+    """
+    findings = design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
+    if any(f.blocking for f in findings):
+        return True
+    return any(isinstance(i, str) and _MEASURED_EVIDENCE.search(i)
+               for i in issues or [])
+
+
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
                      log, guidance: list[str] | None = None
                      ) -> "BuildOutcome | None":
@@ -5859,13 +5887,13 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     The middle two are the fix for the runaway. Every rebuild used to get a
     fresh full step cap no matter how much had already been spent or how badly
     the previous attempt had gone, so the loop's answer to a build that could
-    not execute was to run the same builder again, up to five more times.
+    not execute was to run the same builder again, round after round.
 
     The last one closes what those left open. Both of them are counted in
     STEPS, and a builder that answers a critique with a couple of get_state
     calls and `done` spends steps without touching the design — while one that
     calls `done` immediately spends none at all, so the phase budget never
-    moves and the loop can run its full five rounds over unchanged geometry.
+    moves and the loop can run its full rounds over unchanged geometry.
     """
     budget = MAX_PHASE_BUILDER_STEPS
     # *guidance* is the user's instruction for a build the lead started, in the
@@ -5893,8 +5921,14 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
         if verdict.get("pass"):
             return
         issues = verdict.get("issues", [])
-        if attempt >= MAX_REVIEW_ITERATIONS:
-            break
+        # Only the geometry phase has measurements to judge against; the
+        # materials review keeps its old behaviour.
+        if phase == "geometry" and not _rebuild_warranted(ctx, issues):
+            emit("note", text=(
+                f"accepting {phase} — the review's objections cite no "
+                f"measurement and no measured check blocks, so the part is "
+                f"accepted rather than rebuilt"))
+            return
         # A REBUILD that ran no scripts cannot have changed the geometry, so
         # the next review is guaranteed to see the same part and reach the same
         # verdict — the loop would spend an analysis, a critique and a builder
@@ -5954,6 +5988,11 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
                 f"{attempt} attempt(s) without passing review."
             )
             emit("note", text=f"not rebuilding — the {phase} step budget is spent")
+            break
+        # The review count is checked AFTER the guards above, so that when a
+        # guard and the count both end the loop, the user is told the guard's
+        # reason — it says more than "out of review attempts".
+        if attempt >= MAX_REVIEW_ITERATIONS:
             break
         proposals = stage_critique(ctx, phase, issues, log)
         outcome = run_builder(agent_name, ctx, phase, critique=proposals,

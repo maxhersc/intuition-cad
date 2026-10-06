@@ -81,7 +81,7 @@ SCRIPT = {
         {"thought": "done", "tool": "done", "summary": "Edges broken."}],
     "analysisAgent": [
         {"thought": "sharp everywhere", "tool": "verdict", "pass": False,
-         "issues": ["D1: no fillets in the timeline."]},
+         "issues": ["D1: no fillets in the timeline; fillet_radii_mm is empty."]},
         {"thought": "good", "tool": "verdict", "pass": True, "issues": []},
         {"thought": "material ok", "tool": "verdict", "pass": True, "issues": []}],
     "critiqueAgent": [
@@ -163,7 +163,7 @@ check("builder gets the design intent",
 check("builder gets the APPROVED plan, not the rejected one",
       "revolve a tapered profile" in PROMPTS["geometryAgent"][0])
 check("inspector is told its review budget",
-      "review attempt 1 of 5" in PROMPTS["analysisAgent"][0])
+      f"review attempt 1 of {pipeline.MAX_REVIEW_ITERATIONS}" in PROMPTS["analysisAgent"][0])
 check("inspector gets the design intent",
       "DESIGN INTENT THE PLANNER COMMITTED TO" in PROMPTS["analysisAgent"][0])
 check("inspector gets the defect rubric", "D4 HOLLOW MISSING" in PROMPTS["analysisAgent"][0])
@@ -1315,6 +1315,72 @@ check("the escalation names the real reason, not the review count",
       stuck.build_outcome is not None
       and stuck.build_outcome.scripts_run == 0)
 
+section("a failed review buys a rebuild only when something is measured")
+# A rebuild costs a critique and a builder phase. A verdict whose objections
+# name no measurement, with no blocking finding from check_geometry, is an
+# opinion of a render, and the part is accepted rather than rebuilt.
+
+
+def _gate_run(issues, findings):
+    calls: list[str] = []
+    notes: list[str] = []
+
+    def _decide(agent, prompt, image_path=None, status=None):
+        calls.append(agent)
+        reply = {
+            "geometryAgent": {"thought": "x", "tool": "done", "summary": "ok"},
+            "analysisAgent": {"thought": "x", "tool": "verdict",
+                              "pass": False, "issues": issues},
+            "critiqueAgent": {"thought": "x", "tool": "proposals",
+                              "proposals": ["fix it"]},
+        }[agent]
+        return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+    ctx = pipeline.PipelineContext(brief="mug")
+    ctx.plan = PLAN_V2
+    ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+    ctx.state = STATE
+    saved = (pipeline.get_agent_decision, pipeline.design_checks.check_geometry,
+             pipeline.emit)
+    pipeline.get_agent_decision = _decide
+    pipeline.design_checks.check_geometry = lambda *a, **k: list(findings)
+    pipeline.emit = lambda kind, **kw: notes.append(str(kw.get("text", "")))
+    try:
+        pipeline.build_and_review("geometryAgent", ctx, "geometry",
+                                  lambda *a, **k: None)
+    finally:
+        (pipeline.get_agent_decision, pipeline.design_checks.check_geometry,
+         pipeline.emit) = saved
+    return calls, notes
+
+
+_F = pipeline.design_checks.Finding
+calls, notes = _gate_run(["D3: the handle looks a little thin."],
+                         [_F("D7", "advisory only", blocking=False)])
+check("unmeasured issues and no blocking finding: no critique",
+      calls.count("critiqueAgent") == 0, str(calls))
+check("  ...and no rebuild", calls.count("geometryAgent") == 1, str(calls))
+check("  ...and the user is told why the part was accepted",
+      any("cite no measurement" in n for n in notes), str(notes[-3:]))
+
+calls, _ = _gate_run(["D3: the handle looks a little thin."],
+                     [_F("D1", "no fillet in the timeline", blocking=True)])
+check("a blocking measured finding still buys a rebuild",
+      calls.count("critiqueAgent") == 1 and calls.count("geometryAgent") == 2,
+      str(calls))
+
+calls, _ = _gate_run(["D6: base_footprint_mm2 is 0, it balances on a point"], [])
+check("an issue citing a state field buys a rebuild",
+      calls.count("critiqueAgent") == 1 and calls.count("geometryAgent") == 2,
+      str(calls))
+calls, _ = _gate_run(["D9: the rim is 3.3 mm tall, not 95"], [])
+check("an issue citing a number with a unit buys a rebuild",
+      calls.count("critiqueAgent") == 1, str(calls))
+check("the helper reads a measurement in either form",
+      pipeline._MEASURED_EVIDENCE.search("bbox_fill 0.785") is not None
+      and pipeline._MEASURED_EVIDENCE.search("wall 2 mm") is not None
+      and pipeline._MEASURED_EVIDENCE.search("D1: no fillets.") is None)
+
 section("the agent boundary checks SHAPE, not just presence")
 # AGENT_TOOL_SPECS used to record which fields were required and nothing about
 # what they had to contain, and three bugs came out of that one gap — each
@@ -2005,4 +2071,4 @@ finally:
      pipeline.CHECK_ADDIN) = _saved
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=317))
+raise SystemExit(report(min_checks=324))

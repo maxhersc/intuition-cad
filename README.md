@@ -793,7 +793,7 @@ Other knobs (edit `llm.py` / `pipeline.py`):
 | Setting | Default | Description |
 |---|---|---|
 | `MAX_TOOL_CALLS` | 100 | Max LLM iterations per single-agent `/design` |
-| `MAX_REVIEW_ITERATIONS` | 5 | Analysis passes per review loop before escalating |
+| `MAX_REVIEW_ITERATIONS` | 2 | Analysis passes per review loop before escalating |
 | `MAX_BUILDER_STEPS` | 60 | Build steps per builder attempt |
 | `MAX_PHASE_BUILDER_STEPS` | 90 | Build steps across EVERY attempt in one phase — the cap that actually binds |
 | `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
