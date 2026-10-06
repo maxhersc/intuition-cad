@@ -4486,7 +4486,65 @@ def message_text(response, model: str) -> str:
     )
 
 
-def chat_messages(content) -> list[dict]:
+#: The standing instructions of the agent whose call is being made, set by
+#: `static_prefix` around one agent call. A module global for `usage_scope`'s
+#: reason: the pipeline runs one agent at a time on one worker thread. Read by
+#: `chat_messages` on the CALLING thread, before the request is handed to
+#: `call_interruptibly`'s worker, so the worker never needs to see it.
+_static_prefix = ""
+
+
+class static_prefix:
+    """Within the block, a prompt that STARTS with *text* sends *text* as a
+    system message and only the rest as the user message.
+
+    This is how an agent call becomes cache-friendly without changing the
+    signature of anything between `get_agent_decision` and the client: the
+    stages still build one prompt string (and the tests that fake
+    `call_vision_model` still read the whole of it), and the split happens at
+    the last moment, in `chat_messages`. A prompt that does not start with the
+    prefix — the repair pass, a bench probe — is sent exactly as before.
+    """
+
+    __slots__ = ("text", "_previous")
+
+    def __init__(self, text: str):
+        self.text = text or ""
+
+    def __enter__(self):
+        global _static_prefix
+        self._previous = _static_prefix
+        _static_prefix = self.text
+        return self
+
+    def __exit__(self, *exc):
+        global _static_prefix
+        _static_prefix = self._previous
+        return False
+
+
+def current_static_prefix() -> str:
+    """The `static_prefix` in force, or "" outside one."""
+    return _static_prefix
+
+
+def _split_static(content, prefix: str):
+    """(system, rest) when *content* opens with *prefix*, else (None, content)."""
+    if not prefix:
+        return None, content
+    if isinstance(content, str):
+        if content.startswith(prefix) and len(content) > len(prefix):
+            return prefix, content[len(prefix):].lstrip("\n")
+        return None, content
+    if (isinstance(content, list) and content
+            and isinstance(content[0], dict) and content[0].get("type") == "text"):
+        head, rest = _split_static(content[0].get("text", ""), prefix)
+        if head is not None:
+            return head, [{**content[0], "text": rest}] + list(content[1:])
+    return None, content
+
+
+def chat_messages(content, system: str | None = None) -> list[dict]:
     """The message list for one agent turn, honouring NVIDIA_NO_THINK.
 
     *content* is either a prompt string or an OpenAI content-parts list (the
@@ -4494,10 +4552,22 @@ def chat_messages(content) -> list[dict]:
     here so the two cannot disagree about whether the system turn was sent —
     a reviewer silently thinking while the builders do not would make the two
     halves of a run behave differently for no visible reason.
+
+    *system* is the agent's STANDING instructions, sent as a system message
+    ahead of the user turn so an OpenAI-compatible endpoint (or Ollama's KV
+    cache) can reuse the identical prefix across that agent's calls. When it is
+    not given, the `static_prefix` in force is split off *content* if *content*
+    opens with it. The order is fixed: the NO_THINK turn, then the
+    instructions, then the user message — every byte before the user turn is
+    identical from one call of an agent to the next, which is the whole point.
     """
+    if system is None:
+        system, content = _split_static(content, _static_prefix)
     messages = []
     if NO_THINK:
         messages.append({"role": "system", "content": NO_THINK_TURN})
+    if system:
+        messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": content})
     return messages
 
@@ -4662,12 +4732,19 @@ def _short_error(exc: BaseException) -> str:
     return f"HTTP {status}: {text}" if status else text or type(exc).__name__
 
 
-def call_text_model(prompt: str, model: str | None = None) -> str:
-    """Call an NVIDIA text model and return the stripped response string."""
+def call_text_model(prompt: str, model: str | None = None,
+                    system: str | None = None) -> str:
+    """Call an NVIDIA text model and return the stripped response string.
+
+    *system* is passed to `chat_messages`; the list is built here, on the
+    calling thread, because the request itself may run on a worker.
+    """
+    messages = chat_messages(prompt, system)
+
     def _do_call():
         return _get_client().chat.completions.create(
             model=model or MODEL,
-            messages=chat_messages(prompt),
+            messages=messages,
         )
     try:
         response = call_with_gateway_retry(_do_call)

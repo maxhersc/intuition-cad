@@ -324,8 +324,12 @@ BUILD_STATE = {"design_name": "T",
                "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
 
 
+BUILDER_PREFIXES = []
+
+
 def fake_vision(prompt, image_path=None, text_model=None):
     BUILDER_PROMPTS.append(prompt)
+    BUILDER_PREFIXES.append(llm.current_static_prefix())
     i = min(_cursor["i"], len(DECISIONS) - 1)
     _cursor["i"] += 1
     llm.note_usage(FakeResponse(1000))      # what a real call does on the way back
@@ -376,6 +380,26 @@ check("the real builder prompt still shows recent scripts in full",
 check("the real builder prompt still carries the live state",
       "MugBody" in late)
 
+# Prompt caching: the builder's catalog-spliced sheet is the cacheable system
+# prefix, held identically across every call of the build, and every prompt
+# opens with it — so `chat_messages` splits it off into its own system message.
+check("every real builder call holds the same non-empty static prefix",
+      BUILDER_PREFIXES and BUILDER_PREFIXES[0]
+      and len(set(BUILDER_PREFIXES)) == 1,
+      "run_builder must wrap its call in llm.static_prefix(standing)")
+check("  ...and every builder prompt opens with it, so it is split off",
+      all(p.startswith(BUILDER_PREFIXES[0]) for p in BUILDER_PROMPTS))
+check("  ...and the prefix carries no run state",
+      "STEPS SO FAR" not in (BUILDER_PREFIXES[0] or "")
+      and "YOUR NEXT TOOL CALL" not in (BUILDER_PREFIXES[0] or ""))
+with llm.static_prefix(BUILDER_PREFIXES[0]):
+    _msgs = llm.chat_messages(BUILDER_PROMPTS[-1])
+check("  ...and chat_messages puts the state in the user message only",
+      _msgs[-2]["role"] == "system"
+      and "YOUR NEXT TOOL CALL" in _msgs[-1]["content"]
+      and "STEPS SO FAR" in _msgs[-1]["content"]
+      and "YOUR NEXT TOOL CALL" not in _msgs[-2]["content"])
+
 check("a get_state that changed nothing is recorded as unchanged",
       any("UNCHANGED" in p for p in BUILDER_PROMPTS),
       "run_script already returned this state; the read bought nothing")
@@ -400,4 +424,4 @@ check("summary.txt still carries how the run ended",
       "ended:  done" in written,
       "the new section must not displace what was already there")
 
-raise SystemExit(report(min_checks=48))
+raise SystemExit(report(min_checks=52))

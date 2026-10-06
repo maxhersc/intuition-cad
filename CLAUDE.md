@@ -1212,6 +1212,24 @@ above say it has to be before a real run can judge. That is what then happened:
 the ledger rows at the top of this section are of a configuration that needed
 this switch to exist, and the default now includes it.
 
+**The agent's standing instructions go in their own SYSTEM message, ahead of
+the user turn, so they can be cached.** Every stage builds one prompt string
+that opens with `_instructions(agent)` (the builder: its catalog-spliced
+sheet), and that prefix was the bulk of every call — sent as part of one user
+message, it differed from the next call's by everything after it, so no
+OpenAI-compatible prefix cache or Ollama KV cache could reuse it.
+`get_agent_decision` now wraps the call in `llm.static_prefix(...)`, and
+`chat_messages` splits a prompt that opens with that prefix into `[NO_THINK
+turn] + [system: instructions] + [user: the rest]` — every byte before the user
+turn identical across one agent's calls. The split happens at the last moment
+so no signature in between changed (tests that fake `call_vision_model` still
+read the whole prompt); a prompt not opening with the prefix (the repair pass,
+a bench probe) is sent exactly as before; `system=` on `chat_messages` /
+`call_text_model` states it explicitly. Nothing run-specific — state, step
+counts, the clock — may ever go in the prefix. `test_model_contract` drives the
+real `get_agent_decision` twice with different state and requires an identical
+system prefix and the state only in the user message.
+
 **First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
 configured default for both roles):**
 

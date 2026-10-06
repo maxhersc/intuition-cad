@@ -179,7 +179,7 @@ check("  ...and that string is the one the docs name",
 # a run whose two halves behave differently for no visible reason.
 PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
 check("the vision call goes through the same builder",
-      "messages=llm.chat_messages(content)" in PIPELINE_SRC)
+      "messages = llm.chat_messages(content)" in PIPELINE_SRC)
 check("  ...so no call site hand-rolls a user-only message list",
       'messages=[{"role": "user"' not in PIPELINE_SRC
       and 'messages=[{"role": "user"' not in (ROOT / "llm.py").read_text())
@@ -196,6 +196,79 @@ check("  ...and the system turn does not disturb them either",
 
 check("the env var is documented where a user would set it",
       "NVIDIA_NO_THINK" in (ROOT / ".env.example").read_text())
+
+section("the standing instructions are a cacheable system prefix")
+# An OpenAI-compatible endpoint (and Ollama's KV cache) reuses a PREFIX of the
+# message list. Sent as one user string, an agent's 30-100 KB of instructions
+# sat in front of the state and was a different message every call; split off
+# into its own system message it is byte-identical from one call of an agent
+# to the next. Driven through the REAL get_agent_decision against a client
+# that records what it was sent, so the call site is what is asserted.
+SENT = []
+
+
+class _RecordingClient:
+    class chat:
+        class completions:
+            @staticmethod
+            def create(model, messages):
+                SENT.append(messages)
+                return FakeResponse(FakeMessage(
+                    content='{"thought": "t", "tool": "chat", "message": "hi"}'))
+
+
+_saved_client = llm._get_client
+llm._get_client = lambda: _RecordingClient()
+_was_nt = llm.NO_THINK
+try:
+    for flag in (True, False):
+        llm.NO_THINK = flag
+        SENT.clear()
+        standing = pipeline._instructions("leadAgent")
+        for state in ("STATE: Box 80 x 60 mm, step 3", "STATE: Lid 2 mm, step 9"):
+            pipeline.get_agent_decision(
+                "leadAgent", standing + pipeline._hr("STATE") + "\n" + state)
+        sys_a = [m for m in SENT[0] if m["role"] == "system"]
+        sys_b = [m for m in SENT[1] if m["role"] == "system"]
+        check(f"[no_think={flag}] two calls with different state send an "
+              "IDENTICAL system prefix", sys_a == sys_b and len(SENT) == 2)
+        check(f"[no_think={flag}]   ...and it is the agent's instructions, verbatim",
+              sys_a and sys_a[-1]["content"] == standing)
+        check(f"[no_think={flag}]   ...the NO_THINK turn is first iff switched on",
+              (sys_a[0]["content"] == llm.NO_THINK_TURN) == flag
+              and len(sys_a) == (2 if flag else 1))
+        users = [m["content"] for msgs in SENT for m in msgs if m["role"] == "user"]
+        check(f"[no_think={flag}]   ...the state is in the user message only",
+              "Box 80" in users[0] and "Lid 2" in users[1]
+              and not any("Box 80" in m["content"] or "Lid 2" in m["content"]
+                          for m in sys_a + sys_b))
+        check(f"[no_think={flag}]   ...and the instructions are not sent twice",
+              all(standing not in u for u in users))
+    # The builder's sheet is NOT `_instructions` (the catalog is spliced in),
+    # so run_builder holds its own prefix around the call; the outer one wins
+    # when the prompt opens with it.
+    SENT.clear()
+    _sheet = "BUILDER SHEET with a catalog spliced in\n"
+    with llm.static_prefix(_sheet):
+        pipeline.get_agent_decision("leadAgent", _sheet + "STATE: step 4")
+    check("an outer prefix the prompt opens with is the one sent as system",
+          SENT and SENT[0][-2] == {"role": "system", "content": _sheet}
+          and SENT[0][-1]["content"] == "STATE: step 4")
+finally:
+    llm._get_client = _saved_client
+    llm.NO_THINK = _was_nt
+
+check("a prompt that does not open with the prefix is sent whole",
+      llm._split_static("repair this", "INSTRUCTIONS") == (None, "repair this"))
+_parts = [{"type": "text", "text": "INSTR\nstate"}, {"type": "image_url"}]
+_head, _rest = llm._split_static(_parts, "INSTR")
+check("the vision path splits the first text part and keeps the image",
+      _head == "INSTR" and _rest[0]["text"] == "state" and _rest[1] == _parts[1])
+check("an explicit system= is honoured by chat_messages",
+      llm.chat_messages("u", system="S")[-2:]
+      == [{"role": "system", "content": "S"}, {"role": "user", "content": "u"}])
+check("outside an agent call nothing is split (the prefix is restored)",
+      llm._static_prefix == "")
 
 section("two tool calls in one reply — the shape that killed a run")
 # Observed: "geometryAgent output was not valid JSON: Extra data: line 1
@@ -622,4 +695,4 @@ try:
 finally:
     llm.REVIEW_SHEET_PATH, llm.RENDER_PATH = _saved_sheet, _saved_render
 
-raise SystemExit(report(min_checks=92))
+raise SystemExit(report(min_checks=104))

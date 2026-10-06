@@ -636,10 +636,11 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": data_url}},
             ]
+            messages = llm.chat_messages(content)
             def _do_call():
                 return llm._get_client().chat.completions.create(
                     model=llm.VISION_MODEL,
-                    messages=llm.chat_messages(content),
+                    messages=messages,
                 )
             response = llm.call_interruptibly(_do_call)
             # Same diagnosis as the text path: an empty reply here is usually a
@@ -1135,9 +1136,19 @@ def get_agent_decision(
     It is also where the run budget is enforced, for the same reason: this is
     the one funnel every agent call in this file passes through, so a ceiling
     checked here cannot be walked around by a stage that forgot about it.
+
+    The agent's standing instructions, as they open *prompt*, are put in
+    force with `llm.static_prefix`, so `chat_messages` sends them as a system
+    message and the rest as the user turn: a byte-identical prefix, cacheable
+    across this agent's calls. That is `_instructions(agent_name)`, unless the
+    caller already holds a prefix *prompt* opens with (the builder, whose sheet
+    has the catalog spliced in). It must never carry run state.
     """
     _check_budget(agent_name)
-    with llm.usage_scope(agent_name):
+    outer = llm.current_static_prefix()
+    standing = (outer if outer and prompt.startswith(outer)
+                else _standing_text(agent_name))
+    with llm.usage_scope(agent_name), llm.static_prefix(standing):
         raw = call_vision_model(prompt, image_path,
                                 text_model=model_for(agent_name))
 
@@ -1350,6 +1361,13 @@ def _instructions(agent_name: str) -> str:
     if backend.is_kernel():
         return getattr(module, "KERNEL_INSTRUCTIONS", module.INSTRUCTIONS)
     return module.INSTRUCTIONS
+
+
+def _standing_text(agent_name: str) -> str:
+    """`_instructions`, or "" for a name no agent module carries (a test's)."""
+    if agent_name not in agents.AGENTS:
+        return ""
+    return _instructions(agent_name)
 
 
 def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
@@ -5222,8 +5240,9 @@ def run_builder(
         if steps:
             history = (_hr(f"STEPS SO FAR ({len(steps)})") + "\n"
                        + llm.format_history(steps))
+        standing = _builder_instructions(agent_name, ctx)
         prompt = (
-            _builder_instructions(agent_name, ctx)
+            standing
             # Directly after the standing instructions, because that is what
             # it is: durable knowledge about this system, not a fact about
             # this run. Everything below it — the plan, the critique, the
@@ -5246,7 +5265,11 @@ def run_builder(
             + "\nEmit exactly one JSON tool call."
         )
 
-        decision = get_agent_decision(agent_name, prompt, status=f"step {step_num}...")
+        # The builder's sheet differs from `_instructions` (the catalog is
+        # spliced in per plan), so it names its own cacheable prefix.
+        with llm.static_prefix(standing):
+            decision = get_agent_decision(agent_name, prompt,
+                                          status=f"step {step_num}...")
         tool    = decision["tool"]
         thought = decision["thought"]
         emit("tool", agent=agent_name, tool=tool, step=step_num)
