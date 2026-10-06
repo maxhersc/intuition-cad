@@ -517,7 +517,7 @@ section("--vision probes the model the way the REVIEWERS actually call it")
 # fix was scoped to NVIDIA_MODEL / NVIDIA_CODE_MODEL. The 2026-08-13 run is
 # what made the gap concrete: analysisAgent and critiqueAgent cost 27 and 26
 # MINUTES for ONE call each, both logging "Vision model unavailable", which is
-# the signature of a call exhausting llm.py's retry budget (max_retries=4,
+# the signature of a call exhausting llm.py's retry budget (then max_retries=4,
 # timeout=300.0) before degrading to the text path. Half that run's wall clock.
 
 # The contract is the SAME one the text probe grades, because a review's output

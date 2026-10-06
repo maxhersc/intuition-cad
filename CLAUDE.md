@@ -1317,7 +1317,7 @@ logged run has reached — past the build, through `analysisAgent` and
 **27 and 26 minutes for ONE call each**, and both emitted `Vision model
 unavailable — reviewing from state only`. That is not a slow model, it is the
 signature of a call exhausting the client's whole retry budget before giving
-up: `llm.py` builds the client with `max_retries=4, timeout=300.0`, so five
+up: `llm.py` then built the client with `max_retries=4, timeout=300.0`, so five
 attempts × five minutes is **25 minutes of ceiling** on one failing vision
 call, after which `call_vision_model` degrades to the fast text path and the
 run continues as though nothing happened. Nearly half that run's 117-minute
@@ -2340,11 +2340,14 @@ Six things are load-bearing, and all 18 mutations of them fail
   dead vision model exhausts the whole client retry budget before degrading.
   The note says which of the two happened, since "unavailable" reads as an
   outage a user might wait out.
-- **The retry budget belongs to the provider.** `max_retries=4, timeout=300.0`
-  is tuned for a shared gateway this file measures at a 24x latency spread. On
-  localhost a failure is a real failure — the daemon is down, the model is not
-  pulled, the machine is out of memory — and four retries at five minutes each
-  is twenty minutes of nothing, the same shape as the vision bill above.
+- **The retry budget belongs to the provider.** The cloud's is now
+  `max_retries=2, timeout=300.0` — a 15-minute ceiling on one dead call, where
+  the old 4 x 300 s cost 25 minutes — and `AI_CAD_MODEL_RETRIES` /
+  `AI_CAD_MODEL_TIMEOUT` move it. Only the retry count moved: the per-attempt
+  300 s is unchanged, so no healthy call that finished before times out now
+  (the planner is measured at 138-700 s a call, and a 150 s attempt was tried
+  and rejected for exactly that reason). On localhost a failure is a real failure — the daemon is down, the
+  model is not pulled, the machine is out of memory — so local keeps one retry.
 - **The timeout is measured, not copied.** On an M-series Mac (6.4 GB resident,
   100% GPU) the model prefills at roughly **100 tokens/s**: a cold
   10,484-token builder prompt took **81.1 s**, 6,800 new tokens on an

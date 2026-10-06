@@ -241,11 +241,13 @@ CLOUD = providers.Provider(
     review_model=REVIEW_MODEL,
     vision_model=VISION_MODEL,
     no_think=NO_THINK,
-    # The free tier queues for minutes and the gateway 504s; retry transient
-    # failures with the SDK's backoff (its own default is only 2) and allow a
-    # long per-request wait for big models.
-    max_retries=4,
-    timeout=300.0,
+    # A healthy call answers in seconds to a few minutes (planner calls are
+    # measured at 138-700 s, so the per-attempt wait stays above the common
+    # case). It used to be 4 retries x 300 s: one dead call cost 25 minutes,
+    # and 20260813_233134 paid that twice. 2 retries at the same 300 s cap it at 15 minutes.
+    # AI_CAD_MODEL_TIMEOUT / AI_CAD_MODEL_RETRIES move them.
+    max_retries=int(os.getenv("AI_CAD_MODEL_RETRIES", "2")),
+    timeout=float(os.getenv("AI_CAD_MODEL_TIMEOUT", "300")),
     # ...and when those are spent on a gateway that is overloaded rather than
     # gone, wait tens of seconds and try again. See `call_with_gateway_retry`.
     gateway_retry_waits=providers.gateway_retry_waits(),
@@ -4524,8 +4526,9 @@ def chat_messages(content) -> list[dict]:
 #     be told the same thing again is two minutes of nothing.
 #   * `APITimeoutError` — a subclass of `APIConnectionError`, which is why it is
 #     tested FIRST. A timed-out call has already cost up to `timeout` x
-#     (`max_retries` + 1): five minutes x five attempts, the 25-minute ceiling
-#     `20260813_233134` paid twice. Retrying it buys another 25, which is the
+#     (`max_retries` + 1) — 15 minutes on the cloud now, and 25 when it was
+#     4 x 300 s, the ceiling `20260813_233134` paid twice. Retrying it buys
+#     that again, which is the
 #     budget spent on the one outcome least likely to change.
 _TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 

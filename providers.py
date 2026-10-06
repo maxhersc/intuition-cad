@@ -36,12 +36,12 @@ nothing, 51% of its model time, because a dead vision model exhausts the client
 retry budget before degrading. A provider that is KNOWN to have no vision model
 must not re-buy that.
 
-**THE RETRY BUDGET BELONGS TO THE PROVIDER.** `max_retries=4, timeout=300.0` is
+**THE RETRY BUDGET BELONGS TO THE PROVIDER.** `max_retries=2, timeout=300.0` is
 tuned for a flaky shared gateway that queues for minutes and 504s, and CLAUDE.md
 measures a 24x latency spread on identical work an hour apart to justify it.
 None of that describes a socket on localhost. There, a failure is a real failure
 — the daemon is down, the model is not pulled, the machine is out of memory —
-and retrying it four times at five minutes each is twenty minutes of nothing,
+and retrying it twice at five minutes each is minutes of nothing,
 which is the same shape as the vision bill above. Local gets one retry.
 
 **THE TIMEOUT IS MEASURED, NOT COPIED.** On this machine (M-series, 6.4 GB

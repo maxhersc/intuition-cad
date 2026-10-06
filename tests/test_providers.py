@@ -99,12 +99,12 @@ check("  ...needing no API key", local.needs_key is False
       and local.api_key() == providers.NO_KEY_PLACEHOLDER)
 check("the cloud provider does need one", CLOUD.needs_key is True)
 
-# The retry budget is part of the provider and not shared. Four retries at a
-# five-minute timeout is twenty minutes spent discovering that a daemon on
+# The retry budget is part of the provider and not shared. Two retries at a
+# 300 s timeout is minutes spent discovering that a daemon on
 # localhost is down — the same shape as the vision call that cost run
 # 20260813_233134 1646.8 s before degrading.
 check("the cloud keeps the budget tuned for a flaky shared gateway",
-      (CLOUD.max_retries, CLOUD.timeout) == (4, 300.0))
+      (CLOUD.max_retries, CLOUD.timeout) == (2, 300.0))
 check("  ...and local does not inherit it",
       local.max_retries < CLOUD.max_retries,
       f"{local.max_retries} vs {CLOUD.max_retries}")
