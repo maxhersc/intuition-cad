@@ -1091,8 +1091,18 @@ for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
 check("every third-party import is in requirements.txt", not unlisted,
       f"missing: {sorted(unlisted)}")
 
+# The root CLAUDE.md is an index now; the incident write-ups (and most of the
+# `python ...` commands in them) live in docs/notes/. Read them as one document.
+def _claude_corpus() -> str:
+    parts = [(ROOT / "CLAUDE.md").read_text()]
+    parts += [q.read_text() for q in sorted((ROOT / "docs" / "notes").glob("*.md"))]
+    return "\n".join(parts)
+
+
 for doc in ("README.md", "CLAUDE.md"):
-    referenced = set(re.findall(r"python3? ([\w/]+\.py)", (ROOT / doc).read_text()))
+    referenced = set(re.findall(
+        r"python3? ([\w/]+\.py)",
+        _claude_corpus() if doc == "CLAUDE.md" else (ROOT / doc).read_text()))
     absent = sorted(m for m in referenced if not (ROOT / m).exists())
     check(f"every `python ...` command in {doc} points at a real file",
           not absent, f"missing: {absent}")
@@ -1351,7 +1361,7 @@ section("the docs describe the catalog the code actually has")
 # `fusion_actions.ids()`, never hand-maintained.
 import fusion_actions as _catalog  # noqa: E402
 
-_ROOT_DOC = (ROOT / "CLAUDE.md").read_text()
+_ROOT_DOC = _claude_corpus()
 _AGENTS_DOC = (ROOT / "agents" / "CLAUDE.md").read_text()
 _CATALOG_IDS = list(_catalog.ids())
 
@@ -1797,7 +1807,7 @@ section("the budget constants CLAUDE.md states are the ones the code has")
 # figure the file states for it. A constant added later is covered the day
 # CLAUDE.md first mentions it, which is the property the hand-written lists
 # in this suite kept failing to have.
-_CLAUDE_DOC = (ROOT / "CLAUDE.md").read_text()
+_CLAUDE_DOC = _claude_corpus()
 _CONST_MODULES = (pipeline, llm, design_checks, budget, lessons, research,
                   ledger, _catalog)
 # A LEADING UNDERSCORE IS STILL A CONSTANT. The pattern used to require the
@@ -1924,7 +1934,7 @@ section("the prompt sizes CLAUDE.md states are measurements, not memories")
 # drift; 5% tolerates rewording and still catches the 50% growth that actually
 # happened. The failure message carries the new figure, so refreshing the file
 # is a copy-paste rather than an investigation.
-_CLAUDE = (ROOT / "CLAUDE.md").read_text()
+_CLAUDE = _claude_corpus()
 
 
 def _plan_prompt(steps):
