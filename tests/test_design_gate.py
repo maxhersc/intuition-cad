@@ -49,6 +49,7 @@ PLAN = {"thought": "p", "tool": "plan",
                           # carries a spurious blocking D2 and stops testing the
                           # behaviour it is about.
                           "signature": "The rim is rolled to R2 so it drinks clean.",
+                          "function": {"mode": "none", "holds": "none"},
                           "finishing": "R2 rim, 0.5x45 chamfer on the base",
                           "envelope_mm": {"width": 115, "depth": 85, "height": 95}},
         "parameters": [{"name": "handle_opening", "value_mm": 35,
@@ -94,6 +95,19 @@ def vary(plan, n):
 pipeline.get_agent_decision = fake_decision
 pipeline.emit = lambda kind, **kw: None
 
+
+def gate(c, log, **kw):
+    """The real gate, on a context with its run-wide replan budget refilled.
+
+    One `ctx` is reused across many sections here, and a real run's budget
+    (`MAX_RUN_REPLANS`) would be spent by the third of them. Each section is
+    standing in for a separate run; the budget itself is tested in
+    test_convergence.
+    """
+    c.replans = 0
+    return pipeline.stage_design_gate(c, log, **kw)
+
+
 ctx = pipeline.PipelineContext(brief="mug")
 ctx.requirements = {"part": "mug"}
 pipeline.stage_plan(ctx)
@@ -103,7 +117,7 @@ CALLS.clear()
 #: real behaviours and each has its own section below; what must not happen is
 #: one silently standing in for the other.
 SCRIPT["designPlannerAgent"] = [vary(PLAN, 1), vary(PLAN, 2)]
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 
 section("approving with issues is treated as rework")
 check("pass-with-issues did not end the gate", CALLS.count("designReviewAgent") > 1,
@@ -130,7 +144,7 @@ SCRIPT["designReviewAgent"] = [{"thought": "ok", "tool": "verdict",
                                "pass": True, "issues": []}]
 CALLS.clear()
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 check("one gate call, no notes",
       CALLS.count("designReviewAgent") == 1 and not ctx.design_notes)
 check("the reviewer was told the measured checks came back clean",
@@ -151,7 +165,7 @@ CALLS.clear()
 PROMPTS["designReviewAgent"] = []
 ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 
 check("an unqualified approval did not end the gate",
       CALLS.count("designReviewAgent") == 2,
@@ -174,7 +188,7 @@ SCRIPT["designPlannerAgent"] = [vary(BAD, 1), vary(BAD, 2)]  # never fixed
 CALLS.clear()
 ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 check("the cap still stops the loop",
       CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
 check("the measured findings are carried to the builder",
@@ -239,7 +253,7 @@ PROMPTS["designReviewAgent"] = []
 PROMPTS["designPlannerAgent"] = []
 ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 
 check("the reviewer's unqualified approval did not end the gate",
       CALLS.count("designReviewAgent") == 2,
@@ -308,7 +322,7 @@ SCRIPT["designReviewAgent"] = [
 CALLS.clear()
 ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 check("the fixed plan is approved instead of grinding to the cap",
       CALLS.count("designReviewAgent") == 2,
       f"{CALLS.count('designReviewAgent')} gate calls")
@@ -340,7 +354,7 @@ SCRIPT["designReviewAgent"] = [
 CALLS.clear()
 ctx.plan = {k: COPIED[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 pipeline.emit = _emit
 check("a REJECTION resting entirely on a settled finding clears the gate",
       VERDICTS[-1][0] is True, f"{VERDICTS}")
@@ -362,7 +376,7 @@ SCRIPT["designReviewAgent"] = [{"thought": "no", "tool": "verdict",
 CALLS.clear()
 ctx.plan = {k: PLAN[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 check("a rejection that never raised anything is NOT read as an approval",
       CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
       f"{CALLS.count('designReviewAgent')} gate calls")
@@ -381,7 +395,7 @@ SCRIPT["designReviewAgent"] = [{"thought": "no", "tool": "verdict",
 CALLS.clear()
 ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 
 check("the gate stopped BEFORE spending the second replan",
       CALLS.count("designPlannerAgent") == 1,
@@ -402,7 +416,7 @@ SCRIPT["designPlannerAgent"] = [vary(REAL, 3), vary(REAL, 4)]
 CALLS.clear()
 ctx.plan = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 check("the loop ran to the cap as before",
       CALLS.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1,
       f"{CALLS.count('designReviewAgent')} gate calls")
@@ -516,7 +530,7 @@ def _gate_findings(*, photo=None, research=None, fidelity="replica"):
         SCRIPT["designReviewAgent"] = [{"thought": "t", "tool": "verdict",
                                         "pass": True, "issues": []}]
         SCRIPT["designPlannerAgent"] = [started, started]
-        pipeline.stage_design_gate(local, lambda *a, **k: None)
+        gate(local, lambda *a, **k: None)
     finally:
         design_checks.check_plan = real_check
     return seen[0] if seen else (None, [])
@@ -622,7 +636,7 @@ ctx.requirements = {"part": "mug",
                     "dimensions_mm": {"dia": 300, "height": 95}}
 ctx.plan = {k: OVERSIZE[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 _seen = PROMPTS["designReviewAgent"][0] if PROMPTS["designReviewAgent"] else ""
 check("a 300 mm mug is BLOCKED when the brief never asked for a size",
       "FAIL  D9" in _seen and "H/Ø" in _seen,
@@ -640,7 +654,7 @@ PROMPTS["designReviewAgent"] = []
 ctx.brief = "design a really big mug"
 ctx.plan = {k: OVERSIZE[k] for k in ("design_intent", "parameters", "steps")}
 ctx.design_notes = []
-pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+gate(ctx, lambda *a, **k: None)
 _soft = PROMPTS["designReviewAgent"][0] if PROMPTS["designReviewAgent"] else ""
 check("the same plan is only a NOTE when the brief asks for a big one",
       "NOTE  D9" in _soft and "FAIL  D9" not in _soft,
@@ -717,7 +731,7 @@ try:
     _c = pipeline.PipelineContext(brief="mug")
     _c.requirements = {"part": "mug"}
     _c.plan = json.loads(json.dumps(PLAN))
-    pipeline.stage_design_gate(_c, lambda *a, **k: None)
+    gate(_c, lambda *a, **k: None)
 finally:
     pipeline.stage_plan = _real_plan
 check("the replan is told the action does not exist", _SEEN["planner"],
@@ -751,7 +765,7 @@ _ctx.plan = json.loads(json.dumps({k: PLAN[k] for k in
                                    ("design_intent", "parameters", "steps")}))
 _kept = json.dumps(_ctx.plan, sort_keys=True)
 try:
-    _out = pipeline.stage_design_gate(_ctx, lambda *a, **k: None)
+    _out = gate(_ctx, lambda *a, **k: None)
     _raised = None
 except pipeline.PipelineError as exc:
     _out, _raised = None, exc
@@ -773,7 +787,7 @@ def _cancelled(agent, prompt, image_path=None, status=None):
 
 pipeline.get_agent_decision = _cancelled
 try:
-    pipeline.stage_design_gate(_ctx, lambda *a, **k: None)
+    gate(_ctx, lambda *a, **k: None)
     _stopped = False
 except pipeline.PipelineCancelled:
     _stopped = True
@@ -804,7 +818,7 @@ def _gate(planner_replies, reviewer=_REJECT, plan=_BASE):
     c = pipeline.PipelineContext(brief="mug")
     c.requirements = {"part": "mug"}
     c.plan = json.loads(json.dumps(plan))
-    pipeline.stage_design_gate(c, lambda *a, **k: None)
+    gate(c, lambda *a, **k: None)
     return c, list(CALLS)
 
 
@@ -858,7 +872,7 @@ SCRIPT["designReviewAgent"] = [
     {"thought": "ok", "tool": "verdict", "pass": True, "issues": []}]
 CALLS.clear()
 PROMPTS.clear()
-pipeline.stage_design_gate(_c, lambda *a, **k: None)
+gate(_c, lambda *a, **k: None)
 check("a reviewer's request is recorded on the run",
       _c.gate_requests == ["No mating feature: add a lip and groove to locate the lid."])
 check("  and is not shown as 'earlier' inside the gate that made it",
@@ -868,7 +882,7 @@ SCRIPT["designReviewAgent"] = [{"thought": "ok", "tool": "verdict",
                                 "pass": True, "issues": []}]
 CALLS.clear()
 PROMPTS.clear()
-pipeline.stage_design_gate(_c, lambda *a, **k: None)
+gate(_c, lambda *a, **k: None)
 _later = PROMPTS["designReviewAgent"][0]
 check("a LATER gate in the same run is shown it, and told not to reverse it",
       "WHAT YOU ALREADY ASKED FOR IN THIS RUN" in _later

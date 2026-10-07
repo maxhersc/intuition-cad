@@ -290,6 +290,49 @@ check("plain text passes through untouched",
 check("malformed markup does not raise", isinstance(
     research.extract("<p>half a <b>tag")[1], str))
 
+# An ASP.NET page wraps its whole body in <form id="form1">, and a shop wraps
+# the product block in its add-to-cart form. `form` used to be in the drop set,
+# so the specification table inside one never reached the researcher at all.
+FORM_PAGE = """<html><head><title>Board spec</title></head><body>
+<form id="form1" method="post" action="/product">
+<h1>Single-board computer</h1>
+<table><tr><td>Board size</td><td>85 x 56 mm</td></tr></table>
+<select name="qty"><option>1</option><option>2</option></select>
+<button type="submit">Add to basket</button>
+<textarea name="note">gift message</textarea>
+</form></body></html>"""
+_ftitle, ftext, _fimages = research.extract(FORM_PAGE)
+check("a spec table inside a <form> survives extraction",
+      "Board size | 85 x 56 mm" in ftext, ftext[:300])
+check("  ...while the form's own controls are still dropped",
+      "Add to basket" not in ftext and "gift message" not in ftext
+      and "\n2\n" not in ftext, ftext[:300])
+
+# The fetcher announced itself as a bot ("Athena/1.0 ..."), and a maker's own
+# product page answers that with 403 — the Pi 5 live run met it on the one
+# page that states the board's size. Drive the real fetch and read the header
+# it actually sent, not the constant.
+_sent = {}
+
+
+class _CaptureOpener:
+    def open(self, request, timeout=None):
+        _sent["ua"] = request.get_header("User-agent") or ""
+        raise urllib.error.URLError("captured")
+
+
+_saved_opener = research._opener
+research._opener = lambda: _CaptureOpener()
+try:
+    research.fetch("https://93.184.216.34/product")
+finally:
+    research._opener = _saved_opener
+    research.reset_reachability()
+check("a page is requested with a browser's User-Agent, not a bot's",
+      _sent.get("ua", "").startswith("Mozilla/5.0")
+      and "Athena" not in _sent.get("ua", "")
+      and "bot" not in _sent.get("ua", "").lower(), str(_sent))
+
 hits = research._search_hits(
     "[Vase 22 cm](https://shop.example/vase)\n"
     "[More results](https://duckduckgo.com/?q=x)\n"
@@ -1076,6 +1119,7 @@ _PLAN_JSON = {
     "design_intent": {"archetype": "Tape dispenser", "stance": "upright",
                       "key_move": "one cantilevered arm",
                       "signature": "a 3 mm thumb notch at the blade",
+                      "function": {"mode": "none", "holds": "none"},
                       "finishing": "R1 all round",
                       "envelope_mm": {"width": 90, "depth": 40, "height": 90}},
     "parameters": [{"name": "core_dia", "value_mm": 25.4, "description": "roll core"}],
@@ -2016,5 +2060,5 @@ check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=232))
+raise SystemExit(report(min_checks=235))
 

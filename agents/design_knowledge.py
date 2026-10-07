@@ -1328,6 +1328,17 @@ meets the spec but exhibits any of them is NOT done:
                    requested, and nothing else in this rubric asks that.
   D3 UNUSABLE      A grip, handle or opening a hand cannot actually use
                    (check it against the human-factors numbers).
+                   AND A PART THAT DOES NOT KEEP WHAT IT IS FOR. Read
+                   design_intent.function against the BRIEF, not against
+                   itself: a holder, case, stand, rack, mount, cover or guard —
+                   anything built to hold, carry, support or protect something
+                   — whose `mode` is none is declaring that it does nothing.
+                   Then walk the article through it: in at `access`, left
+                   alone while the part is knocked and tilted, out again. An
+                   article that can leave by a second opening, or slide out
+                   sideways because nothing stops it, is this defect however
+                   well the part measures; no number the harness exports can
+                   tell a pocket that holds from a tunnel that does not.
   D4 HOLLOW MISSING A vessel — mug, cup, bottle, vase, bowl, box, bin — that
                    is still a solid lump. It must be shelled or pocketed.
                    A cavity that stops far short of the base is the same
