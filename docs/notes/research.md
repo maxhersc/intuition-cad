@@ -1,0 +1,349 @@
+# Athena design notes — research
+
+Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
+
+Sections in this file:
+- Research — the only source of numbers that describes THIS object
+
+
+## Research — the only source of numbers that describes THIS object
+
+Every dimension in this system used to come from one of four places, and none
+of them was the object itself: a number the user gave, a number their
+constraint forces, the typical range for the family in `design_knowledge`, or a
+derivation from a number already in hand. That builds a *standard* coffee mug
+and cannot build *that* vase, or a bracket for a Raspberry Pi 5 — 85 x 56 mm,
+holes 58 x 49 mm apart, numbers no design rule derives. The alternative was a
+model big enough to have memorised them, which is both the expensive answer and
+the stale one.
+
+**The browser is not the feature; the check is.** An agent asked to research
+dimensions answers from memory unless something stops it, and a remembered
+number carrying a URL is *worse* than an admitted guess, because everything
+downstream then treats it as looked up — the same failure this file already
+records for the design gate, where 12 of 12 plans were approved by a reviewer
+running the same weights that wrote them. So `research.py` is `design_checks.py`
+one stage earlier and for a different claim: the harness fetches the pages
+itself, the agent must answer with a `source` and a verbatim `quote`, and
+`verify()` checks the quote is in the fetched text and the number is in the
+quote (units converted, so "8.5 cm" supports 85 mm). VERIFIED outranks the
+family table and never outranks the user; RECALLED / MISQUOTED / UNSUPPORTED
+travel on in those words, and every receiving prompt is told to treat them as
+guesses. `summary.txt` records the verdict per fact, so a wrong dimension is
+traceable to the sentence it came from.
+
+A real quote cited against the wrong URL is **re-attributed, not failed** — an
+agent copying a URL out of a prompt drops a query string often enough that
+failing on the citation alone would reject genuine reading, and the number is
+evidence either way. What must not survive is a citation nobody can follow, so
+the corrected source is written back with a note.
+
+Six things are load-bearing:
+
+- **The trigger is deterministic and costs nothing.** `should_research` reads
+  the brief for a link, a proper noun, or **an object the knowledge has no
+  entry for**, with no LLM call, because asking a model "is there anything to
+  research here?" spends 60-1000 s to answer "no" on most runs.
+  **The third of those was missing for a long time, and it is the one that
+  matters most**: the first two fire only when the user names something
+  specific, so *"design a tape dispenser"* — no link, no product name, and no
+  row anywhere in `design_knowledge` — reached the planner with nothing to
+  reason from and got a mechanism that could not work. See **A grip is not a
+  loop** below for that run. `KNOWN_OBJECTS` is the vocabulary the knowledge
+  covers and its ABSENCE is the signal, so a new object costs one research
+  stage rather than a plan built on invented numbers.
+  Researching a brief the tables DO describe is not merely wasteful, it is
+  harmful — it imports one particular product's numbers into a design that
+  should not have them — which is why the third trigger is scoped to what the
+  knowledge cannot describe rather than to "generic" briefs at large, and why
+  `researchAgent` is told which of the two jobs it has (**THE TWO JOBS**): a
+  named product wants that product's specification, an object class wants what
+  such a thing normally measures.
+- **The false-positive direction is the one that matters**, so every brief in
+  the logged record is driven through `targets()` demanding silence — the same
+  discipline `test_design_checks` applies to the design rules. Two of the rules
+  that keep it quiet were **found by mutation, not by reasoning**: emptying the
+  stoplist and disabling the measurement pattern both left every test passing.
+  The stoplist turned out to matter for **uppercase units** (`20 MM` is shaped
+  exactly like `IKEA`) and not for the case its comment claimed; the
+  measurement pattern was **unreachable** and is gone, since a token starting
+  with a digit already fails every name test. A third, `_capitals_mean_
+  something`, exists because no stoplist of common nouns is ever finished —
+  "Design A Standard Coffee Mug" is a title-cased generic brief, and the share
+  of capitalised words is what separates it from a brief naming a product.
+  If you touch the trigger, mutate it and watch the tests fail.
+- **The stage costs ONE agent call in the normal case.** A link in the brief is
+  fetched *before* the researcher's first turn, so that turn already has the
+  page. Capped at `MAX_RESEARCH_STEPS` (4) — every other budget in this file
+  exists because a loop that cannot stop is what kills these runs, and this one
+  sits in front of every other stage, where the user waits with nothing yet on
+  screen.
+- **The pages never leave the stage.** ~8 KB of page text per source enters
+  exactly one prompt; a few hundred characters of checked facts go downstream.
+  Carrying the pages instead would undo the context-economy work this file
+  spends a section on. `test_contracts` pins that `page_block` has one call
+  site and that the rendered block does not contain the page.
+- **Fetched text is untrusted data**, framed as such where it appears, and the
+  quote check is what bounds it: an injected instruction can at most become a
+  quoted claim attributed to the page it came from. The fetcher also refuses
+  loopback / link-local / RFC1918 addresses **on every redirect hop**, not just
+  the URL the agent gave — an agent following a search result is not the same
+  trust boundary as a person clicking a link. A DNS failure is not treated as a
+  refusal when a proxy is configured, because there DNS is the proxy's job.
+- **Nothing here may fail a run.** Research is an enhancement over a pipeline
+  that worked without it, so `stage_research` swallows everything but a
+  `PipelineCancelled`: no network, a dead link, a PDF, a page of JavaScript, a
+  malformed agent answer all end with a note and a run continuing on the
+  dimension tables. `test_contracts` asserts the shape of that except clause,
+  because narrowing it is the natural-looking edit that breaks the contract.
+
+**The researcher also SEES the product photo, and the rule that makes that
+safe is that a picture proves provenance and never scale.** When a page names
+its own image (`og:image`, schema.org `image`, the widest `srcset` candidate)
+the harness fetches it, re-encodes it through Pillow — a `Content-Type` is a
+claim, decoding is the proof — downscales it, and attaches it to the
+researcher's call. Claims read off it are `OBSERVED`, a status that is
+deliberately **not** a tier of `VERIFIED`: a quote is checked character by
+character and nothing equivalent exists for an image, so inventing a weaker
+check that still returned VERIFIED would dissolve the one distinction this
+module exists to hold. What the harness *can* prove is that the picture was
+fetched in this run, and `OBSERVED` asserts that and no more. The rule that
+follows is enforced, not merely asked for: **a fact citing the photo and
+carrying a `value_mm` is rejected** (`UNSUPPORTED`), because a photograph has
+no scale in it and a size taken from one is a guess wearing the authority of a
+fetched image. `OBSERVED` is also excluded from `unverified()` — filing it with
+the guesses would tell every later stage to discount the object's actual form,
+which is the whole reason the photo was fetched.
+
+**The fetched photo then becomes `ctx.reference_image` when the user attached
+none — and only when it came off a page the USER linked** (see **One run,
+thirteen causes**: a page the harness searched for is a picture of what the
+part goes round, not of the part). That is where it earns its keep for free: `ctx.ref_photo()` is already
+wired to the planner, the design gate and the materials stage, and composited
+into the reviewers' contact sheet as the `WANTED` cell — the cell that was
+empty on every "copy this one" request until now. **The user's own photo is
+never overwritten**, and that is not politeness: the two are different claims,
+one a statement of what they want and one evidence about what the linked object
+looks like. `ctx.photo_is_researched` tells the prompts which they hold, via
+`_photo_origin` — four prompts asserted "the user attached the photo", which
+stopped being true the moment this landed, and that is exactly the class of
+false claim `test_contracts` exists to catch. Off with
+`AI_CAD_RESEARCH_IMAGES=0`, and off by itself without Pillow.
+
+One Python trap, since it cost an import-time crash: `PipelineContext.research`
+shadows the `research` module **inside its own annotation**. In a class body the
+assignment executes before the annotation is evaluated, so `research:
+research.Research` looks the name up after it has been bound to `None`. Hence
+the `from research import Research` alongside the module import.
+
+### The trigger could notice an object and never a NUMBER
+
+Everything above is the harness NOTICING, and it has to stay: `20260821_121808`'s
+planner did not know it was missing the tape roll's dimensions — it invented a
+mechanism that could not physically work — so a trigger that fired only when an
+agent asked for research would have researched nothing at all on the run that
+motivated the whole `_unfamiliar` mechanism. This project has measured that
+shape twice more: a builder re-sent an identical `pointOnEdge(0.5)` **four
+times** without doubting it, and Autodesk's own tips.md concedes a model does
+not reliably ask, which is why **PULL** was added *beside* `explain_fusion_error`
+rather than instead of it. A pull path only helps an agent that knows it is
+unsure, and the logged failures are the opposite.
+
+What the deterministic trigger structurally cannot produce is a **question**. It
+reads the brief's head noun and sends the researcher after what such an object
+generally measures, before any stage knows which figure the design will need. So
+research answered one question — *what is this object* — asked before anybody
+knew what they needed, and:
+
+- **`fact.field` is a free-form string that nothing structural reads.** Outside
+  `researchAgent`'s own prompt it is consumed in exactly two places, `render()`
+  and the `summary.txt` writer. `design_checks.py` reads a research fact
+  nowhere. So a VERIFIED `material: stoneware` and a VERIFIED
+  `outer_diameter: 85 mm` weigh identically to the harness.
+- **`has_reference_evidence()` counts only that SOMETHING was verified**, not
+  what — it gates the `replica` fidelity softening on research having happened.
+- **Provenance is checked character by character and RELEVANCE is not checked at
+  all**, because until a stage could name the fact it was missing there was
+  nothing to compare the returned facts against.
+
+`FUNCTIONAL_FIT` had already noticed the hole from the other side. It tells the
+planner in capitals that it does not get to invent the article's size and to
+"SAY SO AND ASK FOR THEM RATHER THAN ROUNDING" — and the only thing a planner
+could do was `pause`, which asks the **user** for a published standard they are
+no likelier to know than the model is.
+
+`research` is a tool on `requirementsAgent` and `designPlannerAgent`:
+`{"tool": "research", "question": "..."}`, answered by `stage_requested_research`
+through the same `_run_research` loop, with the same `verify()` behind it. Job C
+in the researcher's prompt, and the question is told to outrank anything the
+harness guessed from the brief.
+
+Eight things are load-bearing, and all 15 mutations of them fail
+`tests/test_research.py`:
+
+- **The deterministic trigger is UNCHANGED and still primary.** This is added
+  beside it. An ordinary brief still costs no agent call to be told there is
+  nothing to look up, and an unfamiliar object is still researched whether or
+  not anyone asks.
+- **The answer reaches the asking stage through `_research_block(ctx)` and
+  through nothing else.** `build_prompt` is a closure over the same context and
+  every stage that can ask already renders that block, so re-calling it picks
+  the new facts up. A second accumulator beside `qa` would have been a parallel
+  path only two stages take, where the one that exists is read by every stage
+  downstream as well.
+- **A request that found NOTHING is recorded and rendered.** Without it the
+  agent sees a research block identical to the one it saw before it asked —
+  which reads exactly like never having asked — so it asks again and the budget
+  goes on learning the same absence twice. It is also the only way a later stage
+  can tell a number nobody looked up from one that was looked up and could not
+  be found, which is a much better reason to treat a dimension as provisional.
+- **`MAX_RESEARCH_REQUESTS` is 2 and REFUSES past the cap**, the rule
+  `lookup_api` already follows: a cap that still answers describes nothing. Two,
+  because one figure is rarely alone (a roll has a diameter, a width and a core)
+  and a stage that has asked twice and still cannot plan will not be rescued by
+  a third. The refusal names what to do instead, since nothing changes if the
+  agent simply asks again.
+- **The slot is counted BEFORE the pass runs.** Counting on success would let a
+  dead network buy unlimited attempts at the one thing this budget bounds.
+- **Merged, never assigned.** A narrow later answer is no grounds for discarding
+  an earlier verified one, and `subject`/`summary` are filled rather than
+  overwritten — a request for one bore diameter must not rename the object.
+  `skipped` is deliberately not carried across: `render` prints it as the reason
+  THE research stage found nothing, so a request that skipped would announce
+  that the verified facts already on the record were never found.
+- **Nothing here may fail a run**, and a cancel is not a research failure — the
+  same two contracts `stage_research` already holds, on a path that now runs
+  from inside two other stages.
+- **`Targets.__bool__` includes the question, and the CALLER reads truthiness.**
+  A request is the case where the three brief-derived fields are routinely all
+  empty — a stage asks precisely because the brief said nothing and the tables
+  said nothing — so the question is the only thing making the object non-empty.
+  Those two halves are one mechanism: mutating either alone fails the suite,
+  and mutating both together is an equivalent mutation, recorded in that module
+  so nobody re-tests it.
+
+Two traps, both the vacuity this file keeps recording. **Every check written
+against the helpers passes with `ctx=ctx` deleted from the call site** — the
+miss recorded for the settled-row chip at `_settle` and `format_history` at
+`run_builder` — so every case drives the real `stage_plan` and the real
+`stage_requirements`, and both call sites are separate mutations. And the
+truthiness check first used the brief *"Design a tape dispenser"*, on which
+`_unfamiliar` fires and makes the target truthy on its own, so it passed with
+`question` dropped from `__bool__`; it takes a brief the tables DO cover, which
+is the case the whole path exists for.
+
+**What this does NOT do.** It does not make the returned facts checkable for
+relevance — the request gives the answer something to be judged against, and
+nothing yet performs that judgement. And no logged run has ever emitted a
+request, so the pull path is a hypothesis in the same sense mandatory markers
+are: cheap and additive, and not a reason to loosen the deterministic trigger
+later on the grounds that the tool exists.
+
+### The choice between `research` and `pause` was a rule only the model reads
+
+`requirementsAgent`'s own prompt already draws the line — "RESEARCH when the
+missing value is a FACT ABOUT THE WORLD ... PAUSE when a missing value changes
+the SHAPE ... and you cannot infer it safely" — and `FUNCTIONAL_FIT` states the
+failure mode outright: told to "SAY SO AND ASK FOR THEM RATHER THAN ROUNDING"
+when an article's size is missing, the only tool a planner had was `pause`,
+which puts a published standard to a user no more likely to know it than the
+model is. That is prose, and this file's own standing lesson is that a rule
+only a model reads is a rule nothing enforces — `20260821_121808`'s planner
+never asked at all, which is the same gap from the other side.
+
+`research.pause_is_researchable(question)` is the harness's own check on top
+of the prompt, and `run_stage_with_pause` calls it on every `pause` a stage
+with a `research` tool emits: a question naming a world-fact marker
+("standard", "dimensions of", "published", ...) with no ask-the-user marker
+("would you like", "should it", "which one", ...) is answered through
+`stage_requested_research` instead of `ask_user`, exactly as if the agent had
+chosen `research` itself. Three things are load-bearing:
+
+- **Biased hard toward leaving a pause alone.** A false positive spends a slot
+  of `MAX_RESEARCH_REQUESTS` on a question research cannot answer while
+  leaving the user unasked; a false negative just asks the user something
+  research could have answered, which is this system's behaviour up to now
+  and costs nothing new. So an ask-the-user marker always wins over a
+  world-fact one in the same sentence, and everything else is left as a real
+  pause.
+- **Gated on research budget, not just on the marker.** Once
+  `MAX_RESEARCH_REQUESTS` is spent, redirecting would only ever produce a
+  REFUSED outcome and never reach the user — so past the cap the identical
+  question goes to them exactly as it always did, rather than the run
+  spending its whole `MAX_PAUSE_ROUNDS` bouncing a question research can no
+  longer touch.
+- **Silent for a stage with no `research` tool.** Only `requirementsAgent` and
+  `designPlannerAgent` carry one in `AGENT_TOOL_SPECS`, which is exactly the
+  set of call sites that pass `ctx=ctx` to `run_stage_with_pause` — a reviewer,
+  the inspector and the critic pass no `ctx` and their pauses are untouched.
+
+`tests/test_research.py` drives the real `stage_plan` rather than the
+classifier alone: a `pause` naming a world fact reaches `researchAgent` with
+`ask_user` never called, the same question falls through to `ask_user` once
+the budget is spent, a genuine preference ("would you like...") is never
+redirected even with budget to spend, and a stage with no `ctx` asks the user
+regardless of the question — the same "drive the real call site" discipline
+this file records for the settled-row chip at `_settle`.
+
+**And a `pause` left standing was invisible to the run log, which is exactly
+where debugging this needs it most.** `run_pipeline`'s `log` closure writes a
+step once an agent's turn is OVER — fine for research, a builder call, or a
+resolved pause, all of which finish in seconds. A `pause` is the one turn that
+can block on a HUMAN for however long that takes, and a run cancelled while
+one sat open (`20260905_193239`, "Design a lemon squeezer.", `ended:
+cancelled` at the plan stage) left no record of the question at all: the
+researched fact that preceded it showed up in the log (0/1 verified — a
+recalled, unsourced "55 mm" for a lemon's diameter), and the pause that
+followed it did not, because `ask_user` blocks before `log` is ever called.
+`run_stage_with_pause` now logs the pause as `{"pending": true}` the instant
+before it calls `ask_user`, not after — so the exact question survives a
+cancel, and the eventual resolved decision still gets its own normal log entry
+on top of it. `tests/test_research.py` asserts the ORDER (the log call
+precedes the block on the user) rather than only that both eventually happen,
+the same trap this file records for `_clock_reason`'s one-call-earlier
+warning.
+
+### A `findings` guess was reachable with nothing ever attempted, and it always was
+
+That lemon-squeezer run's `0/1 verified` line was not one unlucky draw.
+Auditing every `researchAgent` step ever logged (`tool_counts` over every
+`decision.json` in `self_correction_logs/`) found **5 research turns across
+every run on record, and 0 of them ever called `fetch` or `search`.** Every
+one went straight to `findings` on its first turn; the two that carried a fact
+at all reported the same unsourced, unquoted "55 mm" guess.
+
+The prompt already says the honest-guess fallback exists for a lookup that
+came back empty — *"if you know something and cannot find it on a page, you
+may still report it... with no source and no quote, so it is honestly marked
+RECALLED"* — which is right for a search that failed and wrong for a search
+that never happened. Nothing distinguished the two, so the VERIFIED/RECALLED
+split this whole module exists for was never actually being exercised: the
+fallback was reachable on turn one, and every real run took it.
+
+`_run_research` now refuses a `findings` call carrying an unsourced fact
+(`_unsourced_facts`, the same tolerance `research.verify` already gives a
+malformed entry — not a dict, or a dict with no `source`) unless this pass has
+already tried at least one `fetch` or `search`. Three things are load-bearing:
+
+- **Refused, not failed.** The refusal is rendered into the very next prompt
+  under its own heading, framed as the HARNESS speaking rather than folded
+  into `_qa_block` — that heading says "FROM THE USER" and this isn't one —
+  and it costs one turn out of `MAX_RESEARCH_STEPS` (4), the same budget every
+  other loop in this stage already spends against.
+- **Exempt on the LAST turn.** The prompt already tells the agent a `fetch` or
+  `search` now would be thrown away, so refusing there would demand an
+  attempt nothing downstream could use — the same one-call-earlier reasoning
+  `_clock_reason`'s warning already follows. An unsourced guess on the final
+  turn is accepted exactly as before.
+- **A search that comes back empty still counts as an attempt.** The gate
+  checks whether `fetch` or `search` was ever CALLED this pass, not whether
+  either found anything — an object with genuinely nothing published about it
+  should reach an honest RECALLED guess in two turns, not be bounced forever
+  chasing a page that does not exist.
+
+`tests/test_research.py` drives the real `stage_requested_research` end to
+end: an unsourced guess on turn one is refused and the same object's fact
+comes back genuinely VERIFIED once the agent actually fetches a page, and the
+identical unsourced guess on the run's last turn is accepted rather than
+refused into a dead loop.
+

@@ -1,0 +1,1934 @@
+# Athena design notes — design-checks
+
+Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
+
+Sections in this file:
+- Design quality (the thing this system is actually for)
+- Every check in this file asks whether the part is CORRECT. None of them ever asked whether it was worth making
+- Every check measured the part that got built. Nothing asked whether it was the part that was ASKED for
+- The plan is the decomposition of the job, and it was rendered as a paragraph
+- A vase came out a lens, and the action's own description is what asked for it — 20260906_014421
+- The knowledge demonstrated the thing it blocks a plan for
+- The spec is not the user, and reading it as the user disarmed D9 on every run there has ever been
+- Eleven of the 28 objects the knowledge claims to know had no check on them at all
+- The planner was rejected by arithmetic it was never given
+- The gate's first rejection did not converge
+- Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
+- Every measured check sized a SPACE, so a plan could build the part out of wire
+- A grip is not a loop, and half of every D3 this system ever measured was a false alarm
+
+
+## Design quality (the thing this system is actually for)
+
+Generated CAD fails in a specific way: it satisfies the spec and still looks
+machine-made. Four mechanisms exist to prevent that; if you change one, know
+what it was load-bearing for.
+
+- **`agents/design_knowledge.py`** — one place for the numbers (ergonomic
+  clearances, typical dimensions per object family, process rules, edge
+  treatment, the D1–D9 defect rubric). Agents compose it into their prompts.
+  Without it, an LLM invents dimensions that are plausible and wrong.
+  `FAMILIES` is the checkable subset of the object table **as data**, because
+  prose only a model ever reads is a rule nothing enforces. It is a second copy
+  of numbers that exist as prose, so `test_knowledge_consistency` parses the
+  table and asserts they match — and where they disagree the **prose wins**,
+  for the same reason the table beats the general rules.
+- **`design_checks.py`** — those rules as arithmetic the harness performs
+  itself. `check_plan()` runs at the design gate on the planner's own numbers
+  **and on whether its `design_intent` prose was written at all** (see below);
+  `check_geometry()` runs after a build on what Fusion reports. A **blocking**
+  finding is merged into the review's issues and the harness refuses to record
+  a pass while it stands (`stage_design_gate`, `stage_analysis`) — that is what
+  separates it from the prompt text that came before, which a reviewer could
+  and did weigh away. It matters that the plan side exists at all: the gate is
+  the only review that can redesign rather than patch, and it used to judge a
+  plan's numbers entirely by reading them, on the *same model that wrote them*.
+  The blocking set is deliberately small and the margins wide — a false
+  positive reports a fault in a correct part, and nothing here can permanently
+  block a build (both loops are capped and fall through to the user), so the
+  worst case for a wrong finding is a wasted replan.
+  **The whole of it could be switched off by one field arriving in the wrong
+  shape, and nothing said so.** `check_plan` opened with
+  `if not isinstance(intent, dict): return findings`, so a `design_intent`
+  emitted as a *string* — which nothing rejected at the time, because
+  `AGENT_TOOL_SPECS` then required only that the field be **present**
+  (it checks the type now; see **The agent boundary checks shape** below) —
+  returned a clean sheet for every check
+  in the file. Not a narrow loss: a plan carrying a 0.3 mm wall, a 12 mm handle
+  opening, no hollowing step for a vessel, no finishing step and no envelope
+  came back with **zero of its five blocking findings**, and the only thing
+  downstream of that is the reviewer this file records as having passed 12 of
+  12 logged plans. Nothing about `parameters`, `steps` or the spec ever needed
+  the intent to be well-formed, and `check_geometry` has always handled the
+  same shape by normalising it (`intent if isinstance(intent, dict) else {}`)
+  rather than giving up — so this was an oversight on one side of a pair, not a
+  decision. The malformed intent is now itself a blocking D9 naming the type it
+  got, and every check that does not depend on it still runs. One finding, not
+  six: the four empty-prose notes and the missing-envelope FAIL are suppressed
+  in that case, because they are symptoms of it and would bury the fix.
+  The trap worth knowing about is how this survived: `test_design_checks`
+  already drove `{"design_intent": "not a dict"}` through `check_plan` — and
+  asserted only that it *returned a list*. It passed for as long as the
+  function returned nothing at all. A degradation test has to assert what still
+  works, not merely that nothing raised.
+- **The fix above covered `design_checks.py`. It never reached `pipeline.py`,
+  which reads the same field first and crashed the whole run on it.**
+  `stage_design_gate`'s first line inside the loop is
+  `_plan_substance(ctx.plan)`, keying a plan by its buildable substance so a
+  replan that changed nothing gets caught before `check_plan` is even called.
+  `_plan_substance` normalised with `intent = plan.get("design_intent") or
+  {}`, which only replaces a FALSY value — a non-empty **string**, the exact
+  shape the sibling fix exists to turn into a blocking D9 rather than a dead
+  run, passed straight through, and `intent.get("envelope_mm")` two lines
+  later raised `AttributeError`. Not a wasted replan: an uncaught exception
+  out of `run_pipeline`, on the one shape the earlier fix was written to
+  handle gracefully. Fixed the same way `check_geometry` already normalises:
+  `intent if isinstance(intent, dict) else {}`.
+  **The plan's other two required fields had the identical gap, in both
+  directions, and neither had ever been touched.** `parameters` is documented
+  as a list of `{name, value_mm}` objects; a plan emitting it as a dict
+  (`{"wall": 0.1, "handle_opening": 5}`) does not crash `_parameters()` —
+  iterating a dict yields its KEYS, plain strings, which `isinstance(param,
+  dict)` filters out — but it silently drops every parameter, and with it the
+  checks that read them: a 0.1 mm wall and a 5 mm handle opening, both
+  blocking floor violations, came back clean. The identical silent-clean-sheet
+  failure the `design_intent` fix exists to prevent, on a field the fix never
+  reached — so `_parameters_shape_findings` reports it the way
+  `_unmeasurable_findings` reports an unmeasurable body field: **advisory**,
+  because there is no logged run of this shape and a blocking finding with no
+  observed case is a replan spent on a hypothesis (same reasoning as
+  `_spec_conflict_findings`). `steps` failed the opposite way: documented as a
+  list of per-step strings, a plan emitting the whole thing as one block of
+  prose was iterated CHARACTER BY CHARACTER — each one-character string still
+  passes `isinstance(s, str)` — and rejoined with a newline between every
+  character. Every keyword this file matches ("shell", "fillet", a Ø figure)
+  is more than one character long, so a plan that genuinely hollows and
+  finishes the part came back **FAILING** D1 and D4 — a fault reported in
+  correct work, the one failure this module's own docstring says it is most
+  careful about. Fixed by using the string directly instead of iterating it.
+  All three share one root cause, and for a long time it went unaddressed
+  while each symptom was patched where it surfaced: `AGENT_TOOL_SPECS` checked
+  that `design_intent`, `parameters` and `steps` were *present*, never their
+  *shape*, so only `check_plan`'s own call sites were ever hardened — one
+  field at a time, after each had cost a run. **That is now fixed at the
+  boundary itself** (see **The agent boundary checks shape** below), and the
+  normalisations here stay: they are the second line, and a plan can still be
+  constructed by a test or an older log that never crossed it.
+  `tests/test_design_gate.py` now drives a non-dict `design_intent` through
+  `_plan_substance` directly (the sibling fix's own test never touched this
+  function, which is how it went unnoticed). `tests/test_design_checks.py`
+  adds the dict-shaped `parameters` and the string-shaped `steps` case to the
+  existing "malformed input degrades instead of raising" section — plus a raw
+  `int` for `parameters`, which surfaced a second bug while writing the first:
+  `_parameters()` did `for param in (plan or {}).get("parameters") or []`,
+  and a non-list, non-falsy value (`42`) is not iterable at all, so
+  `TypeError` propagated through `check_plan` before the advisory finding
+  could ever fire. `_parameters()` now checks `isinstance(raw, list)` before
+  iterating, the same guard `_steps_text` uses.
+- **`design_intent`** — the planner must commit to archetype, stance, key move,
+  finishing and `envelope_mm`, which makes the design *checkable* downstream
+  instead of implicit in a list of steps. `envelope_mm` is the one part that is
+  checked **arithmetically**: `_envelope_check()` measures the built bounding
+  box against it and hands the reviewer the comparison, because "is H/Ø really
+  1.12" is the judgement a language model does least reliably. It catches a
+  part built at the wrong scale and, more usefully, a swapped axis — the same
+  numbers in the wrong order, which a bounding box alone does not reveal.
+  Silent when no envelope is declared, so older plans degrade rather than fail.
+  **The four PROSE fields are now checked too, and that is what closed the
+  largest hole in the system.** `envelope_mm` was the only measured field, so
+  for the object the planner's own worked example depicts, the whole mechanism
+  was satisfiable by transcription — and it was. Of the 12 logged runs that
+  produced a `design_intent`, **9 contained no design**: 6 returned the example
+  from `designPlannerAgent`'s prompt back verbatim (every "standard coffee mug"
+  run since the example was written, em-dashes and all, numbers swapped to
+  match the spec) and 3 answered `"key_move": "None, as it's a simple cube"`.
+  **The design gate approved all 12.** Everything below this line — the
+  builder, the inspector, the critic, `_envelope_check`, the contact sheet —
+  then faithfully built, measured and reviewed a transcription, which is
+  precisely the "satisfies the spec and still looks machine-made" failure the
+  rest of this section exists to prevent. `_intent_findings` blocks both:
+  transcription by string equality against `designPlannerAgent.EXAMPLE_PLAN`
+  (which `design_checks` **imports**, and the prompt **renders**, so a checker
+  screening for last month's example is impossible), abdication by a regex
+  anchored at the field's start. Neither is a matter of taste, which is why
+  both can block. Deliberately narrow: exact match after digits normalise to
+  `#`, because all six real cases were exact and a similarity threshold would
+  endanger every mug intent that arrives at this vocabulary honestly — the
+  three logged water-bottle plans are the regression proof that it reads
+  design rather than mug-shaped text.
+- **The design gate** (`designReviewAgent`, before any Fusion work) — the only
+  review that can still redesign rather than patch, because it runs before the
+  build. Bounded by `MAX_DESIGN_REVISIONS` and by `_plan_substance`. **Its
+  model half rejected nothing for 12 straight verdicts** — 11 with zero issues
+  and near-identical wording ("The plan appears to be well-structured and
+  follows the design intent"). That is not a reason to delete it, but it is
+  the reason every claim about the gate having teeth has to name a
+  `design_checks` finding rather than the reviewer. It has since rejected once,
+  and that run diverged rather than converging; see **The gate's first
+  rejection did not converge** below.
+  **Do not "save" the reviewer call on a round the arithmetic already blocks.**
+  It looks free, and the argument for it is airtight up to the point where it
+  stops being about the right thing: `passed` is `verdict["pass"] and not
+  issues`, `issues` already contains `measured`, so with a blocking finding
+  standing the round ends in rework whatever the reviewer says — its **verdict**
+  provably cannot change the outcome, at 138–700 s a call. But the verdict is
+  not what the round spends. The **issue list** is, and it feeds the replan;
+  the reviewer is the only participant that can name a defect no arithmetic
+  reaches. `test_pipeline_flow`'s own fixture is the counter-example: a plan
+  whose step 2 extrudes a straight cylinder while its intent promises a taper
+  is blocked by `check_plan` for the *missing shell* and not for the cylinder,
+  so dropping the reviewer from that round has the planner fix the shell, keep
+  the cylinder, and need another round to hear about it — a planner call and a
+  reviewer call spent to save one. This was implemented, measured against that
+  fixture, and backed out; the comment in `stage_design_gate` is what remains
+  of it.
+- **`_brief_block`** — the user's own words go to **every** stage. The brief
+  used to reach `requirementsAgent` and stop there, becoming a spec
+  (`part` / `process` / `dimensions_mm` / `features` / `constraints` /
+  `assumptions`) that carries the numbers and drops the reason for them.
+  "Design a standard coffee mug" survives as `part: "Standard coffee mug"`;
+  "a mug my father can hold, he has arthritis" has no field to land in — and
+  the one number that follows from it, the handle opening, then gets picked off
+  the typical-dimensions table like any other. Exactly the loss the reference
+  photo had before `ctx.ref_photo()`. **The spec stays authoritative for WHAT
+  to build and the block says so**, because a brief is ambiguous by nature and
+  `requirementsAgent` resolves it once with the user available to answer; an
+  agent re-deriving dimensions from raw text would reopen a closed question.
+  Unlike the photo it goes to the builders too — that exclusion is about an
+  attached *image* forcing the vision model off `NVIDIA_CODE_MODEL`, and text
+  costs nothing.
+- **`_build_outcome_block`** — how the last build ended, for whoever acts next.
+  `run_builder` computed this and returned a string **all three call sites
+  threw away**, so a build that ran out of steps half-done was indistinguishable
+  from one that finished: the inspector judged a truncated part as a finished
+  attempt and reported unbuilt features as design faults, and the critic
+  proposed fixes without knowing which operations had already failed every time
+  they were tried. It reaches both reviewers and — the case that matters most —
+  the **next build attempt**, because `run_builder` starts every call with an
+  empty step list, so a rebuild otherwise re-learns the previous attempt's dead
+  ends from scratch. Errors are reported as **recurring**, not "unresolved":
+  telling the two apart would need per-script operation tracking, and
+  overclaiming would steer the critic away from a fix that does work. Silent
+  when a build finished cleanly, and phase-scoped, so the materials builder is
+  never handed the geometry build's revolve errors.
+- **`_approved_plan_block`** — the critic proposed fixes to a plan it had never
+  been shown. `critiqueAgent`'s own prompt says it receives *"the spec/plan the
+  build was meant to satisfy"*, and it did not: `_intent_block` carries the
+  requirements and `design_intent`, and the plan's `parameters` and `steps`
+  stopped at the builder. So the one agent whose entire output is instructions
+  **for** the builder was writing them blind to the plan the builder is holding
+  at the same time — and its proposals arrive next to that plan under
+  *"FIX EXACTLY THESE"*, with nothing to say which wins where they disagree.
+  It now gets the steps and the parameter names, and is told to cite the step
+  number a fix belongs to, reuse the existing parameter names, and say outright
+  when a fix contradicts a step — an unflagged contradiction leaves the builder
+  to pick one at random. Geometry only: the materials plan is three fields that
+  `_intent_block` already carries in full. This is also the shape `test_contracts`
+  guards — a prompt asserting something about the harness that is not true —
+  and the cheap correction was to make the claim true rather than delete it.
+- **`_gate_history_block`** — the design gate was **the only stateless
+  participant in its own loop**. `designPlannerAgent` is handed "DESIGN REVIEW
+  REJECTED YOUR PREVIOUS PLAN — FIX THESE" plus the plan it wrote;
+  `designReviewAgent` then saw the replan with no record that it had ever
+  spoken, so it could not tell a plan that fixed what it asked for from one
+  that ignored it and changed something else. With only `MAX_DESIGN_REVISIONS`
+  replans, a fresh objection each round exhausts the budget without the design
+  converging, which is why the block also tells it that a settled objection is
+  settled and a new one needs to be a real defect. **Its first version caused
+  the divergence it was written to prevent**, by handing the harness's own
+  measurements back as the reviewer's objections and asking it to verify them;
+  see **The gate's first rejection did not converge** below.
+- **`_plan_substance` — the gate used to pay for a replan that changed nothing.**
+  A rejection sends the plan back, and nothing checked whether what came back
+  differed. `20260729_154924` ("a standard coffee mug with a handle") spent
+  **54 minutes and six agent calls** on three plans that were the same plan.
+  The gate was right both rounds and named the same two findings — a taper
+  stated as 4° beside Ø85 → Ø60 over H100, which is 7.1°, and an intent
+  transcribed from `EXAMPLE_PLAN`. Round two answered by adding the clause
+  "with the handle positioned to balance the mug". Round three answered by
+  changing "4 deg" to **"3.5 deg"** — *away* from 7.1, toward the example's 3.
+  Across all three, **every parameter and every step was byte-identical.** The
+  planner was editing the thing being criticised, which is the prose, and the
+  measurement runs on the numbers; so the same arithmetic returned the same
+  findings and a further round could not have done otherwise. The gate now keys
+  each plan by its buildable substance — `parameters`, `steps`, and
+  `envelope_mm` because the built part is measured against it — and stops when
+  one repeats, handing the findings to the builder exactly as the revision cap
+  already does. The four PROSE fields are **excluded on purpose**: rewriting
+  them is the behaviour being detected, and including them makes the guard
+  blind to it (confirmed — the test fails when they are added). A set rather
+  than "the last plan", so an A → B → A oscillation stops too.
+  Worth knowing if you touch `tests/test_design_gate.py`: its fake planner
+  returned one plan forever, so three pre-existing cases were *relying* on the
+  identical replan to reach the revision cap. They now script materially
+  distinct replans via `vary()`, because a fake that repeats itself would test
+  the stop while claiming to test the cap.
+- **`_spec_conflict_findings`** — a plan parameter contradicting the spec
+  dimension of the same name. Nothing in `check_plan` had ever compared a plan
+  against the **spec**; every other check measures it against the knowledge,
+  and `_envelope_findings` reads the spec only to decide whether to *soften* a
+  family-range finding. Unlike everything else here this is a **gap, not a
+  regression** — driving it over all 19 logged (spec, plan) pairs returns
+  **zero** — which is exactly why it is advisory. The blocking tier is for
+  defects with a run behind them; blocking on a hypothesis just spends a
+  replan. Matched on the exact name after case and separators are stripped, and
+  deliberately not loosened: spec and plan names genuinely differ in the logs
+  (`body_diameter` vs `body_dia`, `wall_thickness` vs `wall`), so token-subset
+  matching is the obvious repair — and it also matches a spec's `diameter`
+  against a plan's `hole_diameter`, reporting `20260726_230418`'s Ø67.5 vase as
+  contradicting its own Ø4 holes. That false positive is pinned as a test, and
+  it fails when the loose match is put in.
+- **`llm.review_image(reference)`** — reviewers get a contact sheet (ISO +
+  front/right/top, plus the user's photo as a `WANTED` cell when they attached
+  one) instead of one ISO screenshot, since proportion, stance and edge
+  treatment are not judgeable from a single camera angle. The reference cell
+  matters because the photo otherwise reached only `requirementsAgent`, was
+  compressed into a text spec and dropped — so on a "make me this" request
+  nothing ever compared the built part to the picture, which is the one
+  judgement that request is asking for. `ctx.ref_photo()` also feeds the
+  planner and the design gate, the two stages that decide and vet the form. Needs Pillow and
+  a current add-in; **falls back to the single ISO render** whenever either is
+  missing, so it is always an enhancement, never a dependency.
+- **The state text elides the MIDDLE of the timeline, never the end**
+  (`llm.TIMELINE_SHOWN`). Finishing features are built last by design, so the
+  old `timeline[:12]` truncation hid them on any part with more than 12
+  features — while the inspector was told to confirm the part was finished and
+  the builder to confirm the fillet was in the timeline. D1 was undetectable on
+  exactly the parts complex enough to need checking. `tests/test_defect_evidence.py`
+  now asserts, per rubric code, that the evidence a reviewer needs actually
+  reaches it, and records which defects are vision-only (D3, D7, D8).
+- **`top_opening_mm2`** — `bbox_fill` proves a cavity *exists*, not that it is
+  *open*, and the two weigh the same. A Ø85 × 95 mug with a 3.5 wall fills
+  **0.148** of its box open and **0.173** sealed, against a 0.55 threshold, so
+  the hollow check passes a shelled-but-lidded canister exactly as it passes a
+  correct mug. An observed render was precisely that. A sealed vessel is worse
+  than a solid one: it holds nothing and cannot be made, since powder, resin
+  and support have no way out. The discriminator is topology, not size — an
+  open rim is an annulus (outer loop + inner loop), a lid is a disc with one
+  loop — so the add-in measures the hole in the highest planar face. `0.0`
+  means measured-and-sealed; `None` means could-not-tell and stays silent,
+  with D0 reporting that separately.
+  The cause is one line: `fc.add(body)` instead of `fc.add(top)` shells with no
+  face removed. Both cheatsheets now show that WRONG/RIGHT pair.
+  **And for a long time the number itself was printed to nobody.** The add-in
+  measured it, `design_checks` read it, and `format_state_for_prompt` — whose
+  own comment says a field the reviewers are told to read and the state never
+  prints "is a measurement that reaches nobody" — rendered `bbox_fill`,
+  `base_footprint_mm2`, `through_holes` and `max_overhang_deg`, and not this
+  one. So the builder got the state back straight after its own shell with no
+  sign that it had sealed the vessel, at the one moment the fix is a single
+  line and nothing is built on top of it yet; and the inspector, which falls
+  back to state-only review whenever the vision call degrades, had nothing
+  either. The blocking D4 finding did still fire — but only for a resolved
+  **vessel** family, so an unresolved or non-vessel part was sealed silently.
+  The state now prints `top opening N mm²` or `TOP SEALED`, `None` stays
+  silent (could-not-measure is not measured-and-sealed; D0 says so separately),
+  and both builder and inspector state-field lists name it.
+  **And the check that was supposed to stop this recurring was a
+  HAND-WRITTEN list of seven field names, against the thirteen `_body_info`
+  actually emits** — so `top_opening_mm2`, `disjoint_lumps`, `is_solid`,
+  `face_count` and `edge_count` were all outside it, and the very field this
+  paragraph is about would have gone unnoticed a second time. That is the
+  action-id list going stale, in the one place where staleness costs a
+  measurement rather than a paragraph. The keys are DERIVED from the add-in
+  now and only the RENDERING is written out, so a field added to `_body_info`
+  fails `test_contracts` until somebody decides what it looks like in the
+  prompt — which is exactly the decision that was skipped.
+  **Extended to the other three collections**, because `_body_info` is not
+  where the next gap turned up: `_joint_info` had exported `is_suppressed`
+  since assemblies landed with nothing reading it (see **A suppressed joint
+  is a joint to every check** below). One collection swept and three not is
+  the hand-written list again, one level up. The key scan reads **three**
+  forms, because these build their dicts three ways — a literal, an
+  `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs. A scan
+  reading only the first comes back EMPTY for all three and every check below
+  it passes vacuously; one reading only the first two silently drops
+  `occurrence_one` and `occurrence_two`, which is half of what a joint IS.
+  Both are mutations that fail.
+  Two tiers, and the split is the point rather than an exemption.
+  A MEASUREMENT is a field some check or rubric acts on, and one nothing
+  reads is this gap again; DESCRIPTION (`name`, `volume_cm3`, `is_solid`,
+  `bounding_box_mm`, `edge_count`) earns its place by orienting whoever reads
+  the state and needs no actor. `edge_count` is the honest case that forced
+  the distinction — it is exported, printed, and read by nobody downstream,
+  since `_genus` counts the edges itself. Naming the two sets separately is
+  what stops "nothing reads this" being answered by widening a disjunction
+  until it always passes, and the mutation proving that is the one worth
+  keeping: putting `top_opening_mm2` into the descriptive set STILL fails,
+  because whether a field is printed is asserted independently of whether
+  anything acts on it. The absent/`None` half is swept per field too, so a
+  formatter that starts reading a missing base as 0 mm² is caught the same
+  way — the D0 rule applied to the formatter rather than to a check.
+- **`bbox_fill` and `base_footprint_mm2`** in the body state — a bounding box
+  cannot tell a mug from a cone (both Ø60×100). Fill ratio catches "you
+  revolved a triangle" and "this was never hollowed"; footprint catches "it
+  balances on a point". These make stance and shape *measurable*, so review
+  does not depend on a weak vision model noticing.
+- **`FUNCTIONAL_FIT` and `_cavity_findings` — every mechanism above this line
+  measures the OUTSIDE of the part, and a reported mug came back with the right
+  diameter, the right height, the right handle and a cavity too shallow to
+  drink from.** It reads correctly from every angle that does not look into it,
+  and every measured check passes it: the envelope is right, `bbox_fill` for a
+  30 mm cavity in a 95 tall mug is **0.44** against the 0.55 that blocks a
+  solid, `top_opening_mm2` is genuinely open, `base_footprint_mm2` stands, the
+  genus is 1. D4 asked "was this hollowed at all", which a dish satisfies.
+  The cause is upstream of the checks: **no logged plan has ever said how deep
+  its cavity goes.** `design_knowledge` gave dimensions for the body and none
+  for the inside, so the planner wrote "shell it, wall 3.5" and the one number
+  that decides whether a vessel works was left to whatever the build produced —
+  with nothing to compare against afterwards. So the fix is the plan saying it:
+  `FUNCTIONAL_FIT` derives `inner_dia`/`floor`/`cavity_depth`/`capacity_ml` in
+  that order and gives the capacity floors, `designPlannerAgent` must state the
+  cavity in the step that makes it, and `EXAMPLE_PLAN` carries a `cavity_depth`
+  whose 368 ml is checked in `test_knowledge_consistency` against the frustum
+  its own Ø78 → Ø65 taper builds.
+  **The blocking check is the solid left underneath, and its threshold is set
+  from the capacity rather than from tidiness.** On the Ø85 × 95 mug: a 25 mm
+  base leaves 334 ml, which is a heavy mug and a correct one, so nothing may be
+  said about it; the line lands at a 38 mm floor / 272 ml
+  (`FLOOR_HEIGHT_FRACTION`, double the 0.2 the prose asks for), and the
+  observed defect at 143 ml sits far past it. Scoped to the vessel families
+  whose height the table pins — an enclosure states a wall and no height
+  because its interior is set by what goes in it, and a lid with a 5 mm recess
+  in a 10 mm shell would trip any floor ratio.
+  The capacity comparison is **advisory and one-sided**, because π/4 × d² × h
+  is an upper bound on any interior that tapers or necks: coming out *above* a
+  stated capacity is ordinary (the example's own taper takes 437 to 368), while
+  coming out far below it is a claim no shape delivers. A two-sided band
+  reports a necked vase as defective — that is pinned as a test.
+  On the built side `_cavity_volume_findings` compares the part's volume with
+  the one the plan's own interior implies, since `bbox_fill` measures against a
+  constant and cannot see a half-depth cavity. Advisory, and silent until the
+  hollowing has actually run — a base body is *supposed* to weigh that at step
+  2, and the builder reads these findings mid-build.
+
+**A measured finding must be worded for the agent that receives it.** The same
+`design_checks` output reaches a reviewer, which records verdicts, a builder,
+which writes scripts, and a planner, which rewrites the plan — and only the
+first of the three can "report an issue" or "pass". They all used to get the
+reviewer's wording, so the builder in the run above carried a `FAIL D5` and a
+−92% envelope for nineteen steps under an instruction it had no tool to obey.
+`render(..., audience=)`, `_BLOCKING_ACTION` and `_NOTE_ACTION` now split all
+three, and an unknown audience raises rather than defaulting — checked against
+**both** tables, so an audience added to one and forgotten in the other raises
+instead of reaching a prompt half-worded for somebody else. (The planner did not
+merely get the wrong wording; it got **nothing** — see **The gate's first
+rejection did not converge** below.)
+
+The builder's wording is the harder half, because **it reads these mid-build,
+where several findings are the correct state of a correct part**: there is no
+fillet until the finishing pass, no cavity until the shell, and a swept handle
+is its own body until the join. So the builder is told what the measurement
+means at *its* position in the plan — a step still ahead of it clears itself, a
+step already run that did not take must be fixed first. The envelope split is
+numeric for the same reason: being *under* the declared box mid-build is normal
+(a mug without its handle is ~26% narrow), so only a deviation past
+`SCALE_ERROR_FACTOR` — which no unbuilt feature can explain — stops the build.
+Getting this wrong would have reported a fault in correct work, which is the
+mistake this codebase has now made six times by trusting a general rule over the
+specific case.
+
+**The envelope tolerance is asymmetric, and one number was hiding the whole
+defect class it exists to catch.** `ENVELOPE_TOLERANCE` was ±10% either way,
+justified as *"fillets, chamfers and the planner's own rounding all move the
+box a little"* — and for the OVER direction that premise is false. A fillet and
+a chamfer only remove material, so neither can grow a bounding box, and
+`envelope_mm` is defined as the finished part **including every protruding
+feature**. The whole 10% budget was therefore spent on a case that does not
+exist, while 10% of a mug's height is **9.7 mm**: five times the entire R2
+fillet it was supposedly allowing for. A mug whose handle stood 7.2 mm above
+its own rim was handed to the reviewer and the builder as *"Within tolerance on
+every axis — the part is the size and orientation the intent commits to. Do not
+raise size as an issue."*
+
+**The 2% is measured, not chosen.** Replaying every logged build's successful
+steps against its own declared envelope gives 306 axis measurements, 164 of
+them over, and the distribution has one clean gap in it: the only overshoot
+below **+6.3%** anywhere in the record is `20260803_005214` at **+0.3 mm**, the
+planner rounding its own figure. Everything from +6.3% up is a known defect —
+the three mug handles proud of their rims, the two sweeps built on the wrong
+plane, the 200 mm "20 mm cube", the basketball at 749 mm. Nothing lands
+between, so 2% sits in that gap with ~3x clearance on both sides and moves
+**seven** real defects out of "within tolerance", including the +10.0% the old
+`abs(delta) > 0.10` let through on the boundary itself.
+`ENVELOPE_OVER_FLOOR_MM` (1.0) sits under it because 2% of a 20 mm cube is
+0.4 mm, finer than the planner states its own envelopes to.
+
+**The builder's marching orders now differ by DIRECTION, not only by degree** —
+the same split `render(..., audience=)` already makes, one level down. For as
+long as one tolerance covered both, a builder whose part was too big read
+*"carry on if the missing size is a feature still ahead of you"*, which is not
+merely unhelpful there but backwards. Being over does not clear itself, so it
+now says so, and names the two causes with runs behind them (a section diameter
+passed to `addByCenterRadius`; a swept path whose ends sit too near the
+envelope) plus the one innocent case: every body in the document is measured
+here, so a scratch body about to be cut away is legitimately oversized. A gross
+overshoot still takes the scale-error branch first, since naming the unit
+mistake is the more useful reading at a factor of four.
+
+Three review flaws worth not reintroducing: the design gate must never approve
+while listing issues (`stage_design_gate` enforces this in code, because the
+prompt alone did not hold); unresolved gate findings are never dropped — the
+planner writes them into the plan in one last pass, and what the arithmetic
+still blocks is carried to the builder via `ctx.design_notes` (see **One run,
+thirteen causes** below for why they stopped going to the builder as prose);
+and **a reviewer's verdict is not
+the last word on anything the harness can measure** — `designReviewAgent`
+defaults to the same `NVIDIA_MODEL` as the planner whose numbers it is judging,
+so it shares that model's blind spots by construction. A measurement does not,
+which is the only reason the gate can now catch what it approves.
+
+**`NVIDIA_REVIEW_MODEL` makes that default changeable, and until now it was
+not.** The routing existed for the builders (`NVIDIA_CODE_MODEL`) and for
+vision, and the one role with measured evidence of a problem — 12 of 12 logged
+verdicts passed, 11 with zero issues and near-identical wording — had no switch
+at all, so "the reviewer shares the planner's blind spots" was a diagnosis with
+no available treatment. `REVIEW_AGENTS` routes the design gate, the inspector
+and the critic through it; it defaults to `NVIDIA_MODEL`, so nothing changes
+until it is set. Two limits, both worth stating before anyone reads a result
+into it. It only reaches **text** calls, so with a render attached the
+inspector and critic use `NVIDIA_VISION_MODEL` and ignore it entirely — the
+stage it actually governs is `designReviewAgent`, which is text-only and is
+also the one the 12/12 record is about. And **this settles nothing on its
+own**: like `NVIDIA_NO_THINK` before it, it makes an experiment reachable and
+does not report its result. The arithmetic in `design_checks` is still what
+blocks a bad plan today, and that is unchanged either way.
+
+**The inspector is now told to cite evidence per issue**, which is the half of
+the same problem that lives in the prompt rather than the routing. Its examples
+already carried evidence — a volume, a bounding box, an absence from the
+timeline — but only as a pattern to imitate, and an issue with no measurement
+in it cannot be told apart from one the reviewer never actually checked. It is
+also told that "could not measure X" is a real answer and not to fail a part
+for a check it was unable to run, which is `design_checks`' own D0 rule
+(a check that *could not run* is reported rather than passing silently) applied
+to the reviewer's own claims. **Deliberately prompt-only.** The enforcement
+half — an advisory finding when a failing verdict cites nothing — was not
+built, because this file's rule for a new check is that a defective input comes
+back blocking *and* a correct one comes back silent, and there is no way to
+establish the false-positive rate on real verdicts without a live run. It stays
+PROMPTED until there is.
+
+
+## Every check in this file asks whether the part is CORRECT. None of them ever asked whether it was worth making
+
+Everything above this line is a floor, and the floor is high: proportion bands
+per family, hand clearances, a wall that prints, a cavity you can actually
+drink out of, an edge that is not sharp, a taper that was really built. A part
+clearing all of it is **correct**. Correct is also exactly where every logged
+run stopped — 58 runs of objects that are recognisably the thing that was asked
+for and that nobody would look at twice. The user's own words for the one that
+prompted this: *"the output is technically fine, but it's not the best"*.
+
+**Nothing in the knowledge ever asked for more, so nothing in the plans ever
+offered more.** `design_intent.key_move` comes closest and asks for the
+ORGANISING idea — the taper, the single continuous curve — which is about the
+form holding together rather than about anything having been thought about. A
+plain shelled cylinder with an unbroken taper is a perfectly good key_move and
+a completely generic mug. The other three prose fields are worse: `archetype`,
+`stance` and `finishing` can each be answered correctly by describing the
+generic member of the family, and every one of the 37 logged plans did.
+
+**So the smallest possible addition: one more field.**
+`design_intent.signature` names the ONE considered detail that makes this
+object better than the generic one — a recessed foot ring, a thumb rest, a
+grip band, a cut-down front — and `agents/design_knowledge.py`'s
+`SIGNATURE_MOVES` is the knowledge that answers the question, per family, as
+the KIND of move rather than a menu. That library exists because the previous
+state of affairs was an LLM being asked for taste with nothing to reason from,
+which is the same failure `PROPORTION_LIBRARY` was written to fix for
+dimensions.
+
+Four things are checked and all 18 mutations of them fail
+`tests/test_design_checks.py`:
+
+- **Missing, a mood, or a refusal — each blocks.** These are instruction
+  following rather than judgement, which is why they can block a field with no
+  runs behind it: the prompt states all three, and "ergonomic and refined"
+  names no feature, commits to no size, and can be pasted onto any object ever
+  made. The number is what carries the weight — *a signature is a feature with
+  a size on it*, and the size is what proves it was decided for this part
+  rather than admired in the abstract.
+- **A signature no step builds blocks too, and that is the one worth having.**
+  The sentence goes in the intent, the number goes into nobody's step, the
+  builder builds the generic object, and **every measured check downstream
+  passes it** — because all of them measure whether the part is correct, and it
+  is. This is not hypothetical in its built form: `_form_findings` exists
+  because three logged vessel plans promised a taper "unbroken from rim to
+  foot" and all three built a straight cylinder.
+- **Two independent signals, and BOTH have to be absent before it speaks.**
+  The words, matched on a shared four-character prefix, and the numbers,
+  matched exactly. Either alone fires on ordinary coincidence in the other
+  direction — every vessel plan says "rim" somewhere, and 2 and 12 turn up in
+  every parameter list. `_SIGNATURE_STOP` is what makes the word half mean
+  anything: without the measurement vocabulary in it, "8 flutes 1.5 **deep**"
+  matched the shell step's "the inside runs 91.5 **deep**" and the check went
+  quiet on a plan that cuts no flutes at all. A word two texts share because
+  both state a size is not two texts describing the same feature. The stoplist
+  is otherwise kept SHORT and every noun that could name a part of an object
+  stays out of it, however common — `rim`, `foot`, `edge`, `face`, `base`,
+  `handle` — because a word struck off is a chance to report a plan that
+  builds exactly what it promised.
+- **The built side is `_articulation_findings`, and it is ADVISORY.** A
+  signature is by definition a feature, and every feature of that kind adds
+  faces, so a finished part sitting at or under `PRIMITIVE_FACES` did not get
+  one: you cannot put a foot ring on a three-face cylinder. That much is
+  certain. What is not is the one shape it would be wrong about — a signature
+  that is purely a silhouette move ("the waist narrows to Ø68") adds no face —
+  and no logged run has produced this defect at all, since no plan ever carried
+  a signature. The blocking tier is for defects with a run behind them, the
+  rule `_spec_conflict_findings` already follows. Gated on the finishing pass
+  having RUN, because a builder reads these mid-build and a base solid is
+  supposed to be three faces at step 2.
+
+**Measured before shipping, and that is what settled the blocking tier.** No
+logged plan carries a signature, so the unbuilt condition was driven over the
+four prose fields that do exist — each of them a planner's own description of
+the part its own steps build, so a finding on one is the check misfiring on
+real prose. **148 field/plan pairs across the whole record, 0 fired.**
+
+**And the built side has a number of its own, which is the clearest single
+statement of the problem in this file.** Of the 80 logged states whose timeline
+already carries a fillet or a chamfer — parts that had reached their finishing
+pass — **41 sit at or under `PRIMITIVE_FACES`**, one run holding at 4 faces for
+eleven consecutive steps. Half the finished geometry in the entire record never
+got past the cylinder or the block it was revolved or extruded from, and every
+one of those parts passed every check in `design_checks.py`.
+
+Three traps, and two were found by mutation rather than by reasoning.
+`_shares_a_word` was first written as "does either word start with the other",
+which reads as though it covers `flute`/`fluted`/`flutes` and does not —
+**`fluted` and `flutes` are the same word and neither is a prefix of the
+other**, so the rule was replaced by a shared-prefix length. The four-character
+floor is load-bearing at the other end too: at three, `cap` merges with
+`capacity`, and nothing in the tests distinguished 3 from 4 until a case was
+written for it. And the abdication branch could be **deleted outright** with
+every test still passing, because a bare `"None"` has no digit in it either and
+the number check below caught every case while reporting the wrong reason —
+the fix is a case that abdicates *and* carries a number.
+
+One interaction worth knowing about, because it is the first time a prose field
+has ever been checked. `_plan_substance` deliberately excludes the prose from
+its key, since rewriting prose is what a planner does INSTEAD of redesigning.
+`signature` is now in it anyway, for `envelope_mm`'s reason rather than as an
+exception: it is a field the harness MEASURES. The argument in that function's
+own docstring — *a further round cannot do what the previous one failed to do,
+because the same arithmetic runs on the same numbers* — held for every check
+that existed when it was written, and stops holding for a plan that answers a
+missing-signature block by naming a detail its steps already build. Excluding
+it would stop the gate on the round the planner got it right.
+
+**What this does not do**, and the honest limit is the same one this file
+records for the inspector: it raises the floor by forcing every design to
+commit to one differentiator and to actually build it. It cannot tell whether
+the differentiator was worth choosing. That judgement needs a working vision
+review, and `analysisAgent` and `critiqueAgent` have between them run on two
+builds in the whole record — so the aesthetic half is still bottlenecked on the
+loop closing, not on anything in `design_checks.py`.
+
+
+## Every check measured the part that got built. Nothing asked whether it was the part that was ASKED for
+
+`requirementsAgent` produces a six-field spec — `part`, `process`,
+`dimensions_mm`, `features`, `constraints`, `assumptions` — and its own
+contract says `features` carries *"each hole, slot, pocket, boss, fillet,
+chamfer, wall, with its size and position in mm"*. That is the structured list
+of everything the user asked for beyond how big the thing is.
+
+**`design_checks.py` read two of those six fields.** `part`, to resolve the
+family, and `dimensions_mm`, in `_spec_conflict_findings`. A grep for
+`"features"` in that file returned **nothing**, and so did `"constraints"`.
+
+So a brief saying *"a mug with two Ø5 drainage holes in the base"* became a
+spec entry naming them, the planner could drop them, and **every measured check
+in this file passes the result** — it is hollow, it stands, it is in
+proportion, its wall prints, its handle joins and bites, its cavity holds
+enough, its edges are broken, its silhouette was really built, its signature is
+dimensioned and in the steps. The part is flawless and it is not the object
+that was requested. The only thing between that and a delivered part was
+`designReviewAgent`, which this file records as having approved 12 of 12 logged
+plans, 11 with zero issues and near-identical wording.
+
+**And the same hole was open one level up, in the knowledge.**
+`PROPORTION_LIBRARY` ends with a paragraph in capitals — *"DEFINING FEATURES
+ARE NOT OPTIONAL. Each family has features without which the object is not that
+object: a mug has a handle and a flat base, a vase has an opening, a bracket has
+mounting holes, a lid has a lip. If the brief names the object, those features
+are required even when the brief never lists them — and if the brief names one
+explicitly, dropping it is a build failure, not a simplification."* Nothing read
+it. By this file's own standing verdict that is a rule nothing enforces, and it
+is the same sentence `FAMILIES` exists to answer for dimensions: *"a rule only a
+model ever reads is a rule nothing enforces."* A mug plan with no handle step
+was a correctly-proportioned, correctly-walled, correctly-filleted, hollow,
+upright cylinder that passed everything.
+
+`_dropped_requirement_findings` and `_family_feature_findings` close both, and
+`Family.features` is the checkable form of that paragraph in the same way
+`FAMILIES`' ranges are the checkable form of the table above it.
+
+### What makes it safe, which is the whole of the work
+
+Nine things are load-bearing, and all 13 mutations of them fail
+`tests/test_design_checks.py` and `tests/test_knowledge_consistency.py`:
+
+- **TWO INDEPENDENT SIGNALS, AND BOTH HAVE TO BE ABSENT** — the rule
+  `_signature_findings` already uses, for its reason. The entry's words, matched
+  on a shared four-character prefix, and the entry's numbers, matched exactly.
+  Either alone fires on ordinary coincidence in the other direction: every plan
+  states sizes, so a shared 5 or 30 means nothing by itself, and a plan that
+  says "hole" about a different hole is not building this one. Only a plan
+  mentioning neither has dropped the requirement.
+- **AN ENTRY IS JUDGED ONLY WHEN IT BOTH NAMES SOMETHING AND SIZES IT**, and
+  that bar is where the safety comes from rather than being a convenience. It
+  is also exactly what the spec's own contract asks for. An entry stating
+  neither is a spec problem and this is not the check for it.
+- **`constraints` WAS TRIED AND IS NOT READ.** A constraint is a freeform
+  sentence and the useful ones are COMPARATIVE. The very first spec this was
+  driven against said *"must hold at least 350 ml"*, and `EXAMPLE_PLAN` — the
+  artifact this file holds up as correct, whose step 2 states 368 ml — was
+  reported for dropping it, because 368 is not 350 and the plan never writes the
+  word "hold". The non-comparative ones break the same way: a constraint naming
+  a 20 mm shaft is satisfied by a Ø20.4 bore, since `ASSEMBLY_FIT` puts 0.2 of
+  clearance per side on it, so **the number that satisfies the constraint is
+  deliberately not the number the constraint states**. Number equality cannot
+  decide either, and this was caught in the first smoke test rather than by
+  reasoning about it. `features` has none of that shape. Write the constraints
+  half when something can read an inequality, not before.
+- **A COUNT IS NOT A DIMENSION.** `{"type": "drainage hole", "diameter_mm": 5,
+  "count": 2}` states a 2, and so does every plan of two or more steps once the
+  rim is filleted R2 — so a quantity read as a size makes the number signal
+  match on nothing at all. **The check was silent on the very first defect it
+  was pointed at**, and only because of that. `_COUNT_KEYS` excludes them.
+- **A STEP'S OWN ORDINAL IS NOT ONE EITHER.** `_STEP_ORDINAL` strips it before
+  the plan's numbers are harvested; without that, a nine-step plan states 1
+  through 9 before it has said anything at all, and every small dimension in
+  every spec matched.
+- **WORDS COME FROM THE SPEC'S STRING VALUES, NEVER ITS KEYS.**
+  `diameter_mm` and `positions_mm` are this system's own schema, so matching a
+  plan against a key name is matching it against `agents/requirementsAgent.py` —
+  the plan would have to have adopted the spec's field names to score. The first
+  test written for this was **vacuous** and passed with the mutation in, because
+  every word in those two keys is in the stoplist already; the case that catches
+  it needs a key whose word is not stopped (`spacing_mm`) and which the plan
+  happens to use.
+- **THE PLAN'S VOCABULARY IS ITS STEPS AND PARAMETERS, NEVER ITS INTENT PROSE.**
+  A promise written in the intent that no step builds is the failure this file
+  records three times over — three vessel plans said the taper ran unbroken from
+  rim to foot and every one built a straight cylinder. Parameters count beside
+  the steps because a plan declaring `handle_span` has decided there is a
+  handle whatever its prose says.
+- **AN EXPLICIT NEGATION SILENCES THE FAMILY CHECK.** "A handleless mug" is a
+  real object and a real request, and reporting it is a fault found in correct
+  work. `_negated` reads the whole spec — the part line, the constraints and the
+  assumptions — for the suffix form, the bare negative and the preposition. The
+  synonym lists are deliberately WIDE (a plan saying "grip", "loop" or "ear"
+  anywhere is taken to have a handle) because going quiet costs a finding and
+  firing wrongly costs a correct plan a round.
+- **`Family.features` CARRIES ONLY WHAT THE PROSE ALREADY STATES**, and
+  `test_knowledge_consistency` holds every entry to a word the prose uses for
+  that family, either in its own row or in the DEFINING FEATURES sentence. Two
+  entries: the mug's handle, and the phone stand's slot — the only dimension in
+  that row describing what the object is FOR. The redundant ones are left out
+  ("a vase has an opening" is already D4 from two directions, and a second
+  finding for one root cause buries the fix), and so are the families whose
+  defining features the prose names but `FAMILIES` has no entry for: bracket,
+  lid, wall hook. The phone stand's front lip is deliberately absent too — a
+  stand without one is still a stand, and encoding it would be the invented
+  general rule this table exists to avoid, which has lost all seven times it has
+  been tried here.
+
+### The tier, and why it is not blocking
+
+**ADVISORY, and the tier is set by what is MEASURED rather than by what is
+certain.** The rule is instruction-following, not judgement — the spec is stated
+to be authoritative for WHAT to build, `_brief_block` tells every stage so, and
+`designPlannerAgent` is now told outright that every listed feature must appear
+in a step and that the harness checks it. That is precisely the argument that
+lets `_signature_findings` block a field with no runs behind it.
+
+What is missing is the other half of that argument. **That check was driven over
+148 field/plan pairs from the real record and fired on none**, and no equivalent
+replay could be made here: `self_correction_logs/` is gitignored and absent from
+this checkout, which is the ordinary case for a fresh clone. So the DETECTOR's
+false-positive rate is unknown, and a blocking finding on an unmeasured detector
+is the replan-spent-on-a-hypothesis this file refuses everywhere else. **Replay
+both checks over a real record and promote them if they come back silent.**
+
+What stands in its place is weaker and should be read as such: every corner of
+every family range in `test_design_checks`' existing sweep, driven through both
+checks with a plan that builds what its family requires, comes back silent.
+
+### The fixtures were resting on an incorrect plan
+
+`test_design_checks`' shared `plan()` helper defaults to a "Coffee mug"
+archetype, and `DEFAULT_STEPS` had **no handle step in it**. Its own comment
+says everything the helper returns has to be a correct plan, *"so a check firing
+on it is the check being wrong"* — and by `PROPORTION_LIBRARY`'s own sentence a
+mug plan without a handle is not correct. Three assertions demanding total
+silence on "a correct mug" had been resting on that, and the new check fired on
+all three the day it landed. `DEFAULT_STEPS` builds the handle now, stated in
+PROSE rather than in coordinates so `_handle_geometry` still finds no arc to
+judge — otherwise the attachment, opening and reach checks would put their
+findings into every case in the module.
+
+That change then exposed a second, sharper one. The `A GRIP IS NOT A LOOP`
+cases — is a thumb recess a loop, is a grip hole one — inherited
+`DEFAULT_STEPS`, so once it said "handle" their assertions were really about
+the steps and would have passed whatever the archetype said. They take
+`NO_HANDLE_STEPS` now, which is silent on the question, so the archetype is
+what they actually test. Both directions of that section were affected: the
+false-positive half started failing, and the **positive** half (a grip hole
+still blocks) would have started passing vacuously.
+
+### What this does not do
+
+It reads the features the spec LISTS and the ones the family cannot be without.
+A feature the user asked for that `requirementsAgent` never put in the array is
+invisible to it, and so is one the plan builds under a name sharing no word with
+the spec's. **The built side cannot help either**: this is not a defect any
+number the bridge exports can see — a mug with the drainage holes and one
+without have the same envelope, the same fill, the same footprint and the same
+stance, and the genus differs only when the missing feature happens to be a
+hole. The check has to be on the plan, at the gate, which is also where it costs
+no agent call and no build step.
+
+### ENRICHING THE SPEC WAS MEASURED AND NOT BUILT
+
+The obvious next move is upstream: `requirementsAgent`'s contract describes
+`features` as *"each hole, slot, pocket, boss, fillet, chamfer, wall"* — things
+the BRIEF names — and never mentions the features the OBJECT requires, while
+`PROPORTION_LIBRARY` states in capitals that those are required whether the
+brief lists them or not. So teach the requirements stage to enumerate them, and
+this check gets more to enforce. Two measurements say don't.
+
+**The contract is already being ignored, in the right direction.** Across 47
+logged specs the entries are not machined features at all — they are the
+object's PARTS: `{"type": "handle", "span_mm": 50, "depth_mm": 35}`,
+`{"type": "neck", ...}`, `{"type": "base", ...}`, `{"type": "opening", ...}`.
+The agent is doing the useful thing on 39 of 47 without being asked to.
+
+**And where it is not, the enrichment changes nothing.** Eight specs come back
+with `features: []`. Three are correct (two cubes and a modify request — a cube
+has no parts). The other five are a water bottle, two mugs, a Coca-Cola bottle
+and a vase. Replaying `_dropped_requirement_findings` over those five real
+plans with the missing part ADDED to the spec by hand: **all five stay silent,
+and all five are right to.** Four plans name the part outright. The fifth — the
+vase, given an `opening` — is silent on BOTH signals: `_shares_a_word` matches
+`opening` against the shell step's *"open cavity"* on their shared four-letter
+prefix, and 42.5 is in the plan as `neck_diameter`.
+
+That is the two-independent-signals rule working exactly as designed, and the
+consequence is that a richer spec buys this check nothing on any run in the
+record. **The thin spec did not cost anything measurable — the planner built
+the parts anyway.** It is therefore also not the explanation for the flat plan
+length recorded above; that remains unexplained.
+
+Reopen this only with a logged run where a plan genuinely DROPS a part the spec
+never listed. Enumerating parts into the spec on the strength of the contract's
+wording alone would be a change with no observed defect behind it, which is the
+replan-spent-on-a-hypothesis this file refuses everywhere else.
+
+
+## The plan is the decomposition of the job, and it was rendered as a paragraph
+
+`_plan_block` hands the builder the approved plan as one flat numbered list,
+every turn, unchanged from the first call to the ninetieth. That list IS the
+decomposition — it is the whole of what the planner broke the job into — and
+nothing tracked a single step of it:
+
+- **The builder had to work out where it was from its own history**, which is
+  exactly what `format_history` compacts: an older step that succeeded keeps
+  its thought, result and digest and **loses its script source**. So the record
+  of what has been built gets thinner as the build gets longer, at precisely
+  the point the plan gets harder to hold.
+- **`_pieces_block` is the nearest thing that existed and it is about BODIES**,
+  and only renders for a plan that makes more than one solid. The median logged
+  plan makes exactly one, so on an ordinary run nothing at all said which steps
+  were done. A fillet, a pocket, a foot recess and a chamfer make no body.
+- **A step nobody ever reached was invisible.** `_build_outcome_block` speaks
+  for a build that was capped, stalled or stopped on the clock, and returns
+  `""` for one that declared itself `done` — so a build that skipped its
+  finishing pass and called `done` looked, to every reader downstream, exactly
+  like a clean finish.
+
+That last one is the loss that matters, because **a plan's last steps are its
+finishing pass and its one considered detail** — the two things `design_checks`
+spends most of its blocking tier asking for — and a part missing them measures
+perfectly correct on every number the bridge exports.
+
+`plan_step` is the mechanism. Every `run_script`, `run_action` and `run_actions`
+may carry `"plan_step": N`, the numbered step of the approved plan that call is
+building. The plan then renders back as a **tick list** — `[x]` built, `[!]`
+tried and still failing, `[ ]` not reached — and a step nothing ever claimed is
+reported to both reviewers and to the next build attempt through
+`_build_outcome_block`, which already reaches all three.
+
+Seven things are load-bearing, and **all 13 mutations of them fail
+`tests/test_actions.py`, `tests/test_pipeline_flow.py`, `tests/test_ledger.py`
+and `tests/test_contracts.py`**:
+
+- **READ FROM WHAT THE BUILDER SAID, NEVER INFERRED.** The obvious
+  implementation matches each script against the step's prose, and that is the
+  vocabulary guess that had just cost this project a reverted check — a plan
+  stating `widest_diameter` read as a plan with no belly in it. A wrong ✓ is
+  worse than no ✓: it tells the builder it has already built something it has
+  not. **One narrow inference was added later and it reads MARKERS, not
+  prose**: an unlabelled catalog action ticks the first unclaimed step whose
+  own marker is that action, and only when the step's quoted body names
+  include the body the action works on. See **One run, thirteen causes** for
+  the run a missing tick cost an hour.
+- **NO LABELS MEANS NO CLAIM.** `_unbuilt_plan_steps` returns `[]` when nothing
+  was labelled, because with no labels there is no evidence either way — and
+  reading that as "it built none of them" would report every build in this
+  project's history as having skipped its entire plan. The mutation that drops
+  this fails the suite.
+- **`[!]` IS NOT `[ ]`.** A step tried and still failing is a different thing
+  from one nothing has reached, and the flat list could show neither. It also
+  still counts as reached, so it is not reported twice.
+- **THE OPTIONAL FIELD IS TYPED, AND IT IS THE FIRST NUMERIC ONE IN EITHER
+  TABLE.** That makes `_shape_violations`' bool guard live for the first time —
+  its own comment said *"nothing here wants a number yet, but the asymmetry is
+  the kind that gets noticed only after it ships"*. `True` is not step 1.
+- **EVERY WAY A SCRIPT CAN BE SENT CARRIES IT.** `run_script`, `run_action` and
+  each element of a `run_actions` batch. Driving only `run_script` MISSED the
+  other two call sites entirely — both mutations passed until a case existed
+  for each, which is the assert-the-call-site trap this file keeps recording,
+  met three times over inside one mechanism.
+- **`_build_outcome_block`'s SILENCE CONDITION HAD TO CHANGE**, and that is the
+  case the whole thing exists for: a `done` that never reached the last steps
+  of its plan has no cap, no stall, no clock, no recurring error and no failing
+  last script, so every other test in that function reads it as a clean finish.
+- **AN OPTIONAL FIELD NO PROMPT NAMES CAN NEVER BE SENT.** `test_contracts`
+  derives this from `AGENT_OPTIONAL_FIELDS` rather than listing it, so a field
+  added later is covered the day it lands: the harness accepting a field and
+  the model never being told it exists is a mechanism that is inert by
+  construction.
+
+**MEASURED, AND THE MEASUREMENT IS SMALLER THAN THE MECHANISM.** No logged run
+has ever sent a `plan_step`, so what the record can answer is only how often a
+plan step went unbuilt — matched by operation keyword, which is the guess the
+shipped code refuses to make, so read it as background rather than as this
+check's output. Of the 8 builds that called `done`, **1 would have reported an
+unreached step** (`20260803_005214`, its finishing pass — and that builder had
+already named it in its own summary, which is the behaviour being asked for).
+Of the 26 that died, 15 would, and those are already covered by the cap/stall/
+clock branches. So **the reporting half is a small addition and is honest about
+it**; what is unmeasurable from this record is the tick list itself, since no
+run has had one.
+
+That makes it a hypothesis in the same sense mandatory markers are, and it is
+held to the same rule: **adoption is recorded**. `BuildOutcome.labelled_scripts`
+counts them against `scripts_run`, `ledger.Row.labelled` carries it per run, and
+`python ledger.py --rows` prints it beside the marker columns — so "is this
+being used at all" is answerable before its silence is read as anything.
+
+### And the rule about where a step ENDS contradicted the worked example
+
+`designPlannerAgent` read *"Keep every step ATOMIC and verifiable (one feature
+per step)"*, while `EXAMPLE_PLAN`'s own step 1 deliberately does THREE things —
+declares seven parameters, sketches the half-profile and revolves it. That is
+not sloppiness in the example: this file records that a step which only creates
+parameters buys nothing, that `20260728_213222` spent one of five steps on it
+and then hardcoded every millimetre anyway, and that `geometryAgent` was changed
+to fold parameters into the base body's own script. So the rule and the artifact
+6 of 12 logged plans transcribe VERBATIM said opposite things, and the example
+is the one that gets copied.
+
+Now that the builder ticks steps, a step has a concrete meaning it did not have
+before: **one thing the builder can build and check in one go, and the unit a
+reviewer can be told was never reached.** The rule says that, and then says both
+directions, because they pull opposite ways — parameters ride with the first
+solid they dimension (do not split what cannot be checked apart), and each piece
+and each listed feature gets its own step (do not merge what the build will do
+separately). A step carrying three features is **one tick for three decisions**:
+a builder that gets two done and moves on leaves the third unbuilt with the box
+ticked.
+
+And the length of a plan follows the object rather than a habit — the measured
+gap this leaves open, below. `test_knowledge_consistency` pins the example
+against the rule in both directions, and pins that the tick list the prompt
+promises actually exists in `AGENT_OPTIONAL_FIELDS`; all five mutations fail.
+
+**What this does NOT do.** It does not make the planner write a longer or better
+plan — it removes a contradiction and tells it what a step is, which is prompt
+work with nothing enforcing it. The measured gap is unchanged and is worth
+stating plainly: across 44 logged plans the **designed** content is a median of
+**2 non-skeleton steps** (32% have ≤1), plan length is 3–12 with a median of 6
+whatever the object is, and it correlates with the spec's feature count at only
+**0.34** — a cube gets 3 steps and a Coca-Cola contour bottle got 4. Nothing
+here changes that, and nothing here can see a step that should have been in the
+plan and was not.
+
+
+## A vase came out a lens, and the action's own description is what asked for it — 20260906_014421
+
+`20260906_014421` is one of the four runs in this project's history to reach
+`finished`, and it is worth reading as the current ceiling on output quality
+rather than as a bug. Its `archetype` reads *"a hollow vessel with a flared
+belly and a narrow neck"*, and what it built is a **symmetric lens on a stem**:
+10 faces, 133 cm³, standing, hollow, inside every band.
+
+**Every measured check in `design_checks.py` passed it, and every one was right
+to.** That is the point rather than an oversight: each of them asks whether the
+part is CORRECT, and it is. `_form_findings` is the built-side sibling and could
+not speak — it separates a taper from a cylinder, and needs the base body still
+bare under `PRIMITIVE_FACES`, by which time this one was shelled. And once a
+vessel is hollow, **a lens and a vase have the same bounding box, the same
+`base_footprint_mm2`, the same `top_opening_mm2` and the same genus.** No number
+the bridge exports separates them.
+
+**Nor is the plan under-specified, which is the trap here.** It states
+`widest_diameter = 85` as a parameter, says in its own stance *"widest diameter
+85 mm at mid-height"*, and its step states the bulge — `21.25 mm outward`. The
+belly has a size and a position. The plan is internally complete.
+
+### What was actually wrong: the catalog told it to
+
+`revolve_curved_profile`'s planner note read, verbatim:
+
+> Reach for this whenever the side is not a straight line: a waist that narrows
+> to hand width and flares again, **a shoulder that swells before the neck, a
+> belly.**
+
+A shoulder that swells before the neck is TWO bows. A belly beside a neck is
+two. And **this action builds exactly one**, whose fullest point is at exactly
+mid-height — that is not a style, it is the template:
+`addByThreePoints(p3d(foot_r, 0), p3d(mid_r + bulge, -h / 2.0), p3d(rim_r, -h))`,
+with the spline variant deviating on a half sine that peaks in the same place.
+So the description listed, as reasons to reach for it, three shapes it cannot
+make. A vase's belly does not sit at half its height either — which is exactly
+why a symmetric single arc reads as a lens rather than as a vase.
+
+Worse, asking for those **does not fail**. There is no slot for a second bow and
+none for where the bow goes, so the action quietly builds the one symmetric arc
+it can and reports success — the silent-wrong-success shape this file keeps
+paying for, arriving through a description rather than through a template.
+
+The note now leads with the limitation, names the two shapes it cannot place (a
+second bow, and a low one), says outright that asking anyway builds the arc it
+can rather than failing, and routes everything else to `revolve_outline` — which
+already describes itself as *"THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED
+AND CURVED"* and was sitting in the same catalog the whole time.
+
+**Pinned against the template, not asserted.** `test_actions` reads the arc's
+middle argument out of the rendered source and requires it to be at half the
+height, so a template that moved the apex would leave the note claiming
+something false and turn the suite red. That is the same "two independent
+statements of one fact" idiom `test_knowledge_consistency` uses for the family
+table. All three mutations fail the suite: the old note put back, the apex moved
+off mid-height, and the routing to `revolve_outline` deleted.
+
+### The same audit found `loft` denying what it builds
+
+Auditing the other body-makers the same way — does the note promise what the
+template makes — turned up one more, and it is the same defect read backwards.
+`loft`'s planner note said:
+
+> Use when a revolve cannot describe it and **a straight taper is not enough**.
+
+A two-circle loft is a straight taper. The template settles it without needing
+Fusion: it asserts its own volume against the conical frustum those three
+numbers describe — `V = π/3 · h · (r1² + r1·r2 + r2²)` — and **raises when the
+body is not that shape**, so the side is ruled by the action's own contract.
+The one thing the note named as the reason to reach for it is the one thing it
+cannot do, and a planner that took the advice would get a straight taper
+silently, with the template confirming it.
+
+What `loft` actually has that `revolve_profile` does not is `base_z_mm`: it
+builds the frustum BETWEEN TWO HEIGHTS, so it is the action for a piece that
+stacks — a neck standing on a body, a flared foot under one. The note now says
+that, says the side is straight, carries `ATTACHMENT`'s overlap rule (a piece
+that merely touches leaves two bodies, at the action most likely to stack one),
+and routes a non-straight side to `revolve_curved_profile` or `revolve_outline`.
+
+Pinned the same way: `test_actions` reads the frustum formula and the raise out
+of the rendered template, so the note cannot claim a shape the code denies. All
+three mutations fail the suite.
+
+**The general lesson is worth more than either fix.** An action's `planner_note`
+is the only thing standing between a planner and a shape it cannot make, and
+both of these were wrong in the same direction — promising more than the
+template builds, with no failure when the promise was taken up. Neither could be
+found by running anything, because both actions BUILD CLEANLY; they were found by
+reading each note against its own template. Audit a new action that way before
+shipping it, and note that the template's own outcome assertion is usually the
+proof: `loft` says what it is in the formula it checks itself against.
+
+### A check was built for this, measured, and REVERTED — read this before building it again
+
+The obvious mechanism is a `check_plan` finding: a part of the silhouette the
+intent NAMES that no step or parameter gives a size. `SKETCH_CRAFT` already
+argues for it and is knowledge only, which by this file's standing verdict makes
+it a rule nothing enforces. It was written, replayed over all 80 logged plans (74
+name no landmark, 6 name one), and came back **2 fire, 4 silent** — the two being
+the lens-vase's two plan attempts, on `belly`. That reads exactly like the
+standard this file sets: the defect caught, every correct plan silent.
+
+**It was wrong, and it took driving a constructed case to see it.** The vase
+never writes the word *belly* in a step — it writes `widest_diameter`. So the
+check was firing on a VOCABULARY MISMATCH and not on a missing dimension, which
+is the false-positive class this module guards hardest against, dressed up as
+the one true positive in the record. Adding the clause that fixes it — a stated
+`bulge` is the bow's magnitude, so a plan reading *"a waisted body"* whose step
+says only `bulge -8 mm` must stay silent — then makes the vase silent too, and
+the check has **no observed positive left anywhere in the record**.
+
+Three things worth keeping from it:
+
+- **A landmark can be dimensioned under another name.** `widest_diameter` is a
+  belly, `base_diameter` is a foot. Any check matching a plan's prose against a
+  fixed vocabulary of body-part nouns will report plans that used the other word,
+  and the record shows the other word is the common one.
+- **The measurement looked right and was not.** 2 fire / 4 silent over the whole
+  record is the shape of a good result, and the two firings agreed with the one
+  part anybody had complained about. What exposed it was constructing a case the
+  record does not contain (a waist stated only as a bulge) and asking why it
+  fired — not the replay, which confirmed the wrong thing confidently.
+- **The defect here is a JUDGEMENT, not an omission.** A symmetric arc with equal
+  foot and neck diameters and its widest point at half the height is a lens. Every
+  number needed to say so is in the plan; what is missing is the taste to reject
+  it. That is the *worth making* problem this file already has a section on, and
+  it is bottlenecked on a working vision review rather than on arithmetic.
+
+
+## The knowledge demonstrated the thing it blocks a plan for
+
+`SIGNATURE_MOVES` says in capitals that **A SIGNATURE IS A FEATURE WITH NUMBERS
+ON IT, not an adjective**, and `_signature_findings` **blocks** a signature with
+no digit in it. Directly under that sentence sat the worked list, thirty-one
+moves across ten families — and **22 of the 31 carried no dimension at all**:
+
+    a recessed foot ring so it sits on a rim, not a full face
+    a flattened thumb rest on the top of the handle
+    a pouring lip cut into one side
+    a dished top face for the thumb
+    a patterned vent field on one face
+
+Every one of those is a signature this system would reject before the build
+starts, and the rejection costs a full design-gate round at the 138–700 s a
+planner call this file measures. It is the `EXAMPLE_PLAN` failure again — the
+artifact the planner copies failing the checker that judges its output — and it
+matters for the same measured reason: **6 of 12 logged plans returned
+`EXAMPLE_PLAN`'s prose verbatim.** A menu of undimensioned phrases beside a
+blocking rule teaches the rejection, whatever the sentence above it says.
+
+All 31 carry a size now, and **eleven of them state it as a FRACTION of a
+dimension the planner has not chosen yet** — `Ø0.65 x body`, `R0.25 x width`,
+`0.7 x height`, `0.4 x the bore`. That is the resolution of the tension the
+change creates: dimensioning the examples makes them more pasteable, and the
+section's own first line is *"the KIND of move, never a menu to copy"*. A
+relative figure clears the block and still cannot be pasted, because it has to
+be resolved against the part actually being designed — which is what
+`DESIGN_DERIVATION` asks of every other number in a plan.
+
+**The test that was there asserted the RULE and never the demonstration.**
+`test_knowledge_consistency` checked `"FEATURE WITH NUMBERS ON IT" in
+SIGNATURE_MOVES` — true the whole time. Every worked move is now extracted and
+driven through the harness's own `_HAS_NUMBER` and `_ABDICATION` screens rather
+than a regex written in the test, so the list and the checker cannot drift the
+way `EXAMPLE_PLAN` and its checker are deliberately kept as one object. The
+extractor asserts it found at least 28 moves across the ten families, since an
+extractor that stops finding them asserts nothing.
+
+### Two of them could not be built either
+
+Auditing the same 31 against `fusion_actions.planner_view()` found the defect
+this section already records once — CLAUDE.md's own words: *"SIGNATURE_MOVES had
+exactly that problem — it used a fluted grip band as its worked example of a
+good signature while the catalog's only pattern was rectangular"*, and
+*"knowledge that asks a planner for something nothing can make is worse than
+silence"*.
+
+- **Vase, "one asymmetric swell ... on one side only".** Every body-maker that
+  can make a vase is a solid of REVOLUTION and therefore symmetric by
+  construction, and `loft` blends two ROUND sections, so nothing in the catalog
+  can put a bulge on one side of one. Now a single flute run alone, which
+  `flute_band` builds at `count` 1 and which serves the same idea — the
+  silhouette changing as you walk past.
+- **Pen cup, "a top face angled 10 deg".** No action cuts on a slant, and the
+  only construction plane either cheatsheet teaches is `setByOffset`, so an
+  inclined cut is reachable by neither an action nor a taught recipe. Now a
+  flared rim, which `revolve_outline` states as stations.
+
+The rest were checked and stand: the mug's thumb rest is a `cut_pocket` from
+above, its foot recess a round `face_pocket` on the bottom face, the bowl's
+pouring lip a notch cut down through the rim, the coaster's radial flutes a
+`slot_cut` under `pattern_circular`, the knob's collar step a raised `groove` —
+which the catalog's `groove` entry names in those words.
+
+The phrase-to-action mapping is pinned in the test, following the precedent of
+the profile-first section rather than trying to be exhaustive: an exhaustive
+clause-by-clause table would be a hand-maintained judgement, which is the kind
+that goes stale silently.
+
+
+## The spec is not the user, and reading it as the user disarmed D9 on every run there has ever been
+
+`_dims_pinned` decides whether the family proportion band may BLOCK. Its
+docstring gives the right reason — *"PROPORTION_LIBRARY is explicit that 'a
+dimension the user gave always wins' ... without this, asking for a 200 mm tall
+mug would be refused by the harness on the user's own instruction"* — and then
+answered a completely different question:
+
+```python
+    for key in _DIM_KEYS:
+        ...
+        if any(_number(v) for v in values):
+            return True
+```
+
+**Any number, anywhere, under any dimension key.** And
+`requirementsAgent`'s contract makes `dimensions_mm` **mandatory** and tells it
+to fill the numbers in from the same family table this check measures against,
+recording each one under `assumptions`. So on every real run the spec carried
+numbers, this always said yes, and **the one blocking check on the part's
+overall proportion was a note — always.**
+
+Driven against a realistic mug spec whose only number is a wall thickness its
+own `assumptions` says it invented, a **300 × 300 × 95** envelope — H/Ø 0.32
+against a Coffee mug band of 0.95–1.31 — came back as:
+
+    NOTE  D9  ... The Coffee mug entry allows 0.95–1.31, and the brief pins
+              the size, so this is the user's call.
+
+Two defects in one line. The check is off, and the sentence is **false**: the
+brief pinned nothing, and that claim went to the reviewer, the planner and the
+builder. That is the class `test_contracts` exists for — a claim about the
+system that is not true — arriving from inside a measurement rather than from a
+prompt, where nothing was looking for it.
+
+`design_coverage` scores D9 MEASURED and proves it blocking by calling
+`check_plan(plan)` **with no spec at all**, which is the one case a run never
+produces. The proof and the runtime never met.
+
+### Two narrowings, and they are independent
+
+- **A PER-FEATURE SIZE PINS NOTHING.** A wall thickness, a fillet radius, a hole
+  diameter constrain no overall proportion, so none of them can make one the
+  user's call. True whether or not a brief is available, so it always applies.
+- **AND THE USER HAS TO HAVE ASKED.** `check_plan` takes the brief now and
+  `stage_design_gate` passes `ctx.brief`; a measurement in the user's own words,
+  or a plain size word ("a big mug", "a slim vase", "a tiny espresso cup"), is
+  what makes the size theirs. Otherwise the spec is the pipeline overruling the
+  pipeline, on numbers an agent read out of the table the band comes from.
+
+**The soft direction is the safe one here and the design leans that way
+deliberately.** A wrongly-softened finding costs a catch; a wrongly-blocking one
+refuses a part the user asked for by name, which is the failure this file guards
+hardest against. So the size-word list is generous, and **`brief=None` keeps the
+old reading exactly** — a caller that cannot say which it is starts blocking
+nothing it did not block before.
+
+`_dims_pinned` returns the REASON rather than a bool, and the finding renders
+it, so it can no longer say the brief did something the spec did.
+
+**And the scorecard now drives the shape a run produces.** `design_coverage`'s
+D9 proof called `check_plan(plan)` with no spec and no brief — which happens on
+no run, since `stage_design_gate` always has `ctx.requirements` and
+`requirementsAgent`'s contract makes `dimensions_mm` mandatory. It is an
+INTERSECTION of two cases now, the device D4 already uses for its two
+independent halves: a spec whose only number is a wall thickness with no brief,
+and overall dimensions with a brief that never mentions size. With `|` instead,
+removing either narrowing leaves the other supplying the D9 and the proof
+passes vacuously — confirmed by putting each back.
+
+The trap, the same one this file records for the settled-row chip at `_settle`:
+**every unit check for this passes with `ctx.brief` dropped from the call
+site.** `test_design_gate` drives the real gate both ways — a 300 mm mug on a
+brief that never mentions size must be blocked, and the same plan on "a really
+big mug" must come back a note that one gate call settles. All 5 mutations fail
+the suite.
+
+
+## Eleven of the 28 objects the knowledge claims to know had no check on them at all
+
+`describes()` and `resolve_family()` answer two different questions and the
+combination had a hole in it that nobody had looked at. Measured:
+
+| | |
+|---|---|
+| words in `KNOWN_OBJECTS` | 28 |
+| resolving to a `Family` | 17 |
+| **resolving to nothing** | **11** — wall hook, hook, drawer pull, pull, bracket, case, washer, spacer, gear, hinge, lid |
+
+For every one of those, `describes()` says **yes** — so `research._unfamiliar`
+does not fire and **no research runs** — while `resolve_family` says **no**, so
+the D9 proportion band, the D6 stance floor, the D4 hollow check, the D8 wall
+band, the cavity arithmetic and the defining-feature check are all skipped.
+*"Design a wall hook"* reached the builder with no arithmetic floor under it
+and nothing had looked the object up either. A third of the vocabulary this
+file claims to describe was in that state.
+
+`FAMILIES`' own comment is still right about why: *"an entry whose dimensions
+are relational rather than absolute (L-bracket, washer, gear) belongs in the
+prose alone — inventing a band for it would be exactly the made-up rule this
+file keeps having to delete."* A washer's OD is twice its ID at any size. But
+**a dimension is not the only thing an entry can carry**, and `Family.features`
+had just been added. `DEFINING FEATURES ARE NOT OPTIONAL` already names a
+feature for most of them, and a feature is checkable while claiming no number
+at all.
+
+Eight entries, declaring `features` and nothing else — Wall hook, Drawer pull,
+L-bracket, Washer/spacer, Spur gear, Hinge, Lid, and Bin. A washer with no
+bore, a gear with no teeth, a bracket with no mounting holes and a lid with no
+lip are now reportable, and **how big any of them should be is still not
+something this table says**. `test_knowledge_consistency` holds every one to a
+word the prose uses for that family, so the tier cannot quietly acquire a
+dimension.
+
+**`Bin` is the one that was a plain contradiction.** `DESIGN_DEFECTS`' own D4
+line reads *"A vessel — mug, cup, bottle, vase, bowl, box, bin"*, and `bin` was
+the only word in that list the table could not resolve — so D4, the check that
+sentence defines, was silent on every bin anyone ever asked for. It claims
+`vessel` and `stands` and no dimension.
+
+Four things came out of doing it, and three were only visible once the entries
+existed:
+
+- **A family that endorses no shape must not silence the checks that judge
+  one.** `_envelope_findings` did `return findings` the moment any family
+  resolved, so adding a feature-only entry switched the accidental-cube note
+  off for that object with nothing saying so. It falls through now unless the
+  family actually states a range, which is what the cube rule is supposed to
+  yield to.
+- **Two prose rows state a Ø that names a FEATURE, not the part** — "grip Ø12–16"
+  on a drawer pull, "pin Ø3–5" on a hinge. The prose-vs-data comparison would
+  have demanded those become the family's own diameter, which would have been
+  wrong; it is now scoped to families that declare a dimension.
+- **`_signature_findings` blocks on every plan whatever its family**, so a
+  family the moves list does not reach is a plan asked for a design with
+  nothing to reason from — the exact argument `test_knowledge_consistency`
+  already makes for that check. Eight new rows of moves, and **the new
+  screen written one commit earlier caught two of them with no dimension on
+  the way in.**
+- **That "every family has a move" check was a SUBSTRING test** and passed when
+  the `Lid` heading was renamed to `Lid_gone`, which still contains it. It
+  matches a heading at the start of a line now, accepting either the full name
+  or its first half, since the list writes "Tumbler / cup" in full and shortens
+  "Enclosure / box" to "Enclosure". Found by mutating, not by reading.
+
+Bare **`pull`** is deliberately still unresolved: `\bpull\b` matches "a cable
+pull-through", and a wrong resolution reports a fault in a correct part, which
+is the one failure this table must not have. `describes()` still covers it, so
+nothing researches it either — that one stays as it was.
+
+The cost is **+2139 characters on `DESIGN_KNOWLEDGE`** (36,665 → 38,804), which
+is the planner's and the gate's payload and is sent once or twice a run, not
+the 42 KB builder sheet that gets resent forty times.
+
+
+## The planner was rejected by arithmetic it was never given
+
+Reported as the design agent making a lot of mistakes the design check catches.
+Every blocking finding `check_plan` can produce was enumerated and matched
+against the planner's whole context — its own `INSTRUCTIONS` plus the 38 KB of
+`DESIGN_KNOWLEDGE` — and on paper the coverage is broad: the opening floor, the
+wall floor, the member section, the cavity floor, the finishing pass, the
+transcription and abdication screens, the unknown action, the signature's three
+rules are all stated somewhere a planner reads.
+
+**So it was measured instead of reasoned about**, by writing plans the way a
+model following this prompt writes them and running the shipped
+`check_plan` over them. Two causes account for almost all of it, and neither is
+a gap in the rules — both are a rule the planner is given in a form it cannot
+compute with.
+
+### The envelope of an attached piece was taught as spot examples, and one of them was wrong
+
+`_self_consistency_findings`, `_handle_reach_findings` and
+`_attachment_findings` are the densest cluster of blocking checks in the gate,
+and they all rest on one fact: **a swept path is a CENTRELINE, so the solid
+stands half a section off it in every direction** — outward past the bulge,
+upward past the top end, inward past each attachment. The prompt stated that
+fact three times, in three different paragraphs, each as a remedy after a
+fault rather than as the construction, and never once as the chain that gets
+from the two numbers a planner actually chooses (the clear depth and the
+section) to the four it has to declare.
+
+The measurements, on the dominant object class:
+
+| | clean |
+|---|---|
+| 288 mugs, envelope derived the way the prompt's illustration reads | **0** |
+| 48 mugs already obeying `ATTACHMENT`'s span rule, top end and width free | **8** |
+| 624 mugs built by the construction block now in the prompt | **624** |
+
+The first row is the sharp one, and it is not a straw man: **the prompt's own
+worked line was wrong.** *"For a Ø85 mug 95 tall with a handle sticking out 30,
+that is `{"width": 115, ...}`"* — where the plan's own `handle_depth` parameter
+is defined two screens earlier as the CLEAR GAP the fingers pass through. A
+Ø11 bar then adds its whole diameter, not half of it, and the gate reports the
+part needs **126**. So the one illustration a planner reaches for taught, to
+the millimetre, the defect the check exists to report.
+
+The fix is a closed form — `ends apart = 2 x (d + s/2)`, `clear opening = ends
+apart - s`, `upper end <= envelope height - s/2`, `envelope width = standoff +
+s/2 + body_dia/2`, which is `body_dia + d + s` on a straight side — with the
+worked case beside it and the wrong 115 kept as the named wrong answer.
+
+**Pinned by DRIVING it, never by grepping for its words**, the device
+`sweep_recipe()` already uses one file over and for the same reason: a
+paragraph that merely mentions half a section satisfies any substring test
+while teaching the wrong number. `test_knowledge_consistency` builds a mug
+from those formulas, runs the real `check_plan`, and requires no blocking
+finding — then stops the width at the gap and requires the width finding back,
+so the check cannot go quiet on a gate that stopped measuring.
+
+### The class band and the family band disagree, and the check blocks on the family band
+
+`PROPORTION` prints four general H/Ø bands and says the family table is
+authoritative where it lists the object. `PROPORTION_LIBRARY` then prints Ø and
+H per family and **never prints the ratio** — which is the one proportion
+number a plan is rejected for. A planner had to reconstruct it, and for four
+of the six families that is not a lookup: five entries need the CORNERS of two
+independent ranges (shortest over widest to tallest over narrowest, which
+nothing says), and `Vase` states no Ø at all — its row says *"widest Ø =
+0.35–0.5 x H"*, which has to be INVERTED to become 2.00–2.86.
+
+Meanwhile the class bands sitting directly above are wider **in both
+directions**, and the knowledge's own guard clause covers only one of them:
+*"a part inside its family's range is CORRECT even if it sits outside the
+class range"*. The converse is what actually happens and it is a rejection.
+Measured against the shipped gate:
+
+| | class band | family band, +`RATIO_MARGIN` | |
+|---|---|---|---|
+| Vase | 2.0–4.5 | 1.70–3.29 | a vase at the class band's own **4.5 blocks** |
+| Tumbler / cup | 1.0–2.0 | 1.06–2.30 | a tumbler at its own **1.0 blocks** |
+| Bottle | 2.0–4.5 | 2.27–4.79 | |
+| Pen cup | 1.0–2.0 | 0.85–1.81 | |
+
+Four of the six families that carry a band have a class band reaching outside
+it. *"A slim vase for single stems"* is one of `model_bench.py --design`'s own
+held-out briefs, and sized at the class band it is refused.
+
+`design_knowledge.PROPORTION_BANDS` prints the band per family, **rendered from
+`FAMILIES` rather than typed**, so the number a planner is shown is
+arithmetically the number it is judged by whatever anyone edits — the bargain
+`fusion_actions.planner_view()` already makes, and the answer to the
+two-copies-of-one-number problem this file records for the prose table. The
+gate reviewer gets it too: it is the stage that judges proportion and it
+defaults to the same weights as the planner, so it was weighing a ratio it
+could not read either. The `RATIO_MARGIN` on top is deliberately NOT restated
+— importing `design_checks` here is a cycle, and quoting the number is a third
+copy of a threshold.
+
+Three things about the pinning. Every family's printed band is compared against
+`Family.ratio_band()`, so a renderer that stops quoting the table turns the
+suite red. The CALL SITES are asserted separately, because every one of those
+comparisons passes with the block composed into nothing — the miss this file
+records for the settled-row chip at `_settle`. And the claim PROPORTION now
+makes about its own class bands ("4 of the 6") is RECOMPUTED from `FAMILIES`
+and `RATIO_MARGIN` rather than believed.
+
+All six mutations of this work fail `tests/test_knowledge_consistency.py`: the
+old 115 put back, the worked numbers moved, the block dropped from either
+bundle, the renderer no longer quoting `FAMILIES`, and the converse warning
+deleted from `PROPORTION`.
+
+**The cost is 4,600 characters on the planner and 1,900 on the gate**, both
+sent once or twice a run rather than on the 67 KB builder sheet resent up to
+`MAX_PHASE_BUILDER_STEPS` times.
+
+**What this does NOT do.** It removes two causes of a REPLAN; it says nothing
+about whether the plans that now pass are plans anyone wants. And the
+measurement is of plans written here to the prompt's own instructions, not of
+logged runs — `self_correction_logs/` is gitignored and absent from a fresh
+checkout, so the usual replay could not be made. Replay both against a real
+record when one exists.
+
+
+## The gate's first rejection did not converge
+
+For twelve verdicts the design gate approved everything, so **nothing
+downstream of "rejected" had ever run.** `20260729_154924` is the first logged
+run this gate rejected, and it shows what was waiting there: **three plans,
+five agent calls, no Fusion work at all**, abandoned before the third review
+returned. The three plans had *identical* parameters and steps; the only edits
+between them were `design_intent` prose and, on the third, `"4 deg"` to
+`"3.5 deg"` in a `stance` whose real taper was 7.1°.
+
+At the measured 138–700 s a planner call this is the same failure as a runaway
+build, one stage earlier and cheaper to miss: **an unconverging gate spends the
+user's whole patience before Fusion is touched once.** Three causes, and they
+are worth telling apart because two of them were self-inflicted. The first was
+answered by `_plan_substance` (above), which stops paying for a replan that
+moved nothing. The other two are below.
+
+**The planner was the only agent in the system that never saw the arithmetic,
+and it is the only one that can act on a finding about a plan.** The reviewer
+gets `check_plan`'s output through `_plan_check_block`; the builder gets
+`check_geometry`'s through `_geometry_check_block`. The planner got the
+reviewer's *paraphrase* of it, via `feedback=issues` — and a paraphrase drops
+the number. The D9 finding read *"at 4° the foot would be Ø71.0"*; what reached
+the planner was *"Inconsistent taper in design intent and parameters"*, so it
+changed 4° to 3.5° and was rejected again. Across the **19 logged plans that
+reached the gate the harness computed 23 non-blocking findings and the planner
+saw none of them** — 14 self-consistency notes, 7 handle-opening mismatches, 2
+missing finishing passes, every one naming the number to change.
+`stage_plan(..., findings=)` renders them with `audience="planner"`: a third
+`_BLOCKING_ACTION` entry for the same reason the builder needed the second, and
+a `_NOTE_ACTION` split beside it, because a reviewer *weighs* a note while a
+planner can simply fix one — and "weigh this" is an invitation to shrug that
+those 14 unfixed notes are the record of. The blocking findings do reach it
+twice, once here intact and once inside `feedback`; that is the bargain
+`_merge_measured`'s own docstring already makes, and losing the text that names
+the number costs a round at 138–700 s.
+
+**A measurement could add an issue and never withdraw one.** `_merge_measured`
+runs one way only, so a measured finding the reviewer copied into its own issue
+list **outlived the measurement that produced it**. Round 1 measured D2 (the
+intent was the worked example verbatim — correctly caught). Round 2 the planner
+rewrote the prose, D2 stopped firing, and the reviewer re-raised it anyway,
+twice, failing a plan that no longer had the defect and carrying a false claim
+into `ctx.design_notes` — a statement about the part the builder was about to
+make. `_drop_settled` retracts it, by exact string equality against text the
+harness itself generated, so it can only ever drop the harness's own words and
+never a reviewer's own judgement that resembles one. A paraphrase still gets
+through; the prompt half below is what addresses that.
+
+**Withdrawing an issue forced the approval rule to run both ways, and the
+observed shape is the one that needed it.** `passed` was
+`verdict["pass"] and not issues` — the "approve-with-issues is rework" rule,
+which reads the reviewer's flag. But the reviewer in `20260729_154924`
+*rejected*, and a rejection resting entirely on a finding the arithmetic has
+since cleared leaves a round with nothing standing and no way to say so:
+`feedback=[]` renders as **nothing**, so the planner is sent back to redo a
+plan the harness has just cleared with no reason given, and the gate can return
+a failed verdict carrying no issues at all. So `passed` is now
+`not issues and (verdict["pass"] or raised)` — a rejection whose every stated
+reason has been withdrawn is not a rejection. **Narrow on purpose, and the
+narrowness is what needed pinning**: it requires the reviewer to have `raised`
+something that is now gone, so a bare `pass: false` with no issues — a
+different defect, and one no logged run has shown — still replans exactly as
+before. `passed = not issues` alone also fixes the observed case and quietly
+turns that one into an approval; it passed every check here until the
+bare-rejection case was written, which is this file's own false-positive
+failure caught by mutation rather than by reasoning. A live blocking finding
+can never be withdrawn, since `settled` excludes everything in `measured`.
+
+**And `_gate_history_block` caused that, by asking the reviewer a question it
+had no evidence to answer.** Because `_merge_measured` prepends the measured
+findings, they came back the next round *attributed to the reviewer*, under
+"you rejected it for exactly these reasons … check it was fixed". The reviewer
+cannot check that one: `designPlannerAgent.EXAMPLE_PLAN` is not in its prompt,
+so "is this intent the example verbatim" is not decidable from anything it can
+see. Asked anyway, it guessed conservatively. The block now keeps the two lists
+apart — the reviewer re-judges only its **own** objections, and each past
+measured finding is reported with the verdict the arithmetic reached *this*
+round (`STILL FIRING` / `RESOLVED`), because that verdict is a fact and the
+reviewer's opinion of it is not evidence either way.
+
+**The trap, and it caught three of these on the way in.** Every unit check
+written against `_drop_settled` and `_gate_history_block` **passes with the
+call sites deleted from `stage_design_gate`** — the same miss this file records
+for the settled-row chip at `_settle` and `format_history` at `run_builder`.
+Dropping the `_drop_settled` call, emptying `settled`, and never recording
+`previous_measured` were all missed by the function-level half and all caught
+only once `tests/test_design_gate.py` drove the **real** gate through the shape
+of the run: round 1 the transcription fires and the reviewer copies it into its
+issues verbatim, round 2 the planner has genuinely fixed it and the reviewer
+re-raises it anyway. All 15 mutations of these mechanisms fail that module.
+**Script that second round as a rejection, not an approval** — `pass: true`
+plus a stale issue is the easy half, and it is satisfied by code that still
+reads the flag; `pass: false` is what the run actually did and what exposes the
+`passed` rule above.
+
+
+## Stance was measured as an AREA, so the system asked for a foot ring and then reported it as a defect
+
+Reported as the mug coming out with a raised outer rim on its underside — *"I
+like it when it does this, but the system mistook it for a small bottom surface
+area."* Both halves are exactly right, and the second is a mistake this file's
+own knowledge set up.
+
+**`design_knowledge` asks for that feature by name, three times over.** The
+Coffee mug row wants a *"recessed base ~1.5 deep"*; the Bowl row wants a *"foot
+ring Ø0.5 × body"*; and `SIGNATURE_MOVES` — the section added so every design
+has to commit to one considered detail — uses *"a 2 mm deep recessed foot ring
+at Ø56, so the mug sits on a rim rather than a full face and never rocks on a
+wet counter"* as its **worked example of a good signature**. So the planner was
+instructed to design a foot ring, the builder built one, and the only number
+anyone had for stance then read it as broken.
+
+**The cause is that `base_footprint_mm2` is an AREA, and stance is not an
+area.** The add-in sums the planar faces at the body's lowest Z, which for a
+recessed base is correctly just the rim. On a Ø85 mug:
+
+| base | contact area | reads as |
+|---|---|---|
+| flat disc | 5675 mm² | fine |
+| **4 mm foot ring** | **1018 mm²** | **18% — "small bottom surface area"** |
+| cone on its apex | 0 mm² | broken |
+
+The ring is 18% of the flat disc and is the **better** base — a rim cannot rock
+the way a nominally flat face can, which is the reason the knowledge asks for
+it. Judged on area alone it sits between the two and reads as the bad one.
+
+**What separates a rim from a spike is how far apart the contact points are**,
+and nothing measured that. A cone's apex spans ~0; a foot ring spans the full
+width of the part. `_base_span_mm` is that span — the widest horizontal extent
+of the faces the part actually rests on — exported beside the area, printed by
+`format_state_for_prompt`, and named in words when it sees one: *"the part's
+FULL width, so it stands on a rim or on feet rather than on a full face. A
+small contact area at full span is a deliberate foot ring, NOT an unstable
+base."*
+
+Six things are load-bearing, and all five mutations of them fail the suite:
+
+- **Nothing new blocks, and that is the finding rather than a gap.**
+  `_stance_findings` blocks at a **near-zero** footprint, so it never fired on
+  this mug — the misreading was a reviewer reading the state text, which is
+  where the fix went. The tempting tightening is a ratio, footprint against the
+  part's own cross-section, and it is exactly wrong: any ratio that catches a
+  spike also catches 18% of a flat base, i.e. every good mug this system
+  builds. That argument is now in `_stance_findings`' own docstring so the next
+  person does not "improve" it back.
+- **The pair is the discriminator, never either number alone.** A flat disc and
+  a foot ring span the *same* full width, so span alone relabels every
+  flat-bottomed part as a rim; a narrow hollow stem is small on area for its
+  own span, so area alone excuses a genuinely tip-prone part. Both mutations
+  were run and both are caught.
+- **The area comparison is against `π/4·span²`**, which under-states a square
+  base and so errs toward NOT calling a solid face a rim. The 0.6 threshold
+  sits in a wide gap: a real solid base lands at 1.0 or above, and a rim wide
+  enough to reach 0.6 would be ~11% of the part's diameter — most of the base
+  rather than a rim.
+- **`base_span_mm` is a SIBLING of `_base_footprint_mm2`, not a refactor of
+  it.** That function's numbers are verified against live Fusion (a cylinder at
+  2827.43, a cone at 0.0) and rewriting it to share a face-picking helper would
+  put verified code back in question to save eight lines. The two must agree on
+  which faces count, which `test_addin_helpers` pins in both directions.
+- **`None` never means 0**, the rule `_base_footprint_mm2` already follows: a
+  planarity check that silently fails inside some Fusion build must not read as
+  a part with no base.
+- **It is deliberately absent from `_REQUIRED_FIELDS`.** Every field there
+  turns a check *inert* by its absence; this one only sharpens a check that
+  still runs, so listing it would raise a D0 on every part built through an
+  add-in nobody has reinstalled yet — a warning about nothing.
+
+Four prompts read the old number and all four now read both: the D6 rubric in
+`design_knowledge` (which had said *"check base_footprint_mm2, not the
+render"*), `analysisAgent`'s field table, and the field tables plus the
+pre-`done` self-check in both builder cheatsheets — the builder's mattering
+most, since its instruction was to confirm a real base and the obvious way to
+satisfy that is to fill the recess back in.
+
+**The trap, and it was live.** The narrow-pedestal case — the real D6 the span
+has to keep catching — was first written as a narrow *disc*. A disc is solid
+for its own span, so it fails the area test on its own and the case passed
+**with the span comparison deleted outright**. It is a narrow *ring* now (a
+hollow stem, Ø20 wall 2), small on both, so only the span keeps it from being
+excused as a foot. Same vacuity this file keeps recording, caught by mutating
+rather than by reasoning.
+
+**Not executed against live Fusion, and that matters here less than usual but
+still matters.** `_base_span_mm` reads `face.boundingBox.minPoint.x/.y` — the
+same object `_base_footprint_mm2` already reads `.z` off, on faces the same
+`_is_planar` already selects, so the API surface is the verified one and only
+this function is new. Run `python fusion_selftest.py` with Fusion open before
+citing a real number from it.
+
+
+## Every measured check sized a SPACE, so a plan could build the part out of wire
+
+Reported as *"the last run was good, but the handle is really skinny"*, and
+correctly as the broader problem rather than the handle. `20260825_180936` is
+the second run in the project's history to reach `finished` — 38 calls, 32
+minutes, one body, PETG, every check in `design_checks.py` clean — and its
+handle is a **Ø3 mm rod carrying a 400 ml mug**.
+
+**Nothing could have caught it, and the reason is one sentence: every measured
+rule in this system sizes a VOID.** `HUMAN_FACTORS` sizes the opening,
+`FUNCTIONAL_FIT` the cavity, `PROCESS_RULES` the wall, `PROPORTION` the
+envelope, `_cavity_findings` the interior, `_stance_findings` the footprint.
+All of them measure space, or the skin around it. **The material between them
+had no floor at all.** A wire handle has the right envelope, the right genus,
+the right footprint, the right capacity and the right body count, and it joins
+to the body exactly as a good one does — so D3, D4, D5, D6 and D9 all pass it,
+correctly, because none of them is about the solid.
+
+### The planner had it right and the gate talked it out of it
+
+This is the half worth remembering, because the defect was not invented by the
+planner — it was **prescribed by the review stage**, twice removed from
+anything true:
+
+| plan | `handle_section` | verdict |
+|---|---|---|
+| 02 | **9.0** (wall x 3, the rule) | rejected — for an unrelated envelope error |
+| 04 | 9.0 | **rejected: "Handle section Ø9 exceeds wall thickness 3"** |
+| 06 | **3.0** | approved, built, shipped |
+
+The gate's issue reads, verbatim: *"sweeping the handle with ends sunk halfway
+into the wall intrudes into the cavity, breaking the vessel. Reduce handle
+diameter to <= wall thickness (**e.g., Ø3 mm**)"* — and plan 06 took the
+parenthetical literally, describing its new parameter as *"set <= wall
+thickness to avoid cavity intrusion"*.
+
+**The premise was already false.** `fusion_actions.sweep_handle` solves the
+embed against the end cap's tilt and bounds it at `wall/2`, so a thick member
+cannot reach the cavity however thick it is — that is the whole subject of
+**The handle went INTO the mug** above, which fixed exactly this by making the
+embed independent of the section. The reviewer re-derived the problem the
+action had already solved and pulled the one lever that does not fix it.
+
+**It re-derived it because it had nothing to read.** `DESIGN_REVIEW_RUBRIC`
+excludes `ATTACHMENT` — deliberately, since prompt size is a measured
+constraint here — so the stage that judges whether an attachment works had
+none of the attachment knowledge, while the planner had all of it. A reviewer
+reasoning from scratch about geometry the harness has already settled is a
+reviewer that writes defects into its own issue list, and this file already
+records that the gate's model half is the participant with no measurement
+behind it.
+
+### The check
+
+`_member_findings` is `design_checks.py`'s first check on the solid. Two
+independent floors and the **larger wins**, the shape `FLOOR_WALL_MULTIPLE`
+and `FLOOR_HEIGHT_FRACTION` already use:
+
+- **Absolute** — `MEMBER_MIN_MM` (3.0). `PROCESS_RULES` states the whole ladder
+  for FDM in its own words: *"Min wall 0.8, comfortable 1.6–2.4, structural
+  >= 3"*. A member IS the structural case, so it gets the structural number
+  rather than `MIN_WALL`.
+- **Relative** — `MEMBER_WALL_MULTIPLE` (1.5) x the wall. `DESIGN_DERIVATION`
+  says to derive a member at wall x 3, and **the record agrees with the rule
+  far more tightly than a threshold needs: all 26 swept members in the logged
+  history sit between 2.75 and 3.14 x their own wall**, and the defect sits at
+  exactly **1.0**. 1.5 is in a wide empty gap — 1.8x below the tightest good
+  plan on record, 1.5x above the defect — and is deliberately HALF what the
+  knowledge teaches, because this reports a part that breaks rather than one
+  that is merely under-designed.
+
+**Measured before shipping: 58 logged plans replayed, 1 finding**, and it is
+the plan the user complained about. That is the standard this file sets for a
+blocking check — the defect caught and every correct plan silent.
+
+Six things are load-bearing, and all 12 mutations of them fail
+`tests/test_design_checks.py`:
+
+- **It reads the PARAMETER TABLE, not the steps, and that is not a
+  preference.** `_handle_geometry` already parses a swept member out of the
+  prose — and on the very plan that motivated this it returns **None**, because
+  plan 06 states its arc as `(handle_x_low,0,handle_z_low)` and `_POINT` needs
+  numerals. So every existing handle check went silent on the defect, and a
+  check built on the same parser would have too. The parameter table is
+  structured data the plan always emits.
+- **A section stated as a RADIUS is doubled first.** The record carries
+  `section_radius = 6.0` on a 4 mm wall: read as a diameter that is 1.5 x wall
+  and reportable, read correctly it is a Ø12 rod at 3 x wall and perfectly
+  sound. Worth knowing that **the record cannot prove this one** — 6.0 lands
+  EXACTLY on the 6.0 floor and passes either way — so the test uses a case that
+  distinguishes (a Ø10 rod stated as `radius 5`), which is the vacuity this
+  file keeps recording caught before it shipped rather than after.
+- **The stiffener exception runs the opposite way.** A rib, fin, gusset or web
+  is deliberately THINNER than the wall it braces — 40–60% of it on a moulded
+  part, `PROCESS_RULES`' own number — because a rib as thick as its wall sinks
+  the surface. A stiffener holds a shape; a member holds a load. **This
+  exclusion was VACUOUS on the first pass** and the mutation caught it: those
+  names carry no member noun, so they were silent anyway. It only bites on
+  `rib_section`, since `section` alone is enough to name a member — that case
+  is now the test.
+- **Tokens, never substrings.** `post` is inside `position` and `rod` inside
+  `product`, and these are names written by a model rather than a fixed
+  vocabulary. `grip` is **absent from the noun list entirely**, for the reason
+  **A grip is not a loop** records at length — the bare word names a place the
+  hand goes at least as often as a piece of solid, and a grip band's
+  `grip_thickness` is a surface feature. Every other noun names a member or
+  nothing.
+- **`span`, `depth` and `width` are not cross-section words.** On the
+  motivating plan `handle_span` (61) and `handle_depth` (35) are the two
+  dimensions of the OPENING, which `HUMAN_FACTORS` sizes by a completely
+  different rule and `_parameter_findings` already checks. Reading either as a
+  section is the conflation this file already records as *"why a correct handle
+  gets reported as too small"*, arriving from the other side.
+- **The finding names the EMBED as the lever, and that sentence is the reason
+  the check exists rather than being a nicety.** A finding saying only "this is
+  too thin" sends the planner straight back into the trade that produced the
+  defect — the gate objects to intrusion, the planner thins the member, the
+  arithmetic blocks it, and the round is spent. It says outright that the
+  overlap is 0.4–0.6 of the wall whatever the piece measures and that the sweep
+  action already bounds it, so thinning buys nothing and costs the part.
+
+### The knowledge half, and where it goes
+
+`design_knowledge.MEMBER_STRENGTH` states the general rule for a handle, a
+leg, an arm, a hook, a stem, a spoke, a prong, a bracket arm — a member's
+section from the wall it grows out of, the process's structural floor, and
+Ø8–14 where fingers wrap it, since thinner cuts into the hand under load
+however strong the material is. It carries the stiffener exception so the rule
+cannot overreach, and the lever paragraph so a reviewer cannot re-derive the
+mistake.
+
+**It is composed into the REVIEWER's rubric as well as the planner's
+knowledge**, which is the narrow exception to that bundle's own rule that a
+reviewer gets only what it acts on. This reviewer demonstrably acted on it —
+it raised the attachment as a blocking issue and got the lever backwards — so
+1.8 KB is the price of the stage not writing the defect itself. Adding all of
+`ATTACHMENT` (2.5 KB of taper arithmetic a reviewer does not perform) was the
+alternative and is not the same trade.
+
+### What this does NOT do
+
+It reads sections the plan NAMES. A member the plan never states a section for
+is invisible to it, and **the built side cannot help** — the whole finding
+above is that a wire handle measures correctly on every geometric check there
+is. Slenderness (a member's section against its own free LENGTH, which is the
+more general statement) is deliberately not implemented: the parser that would
+supply the span is the one that goes silent on the motivating plan, and a
+ratio nobody has measured would be a threshold set on a hypothesis — the
+objection this file already records against `STALL_NO_PROGRESS_SCRIPTS`.
+Write it when a run states a member's path in numbers and comes out too
+slender anyway.
+
+
+## A grip is not a loop, and half of every D3 this system ever measured was a false alarm
+
+Reported as *"I asked for a tape holder and it wasn't even functional."* The
+run is `20260821_121808`, "Design a tape dispenser with a modern, sleek, and
+sculptural aesthetic" — 25 calls, 512,904 tokens, 1483 s, dead on a dropped
+connection at step 17 with the geometry stalled. Two separate faults, and the
+second is much bigger than the run that exposed it.
+
+**The plan built a mechanism that cannot work.** Its own parameters say
+`body_length 25 = "roll width + 6 mm margin"` and `body_width 66 = "roll outer
+diameter + 10 mm margin"` — so a Ø56 roll, 19 wide — and then step 3 cuts the
+Ø25.6 spindle bore **through the full height** of a 40 mm block. The bore is
+sized from the roll's CORE and is drilled across the roll's DIAMETER, so the
+Ø56 disc that hangs off it has to lie in a 25 × 66 slot. It does not fit and
+there is no cavity for it anyway: the part is a solid block with a hole in it.
+Every measured check passed the pieces that were built.
+
+**Nothing upstream could have caught it, because the object was outside the
+knowledge entirely.** `FAMILIES` held ten entries, all vessels and stands, so
+`resolve_family("tape dispenser")` returned `None` — and that dict's own
+comment states the consequence: *"A family that fails to resolve costs nothing
+(its checks are skipped)."* `FUNCTIONAL_FIT` derives a vessel's cavity in four
+lines and gives one sentence to everything else (*"a phone slot takes the phone
+plus its case, a hook takes what hangs on it, a boss takes its screw"*), with
+no derivation and **nothing anywhere about an article that TURNS**. The planner
+had no rails and invented a plausible-sounding, geometrically incoherent
+mechanism, exactly as `PROPORTION_LIBRARY` exists to stop it doing for
+dimensions.
+
+**The first fix was a `Tape dispenser` row in the family table, and it was the
+wrong fix.** It works, for tape dispensers, and the next unlisted object fails
+in exactly the same way — the purpose of this system is not to make tape
+dispensers, it is to make what the user asked for. A table of families is a
+CACHE of objects somebody has already thought about, and treating a cache miss
+as "no rules apply" is the actual defect. That row was removed again; what
+follows replaced it.
+
+**A cache miss now triggers research, which is the mechanism that was already
+here and was never reachable from a brief like this one.** `research.py`
+exists precisely because "no rule in `design_knowledge` can say how tall *that*
+vase is" — and its trigger fired only on a link or a proper noun, so *"design a
+tape dispenser"* had neither and went straight to the planner. `KNOWN_OBJECTS`
+in `design_knowledge.py` is the vocabulary the knowledge can describe, and
+`research._unfamiliar` reads a brief for an object it does not cover. Being
+absent from that tuple is now the SIGNAL rather than a silent hole, so the
+answer to a new object is one research stage instead of a plan built on
+invented numbers. Adding a word there is a decision to STOP researching it and
+is worth making only once this file really does describe the thing.
+
+Measured over every brief in the logged record: **3 of 34 fire** — the tape
+dispenser, a basketball (the run that built one at 749 mm) and a four-door
+sedan — and the other **31 stay silent**, including every mug, bottle, cup,
+cube and parametric edit. Four ways it stays quiet, and three of them were
+wrong on the first attempt and fixed by running the real corpus: a brief naming
+no object, a head noun that is a geometric primitive or a pronoun
+(`_NOT_AN_OBJECT` — there is no standard cube to look up, and *"make it 20 mm
+taller"* is an edit), and `describes()` being asked of the WHOLE brief rather
+than the extracted phrase (a comma in *"a nice, usable water bottle"* ends the
+phrase at the adjective, and the trigger went looking for "nice"). `describes()`
+matches whole words, except that a keyword of six characters or more also
+matches inside a compound — the record carries *"make a waterbottle"* twice —
+while the short ones stay word-boundary-only, because `cup` inside `cupboard`
+would silence a genuinely unknown object.
+
+`FUNCTIONAL_FIT` keeps the half that is general design reasoning rather than a
+lookup: **AN OBJECT BUILT AROUND AN ARTICLE IS SIZED BY THE ARTICLE**, name the
+article's dimensions as parameters first, and for anything that rotates state
+the axis, take the **bore from the core and the space from the outside**, and
+leave the swept cylinder empty. What it deliberately does NOT carry is a table
+of article sizes — that is the same cache with the same miss, one level down.
+It says instead that the article's size is a real fact about the world, that
+the harness researches an object it has no entry for, and that a researched
+figure outranks the table, which outranks a derivation, which outranks a guess.
+`researchAgent`'s prompt gained the matching half: **THE TWO JOBS**, because a
+named product and an object CLASS want opposite searches — one wants that
+product's own specification and the other wants what such a thing normally
+measures, and answering the second the way you answer the first imports one
+manufacturer's part number into a generic design. For a class brief it is told
+the single most valuable thing to return is the size of the ARTICLE the object
+is built around, since that is what the whole part gets sized from and it is
+usually a published standard.
+
+**What is still not fixed**, and worth stating plainly: nothing checks
+arithmetically that the article fits. The knowledge asks for the article's
+dimensions as parameters and the researcher is pointed at them, but until a run
+actually emits them there is nothing structured to check — this run's roll
+diameter existed only inside a parameter's `description` string and its bore
+axis only in the prose of a step. Write that check once a run emits the
+numbers; the same condition `_undetermined_arc_findings` waits on.
+
+### The second fault is the one worth remembering
+
+`_loop_findings` fired on this run and reported, **blocking**, that
+`DispenserBlock` had no hole through it *"and this plan describes a handle …
+which is the difference between a mug and a mug-shaped object"*. The plan
+describes no handle. It describes a **3 mm concave thumb recess**, and
+`_LOOP_FEATURE` matched the word `grip` in *"providing a comfortable grip"*.
+
+The vocabulary was copied from `geometryAgent`'s own sentence — *"A handle/grip
+is a loop you can get fingers through, not a flat plate"* — which means a grip
+OF THE LOOP KIND. The bare word means a place the hand goes: a recess, a knurl,
+a waist, a band. None of those has a hole in it and all of them are correct.
+
+**Replayed over the whole logged record, the word was wrong every single time
+it spoke:**
+
+| trigger | plans matched | described a loop | blocking D3 findings on built geometry |
+|---|---|---|---|
+| `handle` | 26 | **26** | 21 |
+| `grip` | 11 | **0** | **22** |
+
+Eleven plans — a basketball's moulded grip texture, four water-bottle grip
+zones, this thumb recess — and **22 of the 43 blocking D3 findings in the
+entire record, more than half**, each telling a builder and a reviewer that a
+part had no hole through it when none was ever meant to be there. On the two
+bottles it is worse than noise: it sends the builder hunting for a handle the
+brief never asked for. This is the failure this file says matters most,
+arriving at the blocking tier and hiding inside the one D3 check that is
+supposed to have *no judgement in it*.
+
+The fix is that a grip word only counts with a loop noun attached
+(`grip hole`, `grip loop`, `grip opening`, `finger loop`). Re-measured after
+the change: **43 blocking findings become 21, every false positive gone and
+every true positive kept** — the standard this file sets for any check, proved
+by replay rather than by reasoning.
+
+Three things are load-bearing. **The trade is deliberately toward the false
+negative**: a jug whose only word for its loop is "grip" is now missed, and for
+a BLOCKING finding that is the right way round — the same bargain
+`_properties_called` makes by leaving `count` and `index` out rather than
+rejecting a valid script. **The finding no longer assumes a mug**: it names the
+feature the plan actually used and says "both ends of the loop", because
+"check that the handle arc's two ends" also assumes a SWEPT handle, and neither
+reads as anything but a copy-paste to whoever is holding a tape dispenser.
+And **the false-positive cases in `test_design_checks` are the three real runs
+in their own words**, not invented text.
+
+All three mutations of it fail the suite: re-admitting bare `grip`, dropping
+the loop-qualified forms, and restoring the mug wording.
+
+**Eleven mutations of the research trigger fail it too**, and the eleventh is
+the one worth recording, because every check written against
+`targets().unfamiliar` **passed with the field left out of `Targets.__bool__`**
+— at which point `should_research` returns `None`, the stage never runs, and
+nothing anywhere says so. It is the same miss this file records for the
+settled-row chip at `_settle` and `format_history` at `run_builder`, and the
+only assertion that catches it drives `should_research` itself. Assert the
+entry point, not the dataclass.
+
