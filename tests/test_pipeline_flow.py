@@ -2070,5 +2070,217 @@ finally:
     (pipeline.run_script_in_fusion, pipeline.get_agent_decision,
      pipeline.CHECK_ADDIN) = _saved
 
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("independent model calls overlap: research beside requirements, "
+        "materials planning beside the geometry review")
+# ═══════════════════════════════════════════════════════════════════════════
+# Each fake blocks on an Event the OTHER sets. Run in parallel, both waits
+# return True at once; run one after the other, the first wait can only time
+# out, which is how a revert of the parallelism is caught.
+import threading as _th
+import research as _research
+import budget as _budget
+
+_par_saved = (pipeline.get_agent_decision, pipeline._run_research,
+              pipeline.stage_plan, pipeline.get_fusion_state,
+              pipeline.run_builder, pipeline.stage_analysis)
+WAIT = 2.0
+
+
+def _restore_par():
+    (pipeline.get_agent_decision, pipeline._run_research,
+     pipeline.stage_plan, pipeline.get_fusion_state,
+     pipeline.run_builder, pipeline.stage_analysis) = _par_saved
+
+
+class _StopAfterRequirements(Exception):
+    pass
+
+
+def _drive_research_stages(research_fn):
+    """Run the real `_run_stages` up to the plan with *research_fn* as the
+    research pass, and return (ctx, waits, plan_reached)."""
+    req_started, res_started = _th.Event(), _th.Event()
+    waits: dict[str, bool] = {}
+    seen: dict = {}
+
+    def decision(agent, prompt, image=None, status=""):
+        assert agent == "requirementsAgent", agent
+        req_started.set()
+        waits["requirements saw research running"] = res_started.wait(WAIT)
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "spec", "tool": "requirements",
+             "spec": {"part": "tape dispenser", "process": "3d_print",
+                      "dimensions_mm": {"width": 60}, "features": []}}),
+            agent)
+
+    def fake_research(ctx, targets, log):
+        res_started.set()
+        waits["research saw requirements running"] = req_started.wait(WAIT)
+        return research_fn(targets)
+
+    def plan(ctx, log=None, **kw):
+        seen["research at plan"] = ctx.research
+        raise _StopAfterRequirements
+
+    pipeline.get_agent_decision = decision
+    pipeline._run_research = fake_research
+    pipeline.stage_plan = plan
+    ctx = pipeline.PipelineContext(brief="Design a tape dispenser")
+    try:
+        try:
+            pipeline._run_stages(ctx, lambda *a, **k: None, None)
+        except _StopAfterRequirements:
+            pass
+    finally:
+        pipeline._abandon_background(ctx)
+        _restore_par()
+    return ctx, waits, seen
+
+
+def _found(targets):
+    return _research.Research(subject="tape dispenser", facts=[], sources=[],
+                              photos=[], summary="found", skipped="")
+
+
+try:
+    ctx, waits, seen = _drive_research_stages(_found)
+    check("research and requirements were in flight AT THE SAME TIME",
+          waits == {"requirements saw research running": True,
+                    "research saw requirements running": True}, waits)
+    check("the plan sees the background research result (joined before it)",
+          seen.get("research at plan") is not None
+          and seen["research at plan"].summary == "found",
+          seen.get("research at plan"))
+
+    # A spent budget on the worker is a stop, not a research failure.
+    def _spent(targets):
+        raise _budget.BudgetExhausted("wall clock spent")
+    raised = None
+    try:
+        _drive_research_stages(_spent)
+    except pipeline.PipelineCancelled as exc:
+        raised = exc
+    check("a BudgetExhausted raised on the research worker propagates out "
+          "of the run", isinstance(raised, _budget.BudgetExhausted), raised)
+
+    def _cancelled(targets):
+        raise pipeline.PipelineCancelled("stop")
+    raised = None
+    try:
+        _drive_research_stages(_cancelled)
+    except pipeline.PipelineCancelled as exc:
+        raised = exc
+    check("a PipelineCancelled raised on the research worker propagates",
+          type(raised) is pipeline.PipelineCancelled, raised)
+
+    # Any other failure is a note and the run goes on, exactly as in line.
+    def _broken(targets):
+        raise RuntimeError("no network")
+    ctx, waits, seen = _drive_research_stages(_broken)
+    check("an ordinary research failure on the worker is swallowed and the "
+          "run reaches the plan with no research",
+          "research at plan" in seen and seen["research at plan"] is None,
+          seen)
+
+    # A named product is load-bearing for the spec, so it is NOT backgrounded.
+    check("a link, a product or a question still researches in line",
+          not pipeline._research_can_wait(_research.Targets(
+              urls=[], subjects=["IKEA Skadis"], unfamiliar=["pegboard"],
+              question=""))
+          and not pipeline._research_can_wait(_research.Targets(
+              urls=["https://x.example"], subjects=[], unfamiliar=["clip"],
+              question=""))
+          and pipeline._research_can_wait(_research.Targets(
+              urls=[], subjects=[], unfamiliar=["tape dispenser"],
+              question="")))
+
+    # ── materials planning beside the geometry review ─────────────────────
+    _mat_state = {"state": json.loads(json.dumps(STATE))}
+
+    def _drive_materials(decide_materials, change_state=False):
+        analysis_started, mat_started = _th.Event(), _th.Event()
+        waits: dict[str, bool] = {}
+        calls: list[str] = []
+        state = {"value": json.loads(json.dumps(STATE))}
+
+        def decision(agent, prompt, image=None, status=""):
+            assert agent == "materialsPlanningAgent", agent
+            calls.append(agent)
+            mat_started.set()
+            if len(calls) == 1:
+                waits["materials saw the review running"] = \
+                    analysis_started.wait(WAIT)
+            return decide_materials()
+
+        def builder(agent_name, ctx, phase, **kw):
+            return pipeline.BuildOutcome(phase=phase, ended="done",
+                                         summary="built", steps_used=3,
+                                         scripts_run=2)
+
+        def analysis(ctx, phase, log, attempt=1):
+            analysis_started.set()
+            waits["review saw materials running"] = mat_started.wait(WAIT)
+            if change_state:
+                state["value"]["bodies"][0]["volume_cm3"] = 77.0
+            return {"pass": True, "issues": []}
+
+        pipeline.get_agent_decision = decision
+        pipeline.get_fusion_state = lambda: {"state": state["value"]}
+        pipeline.run_builder = builder
+        pipeline.stage_analysis = analysis
+        ctx = pipeline.PipelineContext(brief="a mug")
+        ctx.requirements = {"part": "mug", "process": "3d_print"}
+        ctx.plan = PLAN_V2
+        ctx.prefetch_materials = True
+        try:
+            pipeline.build_and_review("geometryAgent", ctx, "geometry",
+                                      lambda *a, **k: None)
+            plan = pipeline.stage_materials_planning(ctx)
+        finally:
+            pipeline._abandon_background(ctx)
+            _restore_par()
+        return waits, calls, plan
+
+    def _pla():
+        return pipeline.parse_agent_output(json.dumps(
+            {"thought": "pla", "tool": "materials_plan", "material": "PLA",
+             "process": "3d_print", "rationale": "cheap"}),
+            "materialsPlanningAgent")
+
+    waits, calls, plan = _drive_materials(_pla)
+    check("the materials plan was asked for WHILE the geometry was reviewed",
+          waits == {"materials saw the review running": True,
+                    "review saw materials running": True}, waits)
+    check("materials planning used the prefetched answer: one model call",
+          calls == ["materialsPlanningAgent"] and plan["material"] == "PLA",
+          (calls, plan))
+
+    waits, calls, plan = _drive_materials(_pla, change_state=True)
+    check("a design that changed after the prefetch is asked again "
+          "(stale prompt discarded)",
+          len(calls) == 2 and plan["material"] == "PLA", calls)
+
+    # Only the WORKER's call raises; a second, in-line call would answer.
+    # Raising every time would let a prefetch that swallowed the stop pass,
+    # because the in-line retry would raise it again.
+    _mat_calls = {"n": 0}
+
+    def _mat_spent():
+        _mat_calls["n"] += 1
+        if _mat_calls["n"] == 1:
+            raise _budget.BudgetExhausted("tokens spent")
+        return _pla()
+    raised = None
+    try:
+        _drive_materials(_mat_spent)
+    except pipeline.PipelineCancelled as exc:
+        raised = exc
+    check("a BudgetExhausted on the materials prefetch worker propagates",
+          isinstance(raised, _budget.BudgetExhausted), raised)
+finally:
+    _restore_par()
+
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=324))
+raise SystemExit(report(min_checks=334))

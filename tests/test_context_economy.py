@@ -77,7 +77,7 @@ with llm.usage_scope("geometryAgent"):
         llm.note_usage(FakeResponse(500))
 check("a nested (repair) call bills the agent being repaired",
       llm.usage_by_agent()["geometryAgent"]["calls"] == 3)
-check("the scope is restored after nesting", llm._usage_agent == "")
+check("the scope is restored after nesting", llm.current_usage_agent() == "")
 
 # A call from llm.py's own single-agent loop, or from model_bench, has no
 # scope. It is filed under a name rather than dropped: a table that silently
@@ -97,7 +97,7 @@ except llm.PipelineError:
 check("a call that RAISED still records the seconds it burned",
       "critiqueAgent" in llm.usage_by_agent(),
       "a 504 after ten minutes is the exact case this table exists for")
-check("a raised call leaves the scope restored", llm._usage_agent == "")
+check("a raised call leaves the scope restored", llm.current_usage_agent() == "")
 
 # A provider that omits `usage` must still move the counters — a footer stuck
 # at zero for a whole run is worse than an approximate one.

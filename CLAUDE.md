@@ -1475,6 +1475,47 @@ Five things are load-bearing, and every one of them fails
 `AI_CAD_MAX_RUN_SECONDS=0` removes the ceiling; `AI_CAD_MAX_RUN_TOKENS` and
 `AI_CAD_MAX_RUN_CALLS` add the other two.
 
+### Two pairs of model calls now overlap, because they never needed each other
+
+A run used to make every model call one after another, and two of those pairs
+do not depend on each other. Both now run at the same time.
+
+- **Research beside requirements.** This happens only when the brief's ONLY
+  trigger is an object the knowledge has no entry for. A link, a named product
+  or a direct question still researches first and in line: those facts are
+  what the spec is written from, and a linked page can supply the reference
+  photo requirements is shown. `_join_research` takes the result before the
+  plan, so the plan and every later stage see the verified facts. Requirements
+  does not see them, and did not need to, since it fills sizes from the family
+  tables either way.
+- **Materials planning beside the geometry review.** `build_and_review` asks
+  for the materials plan on a worker as soon as a geometry build ends. The
+  prompt is composed on the main thread from a fresh state read, so the worker
+  never touches the bridge. `stage_materials_planning` uses the answer only
+  when the prompt it would send is byte-identical. A rebuild changes the state,
+  so a stale answer is discarded and asked again. That costs one extra call,
+  and only on a run that rebuilt.
+
+What makes it safe:
+
+- The usage scope and the static prefix are thread-local in `llm`, and the
+  usage table is locked, so each worker call is metered to its own agent.
+- The budget check still runs before every call. A worker's events and log
+  entries are buffered and replayed on the main thread when its result is
+  taken.
+- `ask_user` is serialised by a lock and flushes the worker's buffered events
+  first.
+- `_Background.result()` re-raises what the worker raised, so a
+  `PipelineCancelled` or `BudgetExhausted` stops the run exactly as it would in
+  line. While it waits it still polls `/stop`.
+- A run that ends with a worker unused abandons it, so nothing it buffered is
+  shown.
+
+`test_pipeline_flow` drives the real `_run_stages` and `build_and_review`
+with fakes that each block on an Event the other sets. Reverting either half
+of the parallelism fails the overlap check. Swallowing the stop in the
+prefetch fails the propagation check.
+
 ### And the two kinds of budget still did not know about each other
 
 Everything above counts SECONDS and everything in **Builder reliability** counts

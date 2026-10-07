@@ -81,6 +81,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -490,6 +491,17 @@ class PipelineContext:
     # `research.verify`. None when the stage never ran, which is the ordinary
     # case: a generic brief has nothing to look up.
     research: Research | None = None
+    #: A research pass running beside requirements (`stage_research`'s
+    #: background path), taken by `_join_research` before the plan.
+    research_bg: object = field(default=None, repr=False, compare=False)
+    #: The materials plan asked for in the background while the geometry is
+    #: reviewed, as (prompt, `_Background`). Used only when the prompt it was
+    #: asked with is still the prompt; a rebuild changes the geometry state,
+    #: so a stale one is discarded and asked again.
+    materials_prefetch: object = field(default=None, repr=False, compare=False)
+    #: Whether `build_and_review` may start that prefetch. Only a full run
+    #: (`run_pipeline`) goes on to plan materials, so only it sets this.
+    prefetch_materials: bool = False
     #: Every targeted research request a stage made this run, as
     #: (question, outcome). RECORDED EVEN WHEN NOTHING CAME BACK, and that is
     #: the half that matters: a stage whose request found nothing sees only an
@@ -1144,6 +1156,7 @@ def get_agent_decision(
     caller already holds a prefix *prompt* opens with (the builder, whose sheet
     has the catalog spliced in). It must never carry run state.
     """
+    _raise_if_abandoned()
     _check_budget(agent_name)
     outer = llm.current_static_prefix()
     standing = (outer if outer and prompt.startswith(outer)
@@ -1187,13 +1200,129 @@ def set_ask_handler(fn) -> None:
     _ask_handler = fn
 
 
-def emit(kind: str, **data) -> None:
-    """Send a structured event to the registered sink, if any."""
+#: One event at a time reaches the sink. Some agent calls now run on a
+#: background thread (see `_Background`), and a front end's sink is not written
+#: to be re-entered: the TUI appends to a transcript and the bridge writes a
+#: line of JSON, and two writers interleaved there corrupt the line.
+_emit_lock = threading.Lock()
+
+#: One question on screen at a time. There is exactly one input box, and two
+#: threads blocked on it would race for whichever answer arrived first.
+_ask_lock = threading.Lock()
+
+#: Per-thread: the `_Background` task this thread is running, if any. Its
+#: events are BUFFERED rather than sent, and replayed on the main thread when
+#: the result is taken, because the front ends draw one stage row at a time off
+#: `stage` events: a worker's "source fetched" arriving in the middle of the
+#: Requirements row would be drawn as part of it.
+_bg_local = threading.local()
+
+
+def _send(event: dict) -> None:
     if _event_sink is not None:
+        with _emit_lock:
+            try:
+                _event_sink(event)
+            except Exception:  # noqa: BLE001 — UI plumbing must never break the run
+                pass
+
+
+def emit(kind: str, _now: bool = False, **data) -> None:
+    """Send a structured event to the registered sink, if any.
+
+    On a `_Background` worker the event is held until the main thread takes
+    the worker's result (`_Background.replay`), unless *_now*: a question the
+    user has to answer cannot wait for that.
+    """
+    task = getattr(_bg_local, "task", None)
+    if task is not None and not _now:
+        task.events.append({"kind": kind, **data})
+        return
+    _send({"kind": kind, **data})
+
+
+#: Two workers at most: the only background tasks are the research pass beside
+#: requirements and the materials plan beside the geometry review, and they
+#: never overlap each other.
+_bg_pool = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="athena-bg")
+
+
+def _raise_if_abandoned() -> None:
+    """Stop a background task whose run has moved on without it."""
+    task = getattr(_bg_local, "task", None)
+    if task is not None and task.abandoned:
+        raise PipelineCancelled("background task abandoned by its run")
+
+
+class _Background:
+    """Run *fn(log)* on a worker thread while the main thread carries on.
+
+    Everything that makes this safe is in what the worker is NOT allowed to
+    do. It never touches the Fusion bridge, which is one request file and one
+    response file. Its events and its run-log entries are buffered and replayed
+    on the main thread, in order, at the point its result is used. Its model
+    calls go through `get_agent_decision` like any other, so the budget check,
+    the usage scope and the static prefix are its own (all three are
+    thread-local or locked in `llm`). If it has to ask the user, `ask_user`
+    takes `_ask_lock` and flushes what the worker has buffered first, so the
+    question arrives with its context.
+
+    `result()` re-raises whatever the worker raised, so a PipelineCancelled or
+    a BudgetExhausted on the worker reaches the main thread exactly as if the
+    call had been made there. While it waits it polls `raise_if_cancelled`, so
+    `/stop` is not held up by a worker that is itself still in a call.
+    """
+
+    def __init__(self, fn):
+        self.events: list[dict] = []
+        self.logs: list[tuple] = []
+        self.abandoned = False
+        self._replayed = False
+        self._future = _bg_pool.submit(self._run, fn)
+
+    def _run(self, fn):
+        _bg_local.task = self
         try:
-            _event_sink({"kind": kind, **data})
-        except Exception:  # noqa: BLE001 — UI plumbing must never break the run
-            pass
+            return fn(self._log)
+        finally:
+            _bg_local.task = None
+
+    def _log(self, *args, **kwargs) -> None:
+        self.logs.append((args, kwargs))
+
+    def done(self) -> bool:
+        return self._future.done()
+
+    def result(self):
+        """The worker's return value, waiting for it; re-raises its exception."""
+        while True:
+            try:
+                return self._future.result(timeout=0.25)
+            except concurrent.futures.TimeoutError:
+                raise_if_cancelled()
+
+    def flush(self) -> None:
+        """Send the events buffered so far (from the worker, under `_ask_lock`)."""
+        pending, self.events[:] = list(self.events), []
+        for event in pending:
+            _send(event)
+
+    def replay(self, log=None) -> None:
+        """Send the buffered events and write the buffered log, once."""
+        if self._replayed:
+            return
+        self._replayed = True
+        self.flush()
+        if log is not None:
+            for args, kwargs in self.logs:
+                log(*args, **kwargs)
+        self.logs.clear()
+
+    def abandon(self) -> None:
+        """The run no longer wants this result. A call in flight still lands;
+        nothing after it runs, and nothing it buffered is ever shown."""
+        self.abandoned = True
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1226,17 +1355,25 @@ def ask_user(question: str) -> str:
     run out from under them — the false-positive direction this codebase
     treats as the failure that matters most.
     """
-    emit("pause", question=question)
-    with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
-        if _ask_handler is not None:
-            answer = (_ask_handler(question) or "").strip()
-        else:
-            try:
-                answer = console.input("  [bold bright_white]›[/] ").strip()
-            except (EOFError, KeyboardInterrupt):
-                answer = ""
-    answer = answer or "(no answer given — use your best engineering judgement)"
-    emit("pause_answered", answer=answer)
+    _raise_if_abandoned()
+    task = getattr(_bg_local, "task", None)
+    with _ask_lock:
+        # A worker asks in its own voice: what it has done so far goes out
+        # first, then the question, both sent rather than buffered, because
+        # the user has to see the question now to answer it.
+        if task is not None:
+            task.flush()
+        emit("pause", question=question, _now=True)
+        with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
+            if _ask_handler is not None:
+                answer = (_ask_handler(question) or "").strip()
+            else:
+                try:
+                    answer = console.input("  [bold bright_white]›[/] ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    answer = ""
+        answer = answer or "(no answer given — use your best engineering judgement)"
+        emit("pause_answered", answer=answer, _now=True)
     return answer
 
 
@@ -2355,7 +2492,8 @@ def _research_task_block(targets: research.Targets,
     return "\n".join(p for p in parts if p)
 
 
-def stage_research(ctx: PipelineContext, log=None) -> research.Research | None:
+def stage_research(ctx: PipelineContext, log=None, *,
+                   background: bool = False) -> research.Research | None:
     """Look up the real object the brief names, if it names one.
 
     Returns None — having spent nothing, emitted nothing and drawn nothing —
@@ -2369,21 +2507,69 @@ def stage_research(ctx: PipelineContext, log=None) -> research.Research | None:
     the same way — a note, and the run continues on the dimension tables. The
     blanket except below is that contract, and it is why the stage sits outside
     the design gate's guarantees rather than inside them.
+
+    With *background*, a pass whose ONLY trigger is an object the knowledge has
+    no entry for runs on a worker thread while requirements runs, and
+    `_join_research` takes its result before the plan. A link, a named product
+    or a direct question still runs first and in line: those facts are what
+    the spec is written from, and a linked page can supply the reference photo
+    requirements is shown. Returns None when it went to the background.
     """
     targets = research.should_research(ctx.brief)
     if targets is None:
         return None
 
-    _stage_banner("Research", "researchAgent")
-    try:
-        result = _run_research(ctx, targets, log)
-    except PipelineCancelled:
-        raise                       # a stop request is not a research failure
-    except Exception as exc:        # noqa: BLE001 — see the docstring
-        emit("note", text=f"Research skipped ({type(exc).__name__}: {exc}). "
-                          "Continuing from the dimension tables.")
-        return None
+    def attempt(log):
+        _stage_banner("Research", "researchAgent")
+        try:
+            return _run_research(ctx, targets, log)
+        except PipelineCancelled:
+            raise                   # a stop request is not a research failure
+        except Exception as exc:    # noqa: BLE001 — see the docstring
+            emit("note", text=f"Research skipped ({type(exc).__name__}: "
+                              f"{exc}). Continuing from the dimension tables.")
+            return None
 
+    if background and _research_can_wait(targets):
+        ctx.research_bg = _Background(attempt)
+        return None
+    return _apply_research(ctx, attempt(log), log)
+
+
+def _research_can_wait(targets: research.Targets) -> bool:
+    """Whether requirements can be written before this research lands.
+
+    Only an unfamiliar object CLASS qualifies. What such a thing normally
+    measures sharpens the plan's numbers, and requirements fills its
+    dimensions from the family tables either way; a named product's or a
+    linked page's own numbers are the spec, so those wait for nothing.
+    """
+    return bool(targets.unfamiliar) and not (
+        targets.urls or targets.subjects or targets.question)
+
+
+def _join_research(ctx: PipelineContext, log=None) -> None:
+    """Take a background research pass's result, waiting for it if need be.
+
+    Its banner, notes and log entries are replayed here, on the main thread,
+    in the order they happened. A cancel or a spent budget on the worker is
+    re-raised by `result()`; every other failure was already turned into a
+    note inside the pass, exactly as in line.
+    """
+    bg = ctx.research_bg
+    if bg is None:
+        return
+    ctx.research_bg = None
+    try:
+        result = bg.result()
+    finally:
+        bg.replay(log)
+    _apply_research(ctx, result, log)
+
+
+def _apply_research(ctx: PipelineContext, result, log=None):
+    if result is None:
+        return None
     ctx.research = result
     _adopt_research_photo(ctx, result)
     emit("research",
@@ -2723,7 +2909,11 @@ def stage_requested_research(ctx: PipelineContext, question: str,
     dead network, a malformed answer and an unreachable search engine all come
     back as a line of text, and the stage that asked carries on with the
     dimension tables — which is where it would have been anyway.
+
+    A background research pass still running is taken first, so this answer
+    merges into it rather than racing it for `ctx.research`.
     """
+    _join_research(ctx, log)
     asked = (question or "").strip()
     if not asked:
         return "REFUSED — the request named no question."
@@ -5935,6 +6125,9 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     # can choose a different operation.
     if outcome.ended == "unknown_action":
         return outcome
+    prefetch = phase == "geometry" and ctx.prefetch_materials
+    if prefetch:
+        _prefetch_materials_plan(ctx)
 
     issues: list[str] = []
     reason = ""
@@ -6022,6 +6215,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
                               log=log, max_steps=budget)
         budget -= outcome.steps_used
         rebuilt = True
+        if prefetch:
+            _prefetch_materials_plan(ctx)
 
     # ── budget exhausted — escalate to the user ───────────────────────────
     choice = _escalate_cap(phase, issues, reason)
@@ -6041,6 +6236,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     proposals = [f"User guidance: {choice}"]
     run_builder(agent_name, ctx, phase, critique=proposals, log=log,
                 max_steps=MAX_BUILDER_STEPS)
+    if prefetch:
+        _prefetch_materials_plan(ctx)
     # logged for the record; accepted regardless — hence the final-attempt budget
     stage_analysis(ctx, phase, log, attempt=MAX_REVIEW_ITERATIONS)
     emit("note", text=f"accepting {phase} after final guided attempt")
@@ -6050,35 +6247,100 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
 # Stage: materialsPlanningAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _materials_planning_prompt(ctx: PipelineContext, qa, instruction: str = "",
+                               user_words: str = "") -> str:
+    return (
+        _instructions("materialsPlanningAgent")
+        + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+        + _brief_block(ctx)
+        + _research_block(ctx)
+        + _design_intent_block(ctx)
+        + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
+        + (_hr("REFERENCE PHOTO")
+           + "\n" + _photo_origin(ctx) + " What "
+             "the pictured object is MADE OF is direct evidence of the "
+             "material they want — read it from the photo rather than "
+             "inferring from the text alone, and say so in your rationale."
+           if ctx.ref_photo() else "")
+        + _change_block("materials plan", ctx.materials_plan, instruction,
+                        user_words)
+        + _qa_block(qa)
+        + _hr("YOUR TASK")
+        + "\nChoose one material and emit the materials_plan JSON."
+    )
+
+
+def _prefetch_materials_plan(ctx: PipelineContext) -> None:
+    """Ask for the materials plan now, on a worker, while the geometry is
+    reviewed on the main thread.
+
+    The prompt depends on the geometry STATE, so it is composed here, on the
+    main thread, from a fresh read of the bridge, and the worker only makes
+    the model call. `stage_materials_planning` uses the answer only when the
+    prompt it would send is byte-identical to this one: a rebuild changes the
+    state, and the stale answer is discarded and asked again. The worker never
+    asks the user anything; an answer that is a `pause` is discarded too and
+    the stage asks in line, where a question can be put.
+    """
+    _discard_materials_prefetch(ctx)
+    ctx.refresh_state()
+    prompt = _materials_planning_prompt(ctx, [])
+    image = ctx.ref_photo()
+
+    def ask(_log):
+        return get_agent_decision("materialsPlanningAgent", prompt, image,
+                                  "choosing material...")
+
+    ctx.materials_prefetch = (prompt, _Background(ask))
+
+
+def _discard_materials_prefetch(ctx: PipelineContext) -> None:
+    if ctx.materials_prefetch is not None:
+        ctx.materials_prefetch[1].abandon()
+        ctx.materials_prefetch = None
+
+
+def _take_materials_prefetch(ctx: PipelineContext, prompt: str):
+    """The prefetched decision if it answers *prompt*, else None.
+
+    A cancel or a spent budget on the worker is re-raised here. Any other
+    failure, a pause, or a prompt that has moved on means the stage asks in
+    line, exactly as it did before the prefetch existed.
+    """
+    pending, ctx.materials_prefetch = ctx.materials_prefetch, None
+    if pending is None:
+        return None
+    asked, bg = pending
+    if asked != prompt:
+        bg.abandon()
+        return None
+    try:
+        decision = bg.result()
+    except PipelineCancelled:
+        raise
+    except Exception:  # noqa: BLE001 — the in-line call reports it properly
+        return None
+    if decision.get("tool") == "pause":
+        return None
+    bg.replay()
+    return decision
+
+
 def stage_materials_planning(ctx: PipelineContext, log=None,
                              instruction: str = "", user_words: str = "") -> dict:
     _stage_banner("Material planning", "materialsPlanningAgent")
     ctx.refresh_state()
 
     def build(qa):
-        return (
-            _instructions("materialsPlanningAgent")
-            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
-            + _brief_block(ctx)
-            + _research_block(ctx)
-            + _design_intent_block(ctx)
-            + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
-            + (_hr("REFERENCE PHOTO")
-               + "\n" + _photo_origin(ctx) + " What "
-                 "the pictured object is MADE OF is direct evidence of the "
-                 "material they want — read it from the photo rather than "
-                 "inferring from the text alone, and say so in your rationale."
-               if ctx.ref_photo() else "")
-            + _change_block("materials plan", ctx.materials_plan, instruction,
-                            user_words)
-            + _qa_block(qa)
-            + _hr("YOUR TASK")
-            + "\nChoose one material and emit the materials_plan JSON."
-        )
+        return _materials_planning_prompt(ctx, qa, instruction, user_words)
 
-    decision = run_stage_with_pause("materialsPlanningAgent", build,
-                                    image_path=ctx.ref_photo(),
-                                    status="choosing material...")
+    decision = _take_materials_prefetch(ctx, build([]))
+    if decision is not None:
+        _thought(decision["thought"])
+    else:
+        decision = run_stage_with_pause("materialsPlanningAgent", build,
+                                        image_path=ctx.ref_photo(),
+                                        status="choosing material...")
     ctx.materials_plan = {
         "material":  decision["material"],
         "process":   decision.get("process", "unspecified"),
@@ -6779,36 +7041,60 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
                               notes=session.pending_notes())
     with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
-        ctx.stage = STAGES[0]
-        # Skips itself, silently and without an agent call, unless the brief
-        # actually names something to look up. See research.should_research.
-        stage_research(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[1]
-        stage_requirements(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[2]
-        stage_plan(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[3]
-        stage_design_gate(ctx, log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[4]
-        _build_geometry_with_replan(ctx, log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[5]
-        stage_materials_planning(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[6]
-        build_and_review("materialsAgent", ctx, "materials", log)
-
-        # ── finishDesign ─────────────────────────────────────────────────
-        ctx.stage = STAGES[7]
-        ctx.refresh_state()
-        part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
-        material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-        run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+        try:
+            _run_stages(ctx, log, run)
+        finally:
+            _abandon_background(ctx)
     return run.summary
+
+
+def _abandon_background(ctx: PipelineContext) -> None:
+    """Drop any background task the run ended without using."""
+    if ctx is None:
+        return
+    for bg in (ctx.research_bg,
+               (ctx.materials_prefetch or (None, None))[1]):
+        if bg is not None:
+            bg.abandon()
+    ctx.research_bg = ctx.materials_prefetch = None
+
+
+def _run_stages(ctx: PipelineContext, log, run) -> None:
+    """The full run's stages, in order. Two pairs of them overlap: a research
+    pass about an unfamiliar object class runs beside requirements, and the
+    materials plan is asked for while the geometry is reviewed. See
+    `stage_research` and `_prefetch_materials_plan`."""
+    ctx.prefetch_materials = True
+    ctx.stage = STAGES[0]
+    # Skips itself, silently and without an agent call, unless the brief
+    # actually names something to look up. See research.should_research.
+    stage_research(ctx, log=log, background=True)
+    raise_if_cancelled()
+    ctx.stage = STAGES[1]
+    stage_requirements(ctx, log=log)
+    raise_if_cancelled()
+    _join_research(ctx, log)
+    ctx.stage = STAGES[2]
+    stage_plan(ctx, log=log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[3]
+    stage_design_gate(ctx, log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[4]
+    _build_geometry_with_replan(ctx, log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[5]
+    stage_materials_planning(ctx, log=log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[6]
+    build_and_review("materialsAgent", ctx, "materials", log)
+
+    # ── finishDesign ─────────────────────────────────────────────────
+    ctx.stage = STAGES[7]
+    ctx.refresh_state()
+    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
+    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
+    run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
 
 
 # ═══════════════════════════════════════════════════════════════════════════

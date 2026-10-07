@@ -4317,11 +4317,27 @@ _last_call_tokens: dict[str, int] = {}
 #: `NVIDIA_CONTEXT_TOKENS` when the model in use holds more or less.
 CONTEXT_WINDOW_TOKENS = int(os.environ.get("NVIDIA_CONTEXT_TOKENS") or 128_000)
 
-#: Who the next `note_usage` belongs to. A module global because the pipeline
-#: runs one agent at a time on one worker thread; `usage_scope` restores the
-#: previous value on exit so a nested call (the repair pass) attributes to the
-#: agent whose output it is repairing rather than to whatever ran last.
-_usage_agent = ""
+#: Who the next `note_usage` belongs to, and which `static_prefix` is in
+#: force. THREAD-LOCAL, because the pipeline now runs some agent calls on a
+#: background thread (research beside requirements, the materials plan beside
+#: the geometry review): a module global would file one thread's tokens under
+#: the other thread's agent and send one agent's standing instructions as the
+#: other's system turn. `usage_scope` restores the previous value on exit so a
+#: nested call (the repair pass) attributes to the agent whose output it is
+#: repairing rather than to whatever ran last.
+_tls = threading.local()
+
+#: Guards the shared cost table and the run total. Two agents can now finish a
+#: call at the same moment, and `_bucket`'s setdefault racing `usage_by_agent`'s
+#: iteration raises "dictionary changed size during iteration" inside the
+#: budget check. Re-entrant because `usage_scope.__exit__` takes it around
+#: `_bucket`.
+_usage_lock = threading.RLock()
+
+
+def current_usage_agent() -> str:
+    """The agent the next `note_usage` on THIS thread is filed under, or ""."""
+    return getattr(_tls, "usage_agent", "")
 
 #: What an unattributed call is filed under — a direct `call_text_model` from
 #: `llm.py`'s own single-agent loop, or from `model_bench`. Named rather than
@@ -4333,9 +4349,10 @@ UNATTRIBUTED = "(unattributed)"
 def reset_tokens() -> None:
     """Zero the counters. The UI calls this at the start of each prompt."""
     global _tokens_used
-    _tokens_used = 0
-    _usage_by_agent.clear()
-    _last_call_tokens.clear()
+    with _usage_lock:
+        _tokens_used = 0
+        _usage_by_agent.clear()
+        _last_call_tokens.clear()
 
 
 def last_call_tokens(agent: str) -> int | None:
@@ -4367,16 +4384,15 @@ class usage_scope:
         self.agent = agent or UNATTRIBUTED
 
     def __enter__(self):
-        global _usage_agent
-        self._previous = _usage_agent
-        _usage_agent = self.agent
+        self._previous = current_usage_agent()
+        _tls.usage_agent = self.agent
         self._started = time.monotonic()
         return self
 
     def __exit__(self, *exc):
-        global _usage_agent
-        _usage_agent = self._previous
-        _bucket(self.agent)["seconds"] += time.monotonic() - self._started
+        _tls.usage_agent = self._previous
+        with _usage_lock:
+            _bucket(self.agent)["seconds"] += time.monotonic() - self._started
         return False
 
 
@@ -4387,7 +4403,8 @@ def _bucket(agent: str) -> dict[str, float]:
 
 def usage_by_agent() -> dict[str, dict[str, float]]:
     """A copy of the per-agent cost table, for the run summary."""
-    return {agent: dict(row) for agent, row in _usage_by_agent.items()}
+    with _usage_lock:
+        return {agent: dict(row) for agent, row in _usage_by_agent.items()}
 
 
 def format_usage_table(usage: dict[str, dict[str, float]] | None = None) -> list[str]:
@@ -4425,15 +4442,21 @@ def note_usage(response) -> None:
     the footer read zero for a whole run, which is worse than approximate:
     a user watching the number decide whether to keep going needs it to move.
     """
+    with _usage_lock:
+        _note_usage_locked(response)
+
+
+def _note_usage_locked(response) -> None:
     global _tokens_used
-    row = _bucket(_usage_agent)
+    agent = current_usage_agent()
+    row = _bucket(agent)
     row["calls"] += 1
     usage = getattr(response, "usage", None)
     total = getattr(usage, "total_tokens", None)
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
-        _last_call_tokens[_usage_agent or UNATTRIBUTED] = int(total)
+        _last_call_tokens[agent or UNATTRIBUTED] = int(total)
         return
     try:                       # ~4 chars per token is the usual rough ratio
         text = response.choices[0].message.content or ""
@@ -4487,11 +4510,10 @@ def message_text(response, model: str) -> str:
 
 
 #: The standing instructions of the agent whose call is being made, set by
-#: `static_prefix` around one agent call. A module global for `usage_scope`'s
-#: reason: the pipeline runs one agent at a time on one worker thread. Read by
-#: `chat_messages` on the CALLING thread, before the request is handed to
-#: `call_interruptibly`'s worker, so the worker never needs to see it.
-_static_prefix = ""
+#: `static_prefix` around one agent call lives on `_tls` (thread-local) for
+#: `usage_scope`'s reason. Read by `chat_messages` on the CALLING thread,
+#: before the request is handed to `call_interruptibly`'s worker, so that
+#: worker never needs to see it.
 
 
 class static_prefix:
@@ -4512,20 +4534,18 @@ class static_prefix:
         self.text = text or ""
 
     def __enter__(self):
-        global _static_prefix
-        self._previous = _static_prefix
-        _static_prefix = self.text
+        self._previous = current_static_prefix()
+        _tls.static_prefix = self.text
         return self
 
     def __exit__(self, *exc):
-        global _static_prefix
-        _static_prefix = self._previous
+        _tls.static_prefix = self._previous
         return False
 
 
 def current_static_prefix() -> str:
     """The `static_prefix` in force, or "" outside one."""
-    return _static_prefix
+    return getattr(_tls, "static_prefix", "")
 
 
 def _split_static(content, prefix: str):
@@ -4562,7 +4582,7 @@ def chat_messages(content, system: str | None = None) -> list[dict]:
     identical from one call of an agent to the next, which is the whole point.
     """
     if system is None:
-        system, content = _split_static(content, _static_prefix)
+        system, content = _split_static(content, current_static_prefix())
     messages = []
     if NO_THINK:
         messages.append({"role": "system", "content": NO_THINK_TURN})

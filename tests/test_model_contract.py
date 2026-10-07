@@ -268,7 +268,7 @@ check("an explicit system= is honoured by chat_messages",
       llm.chat_messages("u", system="S")[-2:]
       == [{"role": "system", "content": "S"}, {"role": "user", "content": "u"}])
 check("outside an agent call nothing is split (the prefix is restored)",
-      llm._static_prefix == "")
+      llm.current_static_prefix() == "")
 
 section("two tool calls in one reply — the shape that killed a run")
 # Observed: "geometryAgent output was not valid JSON: Extra data: line 1
