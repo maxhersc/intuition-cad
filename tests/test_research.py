@@ -1119,6 +1119,7 @@ _PLAN_JSON = {
     "design_intent": {"archetype": "Tape dispenser", "stance": "upright",
                       "key_move": "one cantilevered arm",
                       "signature": "a 3 mm thumb notch at the blade",
+                      "function": {"mode": "none", "holds": "none"},
                       "finishing": "R1 all round",
                       "envelope_mm": {"width": 90, "depth": 40, "height": 90}},
     "parameters": [{"name": "core_dia", "value_mm": 25.4, "description": "roll core"}],

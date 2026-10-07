@@ -948,6 +948,7 @@ def _loop_plan(width):
             "signature": f"A {_S:g} mm wide flat turned into the outside of the "
                          f"rim, so the lip reads as a band.",
             "finishing": "R2 on the rim, R1.5 at the handle junctions.",
+            "function": {"mode": "none", "holds": "none"},
             "envelope_mm": {"width": width, "depth": _DIA, "height": _H},
         },
         "parameters": [

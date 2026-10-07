@@ -121,6 +121,7 @@ MUG_PLAN = {
         "key_move": "one unbroken taper from rim to foot",
         "finishing": "R1 on the rim, a 1 mm chamfer under the foot",
         "signature": "a rim rolled to R1 so the lip drinks clean",
+        "function": {"mode": "none", "holds": "none"},
         "envelope_mm": {"width": 129, "depth": 85, "height": 95},
     },
     "parameters": [{"name": "body_dia", "value_mm": 85},

@@ -945,6 +945,298 @@ def _signature_findings(intent: dict, plan: dict) -> list[Finding]:
         blocking=True)]
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# design_intent.function — does the part DO its job, argued in directions
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Every other measured rule here sizes a form: a space, a wall, a member, a
+# proportion. None asks what the part is FOR, so a plan could satisfy all of
+# them and be an object that does not work — a holder with both ends open and
+# nothing to keep its contents in is a correctly proportioned, correctly walled,
+# correctly finished slot. `fusion_selftest`-style execution cannot see it
+# either: the bodies, the genus, the footprint and the envelope read the same
+# for a pocket that holds a thing and a tunnel that lets it fall through.
+#
+# So the plan is made to ARGUE it, in the one vocabulary a part has that does
+# not depend on what it is: directions. An article can only leave a part in six
+# ways, ±X ±Y ±Z of the part's own axes. A part that holds something has to
+# close every one of them but at most one, and the one left open has to be
+# either straight up (gravity keeps the article in) or carry something that
+# stops it leaving when the part is tilted or knocked. That is arithmetic over
+# what the planner DECLARED, so it can be certain — it never guesses what an
+# object is — and it is deliberately not worded for any one object.
+#
+# WHAT IT CANNOT DO, and the limit is stated rather than hidden: a planner that
+# declares `mode: none` for a part that holds something walks straight past it.
+# The declaration is checked for consistency with itself and nothing else; the
+# reviewer is told to check the mode against the brief (DESIGN_DEFECTS, D3),
+# and that part is a judgement.
+
+FUNCTION_MODES = ("encloses", "supports", "none")
+
+_DIRECTION = re.compile(r"(?<![A-Za-z0-9])([+\-−–—])\s?([XYZxyz])(?![A-Za-z0-9])")
+#: Words that stand for the four lateral directions at once. A revolved vessel
+#: has one wall that is all of ±X ±Y, and a plan has to be able to say so.
+_LATERAL = re.compile(
+    r"\b(?:sides?|lateral|radial(?:ly)?|around|perimeter|circumference)\b", re.I)
+_ALL_DIRECTIONS = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
+_OPPOSITE = {"+X": "-X", "-X": "+X", "+Y": "-Y", "-Y": "+Y",
+             "+Z": "-Z", "-Z": "+Z"}
+_ANY_DOWN = re.compile(
+    r"^\s*(?:any|anything|varies|variable|none|n/?a|not\s+fixed|carried|worn|"
+    r"hand-?held|mounted|whichever)\b", re.I)
+
+
+def _directions(text, lateral: bool = False) -> set[str]:
+    """The ±X ±Y ±Z tokens in *text*.
+
+    *lateral* also reads "sides", "wall all around" and the like as the four
+    lateral directions. Only for the keys of `closed_by`, where a revolved
+    vessel's one wall has to be sayable in a word: in `access` a stray "the
+    open side" would otherwise name four directions at once.
+    """
+    raw = str(text or "")
+    found = {("-" if m.group(1) != "+" else "+") + m.group(2).upper()
+             for m in _DIRECTION.finditer(raw)}
+    if lateral and _LATERAL.search(raw):
+        found |= {"+X", "-X", "+Y", "-Y"}
+    return found
+
+
+#: A field that says "nothing" in the planner's own way: "none", "none — gravity
+#: holds it", "n/a", "no". Anchored at the start, because what follows is the
+#: planner explaining why, which is not a retainer. `_ABDICATION` is the wrong
+#: tool here: it wants the word to be followed by a terminator, and "none —
+#: gravity holds it" is exactly the sentence this has to recognise.
+_NOTHING_HELD = re.compile(
+    r"^\s*(?:none|nothing|nil|n/?a|no\b|not\s+applicable|[-—–]+\s*$)", re.I)
+
+
+def _through_axis(raw) -> str | None:
+    m = re.match(r"^\s*([XYZxyz])\b", str(raw or ""))
+    return m.group(1).upper() if m else None
+
+
+def _function_findings(intent: dict, plan: dict) -> list[Finding]:
+    """Check what the part says it holds against how it says it holds it.
+
+    ONE FINDING PER KIND OF PROBLEM, never a pile, and the structural ones come
+    first and stop the rest: a field that cannot be read has no direction to
+    reason about, and reporting its downstream symptoms as well would bury the
+    fix under them — the rule `_signature_findings` already follows.
+
+    Blocking throughout, on `_signature_findings`' footing: every one of these is
+    the plan contradicting ITS OWN declaration, or declining to make it, and
+    neither is a matter of taste. What keeps it from reporting a fault in a
+    correct plan is that it judges only what was declared and never infers an
+    object's purpose: a mug, a hook, a coaster and a cable clip each have a
+    declaration that passes.
+    """
+    raw = intent.get("function")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return [Finding(
+            "D3",
+            "design_intent.function is missing. It is where the plan says what "
+            "the part HOLDS and how: every other field describes the form, and "
+            "a form can be correct on every number and still not do its job — a "
+            "holder open at both ends passes every measured check there is. "
+            "State `holds` (the article, or none), `mode` (encloses | supports | "
+            "none), and for a part that holds something `access`, `down` and "
+            "`closed_by`, as the output protocol shows.",
+            blocking=True)]
+    if not isinstance(raw, dict):
+        return [Finding(
+            "D3",
+            f"design_intent.function is {type(raw).__name__}, not an object. "
+            f"It has to be a JSON object with holds, mode, access, down, "
+            f"closed_by and retainer, as the output protocol shows it — in "
+            f"this shape none of it can be checked.",
+            blocking=True)]
+
+    fn = raw
+    mode = str(fn.get("mode") or "").strip().lower()
+    holds = str(fn.get("holds") or "").strip()
+    nothing = (not holds) or bool(_NOTHING_HELD.match(holds))
+
+    if mode not in FUNCTION_MODES:
+        return [Finding(
+            "D3",
+            f"design_intent.function.mode is {mode!r}. It has to be exactly one "
+            f"of: encloses (the article sits INSIDE a slot, pocket, sleeve, "
+            f"case or cavity), supports (it rests ON or hangs FROM the part — a "
+            f"shelf, stand, hook, tray), or none (the part holds nothing).",
+            blocking=True)]
+    if mode == "none":
+        if not nothing:
+            return [Finding(
+                "D3",
+                f"design_intent.function says the part holds {holds!r} and its "
+                f"mode is none. Those cannot both be true: a part that holds an "
+                f"article is `encloses` or `supports`, and has to say how it "
+                f"keeps it.",
+                blocking=True)]
+        return []
+    if nothing:
+        return [Finding(
+            "D3",
+            f"design_intent.function.mode is {mode} and `holds` names no "
+            f"article ({holds or 'empty'!r}). Name what it holds, with its size "
+            f"— the article's own dimensions are what the part is sized from — "
+            f"or set the mode to none.",
+            blocking=True)]
+
+    problems: list[str] = []
+    down_raw = str(fn.get("down") or "").strip()
+    down_set = _directions(down_raw)
+    down = next(iter(down_set)) if len(down_set) == 1 else None
+    down_any = down is None and bool(_ANY_DOWN.match(down_raw))
+    if down is None and not down_any:
+        problems.append(
+            f"`down` is {down_raw!r}: say which way gravity pulls while the part "
+            f"is in use as one direction of the part's own axes (-Z for a part "
+            f"that stands on a table), or 'any' for a part that is carried, "
+            f"worn or mounted at an angle")
+
+    closed: set[str] = set()
+    closed_by = fn.get("closed_by")
+    if not isinstance(closed_by, dict):
+        problems.append(
+            "`closed_by` has to be an object mapping directions to what closes "
+            "them, e.g. {\"-Z\": \"floor, step 2\", \"sides\": \"wall, step 2\"}")
+        closed_by = {}
+    else:
+        for key, what in closed_by.items():
+            closed |= _directions(key, lateral=True) | _directions(what)
+
+    access_set = _directions(fn.get("access"))
+    access = next(iter(access_set)) if len(access_set) == 1 else None
+    if mode == "encloses" and access is None:
+        problems.append(
+            f"`access` is {str(fn.get('access'))!r}: an enclosing part has ONE "
+            f"direction the article goes in and out, named as ±X, ±Y or ±Z of "
+            f"the part's own axes")
+    if problems:
+        return [Finding("D3", "design_intent.function cannot be checked: "
+                        + "; ".join(problems) + ".", blocking=True)]
+
+    findings: list[Finding] = []
+    exempt: set[str] = set()
+    if mode == "encloses":
+        axis = _through_axis(fn.get("through"))
+        if axis:
+            exempt = {f"+{axis}", f"-{axis}"}
+        if access in closed:
+            findings.append(Finding(
+                "D3",
+                f"design_intent.function lists {access} as the article's access "
+                f"AND as closed. It cannot be both: the access is the one way "
+                f"left open, and `closed_by` is for every other direction.",
+                blocking=True))
+        open_ = [d for d in _ALL_DIRECTIONS
+                 if d not in closed and d != access and d not in exempt]
+        if open_:
+            findings.append(Finding(
+                "D3",
+                f"As planned, the {holds} can leave by {len(open_)} direction"
+                f"{'s' if len(open_) != 1 else ''} the plan never closes "
+                f"({', '.join(open_)}) as well as by its access, {access}. A "
+                f"part that holds something is open in ONE direction and closed "
+                f"in the rest: every direction named here needs a wall, a floor, "
+                f"a lip or a stop that actually stops it, listed under "
+                f"`closed_by` and built by a step. If the article is longer "
+                f"than the part and runs through it (a cable, a pipe, a rod), "
+                f"name that axis in `through` instead.",
+                blocking=True))
+    else:                                          # supports
+        if down is not None and down not in closed:
+            findings.append(Finding(
+                "D3",
+                f"The plan says gravity pulls the {holds} toward {down} and "
+                f"names nothing on that side holding it up. Something has to "
+                f"be under it: list the surface, ledge or hook in `closed_by` "
+                f"under {down} and build it in a step.",
+                blocking=True))
+
+    # Whether the one open way needs something to keep the article in. Straight
+    # up is held by gravity alone; every other opening — sideways, down, or any
+    # direction at all for a part nobody knows the orientation of — lets the
+    # article slide out the first time the part is tilted or knocked. A part
+    # that only SUPPORTS is held by what is under it when its orientation is
+    # known, so it needs a retainer only when it is not.
+    if mode == "encloses":
+        needs_retainer = down is None or access != _OPPOSITE.get(down)
+    else:
+        needs_retainer = down is None
+    if needs_retainer:
+        retainer = str(fn.get("retainer") or "").strip()
+        why = ("the part's orientation is not fixed, so nothing keeps the "
+               "article in" if down is None else
+               "its opening does not face straight up, so gravity does not "
+               "keep the article in")
+        if not retainer or _NOTHING_HELD.match(retainer):
+            findings.append(Finding(
+                "D3",
+                f"design_intent.function has no retainer, and {why}: the {holds} "
+                f"slides out when the part is tilted, knocked, or carried. Name "
+                f"what stops it — a detent bump, a lip or snap hook that closes "
+                f"over it, a friction fit sized by an interference, a latch, a "
+                f"magnet, a closing lid — with its size, and build it in a "
+                f"step. (An opening that faces straight up needs none; this "
+                f"one does.)",
+                blocking=True))
+        elif not _HAS_NUMBER.search(retainer):
+            findings.append(Finding(
+                "D3",
+                f"design_intent.function.retainer carries no number: "
+                f"{retainer!r}. A retainer is a feature with a size on it — "
+                f"'a friction fit' is a wish, 'a 0.15 mm interference on the "
+                f"slot walls' or 'a 0.4 mm detent bump at 1 mm from the mouth' "
+                f"is something that can be built and measured. State it.",
+                blocking=True))
+        else:
+            build_text = "\n".join([_steps_text(plan),
+                                    json.dumps((plan or {}).get("parameters"),
+                                               default=str)])
+            promised = _content_words(retainer)
+            built = _content_words(build_text)
+            shares = bool(promised and built and _shares_a_word(promised, built))
+            if not shares and not (_numbers(retainer) & _numbers(build_text)):
+                findings.append(Finding(
+                    "D3",
+                    f"design_intent.function.retainer promises {retainer!r}, "
+                    f"and this plan builds no part of it: not one word of that "
+                    f"sentence and not one of its numbers appears in any step "
+                    f"or parameter. The steps are what gets built, so as "
+                    f"written nothing keeps the {holds} in. Add the step that "
+                    f"makes it, stating its dimensions, or name a retainer you "
+                    f"are going to build.",
+                    blocking=True))
+
+    # What closes each direction has to be BUILT. Advisory: these entries are
+    # mostly the base solid's own walls and floor, which a plan states in
+    # whatever words it likes ("shell", "outer skin"), so a vocabulary miss here
+    # is far likelier than a missing wall.
+    build_text = "\n".join([_steps_text(plan),
+                            json.dumps((plan or {}).get("parameters"),
+                                       default=str)])
+    built = _content_words(build_text)
+    unbuilt = []
+    for key, what in closed_by.items():
+        promised = _content_words(what)
+        if (promised and built and not _shares_a_word(promised, built)
+                and not (_numbers(what) & _numbers(build_text))):
+            unbuilt.append(f"{key}: {what}")
+    if unbuilt:
+        findings.append(Finding(
+            "D3",
+            "design_intent.function says these directions are closed by "
+            "features no step or parameter mentions: " + "; ".join(unbuilt)
+            + ". If a step builds one under another name, ignore this; if "
+              "not, the article is not held there.",
+            blocking=False))
+    return findings
+
+
 def _meant_to_stand(fam: Family | None, intent: dict) -> bool:
     if fam is not None:
         return fam.stands
@@ -990,6 +1282,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     if well_formed:
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
+        findings += _function_findings(intent, plan or {})
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
