@@ -77,7 +77,7 @@ with llm.usage_scope("geometryAgent"):
         llm.note_usage(FakeResponse(500))
 check("a nested (repair) call bills the agent being repaired",
       llm.usage_by_agent()["geometryAgent"]["calls"] == 3)
-check("the scope is restored after nesting", llm._usage_agent == "")
+check("the scope is restored after nesting", llm.current_usage_agent() == "")
 
 # A call from llm.py's own single-agent loop, or from model_bench, has no
 # scope. It is filed under a name rather than dropped: a table that silently
@@ -97,7 +97,7 @@ except llm.PipelineError:
 check("a call that RAISED still records the seconds it burned",
       "critiqueAgent" in llm.usage_by_agent(),
       "a 504 after ten minutes is the exact case this table exists for")
-check("a raised call leaves the scope restored", llm._usage_agent == "")
+check("a raised call leaves the scope restored", llm.current_usage_agent() == "")
 
 # A provider that omits `usage` must still move the counters — a footer stuck
 # at zero for a whole run is worse than an approximate one.
@@ -310,8 +310,9 @@ import json
 from pathlib import Path
 
 BUILDER_PROMPTS: list[str] = []
-DECISIONS = ([{"thought": "base body", "tool": "run_script",
-               "script": f"print({i})\nroot.sketches.add(root.xYConstructionPlane)"}
+DECISIONS = ([{"thought": "base body", "tool": "run_action",
+               "action": "user_parameters",
+               "args": {"names": f"w{i}", "values_mm": f"{10 + i}"}}
               for i in range(12)]
              + [{"thought": "look", "tool": "get_state"},
                 {"thought": "finished", "tool": "done", "summary": "built"}])
@@ -324,8 +325,12 @@ BUILD_STATE = {"design_name": "T",
                "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
 
 
+BUILDER_PREFIXES = []
+
+
 def fake_vision(prompt, image_path=None, text_model=None):
     BUILDER_PROMPTS.append(prompt)
+    BUILDER_PREFIXES.append(llm.current_static_prefix())
     i = min(_cursor["i"], len(DECISIONS) - 1)
     _cursor["i"] += 1
     llm.note_usage(FakeResponse(1000))      # what a real call does on the way back
@@ -372,9 +377,29 @@ check("the real builder prompt compacts its history",
       "line(s), elided" in late,
       "the call site must use format_history, not an inline join")
 check("the real builder prompt still shows recent scripts in full",
-      "root.sketches.add" in late)
+      "design.userParameters.itemByName" in late)
 check("the real builder prompt still carries the live state",
       "MugBody" in late)
+
+# Prompt caching: the builder's catalog-spliced sheet is the cacheable system
+# prefix, held identically across every call of the build, and every prompt
+# opens with it — so `chat_messages` splits it off into its own system message.
+check("every real builder call holds the same non-empty static prefix",
+      BUILDER_PREFIXES and BUILDER_PREFIXES[0]
+      and len(set(BUILDER_PREFIXES)) == 1,
+      "run_builder must wrap its call in llm.static_prefix(standing)")
+check("  ...and every builder prompt opens with it, so it is split off",
+      all(p.startswith(BUILDER_PREFIXES[0]) for p in BUILDER_PROMPTS))
+check("  ...and the prefix carries no run state",
+      "STEPS SO FAR" not in (BUILDER_PREFIXES[0] or "")
+      and "YOUR NEXT TOOL CALL" not in (BUILDER_PREFIXES[0] or ""))
+with llm.static_prefix(BUILDER_PREFIXES[0]):
+    _msgs = llm.chat_messages(BUILDER_PROMPTS[-1])
+check("  ...and chat_messages puts the state in the user message only",
+      _msgs[-2]["role"] == "system"
+      and "YOUR NEXT TOOL CALL" in _msgs[-1]["content"]
+      and "STEPS SO FAR" in _msgs[-1]["content"]
+      and "YOUR NEXT TOOL CALL" not in _msgs[-2]["content"])
 
 check("a get_state that changed nothing is recorded as unchanged",
       any("UNCHANGED" in p for p in BUILDER_PROMPTS),
@@ -400,4 +425,4 @@ check("summary.txt still carries how the run ended",
       "ended:  done" in written,
       "the new section must not displace what was already there")
 
-raise SystemExit(report(min_checks=48))
+raise SystemExit(report(min_checks=52))

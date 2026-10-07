@@ -507,8 +507,9 @@ BUILDER_PROMPTS: list[str] = []
 
 def builder_vision(prompt, image_path=None, text_model=None):
     BUILDER_PROMPTS.append(prompt)
-    return _json.dumps({"thought": "t", "tool": "run_script",
-                        "script": "root.sketches.add(root.xYConstructionPlane)"})
+    return _json.dumps({"thought": "t", "tool": "run_action",
+                        "action": "user_parameters",
+                        "args": {"names": "w", "values_mm": "10"}})
 
 
 def builder_script(script):

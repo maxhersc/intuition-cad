@@ -368,7 +368,8 @@ llm.create_run_log_dir = lambda brief: Path(tempfile.mkdtemp(prefix="conv_"))
 ASKED: list[str] = []
 pipeline.ask_user = lambda q: (ASKED.append(q), "accept")[1]
 
-BUILDER = [{"thought": "b", "tool": "run_script", "script": "print('x')"},
+BUILDER = [{"thought": "b", "tool": "run_action", "action": "user_parameters",
+            "args": {"names": "w", "values_mm": "10"}},
            {"thought": "d", "tool": "done", "summary": "built"}]
 
 
@@ -410,11 +411,21 @@ def run_review(reviews):
     EVENTS.clear()
     BUILT["n"] = 0
     pipeline.get_agent_decision = by_agent
+    # These fixtures test the CONVERGENCE logic over several rounds, so they
+    # need the loop open: opinion-only issues would otherwise be accepted by
+    # the rebuild gate (`_rebuild_warranted`), and the shipped cap of 2 allows
+    # a single rebuild, which is too few to tell "same issue twice" apart.
+    saved_gate = pipeline._rebuild_warranted
+    saved_cap = pipeline.MAX_REVIEW_ITERATIONS
+    pipeline._rebuild_warranted = lambda ctx, issues: True
+    pipeline.MAX_REVIEW_ITERATIONS = 5
     try:
         pipeline.build_and_review("geometryAgent", review_ctx(), "geometry",
                                   lambda *a, **k: None)
     finally:
         pipeline.get_agent_decision = fake_decision
+        pipeline._rebuild_warranted = saved_gate
+        pipeline.MAX_REVIEW_ITERATIONS = saved_cap
 
 
 REVIEWS: list = []
@@ -525,9 +536,15 @@ REVIEWS = [verdict(I1), verdict(ok=True)]
 CALLS.clear()
 BUILT["n"] = 0
 pipeline.get_agent_decision = by_agent_recording
-pipeline.build_and_review("geometryAgent", review_ctx(), "geometry",
-                          lambda *a, **k: None)
-pipeline.get_agent_decision = fake_decision
+_gate, _cap = pipeline._rebuild_warranted, pipeline.MAX_REVIEW_ITERATIONS
+pipeline._rebuild_warranted = lambda ctx, issues: True    # see run_review
+pipeline.MAX_REVIEW_ITERATIONS = 5
+try:
+    pipeline.build_and_review("geometryAgent", review_ctx(), "geometry",
+                              lambda *a, **k: None)
+finally:
+    pipeline.get_agent_decision = fake_decision
+    pipeline._rebuild_warranted, pipeline.MAX_REVIEW_ITERATIONS = _gate, _cap
 check("the first review is told nothing about earlier passes",
       "RE-REVIEW" not in PROMPTS_A[0])
 check("a re-review is told what was raised, and that new ones are not acted on",

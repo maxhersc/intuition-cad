@@ -449,19 +449,18 @@ def planner_view() -> str:
              "design gate checks the action exists before anything is built, "
              "so a step that cannot be performed is caught without spending a "
              "build step on it. The builder is sent the full slot detail for "
-             "the actions you name and a single line for the rest, and the "
-             "worked recipes for operations it will no longer hand-write are "
-             "dropped — a fully marked plan is about a quarter smaller than "
-             "the same plan in prose. And CONSECUTIVE marked steps are run "
+             "the actions you name and a single line for the rest — a plan "
+             "that marks its handful of actions sends the builder about half "
+             "the prompt the same plan sends in prose. And CONSECUTIVE marked steps are run "
              "TOGETHER in one model call instead of one call each; a model "
              "call is the slowest thing in this system by two orders of "
              "magnitude, and it is what these runs actually run out of. So "
              "mark every step the catalog covers, and keep marked steps that "
              "belong together next to each other in the plan.",
-             "An operation that is NOT on this list can still be built — the "
-             "builder writes the Fusion code itself. Do not invent an action "
-             "name for it; write the step in plain prose and leave the "
-             "brackets off.", ""]
+             "An operation that is NOT on this list cannot be built: the "
+             "builder runs these actions and writes no Fusion code, so a step "
+             "none of them covers is sent back to you. Do not invent an action "
+             "name for it; reach the form with the actions listed.", ""]
     for action in available():
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.planner_note:
@@ -615,9 +614,9 @@ def reviewer_view() -> str:
         "asked for [translate], [cylinder], [extrude_cylinder] and [join], and "
         "none of them exists; the planner followed the advice and the plan was "
         "then refused for naming an action that is not real. If a step needs an "
-        "operation this list does not cover, say so in plain words and leave "
-        "the brackets off — a step in prose is built by hand and is NOT a "
-        "defect.",
+        "operation this list does not cover, say so in plain words: the builder "
+        "runs only these actions, so the plan has to reach that form with "
+        "the ones listed.",
         "",
         "DO NOT ASK FOR SOMETHING AN ACTION ALREADY DOES. The `already "
         "applies` line under an action is what it fills in for itself when the "

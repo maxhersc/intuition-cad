@@ -199,6 +199,24 @@ above say it has to be before a real run can judge. That is what then happened:
 the ledger rows at the top of this section are of a configuration that needed
 this switch to exist, and the default now includes it.
 
+**The agent's standing instructions go in their own SYSTEM message, ahead of
+the user turn, so they can be cached.** Every stage builds one prompt string
+that opens with `_instructions(agent)` (the builder: its catalog-spliced
+sheet), and that prefix was the bulk of every call — sent as part of one user
+message, it differed from the next call's by everything after it, so no
+OpenAI-compatible prefix cache or Ollama KV cache could reuse it.
+`get_agent_decision` now wraps the call in `llm.static_prefix(...)`, and
+`chat_messages` splits a prompt that opens with that prefix into `[NO_THINK
+turn] + [system: instructions] + [user: the rest]` — every byte before the user
+turn identical across one agent's calls. The split happens at the last moment
+so no signature in between changed (tests that fake `call_vision_model` still
+read the whole prompt); a prompt not opening with the prefix (the repair pass,
+a bench probe) is sent exactly as before; `system=` on `chat_messages` /
+`call_text_model` states it explicitly. Nothing run-specific — state, step
+counts, the clock — may ever go in the prefix. `test_model_contract` drives the
+real `get_agent_decision` twice with different state and requires an identical
+system prefix and the state only in the user message.
+
 **First `--design` run, 2026-07-28, `meta/llama-3.3-70b-instruct` (the
 configured default for both roles):**
 
@@ -305,7 +323,7 @@ logged run has reached — past the build, through `analysisAgent` and
 **27 and 26 minutes for ONE call each**, and both emitted `Vision model
 unavailable — reviewing from state only`. That is not a slow model, it is the
 signature of a call exhausting the client's whole retry budget before giving
-up: `llm.py` builds the client with `max_retries=4, timeout=300.0`, so five
+up: `llm.py` then built the client with `max_retries=4, timeout=300.0`, so five
 attempts × five minutes is **25 minutes of ceiling** on one failing vision
 call, after which `call_vision_model` degrades to the fast text path and the
 run continues as though nothing happened. Nearly half that run's 117-minute
@@ -445,6 +463,47 @@ Five things are load-bearing, and every one of them fails
 
 `AI_CAD_MAX_RUN_SECONDS=0` removes the ceiling; `AI_CAD_MAX_RUN_TOKENS` and
 `AI_CAD_MAX_RUN_CALLS` add the other two.
+
+### Two pairs of model calls now overlap, because they never needed each other
+
+A run used to make every model call one after another, and two of those pairs
+do not depend on each other. Both now run at the same time.
+
+- **Research beside requirements.** This happens only when the brief's ONLY
+  trigger is an object the knowledge has no entry for. A link, a named product
+  or a direct question still researches first and in line: those facts are
+  what the spec is written from, and a linked page can supply the reference
+  photo requirements is shown. `_join_research` takes the result before the
+  plan, so the plan and every later stage see the verified facts. Requirements
+  does not see them, and did not need to, since it fills sizes from the family
+  tables either way.
+- **Materials planning beside the geometry review.** `build_and_review` asks
+  for the materials plan on a worker as soon as a geometry build ends. The
+  prompt is composed on the main thread from a fresh state read, so the worker
+  never touches the bridge. `stage_materials_planning` uses the answer only
+  when the prompt it would send is byte-identical. A rebuild changes the state,
+  so a stale answer is discarded and asked again. That costs one extra call,
+  and only on a run that rebuilt.
+
+What makes it safe:
+
+- The usage scope and the static prefix are thread-local in `llm`, and the
+  usage table is locked, so each worker call is metered to its own agent.
+- The budget check still runs before every call. A worker's events and log
+  entries are buffered and replayed on the main thread when its result is
+  taken.
+- `ask_user` is serialised by a lock and flushes the worker's buffered events
+  first.
+- `_Background.result()` re-raises what the worker raised, so a
+  `PipelineCancelled` or `BudgetExhausted` stops the run exactly as it would in
+  line. While it waits it still polls `/stop`.
+- A run that ends with a worker unused abandons it, so nothing it buffered is
+  shown.
+
+`test_pipeline_flow` drives the real `_run_stages` and `build_and_review`
+with fakes that each block on an Event the other sets. Reverting either half
+of the parallelism fails the overlap check. Swallowing the stop in the
+prefetch fails the propagation check.
 
 ### And the two kinds of budget still did not know about each other
 

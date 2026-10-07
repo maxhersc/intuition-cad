@@ -14,7 +14,7 @@ pipeline they were written for:
       -> requirementsAgent       (brief  -> spec)          [may pause]
       -> designPlannerAgent      (spec   -> plan)          [may pause]
       -> designReviewAgent       (plan   -> design gate)   [replan loop]
-      -> geometryAgent           (plan   -> Fusion build)  [run_script loop]
+      -> geometryAgent           (plan   -> Fusion build)  [catalog-action loop]
       -> GEOMETRY REVIEW LOOP     analysisAgent -> critiqueAgent -> rebuild
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
       -> materialsAgent          (material -> Fusion build)[run_script loop]
@@ -81,6 +81,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -159,7 +160,7 @@ def model_for(agent_name: str) -> str:
 
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
-MAX_BUILDER_STEPS      = 60   # run_script/get_state calls per build attempt
+MAX_BUILDER_STEPS      = 60   # build/get_state calls per build attempt
 # ...and per PHASE, across the first build and every rebuild the review loop
 # asks for. Without this the cap above bounded nothing that matters: each
 # rebuild started a fresh builder with a fresh cap, so a geometry phase could
@@ -180,7 +181,7 @@ MAX_BUILDER_STEPS      = 60   # run_script/get_state calls per build attempt
 # no longer describes. 90 keeps the SAME ratio the 40/60 pair had — a full
 # first build plus a half-length remedial pass — scaled to the new floor.
 MAX_PHASE_BUILDER_STEPS = 90
-MAX_REVIEW_ITERATIONS  = 5    # analysis passes per review loop before escalating
+MAX_REVIEW_ITERATIONS  = 2    # analysis passes per review loop before escalating
 MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # fetch/search turns the researcher gets before the harness takes what it has.
@@ -340,9 +341,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
         "run_actions":    {"actions": list},
-        "run_script":     {"script": str},
         "get_state":      {},
-        "lookup_api":     {"query": str},
         "unknown_action": {"action": str, "why": str},
         "done":           {},
         "pause":          {"question": str},
@@ -400,7 +399,6 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     # says "nothing here wants a number yet, but the asymmetry is the kind
     # that gets noticed only after it ships". `True` is not step 1.
     "geometryAgent":     {"done": {"summary": str},
-                          "run_script": {"plan_step": int},
                           "run_action": {"plan_step": int},
                           "run_actions": {"plan_step": int}},
     "materialsAgent":    {"done": {"summary": str}},
@@ -502,6 +500,17 @@ class PipelineContext:
     # `research.verify`. None when the stage never ran, which is the ordinary
     # case: a generic brief has nothing to look up.
     research: Research | None = None
+    #: A research pass running beside requirements (`stage_research`'s
+    #: background path), taken by `_join_research` before the plan.
+    research_bg: object = field(default=None, repr=False, compare=False)
+    #: The materials plan asked for in the background while the geometry is
+    #: reviewed, as (prompt, `_Background`). Used only when the prompt it was
+    #: asked with is still the prompt; a rebuild changes the geometry state,
+    #: so a stale one is discarded and asked again.
+    materials_prefetch: object = field(default=None, repr=False, compare=False)
+    #: Whether `build_and_review` may start that prefetch. Only a full run
+    #: (`run_pipeline`) goes on to plan materials, so only it sets this.
+    prefetch_materials: bool = False
     #: Every targeted research request a stage made this run, as
     #: (question, outcome). RECORDED EVEN WHEN NOTHING CAME BACK, and that is
     #: the half that matters: a stage whose request found nothing sees only an
@@ -651,10 +660,11 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": data_url}},
             ]
+            messages = llm.chat_messages(content)
             def _do_call():
                 return llm._get_client().chat.completions.create(
                     model=llm.VISION_MODEL,
-                    messages=llm.chat_messages(content),
+                    messages=messages,
                 )
             response = llm.call_interruptibly(_do_call)
             # Same diagnosis as the text path: an empty reply here is usually a
@@ -1150,9 +1160,20 @@ def get_agent_decision(
     It is also where the run budget is enforced, for the same reason: this is
     the one funnel every agent call in this file passes through, so a ceiling
     checked here cannot be walked around by a stage that forgot about it.
+
+    The agent's standing instructions, as they open *prompt*, are put in
+    force with `llm.static_prefix`, so `chat_messages` sends them as a system
+    message and the rest as the user turn: a byte-identical prefix, cacheable
+    across this agent's calls. That is `_instructions(agent_name)`, unless the
+    caller already holds a prefix *prompt* opens with (the builder, whose sheet
+    has the catalog spliced in). It must never carry run state.
     """
+    _raise_if_abandoned()
     _check_budget(agent_name)
-    with llm.usage_scope(agent_name):
+    outer = llm.current_static_prefix()
+    standing = (outer if outer and prompt.startswith(outer)
+                else _standing_text(agent_name))
+    with llm.usage_scope(agent_name), llm.static_prefix(standing):
         raw = call_vision_model(prompt, image_path,
                                 text_model=model_for(agent_name))
 
@@ -1191,13 +1212,129 @@ def set_ask_handler(fn) -> None:
     _ask_handler = fn
 
 
-def emit(kind: str, **data) -> None:
-    """Send a structured event to the registered sink, if any."""
+#: One event at a time reaches the sink. Some agent calls now run on a
+#: background thread (see `_Background`), and a front end's sink is not written
+#: to be re-entered: the TUI appends to a transcript and the bridge writes a
+#: line of JSON, and two writers interleaved there corrupt the line.
+_emit_lock = threading.Lock()
+
+#: One question on screen at a time. There is exactly one input box, and two
+#: threads blocked on it would race for whichever answer arrived first.
+_ask_lock = threading.Lock()
+
+#: Per-thread: the `_Background` task this thread is running, if any. Its
+#: events are BUFFERED rather than sent, and replayed on the main thread when
+#: the result is taken, because the front ends draw one stage row at a time off
+#: `stage` events: a worker's "source fetched" arriving in the middle of the
+#: Requirements row would be drawn as part of it.
+_bg_local = threading.local()
+
+
+def _send(event: dict) -> None:
     if _event_sink is not None:
+        with _emit_lock:
+            try:
+                _event_sink(event)
+            except Exception:  # noqa: BLE001 — UI plumbing must never break the run
+                pass
+
+
+def emit(kind: str, _now: bool = False, **data) -> None:
+    """Send a structured event to the registered sink, if any.
+
+    On a `_Background` worker the event is held until the main thread takes
+    the worker's result (`_Background.replay`), unless *_now*: a question the
+    user has to answer cannot wait for that.
+    """
+    task = getattr(_bg_local, "task", None)
+    if task is not None and not _now:
+        task.events.append({"kind": kind, **data})
+        return
+    _send({"kind": kind, **data})
+
+
+#: Two workers at most: the only background tasks are the research pass beside
+#: requirements and the materials plan beside the geometry review, and they
+#: never overlap each other.
+_bg_pool = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="athena-bg")
+
+
+def _raise_if_abandoned() -> None:
+    """Stop a background task whose run has moved on without it."""
+    task = getattr(_bg_local, "task", None)
+    if task is not None and task.abandoned:
+        raise PipelineCancelled("background task abandoned by its run")
+
+
+class _Background:
+    """Run *fn(log)* on a worker thread while the main thread carries on.
+
+    Everything that makes this safe is in what the worker is NOT allowed to
+    do. It never touches the Fusion bridge, which is one request file and one
+    response file. Its events and its run-log entries are buffered and replayed
+    on the main thread, in order, at the point its result is used. Its model
+    calls go through `get_agent_decision` like any other, so the budget check,
+    the usage scope and the static prefix are its own (all three are
+    thread-local or locked in `llm`). If it has to ask the user, `ask_user`
+    takes `_ask_lock` and flushes what the worker has buffered first, so the
+    question arrives with its context.
+
+    `result()` re-raises whatever the worker raised, so a PipelineCancelled or
+    a BudgetExhausted on the worker reaches the main thread exactly as if the
+    call had been made there. While it waits it polls `raise_if_cancelled`, so
+    `/stop` is not held up by a worker that is itself still in a call.
+    """
+
+    def __init__(self, fn):
+        self.events: list[dict] = []
+        self.logs: list[tuple] = []
+        self.abandoned = False
+        self._replayed = False
+        self._future = _bg_pool.submit(self._run, fn)
+
+    def _run(self, fn):
+        _bg_local.task = self
         try:
-            _event_sink({"kind": kind, **data})
-        except Exception:  # noqa: BLE001 — UI plumbing must never break the run
-            pass
+            return fn(self._log)
+        finally:
+            _bg_local.task = None
+
+    def _log(self, *args, **kwargs) -> None:
+        self.logs.append((args, kwargs))
+
+    def done(self) -> bool:
+        return self._future.done()
+
+    def result(self):
+        """The worker's return value, waiting for it; re-raises its exception."""
+        while True:
+            try:
+                return self._future.result(timeout=0.25)
+            except concurrent.futures.TimeoutError:
+                raise_if_cancelled()
+
+    def flush(self) -> None:
+        """Send the events buffered so far (from the worker, under `_ask_lock`)."""
+        pending, self.events[:] = list(self.events), []
+        for event in pending:
+            _send(event)
+
+    def replay(self, log=None) -> None:
+        """Send the buffered events and write the buffered log, once."""
+        if self._replayed:
+            return
+        self._replayed = True
+        self.flush()
+        if log is not None:
+            for args, kwargs in self.logs:
+                log(*args, **kwargs)
+        self.logs.clear()
+
+    def abandon(self) -> None:
+        """The run no longer wants this result. A call in flight still lands;
+        nothing after it runs, and nothing it buffered is ever shown."""
+        self.abandoned = True
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1230,17 +1367,25 @@ def ask_user(question: str) -> str:
     run out from under them — the false-positive direction this codebase
     treats as the failure that matters most.
     """
-    emit("pause", question=question)
-    with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
-        if _ask_handler is not None:
-            answer = (_ask_handler(question) or "").strip()
-        else:
-            try:
-                answer = console.input("  [bold bright_white]›[/] ").strip()
-            except (EOFError, KeyboardInterrupt):
-                answer = ""
-    answer = answer or "(no answer given — use your best engineering judgement)"
-    emit("pause_answered", answer=answer)
+    _raise_if_abandoned()
+    task = getattr(_bg_local, "task", None)
+    with _ask_lock:
+        # A worker asks in its own voice: what it has done so far goes out
+        # first, then the question, both sent rather than buffered, because
+        # the user has to see the question now to answer it.
+        if task is not None:
+            task.flush()
+        emit("pause", question=question, _now=True)
+        with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
+            if _ask_handler is not None:
+                answer = (_ask_handler(question) or "").strip()
+            else:
+                try:
+                    answer = console.input("  [bold bright_white]›[/] ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    answer = ""
+        answer = answer or "(no answer given — use your best engineering judgement)"
+        emit("pause_answered", answer=answer, _now=True)
     return answer
 
 
@@ -1367,6 +1512,13 @@ def _instructions(agent_name: str) -> str:
     return module.INSTRUCTIONS
 
 
+def _standing_text(agent_name: str) -> str:
+    """`_instructions`, or "" for a name no agent module carries (a test's)."""
+    if agent_name not in agents.AGENTS:
+        return ""
+    return _instructions(agent_name)
+
+
 def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     """The builder's standing instructions with the action catalog spliced in.
 
@@ -1390,206 +1542,8 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     if fusion_actions.CATALOG_MARK not in text:
         return text          # materialsAgent, and any agent with no catalog
     focus = fusion_actions.focus_from_plan(ctx.plan)
-    text = text.replace(fusion_actions.CATALOG_MARK,
+    return text.replace(fusion_actions.CATALOG_MARK,
                         fusion_actions.builder_view(focus or None))
-    return _trim_recipes(text, focus, _plan_prose(ctx.plan))
-
-
-#: A worked `run_script` recipe in the cheatsheet, and the catalog actions that
-#: make it redundant. The sentinels live in the prompt source; they are always
-#: stripped before the prompt is sent, whether or not the region is dropped.
-_RECIPE_REGION = re.compile(
-    r"^<<recipe:([a-z0-9_,]+)>>\n(.*?)^<</recipe>>\n", re.S | re.M)
-
-#: A section that is FUNDAMENTALS for one kind of operation and dead weight for
-#: every other. Same bookkeeping, opposite quantifier — see `_trim_recipes`.
-_TOPIC_REGION = re.compile(
-    r"^<<topic:([a-z0-9_]+)>>\n(.*?)^<</topic>>\n", re.S | re.M)
-
-#: topic -> (the catalog actions it is about, the prose that also keeps it).
-#:
-#: BOTH TESTS ERR TOWARD KEEPING, and that is the whole safety argument: a
-#: match on either one keeps the section, so an over-broad word list is free
-#: and a narrow one is what costs. `hole` matching inside `whole` keeps a
-#: section that was already going to be kept; the failure that matters is the
-#: word nobody thought of, so the vocabularies below are deliberately loose and
-#: should be widened, never pruned, whenever a plan is seen phrasing one of
-#: these operations in some other way.
-_TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
-    # JOINING ONE FORM TO ANOTHER. Three separate user reports of the handle
-    # not meeting the body are what this section exists for, so the bar for
-    # dropping it is correspondingly high.
-    "attachment": (
-        # `radial_ribs` joins its ribs to the body with a boolean, and buries
-        # their feet a millimetre into the surface for exactly the reason this
-        # section states: two solids that merely touch are two solids. A plan
-        # standing ribs on a boss is doing an attachment whether it says so or
-        # not, so the section stays.
-        frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
-                   "pin_socket", "flute_band", "make_component", "joint",
-                   "radial_ribs", "rod", "hinge"}),
-        ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
-         "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
-         "overlap", "sweep", "loft", "graft", "mount")),
-    # SEVERAL PARTS ARE SEVERAL PARTS.
-    "assembly": (
-        frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component", "rod", "hinge", "spur_gear",
-                   "stack_gear", "motion_link", "gear_train",
-                   "assemble_gears"}),
-        ("assembl", "component", "part", "piece", "lid", "cap", "hing",
-         "gear", "mesh", "link", "drive", "turn", "rotat",
-         "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
-         "press", "slip", "shaft", "knob", "screw", "thread", "limit",
-         "stop", "range", "travel", "swing", "bound")),
-    # A CUT HAS TO LEAVE SOMETHING BEHIND.
-    "cutting": (
-        frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
-                   "face_pocket", "slot_cut", "groove", "flute_band",
-                   "emboss_text", "shell_body", "pin_socket",
-                   "perforate_surface", "radial_ribs", "angled_cut", "rod",
-                   "hinge"}),
-        ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
-         "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
-         "notch", "channel", "relief", "counterbore", "chamfer",
-         "perforat", "vent", "pierce", "grille", "grill", "colander",
-         "strain", "trim", "bevel", "wedge", "slant", "angled", "incline")),
-    # MIXING ARCS INTO A CLOSED LOOP, and the three loop helpers under it.
-    #
-    # The whole block is about drawing a CURVED outline by hand, and a mug
-    # that revolves a straight frustum, shells it and breaks its edges never
-    # touches one — `poly()` draws straight-sided loops and is taught in the
-    # CLOSED PROFILES section, which is a fundamental and stays.
-    #
-    # `fillet` and `radius` are deliberately ABSENT from the vocabulary, and
-    # that is what makes this topic worth having rather than a no-op. A plan
-    # saying "fillet the rim" means the `fillet_edges` FEATURE, which is
-    # EDGE_TREATMENT and needs none of this — the section itself says to draw
-    # curvature into the profile rather than fillet it on afterwards, so
-    # reading those two words as curve words would keep the block for
-    # essentially every plan ever written. `profile` and `outline` are out
-    # for the same reason: every vessel plan says both, and almost all of
-    # them mean a straight-sided one.
-    #
-    # `taper` is out for the sharpest version of that argument: a taper is
-    # drawn with STRAIGHT lines, `poly()` builds it, and it appears in very
-    # nearly every vessel plan in the record. Reading it as a curve word
-    # would keep this block on the exact plans it was written to spare.
-    #
-    # What IS in are words that can only mean curvature. `round` stays in,
-    # since `round_poly` is exactly what "rounded corners" wants.
-    "curves": (
-        frozenset({"revolve_curved_profile", "extrude_outline",
-                   "revolve_outline", "extrude_ellipse", "loft", "flute_band",
-                   "face_pocket", "slot_cut", "emboss_text", "sweep_handle",
-                   "extrude_rectangle"}),
-        ("curve", "curved", "arc", "bulge", "bow", "waist", "swell",
-         "shoulder", "spline", "ogee", "concave", "convex", "scallop",
-         "flute", "knurl", "ellip", "oval", "round", "mirror", "symmetr",
-         "sagitta", "obround", "stadium", "bead")),
-}
-
-
-def _plan_prose(plan: dict | None) -> str:
-    """Every step's WORDS, lowercased and with its `[action]` markers removed.
-
-    THE MARKERS HAVE TO GO, or the two halves of the topic test stop being
-    independent: `2. [sweep_handle] x` contains the string "handle", so the
-    prose test would keep the attachment topic for exactly the plans the
-    marker test already keeps it for, and a mutation deleting the marker test
-    passes every check written against it. That is the vacuity this codebase
-    keeps recording, and it was live here — the mutation was MISSED until the
-    markers were stripped.
-
-    Degrades to `""` on any shape the planner has ever emitted for `steps` —
-    a prose block, a non-list, a missing field. `""` matches no vocabulary
-    word, so a malformed plan drops nothing, which is the safe direction.
-    """
-    raw = (plan or {}).get("steps")
-    steps = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
-    text = "\n".join(s for s in steps if isinstance(s, str))
-    return fusion_actions.STEP_ACTION.sub(" ", text).lower()
-
-
-def _trim_recipes(text: str, focus: set[str], prose: str = "") -> str:
-    """Drop the parts of the cheatsheet this plan has no use for.
-
-    THE CHEATSHEET IS THE BULK OF THIS AGENT'S SYSTEM PROMPT — 63,465
-    characters of 82,164 (77%), resent on every one of up to
-    MAX_PHASE_BUILDER_STEPS calls — and it is the single biggest obstacle to
-    running this on a small local model. So it is the right thing to cut, and
-    cutting it outright would be the wrong way to do it: a plan written in
-    plain prose still hand-writes every operation, and this is the only
-    guidance that path has. `20260813_233134` was the first logged build with
-    a catalog present; it marked every step of all three plans and called
-    `run_action` 17 times in 40 steps. The mechanism works. The text stays
-    because a prose plan is still a plan this system must build.
-
-    So the cut is SELF-ACTIVATING rather than a one-time deletion, in two
-    shapes with OPPOSITE quantifiers:
-
-    `<<recipe:a,b>>` is a worked snippet the catalog has since made redundant,
-    and it goes when EVERY action it duplicates is marked. Partial adoption
-    must not over-cut: a plan that marks its revolve and hand-writes its sweep
-    keeps the SWEEP recipe, or the trim has deleted the guidance for the code
-    the builder is about to write.
-
-    `<<topic:name>>` is a section that is fundamentals for ONE KIND of
-    operation — joining, assemblies, cutting — and dead weight for every
-    other. A mug that is revolved, shelled and filleted never files a part, so
-    the 2.4 KB on components, joints and participant bodies is pure prompt.
-    It goes when NONE of the topic's actions is marked, which is why the two
-    quantifiers cannot share a sentinel.
-
-    A topic needs THREE conditions before it is dropped, and each closes a
-    different way of being wrong:
-
-    * the plan carries markers at all. With an empty focus the whole sheet is
-      rendered, exactly as before any of this existed — the invariant the
-      recipe half already rests on, and the ordinary case for every plan in
-      the record before `20260813_233134`.
-    * no marked action belongs to the topic.
-    * no step's PROSE names the operation either. This is the one that makes
-      the topic half safe at partial adoption. A plan that marks its revolve
-      and then says "sweep the handle onto the body" in words is about to
-      hand-write an attachment, and dropping JOINING there would remove the
-      fix for the most-reported defect in this project's whole history.
-
-    What is never inside EITHER region, and so is never cut: units and the
-    injected helpers, SKETCHES, 2-D GEOMETRY, CLOSED PROFILES, PICKING A FACE
-    BY WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN
-    STATE and STRATEGY. Those are what a raw script needs whatever it builds,
-    and `run_script` remains the ordinary path.
-
-    CURVES was the exception that proved that rule, and it was live: the whole
-    2-D vocabulary beyond a circle, a rectangle and a line — arcs, sketch
-    fillets, splines — sat inside
-    `<<recipe:revolve_curved_profile,extrude_rectangle>>`, so a plan that
-    marked both DELETED every curve the builder knew how to draw. A plan
-    marking a curved revolve is the plan most likely to need them. It is
-    fundamentals now, as this docstring always claimed sketch fundamentals
-    were — and the topic half exists so that the next section like it has
-    somewhere to go that is neither "always sent" nor "tied to one recipe".
-    """
-    def _recipe(match: re.Match) -> str:
-        covers = {a for a in match.group(1).split(",") if a}
-        # Every action the region teaches must be in focus. A plan that marks a
-        # revolve but hand-writes its sweep keeps the SWEEP recipe.
-        return "" if covers and covers <= focus else match.group(2)
-
-    def _topic(match: re.Match) -> str:
-        actions, words = _TOPICS.get(match.group(1), (frozenset(), ()))
-        # An unknown topic name keeps its section: a sentinel added to the
-        # prompt with no table entry here must fail loud in `test_contracts`,
-        # never quietly delete a section nobody meant to make conditional.
-        if not actions:
-            return match.group(2)
-        drop = (focus                                   # the plan is marked
-                and not (focus & actions)               # and not for this
-                and not any(w in prose for w in words))  # nor in its own words
-        return "" if drop else match.group(2)
-
-    return _TOPIC_REGION.sub(_topic, _RECIPE_REGION.sub(_recipe, text))
 
 
 def _brief_block(ctx: PipelineContext) -> str:
@@ -2353,7 +2307,8 @@ def _research_task_block(targets: research.Targets,
     return "\n".join(p for p in parts if p)
 
 
-def stage_research(ctx: PipelineContext, log=None) -> research.Research | None:
+def stage_research(ctx: PipelineContext, log=None, *,
+                   background: bool = False) -> research.Research | None:
     """Look up the real object the brief names, if it names one.
 
     Returns None — having spent nothing, emitted nothing and drawn nothing —
@@ -2367,21 +2322,69 @@ def stage_research(ctx: PipelineContext, log=None) -> research.Research | None:
     the same way — a note, and the run continues on the dimension tables. The
     blanket except below is that contract, and it is why the stage sits outside
     the design gate's guarantees rather than inside them.
+
+    With *background*, a pass whose ONLY trigger is an object the knowledge has
+    no entry for runs on a worker thread while requirements runs, and
+    `_join_research` takes its result before the plan. A link, a named product
+    or a direct question still runs first and in line: those facts are what
+    the spec is written from, and a linked page can supply the reference photo
+    requirements is shown. Returns None when it went to the background.
     """
     targets = research.should_research(ctx.brief)
     if targets is None:
         return None
 
-    _stage_banner("Research", "researchAgent")
-    try:
-        result = _run_research(ctx, targets, log)
-    except PipelineCancelled:
-        raise                       # a stop request is not a research failure
-    except Exception as exc:        # noqa: BLE001 — see the docstring
-        emit("note", text=f"Research skipped ({type(exc).__name__}: {exc}). "
-                          "Continuing from the dimension tables.")
-        return None
+    def attempt(log):
+        _stage_banner("Research", "researchAgent")
+        try:
+            return _run_research(ctx, targets, log)
+        except PipelineCancelled:
+            raise                   # a stop request is not a research failure
+        except Exception as exc:    # noqa: BLE001 — see the docstring
+            emit("note", text=f"Research skipped ({type(exc).__name__}: "
+                              f"{exc}). Continuing from the dimension tables.")
+            return None
 
+    if background and _research_can_wait(targets):
+        ctx.research_bg = _Background(attempt)
+        return None
+    return _apply_research(ctx, attempt(log), log)
+
+
+def _research_can_wait(targets: research.Targets) -> bool:
+    """Whether requirements can be written before this research lands.
+
+    Only an unfamiliar object CLASS qualifies. What such a thing normally
+    measures sharpens the plan's numbers, and requirements fills its
+    dimensions from the family tables either way; a named product's or a
+    linked page's own numbers are the spec, so those wait for nothing.
+    """
+    return bool(targets.unfamiliar) and not (
+        targets.urls or targets.subjects or targets.question)
+
+
+def _join_research(ctx: PipelineContext, log=None) -> None:
+    """Take a background research pass's result, waiting for it if need be.
+
+    Its banner, notes and log entries are replayed here, on the main thread,
+    in the order they happened. A cancel or a spent budget on the worker is
+    re-raised by `result()`; every other failure was already turned into a
+    note inside the pass, exactly as in line.
+    """
+    bg = ctx.research_bg
+    if bg is None:
+        return
+    ctx.research_bg = None
+    try:
+        result = bg.result()
+    finally:
+        bg.replay(log)
+    _apply_research(ctx, result, log)
+
+
+def _apply_research(ctx: PipelineContext, result, log=None):
+    if result is None:
+        return None
     ctx.research = result
     _adopt_research_photo(ctx, result)
     emit("research",
@@ -2721,7 +2724,11 @@ def stage_requested_research(ctx: PipelineContext, question: str,
     dead network, a malformed answer and an unreachable search engine all come
     back as a line of text, and the stage that asked carries on with the
     dimension tables — which is where it would have been anyway.
+
+    A background research pass still running is taken first, so this answer
+    merges into it rather than racing it for `ctx.research`.
     """
+    _join_research(ctx, log)
     asked = (question or "").strip()
     if not asked:
         return "REFUSED — the request named no question."
@@ -4311,11 +4318,12 @@ def _idle_block(steps: list[dict]) -> str:
         return ""
     return _hr("YOU HAVE NOT BUILT ANYTHING FOR SEVERAL STEPS") + "\n" + (
         f"The last {idle} steps ran no script, so the design is exactly as it "
-        f"was {idle} steps ago. Only run_script changes the model — get_state "
-        f"reads it back, and two get_state calls with no script between them "
+        f"was {idle} steps ago. Only an action (or, for materials, a script) "
+        f"changes the model — get_state reads it back, and two get_state "
+        f"calls with nothing built between them "
         f"return the same text, so re-reading is not progress.\n"
         f"This build is stopped at {STALL_IDLE_STEPS} such steps, and whatever "
-        f"is unbuilt then stays unbuilt. Send the next run_script from the plan "
+        f"is unbuilt then stays unbuilt. Send the plan's next build call "
         f"now. If you cannot — because you are waiting on something the answer "
         f"will not give you, or the plan's next step is not buildable — call "
         f"\"done\" and say so in your summary, which is the one thing here that "
@@ -4437,7 +4445,8 @@ def _finishing_failure(script: str) -> bool:
     return any(m in (script or "") for m in ("filletFeatures", "chamferFeatures"))
 
 
-def _retry_block(steps: list[dict], state: dict | None = None) -> str:
+def _retry_block(steps: list[dict], state: dict | None = None,
+                 actions_only: bool = False) -> str:
     """Tell the builder what to do differently after a failed script.
 
     The history already lists the failure, but nothing in the prompt actually
@@ -4461,6 +4470,10 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     advice silenced the advice: self_correction_logs/20260728_224517 ran
     fail / get_state / fail / get_state / fail with the SAME
     `'Point3D' object is not callable` four times, and was never once told so.
+
+    `actions_only` is the geometry builder, which writes no code: advice about
+    the API, the cheatsheet or the helpers is advice it cannot take, so its
+    escalations speak about slots and other actions instead.
     """
     scripts = _scripts(steps)
     if not scripts or scripts[-1].get("status") != "failure":
@@ -4497,7 +4510,15 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     # failing however many times it is retried. Say so plainly and name the
     # way round it, or the agent spends its budget re-deriving the same wall.
     stale = llm.missing_injected_helper(scripts[-1].get("error") or "")
-    if stale:
+    if stale and actions_only:
+        out += (
+            f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session: the "
+            f"running add-in is out of date, and every action that needs it "
+            f"will fail the same way. Build what the other actions can, then "
+            f"call \"done\" naming what could not be built. The user has been "
+            f"told to stop and re-run the add-in."
+        )
+    elif stale:
         out += (
             f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session. It is a "
             f"helper this system normally injects, but the installed add-in is "
@@ -4514,6 +4535,14 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     if repeated >= 2 and finishing:
         out += (f"\n\nYou have now hit this SAME error {repeated} times. "
                 "Re-sending it will fail again." + _FINISHING_LADDER)
+    elif repeated >= 2 and actions_only:
+        out += (
+            f"\n\nYou have now hit this SAME error {repeated} times. Re-sending "
+            "the same action will fail again. The refusal names what is wrong — "
+            "a slot, a body, a size — so change THAT, or build the step with "
+            "different actions."
+            + _STRATEGY_LADDER
+        )
     elif repeated >= 2:
         out += (
             f"\n\nYou have now hit this SAME error {repeated} times. Re-sending a "
@@ -4526,6 +4555,19 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     elif consecutive >= STUCK_AFTER_FAILURES and finishing:
         out += (f"\n\nThat is {consecutive} failed scripts in a row."
                 + _FINISHING_LADDER)
+    elif consecutive >= STUCK_AFTER_FAILURES and actions_only:
+        out += (
+            f"\n\nThat is {consecutive} failed actions in a row, each with a "
+            "DIFFERENT error. Stop and do this instead:\n"
+            "  1. Call get_state and read what actually exists right now — "
+            "the body names, where each body IS, what is filed in a part.\n"
+            "  2. Read the action's slots again and fill them from that state, "
+            "not from the sizes you asked for earlier.\n"
+            "  3. Attempt the SMALLEST version of the step.\n"
+            "If the step still will not build, finish the rest of the plan and "
+            "name it in your `done` summary."
+            + _STRATEGY_LADDER
+        )
     elif consecutive >= STUCK_AFTER_FAILURES:
         out += (
             f"\n\nThat is {consecutive} failed scripts in a row, each with a "
@@ -4954,7 +4996,7 @@ def _unknown_action_refusal(steps: list[dict], missing: str, why: str) -> str:
         + f"Sending the plan back throws away this build's {len(built)} "
           "working script(s) for a replan, a review and a new build. If what "
           "the step asks for is already in the design, built another way, it "
-          "is DONE. If not, build it with other actions or a run_script. "
+          "is DONE. If not, build it with other actions. "
           "Then call `done`, naming anything you could not build. Send "
           "unknown_action again only if the part cannot be finished unless "
           "the planner changes the plan.")
@@ -5319,8 +5361,9 @@ def run_builder(
         if steps:
             history = (_hr(f"STEPS SO FAR ({len(steps)})") + "\n"
                        + llm.format_history(steps))
+        standing = _builder_instructions(agent_name, ctx)
         prompt = (
-            _builder_instructions(agent_name, ctx)
+            standing
             # Directly after the standing instructions, because that is what
             # it is: durable knowledge about this system, not a fact about
             # this run. Everything below it — the plan, the critique, the
@@ -5335,7 +5378,8 @@ def run_builder(
             + previous_attempt
             + _state_block(ctx, steps)
             + history
-            + _retry_block(steps, ctx.state)
+            + _retry_block(steps, ctx.state,
+                           actions_only="run_script" not in AGENT_TOOL_SPECS.get(agent_name, {}))
             + _idle_block(steps)
             + _no_progress_block(steps, baseline)
             + _clock_block()
@@ -5343,7 +5387,11 @@ def run_builder(
             + "\nEmit exactly one JSON tool call."
         )
 
-        decision = get_agent_decision(agent_name, prompt, status=f"step {step_num}...")
+        # The builder's sheet differs from `_instructions` (the catalog is
+        # spliced in per plan), so it names its own cacheable prefix.
+        with llm.static_prefix(standing):
+            decision = get_agent_decision(agent_name, prompt,
+                                          status=f"step {step_num}...")
         tool    = decision["tool"]
         thought = decision["thought"]
         emit("tool", agent=agent_name, tool=tool, step=step_num)
@@ -5362,6 +5410,26 @@ def run_builder(
             log(agent_name, decision, {"status": "done", "summary": summary})
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
             return _record_outcome(ctx, phase, "done", steps, summary)
+
+        allowed = AGENT_TOOL_SPECS.get(agent_name)
+        if allowed is not None and tool not in allowed:
+            # The geometry builder has no `run_script` and no `lookup_api`: it
+            # builds with catalog actions only, and a step no action covers is
+            # an `unknown_action` for the planner, never hand-written code.
+            # `parse_agent_output` already refuses the tool; this is the second
+            # line, for a decision that reached here some other way. It runs
+            # nothing, so it counts as an idle step and the idle guard bounds a
+            # builder that keeps asking.
+            refusal = (
+                f"REFUSED — `{tool}` is not a tool you have. You build with "
+                f"`run_action` / `run_actions` only. If no action in the "
+                f"catalog can make this step, call `unknown_action` naming "
+                f"the operation, and the planner will choose another."
+            )
+            steps.append({"tool": "refused", "thought": thought,
+                          "status": "refused", "stdout": refusal})
+            log(agent_name, decision, {"status": "refused", "stdout": refusal})
+            continue
 
         if tool == "get_state":
             # Compared against what the agent was ALREADY shown, so a read that
@@ -5972,6 +6040,34 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
               "different way.")
 
 
+#: What makes an inspector's objection MEASURED: a number with a unit, or a
+#: field of the exported state named outright. "D1: no fillets" is a reading of
+#: the render; "bbox_fill 0.785" and "rim 3.3 mm" are readings of the part.
+_MEASURED_EVIDENCE = re.compile(
+    r"\d(?:\.\d+)?\s*(?:mm2|mm3|mm²|mm³|mm|cm3|cm³|cm|%|deg\b|°)"
+    r"|\b(?:bbox_fill|base_footprint_mm2|base_span_mm|top_opening_mm2|"
+    r"through_holes|volume(?:_cm3)?|disjoint_lumps|max_overhang_deg|"
+    r"fillet_radii_mm|tangent_edges|bounding_box_mm)\b",
+    re.IGNORECASE)
+
+
+def _rebuild_warranted(ctx: PipelineContext, issues: list) -> bool:
+    """Whether a failed review is worth a critique and a whole rebuild.
+
+    A rebuild is the most expensive thing the review loop buys — a critique
+    call and a builder phase at ~50 s a call — and a verdict that names no
+    measurement is the reviewer's opinion of a picture. So a rebuild is bought
+    only when `check_geometry` holds a BLOCKING finding on the part as built,
+    or an issue cites measured evidence (a number with a unit, or a state field
+    by name). Anything else is accepted rather than rebuilt.
+    """
+    findings = design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
+    if any(f.blocking for f in findings):
+        return True
+    return any(isinstance(i, str) and _MEASURED_EVIDENCE.search(i)
+               for i in issues or [])
+
+
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
                      log, guidance: list[str] | None = None
                      ) -> "BuildOutcome | None":
@@ -5991,13 +6087,13 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     The middle two are the fix for the runaway. Every rebuild used to get a
     fresh full step cap no matter how much had already been spent or how badly
     the previous attempt had gone, so the loop's answer to a build that could
-    not execute was to run the same builder again, up to five more times.
+    not execute was to run the same builder again, round after round.
 
     The last one closes what those left open. Both of them are counted in
     STEPS, and a builder that answers a critique with a couple of get_state
     calls and `done` spends steps without touching the design — while one that
     calls `done` immediately spends none at all, so the phase budget never
-    moves and the loop can run its full five rounds over unchanged geometry.
+    moves and the loop can run its full rounds over unchanged geometry.
     """
     budget = MAX_PHASE_BUILDER_STEPS
     # *guidance* is the user's instruction for a build the lead started, in the
@@ -6016,6 +6112,9 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     # can choose a different operation.
     if outcome.ended == "unknown_action":
         return outcome
+    prefetch = phase == "geometry" and ctx.prefetch_materials
+    if prefetch:
+        _prefetch_materials_plan(ctx)
 
     issues: list[str] = []
     reason = ""
@@ -6032,8 +6131,14 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
         if verdict.get("pass"):
             return
         issues = verdict.get("issues", [])
-        if attempt >= MAX_REVIEW_ITERATIONS:
-            break
+        # Only the geometry phase has measurements to judge against; the
+        # materials review keeps its old behaviour.
+        if phase == "geometry" and not _rebuild_warranted(ctx, issues):
+            emit("note", text=(
+                f"accepting {phase} — the review's objections cite no "
+                f"measurement and no measured check blocks, so the part is "
+                f"accepted rather than rebuilt"))
+            return
         # An issue that survived a rebuild AND the one after it is one this
         # builder cannot fix: the first rebuild was told about it, the second
         # was told again, and a third would be told a third time. Putting it to
@@ -6108,11 +6213,18 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
             )
             emit("note", text=f"not rebuilding — the {phase} step budget is spent")
             break
+        # The review count is checked AFTER the guards above, so that when a
+        # guard and the count both end the loop, the user is told the guard's
+        # reason — it says more than "out of review attempts".
+        if attempt >= MAX_REVIEW_ITERATIONS:
+            break
         proposals = stage_critique(ctx, phase, issues, log)
         outcome = run_builder(agent_name, ctx, phase, critique=proposals,
                               log=log, max_steps=budget)
         budget -= outcome.steps_used
         rebuilt = True
+        if prefetch:
+            _prefetch_materials_plan(ctx)
 
     # ── budget exhausted — escalate to the user ───────────────────────────
     choice = _escalate_cap(phase, issues, reason)
@@ -6132,6 +6244,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     proposals = [f"User guidance: {choice}"]
     run_builder(agent_name, ctx, phase, critique=proposals, log=log,
                 max_steps=MAX_BUILDER_STEPS)
+    if prefetch:
+        _prefetch_materials_plan(ctx)
     # logged for the record; accepted regardless — hence the final-attempt budget
     stage_analysis(ctx, phase, log, attempt=MAX_REVIEW_ITERATIONS)
     emit("note", text=f"accepting {phase} after final guided attempt")
@@ -6141,35 +6255,100 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
 # Stage: materialsPlanningAgent
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _materials_planning_prompt(ctx: PipelineContext, qa, instruction: str = "",
+                               user_words: str = "") -> str:
+    return (
+        _instructions("materialsPlanningAgent")
+        + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+        + _brief_block(ctx)
+        + _research_block(ctx)
+        + _design_intent_block(ctx)
+        + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
+        + (_hr("REFERENCE PHOTO")
+           + "\n" + _photo_origin(ctx) + " What "
+             "the pictured object is MADE OF is direct evidence of the "
+             "material they want — read it from the photo rather than "
+             "inferring from the text alone, and say so in your rationale."
+           if ctx.ref_photo() else "")
+        + _change_block("materials plan", ctx.materials_plan, instruction,
+                        user_words)
+        + _qa_block(qa)
+        + _hr("YOUR TASK")
+        + "\nChoose one material and emit the materials_plan JSON."
+    )
+
+
+def _prefetch_materials_plan(ctx: PipelineContext) -> None:
+    """Ask for the materials plan now, on a worker, while the geometry is
+    reviewed on the main thread.
+
+    The prompt depends on the geometry STATE, so it is composed here, on the
+    main thread, from a fresh read of the bridge, and the worker only makes
+    the model call. `stage_materials_planning` uses the answer only when the
+    prompt it would send is byte-identical to this one: a rebuild changes the
+    state, and the stale answer is discarded and asked again. The worker never
+    asks the user anything; an answer that is a `pause` is discarded too and
+    the stage asks in line, where a question can be put.
+    """
+    _discard_materials_prefetch(ctx)
+    ctx.refresh_state()
+    prompt = _materials_planning_prompt(ctx, [])
+    image = ctx.ref_photo()
+
+    def ask(_log):
+        return get_agent_decision("materialsPlanningAgent", prompt, image,
+                                  "choosing material...")
+
+    ctx.materials_prefetch = (prompt, _Background(ask))
+
+
+def _discard_materials_prefetch(ctx: PipelineContext) -> None:
+    if ctx.materials_prefetch is not None:
+        ctx.materials_prefetch[1].abandon()
+        ctx.materials_prefetch = None
+
+
+def _take_materials_prefetch(ctx: PipelineContext, prompt: str):
+    """The prefetched decision if it answers *prompt*, else None.
+
+    A cancel or a spent budget on the worker is re-raised here. Any other
+    failure, a pause, or a prompt that has moved on means the stage asks in
+    line, exactly as it did before the prefetch existed.
+    """
+    pending, ctx.materials_prefetch = ctx.materials_prefetch, None
+    if pending is None:
+        return None
+    asked, bg = pending
+    if asked != prompt:
+        bg.abandon()
+        return None
+    try:
+        decision = bg.result()
+    except PipelineCancelled:
+        raise
+    except Exception:  # noqa: BLE001 — the in-line call reports it properly
+        return None
+    if decision.get("tool") == "pause":
+        return None
+    bg.replay()
+    return decision
+
+
 def stage_materials_planning(ctx: PipelineContext, log=None,
                              instruction: str = "", user_words: str = "") -> dict:
     _stage_banner("Material planning", "materialsPlanningAgent")
     ctx.refresh_state()
 
     def build(qa):
-        return (
-            _instructions("materialsPlanningAgent")
-            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
-            + _brief_block(ctx)
-            + _research_block(ctx)
-            + _design_intent_block(ctx)
-            + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
-            + (_hr("REFERENCE PHOTO")
-               + "\n" + _photo_origin(ctx) + " What "
-                 "the pictured object is MADE OF is direct evidence of the "
-                 "material they want — read it from the photo rather than "
-                 "inferring from the text alone, and say so in your rationale."
-               if ctx.ref_photo() else "")
-            + _change_block("materials plan", ctx.materials_plan, instruction,
-                            user_words)
-            + _qa_block(qa)
-            + _hr("YOUR TASK")
-            + "\nChoose one material and emit the materials_plan JSON."
-        )
+        return _materials_planning_prompt(ctx, qa, instruction, user_words)
 
-    decision = run_stage_with_pause("materialsPlanningAgent", build,
-                                    image_path=ctx.ref_photo(),
-                                    status="choosing material...")
+    decision = _take_materials_prefetch(ctx, build([]))
+    if decision is not None:
+        _thought(decision["thought"])
+    else:
+        decision = run_stage_with_pause("materialsPlanningAgent", build,
+                                        image_path=ctx.ref_photo(),
+                                        status="choosing material...")
     ctx.materials_plan = {
         "material":  decision["material"],
         "process":   decision.get("process", "unspecified"),
@@ -6870,36 +7049,60 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
                               notes=session.pending_notes())
     with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
-        ctx.stage = STAGES[0]
-        # Skips itself, silently and without an agent call, unless the brief
-        # actually names something to look up. See research.should_research.
-        stage_research(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[1]
-        stage_requirements(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[2]
-        stage_plan(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[3]
-        stage_design_gate(ctx, log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[4]
-        _build_geometry_with_replan(ctx, log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[5]
-        stage_materials_planning(ctx, log=log)
-        raise_if_cancelled()
-        ctx.stage = STAGES[6]
-        build_and_review("materialsAgent", ctx, "materials", log)
-
-        # ── finishDesign ─────────────────────────────────────────────────
-        ctx.stage = STAGES[7]
-        ctx.refresh_state()
-        part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
-        material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-        run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+        try:
+            _run_stages(ctx, log, run)
+        finally:
+            _abandon_background(ctx)
     return run.summary
+
+
+def _abandon_background(ctx: PipelineContext) -> None:
+    """Drop any background task the run ended without using."""
+    if ctx is None:
+        return
+    for bg in (ctx.research_bg,
+               (ctx.materials_prefetch or (None, None))[1]):
+        if bg is not None:
+            bg.abandon()
+    ctx.research_bg = ctx.materials_prefetch = None
+
+
+def _run_stages(ctx: PipelineContext, log, run) -> None:
+    """The full run's stages, in order. Two pairs of them overlap: a research
+    pass about an unfamiliar object class runs beside requirements, and the
+    materials plan is asked for while the geometry is reviewed. See
+    `stage_research` and `_prefetch_materials_plan`."""
+    ctx.prefetch_materials = True
+    ctx.stage = STAGES[0]
+    # Skips itself, silently and without an agent call, unless the brief
+    # actually names something to look up. See research.should_research.
+    stage_research(ctx, log=log, background=True)
+    raise_if_cancelled()
+    ctx.stage = STAGES[1]
+    stage_requirements(ctx, log=log)
+    raise_if_cancelled()
+    _join_research(ctx, log)
+    ctx.stage = STAGES[2]
+    stage_plan(ctx, log=log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[3]
+    stage_design_gate(ctx, log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[4]
+    _build_geometry_with_replan(ctx, log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[5]
+    stage_materials_planning(ctx, log=log)
+    raise_if_cancelled()
+    ctx.stage = STAGES[6]
+    build_and_review("materialsAgent", ctx, "materials", log)
+
+    # ── finishDesign ─────────────────────────────────────────────────
+    ctx.stage = STAGES[7]
+    ctx.refresh_state()
+    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
+    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
+    run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
 
 
 # ═══════════════════════════════════════════════════════════════════════════

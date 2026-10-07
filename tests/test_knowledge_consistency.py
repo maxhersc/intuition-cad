@@ -807,7 +807,7 @@ check("  ...and that the plan's length follows the object",
 import pipeline as _pl  # noqa: E402
 
 check("  ...and the tick list it promises really exists",
-      "plan_step" in _pl.AGENT_OPTIONAL_FIELDS["geometryAgent"]["run_script"],
+      "plan_step" in _pl.AGENT_OPTIONAL_FIELDS["geometryAgent"]["run_action"],
       "a prompt asserting a mechanism the harness does not have")
 
 

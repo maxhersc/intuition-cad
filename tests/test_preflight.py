@@ -331,7 +331,7 @@ check("the script under test really is rejected",
 ctx = pipeline.PipelineContext(brief="x")
 ctx.requirements = {"part": "x"}
 ctx.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
-pipeline.run_builder("geometryAgent", ctx, "geometry", None, lambda *a, **k: None)
+pipeline.run_builder("materialsAgent", ctx, "materials", None, lambda *a, **k: None)
 
 check("the insisted-on script eventually reached Fusion", bool(sent_to_fusion),
       f"{len(sent_to_fusion)} script(s) sent")
@@ -366,7 +366,7 @@ def run_builder_over(scripts):
     c = pipeline.PipelineContext(brief="x")
     c.requirements = {"part": "x"}
     c.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
-    pipeline.run_builder("geometryAgent", c, "geometry", None,
+    pipeline.run_builder("materialsAgent", c, "materials", None,
                          lambda *a, **k: None, max_steps=len(scripts))
     return reached
 

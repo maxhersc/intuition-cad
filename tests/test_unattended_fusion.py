@@ -282,7 +282,8 @@ check("restored in that try's finally, so a raising script cannot leave it patch
 # no response was the one the run log never kept. Both runs that died on the
 # bridge timeout on 2026-09-10 had to be reconstructed from terminal
 # scrollback. Driven through the REAL run_builder, because a check on a helper
-# passes with the call site deleted.
+# passes with the call site deleted. The materials builder is the one that still
+# sends hand-written scripts; geometryAgent builds only with catalog actions.
 
 import json  # noqa: E402
 import tempfile  # noqa: E402
@@ -320,7 +321,7 @@ def drive(exc):
         ctx.plan = {"parameters": [], "steps": ["1. box", "2. fillet it"],
                     "design_intent": {"archetype": "Box"}}
         ctx.refresh_state()
-        pipeline.run_builder("geometryAgent", ctx, "geometry", None,
+        pipeline.run_builder("materialsAgent", ctx, "materials", None,
                              lambda *a, **k: _logged.append(a), max_steps=2)
     except BaseException as raised:        # noqa: BLE001 — the result under test
         return raised
@@ -341,7 +342,7 @@ check("with the script Fusion never answered",
 check("with the error that ended the run",
       bool(bridge_rows) and "Timed out" in bridge_rows[0][2].get("error", ""))
 check("under the agent that sent it, with its decision",
-      bool(bridge_rows) and bridge_rows[0][0] == "geometryAgent"
+      bool(bridge_rows) and bridge_rows[0][0] == "materialsAgent"
       and bridge_rows[0][1].get("script") == _SENT)
 
 section("a Stop is not a bridge failure")

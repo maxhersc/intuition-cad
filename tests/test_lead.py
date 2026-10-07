@@ -52,7 +52,7 @@ PIPE = {
                                     "dimensions_mm": {"height": 95}, "features": []}}],
     "designPlannerAgent": [PLAN],
     "designReviewAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
-    "geometryAgent": [{"thought": "b", "tool": "run_script", "script": "print(1)"},
+    "geometryAgent": [{"thought": "b", "tool": "run_action", "action": "user_parameters", "args": {"names": "w", "values_mm": "10"}},
                       {"thought": "d", "tool": "done", "summary": "built"}],
     "analysisAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
     "critiqueAgent": [{"thought": "x", "tool": "proposals", "proposals": ["x"]}],

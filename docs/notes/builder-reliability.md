@@ -177,6 +177,16 @@ inspector at all. Two guards, both with tests:
     that attempt had no critique to work from and the one after it does. The
     test pins both halves — 5 reviews become 2, and the first build must still
     be allowed its rebuild.
+  - **A failed geometry review only buys a rebuild when something is
+    measured.** `_rebuild_warranted` lets the loop critique and rebuild only
+    when `check_geometry` holds a blocking finding on the part as built, or an
+    inspector issue cites measured evidence (a number with a unit, or a state
+    field such as `bbox_fill` by name). Otherwise the part is accepted with a
+    note, since a rebuild costs a critique and a builder phase to answer an
+    opinion of a render. The materials review is not gated. The review count
+    is checked after the stall, clock, budget and zero-script guards, so the
+    user is told the guard's reason when both fire. `MAX_REVIEW_ITERATIONS`
+    is 2: one rebuild.
 
   The payoff is not only saved time. **Stopping early is what finally lets a
   run reach the inspector** — the stage CLAUDE.md records as having been

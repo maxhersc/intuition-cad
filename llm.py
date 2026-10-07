@@ -241,11 +241,13 @@ CLOUD = providers.Provider(
     review_model=REVIEW_MODEL,
     vision_model=VISION_MODEL,
     no_think=NO_THINK,
-    # The free tier queues for minutes and the gateway 504s; retry transient
-    # failures with the SDK's backoff (its own default is only 2) and allow a
-    # long per-request wait for big models.
-    max_retries=4,
-    timeout=300.0,
+    # A healthy call answers in seconds to a few minutes (planner calls are
+    # measured at 138-700 s, so the per-attempt wait stays above the common
+    # case). It used to be 4 retries x 300 s: one dead call cost 25 minutes,
+    # and 20260813_233134 paid that twice. 2 retries at the same 300 s cap it at 15 minutes.
+    # AI_CAD_MODEL_TIMEOUT / AI_CAD_MODEL_RETRIES move them.
+    max_retries=int(os.getenv("AI_CAD_MODEL_RETRIES", "2")),
+    timeout=float(os.getenv("AI_CAD_MODEL_TIMEOUT", "300")),
     # ...and when those are spent on a gateway that is overloaded rather than
     # gone, wait tens of seconds and try again. See `call_with_gateway_retry`.
     gateway_retry_waits=providers.gateway_retry_waits(),
@@ -4315,11 +4317,27 @@ _last_call_tokens: dict[str, int] = {}
 #: `NVIDIA_CONTEXT_TOKENS` when the model in use holds more or less.
 CONTEXT_WINDOW_TOKENS = int(os.environ.get("NVIDIA_CONTEXT_TOKENS") or 128_000)
 
-#: Who the next `note_usage` belongs to. A module global because the pipeline
-#: runs one agent at a time on one worker thread; `usage_scope` restores the
-#: previous value on exit so a nested call (the repair pass) attributes to the
-#: agent whose output it is repairing rather than to whatever ran last.
-_usage_agent = ""
+#: Who the next `note_usage` belongs to, and which `static_prefix` is in
+#: force. THREAD-LOCAL, because the pipeline now runs some agent calls on a
+#: background thread (research beside requirements, the materials plan beside
+#: the geometry review): a module global would file one thread's tokens under
+#: the other thread's agent and send one agent's standing instructions as the
+#: other's system turn. `usage_scope` restores the previous value on exit so a
+#: nested call (the repair pass) attributes to the agent whose output it is
+#: repairing rather than to whatever ran last.
+_tls = threading.local()
+
+#: Guards the shared cost table and the run total. Two agents can now finish a
+#: call at the same moment, and `_bucket`'s setdefault racing `usage_by_agent`'s
+#: iteration raises "dictionary changed size during iteration" inside the
+#: budget check. Re-entrant because `usage_scope.__exit__` takes it around
+#: `_bucket`.
+_usage_lock = threading.RLock()
+
+
+def current_usage_agent() -> str:
+    """The agent the next `note_usage` on THIS thread is filed under, or ""."""
+    return getattr(_tls, "usage_agent", "")
 
 #: What an unattributed call is filed under — a direct `call_text_model` from
 #: `llm.py`'s own single-agent loop, or from `model_bench`. Named rather than
@@ -4331,9 +4349,10 @@ UNATTRIBUTED = "(unattributed)"
 def reset_tokens() -> None:
     """Zero the counters. The UI calls this at the start of each prompt."""
     global _tokens_used
-    _tokens_used = 0
-    _usage_by_agent.clear()
-    _last_call_tokens.clear()
+    with _usage_lock:
+        _tokens_used = 0
+        _usage_by_agent.clear()
+        _last_call_tokens.clear()
 
 
 def last_call_tokens(agent: str) -> int | None:
@@ -4365,16 +4384,15 @@ class usage_scope:
         self.agent = agent or UNATTRIBUTED
 
     def __enter__(self):
-        global _usage_agent
-        self._previous = _usage_agent
-        _usage_agent = self.agent
+        self._previous = current_usage_agent()
+        _tls.usage_agent = self.agent
         self._started = time.monotonic()
         return self
 
     def __exit__(self, *exc):
-        global _usage_agent
-        _usage_agent = self._previous
-        _bucket(self.agent)["seconds"] += time.monotonic() - self._started
+        _tls.usage_agent = self._previous
+        with _usage_lock:
+            _bucket(self.agent)["seconds"] += time.monotonic() - self._started
         return False
 
 
@@ -4385,7 +4403,8 @@ def _bucket(agent: str) -> dict[str, float]:
 
 def usage_by_agent() -> dict[str, dict[str, float]]:
     """A copy of the per-agent cost table, for the run summary."""
-    return {agent: dict(row) for agent, row in _usage_by_agent.items()}
+    with _usage_lock:
+        return {agent: dict(row) for agent, row in _usage_by_agent.items()}
 
 
 def format_usage_table(usage: dict[str, dict[str, float]] | None = None) -> list[str]:
@@ -4423,15 +4442,21 @@ def note_usage(response) -> None:
     the footer read zero for a whole run, which is worse than approximate:
     a user watching the number decide whether to keep going needs it to move.
     """
+    with _usage_lock:
+        _note_usage_locked(response)
+
+
+def _note_usage_locked(response) -> None:
     global _tokens_used
-    row = _bucket(_usage_agent)
+    agent = current_usage_agent()
+    row = _bucket(agent)
     row["calls"] += 1
     usage = getattr(response, "usage", None)
     total = getattr(usage, "total_tokens", None)
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
-        _last_call_tokens[_usage_agent or UNATTRIBUTED] = int(total)
+        _last_call_tokens[agent or UNATTRIBUTED] = int(total)
         return
     try:                       # ~4 chars per token is the usual rough ratio
         text = response.choices[0].message.content or ""
@@ -4484,7 +4509,62 @@ def message_text(response, model: str) -> str:
     )
 
 
-def chat_messages(content) -> list[dict]:
+#: The standing instructions of the agent whose call is being made, set by
+#: `static_prefix` around one agent call lives on `_tls` (thread-local) for
+#: `usage_scope`'s reason. Read by `chat_messages` on the CALLING thread,
+#: before the request is handed to `call_interruptibly`'s worker, so that
+#: worker never needs to see it.
+
+
+class static_prefix:
+    """Within the block, a prompt that STARTS with *text* sends *text* as a
+    system message and only the rest as the user message.
+
+    This is how an agent call becomes cache-friendly without changing the
+    signature of anything between `get_agent_decision` and the client: the
+    stages still build one prompt string (and the tests that fake
+    `call_vision_model` still read the whole of it), and the split happens at
+    the last moment, in `chat_messages`. A prompt that does not start with the
+    prefix — the repair pass, a bench probe — is sent exactly as before.
+    """
+
+    __slots__ = ("text", "_previous")
+
+    def __init__(self, text: str):
+        self.text = text or ""
+
+    def __enter__(self):
+        self._previous = current_static_prefix()
+        _tls.static_prefix = self.text
+        return self
+
+    def __exit__(self, *exc):
+        _tls.static_prefix = self._previous
+        return False
+
+
+def current_static_prefix() -> str:
+    """The `static_prefix` in force, or "" outside one."""
+    return getattr(_tls, "static_prefix", "")
+
+
+def _split_static(content, prefix: str):
+    """(system, rest) when *content* opens with *prefix*, else (None, content)."""
+    if not prefix:
+        return None, content
+    if isinstance(content, str):
+        if content.startswith(prefix) and len(content) > len(prefix):
+            return prefix, content[len(prefix):].lstrip("\n")
+        return None, content
+    if (isinstance(content, list) and content
+            and isinstance(content[0], dict) and content[0].get("type") == "text"):
+        head, rest = _split_static(content[0].get("text", ""), prefix)
+        if head is not None:
+            return head, [{**content[0], "text": rest}] + list(content[1:])
+    return None, content
+
+
+def chat_messages(content, system: str | None = None) -> list[dict]:
     """The message list for one agent turn, honouring NVIDIA_NO_THINK.
 
     *content* is either a prompt string or an OpenAI content-parts list (the
@@ -4492,10 +4572,22 @@ def chat_messages(content) -> list[dict]:
     here so the two cannot disagree about whether the system turn was sent —
     a reviewer silently thinking while the builders do not would make the two
     halves of a run behave differently for no visible reason.
+
+    *system* is the agent's STANDING instructions, sent as a system message
+    ahead of the user turn so an OpenAI-compatible endpoint (or Ollama's KV
+    cache) can reuse the identical prefix across that agent's calls. When it is
+    not given, the `static_prefix` in force is split off *content* if *content*
+    opens with it. The order is fixed: the NO_THINK turn, then the
+    instructions, then the user message — every byte before the user turn is
+    identical from one call of an agent to the next, which is the whole point.
     """
+    if system is None:
+        system, content = _split_static(content, current_static_prefix())
     messages = []
     if NO_THINK:
         messages.append({"role": "system", "content": NO_THINK_TURN})
+    if system:
+        messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": content})
     return messages
 
@@ -4524,8 +4616,9 @@ def chat_messages(content) -> list[dict]:
 #     be told the same thing again is two minutes of nothing.
 #   * `APITimeoutError` — a subclass of `APIConnectionError`, which is why it is
 #     tested FIRST. A timed-out call has already cost up to `timeout` x
-#     (`max_retries` + 1): five minutes x five attempts, the 25-minute ceiling
-#     `20260813_233134` paid twice. Retrying it buys another 25, which is the
+#     (`max_retries` + 1) — 15 minutes on the cloud now, and 25 when it was
+#     4 x 300 s, the ceiling `20260813_233134` paid twice. Retrying it buys
+#     that again, which is the
 #     budget spent on the one outcome least likely to change.
 _TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 
@@ -4659,12 +4752,19 @@ def _short_error(exc: BaseException) -> str:
     return f"HTTP {status}: {text}" if status else text or type(exc).__name__
 
 
-def call_text_model(prompt: str, model: str | None = None) -> str:
-    """Call an NVIDIA text model and return the stripped response string."""
+def call_text_model(prompt: str, model: str | None = None,
+                    system: str | None = None) -> str:
+    """Call an NVIDIA text model and return the stripped response string.
+
+    *system* is passed to `chat_messages`; the list is built here, on the
+    calling thread, because the request itself may run on a worker.
+    """
+    messages = chat_messages(prompt, system)
+
     def _do_call():
         return _get_client().chat.completions.create(
             model=model or MODEL,
-            messages=chat_messages(prompt),
+            messages=messages,
         )
     try:
         response = call_with_gateway_retry(_do_call)

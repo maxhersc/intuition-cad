@@ -462,12 +462,17 @@ model, which is the stated goal. **The numbers this section used to open with
 are stale and are recorded here rather than overwritten**, because the way they
 went stale is the point:
 
-| | when `_trim_recipes` landed | measured 2026-09-10 |
+| | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
-| the cheatsheet | 42,405 | **69,924** |
-| the whole builder prompt, prose plan | 42,405 | **103,176** (re-measured 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 82,856 (re-measured 2026-10-02, after `face_pocket`'s `through` slot and the gear actions) |
-| the share no rule could cut | about a third | **49.3%** |
+| the cheatsheet | 42,405 | **9,885** |
+| the whole builder prompt, prose plan | 42,405 | **43,568** (was 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 43,568 (was 82,856 on 2026-10-02; every slot of every action is shown) |
+| the share no rule could cut | about a third | no longer applies — nothing is trimmed |
+
+**SUPERSEDED by the next section, The builder is actions-only.** The trim
+machinery this section describes (`_trim_recipes`, the `<<recipe:>>` and
+`<<topic:>>` regions, `_TOPICS`) has been deleted with the script cheatsheet it
+trimmed. What follows is kept as the record of why it existed.
 
 Nothing regressed and nothing was mismeasured. The sheet simply grew by half
 again — ATTACHMENT, the filing one-way door, the sketch loop helpers, face
@@ -641,6 +646,42 @@ overclaim. The first run that did have it — `20260813_233134` — marked **eve
 step of all three plans** and called `run_action` **17 times in 40 steps**. Do
 not cite the zeros; they measured a gap in the record, not a behaviour.
 
+
+## The builder is actions-only
+
+`geometryAgent` no longer has `run_script` or `lookup_api`. Its tools are
+`run_action`, `run_actions`, `get_state`, `pause`, `unknown_action` and `done`.
+A plan step no catalog action covers is sent back to the planner as
+`unknown_action`, the bounce `MAX_ACTION_BOUNCES` already bounds.
+`materialsAgent` keeps both tools (it has no catalog), and `instructions.py`,
+the single-agent loop's cheatsheet, is unchanged.
+
+Why: most of the builder's prompt was teaching it to write Fusion API Python,
+and nearly every build failure this file records is in hand-written script
+(units, invented members, delete loops, wrong faces). The catalog's templates
+carry the outcome guards; a script carries none.
+
+| builder prompt | before | after |
+|---|---|---|
+| system instructions | 69,924 | 9,885 |
+| prose plan | 103,176 | 43,568 |
+| fully marked (every action) | 82,856 | 43,568 |
+| a 6-action mug plan | — | ~18,200 (58% under prose) |
+
+The prose and fully-marked figures are now equal because a prose plan names no
+action and so shows every action's slots. A real marked plan names a handful,
+and only those get full slot detail.
+
+Removed with it: the script-writing sections of `agents/geometryAgent.py`,
+`pipeline._trim_recipes`, `_TOPICS` and the region sentinels. The planner and
+reviewer prompts used to say "a step in prose is built by hand"; they now say
+the builder runs only actions. Test floors lowered where checks of the removed
+material were deleted: `test_actions` 1560 → 1520, `test_cheatsheet`
+279 → 235, `test_pipeline_flow` 334 → 331.
+
+**Not yet measured in a live run.** Whether the planner's plans are covered
+well enough by the catalog for builds to finish without bouncing is the open
+question.
 
 ## Contact is not connection, and the surface has an angle
 
