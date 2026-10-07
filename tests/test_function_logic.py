@@ -1,0 +1,362 @@
+"""A part has to DO its job, and the plan has to argue it in directions.
+
+Every measured rule in `design_checks` sized a form — a space, a wall, a member,
+a proportion — and none asked what the part was FOR. So a plan could clear all
+of them and be an object that does not work: a holder open at both ends is a
+correctly proportioned, correctly walled, correctly finished slot, and no
+number the harness exports tells a pocket that holds from a tunnel that does
+not.
+
+`design_intent.function` makes the plan state what the part holds and how, in
+the one vocabulary every part shares — the six directions an article can leave
+by — and `_function_findings` checks the declaration against ITSELF. It never
+infers what an object is, so nothing here is written for any one object: the
+articles below are deliberately a mix (a key tag, a pen, a cable, a napkin, a
+coat), and a check that only worked for the case that prompted it would be a
+patch rather than logic.
+
+Half of this module is the false-positive half. A finding on a correct part is
+the failure this codebase guards hardest against, so every kind of part that
+legitimately breaks a naive rule — a hook that is open on all sides, a cable
+clip open at both ends, a vessel whose one wall is all four sides — is driven
+through and must come back silent.
+"""
+
+import json
+
+from _harness import check, report, section
+
+import agents.designPlannerAgent as planner
+import design_checks
+from design_checks import check_plan
+
+BASE_STEPS = [
+    "1. Create parameters and extrude the outer block 40 x 20 x 30 -> body 'Block'.",
+    "2. Shell 'Block' with the top face removed, wall 3 mm — the floor is 3 mm.",
+    "3. Fillet the outside edges R1.5.",
+]
+
+
+def plan(function, steps=None, params=None):
+    return {
+        "design_intent": {
+            "archetype": "A small block-shaped holder with one pocket.",
+            "stance": "Stands on XY, 40 x 20 x 30.",
+            "key_move": "One extruded block with a pocket cut into it.",
+            "signature": "A 1.5 mm rounded edge all round so it handles softly.",
+            "finishing": "R1.5 on every outside edge.",
+            "function": function,
+            "envelope_mm": {"width": 40, "depth": 20, "height": 30},
+        },
+        "parameters": params if params is not None else [
+            {"name": "wall", "value_mm": 3, "description": "wall"}],
+        "steps": steps if steps is not None else BASE_STEPS,
+    }
+
+
+def fn_findings(function, **kw):
+    return [f for f in check_plan(plan(function, **kw))
+            if "design_intent.function" in f.text
+            or "gravity" in f.text and f.code == "D3"
+            or "can leave by" in f.text or "holding it up" in f.text]
+
+
+def blocking(function, **kw):
+    return [f for f in fn_findings(function, **kw) if f.blocking]
+
+
+def advisory(function, **kw):
+    return [f for f in fn_findings(function, **kw) if not f.blocking]
+
+
+def says(findings, needle):
+    return any(needle in f.text for f in findings)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a part that holds nothing, and parts that hold correctly, are silent")
+
+NONE = {"mode": "none", "holds": "none"}
+check("a part that holds nothing needs no more than saying so",
+      fn_findings(NONE) == [], [f.text[:90] for f in fn_findings(NONE)])
+check("'none' in the planner's own words is still none",
+      fn_findings({"mode": "none", "holds": "None — a plain decorative block"})
+      == [])
+
+CLOSED_ALL = {"-Z": "the 3 mm floor left by the shell (step 2)",
+              "+X -X +Y -Y": "the 3 mm walls (step 2)"}
+VESSEL = {"job": "holds a drink", "holds": "a drink, 300 ml", "mode": "encloses",
+          "access": "+Z", "down": "-Z", "through": "none",
+          "closed_by": {"-Z": "closed floor, one wall of shell (step 2)",
+                        "sides": "the 3 mm wall all round (step 2)"},
+          "retainer": "none — the opening faces straight up, so gravity keeps it in"}
+check("a vessel: one wall that is all four sides, open straight up, no retainer",
+      blocking(VESSEL) == [] and advisory(VESSEL) == [],
+      [f.text[:100] for f in fn_findings(VESSEL)])
+check("the planner's own worked example passes its own function check",
+      [f for f in check_plan(planner.EXAMPLE_PLAN)
+       if f.blocking and "function" in f.text] == [])
+
+HOOK = {"holds": "a coat on a hanger loop", "mode": "supports", "down": "-Z",
+        "closed_by": {"-Z": "the upturned 3 mm hook curl under the loop (step 2)"},
+        "retainer": "none"}
+check("a hook is open on every side and that is correct for something that "
+      "SUPPORTS: only what is under the article matters",
+      blocking(HOOK) == [], [f.text[:100] for f in fn_findings(HOOK)])
+
+CLIP = {"holds": "a cable 6 mm across, longer than the clip", "mode": "encloses",
+        "access": "+Y", "down": "any", "through": "Z",
+        "closed_by": {"-Y": "the 3 mm back wall (step 2)",
+                      "+X -X": "the 3 mm side walls (step 2)"},
+        "retainer": "a 0.5 mm narrowing of the mouth so the cable snaps in "
+                    "(step 3)"}
+CLIP_STEPS = BASE_STEPS + [
+    "4. Cut the mouth and narrow it by 0.5 mm so the cable snaps in."]
+check("a cable clip is open at both ends on purpose: `through` says so",
+      blocking(CLIP, steps=CLIP_STEPS) == [],
+      [f.text[:100] for f in fn_findings(CLIP, steps=CLIP_STEPS)])
+check("  ...and without `through` the same clip reports the ends it never closed",
+      says(blocking({**CLIP, "through": "none"}, steps=CLIP_STEPS), "+Z")
+      and says(blocking({**CLIP, "through": "none"}, steps=CLIP_STEPS), "-Z"))
+
+RING = {"holds": "a rolled napkin 40 mm across", "mode": "encloses",
+        "access": "+Z", "down": "-Z", "through": "Z",
+        "closed_by": {"sides": "the 3 mm ring wall (step 2)"},
+        "retainer": "none — it stands on a table with the napkin standing in it"}
+check("a ring the article slides through, standing upright, needs no retainer",
+      blocking(RING) == [], [f.text[:100] for f in fn_findings(RING)])
+
+SIDEWAYS_OK = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
+               "access": "+Y", "down": "-Z",
+               "closed_by": {"-Y": "the 3 mm back wall (step 2)",
+                             "+X -X": "the 3 mm side walls (step 2)",
+                             "-Z": "the 3 mm floor (step 2)",
+                             "+Z": "the 3 mm roof over the pocket (step 2)"},
+               "retainer": "a 0.3 mm detent bump on each side wall 2 mm in from "
+                           "the mouth (step 4)"}
+SIDEWAYS_STEPS = BASE_STEPS + [
+    "4. Add a 0.3 mm detent bump to each side wall, 2 mm in from the mouth."]
+check("a pocket entered from the SIDE is fine once something keeps the article in",
+      blocking(SIDEWAYS_OK, steps=SIDEWAYS_STEPS) == [],
+      [f.text[:100] for f in fn_findings(SIDEWAYS_OK, steps=SIDEWAYS_STEPS)])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the declaration itself has to be there and readable")
+
+for label, value in [("missing", None), ("empty", ""), ("a string", "holds a pen"),
+                     ("a list", ["holds", "a pen"])]:
+    found = blocking(value)
+    check(f"function {label} blocks, as ONE finding",
+          len(found) == 1 and found[0].code == "D3", len(found))
+check("the missing-function finding says it is missing, and what to write",
+      says(blocking(None), "is missing") and says(blocking(None), "holds")
+      and says(blocking(None), "closed_by"))
+check("an empty function is 'missing' too, not 'an object of the wrong type'",
+      says(blocking(""), "is missing"))
+
+check("an unknown mode blocks and names the three it can be",
+      says(blocking({"mode": "contains", "holds": "a pen"}),
+           "encloses") and says(blocking({"mode": "contains", "holds": "a pen"}),
+                                "supports"))
+check("none beside an article is a contradiction",
+      says(blocking({"mode": "none", "holds": "a 6 mm pen"}), "cannot both be true"))
+check("a holding mode with no article is refused",
+      says(blocking({"mode": "encloses", "holds": "none",
+                     "access": "+Z", "down": "-Z", "closed_by": {}}),
+           "names no article"))
+
+BROKEN = {"holds": "a pen", "mode": "encloses", "access": "the open end",
+          "down": "downwards", "closed_by": ["floor"]}
+found = blocking(BROKEN)
+check("an unreadable declaration is ONE finding naming every unreadable field, "
+      "not a pile of symptoms",
+      len(found) == 1 and "access" in found[0].text and "down" in found[0].text
+      and "closed_by" in found[0].text, len(found))
+
+check("'access' with two directions is not an access",
+      says(blocking({**VESSEL, "access": "+Z and -Z"}), "ONE"))
+check("the unicode minus and en dash are read as a minus sign",
+      blocking({**VESSEL, "down": "−Z", "access": "+Z",
+                "closed_by": {"–Z": "floor (step 2)",
+                              "sides": "wall (step 2)"}}) == [])
+check("a stray word in `access` is not read as the four lateral directions",
+      blocking({**VESSEL, "access": "+Z, the open side"}) == [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("encloses: one opening, every other direction closed")
+
+TUNNEL = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
+          "access": "+Y", "down": "-Z",
+          "closed_by": {"+X -X": "the 3 mm side walls (step 2)",
+                        "-Z": "the 3 mm floor (step 2)",
+                        "+Z": "the 3 mm roof (step 2)"},
+          "retainer": "a 0.3 mm detent bump on each side wall (step 4)"}
+found = blocking(TUNNEL, steps=SIDEWAYS_STEPS)
+check("a pocket open at BOTH ends is blocked, and the open end is named",
+      len(found) == 1 and "-Y" in found[0].text and "can leave by 1 direction"
+      in found[0].text, [f.text[:140] for f in found])
+check("  ...with the fix: close it, or say the article runs through",
+      "through" in found[0].text and "closed_by" in found[0].text)
+
+NO_WALLS = {**TUNNEL, "closed_by": {"-Z": "the 3 mm floor (step 2)"}}
+found = blocking(NO_WALLS, steps=SIDEWAYS_STEPS)
+check("every direction left unclosed is counted, not just the first",
+      len(found) == 1 and "can leave by 4 directions" in found[0].text,
+      [f.text[:120] for f in found])
+
+check("`closed_by` read the other way round — what, then the direction — closes "
+      "the same directions",
+      blocking({**VESSEL, "closed_by": {"floor": "-Z (step 2)",
+                                         "wall": "+X -X +Y -Y (step 2)"}}) == [])
+check("an access that is also listed as closed is a contradiction",
+      says(blocking({**VESSEL, "closed_by": {"+Z": "a lid (step 2)",
+                                              "-Z": "floor (step 2)",
+                                              "sides": "wall (step 2)"}}),
+           "AND as closed"))
+check("an empty closed_by leaves five directions open",
+      says(blocking({**VESSEL, "closed_by": {}}), "5 directions"))
+check("`through` exempts both ends of its own axis and no other",
+      blocking({**CLIP, "through": "Y"}, steps=CLIP_STEPS) != [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a sideways opening is held shut by gravity only if it faces up")
+
+NO_RETAINER = {**SIDEWAYS_OK, "retainer": "none"}
+found = blocking(NO_RETAINER, steps=SIDEWAYS_STEPS)
+check("an opening that is not straight up needs a retainer",
+      len(found) == 1 and "no retainer" in found[0].text
+      and "tilted" in found[0].text, [f.text[:100] for f in found])
+check("  ...in the planner's own words for 'nothing' too",
+      says(blocking({**SIDEWAYS_OK, "retainer": "None — it fits snugly"},
+                    steps=SIDEWAYS_STEPS), "no retainer"))
+check("an empty retainer is the same as none",
+      says(blocking({**SIDEWAYS_OK, "retainer": ""}, steps=SIDEWAYS_STEPS),
+           "no retainer"))
+
+check("a retainer is a feature with a size: 'a friction fit' is a wish",
+      says(blocking({**SIDEWAYS_OK, "retainer": "a snug friction fit"},
+                    steps=SIDEWAYS_STEPS), "carries no number"))
+check("a retainer no step builds is blocked",
+      says(blocking({**SIDEWAYS_OK,
+                     "retainer": "a spring latch 4 mm wide on the rear"},
+                    steps=BASE_STEPS), "builds no part of it"))
+check("  ...and one a step builds is not, by its words",
+      blocking(SIDEWAYS_OK, steps=SIDEWAYS_STEPS) == [])
+check("  ...nor one whose NUMBER a step states, in different words",
+      blocking({**SIDEWAYS_OK, "retainer": "a squeeze of 0.15 mm on the tag"},
+               steps=BASE_STEPS + ["4. Cut the pocket 0.15 mm under the "
+                                   "article's thickness."]) == [])
+check("an access pointing DOWN needs one too",
+      says(blocking({**VESSEL, "access": "-Z", "retainer": "none",
+                     "closed_by": {"+Z": "a roof (step 2)",
+                                   "sides": "wall (step 2)"}}), "no retainer"))
+check("a part with no fixed orientation always needs one",
+      says(blocking({**VESSEL, "down": "any", "retainer": "none"}),
+           "orientation is not fixed"))
+check("  ...and says why, differently from the sideways case",
+      not says(blocking({**VESSEL, "down": "any", "retainer": "none"}),
+               "does not face straight up"))
+check("'carried' and 'mounted' read as 'any'",
+      says(blocking({**VESSEL, "down": "carried in a bag", "retainer": "none"}),
+           "orientation is not fixed"))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("supports: something has to be under it")
+
+check("a support with nothing under the article is blocked",
+      says(blocking({**HOOK, "closed_by": {"+Z": "a cap (step 2)"}}),
+           "holding it up"))
+check("a support with an unknown orientation needs a retainer",
+      says(blocking({**HOOK, "down": "any", "retainer": "none"}),
+           "no retainer"))
+check("  ...and with one that is built and sized it is fine",
+      blocking({**HOOK, "down": "any",
+                "retainer": "a 25 mm spring clamp jaw (step 3)"},
+               steps=BASE_STEPS + ["4. Add a 25 mm spring clamp jaw."]) == [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("what closes a direction has to be built — advisory, never a block")
+
+GHOST = {**VESSEL, "closed_by": {"-Z": "an iridescent gasket seal (step 9)",
+                                 "sides": "the 3 mm wall (step 2)"}}
+check("a closure no step mentions is reported as a NOTE",
+      says(advisory(GHOST), "iridescent") and blocking(GHOST) == [])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the check is reached from the real gate, and changes what is replanned")
+
+check("check_plan reaches it",
+      any(f.code == "D3" and f.blocking for f in check_plan(plan(None))))
+check("a plan with a leaking pocket is blocked at the gate in the planner's words",
+      any("can leave by" in t for t in design_checks.blocking_texts(
+          check_plan(plan(TUNNEL, steps=SIDEWAYS_STEPS)))))
+
+import pipeline  # noqa: E402
+
+base = plan(VESSEL)
+changed = json.loads(json.dumps(base))
+changed["design_intent"]["function"]["holds"] = "a drink, 400 ml"
+check("the function is part of the plan's buildable substance",
+      pipeline._plan_substance(base) != pipeline._plan_substance(changed),
+      "a replan whose only change is the function would otherwise be 'unchanged'")
+
+check("the planner is told to emit it, in the protocol and in the checklist",
+      '"closed_by"' in planner.INSTRUCTIONS
+      and "WALK THROUGH USING IT" in planner.INSTRUCTIONS
+      and "THE FUNCTION BLOCK" in planner.INSTRUCTIONS)
+import agents.design_knowledge as dk  # noqa: E402
+check("the reviewer is told to read it against the brief",
+      "design_intent.function" in dk.DESIGN_REVIEW_RUBRIC
+      and "BRIEF" in dk.DESIGN_REVIEW_RUBRIC)
+
+# Nothing here may be written for one object: the words that prompted this work
+# must not appear in the logic, the knowledge or the planner's instructions.
+import inspect  # noqa: E402
+import re  # noqa: E402
+SRC = (inspect.getsource(design_checks._function_findings)
+       + planner.INSTRUCTIONS + dk.DESIGN_DEFECTS)
+check("no object-specific vocabulary anywhere in the mechanism",
+      not re.search(r"\bSD\b|micro-?sd|memory card", SRC, re.I))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a leaking declaration sent through the REAL gate is replanned, not approved")
+# Every check above is on the function; this is the call site. Deleting
+# `_function_findings` from `check_plan` leaves each of them passing a plan that
+# the gate then waves through, which is the miss this suite records for every
+# check that is not driven where it is used.
+
+CALLS: list[str] = []
+PROMPTS: dict[str, list[str]] = {}
+FIXED = plan({**TUNNEL, "closed_by": {**TUNNEL["closed_by"],
+                                      "-Y": "the 3 mm back wall (step 2)"}},
+             steps=SIDEWAYS_STEPS)
+LEAKING = plan(TUNNEL, steps=SIDEWAYS_STEPS)
+REPLIES = {"designReviewAgent": {"thought": "fine", "tool": "verdict",
+                                 "pass": True, "issues": []},
+           "designPlannerAgent": {**FIXED, "thought": "closed it", "tool": "plan"}}
+
+
+def fake(agent, prompt, image_path=None, status=None):
+    CALLS.append(agent)
+    PROMPTS.setdefault(agent, []).append(prompt)
+    return pipeline.parse_agent_output(json.dumps(REPLIES[agent]), agent)
+
+
+pipeline.get_agent_decision = fake
+pipeline.emit = lambda kind, **kw: None
+ctx = pipeline.PipelineContext(brief="a small holder")
+ctx.requirements = {"part": "holder"}
+ctx.plan = {k: LEAKING[k] for k in ("design_intent", "parameters", "steps")}
+pipeline.stage_design_gate(ctx, lambda *a, **k: None)
+check("a reviewer that approves a leaking plan is overruled and the plan goes back",
+      CALLS.count("designPlannerAgent") == 1, CALLS)
+check("  ...with the finding in the replan, naming the direction",
+      "can leave by" in PROMPTS["designPlannerAgent"][0]
+      and "-Y" in PROMPTS["designPlannerAgent"][0])
+check("  ...and the reviewer was handed the same finding as a failed measurement",
+      "can leave by" in PROMPTS["designReviewAgent"][0])
+check("  ...and the corrected plan is what the builder gets",
+      ctx.plan["design_intent"]["function"]["closed_by"].get("-Y") is not None
+      and not ctx.design_notes)
+
+raise SystemExit(report(min_checks=48))

@@ -255,6 +255,7 @@ on a signal, and check the tree after any interrupted run.
   notes agreed with the user, and a snapshot of the document. Plain JSON,
   saved as `context.json` in every run directory with a `sessions/<id>.json`
   pointer. No model and no Fusion, like `ledger.py`. See **The lead agent**.
+- `convergence.py` — whether a reviewer's objection is one it already made, which is what lets a redesign loop end. Pure functions over strings; no model and no Fusion, like `design_checks.py`. See **Redesign loops did not end, and a part could pass without working** below.
 - `budget.py` — the run's wall-clock, token and call ceilings, and the meter
   that decides they are spent. Pure functions over three integers; no model and
   no Fusion, like `design_checks.py`. See **The run stops itself** below.
@@ -13260,6 +13261,116 @@ the state formatter and broke both.
 **Not confirmed by a live run.** The prompts are asserted in `test_actions` and
 `test_pipeline_flow`, and every change fails a test when reverted. Whether the
 inspector now passes a correct hinged box needs a run on the Mac.
+
+## Redesign loops did not end, and a part could pass without working
+
+Reported against a part that should have been simple: it kept redesigning, so it
+took forever, and it finished with the object open at both ends and nothing
+holding what it was for. Two separate faults, and neither is about the object.
+
+**No run log was available for it** (`self_correction_logs/` is gitignored and
+absent from this checkout), so what follows is read off the loops' structure and
+the one logged run that shows the same shape, `20261002_145745` — six reviews,
+six rejections, eleven different objections, none repeated. It has NOT been
+re-run live; every mechanism below is driven through its real call site in
+`tests/test_convergence.py` and `tests/test_function_logic.py`.
+
+### Why it would not stop
+
+Every loop that sends a design back is driven by a reviewer's objections, and
+nothing compared one round's objections with the last. Their budgets also
+multiplied rather than added: a builder bounce re-ran the WHOLE gate, up to three
+reviews and three plans, so a simple part could reach nine plans. Four
+mechanisms, each with a reason:
+
+- **The first review is the review.** In rounds after the first, the gate acts
+  only on a MEASURED finding or an objection the reviewer already made
+  (`convergence.same_objection`). A new unmeasured opinion about a plan it has
+  read in full is reported ("N new suggestion(s) ... were not acted on") and not
+  acted on. The inspector gets the same rule after a rebuild (`stage_analysis`'s
+  `earlier`), and both prompts SAY so, since a prompt claiming something the
+  harness does not do is the false-claim class `test_contracts` guards.
+- **An issue that survives two rebuilds goes to the user**, not to a third
+  builder that will be told the same thing (`convergence.recurring`).
+- **One replan budget for the run** (`MAX_RUN_REPLANS` 4, `ctx.replans`,
+  counted when the planner call is MADE). The gate's cap, the fold of its last
+  review and the bounce all draw on it.
+- **A bounce re-gates with arithmetic only** (`_light_gate`): no reviewer, at
+  most one replan. The reviewer's job — naming what no arithmetic reaches — was
+  spent on the first gate, and asking it again about one changed step is how a
+  design argued with itself.
+
+Things that are load-bearing:
+
+- **The match is generous and is containment, not overlap-over-union.** Calling
+  a repeat "new" drops an objection the planner never fixed; calling a new one
+  "a repeat" costs one more round, which is the status quo. A union-based test
+  was tried beside containment and mutation showed it is never the one that
+  decides (it implies containment for every size an objection can have), so it
+  was deleted rather than kept as a branch no test can fail on.
+- **A measured finding is never set aside**, including one whose wording changed
+  between rounds (its numbers moved), which the matcher sees as "new". That
+  mutation was MISSED until a case with changing measured text drove it, and the
+  first version of that case was vacuous too: the text also appears elsewhere in
+  the critique prompt, so the assertion is scoped to the issues section.
+- **`_replans_left` is read at the gate's start**, so a run that already spent
+  replans on a bounce gets a SHORTER gate, never a longer one.
+- **The thresholds are not measured.** `CONTAINMENT` (0.6), the two-rebuild stop
+  and `MAX_RUN_REPLANS` have no logged run behind them, because nothing ever
+  recorded a repeated objection. They are set toward the direction that costs
+  least when wrong, and `python ledger.py` is where to see whether runs now
+  finish.
+
+### Why it could pass without working
+
+Every measured rule here sizes a FORM. None asks what the part is for, so a
+plan could clear all of them and be an object that does not work: a holder open
+at both ends is a correctly proportioned, walled and finished slot, and no
+number the bridge exports tells a pocket that holds from a tunnel that does not
+(genus cannot say WHERE a hole is — see the cut section above).
+
+`design_intent.function` makes the plan argue it in directions, the one
+vocabulary every part shares: an article can leave in six ways, ±X ±Y ±Z of the
+part's own axes. `design_checks._function_findings` checks the declaration
+against ITSELF and never infers what an object is, so nothing in it is written
+for any one object:
+
+- `mode` is `encloses` (the article sits inside), `supports` (rests on or hangs
+  from the part) or `none`. A part built for something is never `none`.
+- `encloses`: ONE `access` direction, every other direction named in
+  `closed_by`, or `through` for an article longer than the part (a cable, a
+  rod). A direction left open, or an access also listed closed, blocks.
+- Only an access straight up (opposite `down`) is held by gravity. Any other
+  opening, or a part with no fixed orientation, needs a `retainer`: a feature
+  with a NUMBER, built by a step (both words and numbers absent from the plan
+  blocks, `_signature_findings`' two-signal rule).
+- `supports`: something must be under the article; a part with no fixed
+  orientation needs a retainer.
+- Closures no step mentions are an ADVISORY note: they are mostly the base
+  solid's own walls, stated in whatever words a plan likes.
+
+Blocking, on `_signature_findings`' footing: every finding is the plan
+contradicting its own declaration or declining to make one. Missing `function`
+blocks too, so a planner cannot dodge the check by omitting it. The false-
+positive half is most of `tests/test_function_logic.py`: a vessel whose one wall
+is all four sides, a hook open on every side, a cable clip open at both ends, a
+ring the article slides through, a pocket entered sideways with a detent. All
+must come back silent. 24 mutations of the mechanism fail that module.
+
+`function` is in `_plan_substance` (a replan whose only change is the function
+is not "unchanged"), the planner's protocol and `BEFORE YOU EMIT` carry it with
+a walk-through step, `DESIGN_DEFECTS` D3 tells the reviewer to read it against
+the BRIEF, and `analysisAgent` is told to check the built part against it.
+
+**The limit, stated rather than hidden:** a planner that declares `mode: none`
+for a part that holds something walks straight past it. The declaration is
+checked for consistency and nothing else; whether `none` is honest is a
+judgement the gate reviewer is told to make. And nothing checks the BUILT part
+against the declaration beyond what the inspector can see.
+
+**Cost:** a planner that omits or mis-declares the field costs one gate round
+(a planner call and a review). The worked example carries it, so the common
+failure is a leaking declaration rather than an absent one.
 
 ## Conventions & workflow
 

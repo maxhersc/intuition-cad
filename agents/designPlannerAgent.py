@@ -49,6 +49,19 @@ EXAMPLE_PLAN = {
         "key_move": "One continuous revolved profile — the taper runs unbroken from rim to foot; the handle echoes it as a single arc.",
         "signature": "A 1.5 mm recess inside a Ø56 foot ring, so the mug stands on a rim rather than a full face and sits flat on a counter that is wet or slightly out of true.",
         "finishing": "R2 on the rim, R1.5 where the handle meets the body, R1 on the foot ring — every edge a hand meets is filleted, none are chamfered.",
+        "function": {
+            "job": "Holds a hot drink and lets one hand carry it and tip it to the lips.",
+            "holds": "hot drink, 368 ml brim-full",
+            "mode": "encloses",
+            "access": "+Z",
+            "down": "-Z",
+            "through": "none",
+            "closed_by": {
+                "-Z": "the closed floor, one 3.5 mm wall left under the cavity (step 2)",
+                "sides": "the 3.5 mm wall all the way round (step 2)",
+            },
+            "retainer": "none — the opening faces straight up, so gravity keeps the drink in",
+        },
         "envelope_mm": {"width": 128, "depth": 85, "height": 95},
     },
     "parameters": [
@@ -108,6 +121,16 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
        "key_move":   "the one organising idea of the form",
        "signature":  "the ONE considered detail that makes this better than the generic one — a feature, its size, and what it is for",
        "finishing":  "the edge treatment: which edges, filleted or chamfered, radii",
+       "function": {
+         "job":       "what this part does for whoever uses it, in one sentence",
+         "holds":     "the article it holds, carries or supports, WITH ITS SIZE — or \"none\"",
+         "mode":      "encloses | supports | none",
+         "access":    "encloses only: the ONE direction the article goes in and out — +X -X +Y -Y +Z or -Z of the part's own axes",
+         "down":      "which way gravity pulls while it is used, as one direction (-Z if it stands on a table) — or \"any\" if it is carried, worn or mounted at an angle",
+         "through":   "X | Y | Z if the article is longer than the part and runs through it (a cable, a pipe, a rod) — otherwise \"none\"",
+         "closed_by": {"<direction or sides>": "what stops the article leaving that way, and the step that builds it"},
+         "retainer":  "what keeps the article in when the opening does NOT face straight up — a feature with a size, built in a step — or \"none\" when it does"
+       },
        "fidelity":   "original | replica — omit it for original",
        "envelope_mm": {"width": 0, "depth": 0, "height": 0}
      },
@@ -160,6 +183,39 @@ is checked:
     three built a plain cylinder, because the sentence was in the intent and
     the number was in nobody's step.
 ONE signature. Five clever features is a parts bin, not a design.
+
+THE FUNCTION BLOCK IS THE FIELD THAT DECIDES WHETHER IT WORKS. Every other
+field describes a FORM, and a form can be correct on every number and still do
+nothing — a holder open at both ends is a perfectly proportioned slot, and no
+measurement of the part can tell a pocket that holds a thing from a tunnel it
+falls through. So you argue it here, in directions, before you draw anything.
+An article can leave a part in six ways, +X -X +Y -Y +Z -Z of the part's OWN
+axes (Z is up, the part stands on XY). Work it through in this order:
+  1. WHAT DOES IT HOLD? Name the article with its size. If the part holds,
+     carries, supports, covers or guards anything at all — a card, a phone, a
+     drink, a cable, a board, a tool — `mode` is not "none". A part built FOR
+     something is never "none": the brief says what it is for.
+  2. `encloses` or `supports`? If the article sits INSIDE a slot, pocket,
+     sleeve, case or cavity it is `encloses`. If it rests ON the part or hangs
+     FROM it (a shelf, a stand, a hook, a tray) it is `supports`.
+  3. WHICH WAY IS DOWN while it is used? That is `down`.
+  4. For `encloses`: ONE `access` direction where the article goes in and out,
+     and EVERY other direction closed — list each under `closed_by` with the
+     wall, floor, lip or stop that closes it and the step that builds it. Two
+     openings is a hole the article falls through, whatever it is called.
+  5. IS THE OPENING HELD SHUT BY GRAVITY? Only an `access` pointing straight up
+     (the opposite of `down`) is. Sideways, downward, or any direction on a
+     part with no fixed orientation, the article slides out the moment the part
+     is tilted, knocked or carried — so you MUST name a `retainer`: a detent
+     bump, a lip or snap hook, an interference fit, a latch, a magnet, a closing
+     lid. It carries a number (its size), and the retainer is BUILT by a step.
+  6. `supports` needs only a surface or hook under the article, listed in
+     `closed_by` under the `down` direction.
+THE HARNESS CHECKS ALL OF THIS, and only what you declared: a direction you
+leave open, an access that is also listed closed, a retainer with no size or
+that no step builds, a `supports` with nothing under it, are each a rejection.
+What it cannot check is whether "none" is honest — so never write it for a part
+that is for something.
 
 ...UNLESS THE BRIEF IS ASKING FOR A REPLICA, which is a different job and the
 one place that rule is wrong. "Design a bottle" is a design problem; "make me
@@ -305,6 +361,11 @@ as though it were leaves every one of those to whoever writes the code.
 ────────────────────────────────────────────────────────────
 BEFORE YOU EMIT — check your own plan
 ────────────────────────────────────────────────────────────
+- WALK THROUGH USING IT, one clause each: put the article in, let it sit while
+  the part is knocked and tilted, take it out. Where does it go in? What stops
+  it everywhere else? What keeps it from sliding back out the way it went in?
+  If one clause has no feature to point at, the part does not work yet — add
+  the feature, do not hope the builder invents it.
 - Is EVERY feature the spec lists actually built by one of your steps, and is
   every feature this object cannot be without there too? Read the spec's
   features array back entry by entry against your own steps. A part that is

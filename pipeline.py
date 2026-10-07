@@ -88,6 +88,7 @@ from pathlib import Path
 
 import budget as run_budget
 import backend
+import convergence
 import design_checks
 import fusion_actions
 import ledger
@@ -232,6 +233,17 @@ MAX_API_LOOKUPS        = 8
 # action rather than choosing a different operation would bounce forever, at
 # 60-1000 s a call.
 MAX_ACTION_BOUNCES     = 2
+
+# Planner calls ANSWERING OBJECTIONS that one run may spend, across every loop
+# that can send a plan back: the design gate's replans, the fold that writes
+# its last review into the plan, and a builder bounce. Each of those loops had
+# its own cap and none knew about the others, so they multiplied — a bounce
+# re-ran the whole gate, up to three reviews and three plans, per bounce, which
+# is how a simple part reached nine plans. Four is the gate's own worst case
+# (two replans and the fold) plus one for a bounce; a second bounce is still
+# answered, because it is the only way out of a plan nothing can build, but it
+# gets no review of its own (`_light_gate`).
+MAX_RUN_REPLANS        = 4
 
 # Catalog actions one `run_actions` call may execute in a row.
 #
@@ -521,6 +533,9 @@ class PipelineContext:
     #: of the one before it, and 20261002_145745's first gate asked for a
     #: lip and groove that its second gate then asked to have removed.
     gate_requests: list[str] = field(default_factory=list)
+    #: Planner calls this run has made in answer to an objection. See
+    #: `MAX_RUN_REPLANS`: it is the one count every loop that replans shares.
+    replans: int = 0
     # How the last build attempt ended. Read by the reviewers, and by the next
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
@@ -2053,10 +2068,11 @@ def _gate_history_block(previous_plan: dict | None,
             "number it is. An objection that HAS been addressed is settled: do "
             "not re-raise it in different words.")
     lines.append(
-        "And raise something new only if it would make the built part wrong or "
-        "unusable, not merely better — you had the chance to say it last round, "
-        "the replan budget is small, and a planner chasing a moving target "
-        "never converges.")
+        "A NEW objection raised now is NOT ACTED ON. You read the whole plan "
+        "last round and were asked to say everything then; this round only "
+        "decides whether what you asked for was done. The harness drops any "
+        "objection that neither repeats one of yours above nor comes from a "
+        "measurement, so spend this verdict on your own list.")
     return "\n\n".join(lines)
 
 
@@ -3023,6 +3039,12 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     """
     _stage_banner("Re-planning" if (feedback or instruction) else "Planning",
                   "designPlannerAgent")
+    if feedback:
+        # Counted when the call is MADE, not when it succeeds: a replan that
+        # comes back unreadable still cost its 138-700 s, and a budget that
+        # only counted answers would let a failing planner buy unlimited
+        # attempts at the one thing it bounds.
+        ctx.replans += 1
 
     def build(qa):
         return (
@@ -3142,6 +3164,11 @@ def _plan_substance(plan: dict | None) -> str:
     the failure that matters most. The churn it re-opens is bounded by
     MAX_DESIGN_REVISIONS, which is where it was before this key existed.
 
+    `function` is here for `signature`'s reason too: `_function_findings` reads
+    the declaration itself, so a plan that answers a leaking-pocket block by
+    declaring its closed directions properly changes no parameter and no step,
+    and excluding it would stop the gate on the round the planner got it right.
+
     `fidelity` is here for the same reason and it is the sharper case: it does
     not merely add a finding, it decides WHICH RULES the plan is judged by. A
     plan whose only change is original -> replica is judged against a different
@@ -3155,21 +3182,66 @@ def _plan_substance(plan: dict | None) -> str:
                        "steps": plan.get("steps"),
                        "envelope_mm": intent.get("envelope_mm"),
                        "signature": intent.get("signature"),
+                       "function": intent.get("function"),
                        "fidelity": intent.get("fidelity")},
                       sort_keys=True, default=str)
 
 
-def stage_design_gate(ctx: PipelineContext, log) -> dict:
+def _replans_left(ctx: PipelineContext) -> int:
+    """Planner calls this run may still spend answering an objection."""
+    return max(0, MAX_RUN_REPLANS - ctx.replans)
+
+
+def stage_design_gate(ctx: PipelineContext, log, light: bool = False) -> dict:
     """Run the design gate, and record which plan it ran on.
+
+    *light* is the gate after a builder bounce: arithmetic only, no reviewer.
+    See `_light_gate`.
 
     The record is `ctx.gated`, the plan's buildable substance, and it is what
     lets a session tell the gated plan from one that changed afterwards — a
     parameter synced from the document, or an instruction applied to one step.
     A plan that is not the gated plan is gated again before anything builds it.
     """
-    verdict = _design_gate_rounds(ctx, log)
+    verdict = _light_gate(ctx, log) if light else _design_gate_rounds(ctx, log)
     ctx.gated = _plan_substance(ctx.plan)
     return verdict
+
+
+def _light_gate(ctx: PipelineContext, log) -> dict:
+    """The gate for a plan that was already reviewed and has had ONE step redone.
+
+    A builder bounce sends the plan back because one action cannot do what one
+    step asks. The planner rewrites that step and keeps the rest — and the gate
+    then ran in full, up to three reviews and three plans, over a plan whose
+    other steps the previous gate had already judged. 20261002_145745 paid for
+    two of those, and its second gate asked for the opposite of its first.
+
+    So this is the arithmetic alone, which costs no agent call, and at most ONE
+    replan when it blocks and the run's budget allows. What the reviewer is for
+    — naming a defect no arithmetic reaches — was spent on the first gate, and
+    asking it again about one changed step is how a design ends up argued with
+    itself. Whatever still blocks goes to the builder as notes, exactly as at
+    the revision cap, so nothing here can stop a build.
+    """
+    _stage_banner("Design review", "design checks")
+    findings = design_checks.check_plan(
+        ctx.plan, ctx.requirements, brief=ctx.brief,
+        evidenced=ctx.has_reference_evidence())
+    measured = design_checks.blocking_texts(findings)
+    if measured and _replans_left(ctx) > 0:
+        try:
+            stage_plan(ctx, feedback=measured, log=log, findings=findings)
+        except PipelineError as exc:
+            emit("note", text="building the plan as it stands — the replan came "
+                              f"back unreadable ({str(exc)[:120]})")
+        else:
+            measured = design_checks.blocking_texts(design_checks.check_plan(
+                ctx.plan, ctx.requirements, brief=ctx.brief,
+                evidenced=ctx.has_reference_evidence()))
+    ctx.design_notes = measured
+    emit("design_verdict", passed=not measured, issues=measured, revision=0)
+    return {"pass": not measured, "issues": measured}
 
 
 def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
@@ -3196,10 +3268,13 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     # rather than "the last one" so an A → B → A oscillation stops too: the
     # findings on a plan already seen are the findings already returned.
     seen_substance: set[str] = {_plan_substance(ctx.plan)}
-    for revision in range(MAX_DESIGN_REVISIONS + 1):
+    # The gate's own cap, held to what the RUN has left: a run that already
+    # spent replans on a bounce gets a shorter gate, never a longer one.
+    revisions = min(MAX_DESIGN_REVISIONS, _replans_left(ctx))
+    for revision in range(revisions + 1):
         raise_if_cancelled()
         _stage_banner("Design review", "designReviewAgent")
-        last = revision >= MAX_DESIGN_REVISIONS
+        last = revision >= revisions
 
         # The arithmetic runs first and independently of the reviewer. This is
         # the only stage that can still change the part's form, and until now
@@ -3271,6 +3346,24 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         # did not have.
         raised = _merge_measured(measured, verdict.get("issues", []) or [])
         issues = _drop_settled(raised, settled)
+        # THE FIRST REVIEW IS THE REVIEW. Every later round is for checking that
+        # what was asked for got done, so an objection that is neither a
+        # measurement nor one the reviewer already made is a NEW opinion about a
+        # plan it has already read in full — and acting on it is how six reviews
+        # produced eleven different objections and no approval. It is reported
+        # and not acted on; an objection the planner failed to fix is repeated
+        # in the reviewer's own words and still earns its round, and a measured
+        # finding earns one whatever else is true.
+        if revision >= 1:
+            fresh_opinions = convergence.fresh(
+                [i for i in issues if i not in measured],
+                list(ctx.gate_requests))
+            if fresh_opinions:
+                issues = [i for i in issues if i not in fresh_opinions]
+                emit("note", text=f"{len(fresh_opinions)} new suggestion(s) from "
+                                  "the review were not acted on — they were not "
+                                  "raised in the first round: "
+                                  + "; ".join(_clip(i, 140) for i in fresh_opinions))
         # A reviewer that approves while listing fixable defects gets its own
         # findings thrown away — observed in practice ("minor issues that do
         # not significantly impact the design", handle 10 mm too small to use,
@@ -3297,7 +3390,9 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         if passed or last:
             if not passed:
                 _fold_final_review(ctx, issues, findings, seen_substance, log)
-            return verdict
+            # What the gate DECIDED, not what the reviewer said: after an
+            # objection is set aside the reviewer's own `pass` is false.
+            return {**verdict, "pass": passed, "issues": issues}
 
         previous_plan, previous_issues = ctx.plan, issues
         previous_measured = measured
@@ -3363,6 +3458,8 @@ def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
         ctx.design_notes = issues
         emit("note", text=f"building anyway — design revision cap reached ({why})")
 
+    if _replans_left(ctx) <= 0:
+        return keep("this run has spent its replans")
     try:
         stage_plan(ctx, feedback=issues + _invented_action_note(issues),
                    log=log, findings=findings)
@@ -5524,7 +5621,15 @@ def run_builder(
 # ═══════════════════════════════════════════════════════════════════════════
 
 def stage_analysis(ctx: PipelineContext, phase: str, log,
-                   attempt: int = 1) -> dict:
+                   attempt: int = 1,
+                   earlier: list[str] | None = None) -> dict:
+    """Inspect the part. *earlier* is every issue an earlier pass raised.
+
+    Given, this is a RE-review after a rebuild: an issue that is neither one of
+    those nor a measurement is a new opinion about a part already inspected in
+    full, and it is reported but does not fail the part — see `convergence`.
+    The verdict carries `measured` and `dropped` so the loop can tell.
+    """
     _stage_banner(f"Reviewing {phase}", "analysisAgent")
     ctx.refresh_state()
     render = review_image(ctx.ref_photo())
@@ -5544,7 +5649,20 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
             budget = (
                 f"\nThis is review attempt {attempt} of {MAX_REVIEW_ITERATIONS}; "
                 f"{remaining} rebuild(s) remain after this one."
+                + ("\nThis is the FIRST review, so say everything you find now: "
+                   "a rebuild is answered only for what you raise here, and "
+                   "later passes check that it was fixed rather than act on "
+                   "anything new." if attempt == 1 else "")
             )
+        if earlier:
+            budget += (
+                "\nThis is a RE-REVIEW after a rebuild. Earlier passes raised:\n"
+                + "\n".join(f"  - {_clip(i, 200)}" for i in earlier[-8:])
+                + "\nCheck each of those against the new state and say which "
+                  "are still unfixed. A NEW objection is NOT acted on unless a "
+                  "measurement backs it — you inspected this part in full "
+                  "already — so list new ones only if the rebuild itself broke "
+                  "something.")
         return (
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
@@ -5571,9 +5689,23 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     # inspector's own pass is otherwise the last word on D1/D4/D5/D6, all of
     # which are absences — no fillet, no shell, no flat base — and noticing an
     # absence in a wall of state text is the least reliable thing it does.
-    passed = bool(verdict.get("pass")) and not measured
     issues = _merge_measured(measured, verdict.get("issues", []) or [])
-    verdict = {**verdict, "pass": passed, "issues": issues}
+    dropped: list[str] = []
+    if earlier:
+        dropped = convergence.fresh([i for i in issues if i not in measured],
+                                    earlier)
+        issues = [i for i in issues if i not in dropped]
+        if dropped:
+            emit("note", text=f"{len(dropped)} new suggestion(s) after the "
+                              "rebuild were not acted on: "
+                              + "; ".join(_clip(i, 140) for i in dropped))
+    # A part whose every remaining objection was a new opinion is not failed by
+    # them, the same reading the design gate gives a rejection whose reasons
+    # have all been withdrawn. A measurement still fails it whatever else is so.
+    cleared = bool(dropped) and not issues
+    passed = (bool(verdict.get("pass")) or cleared) and not measured
+    verdict = {**verdict, "pass": passed, "issues": issues,
+               "measured": measured, "dropped": dropped}
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
 
@@ -5813,7 +5945,7 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
         stage_plan(ctx, feedback=feedback, log=log)
         raise_if_cancelled()
         ctx.stage = STAGES[3]
-        stage_design_gate(ctx, log)
+        stage_design_gate(ctx, log, light=True)
         raise_if_cancelled()
         ctx.stage = STAGES[4]
         # A NEW PLAN IS BUILT IN A CLEAN DOCUMENT, like every other entry that
@@ -5887,14 +6019,35 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
 
     issues: list[str] = []
     reason = ""
+    # The issues each pass ACTED ON, oldest first. The review loop used to have
+    # no memory of what it had asked for, so an inspector raising a fresh
+    # complaint every pass ran it to its cap: each round is an analysis, a
+    # critique and a builder, and five of them is most of an evening.
+    history: list[list[str]] = []
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
         raise_if_cancelled()
-        verdict = stage_analysis(ctx, phase, log, attempt=attempt)
+        verdict = stage_analysis(
+            ctx, phase, log, attempt=attempt,
+            earlier=[i for past in history for i in past] or None)
         if verdict.get("pass"):
             return
         issues = verdict.get("issues", [])
         if attempt >= MAX_REVIEW_ITERATIONS:
             break
+        # An issue that survived a rebuild AND the one after it is one this
+        # builder cannot fix: the first rebuild was told about it, the second
+        # was told again, and a third would be told a third time. Putting it to
+        # the user is the only move left that can change anything.
+        stuck = convergence.recurring(issues, history, 2)
+        if stuck:
+            reason = (
+                f"{len(stuck)} issue(s) survived two rebuilds: "
+                + "; ".join(_clip(i, 160) for i in stuck)
+                + ". A third attempt would be told the same thing, so it is "
+                  "being put to you instead.")
+            emit("note", text="not rebuilding — the same issue survived two rebuilds")
+            break
+        history.append(list(issues))
         # A REBUILD that ran no scripts cannot have changed the geometry, so
         # the next review is guaranteed to see the same part and reach the same
         # verdict — the loop would spend an analysis, a critique and a builder

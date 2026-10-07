@@ -203,6 +203,7 @@ def _plan(steps, envelope=(85, 85, 95), archetype="Coffee mug"):
     # every "the defect is caught" half below pass without the defect.
     return {"design_intent": {"archetype": archetype, "stance": "stands upright",
                               "signature": "A rim rolled to R2 so it drinks clean.",
+                              "function": {"mode": "none", "holds": "none"},
                               "envelope_mm": {"width": width, "depth": depth,
                                               "height": height}},
             "parameters": [], "steps": steps}
@@ -419,7 +420,8 @@ section("a measured finding is enforced, not merely reported")
 check("the design gate merges measured findings into its issue list",
       "_merge_measured(measured, verdict.get" in PIPE_SRC)
 check("the inspector's pass is overridden by a measured finding",
-      'passed = bool(verdict.get("pass")) and not measured' in PIPE_SRC)
+      'passed = (bool(verdict.get("pass")) or cleared) and not measured'
+      in PIPE_SRC)
 check("the plan checks run before the reviewer is asked",
       PIPE_SRC.index("design_checks.check_plan")
       < PIPE_SRC.index('run_stage_with_pause("designReviewAgent"'))

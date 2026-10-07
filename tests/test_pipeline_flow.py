@@ -49,6 +49,7 @@ PLAN_V1 = {
                       # this pair is about — V1's missing shell — is what
                       # separates them.
                       "signature": "A rim rolled to R2 so the lip drinks clean.",
+                      "function": {"mode": "none", "holds": "none"},
                       # The built body below is 84x84x95, so this is within
                       # tolerance on depth/height and off on width — the
                       # envelope report has to reach the reviewer either way.
@@ -361,8 +362,8 @@ check("  ...alongside the plan it said them about",
       "extrude a straight cylinder" in _after_history)
 check("  ...and is told to check each one rather than re-litigate it",
       "still not addressed" in gate_second and "do not re-raise it" in gate_second)
-check("  ...and warned off fresh objections that burn the replan budget",
-      "never converges" in gate_second)
+check("  ...and told a fresh objection will not be acted on, which is true",
+      "NEW objection raised now is NOT ACTED ON" in gate_second)
 check("an empty issue list produces no section",
       pipeline._gate_history_block(PLAN_V1, []) == "")
 
@@ -1816,7 +1817,7 @@ for label, bounces_forever, expect_error in [
               pipeline.stage_design_gate)
     pipeline.build_and_review = _bar
     pipeline.stage_plan = lambda ctx, feedback=None, log=None: PLAN_V2
-    pipeline.stage_design_gate = lambda ctx, log: {"pass": True}
+    pipeline.stage_design_gate = lambda ctx, log, light=False: {"pass": True}
     replanned = pipeline.PipelineContext(brief="mug")
     replanned.plan = PLAN_V2
     raised = None
@@ -1868,7 +1869,7 @@ for _missing, _exists in (("slot_cut", True), ("emboss_hologram", False)):
               pipeline.stage_design_gate, pipeline.start_in_clean_document)
     pipeline.build_and_review = _bounce_once
     pipeline.stage_plan = _plan
-    pipeline.stage_design_gate = lambda ctx, log: _events.append("gate") or {"pass": True}
+    pipeline.stage_design_gate = lambda ctx, log, light=False: _events.append("gate") or {"pass": True}
     pipeline.start_in_clean_document = lambda ctx: _events.append("clean") or ""
     _rp = pipeline.PipelineContext(brief="case")
     _rp.plan = PLAN_V2

@@ -306,6 +306,7 @@ PLAN = {"thought": "p", "tool": "plan",
         "design_intent": {"archetype": "Mug", "stance": "upright",
                           "key_move": "one revolve", "finishing": "R2 rim",
                           "signature": "A rim rolled to R2.",
+                          "function": {"mode": "none", "holds": "none"},
                           "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
         "parameters": [{"name": "body_height", "value_mm": 95, "description": "H"}],
         "steps": ["1. revolve", "2. shell", "3. fillet R2 / chamfer base"]}

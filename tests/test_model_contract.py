@@ -337,6 +337,7 @@ GOOD = {
         # Named by step 3, so the signature checks stay silent: this fixture's
         # whole job is to be a plan with NO blocking finding in it.
         "signature": "The handle's top is flattened over 20 mm as a thumb rest.",
+        "function": {"mode": "none", "holds": "none"},
         "finishing": "R2 rim, R1.5 handle junction, 0.5 chamfer at the base.",
         "envelope_mm": {"width": 120, "depth": 85, "height": 95}},
     "parameters": [{"name": "wall", "value_mm": 3.5}],

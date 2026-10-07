@@ -164,6 +164,15 @@ evidence and you do not need the render to trust them:
                        part's full width — that is the foot ring working.
                        A base that is small in SPAN is the real D6.
 
+WHAT THE PART IS FOR. design_intent.function says what the part holds, which
+way the article goes in, what closes every other direction, and what keeps it
+in. Check the BUILT part against that as the user would use it: put the article
+in at `access`, then ask what stops it leaving by every other way and by the
+way it came in. A direction `closed_by` calls closed that the render or the
+state shows open — a second opening, a through hole where a wall was promised
+— is a D3, and so is a retainer the part does not visibly have. Cite what you
+saw. A direction the plan names under `through` is open on purpose.
+
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL
 ────────────────────────────────────────────────────────────

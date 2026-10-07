@@ -38,6 +38,7 @@ def plan(archetype="Coffee mug", envelope=(85, 85, 95), steps=None, params=(),
     body = {"archetype": archetype, "stance": "stands upright on XY",
             "key_move": "one revolved taper", "finishing": "R2 rim",
             "signature": "The rim is rolled to R2 so the lip meets the mouth flat.",
+            "function": {"mode": "none", "holds": "none"},
             "envelope_mm": {"width": width, "depth": depth, "height": height}}
     body.update(intent)
     return {"design_intent": body,
@@ -430,6 +431,7 @@ for label, intent in [
         "key_move": "A smooth, continuous curve from the neck to the body, with a subtle shoulder at the transition.",
         "finishing": "R1 on the neck and body, 0.5x45 chamfer on the base for printing.",
         "signature": "A 2 mm fillet all round the base edge so it never scuffs a table.",
+        "function": {"mode": "none", "holds": "none"},
         "envelope_mm": {"width": 70, "depth": 70, "height": 230}}),
     ("20260727_191656", {
         "archetype": "Water bottle: a vessel with a neck, a body, and a flat base.",
@@ -437,6 +439,7 @@ for label, intent in [
         "key_move": "One continuous curved profile — the body tapers slightly from the neck to the base.",
         "finishing": "R1 on the neck and body edges, 0.5x45 chamfer on the base for demolding.",
         "signature": "A 2 mm fillet all round the base edge so it never scuffs a table.",
+        "function": {"mode": "none", "holds": "none"},
         "envelope_mm": {"width": 80, "depth": 75, "height": 230}}),
 ]:
     found = [f.code for f in check_plan({"design_intent": intent,
