@@ -62,6 +62,21 @@ PLAN_V2["steps"] = ["1. params", "2. revolve a tapered profile", "3. shell",
 
 # The gate rejects once then approves; the inspector fails once then passes,
 # so both loops run.
+def _act(thought: str, tag: str = "w", value: float = 10) -> dict:
+    """A geometryAgent turn. The builder writes no scripts any more — every
+    turn is a catalog action — so a fixture that used to send `print('x')`
+    sends a `user_parameters` call carrying *tag*, which renders a script
+    containing `'tag'` and nothing else that varies."""
+    return {"thought": thought, "tool": "run_action",
+            "action": "user_parameters",
+            "args": {"names": tag, "values_mm": str(value)}}
+
+
+def _tagged(scripts: list[str], tag: str) -> int:
+    """How many of *scripts* were rendered from `_act(..., tag)`."""
+    return sum(f"'{tag}'" in sc for sc in scripts)
+
+
 SCRIPT = {
     "requirementsAgent": [
         {"thought": "spec", "tool": "requirements",
@@ -75,9 +90,9 @@ SCRIPT = {
                     "No shell step — a solid lump is not a mug (D4)."]},
         {"thought": "intent honoured", "tool": "verdict", "pass": True, "issues": []}],
     "geometryAgent": [
-        {"thought": "build", "tool": "run_script", "script": "print(root.bRepBodies.count)"},
+        _act("build", "built"),
         {"thought": "done", "tool": "done", "summary": "Mug built."},
-        {"thought": "fix", "tool": "run_script", "script": "print('edges')"},
+        _act("fix", "edges"),
         {"thought": "done", "tool": "done", "summary": "Edges broken."}],
     "analysisAgent": [
         {"thought": "sharp everywhere", "tool": "verdict", "pass": False,
@@ -595,8 +610,7 @@ def _always_fails(agent, prompt, image_path=None, status=None):
     # script text for it would make this section pass by coincidence rather
     # than by testing what its own comment says it tests.
     return pipeline.parse_agent_output(json.dumps(
-        {"thought": "try the fillet again", "tool": "run_script",
-         "script": f"print('fillet attempt {len(builder_calls)}')"}), agent)
+        _act("try the fillet again", f"attempt{len(builder_calls)}")), agent)
 
 
 _saved_decision = pipeline.get_agent_decision
@@ -675,10 +689,10 @@ def _repeat_fusion(script):
 # as an undefined name before ever reaching this guard, which would prove
 # nothing about it.
 repeat_decisions = iter([
-    {"thought": "try the fillet", "tool": "run_script", "script": "print('op1')"},
-    {"thought": "try again", "tool": "run_script", "script": "print('op1')"},
-    {"thought": "once more", "tool": "run_script", "script": "print('op1')"},
-    {"thought": "try something else", "tool": "run_script", "script": "print('op2')"},
+    _act("try the fillet", "op1"),
+    _act("try again", "op1"),
+    _act("once more", "op1"),
+    _act("try something else", "op2"),
 ])
 repeat_prompts_seen: list[str] = []
 
@@ -710,9 +724,9 @@ pipeline.get_agent_decision = _repeat_saved_decision
 pipeline.run_script_in_fusion = _repeat_saved_run
 
 check("script op1 reaches Fusion exactly once, not on every identical resend",
-      repeat_fusion_calls.count("print('op1')") == 1, repeat_fusion_calls)
+      _tagged(repeat_fusion_calls, "op1") == 1, [c[:40] for c in repeat_fusion_calls])
 check("  ...and a genuinely different script still reaches Fusion",
-      "print('op2')" in repeat_fusion_calls, repeat_fusion_calls)
+      _tagged(repeat_fusion_calls, "op2") == 1, [c[:40] for c in repeat_fusion_calls])
 check("  ...the agent is still asked every turn — refusal is cheap, not silent",
       len(repeat_prompts_seen) >= 3, len(repeat_prompts_seen))
 check("  ...and told plainly why its resend was refused",
@@ -730,20 +744,21 @@ interleave_calls: list[str] = []
 
 def _interleave_fusion(script):
     interleave_calls.append(script)
-    if script == "print('op1')":
+    if "'op1'" in script:
         return _repeat_fusion(script)
     return {"status": "success", "stdout": "", "state": STATE, "error": None,
             "render_updated": False}
 
 
 interleave_decisions = iter([
-    {"thought": "cut the rim", "tool": "run_script", "script": "print('op1')"},
-    {"thought": "by hand", "tool": "run_script", "script": "print(undefined_a)"},
-    {"thought": "back to the action", "tool": "run_script",
-     "script": "print('op1')"},
-    {"thought": "something else", "tool": "run_script", "script": "print('op3')"},
-    {"thought": "the rim again", "tool": "run_script", "script": "print('op1')"},
-    {"thought": "and again", "tool": "run_script", "script": "print('op1')"},
+    _act("cut the rim", "op1"),
+    # Refused before Fusion: a slot the action rejects, which is the
+    # actions-only builder's form of a preflight-rejected script.
+    _act("bad slot", "1bad"),
+    _act("back to the action", "op1"),
+    _act("something else", "op3"),
+    _act("the rim again", "op1"),
+    _act("and again", "op1"),
 ])
 
 
@@ -768,11 +783,12 @@ pipeline.run_script_in_fusion = _repeat_saved_run
 
 check("a preflight rejection in between does not let an identical resend "
       "through",
-      "print(undefined_a)" not in interleave_calls
-      and interleave_calls.count("print('op1')") == 2, interleave_calls)
+      _tagged(interleave_calls, "1bad") == 0
+      and _tagged(interleave_calls, "op1") == 2, [c[:40] for c in interleave_calls])
 check("  ...while the same script after a SUCCESS in between reaches Fusion",
-      interleave_calls[:3] == ["print('op1')", "print('op3')", "print('op1')"],
-      interleave_calls)
+      [next((t for t in ("op1", "op3") if f"'{t}'" in c), c)
+       for c in interleave_calls[:3]] == ["op1", "op3", "op1"],
+      [c[:40] for c in interleave_calls])
 
 section("a build whose scripts succeed and build nothing is stopped too")
 # End-to-end, because `_stall_reason` returning a sentence is not evidence that
@@ -793,8 +809,7 @@ def _keeps_trying(agent, prompt, image_path=None, status=None):
     noop_calls.append(agent)
     NOOP_PROMPTS.append(prompt)
     return pipeline.parse_agent_output(json.dumps(
-        {"thought": "select the bottom face", "tool": "run_script",
-         "script": "print('bottom')"}), agent)
+        _act("select the bottom face", "bottom")), agent)
 
 
 NOOP_PROMPTS: list[str] = []
@@ -872,6 +887,9 @@ def _applies_then_done(prompts):
             return pipeline.parse_agent_output(json.dumps(
                 {"thought": "all applied", "tool": "done",
                  "summary": "PLA applied to every body."}), agent)
+        if agent == "geometryAgent":     # the builder sends actions only
+            return pipeline.parse_agent_output(json.dumps(
+                _act(f"apply to body {count['n']}", f"b{count['n']}")), agent)
         return pipeline.parse_agent_output(json.dumps(
             {"thought": f"apply to body {count['n']}", "tool": "run_script",
              "script": f"print('appearance {count['n']}')"}), agent)
@@ -932,8 +950,7 @@ def _by_agent(agent, prompt, image_path=None, status=None):
     review_calls.append(agent)
     if agent in pipeline.BUILDER_AGENTS:
         return pipeline.parse_agent_output(json.dumps(
-            {"thought": "retry", "tool": "run_script",
-             "script": "print('retry')"}), agent)
+            _act("retry", "retry")), agent)
     if agent == "analysisAgent":
         return pipeline.parse_agent_output(json.dumps(
             {"thought": "unfinished", "tool": "verdict", "pass": False,
@@ -980,8 +997,7 @@ def _never_done(agent, prompt, image_path=None, status=None):
     step_calls.append(agent)
     if agent in pipeline.BUILDER_AGENTS:
         return pipeline.parse_agent_output(json.dumps(
-            {"thought": "more", "tool": "run_script",
-             "script": "print('more')"}), agent)
+            _act("more", "more")), agent)
     if agent == "analysisAgent":
         return pipeline.parse_agent_output(json.dumps(
             {"thought": "not yet", "tool": "verdict", "pass": False,
@@ -1595,14 +1611,15 @@ section("a stray backslash escape in a script string no longer kills a run")
 bad_escape_raw = ('{"thought": "t", "tool": "run_script", '
                    '"script": "import re\\ndef f(s):\\n'
                    '    return re.match(\\d+, s)"}')
-recovered = pipeline.parse_agent_output(bad_escape_raw, "geometryAgent")
+# materialsAgent: the one builder that still writes scripts.
+recovered = pipeline.parse_agent_output(bad_escape_raw, "materialsAgent")
 check("the script survives with the intended backslash intact",
       recovered.get("tool") == "run_script"
       and "\\d+" in recovered.get("script", ""), recovered)
 
 check("a genuinely broken object still fails, and still names the real error",
       "not valid JSON" in _rejected_raw(
-          "geometryAgent",
+          "materialsAgent",
           '{"thought": "t", "tool": "run_script", "script": "ok"'))  # no closing brace
 
 check("a missing required field is still reported as missing",
@@ -1651,7 +1668,9 @@ pipeline.get_agent_decision = _ask_twice
 repeated = pipeline.PipelineContext(brief="mug")
 repeated.plan, repeated.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 repeated.state = STATE
-pipeline.run_builder("geometryAgent", repeated, "geometry", None,
+# materialsAgent: the geometry builder no longer has lookup_api at all.
+repeated.materials_plan = {"material": "PLA Plastic", "process": "3d_print", "rationale": "printed vessel"}
+pipeline.run_builder("materialsAgent", repeated, "materials", None,
                      lambda *a, **k: None)
 pipeline.get_agent_decision = _saved_decision
 
@@ -1706,7 +1725,8 @@ pipeline.get_agent_decision = _lookup_then_build
 budgeted = pipeline.PipelineContext(brief="mug")
 budgeted.plan, budgeted.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 budgeted.state = STATE
-budget_outcome = pipeline.run_builder("geometryAgent", budgeted, "geometry",
+budgeted.materials_plan = {"material": "PLA Plastic", "process": "3d_print", "rationale": "printed vessel"}
+budget_outcome = pipeline.run_builder("materialsAgent", budgeted, "materials",
                                       None, lambda *a, **k: None)
 pipeline.get_agent_decision = _saved_decision
 
@@ -2283,4 +2303,6 @@ finally:
     _restore_par()
 
 print("\ncall order: " + " → ".join(CALLS))
-raise SystemExit(report(min_checks=334))
+# 334 -> 331: three checks iterate over AGENT_TOOL_SPECS, and geometryAgent
+# no longer has run_script or lookup_api (the builder is actions-only).
+raise SystemExit(report(min_checks=331))

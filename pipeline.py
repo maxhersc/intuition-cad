@@ -14,7 +14,7 @@ pipeline they were written for:
       -> requirementsAgent       (brief  -> spec)          [may pause]
       -> designPlannerAgent      (spec   -> plan)          [may pause]
       -> designReviewAgent       (plan   -> design gate)   [replan loop]
-      -> geometryAgent           (plan   -> Fusion build)  [run_script loop]
+      -> geometryAgent           (plan   -> Fusion build)  [catalog-action loop]
       -> GEOMETRY REVIEW LOOP     analysisAgent -> critiqueAgent -> rebuild
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
       -> materialsAgent          (material -> Fusion build)[run_script loop]
@@ -159,7 +159,7 @@ def model_for(agent_name: str) -> str:
 
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
-MAX_BUILDER_STEPS      = 60   # run_script/get_state calls per build attempt
+MAX_BUILDER_STEPS      = 60   # build/get_state calls per build attempt
 # ...and per PHASE, across the first build and every rebuild the review loop
 # asks for. Without this the cap above bounded nothing that matters: each
 # rebuild started a fresh builder with a fresh cap, so a geometry phase could
@@ -329,9 +329,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
         "run_actions":    {"actions": list},
-        "run_script":     {"script": str},
         "get_state":      {},
-        "lookup_api":     {"query": str},
         "unknown_action": {"action": str, "why": str},
         "done":           {},
         "pause":          {"question": str},
@@ -389,7 +387,6 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     # says "nothing here wants a number yet, but the asymmetry is the kind
     # that gets noticed only after it ships". `True` is not step 1.
     "geometryAgent":     {"done": {"summary": str},
-                          "run_script": {"plan_step": int},
                           "run_action": {"plan_step": int},
                           "run_actions": {"plan_step": int}},
     "materialsAgent":    {"done": {"summary": str}},
@@ -1530,206 +1527,8 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     if fusion_actions.CATALOG_MARK not in text:
         return text          # materialsAgent, and any agent with no catalog
     focus = fusion_actions.focus_from_plan(ctx.plan)
-    text = text.replace(fusion_actions.CATALOG_MARK,
+    return text.replace(fusion_actions.CATALOG_MARK,
                         fusion_actions.builder_view(focus or None))
-    return _trim_recipes(text, focus, _plan_prose(ctx.plan))
-
-
-#: A worked `run_script` recipe in the cheatsheet, and the catalog actions that
-#: make it redundant. The sentinels live in the prompt source; they are always
-#: stripped before the prompt is sent, whether or not the region is dropped.
-_RECIPE_REGION = re.compile(
-    r"^<<recipe:([a-z0-9_,]+)>>\n(.*?)^<</recipe>>\n", re.S | re.M)
-
-#: A section that is FUNDAMENTALS for one kind of operation and dead weight for
-#: every other. Same bookkeeping, opposite quantifier — see `_trim_recipes`.
-_TOPIC_REGION = re.compile(
-    r"^<<topic:([a-z0-9_]+)>>\n(.*?)^<</topic>>\n", re.S | re.M)
-
-#: topic -> (the catalog actions it is about, the prose that also keeps it).
-#:
-#: BOTH TESTS ERR TOWARD KEEPING, and that is the whole safety argument: a
-#: match on either one keeps the section, so an over-broad word list is free
-#: and a narrow one is what costs. `hole` matching inside `whole` keeps a
-#: section that was already going to be kept; the failure that matters is the
-#: word nobody thought of, so the vocabularies below are deliberately loose and
-#: should be widened, never pruned, whenever a plan is seen phrasing one of
-#: these operations in some other way.
-_TOPICS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
-    # JOINING ONE FORM TO ANOTHER. Three separate user reports of the handle
-    # not meeting the body are what this section exists for, so the bar for
-    # dropping it is correspondingly high.
-    "attachment": (
-        # `radial_ribs` joins its ribs to the body with a boolean, and buries
-        # their feet a millimetre into the surface for exactly the reason this
-        # section states: two solids that merely touch are two solids. A plan
-        # standing ribs on a boss is doing an attachment whether it says so or
-        # not, so the section stays.
-        frozenset({"sweep_handle", "combine", "clear_void", "loft", "groove",
-                   "pin_socket", "flute_band", "make_component", "joint",
-                   "radial_ribs", "rod", "hinge"}),
-        ("handle", "grip", "attach", "join", "lug", "boss", "rib", "spout",
-         "bracket", "arm", "hook", "foot", "fuse", "weld", "merge", "combine",
-         "overlap", "sweep", "loft", "graft", "mount")),
-    # SEVERAL PARTS ARE SEVERAL PARTS.
-    "assembly": (
-        frozenset({"make_component", "joint", "joint_limit", "pin_socket",
-                   "unfile_component", "rod", "hinge", "spur_gear",
-                   "stack_gear", "motion_link", "gear_train",
-                   "assemble_gears"}),
-        ("assembl", "component", "part", "piece", "lid", "cap", "hing",
-         "gear", "mesh", "link", "drive", "turn", "rotat",
-         "joint", "pin", "socket", "boss", "mate", "fit", "clearance",
-         "press", "slip", "shaft", "knob", "screw", "thread", "limit",
-         "stop", "range", "travel", "swing", "bound")),
-    # A CUT HAS TO LEAVE SOMETHING BEHIND.
-    "cutting": (
-        frozenset({"hole", "cut_pocket", "clear_void", "counterbore",
-                   "face_pocket", "slot_cut", "groove", "flute_band",
-                   "emboss_text", "shell_body", "pin_socket",
-                   "perforate_surface", "radial_ribs", "angled_cut", "rod",
-                   "hinge"}),
-        ("cut", "bore", "drill", "hole", "pocket", "recess", "slot", "void",
-         "groove", "flute", "knurl", "engrav", "emboss", "shell", "hollow",
-         "notch", "channel", "relief", "counterbore", "chamfer",
-         "perforat", "vent", "pierce", "grille", "grill", "colander",
-         "strain", "trim", "bevel", "wedge", "slant", "angled", "incline")),
-    # MIXING ARCS INTO A CLOSED LOOP, and the three loop helpers under it.
-    #
-    # The whole block is about drawing a CURVED outline by hand, and a mug
-    # that revolves a straight frustum, shells it and breaks its edges never
-    # touches one — `poly()` draws straight-sided loops and is taught in the
-    # CLOSED PROFILES section, which is a fundamental and stays.
-    #
-    # `fillet` and `radius` are deliberately ABSENT from the vocabulary, and
-    # that is what makes this topic worth having rather than a no-op. A plan
-    # saying "fillet the rim" means the `fillet_edges` FEATURE, which is
-    # EDGE_TREATMENT and needs none of this — the section itself says to draw
-    # curvature into the profile rather than fillet it on afterwards, so
-    # reading those two words as curve words would keep the block for
-    # essentially every plan ever written. `profile` and `outline` are out
-    # for the same reason: every vessel plan says both, and almost all of
-    # them mean a straight-sided one.
-    #
-    # `taper` is out for the sharpest version of that argument: a taper is
-    # drawn with STRAIGHT lines, `poly()` builds it, and it appears in very
-    # nearly every vessel plan in the record. Reading it as a curve word
-    # would keep this block on the exact plans it was written to spare.
-    #
-    # What IS in are words that can only mean curvature. `round` stays in,
-    # since `round_poly` is exactly what "rounded corners" wants.
-    "curves": (
-        frozenset({"revolve_curved_profile", "extrude_outline",
-                   "revolve_outline", "extrude_ellipse", "loft", "flute_band",
-                   "face_pocket", "slot_cut", "emboss_text", "sweep_handle",
-                   "extrude_rectangle"}),
-        ("curve", "curved", "arc", "bulge", "bow", "waist", "swell",
-         "shoulder", "spline", "ogee", "concave", "convex", "scallop",
-         "flute", "knurl", "ellip", "oval", "round", "mirror", "symmetr",
-         "sagitta", "obround", "stadium", "bead")),
-}
-
-
-def _plan_prose(plan: dict | None) -> str:
-    """Every step's WORDS, lowercased and with its `[action]` markers removed.
-
-    THE MARKERS HAVE TO GO, or the two halves of the topic test stop being
-    independent: `2. [sweep_handle] x` contains the string "handle", so the
-    prose test would keep the attachment topic for exactly the plans the
-    marker test already keeps it for, and a mutation deleting the marker test
-    passes every check written against it. That is the vacuity this codebase
-    keeps recording, and it was live here — the mutation was MISSED until the
-    markers were stripped.
-
-    Degrades to `""` on any shape the planner has ever emitted for `steps` —
-    a prose block, a non-list, a missing field. `""` matches no vocabulary
-    word, so a malformed plan drops nothing, which is the safe direction.
-    """
-    raw = (plan or {}).get("steps")
-    steps = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) else []
-    text = "\n".join(s for s in steps if isinstance(s, str))
-    return fusion_actions.STEP_ACTION.sub(" ", text).lower()
-
-
-def _trim_recipes(text: str, focus: set[str], prose: str = "") -> str:
-    """Drop the parts of the cheatsheet this plan has no use for.
-
-    THE CHEATSHEET IS THE BULK OF THIS AGENT'S SYSTEM PROMPT — 63,465
-    characters of 82,164 (77%), resent on every one of up to
-    MAX_PHASE_BUILDER_STEPS calls — and it is the single biggest obstacle to
-    running this on a small local model. So it is the right thing to cut, and
-    cutting it outright would be the wrong way to do it: a plan written in
-    plain prose still hand-writes every operation, and this is the only
-    guidance that path has. `20260813_233134` was the first logged build with
-    a catalog present; it marked every step of all three plans and called
-    `run_action` 17 times in 40 steps. The mechanism works. The text stays
-    because a prose plan is still a plan this system must build.
-
-    So the cut is SELF-ACTIVATING rather than a one-time deletion, in two
-    shapes with OPPOSITE quantifiers:
-
-    `<<recipe:a,b>>` is a worked snippet the catalog has since made redundant,
-    and it goes when EVERY action it duplicates is marked. Partial adoption
-    must not over-cut: a plan that marks its revolve and hand-writes its sweep
-    keeps the SWEEP recipe, or the trim has deleted the guidance for the code
-    the builder is about to write.
-
-    `<<topic:name>>` is a section that is fundamentals for ONE KIND of
-    operation — joining, assemblies, cutting — and dead weight for every
-    other. A mug that is revolved, shelled and filleted never files a part, so
-    the 2.4 KB on components, joints and participant bodies is pure prompt.
-    It goes when NONE of the topic's actions is marked, which is why the two
-    quantifiers cannot share a sentinel.
-
-    A topic needs THREE conditions before it is dropped, and each closes a
-    different way of being wrong:
-
-    * the plan carries markers at all. With an empty focus the whole sheet is
-      rendered, exactly as before any of this existed — the invariant the
-      recipe half already rests on, and the ordinary case for every plan in
-      the record before `20260813_233134`.
-    * no marked action belongs to the topic.
-    * no step's PROSE names the operation either. This is the one that makes
-      the topic half safe at partial adoption. A plan that marks its revolve
-      and then says "sweep the handle onto the body" in words is about to
-      hand-write an attachment, and dropping JOINING there would remove the
-      fix for the most-reported defect in this project's whole history.
-
-    What is never inside EITHER region, and so is never cut: units and the
-    injected helpers, SKETCHES, 2-D GEOMETRY, CLOSED PROFILES, PICKING A FACE
-    BY WHICH WAY IT LOOKS, REFERENCE / INSPECT, the threads advice, DESIGN
-    STATE and STRATEGY. Those are what a raw script needs whatever it builds,
-    and `run_script` remains the ordinary path.
-
-    CURVES was the exception that proved that rule, and it was live: the whole
-    2-D vocabulary beyond a circle, a rectangle and a line — arcs, sketch
-    fillets, splines — sat inside
-    `<<recipe:revolve_curved_profile,extrude_rectangle>>`, so a plan that
-    marked both DELETED every curve the builder knew how to draw. A plan
-    marking a curved revolve is the plan most likely to need them. It is
-    fundamentals now, as this docstring always claimed sketch fundamentals
-    were — and the topic half exists so that the next section like it has
-    somewhere to go that is neither "always sent" nor "tied to one recipe".
-    """
-    def _recipe(match: re.Match) -> str:
-        covers = {a for a in match.group(1).split(",") if a}
-        # Every action the region teaches must be in focus. A plan that marks a
-        # revolve but hand-writes its sweep keeps the SWEEP recipe.
-        return "" if covers and covers <= focus else match.group(2)
-
-    def _topic(match: re.Match) -> str:
-        actions, words = _TOPICS.get(match.group(1), (frozenset(), ()))
-        # An unknown topic name keeps its section: a sentinel added to the
-        # prompt with no table entry here must fail loud in `test_contracts`,
-        # never quietly delete a section nobody meant to make conditional.
-        if not actions:
-            return match.group(2)
-        drop = (focus                                   # the plan is marked
-                and not (focus & actions)               # and not for this
-                and not any(w in prose for w in words))  # nor in its own words
-        return "" if drop else match.group(2)
-
-    return _TOPIC_REGION.sub(_topic, _RECIPE_REGION.sub(_recipe, text))
 
 
 def _brief_block(ctx: PipelineContext) -> str:
@@ -4422,11 +4221,12 @@ def _idle_block(steps: list[dict]) -> str:
         return ""
     return _hr("YOU HAVE NOT BUILT ANYTHING FOR SEVERAL STEPS") + "\n" + (
         f"The last {idle} steps ran no script, so the design is exactly as it "
-        f"was {idle} steps ago. Only run_script changes the model — get_state "
-        f"reads it back, and two get_state calls with no script between them "
+        f"was {idle} steps ago. Only an action (or, for materials, a script) "
+        f"changes the model — get_state reads it back, and two get_state "
+        f"calls with nothing built between them "
         f"return the same text, so re-reading is not progress.\n"
         f"This build is stopped at {STALL_IDLE_STEPS} such steps, and whatever "
-        f"is unbuilt then stays unbuilt. Send the next run_script from the plan "
+        f"is unbuilt then stays unbuilt. Send the plan's next build call "
         f"now. If you cannot — because you are waiting on something the answer "
         f"will not give you, or the plan's next step is not buildable — call "
         f"\"done\" and say so in your summary, which is the one thing here that "
@@ -4548,7 +4348,8 @@ def _finishing_failure(script: str) -> bool:
     return any(m in (script or "") for m in ("filletFeatures", "chamferFeatures"))
 
 
-def _retry_block(steps: list[dict], state: dict | None = None) -> str:
+def _retry_block(steps: list[dict], state: dict | None = None,
+                 actions_only: bool = False) -> str:
     """Tell the builder what to do differently after a failed script.
 
     The history already lists the failure, but nothing in the prompt actually
@@ -4572,6 +4373,10 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     advice silenced the advice: self_correction_logs/20260728_224517 ran
     fail / get_state / fail / get_state / fail with the SAME
     `'Point3D' object is not callable` four times, and was never once told so.
+
+    `actions_only` is the geometry builder, which writes no code: advice about
+    the API, the cheatsheet or the helpers is advice it cannot take, so its
+    escalations speak about slots and other actions instead.
     """
     scripts = _scripts(steps)
     if not scripts or scripts[-1].get("status") != "failure":
@@ -4608,7 +4413,15 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     # failing however many times it is retried. Say so plainly and name the
     # way round it, or the agent spends its budget re-deriving the same wall.
     stale = llm.missing_injected_helper(scripts[-1].get("error") or "")
-    if stale:
+    if stale and actions_only:
+        out += (
+            f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session: the "
+            f"running add-in is out of date, and every action that needs it "
+            f"will fail the same way. Build what the other actions can, then "
+            f"call \"done\" naming what could not be built. The user has been "
+            f"told to stop and re-run the add-in."
+        )
+    elif stale:
         out += (
             f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session. It is a "
             f"helper this system normally injects, but the installed add-in is "
@@ -4625,6 +4438,14 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     if repeated >= 2 and finishing:
         out += (f"\n\nYou have now hit this SAME error {repeated} times. "
                 "Re-sending it will fail again." + _FINISHING_LADDER)
+    elif repeated >= 2 and actions_only:
+        out += (
+            f"\n\nYou have now hit this SAME error {repeated} times. Re-sending "
+            "the same action will fail again. The refusal names what is wrong — "
+            "a slot, a body, a size — so change THAT, or build the step with "
+            "different actions."
+            + _STRATEGY_LADDER
+        )
     elif repeated >= 2:
         out += (
             f"\n\nYou have now hit this SAME error {repeated} times. Re-sending a "
@@ -4637,6 +4458,19 @@ def _retry_block(steps: list[dict], state: dict | None = None) -> str:
     elif consecutive >= STUCK_AFTER_FAILURES and finishing:
         out += (f"\n\nThat is {consecutive} failed scripts in a row."
                 + _FINISHING_LADDER)
+    elif consecutive >= STUCK_AFTER_FAILURES and actions_only:
+        out += (
+            f"\n\nThat is {consecutive} failed actions in a row, each with a "
+            "DIFFERENT error. Stop and do this instead:\n"
+            "  1. Call get_state and read what actually exists right now — "
+            "the body names, where each body IS, what is filed in a part.\n"
+            "  2. Read the action's slots again and fill them from that state, "
+            "not from the sizes you asked for earlier.\n"
+            "  3. Attempt the SMALLEST version of the step.\n"
+            "If the step still will not build, finish the rest of the plan and "
+            "name it in your `done` summary."
+            + _STRATEGY_LADDER
+        )
     elif consecutive >= STUCK_AFTER_FAILURES:
         out += (
             f"\n\nThat is {consecutive} failed scripts in a row, each with a "
@@ -5065,7 +4899,7 @@ def _unknown_action_refusal(steps: list[dict], missing: str, why: str) -> str:
         + f"Sending the plan back throws away this build's {len(built)} "
           "working script(s) for a replan, a review and a new build. If what "
           "the step asks for is already in the design, built another way, it "
-          "is DONE. If not, build it with other actions or a run_script. "
+          "is DONE. If not, build it with other actions. "
           "Then call `done`, naming anything you could not build. Send "
           "unknown_action again only if the part cannot be finished unless "
           "the planner changes the plan.")
@@ -5447,7 +5281,8 @@ def run_builder(
             + previous_attempt
             + _state_block(ctx, steps)
             + history
-            + _retry_block(steps, ctx.state)
+            + _retry_block(steps, ctx.state,
+                           actions_only="run_script" not in AGENT_TOOL_SPECS.get(agent_name, {}))
             + _idle_block(steps)
             + _no_progress_block(steps, baseline)
             + _clock_block()
@@ -5478,6 +5313,26 @@ def run_builder(
             log(agent_name, decision, {"status": "done", "summary": summary})
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
             return _record_outcome(ctx, phase, "done", steps, summary)
+
+        allowed = AGENT_TOOL_SPECS.get(agent_name)
+        if allowed is not None and tool not in allowed:
+            # The geometry builder has no `run_script` and no `lookup_api`: it
+            # builds with catalog actions only, and a step no action covers is
+            # an `unknown_action` for the planner, never hand-written code.
+            # `parse_agent_output` already refuses the tool; this is the second
+            # line, for a decision that reached here some other way. It runs
+            # nothing, so it counts as an idle step and the idle guard bounds a
+            # builder that keeps asking.
+            refusal = (
+                f"REFUSED — `{tool}` is not a tool you have. You build with "
+                f"`run_action` / `run_actions` only. If no action in the "
+                f"catalog can make this step, call `unknown_action` naming "
+                f"the operation, and the planner will choose another."
+            )
+            steps.append({"tool": "refused", "thought": thought,
+                          "status": "refused", "stdout": refusal})
+            log(agent_name, decision, {"status": "refused", "stdout": refusal})
+            continue
 
         if tool == "get_state":
             # Compared against what the agent was ALREADY shown, so a read that

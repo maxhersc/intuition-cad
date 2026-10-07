@@ -1100,9 +1100,11 @@ check("  ...and the planner's MODELING ORDER agrees",
 check("  ...but never that markers are mandatory",
       "MUST name" not in planner and "must name one of these" not in planner,
       "the gate does not require one, and the builder takes prose")
-check("  ...and is told an unlisted operation is still buildable",
-      "can still be built" in planner,
-      "a planner that thinks the catalog is the limit refuses buildable work")
+# The builder is actions-only now, so the old claim ("can still be built")
+# would send the planner after steps nothing can run.
+check("  ...and is told an unlisted operation cannot be built",
+      "cannot be built" in planner and "can still be built" not in planner,
+      "the builder writes no Fusion code, so an uncovered step bounces")
 check("  ...and is given the reason marking PAYS",
       "slot detail" in planner or "full slot" in planner,
       "a marker now shrinks the builder's prompt; that is the incentive")
@@ -1183,272 +1185,41 @@ for label, text in (("prose", PROSE), ("marked", MARKED), ("partial", PARTIAL)):
           "<<recipe" not in text and "<</recipe>>" not in text
           and fusion_actions.CATALOG_MARK not in text)
 
-# The whole safety argument: a plan with no markers is EXACTLY as well served
-# as before this existed. No logged plan has ever carried one, so this is the
-# ordinary case and not a fallback.
-check("a plain-prose plan keeps every worked recipe",
-      "REVOLVE" in PROSE and "SWEEP" in PROSE and "SHELL" in PROSE
-      and "COMBINE / BOOLEAN" in PROSE)
-check("a fully-marked plan drops the recipes the catalog now covers",
-      "REVOLVE (" not in MARKED and "SHELL (" not in MARKED
-      and "COMBINE / BOOLEAN" not in MARKED)
-# 0.82 from 0.80 on 2026-09-24, when stack_gear was added: the recipes the
-# marked plan drops did not shrink (20,320 characters either way), the whole
-# prompt grew — every action's slots are in both — so the same saving is a
-# smaller fraction of it. The absolute floor below is what cannot drift.
-check("  ...and that is a real saving",
-      len(MARKED) < len(PROSE) * 0.82 and len(PROSE) - len(MARKED) > 18_000,
-      f"{len(MARKED):,} vs {len(PROSE):,}")
-
-# Partial adoption must not over-cut. A plan that marks its revolve but writes
-# its sweep by hand still needs the SWEEP recipe, or the trim has removed the
-# guidance for the code the builder is about to write.
-check("a partially-marked plan keeps the recipes it did NOT mark",
-      "SWEEP (" in PARTIAL, "the builder still hand-writes that one")
-check("  ...while dropping the one it did",
-      "REVOLVE (" not in PARTIAL)
+# THE BUILDER IS ACTIONS-ONLY. geometryAgent no longer has `run_script` or
+# `lookup_api`, so the script-writing cheatsheet and the recipe/topic trim that
+# cut it down for a marked plan are gone: there is nothing left to trim. What
+# still varies with the plan is the catalog's FOCUS — slot detail only for the
+# actions the plan names — and that half is asserted on the assembled prompt.
+check("the builder is not offered run_script or lookup_api",
+      all("run_script" not in t and "lookup_api" not in t
+          for t in (PROSE, MARKED, PARTIAL)),
+      "a tool the builder no longer has must not be taught to it")
+check("  ...and is not taught to write scripts",
+      all("CLOSED PROFILES" not in t and "poly(" not in t
+          for t in (PROSE, MARKED, PARTIAL)))
+check("  ...but IS told how to use the actions", "USING THE ACTIONS WELL" in PROSE)
+check("  ...and what to do when no action covers a step",
+      "unknown_action" in PROSE)
 
 # The FOCUS half, asserted on the assembled prompt rather than on
 # `builder_view` in isolation — passing `None` at the call site (so every
 # action keeps its slots) was MISSED by every check written against the
-# function directly. The slot lines carry builder_view's own six-space indent,
-# which nothing in the cheatsheet does.
+# function directly. The slot lines carry builder_view's own six-space indent.
 check("an unfocused action's slots are absent from the real prompt",
       "      wall_mm:" not in PARTIAL,
       "shell_body is not in this plan, so its slots should be gone")
 check("  ...while the focused one's slots are present",
       "      rim_dia_mm:" in PARTIAL)
+check("a prose plan gets every action's slots",
+      "      wall_mm:" in PROSE and "      rim_dia_mm:" in PROSE)
 
-# A region covering SEVERAL actions is dropped only when the plan marked ALL of
-# them. With `any` instead of `all`, marking `combine` alone would also delete
-# the EXTRUDE recipe sitting in the same region — removing guidance for code
-# the builder is still about to hand-write. Every earlier case had regions
-# either fully marked or not marked at all, so the two rules were
-# indistinguishable and the mutation was MISSED.
-COMBINE_ONLY = _prompt_for({"steps": ["1. [combine] fuse the two bodies",
-                                      "2. Extrude a base plate by hand"]})
-check("a multi-action region survives when only PART of it is marked",
-      "EXTRUDE" in COMBINE_ONLY and "COMBINE / BOOLEAN" in COMBINE_ONLY,
-      "extrude_rectangle is unmarked, so the region it shares must stay")
-check("  ...and the same region does go when both are marked",
-      "COMBINE / BOOLEAN" not in _prompt_for(
-          {"steps": ["1. [combine] x", "2. [extrude_rectangle] y"]}))
-
-# The fundamentals are never inside a cuttable region. These are what a raw
-# script needs whatever it builds, and run_script is the ordinary path.
-for keep in ("CLOSED PROFILES", "PICKING A FACE BY WHICH WAY IT LOOKS",
-             "SKETCHES", "REFERENCE / INSPECT", "DESIGN STATE", "STRATEGY"):
-    check(f"{keep!r} survives even a fully-marked plan", keep in MARKED)
-
-# ── the TOPIC half: fundamentals for one kind of operation only ─────────────
-# A mug that is revolved, shelled and filleted never files a part, so the
-# assembly section is pure prompt for it. The quantifier is the opposite of a
-# recipe's: a topic goes when NONE of its actions is marked, which is why the
-# two cannot share a sentinel.
-_JOIN, _ASM, _CUT = ("JOINING ONE FORM", "SEVERAL PARTS ARE", "A CUT HAS TO LEAVE")
-
-# The invariant the whole trim rests on, now asserted for the topic half too:
-# with no markers anywhere, the sheet is byte-for-byte what it always was.
-for _topic, keep in (("attachment", _JOIN), ("assembly", _ASM), ("cutting", _CUT)):
-    check(f"a plain-prose plan keeps the {_topic} topic", keep in PROSE)
-
-MUG = _prompt_for({"steps": ["1. [revolve_profile] the body",
-                             "2. [shell_body] hollow it",
-                             "3. [fillet_edges] round the rim"]})
-check("a marked plan that joins nothing drops the joining topic",
-      _JOIN not in MUG)
-check("  ...and drops the assembly topic too", _ASM not in MUG)
-check("  ...but KEEPS cutting, because shelling is one", _CUT in MUG)
-check("  ...and that is a real saving",
-      len(MUG) < len(_prompt_for({"steps": ["1. Revolve", "2. Shell", "3. Fillet"]})) * 0.75,
-      f"{len(MUG):,}")
-
-# Deliberately NEUTRAL step text: the marker alone must be enough. Wording that
-# also carries the topic's vocabulary makes these pass on the prose test and
-# the marker test can then be deleted outright — which is what happened, and
-# the mutation was MISSED until `_plan_prose` stripped the markers and these
-# two cases stopped describing what they build.
-check("a marked topic action keeps its section on the MARKER alone",
-      _JOIN in _prompt_for({"steps": ["1. [revolve_profile] step one",
-                                      "2. [sweep_handle] step two"]}),
-      "sweep_handle is an attachment; the overlap rule must stay")
-check("  ...and an assembly action keeps the assembly section",
-      _ASM in _prompt_for({"steps": ["1. [extrude_rectangle] step one",
-                                     "2. [make_component] step two"]}))
-
-# ...and the reason those two cases can be trusted at all: the marker text is
-# NOT part of the prose. `[sweep_handle]` contains "handle", so leaving the
-# markers in makes the prose test fire wherever the marker test already does,
-# and the marker test can then be deleted with everything still green. No
-# behaviour check can see this — it only ever keeps MORE — so it is asserted
-# on the helper directly.
-check("_plan_prose strips the markers, or the two topic tests are one test",
-      "handle" not in pipeline._plan_prose(
-          {"steps": ["1. [sweep_handle] step one"]}),
-      "the action id is leaking into the prose the topic trim reads")
-check("  ...while keeping the words the planner actually wrote",
-      "handle" in pipeline._plan_prose(
-          {"steps": ["1. [revolve_profile] sweep the handle on"]}))
-
-# THE ONE THAT MAKES PARTIAL ADOPTION SAFE. A plan that marks its revolve and
-# then says "sweep the handle on" in words is about to HAND-WRITE an
-# attachment, and dropping JOINING there removes the fix for the most-reported
-# defect in this project's history. Without the prose test this is a silent
-# regression: the markers alone say the plan attaches nothing.
-PROSE_JOIN = _prompt_for({"steps": ["1. [revolve_profile] the body",
-                                    "2. [shell_body] hollow it",
-                                    "3. Sweep the handle onto the body by hand"]})
-check("prose naming the operation keeps the topic the markers do not",
-      _JOIN in PROSE_JOIN,
-      "the builder is about to hand-write a join with no overlap rule")
-check("  ...and the same plan still drops the topic nothing mentions",
-      _ASM not in PROSE_JOIN)
-
-# A sentinel with no table entry must keep its section. Deleting a section
-# nobody meant to make conditional is the failure that would be invisible.
-check("an unknown topic name keeps its section",
-      "MYSTERY" in pipeline._trim_recipes(
-          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
-check("  ...and still strips the sentinel",
-      "<<topic:" not in pipeline._trim_recipes(
-          "<<topic:nosuchtopic>>\nMYSTERY\n<</topic>>\n", {"hole"}, ""))
-
-# THE SHARE THAT CANNOT BE CUT AT ALL, which is what went stale before: the
-# sheet grew 42,405 -> 63,465 characters while `_trim_recipes` still only knew
-# about recipes, so the un-cuttable share went from about a third to 68%. Every
-# fundamentals section added since was permanently in all 40-90 builder calls.
-# This bound is what forces the next one to be a decision — wrap it in a topic,
-# or raise this deliberately and say why.
-_SHEET = pipeline._instructions("geometryAgent")
-_cut = 0
-for _pat in (r"^<<recipe:[^>]*>>\n(.*?)^<</recipe>>\n",
-             r"^<<topic:[^>]*>>\n(.*?)^<</topic>>\n"):
-    _cut += sum(len(b) for b in re.findall(_pat, _SHEET, re.S | re.M))
-_fixed = (len(_SHEET) - _cut) / len(_SHEET)
-check("the un-cuttable share of the cheatsheet is under 52%",
-      _fixed < 0.52,
-      f"{_fixed:.1%} of {len(_SHEET):,} chars is in no region — wrap the new "
-      f"section in <<topic:>> or raise this bound on purpose")
-
-# THE CURVE BLOCK, 5,554 characters on every builder call. Everything in it
-# is about drawing a CURVED outline by hand, and a mug that revolves a
-# straight frustum, shells it and breaks its edges never touches one —
-# `poly()` draws straight-sided loops and is taught in CLOSED PROFILES,
-# which is a fundamental and stays.
-def _sheet_for(steps):
-    return pipeline._builder_instructions(
-        "geometryAgent", _types.SimpleNamespace(plan={"steps": steps}))
-
-
-_STRAIGHT = ["1. [revolve_profile] revolve the body",
-             "2. [shell_body] shell it to 3.5 wall",
-             "3. [fillet_edges] R2 on the rim",
-             "4. [chamfer_edges] break the base edge"]
-_straight = _sheet_for(_STRAIGHT)
-# THE RULE THAT MUST SURVIVE THE TRIM, and the reason this check exists at
-# all. The only statement that a parameter's `.value` is in centimetres was a
-# trailing comment inside `<<recipe:user_parameters>>` — so `_trim_recipes`
-# deleted it for exactly the plans that MARK that action, which is every plan
-# `20260813_233134` onward. 45 scripts across 13 runs then handed a centimetre
-# figure to a millimetre helper; 11 were recorded by Fusion as SUCCESS.
-# A units rule is a fundamental and belongs outside every region.
-_MARKED_PARAMS = _sheet_for(["1. [user_parameters] set them",
-                             "2. [revolve_profile] revolve the body"])
-check("the `.value` units rule survives a plan that MARKS user_parameters",
-      "ALREADY IN CENTIMETRES" in _MARKED_PARAMS,
-      "the one place it used to live is inside the recipe this plan drops")
-check("  ...and the recipe it used to live in really is dropped",
-      "existing.value is in cm" not in _MARKED_PARAMS,
-      "the region did not trim, so the check above is silent for the wrong "
-      "reason")
-check("  ...and it survives a plan that marks EVERY action",
-      "ALREADY IN CENTIMETRES" in _sheet_for(
-          [f"{i}. [{a}] x" for i, a in enumerate(fusion_actions.ids(), 1)]))
-
-check("a marked plan that draws no curve loses the curve block",
-      "MIXING ARCS INTO A CLOSED LOOP" not in _straight)
-check("  ...and keeps the straight-loop fundamental it does need",
-      "CLOSED PROFILES" in _straight and "poly(" in _straight)
-# Raised from 52,000 on 2026-09-05, deliberately and by 1,000: the UNITS
-# fundamentals gained the rule that a parameter's `.value` is already in
-# centimetres (~700 characters, in BOTH sheets), because the only statement of
-# it lived inside `<<recipe:user_parameters>>` and `_trim_recipes` deletes that
-# for exactly the plans that mark the action — 45 scripts across 13 runs, 11 of
-# them reported by Fusion as SUCCESS, built at a tenth of their designed size.
-# A units rule cannot go in a region, so this is the bound moving rather than
-# the text. Raise it the same way, with the reason, or the trim quietly stops
-# being worth having.
-#
-# Raised again to 54,000 on 2026-09-08, by 1,000 and for the same shape of
-# reason: the OUTPUT PROTOCOL gained `plan_step` (~880 characters), the
-# builder saying which numbered plan step a script is building. A protocol
-# field cannot sit in a `<<recipe:>>` or `<<topic:>>` region — every build
-# sends scripts whatever it builds — so again this is the bound moving rather
-# than the text. It was written at 1,297 characters and cut to 880 first,
-# because a protocol paragraph is resent on every one of up to
-# MAX_PHASE_BUILDER_STEPS calls.
-#
-# Raised to 55,000 on 2026-09-10, by 1,000, for the thirty-fifth action,
-# `hinge`. Every action carries a one-line entry in the builder's INDEX, and
-# the index is never trimmed — an action the builder cannot see is bounced as
-# `unknown_action` when the catalog can build it — so a new action is the one
-# thing that must grow this sheet. Its purpose line was cut to 76 characters
-# first; the sheet was 61 over.
-# Raised to 55,500 on 2026-09-12, by 500, for the sixth silent-10x route: a
-# user parameter whose `units` argument is 'mm' while its value is a
-# createByReal, which Fusion reads as centimetres. 20260912_013504 wrote nine of
-# those in one hand-written script, and the run ended with a right-sized box
-# under a ten-times lid whose own script contained no mistake at all.
-#
-# It has to be a FUNDAMENTAL rather than a <<recipe:user_parameters>> line, and
-# that is the same argument PR #175 already made for the sibling `.value` rule
-# one paragraph up: a plan that MARKS the action is the plan whose recipe gets
-# trimmed, and it is exactly the plan whose builder may still hand-write the
-# table on a rebuild. That is not hypothetical — in the run above, step 09 used
-# the catalog action and step 54 hand-wrote all nine parameters anyway.
-# Cut from 13 lines to 9 first; the sheet was still 245 over.
-#
-# Raised to 56,000 on 2026-09-16, by 500, for the two capability slots that
-# closed the live bottleneck: `fillet_edges`/`chamfer_edges` gained `vertical`
-# and `outer_vertical`, and `extrude_rectangle` gained center_x_mm/center_y_mm.
-# These are SLOTS on actions that already exist, so nothing here is the index
-# growing; it is the slot detail the builder needs in order to use them, and
-# it is trimmed with its action for a plan that does not mark one. The two
-# runs this bound is measured against — 20260912_133121 and 20260915_172014 —
-# both ran to the end and both stopped on a step that had to be hand-written
-# because these slots did not exist, so the sheet paying 449 characters to
-# stop that is the trade this bound exists to make deliberately rather than
-# silently.
-# Raised to 56,500 on 2026-09-23 for the index lines of three new actions —
-# spur_gear, motion_link and gear_train. The index is never trimmed, on
-# purpose: an action the builder cannot see is bounced as unknown.
-check("  ...and it is worth having", len(_straight) < 56_500,
-      f"{len(_straight):,}")
-# BOTH HALVES KEEP IT, and each catches what the other misses.
-check("a plan MARKING a curved action keeps it",
-      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
-          ["1. [revolve_curved_profile] revolve it", "2. [shell_body] shell"]))
-check("a plan whose PROSE says curve keeps it, unmarked",
-      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
-          _STRAIGHT[:1] + ["2. narrow the waist with a bowed flank"]
-          + _STRAIGHT[1:]))
-check("  ...and 'rounded corners' does too, since round_poly is the answer",
-      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
-          _STRAIGHT + ["5. the corners are rounded into the outline"]))
-# A PROSE PLAN IS UNCHANGED. That is the ordinary case, not a fallback, and
-# the invariant the whole topic mechanism rests on.
-check("a plan with no markers at all keeps the whole sheet",
-      "MIXING ARCS INTO A CLOSED LOOP" in _sheet_for(
-          ["1. revolve the body", "2. shell it"]))
-# `fillet`, `radius`, `profile` and `taper` are NOT curve words, and that is
-# what makes this topic worth having rather than a no-op: a taper is drawn
-# with straight lines, and nearly every vessel plan in the record says all
-# four. Reading any of them as curvature keeps the block for every plan.
-for _word in ("fillet the rim", "a 2 mm radius", "the tapered profile",
-              "revolve the outline"):
-    check(f"'{_word}' alone does not keep the curve block",
-          "MIXING ARCS INTO A CLOSED LOOP" not in _sheet_for(
-              _STRAIGHT + [f"5. {_word}"]), _word)
+# The whole builder prompt used to be 56,000+ characters for a marked mug and
+# 103,000 for a prose plan, resent on every builder call. Now the slot detail
+# for every action is the bulk of it (about 43,500). Bounded so the
+# script-writing material cannot quietly come back.
+check("the builder prompt stays small for any plan",
+      max(len(PROSE), len(MARKED)) < 50_000 and len(PARTIAL) < 20_000,
+      f"prose {len(PROSE):,}, marked {len(MARKED):,}, partial {len(PARTIAL):,}")
 
 # materialsAgent has no catalog in its prompt; the substitution must no-op
 # rather than mangle it.
@@ -1471,8 +1242,8 @@ import json  # noqa: E402
 SENT: list[str] = []
 _STATE = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
           "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
-_STEPS = [{"thought": "t", "tool": "run_script",
-           "script": "root.sketches.add(root.xYConstructionPlane)"},
+_STEPS = [{"thought": "t", "tool": "run_action", "action": "user_parameters",
+           "args": {"names": "w", "values_mm": "10"}},
           {"thought": "done", "tool": "done", "summary": "built"}]
 _at = {"i": 0}
 
@@ -1511,13 +1282,11 @@ check("the prompt that ACTUALLY goes out has the catalog spliced in",
       SENT and fusion_actions.CATALOG_MARK not in SENT[0]
       and "[shell_body]" in SENT[0],
       "the marker reached the model — run_builder is not substituting")
-check("  ...and no recipe sentinel reached the model",
-      SENT and "<<recipe" not in SENT[0] and "<</recipe>>" not in SENT[0])
-check("  ...and the marked plan's recipes were really trimmed there",
-      SENT and "REVOLVE (" not in SENT[0] and "COMBINE / BOOLEAN" not in SENT[0],
-      "run_builder is sending the untrimmed sheet")
-check("  ...while the fundamentals still reached it",
-      SENT and "CLOSED PROFILES" in SENT[0] and "PICKING A FACE" in SENT[0])
+check("  ...and the prompt that goes out teaches no script writing",
+      SENT and "run_script" not in SENT[0] and "CLOSED PROFILES" not in SENT[0],
+      "run_builder is sending a script-writing sheet")
+check("  ...while the action guidance still reached it",
+      SENT and "USING THE ACTIONS WELL" in SENT[0])
 
 # ── run_actions: several catalog actions per MODEL call ─────────────────────
 section("run_actions batches the plan's marked steps into one model call")
@@ -1540,7 +1309,8 @@ _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 LOGGED: list[tuple] = []
 
 
-def _drive(decisions, max_steps=8, fail_marker=None, params=None):
+def _drive(decisions, max_steps=8, fail_marker=None, params=None,
+           agent="geometryAgent"):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1583,9 +1353,12 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None):
                     "design_intent": {"archetype": "Mug"},
                     "steps": ["1. [fillet_edges] x", "2. [chamfer_edges] y",
                               "3. [hole] z"]}
+        ctx.materials_plan = {"material": "PLA Plastic",
+                              "process": "3d_print", "rationale": "printed"}
         ctx.refresh_state()
+        phase = "materials" if agent == "materialsAgent" else "geometry"
         out = pipeline.run_builder(
-            "geometryAgent", ctx, "geometry", None,
+            agent, ctx, phase, None,
             lambda *a: LOGGED.append(a), max_steps=max_steps)
     finally:
         (pipeline.call_vision_model, pipeline.run_script_in_fusion,
@@ -1697,13 +1470,11 @@ check("  ...and never mentions the element that was not attempted",
 # that happened — and `_record_outcome` is the only place that can count it.
 _adopt, _as, _ap = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                            {"tool": "run_action", **_A1},
-                           {"tool": "run_script",
-                            "script": "root.sketches.add(root.xYConstructionPlane)"},
                            _DONE])
 check("every executed action is counted, batched or not",
       _adopt.actions_run == 4, f"{_adopt.actions_run} of 4")
-check("  ...while a hand-written script is not",
-      _adopt.scripts_run == 5, f"{_adopt.scripts_run} scripts for 4 actions + 1")
+check("  ...and every script sent was one of those actions",
+      _adopt.scripts_run == 4, f"{_adopt.scripts_run} scripts for 4 actions")
 check("  ...and a batch counts as ONE turn, not one per element",
       _adopt.batched_turns == 1, f"{_adopt.batched_turns}")
 
@@ -1740,7 +1511,8 @@ section("a script whose only fault is how the text was WRAPPED")
 # checks passes with the CALL deleted from `run_builder`, which is the trap
 # this file already records for the settled-row chip at `_settle` and for
 # `format_history`. So this drives the REAL builder and asserts on the text
-# that actually reached Fusion.
+# that actually reached Fusion. Driven through materialsAgent, which still
+# writes scripts — the geometry builder is actions-only.
 #
 # 20260905_205055 step 27 sent a whole correct script whose newlines were
 # still the two characters `\n`; step 18 sent one indented from its second
@@ -1751,7 +1523,8 @@ _ESCAPED_STEP = {
     "script": ("\\nbody = root.bRepBodies.itemByName('Cup')"
                "\\nprint(body.name)"),
 }
-_esc_out, _esc_scripts, _ = _drive([_ESCAPED_STEP, _DONE])
+_esc_out, _esc_scripts, _ = _drive([_ESCAPED_STEP, _DONE],
+                                  agent="materialsAgent")
 check("the builder's escaped script reaches Fusion repaired, not rejected",
       _esc_out.ended == "done" and len(_esc_scripts) == 1,
       f"ended={_esc_out.ended}, {len(_esc_scripts)} script(s) sent")
@@ -1765,7 +1538,8 @@ _INDENTED_STEP = {
     "script": ("body = root.bRepBodies.itemByName('Cup')\n"
                "  print(body.name)\n"),
 }
-_ind_out, _ind_scripts, _ = _drive([_INDENTED_STEP, _DONE])
+_ind_out, _ind_scripts, _ = _drive([_INDENTED_STEP, _DONE],
+                                  agent="materialsAgent")
 check("so does one indented from its second line on",
       _ind_out.ended == "done" and len(_ind_scripts) == 1,
       f"ended={_ind_out.ended}, {len(_ind_scripts)} script(s) sent")
@@ -1774,7 +1548,8 @@ check("so does one indented from its second line on",
 # wrong must still be rejected precisely rather than guessed at, or this has
 # become the silent rewrite it is careful not to be.
 _BROKEN_STEP = {"tool": "run_script", "script": "if True\n    print(1)\n"}
-_brk_out, _brk_scripts, _ = _drive([_BROKEN_STEP, _DONE])
+_brk_out, _brk_scripts, _ = _drive([_BROKEN_STEP, _DONE],
+                                  agent="materialsAgent")
 check("a genuinely broken script is still never sent",
       len(_brk_scripts) == 0, f"{len(_brk_scripts)} script(s) sent")
 
@@ -7814,9 +7589,17 @@ section("the plan is a tick list, not a paragraph — plan_step")
 # That matters most at the END of a plan, because the last steps are the
 # finishing pass and the one considered detail, and a part missing them
 # measures perfectly correct.
-_S1 = {"tool": "run_script", "script": "a = 1", "plan_step": 1}
-_S2 = {"tool": "run_script", "script": "b = 2", "plan_step": 2}
-_UNLABELLED = {"tool": "run_script", "script": "c = 3"}
+# `user_parameters` is not a marker of any step in `_drive`'s plan, so it
+# cannot tick a step by inference — only its label can. (These used to be
+# hand-written scripts; the geometry builder is actions-only now.)
+def _param_call(tag, **extra):
+    return {"tool": "run_action", "action": "user_parameters",
+            "args": {"names": tag, "values_mm": "1"}, **extra}
+
+
+_S1 = _param_call("pa", plan_step=1)
+_S2 = _param_call("pb", plan_step=2)
+_UNLABELLED = _param_call("pc")
 
 _o, _s, _pr = _drive([_S1, _S2, _DONE])
 check("a labelled script ticks its step in the NEXT prompt",
@@ -7830,7 +7613,7 @@ check("  ...and explains the marks, once there are any",
 
 # A step TRIED and still failing is a different thing from one nothing has
 # reached, and the flat list could show neither.
-_of, _sf, _pf = _drive([_S1, _DONE], fail_marker="a = 1")
+_of, _sf, _pf = _drive([_S1, _DONE], fail_marker="'pa'")
 check("a step whose every attempt failed shows as tried, not as unreached",
       "[!] 1." in _pf[1], _pf[1][:0])
 check("  ...and is still counted as reached, so it is not double-reported",
@@ -8910,8 +8693,9 @@ check("it forbids asking for an action that is not on the list",
 check("  ...and names the four reviews have invented",
       all(w in _RV for w in ("[translate]", "[cylinder]",
                              "[extrude_cylinder]", "[join]")))
-check("  ...and says a prose step is not a defect",
-      "NOT a defect" in _RV)
+check("  ...and says the plan must reach the form with the listed actions",
+      "reach that form with the ones listed" in _RV
+      and "NOT a defect" not in _RV)
 # THE LIMITS, which is what every wrong verdict in the record turned on. A
 # purpose line says what an action is FOR; what it CANNOT do is in the note,
 # and several notes were rewritten specifically to LEAD with the limitation.
@@ -10295,4 +10079,6 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-raise SystemExit(report(min_checks=1560))
+# 1560 -> 1520: the recipe and topic trimming checks were removed with the
+# machinery (the builder is actions-only, so there is no script sheet to trim).
+raise SystemExit(report(min_checks=1520))

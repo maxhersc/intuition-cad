@@ -501,9 +501,8 @@ brief asks for something that hinges, unscrews, slides or lifts off, the plan
 is the only place that decision can be made.
 
 NOTHING HERE MOVES A BODY AFTER IT IS MADE. There is no move, translate or
-position action, so a step reading "position 'Lid' so its bottom face sits on
-'Box'" is left to a hand-written script, and in this system's record every one
-of those cost the build several failed steps. A piece that sits ON another is
+position action, and the builder writes no scripts, so a step reading
+"position 'Lid' so its bottom face sits on 'Box'" cannot be built at all. A piece that sits ON another is
 BUILT there: give the step that makes it the height its underside starts at —
 the body-makers below marked STARTS AT A HEIGHT YOU STATE take it — and for a
 lid that is the base's top. Say it in the maker step itself: "extrude a
@@ -515,16 +514,16 @@ BUILD ACTIONS — what this system can actually make
 """ + fusion_actions.planner_view() + """
 
 A step naming an action that is not on this list is rejected by the design gate
-before anything is made, so an INVENTED marker costs you a whole replan. A step
-in plain prose is built by hand, which is how every step in this system's
-history has been built, and there is nothing wrong with it. Keep writing the
+before anything is made, so an INVENTED marker costs you a whole replan. The
+builder only runs these actions, so a step in plain prose is built with whichever
+action covers it, and a step no action covers is sent back to you. Keep writing the
 step in plain engineering language WITH the numbers; the marker says which
 action performs it, and the prose is what tells the builder what to fill in.
 
 MARKERS ARE FREE ON A SHORT PLAN AND ARE WHAT MAKES A LONG ONE AFFORDABLE, and
 that is the whole reason to prefer them. A prose step costs the builder ONE
-model call; marked steps are batched up to 5 to a call, and the parts of this
-prompt about operations your plan never performs are dropped. On a six-step
+model call; marked steps are batched up to 5 to a call, and the builder gets
+full slot detail only for the actions your plan names. On a six-step
 mug the difference is nothing. On the twenty- or thirty-step plan a genuinely
 complex object needs, it is the difference between a run that reaches the end
 and one the clock stops mid-build — and a build stopped mid-build is reviewed
@@ -533,8 +532,8 @@ writing a long plan, mark it.
 
 Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
 reads as forgotten rather than deliberate, and it gets none of the batching or
-prompt-trimming a marked step gets. If a step genuinely needs an operation
-this catalog cannot do — a helical thread, text on a curved face — write
-`[manual]` on it rather than leaving it bare; that says the omission was on
-purpose.
+slot detail a marked step gets. If a step genuinely needs an operation this
+catalog cannot do — a helical thread, text on a curved face — leave it out
+of the plan and say so in the intent: the builder runs only actions, so a
+step none of them covers is sent back to you.
 """

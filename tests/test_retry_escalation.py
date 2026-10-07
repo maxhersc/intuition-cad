@@ -751,8 +751,17 @@ section("...and it reaches the prompt the builder actually receives")
 import json  # noqa: E402
 
 STUCK_PROMPTS: list[str] = []
-_bad = {"thought": "cut it on a slant", "tool": "run_script",
-        "script": "print(1)"}
+# geometryAgent builds only with catalog actions, so the stuck build sends an
+# action. The depth changes each time so the identical-resend guard is not what
+# answers it.
+def _bad_for(n):
+    return {"thought": "cut it on a slant", "tool": "run_action",
+            "action": "cut_pocket",
+            "args": {"body_name": "Block", "center_x_mm": 0, "center_y_mm": 0,
+                     "length_mm": 10, "width_mm": 10, "depth_mm": 2 + n}}
+
+
+
 _done = {"thought": "give up", "tool": "done", "summary": "could not cut"}
 _seen = {"n": 0}
 
@@ -763,7 +772,7 @@ _STUCK_STATE = {"design_name": "T", "bodies": [], "sketches": [],
 def _stuck_vision(prompt, image_path=None, text_model=None):
     STUCK_PROMPTS.append(prompt)
     _seen["n"] += 1
-    return json.dumps(_bad if _seen["n"] <= STALL_RUN else _done)
+    return json.dumps(_bad_for(_seen["n"]) if _seen["n"] <= STALL_RUN else _done)
 
 
 def _always_fails(script):
@@ -856,14 +865,17 @@ check("  ...judged off the SCRIPT'S collection, not the error's wording",
 # And through the REAL builder, for the reason the section above gives.
 FIN_PROMPTS: list[str] = []
 _fin_seen = {"n": 0}
-_fin_bad = {"thought": "chamfer the base", "tool": "run_script",
-            "script": _CHAMFER_SCRIPT + "print(1)"}
+def _fin_bad_for(n):
+    return {"thought": "chamfer the base", "tool": "run_action",
+            "action": "chamfer_edges",
+            "args": {"body_name": "Box", "distance_mm": 0.5 + n / 10,
+                     "where": "bottom"}}
 
 
 def _fin_vision(prompt, image_path=None, text_model=None):
     FIN_PROMPTS.append(prompt)
     _fin_seen["n"] += 1
-    return json.dumps(_fin_bad if _fin_seen["n"] <= 3 else _done)
+    return json.dumps(_fin_bad_for(_fin_seen["n"]) if _fin_seen["n"] <= 3 else _done)
 
 
 def _fin_fails(script):

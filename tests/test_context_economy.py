@@ -310,8 +310,9 @@ import json
 from pathlib import Path
 
 BUILDER_PROMPTS: list[str] = []
-DECISIONS = ([{"thought": "base body", "tool": "run_script",
-               "script": f"print({i})\nroot.sketches.add(root.xYConstructionPlane)"}
+DECISIONS = ([{"thought": "base body", "tool": "run_action",
+               "action": "user_parameters",
+               "args": {"names": f"w{i}", "values_mm": f"{10 + i}"}}
               for i in range(12)]
              + [{"thought": "look", "tool": "get_state"},
                 {"thought": "finished", "tool": "done", "summary": "built"}])
@@ -376,7 +377,7 @@ check("the real builder prompt compacts its history",
       "line(s), elided" in late,
       "the call site must use format_history, not an inline join")
 check("the real builder prompt still shows recent scripts in full",
-      "root.sketches.add" in late)
+      "design.userParameters.itemByName" in late)
 check("the real builder prompt still carries the live state",
       "MugBody" in late)
 

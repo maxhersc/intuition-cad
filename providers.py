@@ -63,7 +63,7 @@ and a truncated prompt fails as a model that has stopped following its
 instructions. Against 32,768, the measured builder prompt is ~9.9k tokens at
 step 1 and ~19.6k at step 40. It fits, at about 1.7x headroom in the worst
 measured case — which makes the context-economy work CLAUDE.md spends a section
-on (`_trim_recipes`, `format_history`'s elided scripts) worth more here than it
+on (the builder prompt, `format_history`'s elided scripts) worth more here than it
 is on the cloud, not less.
 
 **LOCAL IS PROBED AND CLOUD IS NOT.** The asymmetry is deliberate. Locally the

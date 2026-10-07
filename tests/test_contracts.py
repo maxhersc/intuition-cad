@@ -70,8 +70,10 @@ from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
 
 SCRIPT_WRITERS = {
     "instructions.py (single-agent loop)": SINGLE_AGENT,
-    "agents/geometryAgent.py": agents.geometryAgent.INSTRUCTIONS,
 }
+# geometryAgent is no longer a script writer: the builder is actions-only, so
+# it gets no helper table. materialsAgent writes scripts but only names the
+# helpers it uses, and has its own checks in test_cheatsheet.
 HELPERS = sorted(set(llm.FUSION_SCRIPT_GLOBALS)
                  - {"adsk", "app", "ui", "design", "root"})
 for where, prompt in SCRIPT_WRITERS.items():
@@ -565,8 +567,11 @@ section("builders are routed to the code model")
 check("BUILDER_AGENTS all exist", pipeline.BUILDER_AGENTS <= registry,
       f"unknown: {sorted(pipeline.BUILDER_AGENTS - registry)}")
 for name in sorted(pipeline.BUILDER_AGENTS):
-    check(f"  {name} can run scripts",
-          "run_script" in pipeline.AGENT_TOOL_SPECS[name])
+    # geometryAgent builds through catalog actions only; materialsAgent
+    # still writes scripts. Either way the agent emits Fusion code.
+    check(f"  {name} can run scripts or actions",
+          "run_script" in pipeline.AGENT_TOOL_SPECS[name]
+          or "run_action" in pipeline.AGENT_TOOL_SPECS[name])
 
 # EVERY call for an agent, not just the first. The repair pass called
 # call_text_model with no model at all, so a geometryAgent repair went to
@@ -655,38 +660,10 @@ check("  ...it reads them off llm at call time instead",
       all(f"llm.{n}" in PIPELINE_SRC_REF
           for n in ("MODEL", "CODE_MODEL", "REVIEW_MODEL", "VISION_MODEL")))
 
-section("what the builder is TOLD lookup_api returns vs what it returns")
-# A prompt is the only place a claim about this system can be wrong with
-# nothing failing, which is the whole reason this module exists. The builder is
-# now told the answer has four labelled parts and that `made by` is how a class
-# is constructed — so a rename in `describe_class` that left the prompt alone
-# would teach the agent to look for a section that is not there, on the one
-# tool it reaches for when it is already lost.
-#
-# Skipped without a generated table, since the tool cannot answer at all then.
-import fusion_api_surface as _surface  # noqa: E402
-
-_geo = agents.geometryAgent.INSTRUCTIONS
-if _surface.load() is None:
-    print("SKIP  no API surface table — run `python fusion_api_probe.py`")
-else:
-    _answer = llm.api_lookup("ShellFeatureInput")
-    for _label in ("call", "read", "made by"):
-        check(f"the prompt names `{_label}` and the answer has it",
-              _label in _geo and _label in _answer,
-              f"prompt={_label in _geo} answer={_label in _answer}")
-    _styles = llm.api_lookup("FeatureOperations")
-    check("the prompt names `const` and an enum class answers with it",
-          "const" in _geo and "const" in _styles, _styles[:120])
-    # The prompt tells the agent to ask about the thing it wants to MAKE, and
-    # promises the Input class will point at its collection. That is the exact
-    # question 20260813_233134 asked four times and never got answered.
-    check("  ...and the promised maker line really names the collection",
-          "ShellFeatures.createInput" in _answer,
-          _answer[_answer.find("made by"):][:120] or "(no made by line)")
-check("the prompt warns that a repeat is answered with no content",
-      "ALREADY ANSWERED" in _geo)
-check("  ...which is the string the builder loop actually emits",
+section("a repeated lookup_api is answered with a notice")
+# geometryAgent no longer has lookup_api (it is actions-only); materialsAgent
+# keeps it, and the builder loop still answers a repeat without the content.
+check("the builder loop emits ALREADY ANSWERED for a repeated lookup",
       "ALREADY ANSWERED" in PIPELINE_SRC_REF)
 
 
@@ -1292,15 +1269,14 @@ check("draft is required for injection moulding", "Draft" in PROCESS_RULES)
 check("  ...and the knowledge says how it is actually achieved",
       "HOW DRAFT GETS BUILT" in PROCESS_RULES)
 check("  ...by tapering the profile, which the cheatsheet does cover",
-      "tapered" in PROCESS_RULES and "taper" in geo.lower())
+      "tapered" in PROCESS_RULES and "taper" in SINGLE_AGENT.lower())
 check("threads are ruled out where the plan is made",
       "CANNOT BUILD" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower())
-check("  ...and the builder is told the same, with what to do instead",
-      "THREADS ARE NOT WORTH MODELLING" in geo and "snap fit" in geo)
-check("counterbored holes have a recipe — a bracket screw needs one",
-      "COUNTERBORED" in geo and "clearance" in geo.lower())
-check("  ...with real head sizes rather than invented ones",
-      "M4 Ø8 x 4" in geo or "M4 cap" in geo)
+# The builder is actions-only now, so a counterbore is the catalog action
+# rather than a recipe in its sheet.
+import fusion_actions as _fa_cb  # noqa: E402
+check("counterbored holes have an action — a bracket screw needs one",
+      _fa_cb.get("counterbore") is not None)
 
 check("the rubric names what is NOT a defect, to bound churn",
       "NOT defects" in DESIGN_DEFECTS)
@@ -1421,85 +1397,19 @@ check("agents/CLAUDE.md carries no live catalog count of its own",
       f"{len(_CATALOG_IDS)} — argue from the root file, which is pinned")
 
 
-section("every conditional-fundamentals region is a decision the code knows about")
+section("the recipe and topic trimming is gone, and nothing still marks for it")
 
-# `<<topic:name>>` marks a section that is fundamentals for ONE kind of
-# operation. The name in the prompt and the trigger table in pipeline.py are
-# two halves of one fact, and either half can drift on its own: a sentinel with
-# no entry silently never drops (the safe direction, but the saving is
-# imaginary), and an entry naming an action that has since been renamed makes
-# the section droppable for the very plans that need it (the unsafe one).
-_SENTINELS: dict[str, set[str]] = {}
-for _name, _agent in agents.AGENTS.items():
-    for _t in re.findall(r"^<<topic:([a-z0-9_]+)>>$",
-                         getattr(_agent, "INSTRUCTIONS", ""), re.M):
-        _SENTINELS.setdefault(_t, set()).add(_name)
-
-check("the prompts do carry topic regions at all",
-      bool(_SENTINELS),
-      "no <<topic:>> sentinel found — the extractor stopped finding them, "
-      "which makes every check below vacuous")
-
-_untabled = sorted(set(_SENTINELS) - set(pipeline._TOPICS))
-check("every topic the prompts name has a trigger table",
-      not _untabled,
-      f"{_untabled} appear as sentinels with no pipeline._TOPICS entry, so "
-      f"those sections can never be dropped")
-
-_unused = sorted(set(pipeline._TOPICS) - set(_SENTINELS))
-check("  ...and every table entry is a topic some prompt uses",
-      not _unused, f"dead entries in pipeline._TOPICS: {_unused}")
-
-# `Action.tags` classifies every action by kind and, until this, had NO READER
-# anywhere in the repo — 29 actions carrying metadata that looked meaningful
-# and did nothing. It says the same thing the trigger sets say, arrived at
-# separately and years apart, which makes it the second statement this drift
-# most needs: a new cutting action tagged `cut` and forgotten in `_TOPICS`, or
-# an action renamed in one place and not the other, both show up here.
-#
-# CONTAINMENT, not equality, and one-directional on purpose: the trigger sets
-# are deliberately WIDER than the tags because both topic tests err toward
-# KEEPING a section. `cutting` holds `shell_body` and `emboss_text`, which are
-# tagged `hollow` and `finish` but remove material all the same. What must
-# never happen is the reverse — an action the catalog itself calls a cut that
-# the cutting topic does not know about, because then the section is dropped
-# from a plan that cuts.
-_TAG_IMPLIES_TOPIC = {
-    "cut": "cutting",
-    "assembly": "assembly",
-    "mechanism": "assembly",
-    "join": "attachment",
-    "handle": "attachment",
-    "boolean": "attachment",
-}
-_tagged: dict[str, set[str]] = {}
-for _action in _catalog.ACTIONS:
-    for _tag in (_action.tags or ()):
-        _tagged.setdefault(_tag, set()).add(_action.id)
-
-check("the catalog still carries tags, or every check below is vacuous",
-      len(_tagged) >= 6, f"{sorted(_tagged)}")
-for _tag, _topic in sorted(_TAG_IMPLIES_TOPIC.items()):
-    _want = _tagged.get(_tag, set())
-    _have = pipeline._TOPICS.get(_topic, (frozenset(), ()))[0]
-    check(f"every `{_tag}` action is in the {_topic} topic",
-          _want and _want <= _have,
-          f"{sorted(_want - _have)} are tagged {_tag!r} and would not keep the "
-          f"{_topic} section for a plan that uses them"
-          if _want else f"no action is tagged {_tag!r} any more")
-
-# The unsafe direction. A renamed or deleted action silently leaves the trigger
-# set, and the section it was keeping starts being dropped from the plans that
-# name it — invisible, because dropping is what this mechanism does.
-for _topic, (_actions, _words) in sorted(pipeline._TOPICS.items()):
-    _ghost = sorted(a for a in _actions if a not in _CATALOG_IDS)
-    check(f"topic {_topic!r} triggers only on actions the catalog has",
-          not _ghost,
-          f"{_ghost} no longer exist, so {_topic!r} is dropped for plans "
-          f"that use them")
-    check(f"  ...and topic {_topic!r} has prose triggers as well",
-          bool(_words),
-          "the prose test is what keeps a partially-marked plan safe")
+# The builder is actions-only, so there is no script sheet to trim: the
+# `<<recipe:>>` / `<<topic:>>` regions and pipeline's trim machinery were
+# removed together. A sentinel left in a prompt would now reach the model.
+_left = sorted(_name for _name, _agent in agents.AGENTS.items()
+               if re.search(r"<</?(?:recipe|topic)\b",
+                            getattr(_agent, "INSTRUCTIONS", "")))
+check("no prompt carries a <<recipe:>> or <<topic:>> sentinel",
+      not _left, f"{_left}")
+check("  ...and pipeline no longer has the trim machinery",
+      not hasattr(pipeline, "_TOPICS")
+      and not hasattr(pipeline, "_trim_recipes"))
 
 section("no two live Fusion objects are compared with `is`")
 
@@ -1660,19 +1570,22 @@ check("  ...and design_checks really blocks an action that does not exist",
       "the gate would let the step through and the builder would bounce it")
 
 check("the planner is told a marked plan is smaller",
-      "quarter smaller" in _PLANNER_VIEW)
+      "about half" in _PLANNER_VIEW)
 _ctx_prose = pipeline.PipelineContext(brief="x")
 _ctx_prose.plan = {"steps": ["1. Revolve the body", "2. Shell it"]}
 _ctx_marked = pipeline.PipelineContext(brief="x")
-_ctx_marked.plan = {"steps": [f"{i}. [{a}] x"
-                              for i, a in enumerate(_catalog.ids(), 1)]}
+# A plan marks its own handful of actions, not the whole catalog: the saving
+# is the slot detail of the actions it does not name.
+_ctx_marked.plan = {"steps": [f"{i}. [{a}] x" for i, a in enumerate(
+    ["user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+     "fillet_edges", "chamfer_edges"], 1)]}
 _prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
 _marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))
 check("  ...and it really is, by about that much",
-      0.15 <= 1 - _marked_len / _prose_len <= 0.45,
+      0.35 <= 1 - _marked_len / _prose_len <= 0.65,
       f"{_prose_len:,} -> {_marked_len:,} "
-      f"({100 * (1 - _marked_len / _prose_len):.0f}% off) — the prompt says a "
-      f"quarter, so a saving far from it makes the claim false")
+      f"({100 * (1 - _marked_len / _prose_len):.0f}% off) — the prompt says "
+      f"about half, so a saving far from it makes the claim false")
 
 check("the planner is told consecutive marked steps share one model call",
       "TOGETHER in one model call" in _PLANNER_VIEW)

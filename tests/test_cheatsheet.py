@@ -31,7 +31,11 @@ from llm import _ANGLE_TYPOS, _BARE_HELPERS
 #: poly() and profile_of() were added to the add-in and to geometryAgent while
 #: the single-agent cheatsheet kept describing the old namespace, and no test
 #: covered it. Both cheatsheets teach the same API, so both get checked.
-MIN_BLOCKS = {"geometryAgent": 5, "instructions.py": 5, "materialsAgent": 1}
+#:
+#: geometryAgent is NOT here any more: the builder is actions-only and writes
+#: no scripts, so its prompt carries no code to check. The checks that used to
+#: read its sheet now read instructions.py, the one Fusion cheatsheet left.
+MIN_BLOCKS = {"instructions.py": 5, "materialsAgent": 1}
 
 
 #: Cap on how many lines one candidate block may span. Bounds the cost of the
@@ -143,15 +147,12 @@ for name, minimum in MIN_BLOCKS.items():
     check("  no code block passes a raw number as an angle",
           not re.search(r"createByReal\(\s*(360|180|90)\b", code_text))
 
-section("geometryAgent warns about the traps that actually cost steps")
-geo = agents.geometryAgent.INSTRUCTIONS
+section("instructions.py warns about the traps that actually cost steps")
+geo = SINGLE_AGENT
 check("warns that adsk.core.degrees does not exist", "adsk.core.degrees" in geo)
-check("warns that the helpers are not adsk.core attributes",
-      "never\nattributes of adsk.core" in geo or "never attributes" in geo
-      or "not\nattributes of adsk.core" in geo)
 check("warns createByReal takes radians", "RADIANS" in geo)
 
-section("geometryAgent teaches the forms that were missing")
+section("instructions.py teaches the forms that were missing")
 for form, why in [
     ("val_deg(360)", "the only correct way to give a revolve its angle"),
     ("poly(", "the helper that makes an open profile impossible"),
@@ -362,16 +363,9 @@ if check("the add-in's loop helpers were found", _helpers is not None):
                     check(f"  {sheet}: {name}({pts}) builds", False, str(exc))
     # The floor is the vacuity guard: a regex that stops matching would leave
     # every check above unrun and the module still reporting ALL PASSED.
-    check("both sheets' loop-helper examples were found and driven", _seen >= 8,
-          f"{_seen} calls matched; under 8 means the extractor stopped "
+    check("both sheets' loop-helper examples were found and driven", _seen >= 7,
+          f"{_seen} calls matched; under 7 means the extractor stopped "
           f"finding them and every check above went unrun")
-
-check("geometryAgent tells the builder to verify the bbox after revolving",
-      "min z should be ~0" in geo or "min z ~0" in geo)
-check("  ...and what to do if z came out negative",
-      "negate the height coordinates" in geo)
-check("  ...and warns the stance check passes on an inverted part",
-      "reads the RIM area" in geo or "reads the RIM" in geo)
 
 check("it warns that a base at x=0 makes a cone",
       "makes a cone" in geo or "not a taper" in geo)
@@ -666,7 +660,7 @@ for sheet in MIN_BLOCKS:
 
 # The floor exists because the regex is the fragile part: a recipe reworded past
 # it contributes nothing and the loop below would then assert nothing at all.
-check("both sheets carry annotated radius examples", len(annotated) >= 3,
+check("both sheets carry annotated radius examples", len(annotated) >= 2,
       f"{len(annotated)} found: {annotated}")
 for sheet, radius, dia in annotated:
     check(f"  {sheet}: mm({radius:g}) really is half of Ø{dia:g}",
@@ -878,15 +872,6 @@ section("a parameter-only script buys nothing")
 # already held parameters from an earlier design, so `if itemByName(...) is
 # None` skipped all nine and the state reported wall=3.5 under a plan that said
 # 4 — which is the table the reviewers read.
-check("geometryAgent says parameters share the base body's script",
-      re.search(r"SAME script as the (?:first )?(?:feature|base body)", geo,
-                re.I) is not None)
-check("  ...and says a parameter-only call changes no geometry",
-      re.search(r"changes no geometry", geo, re.I) is not None)
-check("  ...and says to SET an existing parameter rather than skip it",
-      "expression" in geo and
-      re.search(r"already exists may carry", geo, re.I) is not None)
-
 section("a feature-creating recipe must fetch its own collection")
 # The HOLE recipe used `ext` from the far-away EXTRUDE block, so an agent
 # copying it got NameError: ext. Every run_script gets a fresh namespace, which
@@ -907,7 +892,7 @@ section("every runtime says variables do not survive a script")
 # exec_globals is rebuilt per call in the add-in, so nothing assigned in one
 # script exists in the next. An agent that assumes otherwise writes NameError
 # scripts; only one prompt used to mention it.
-for name, prompt in (("geometryAgent", geo),
+for name, prompt in (("instructions.py", geo),
                      ("materialsAgent", agents.materialsAgent.INSTRUCTIONS)):
     check(f"{name} states the namespace is fresh per script",
           "FRESH NAMESPACE" in prompt.upper())
@@ -960,20 +945,6 @@ for sheet in MIN_BLOCKS:
     check(f"  {sheet}: says two parts built with the defaults collide",
           re.search(r"base_z_mm", prompt) is not None)
 
-# THE FUNDAMENTALS ARE NEVER INSIDE A `<<recipe:>>` REGION. A fully-marked
-# plan trims every recipe whose actions it named, and these rules apply to
-# whatever the build makes — a builder writing an assembly by hand is exactly
-# the case they exist for, and it is also the case that trims the most.
-import pipeline as _pipe  # noqa: E402
-import fusion_actions as _fa  # noqa: E402
-
-_trimmed = _pipe._trim_recipes(prompt_for("geometryAgent"), set(_fa.ids()))
-check("the assembly rules survive a fully-marked plan's trim",
-      "SEVERAL PARTS ARE SEVERAL PARTS" in _trimmed
-      and "participantBodies" in _trimmed,
-      "a fundamentals section inside a recipe region disappears for the "
-      "builds most likely to need it")
-
 section("both cheatsheets teach the same doctrine, or one runtime keeps a fixed bug")
 
 # `instructions.py` drives the single-agent loop and `geometryAgent` the
@@ -1009,18 +980,20 @@ _PARITY = [
     ("  ...and be stated once and mirrored", "mirror_poly"),
     ("an open sketch is measured, not guessed at", "open_ends"),
 ]
-_GEO = agents.geometryAgent.INSTRUCTIONS
+# The pipeline's builder no longer carries a cheatsheet (it is actions-only),
+# so the probes now pin that the single-agent sheet still teaches each one.
 _SINGLE = SINGLE_AGENT
-check("both sheets are non-trivial, or every probe below is vacuous",
-      len(_GEO) > 20000 and len(_SINGLE) > 20000,
-      f"{len(_GEO):,} / {len(_SINGLE):,} chars")
+check("the single-agent sheet is non-trivial, or every probe below is vacuous",
+      len(_SINGLE) > 20000, f"{len(_SINGLE):,} chars")
 for _label, _probe in _PARITY:
-    _in_geo, _in_single = _probe in _GEO, _probe in _SINGLE
-    check(f"{_label}", _in_geo and _in_single,
-          "missing from " + ", ".join(
-              n for n, present in (("geometryAgent", _in_geo),
-                                   ("instructions.py", _in_single))
-              if not present) + f" (probe {_probe!r})")
+    check(f"{_label}", _probe in _SINGLE,
+          f"missing from instructions.py (probe {_probe!r})")
+check("the actions-only builder carries no script cheatsheet",
+      "createByReal" not in agents.geometryAgent.INSTRUCTIONS
+      and "poly(" not in agents.geometryAgent.INSTRUCTIONS)
 
 
-raise SystemExit(report(min_checks=279))
+# 279 -> 235: geometryAgent's own sheet is gone (the builder is actions-only),
+# so its code-block, warning, revolve-check and parameter-script checks were
+# removed rather than retargeted; instructions.py is unchanged and still checked.
+raise SystemExit(report(min_checks=235))

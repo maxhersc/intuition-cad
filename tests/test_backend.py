@@ -412,8 +412,10 @@ with on_kernel():
     check("the kernel sheet teaches no Fusion API",
           "adsk" not in prompt and "val_mm" not in prompt
           and "xYConstructionPlane" not in prompt)
-    check("it is a fraction of the Fusion sheet",
-          len(prompt) < 22000 < len(geometry.INSTRUCTIONS), len(prompt))
+    # The builder builds with catalog actions only, so its kernel sheet is
+    # the action protocol plus the catalog, not a script cheatsheet.
+    check("it is the action protocol and the catalog, not a script sheet",
+          len(prompt) < 22000 and "run_script" not in prompt, len(prompt))
     check("every name it tells a script it can use is one the kernel injects",
           all(name in llm.KERNEL_SCRIPT_GLOBALS for name in (
               "body", "set_body", "add_body", "remove_body", "rename_body",
@@ -431,8 +433,9 @@ with on_kernel():
                   for tool in ("run_script", "run_action", "run_actions",
                                "get_state", "lookup_api", "done", "pause",
                                "unknown_action", "plan", "verdict")), named)
-        check(f"{agent}: and it shows run_script, done and pause",
-              {"run_script", "done", "pause"} <= named, named)
+        builds_with = "run_action" if agent == "geometryAgent" else "run_script"
+        check(f"{agent}: and it shows {builds_with}, done and pause",
+              {builds_with, "done", "pause"} <= named, named)
     check("the kernel sheet's example script passes the kernel preflight",
           llm.check_script("add_body('Peg', Part.makeCylinder(4, 20))") is None)
 

@@ -325,7 +325,7 @@ WANT_SCRIPT = json.loads(SCRIPT_WITH_BRACES)["script"]
 
 def script_of(raw):
     try:
-        return pipeline.parse_agent_output(raw, "geometryAgent").get("script")
+        return pipeline.parse_agent_output(raw, "materialsAgent").get("script")
     except Exception as exc:
         return f"<raised {type(exc).__name__}>"
 
