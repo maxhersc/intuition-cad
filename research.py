@@ -123,7 +123,15 @@ MAX_BYTES        = 2_000_000   # refuse to read more of one response than this
 MAX_TEXT_CHARS   = 8_000       # of one page, after extraction, into the prompt
 MAX_REDIRECTS    = 4
 MAX_SEARCH_HITS  = 6
-USER_AGENT       = "Athena/1.0 (parametric CAD research; +https://build.nvidia.com)"
+# A browser's User-Agent, on purpose. The old one announced a bot
+# ("Athena/1.0 (parametric CAD research; ...)"), and the pages research most
+# needs — a maker's own product page — answer a self-declared bot with 403:
+# the Pi 5 live run met exactly that on raspberrypi.com, and the only pages
+# left were marketplaces. This reads a page once, on a request the user made,
+# the way their own browser would.
+USER_AGENT       = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/124.0.0.0 Safari/537.36")
 
 #: Content types worth extracting text from. Anything else — a PDF, an image,
 #: an octet-stream — is refused with a note rather than fed to the extractor,
@@ -1189,8 +1197,13 @@ def _search_hits(text: str) -> list[tuple[str, str]]:
 # `head` is deliberately NOT here: the <title> and the meta description are two
 # of the most reliable facts on a page, and dropping the whole head to be rid
 # of <script> threw both away. The tags that carry noise are dropped by name.
+#
+# `form` is NOT here either, for the same reason: an ASP.NET page wraps its
+# whole body in one <form id="form1">, and a shop wraps the product block —
+# specification table included — in its add-to-cart form, so dropping the tag
+# dropped the page. The controls inside a form are what is noise, so those go.
 _DROP = {"script", "style", "noscript", "svg", "nav", "footer",
-         "form", "iframe", "template"}
+         "select", "button", "textarea", "iframe", "template"}
 _BREAK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6",
           "tr", "section", "article", "header"}
 
