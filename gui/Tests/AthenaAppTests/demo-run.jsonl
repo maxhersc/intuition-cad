@@ -74,14 +74,10 @@
 {"kind": "verdict", "t": 1790537470.011722, "phase": "geometry", "passed": true, "issues": [], "session": "11111111-1111-1111-1111-111111111111"}
 {"kind": "stage", "t": 1790537470.6219609, "label": "Material planning", "agent": "materialsPlanningAgent", "session": "11111111-1111-1111-1111-111111111111", "display": "Material"}
 {"kind": "materials_plan", "t": 1790537471.127789, "material": "PLA Plastic", "process": "3d_print", "rationale": "Light non-structural bracket; PLA prints cleanly at 5 mm walls.", "session": "11111111-1111-1111-1111-111111111111"}
-{"kind": "stage", "t": 1790537471.7292612, "label": "Building materials", "agent": "materialsAgent", "session": "11111111-1111-1111-1111-111111111111", "display": "Finish"}
-{"kind": "tool", "t": 1790537472.1395452, "agent": "materialsAgent", "tool": "run_script", "step": 1, "session": "11111111-1111-1111-1111-111111111111"}
-{"kind": "script", "t": 1790537472.4498591, "agent": "materialsAgent", "code": "lib = app.materialLibraries.itemByName('Fusion 360 Material Library')\nmat = lib.materials.itemByName('ABS Plastic')\nfor b in root.bRepBodies: b.material = mat", "session": "11111111-1111-1111-1111-111111111111"}
+{"kind": "stage", "t": 1790537471.7292612, "label": "Building materials", "agent": "materialsPlanningAgent", "session": "11111111-1111-1111-1111-111111111111", "display": "Finish"}
+{"kind": "script", "t": 1790537472.4498591, "agent": "materialsPlanningAgent", "code": "target = 'PLA Plastic'\nfor i in range(app.materialLibraries.count):\n    found = app.materialLibraries.item(i).materials.itemByName(target)\nfor b in root.bRepBodies: b.material = found", "session": "11111111-1111-1111-1111-111111111111"}
 {"kind": "script_result", "t": 1790537473.057101, "ok": true, "stdout": "Applied PLA Plastic to Bracket", "error": null, "session": "11111111-1111-1111-1111-111111111111"}
 {"kind": "render", "t": 1790537473.359425, "session": "11111111-1111-1111-1111-111111111111", "path": null, "sheet": null}
-{"kind": "build_done", "t": 1790537473.6697128, "agent": "materialsAgent", "phase": "materials", "summary": "Material applied.", "session": "11111111-1111-1111-1111-111111111111"}
-{"kind": "stage", "t": 1790537474.180012, "label": "Reviewing materials", "agent": "analysisAgent", "session": "11111111-1111-1111-1111-111111111111", "display": "Inspect finish"}
-{"kind": "verdict", "t": 1790537474.680963, "phase": "materials", "passed": true, "issues": [], "session": "11111111-1111-1111-1111-111111111111"}
 {"kind": "pipeline_done", "t": 1790537475.188342, "summary": "Built L-bracket in PLA Plastic. 1 body in the design.", "session": "11111111-1111-1111-1111-111111111111"}
 {"kind": "finished", "t": 1790537475.188575, "session": "11111111-1111-1111-1111-111111111111", "history": [], "tokens": 0}
 {"kind": "run_state", "t": 1790537475.188666, "state": "idle", "session": "11111111-1111-1111-1111-111111111111"}

@@ -38,11 +38,10 @@ pipeline.py — run_pipeline(brief)
       │         (state + stdout + render.png)         ─┘  (see below)
       │
       ├── GEOMETRY REVIEW      analysisAgent → critiqueAgent → rebuild
-      ├── materialsPlanningAgent + materialsAgent      (same build loop)
-      └── MATERIALS REVIEW     analysisAgent → critiqueAgent → rebuild
+      └── materialsPlanningAgent → one fixed script applies the material
 ```
 
-`geometryAgent` and `materialsAgent` write Fusion API Python either by hand
+`geometryAgent` writes Fusion API Python either by hand
 (`run_script`) or by naming a catalog action (`run_action` / `run_actions`).
 The catalog is `fusion_actions.py`: typed slots plus a template per
 operation, so the agent fills in numbers instead of writing raw API calls —
@@ -1080,8 +1079,7 @@ You can create a hole by sketching a circle and using extrude with the "cut" ope
 - **agents/** – One file per agent (`leadAgent.py`, `researchAgent.py`,
   `requirementsAgent.py`,
   `designPlannerAgent.py`, `designReviewAgent.py`, `geometryAgent.py`,
-  `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`,
-  `materialsAgent.py`); each holds the `INSTRUCTIONS` string that teaches that
+  `analysisAgent.py`, `critiqueAgent.py`, `materialsPlanningAgent.py`); each holds the `INSTRUCTIONS` string that teaches that
   agent its job
   - `design_knowledge.py` – Not an agent: the shared design facts (ergonomic
     clearances, typical dimensions by object family, how to size the working

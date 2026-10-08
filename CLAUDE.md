@@ -69,8 +69,8 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3-super-120b-a12b`,
   a **reasoning** model, so `NVIDIA_NO_THINK` defaults on — the two are one
   configuration; see **The loop has to close** below for what settled it)
-- `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent,
-  materialsAgent), default: same as `NVIDIA_MODEL` (see below for why)
+- `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
+  default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
   (default `meta/llama-3.2-90b-vision-instruct`). **The one model default no
   measurement has ever touched** — see **The vision model was never

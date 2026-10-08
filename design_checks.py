@@ -1017,6 +1017,199 @@ def _through_axis(raw) -> str | None:
     return m.group(1).upper() if m else None
 
 
+#: Total slack a rigid article needs in a cavity it is pushed into, per axis.
+#: ASSEMBLY_FIT's press fit is 0.1 mm per SIDE; below that nothing goes in.
+ARTICLE_MIN_CLEARANCE_MM = 0.2
+#: Slack past which an article rattles instead of sitting: more than this many
+#: millimetres AND more than a quarter of the article's own size on that axis.
+ARTICLE_LOOSE_MM = 3.0
+#: Share of the article's length along the opening that has to go INTO the
+#: part for it to count as held rather than balanced in the mouth.
+ARTICLE_MIN_INSERTION = 0.25
+
+_DIM_SPLIT = re.compile(r"\s*(?:x|×|by|\*)\s*", re.I)
+_DIMS_IN_TEXT = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:mm)?\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)\s*(?:mm)?"
+    r"\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)", re.I)
+
+
+def _three_dims(raw) -> list[float] | None:
+    """Three positive sizes from a list or from "A x B x C"; else None."""
+    if isinstance(raw, (list, tuple)):
+        vals = [_number(v) for v in raw]
+    elif isinstance(raw, str):
+        vals = [_number(v) for v in _DIM_SPLIT.split(raw.replace("mm", " ").strip())]
+    else:
+        return None
+    if len(vals) != 3 or any(v is None or v <= 0 for v in vals):
+        return None
+    return [float(v) for v in vals]
+
+
+#: Total clearance a slip fit adds to each cross-section side (ASSEMBLY_FIT:
+#: 0.2 per side), and the share of the article's length a held article should
+#: sit inside.
+ARTICLE_SLIP_CLEARANCE_MM = 0.4
+ARTICLE_WORKING_INSERTION = 0.4
+
+
+def cavity_hint(article: list[float], access: str) -> str:
+    """Numbers that WOULD fit, for a finding to hand back instead of a refusal.
+
+    A finding that only says "this does not fit" sends the planner away to
+    guess again, and a guess is how a plan reaches its third round. The
+    arithmetic that rejected the plan is the same arithmetic that can write the
+    answer, so it is attached to the rejection: stand the article's longest
+    side along the opening (the smallest cross-section, the most held), add the
+    slip clearance to the other two, and take the working insertion depth.
+    Pure arithmetic over the declared article, and not about any one object.
+    """
+    a = sorted(article)
+    cross = (a[0] + ARTICLE_SLIP_CLEARANCE_MM, a[1] + ARTICLE_SLIP_CLEARANCE_MM)
+    depth = math.ceil(ARTICLE_WORKING_INSERTION * a[2] * 2) / 2
+    return (f"A workable cavity: {cross[0]:g} x {cross[1]:g} mm across (either "
+            f"way round, in the two axes other than {access[1]}) and "
+            f"{depth:g} mm deep along {access[1]} — the article's longest side "
+            f"({a[2]:g} mm) stood along the opening, a slip fit "
+            f"({ARTICLE_SLIP_CLEARANCE_MM:g} mm in total) round the other two, "
+            f"and {ARTICLE_WORKING_INSERTION:.0%} of its length inside. Add a "
+            f"wall round that for the envelope.")
+
+
+def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
+                          access: str, through: bool) -> list[Finding]:
+    """Does the article actually go into the cavity the plan builds for it?
+
+    The direction check asks whether the article can leave; this asks whether
+    it can be there at all, and whether the plan builds the space it declared.
+    A part can close five directions perfectly and have a slot a millimetre
+    narrower than the article, or loose enough to rattle, or a cavity wider
+    than the whole part. Nothing else measured any of that.
+
+    ONLY WHAT THE PLAN STATED IS JUDGED. The article's three sizes come from
+    `article_mm`, or from an "A x B x C" in `holds`; with neither the check is
+    silent, because a liquid, a hand or an unsized article has nothing to fit.
+    That is the stated limit: an article with no size is not checked.
+
+    The article's orientation is not declared, so the fit is the exact test for
+    an axis-aligned box in a box: SOME orientation puts one of its sizes along
+    the opening and the other two inside the cavity's cross-section, each with
+    room to spare. The depth along the opening is not demanded (a pen stands
+    out of its cup), only that a useful share goes in.
+    """
+    article = _three_dims(fn.get("article_mm"))
+    if article is None:
+        found = _DIMS_IN_TEXT.search(holds)
+        article = [float(g) for g in found.groups()] if found else None
+    if article is None or through:      # unsized, or runs THROUGH the part
+        return []
+    mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    raw_cavity = fn.get("cavity_mm")
+    cavity = _three_dims(raw_cavity)
+    if cavity is None:
+        return [Finding(
+            "D3",
+            f"design_intent.function holds a {holds!r} sized {mm(article)} mm "
+            f"and gives no readable `cavity_mm`. State the space it sits in as "
+            f"three sizes in the PART's own axes, X x Y x Z in mm (got "
+            f"{raw_cavity!r}), so the fit can be checked: the article's size "
+            f"is what the part is sized from. {cavity_hint(article, access)}",
+            blocking=True)]
+
+    findings: list[Finding] = []
+    axis = "XYZ".index(access[1])
+    cross = sorted(c for i, c in enumerate(cavity) if i != axis)
+    depth = cavity[axis]
+
+    best = None                                   # (slack, i)
+    for i in range(3):
+        rest = sorted(a for j, a in enumerate(article) if j != i)
+        if all(c >= a + ARTICLE_MIN_CLEARANCE_MM for c, a in zip(cross, rest)):
+            slack = sum(c - a for c, a in zip(cross, rest))
+            if best is None or slack < best[0]:
+                best = (slack, i)
+    if best is None:
+        narrowest = sorted(article)[:2]
+        findings.append(Finding(
+            "D3",
+            f"The {holds} ({mm(article)} mm) cannot go into the cavity: through "
+            f"the {access} opening the cavity is {cross[0]:g} x {cross[1]:g} mm, "
+            f"and the article's smallest cross-section is {narrowest[0]:g} x "
+            f"{narrowest[1]:g} mm, which needs at least "
+            f"{narrowest[0] + ARTICLE_MIN_CLEARANCE_MM:g} x "
+            f"{narrowest[1] + ARTICLE_MIN_CLEARANCE_MM:g} mm with the "
+            f"{ARTICLE_MIN_CLEARANCE_MM:g} mm total a press fit takes. Make "
+            f"the cavity larger than the article it holds, or declare the "
+            f"article's real size. {cavity_hint(article, access)}",
+            blocking=True))
+    else:
+        _, i = best
+        rest = sorted(a for j, a in enumerate(article) if j != i)
+        loose = [(c, a) for c, a in zip(cross, rest)
+                 if c - a > ARTICLE_LOOSE_MM and c - a > 0.25 * a]
+        if loose:
+            c, a = loose[0]
+            findings.append(Finding(
+                "D3",
+                f"The cavity is {c - a:g} mm wider than the {holds} on one side "
+                f"of its cross-section ({c:g} against {a:g} mm). That is loose "
+                f"enough to rattle and to let it tip out: size the cavity to "
+                f"the article plus the clearance a slip fit takes, or name a "
+                f"retainer that takes up the slack. "
+                f"{cavity_hint(article, access)}", blocking=False))
+        length = article[i]
+        if depth < ARTICLE_MIN_INSERTION * length:
+            findings.append(Finding(
+                "D3",
+                f"Only {depth:g} mm of the {length:g} mm {holds} goes into the "
+                f"cavity (under {ARTICLE_MIN_INSERTION:.0%} of its length): it "
+                f"is balanced in the mouth rather than held. Deepen the "
+                f"cavity, or say how else it is kept. "
+                f"{cavity_hint(article, access)}", blocking=False))
+
+    # The cavity has to fit INSIDE the part, with a wall round it.
+    env = intent.get("envelope_mm")
+    box = ([_number(env.get(k)) for k in ("width", "depth", "height")]
+           if isinstance(env, dict) else [])
+    if len(box) == 3 and all(v and v > 0 for v in box):
+        over = [f"{'XYZ'[i]}: cavity {cavity[i]:g} + "
+                f"{(1 if i == axis else 2) * MIN_WALL:g} of wall > {box[i]:g}"
+                for i in range(3)
+                if cavity[i] + (1 if i == axis else 2) * MIN_WALL > box[i]]
+        if over:
+            findings.append(Finding(
+                "D3",
+                "The declared cavity does not fit inside the declared envelope "
+                "with a wall round it (" + "; ".join(over) + "). One of "
+                "`cavity_mm` and `envelope_mm` is wrong, and the part cannot be "
+                "built with both.", blocking=True))
+
+    # The plan has to BUILD the space it declared.
+    build_text = "\n".join([_steps_text(plan),
+                            json.dumps((plan or {}).get("parameters"),
+                                       default=str)])
+    stated = _numbers(build_text)
+    present = [c for c in cavity if c in stated]
+    if not present:
+        findings.append(Finding(
+            "D3",
+            f"design_intent.function.cavity_mm is {mm(cavity)} mm and not one "
+            f"of those numbers appears in any step or parameter, so as written "
+            f"nothing builds the space the {holds} goes into. State the "
+            f"cavity's dimensions in the step that cuts it, and as parameters.",
+            blocking=True))
+    elif len(set(present)) < len(set(cavity)):
+        missing = sorted(set(cavity) - set(present))
+        findings.append(Finding(
+            "D3",
+            "design_intent.function.cavity_mm gives "
+            + ", ".join(f"{m:g}" for m in missing)
+            + " mm that no step or parameter states. If a step builds it as "
+              "an expression, ignore this; if not, the cavity is not the size "
+              "the fit was checked at.", blocking=False))
+    return findings
+
+
 def _function_findings(intent: dict, plan: dict) -> list[Finding]:
     """Check what the part says it holds against how it says it holds it.
 
@@ -1211,6 +1404,13 @@ def _function_findings(intent: dict, plan: dict) -> list[Finding]:
                     f"makes it, stating its dimensions, or name a retainer you "
                     f"are going to build.",
                     blocking=True))
+
+    # The fit is judged once the directions are right: a plan that still leaks
+    # has the bigger fix to make first, and reporting both buries it.
+    if (mode == "encloses" and access is not None
+            and not any(f.blocking for f in findings)):
+        findings += _article_fit_findings(fn, intent, plan, holds, access,
+                                          bool(exempt))
 
     # What closes each direction has to be BUILT. Advisory: these entries are
     # mostly the base solid's own walls and floor, which a plan states in

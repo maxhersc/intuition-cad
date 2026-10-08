@@ -18,6 +18,8 @@ import llm
 import design_checks
 import fusion_actions
 import pipeline
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 CALLS: list[str] = []
 PROMPTS: dict[str, list[str]] = {}
@@ -106,7 +108,7 @@ SCRIPT = {
     "materialsPlanningAgent": [
         {"thought": "pla", "tool": "materials_plan", "material": "PLA Plastic",
          "process": "3d_print", "rationale": "printed vessel"}],
-    "materialsAgent": [
+    "scriptBuilderAgent": [
         {"thought": "apply", "tool": "run_script", "script": "print('material')"},
         {"thought": "done", "tool": "done", "summary": "Material applied."}],
 }
@@ -193,11 +195,19 @@ section("the user's own words reach every stage, not just requirementsAgent")
 BRIEF = "make me a mug"
 for agent in ("requirementsAgent", "designPlannerAgent", "designReviewAgent",
               "geometryAgent", "analysisAgent", "critiqueAgent",
-              "materialsPlanningAgent", "materialsAgent"):
+              "materialsPlanningAgent"):
     check(f"{agent} is given the brief verbatim",
           all(BRIEF in p for p in PROMPTS[agent]),
           f"missing from {sum(BRIEF not in p for p in PROMPTS[agent])} "
           f"of {len(PROMPTS[agent])} prompt(s)")
+# There is ONE agent for materials. The full run applies the planned material
+# with a fixed script, so the only materials call a model makes is the planner's.
+check("a full run makes no script-writing builder call for the material",
+      "scriptBuilderAgent" not in PROMPTS and "materialsAgent" not in PROMPTS,
+      sorted(PROMPTS))
+check("  ...and the shipped registry has no materialsAgent",
+      "materialsAgent" not in pipeline.agents.AGENTS
+      and "materialsAgent" not in pipeline.AGENT_TOOL_SPECS)
 
 # The precedence wording is the whole safety argument. A brief is ambiguous by
 # nature and requirementsAgent resolves it once, with the user available to
@@ -907,7 +917,7 @@ mat_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
 mat_ctx.materials_plan = {"material": "PLA Plastic", "process": "3d_print",
                           "rationale": "printed vessel"}
 mat_ctx.state = STATE
-mat_outcome = pipeline.run_builder("materialsAgent", mat_ctx, "materials",
+mat_outcome = pipeline.run_builder("scriptBuilderAgent", mat_ctx, "materials",
                                    None, lambda *a, **k: None)
 check(f"a materials build of {_APPLY_SCRIPTS} clean scripts over a still "
       f"timeline is NOT stopped",
@@ -1612,15 +1622,15 @@ section("a stray backslash escape in a script string no longer kills a run")
 bad_escape_raw = ('{"thought": "t", "tool": "run_script", '
                    '"script": "import re\\ndef f(s):\\n'
                    '    return re.match(\\d+, s)"}')
-# materialsAgent: the one builder that still writes scripts.
-recovered = pipeline.parse_agent_output(bad_escape_raw, "materialsAgent")
+# the test-only script builder: the one builder that writes scripts.
+recovered = pipeline.parse_agent_output(bad_escape_raw, "scriptBuilderAgent")
 check("the script survives with the intended backslash intact",
       recovered.get("tool") == "run_script"
       and "\\d+" in recovered.get("script", ""), recovered)
 
 check("a genuinely broken object still fails, and still names the real error",
       "not valid JSON" in _rejected_raw(
-          "materialsAgent",
+          "scriptBuilderAgent",
           '{"thought": "t", "tool": "run_script", "script": "ok"'))  # no closing brace
 
 check("a missing required field is still reported as missing",
@@ -1669,9 +1679,9 @@ pipeline.get_agent_decision = _ask_twice
 repeated = pipeline.PipelineContext(brief="mug")
 repeated.plan, repeated.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 repeated.state = STATE
-# materialsAgent: the geometry builder no longer has lookup_api at all.
+# the test-only script builder: the geometry builder no longer has lookup_api at all.
 repeated.materials_plan = {"material": "PLA Plastic", "process": "3d_print", "rationale": "printed vessel"}
-pipeline.run_builder("materialsAgent", repeated, "materials", None,
+pipeline.run_builder("scriptBuilderAgent", repeated, "materials", None,
                      lambda *a, **k: None)
 pipeline.get_agent_decision = _saved_decision
 
@@ -1727,7 +1737,7 @@ budgeted = pipeline.PipelineContext(brief="mug")
 budgeted.plan, budgeted.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 budgeted.state = STATE
 budgeted.materials_plan = {"material": "PLA Plastic", "process": "3d_print", "rationale": "printed vessel"}
-budget_outcome = pipeline.run_builder("materialsAgent", budgeted, "materials",
+budget_outcome = pipeline.run_builder("scriptBuilderAgent", budgeted, "materials",
                                       None, lambda *a, **k: None)
 pipeline.get_agent_decision = _saved_decision
 

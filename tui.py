@@ -1296,18 +1296,14 @@ def run_demo(text: str, sink, pipeline) -> None:
     step(0.5, {"kind": "materials_plan", "material": "PLA Plastic", "process": "3d_print",
                "rationale": "Light non-structural bracket; PLA prints cleanly at 5 mm walls."})
 
-    step(0.6, {"kind": "stage", "label": "Building materials", "agent": "materialsAgent"})
-    step(0.4, {"kind": "tool", "agent": "materialsAgent", "tool": "run_script", "step": 1})
-    step(0.3, {"kind": "script", "agent": "materialsAgent",
-               "code": "lib = app.materialLibraries.itemByName('Fusion 360 Material Library')\n"
-                       "mat = lib.materials.itemByName('ABS Plastic')\n"
-                       "for b in root.bRepBodies: b.material = mat"})
+    step(0.6, {"kind": "stage", "label": "Building materials", "agent": "materialsPlanningAgent"})
+    step(0.3, {"kind": "script", "agent": "materialsPlanningAgent",
+               "code": "target = 'PLA Plastic'\n"
+                       "for i in range(app.materialLibraries.count):\n"
+                       "    found = app.materialLibraries.item(i).materials.itemByName(target)\n"
+                       "for b in root.bRepBodies: b.material = found"})
     step(0.6, {"kind": "script_result", "ok": True, "stdout": "Applied PLA Plastic to Bracket", "error": None})
     step(0.3, {"kind": "render"})
-    step(0.3, {"kind": "build_done", "agent": "materialsAgent", "phase": "materials",
-               "summary": "Material applied."})
-    step(0.5, {"kind": "stage", "label": "Reviewing materials", "agent": "analysisAgent"})
-    step(0.5, {"kind": "verdict", "phase": "materials", "passed": True, "issues": []})
 
     step(0.5, {"kind": "pipeline_done",
                "summary": "Built L-bracket in PLA Plastic. 1 body in the design."})

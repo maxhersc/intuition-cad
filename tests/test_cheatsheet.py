@@ -25,7 +25,9 @@ from llm import _ANGLE_TYPOS, _BARE_HELPERS
 
 #: Minimum parseable code blocks per script-writing prompt. geometryAgent
 #: carries the pipeline's Fusion cheatsheet, instructions.py the single-agent
-#: loop's, and materialsAgent has one narrow job and one snippet.
+#: loop's. (materialsAgent had a third entry here until materials became ONE
+#: agent, the planner, plus a fixed script: no shipped prompt but these two
+#: writes Fusion code any more.)
 #:
 #: instructions.py is here because leaving it out is what let it fall behind:
 #: poly() and profile_of() were added to the add-in and to geometryAgent while
@@ -35,7 +37,7 @@ from llm import _ANGLE_TYPOS, _BARE_HELPERS
 #: geometryAgent is NOT here any more: the builder is actions-only and writes
 #: no scripts, so its prompt carries no code to check. The checks that used to
 #: read its sheet now read instructions.py, the one Fusion cheatsheet left.
-MIN_BLOCKS = {"instructions.py": 5, "materialsAgent": 1}
+MIN_BLOCKS = {"instructions.py": 5}
 
 
 #: Cap on how many lines one candidate block may span. Bounds the cost of the
@@ -892,8 +894,7 @@ section("every runtime says variables do not survive a script")
 # exec_globals is rebuilt per call in the add-in, so nothing assigned in one
 # script exists in the next. An agent that assumes otherwise writes NameError
 # scripts; only one prompt used to mention it.
-for name, prompt in (("instructions.py", geo),
-                     ("materialsAgent", agents.materialsAgent.INSTRUCTIONS)):
+for name, prompt in (("instructions.py", geo),):
     check(f"{name} states the namespace is fresh per script",
           "FRESH NAMESPACE" in prompt.upper())
     check(f"  {name} says to re-fetch from the document",
@@ -996,4 +997,7 @@ check("the actions-only builder carries no script cheatsheet",
 # 279 -> 235: geometryAgent's own sheet is gone (the builder is actions-only),
 # so its code-block, warning, revolve-check and parameter-script checks were
 # removed rather than retargeted; instructions.py is unchanged and still checked.
-raise SystemExit(report(min_checks=235))
+# 235 -> 207: the 28 checks that read materialsAgent's prompt had a subject that
+# no longer exists (one agent for materials now). They were not skipped by an
+# extractor going blind; the agent was deleted.
+raise SystemExit(report(min_checks=207))

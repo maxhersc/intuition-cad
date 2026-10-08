@@ -26,6 +26,8 @@ from _harness import ROOT, check, report, section
 import llm
 import model_bench
 import pipeline
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 
 class FakeMessage:
@@ -325,7 +327,7 @@ WANT_SCRIPT = json.loads(SCRIPT_WITH_BRACES)["script"]
 
 def script_of(raw):
     try:
-        return pipeline.parse_agent_output(raw, "materialsAgent").get("script")
+        return pipeline.parse_agent_output(raw, "scriptBuilderAgent").get("script")
     except Exception as exc:
         return f"<raised {type(exc).__name__}>"
 

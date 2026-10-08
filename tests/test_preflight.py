@@ -304,6 +304,8 @@ section("a false positive must not be able to block a build forever")
 import json  # noqa: E402
 
 import pipeline  # noqa: E402
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 REJECTED = "totally_undefined_name.doSomething()"
 sent_to_fusion = []
@@ -331,7 +333,7 @@ check("the script under test really is rejected",
 ctx = pipeline.PipelineContext(brief="x")
 ctx.requirements = {"part": "x"}
 ctx.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
-pipeline.run_builder("materialsAgent", ctx, "materials", None, lambda *a, **k: None)
+pipeline.run_builder("scriptBuilderAgent", ctx, "materials", None, lambda *a, **k: None)
 
 check("the insisted-on script eventually reached Fusion", bool(sent_to_fusion),
       f"{len(sent_to_fusion)} script(s) sent")
@@ -366,7 +368,7 @@ def run_builder_over(scripts):
     c = pipeline.PipelineContext(brief="x")
     c.requirements = {"part": "x"}
     c.plan = {"design_intent": {}, "parameters": [], "steps": ["1. do it"]}
-    pipeline.run_builder("materialsAgent", c, "materials", None,
+    pipeline.run_builder("scriptBuilderAgent", c, "materials", None,
                          lambda *a, **k: None, max_steps=len(scripts))
     return reached
 

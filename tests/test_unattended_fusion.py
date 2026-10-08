@@ -291,6 +291,8 @@ from pathlib import Path  # noqa: E402
 
 import llm  # noqa: E402
 import pipeline  # noqa: E402
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 _STATE = {"design_name": "T", "bodies": [], "sketches": [],
           "parameters": [], "timeline": []}
@@ -321,7 +323,7 @@ def drive(exc):
         ctx.plan = {"parameters": [], "steps": ["1. box", "2. fillet it"],
                     "design_intent": {"archetype": "Box"}}
         ctx.refresh_state()
-        pipeline.run_builder("materialsAgent", ctx, "materials", None,
+        pipeline.run_builder("scriptBuilderAgent", ctx, "materials", None,
                              lambda *a, **k: _logged.append(a), max_steps=2)
     except BaseException as raised:        # noqa: BLE001 — the result under test
         return raised
@@ -342,7 +344,7 @@ check("with the script Fusion never answered",
 check("with the error that ended the run",
       bool(bridge_rows) and "Timed out" in bridge_rows[0][2].get("error", ""))
 check("under the agent that sent it, with its decision",
-      bool(bridge_rows) and bridge_rows[0][0] == "materialsAgent"
+      bool(bridge_rows) and bridge_rows[0][0] == "scriptBuilderAgent"
       and bridge_rows[0][1].get("script") == _SENT)
 
 section("a Stop is not a bridge failure")

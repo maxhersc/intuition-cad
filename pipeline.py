@@ -17,8 +17,7 @@ pipeline they were written for:
       -> geometryAgent           (plan   -> Fusion build)  [catalog-action loop]
       -> GEOMETRY REVIEW LOOP     analysisAgent -> critiqueAgent -> rebuild
       -> materialsPlanningAgent  (spec   -> material)      [may pause]
-      -> materialsAgent          (material -> Fusion build)[run_script loop]
-      -> MATERIALS REVIEW LOOP    analysisAgent -> critiqueAgent -> rebuild
+      -> one fixed script gives the bodies that material   [no agent]
       -> finishDesign            (summary, back to the user)
 
 Run it:
@@ -58,7 +57,7 @@ Design decisions the harness commits to (documented so they're easy to change):
     (composited into the contact sheet as a WANTED cell) — but deliberately
     NOT to the builders. Attaching an image makes call_vision_model use
     VISION_MODEL and ignore text_model entirely, which would silently take
-    geometryAgent/materialsAgent off NVIDIA_CODE_MODEL; a vision model writes
+    geometryAgent off NVIDIA_CODE_MODEL; a vision model writes
     worse Fusion API code, and the builders work from the plan anyway.
   * Research runs BEFORE requirements and only when the brief names something
     real to look up — a link, a brand and model, something the part must fit.
@@ -135,7 +134,7 @@ RENDER_PATH  = llm.RENDER_PATH
 # time and `test_contracts` pins that no copy comes back.
 
 # Agents that write Fusion API Python — routed through the code model.
-BUILDER_AGENTS = {"geometryAgent", "materialsAgent"}
+BUILDER_AGENTS = {"geometryAgent"}
 
 #: Agents that JUDGE work rather than produce it — routed through the review
 #: model, so a reviewer need not be the same model as the thing it reviews.
@@ -358,13 +357,6 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "materials_plan": {"material": str},
         "pause":          {"question": str},
     },
-    "materialsAgent": {
-        "run_script": {"script": str},
-        "get_state":  {},
-        "lookup_api": {"query": str},
-        "done":       {},
-        "pause":      {"question": str},
-    },
 }
 
 #: Fields a tool call MAY carry, and the shape they must have if it does.
@@ -401,7 +393,6 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent":     {"done": {"summary": str},
                           "run_action": {"plan_step": int},
                           "run_actions": {"plan_step": int}},
-    "materialsAgent":    {"done": {"summary": str}},
 }
 
 
@@ -1546,7 +1537,7 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     """
     text = _instructions(agent_name)
     if fusion_actions.CATALOG_MARK not in text:
-        return text          # materialsAgent, and any agent with no catalog
+        return text          # any agent with no catalog
     focus = fusion_actions.focus_from_plan(ctx.plan)
     return text.replace(fusion_actions.CATALOG_MARK,
                         fusion_actions.builder_view(focus or None))
@@ -1901,15 +1892,6 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
 
 def _intent_block(ctx: PipelineContext, phase: str) -> str:
     """What the current build is supposed to satisfy, for reviewers/builders."""
-    if phase == "materials":
-        return (
-            _hr("WHAT THIS SHOULD BE (material plan)")
-            + "\n" + json.dumps(ctx.materials_plan, indent=2)
-            + "\n\nThe geometry is already approved; the chosen material must be "
-              "applied to the bodies."
-            + _brief_block(ctx)
-            + _build_outcome_block(ctx, "reviewer", phase)
-        )
     return (
         _hr("WHAT THIS SHOULD BE (requirements)")
         + "\n" + json.dumps(ctx.requirements, indent=2)
@@ -3674,7 +3656,7 @@ def _intent_note(response: dict) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Builder loop (geometryAgent / materialsAgent)
+# Builder loop (geometryAgent)
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _pieces_block(ctx: PipelineContext) -> str:
@@ -3856,8 +3838,6 @@ def _unlabelled_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]
 
 def _plan_block(ctx: PipelineContext, phase: str,
                 builder_steps: list[dict] | None = None) -> str:
-    if phase == "materials":
-        return _hr("APPROVED MATERIAL PLAN") + "\n" + json.dumps(ctx.materials_plan, indent=2)
     params = json.dumps(ctx.plan.get("parameters", []), indent=2)
     # A TICK PER STEP, from what the builder itself reported. The plan is the
     # decomposition of the job and it was rendered as one flat list every turn,
@@ -4763,7 +4743,7 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
 
     Silent too when the stored outcome belongs to the OTHER phase: the geometry
     outcome is still on ctx when the materials build starts, and handing
-    materialsAgent a list of revolve errors would point it at work that is
+    a later phase a list of revolve errors would point it at work that is
     already finished and none of its business.
     """
     outcome = ctx.build_outcome
@@ -5032,7 +5012,7 @@ def run_builder(
     max_steps: int = MAX_BUILDER_STEPS,
 ) -> BuildOutcome:
     """
-    Drive a builder agent (geometryAgent/materialsAgent) through its
+    Drive a builder agent (geometryAgent) through its
     run_script/get_state/done loop until it finishes, stalls, or runs out.
 
     *max_steps* is what is left of the phase's budget (see build_and_review),
@@ -5078,12 +5058,11 @@ def run_builder(
     # from. None when the state cannot say, which turns the no-progress test
     # off rather than guessing.
     #
-    # And None ON PURPOSE for the materials phase. Applying a material or an
-    # appearance adds no timeline entry and the state export carries no
-    # material at all, so every correct materials script "succeeds without
-    # changing the timeline" — 12 of the 13 logged materials phases were
-    # stopped as stalled for exactly that. The idle and failure guards still
-    # run; only the one test that cannot see a material is switched off.
+    # And None for a phase that only applies a material or an appearance: that
+    # adds no timeline entry, so a correct script there "succeeds without
+    # changing the timeline". No shipped agent runs such a phase any more (a
+    # fixed script applies the material), and the guard stays so a builder that
+    # ever does is not stopped as stalled for working correctly.
     baseline = (None if phase == "materials"
                 else llm.timeline_len(ctx.state))
 
@@ -6422,8 +6401,19 @@ def _material_script(name: str) -> str:
         "    if found is not None:\n"
         "        break\n"
         "if found is None:\n"
-        "    raise RuntimeError('no material named ' + repr(target) + "
+        "    import difflib\n"
+        "    names = {}\n"
+        "    for i in range(app.materialLibraries.count):\n"
+        "        lib = app.materialLibraries.item(i)\n"
+        "        for j in range(lib.materials.count):\n"
+        "            names[lib.materials.item(j).name] = lib.materials.item(j)\n"
+        "    near = difflib.get_close_matches(target, list(names), n=1, cutoff=0.9)\n"
+        "    if not near:\n"
+        "        raise RuntimeError('no material named ' + repr(target) + "
         "' in any Fusion material library')\n"
+        "    found = names[near[0]]\n"
+        "    print('NOTE: no material named ' + repr(target) + "
+        "'; using the nearest, ' + repr(near[0]))\n"
         "bodies = list(root.bRepBodies)\n"
         "for occ in root.allOccurrences:\n"
         "    bodies.extend(occ.component.bRepBodies)\n"
@@ -6444,22 +6434,25 @@ def _material_script(name: str) -> str:
 def stage_materials(ctx: PipelineContext, log) -> None:
     """Give the bodies the planned material — one fixed script, no agent.
 
-    The materials agent is the fallback, not the first resort: it runs only
-    when the fixed script is refused (a name the library does not hold), where
-    its job is exactly the judgement the script cannot make. Success is the
-    script's own read-back, `Applied <name> to <body>`, so a material that did
-    not take is never reported as one that did.
+    There is ONE agent for materials, `materialsPlanningAgent`, and it decides.
+    Applying what it decided has no judgement left in it, so a script does it:
+    look the name up, assign it, read it back. The script itself falls back to
+    the library's nearest name when the exact one is missing, and says so. A
+    material that still cannot be applied is reported and the design keeps the
+    material it has: a material is never worth a second agent, a review loop
+    or a failed run. Success is the script's own read-back, `Applied <name> to
+    <body>`, so a material that did not take is never reported as one that did.
     """
     plan = ctx.materials_plan or {}
     name = _canonical_material(plan.get("material") or "")
     if not name:
-        build_and_review("materialsAgent", ctx, "materials", log)
+        emit("note", text="no material was chosen, so the design keeps its default")
         return
-    _stage_banner("Building materials", "materialsAgent")
+    _stage_banner("Building materials", "materialsPlanningAgent")
     script = _material_script(name)
     decision = {"thought": f"apply the planned material, {name}",
                 "tool": "run_script", "script": script}
-    emit("script", agent="materialsAgent", code=script)
+    emit("script", agent="materialsPlanningAgent", code=script)
     response = run_script_in_fusion(script)
     status = response.get("status", "failure")
     stdout_text = response.get("stdout", "")
@@ -6476,14 +6469,12 @@ def stage_materials(ctx: PipelineContext, log) -> None:
     emit("state", state=ctx.state, state_text=ctx.state_text)
     if response.get("render_updated"):
         emit("render")
-    log("materialsAgent", decision, response)
-    if ok:
-        return
-    emit("note", text=(
-        f"{name!r} could not be applied directly "
-        f"({_clip(str(response.get('error') or 'no output'), 140)}) — "
-        "handing it to the materials agent to find the nearest match"))
-    build_and_review("materialsAgent", ctx, "materials", log)
+    log("materialsPlanningAgent", decision, response)
+    if not ok:
+        emit("note", text=(
+            f"{name!r} could not be applied "
+            f"({_clip(str(response.get('error') or 'no output'), 140)}) — "
+            "the design keeps the material it has"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════

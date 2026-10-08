@@ -33,7 +33,7 @@ other than `run_pipeline` without crashing or silently doing less.
 | `stage_analysis(ctx, phase, log, attempt)` | refreshes `state` itself, then `plan`, `requirements`, `build_outcome` | nothing (returns the verdict) | none | yes: "inspect the part as it stands". `log` required. |
 | `stage_critique(ctx, phase, issues, log)` | `plan`, `state`, `requirements` | nothing (returns proposals) | `issues` | only with issues from analysis. |
 | `stage_materials_planning(ctx, log)` | refreshes `state`, then `requirements`, `plan.design_intent` | `materials_plan` | none | yes. It degrades if `requirements` is None. |
-| `build_and_review("materialsAgent", …)` | `materials_plan` | as above | as above | yes, given a `materials_plan`. |
+| `stage_materials(ctx, log)` | `materials_plan` | the material applied to the bodies | none | yes, given a `materials_plan`. One fixed script, no agent. |
 
 Two consequences:
 

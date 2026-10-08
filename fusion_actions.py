@@ -692,7 +692,7 @@ def builder_view(focus: "Iterable[str] | None" = None) -> str:
 #: The catalog cannot be baked into that string any more: which actions get
 #: their slots depends on the PLAN, and INSTRUCTIONS is built once at import.
 #: So the prompt carries this token and `run_builder` substitutes the focused
-#: view. An agent whose instructions do not contain it (materialsAgent) is
+#: view. An agent whose instructions do not contain it (any agent but geometryAgent) is
 #: unaffected — the substitution is a no-op on a string without the marker.
 CATALOG_MARK = "<<ACTION_CATALOG>>"
 

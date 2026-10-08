@@ -214,6 +214,68 @@ a derivation outranks a guess; and there is no tier below that a plan may use.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Methods — how a part that holds something is made to work
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# Everything above says what a good part IS: its proportions, its clearances,
+# its walls. The harness then checks a plan against those, and rejects the ones
+# that miss. A rejection teaches only after the fact, and at 138-700 s a planner
+# call a plan that is rejected twice has cost most of an evening. So this is the
+# other half: the METHOD, stated before the plan is written, in the order the
+# decisions depend on each other, with the sizes that make each step come out
+# right. It is written by NEED — hold, keep in, get out, repeat — and never by
+# object, so it applies to a part nobody has listed.
+
+MECHANISM_METHODS = """
+HOW A PART THAT HOLDS SOMETHING IS MADE TO WORK — the method, in order
+Use this for any part that holds, carries, guards, supports or locates an
+article. State each line in the plan; the harness checks the lines you state.
+
+1. THE ARTICLE: its three sizes in mm, from the brief, the spec or a checked
+   research fact. Never from memory — the whole part is sized from them.
+2. ORIENTATION: which way is down while it is used, and which axis of the PART
+   that is. Decide it before drawing anything; every later line depends on it.
+3. ACCESS: the ONE direction the article goes in and out. Every other
+   direction is closed by a wall, a floor or a stop. Two openings is a hole the
+   article falls through.
+4. THE CAVITY, from the article and a fit — add this TOTAL to each of the two
+   cross-section sizes:
+       press fit 0.2    slip fit 0.4 (the default)    free fit 0.7
+   A printed slot needs its process oversize on top (see PROCESS RULES). The
+   depth along the opening takes at least a quarter of the article's length and
+   ordinarily 40%: shallower and it is balanced in the mouth, not held. Stand
+   the article's LONGEST side along the opening — it needs the smallest slot
+   and is held the most. More than ~3 mm of slack on a side and it rattles.
+5. KEEP IT IN. Pick the ONE that fits how the part is used:
+     - the opening faces straight up: gravity does it, no retainer needed;
+     - FRICTION: a press fit with walls thin enough to flex (1.2-1.6 mm);
+     - a DETENT: a bump 0.3-0.5 mm proud on two opposite walls, 60-70% of the
+       way in — a Ø1 mm [rod] laid along the wall with its centre on the wall
+       face stands 0.5 proud; it narrows the slot only where it sits;
+     - a LIP: 0.8-1.2 mm of overhang across the mouth over at least a third
+       of its width;
+     - a MAGNET: a round pocket the magnet's Ø + 0.2 and its thickness + 0.2,
+       with 0.8 mm left behind it ([face_pocket]).
+   A retainer is a feature with a size, built by its own step.
+6. LET IT OUT AGAIN. An article sunk into a slot with nothing to grip is
+   stuck. Leave at least 6 mm of it standing proud of the mouth, or cut a
+   finger notch through the wall at the mouth: at least 12 mm wide and 4 deep
+   (build the notch as its own solid and take it off with [combine] cut).
+7. MORE THAN ONE: the pitch between neighbours is the cavity's size across the
+   row plus a wall (1.6 mm at the least); the length is n x pitch + one wall.
+   Build one cavity and repeat it with [pattern_rectangular], or give each its
+   own step — and state the count, the pitch and the total as parameters.
+8. THE ENVELOPE is the cavity plus a wall on every side but the opening (and a
+   floor under it), derived from lines 4 and 7 — never chosen first and fitted
+   round the cavity afterwards.
+9. THEN edges, proportions and the signature, exactly as for any other part.
+
+Write the cavity's numbers in the step that cuts it AND as parameters. A
+cavity that is declared and never cut is a part that does not hold anything.
+"""
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Attachment — where two pieces meet, which nothing was measuring either
 # ═══════════════════════════════════════════════════════════════════════════
 #
@@ -1389,6 +1451,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     PROPORTION_BANDS,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
+    MECHANISM_METHODS,
     ATTACHMENT,
     MEMBER_STRENGTH,
     ASSEMBLY_FIT,
@@ -1427,6 +1490,7 @@ __all__ = [
     "DESIGN_METHOD",
     "DESIGN_DERIVATION",
     "FUNCTIONAL_FIT",
+    "MECHANISM_METHODS",
     "ATTACHMENT",
     "MEMBER_STRENGTH",
     "ASSEMBLY_FIT",

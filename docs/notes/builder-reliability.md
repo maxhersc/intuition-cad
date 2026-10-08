@@ -1213,3 +1213,33 @@ libraries and bodies, because a script that merely parses proves nothing.
 Not measured: a live run on Fusion. The script's calls (`materialLibraries`,
 `itemByName`, `body.material`, `allOccurrences`) are the ones the agent's own
 working scripts used in this run, except `allOccurrences`/`entityToken`.
+
+## There is one agent for materials
+
+`materialsPlanningAgent` decides the material. `materialsAgent`, which used to
+write the Fusion script that applied it and then ran a review loop over the
+result, is gone. Once the choice was made that job had no judgement left in it
+(look a name up, assign it, read it back), and the logged cost was real: eleven
+turns and over five minutes on one run, first on a library name the agent had
+guessed and then on a material that did not exist, never reaching `done`.
+
+`pipeline.stage_materials` now applies it with one fixed script. The script
+prints `Applied <name> to <body>` for every body and the stage believes only
+that line; if the exact name is missing it uses the library's NEAREST name at
+`difflib` cutoff 0.9 and prints a `NOTE`, close enough to be a spelling or a
+plural and never a different material (PC/ABS is not ABS). A material that still
+cannot be applied is reported and the design keeps the one it has: it is never
+worth a second agent, a review loop or a failed run. There is no materials
+review any more; `analysisAgent` and `critiqueAgent` now only run on geometry.
+
+What this leaves behind, stated rather than hidden: `geometryAgent` is
+actions-only and `materialsAgent` was the only shipped agent that wrote
+`run_script`, so `pipeline.run_builder`'s script loop (the preflight, the stall
+and no-progress stops, the retry escalation, the repeat refusal) has no shipped
+caller. Its guards are still tested, by `tests/_script_builder.py` — the retired
+agent, moved into the tests and installed by `_harness.install_script_builder()`
+under the name `scriptBuilderAgent` for the modules that drive that loop. It is
+not in the shipped registry (`test_materials` and `test_pipeline_flow` assert
+that). Deleting the script path from `run_builder` outright is the follow-up,
+and it is a larger change than this one: each guard that goes takes a test
+module's worth of coverage with it.

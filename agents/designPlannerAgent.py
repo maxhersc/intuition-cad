@@ -128,6 +128,8 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
          "access":    "encloses only: the ONE direction the article goes in and out — +X -X +Y -Y +Z or -Z of the part's own axes",
          "down":      "which way gravity pulls while it is used, as one direction (-Z if it stands on a table) — or \"any\" if it is carried, worn or mounted at an angle",
          "through":   "X | Y | Z if the article is longer than the part and runs through it (a cable, a pipe, a rod) — otherwise \"none\"",
+         "article_mm": "encloses only, for a RIGID article: its three sizes [a, b, c] in mm — from the brief, the research facts or the spec, never invented. Omit it for a liquid, a hand or anything with no fixed size",
+         "cavity_mm": "required when article_mm is given: the space the article sits in, X x Y x Z in mm in the PART's own axes, as [x, y, z] — each section a little larger than the article (0.2 mm total for a press fit, 0.4-0.7 for a slip fit), and the SAME numbers your cutting step and parameters state",
          "closed_by": {"<direction or sides>": "what stops the article leaving that way, and the step that builds it"},
          "retainer":  "what keeps the article in when the opening does NOT face straight up — a feature with a size, built in a step — or \"none\" when it does"
        },
@@ -211,9 +213,21 @@ axes (Z is up, the part stands on XY). Work it through in this order:
      lid. It carries a number (its size), and the retainer is BUILT by a step.
   6. `supports` needs only a surface or hook under the article, listed in
      `closed_by` under the `down` direction.
+  7. SIZE THE SPACE FROM THE ARTICLE (the method, with the fit sizes, is
+     HOW A PART THAT HOLDS SOMETHING IS MADE TO WORK in the knowledge below). For a rigid article give `article_mm`
+     (its three sizes, from the brief, the research facts or the spec — never
+     from memory) and `cavity_mm` (the space it sits in, X x Y x Z in the
+     PART's axes). Each section of the cavity is the article's plus clearance
+     — 0.2 mm in total is a press fit, 0.4-0.7 a slip fit — and not more than
+     about 3 mm over, or the article rattles. The depth along the opening may
+     be less than the article's length but should take at least a quarter of
+     it. The envelope has to hold the cavity AND a wall round it. Put the
+     SAME numbers in the step that cuts the cavity and in a parameter.
 THE HARNESS CHECKS ALL OF THIS, and only what you declared: a direction you
 leave open, an access that is also listed closed, a retainer with no size or
-that no step builds, a `supports` with nothing under it, are each a rejection.
+that no step builds, a `supports` with nothing under it, an article that does not fit the cavity
+you declared, a cavity bigger than the envelope, and a cavity no step or
+parameter states, are each a rejection.
 What it cannot check is whether "none" is honest — so never write it for a part
 that is for something.
 

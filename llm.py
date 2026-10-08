@@ -130,7 +130,7 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 MODEL                    = os.environ.get("NVIDIA_MODEL",
                                           "nvidia/nemotron-3-super-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
-# (geometryAgent, materialsAgent). A general chat model makes far more API
+# (geometryAgent). A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
 # unreliable as a hardcoded default (two retired outright within months, a
 # third returned "Function ... Not found for account", i.e. not enabled for

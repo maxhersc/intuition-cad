@@ -80,8 +80,10 @@ class Mat:
 
 class Lib:
     def __init__(self, names):
+        ordered = sorted(names)
         self.materials = types.SimpleNamespace(
-            itemByName=lambda n: Mat(n) if n in names else None)
+            itemByName=lambda n: Mat(n) if n in names else None,
+            count=len(ordered), item=lambda j: Mat(ordered[j]))
 
 
 class Libs:
@@ -156,6 +158,22 @@ try:
 except RuntimeError as exc:
     raised = str(exc)
 check("a design with no body is an error", "no body" in raised, raised)
+# The script falls back to the library's NEAREST name, and says so — the one
+# judgement the retired second agent used to make. Cutoff 0.9: close enough to
+# be a spelling or a plural, never a different material (PC/ABS is not ABS).
+out = run_script(pipeline._material_script("ABS Plastics"), {"ABS Plastic"},
+                 [Body("A")])
+check("a name one letter off uses the nearest library name and says so",
+      out[0].startswith("NOTE:") and "'ABS Plastic'" in out[0]
+      and out[-1] == "Applied ABS Plastic to A", out)
+try:
+    run_script(pipeline._material_script("PC/ABS Plastic"), {"ABS Plastic"},
+               [Body("A")])
+    raised = ""
+except RuntimeError as exc:
+    raised = str(exc)
+check("a DIFFERENT material is never swapped in for the one asked for",
+      "PC/ABS Plastic" in raised, raised)
 check("a name with a quote in it cannot break out of the script",
       ast.parse(pipeline._material_script('He said "hi"\\')) is not None)
 
@@ -164,13 +182,13 @@ check("on the kernel it is the one call the kernel already has",
       pipeline._material_script("PETG") == "ops.set_material(material='PETG')")
 pipeline.backend.is_kernel = lambda: False
 
-section("the stage: one script, no agent — and the agent only as a fallback")
+section("the stage: one script, no agent — and no second agent behind it")
 events: list[dict] = []
 pipeline.set_event_sink(events.append)
 logged: list[str] = []
 sent: list[str] = []
 agent_calls: list[str] = []
-fallbacks: list[str] = []
+builds: list[str] = []
 
 
 def no_agent(agent, *a, **k):
@@ -179,7 +197,7 @@ def no_agent(agent, *a, **k):
 
 
 pipeline.get_agent_decision = no_agent
-pipeline.build_and_review = lambda name, *a, **k: fallbacks.append(name)
+pipeline.build_and_review = lambda name, *a, **k: builds.append(name)
 
 
 def fusion_ok(script):
@@ -188,69 +206,80 @@ def fusion_ok(script):
             "error": None, "render_updated": True, "state": {"bodies": []}}
 
 
+def notes():
+    return " | ".join(str(e.get("text", "")) for e in events
+                      if e.get("kind") == "note")
+
+
 pipeline.run_script_in_fusion = fusion_ok
 ctx = pipeline.PipelineContext(brief="holder")
 ctx.materials_plan = {"material": "abs plastic", "process": "3d_print"}
 pipeline.stage_materials(ctx, lambda agent, *a: logged.append(agent))
 check("one script reached Fusion, with the name repaired", len(sent) == 1
       and "'ABS Plastic'" not in sent[0] and '"ABS Plastic"' in sent[0], sent)
-check("  ...no agent was called and no fallback was needed",
-      not agent_calls and not fallbacks, (agent_calls, fallbacks))
+check("  ...no agent was called and no review loop was started",
+      not agent_calls and not builds, (agent_calls, builds))
 kinds = [e.get("kind") for e in events]
 check("  ...the transcript still shows the script and its result",
       "script" in kinds and "script_result" in kinds, kinds)
-check("  ...and the run log keeps the step",
-      logged == ["materialsAgent"], logged)
+check("  ...and the run log keeps the step under the one materials agent",
+      logged == ["materialsPlanningAgent"], logged)
 
-sent.clear(); events.clear(); logged.clear()
-pipeline.run_script_in_fusion = lambda s: {
-    "status": "failure", "stdout": "", "state": {"bodies": []},
-    "error": "no material named 'PLA Plastic' in any Fusion material library"}
-ctx.materials_plan = {"material": "PLA Plastic"}
-pipeline.stage_materials(ctx, lambda agent, *a: logged.append(agent))
-check("a refused name hands the job to the materials agent",
-      fallbacks == ["materialsAgent"], fallbacks)
-check("  ...after telling the user why",
-      any("could not be applied directly" in str(e.get("text", ""))
-          for e in events), events)
+# Each of these used to hand the job to a second agent and a review loop. A
+# material is never worth that: the design keeps what it has and the user is told.
+for label, reply in (
+        ("a refused name",
+         {"status": "failure", "stdout": "", "state": {"bodies": []},
+          "error": "no material named 'PLA Plastic' in any Fusion material library"}),
+        ("a script that succeeds but prints no read-back",
+         {"status": "success", "stdout": "", "state": {"bodies": []}}),
+        ("output that never says a body was given the material",
+         {"status": "success", "stdout": "ok", "state": {"bodies": []}})):
+    events.clear(); builds.clear(); logged.clear()
+    pipeline.run_script_in_fusion = lambda s, _r=reply: _r
+    ctx.materials_plan = {"material": "PLA Plastic"}
+    pipeline.stage_materials(ctx, lambda agent, *a: logged.append(agent))
+    check(f"{label} starts no second agent and no review loop",
+          not builds and not agent_calls, (builds, agent_calls))
+    check(f"  ...tells the user the design keeps its material ({label})",
+          "keeps the material it has" in notes(), notes())
+    check(f"  ...and still logs the attempt ({label})",
+          logged == ["materialsPlanningAgent"], logged)
 
-fallbacks.clear()
-pipeline.run_script_in_fusion = lambda s: {"status": "success", "stdout": "",
-                                           "state": {"bodies": []}}
-pipeline.stage_materials(ctx, lambda agent, *a: None)
-check("a script that succeeds but prints no read-back is not trusted",
-      fallbacks == ["materialsAgent"], fallbacks)
-
-fallbacks.clear()
-pipeline.run_script_in_fusion = lambda s: {"status": "success", "stdout": "ok",
-                                           "state": {"bodies": []}}
-pipeline.stage_materials(ctx, lambda agent, *a: None)
-check("  ...and neither is output that never says a body was given the material",
-      fallbacks == ["materialsAgent"], fallbacks)
-
-fallbacks.clear()
+builds.clear(); events.clear()
 pipeline.backend.is_kernel = lambda: True
 pipeline.run_script_in_fusion = lambda s: {"status": "success", "stdout": "PETG",
                                            "state": {"bodies": []}}
 ctx.materials_plan = {"material": "PETG"}
 pipeline.stage_materials(ctx, lambda agent, *a: None)
-check("on the kernel a success is the read-back: no fallback",
-      fallbacks == [], fallbacks)
+check("on the kernel a success is the read-back: nothing else happens",
+      not builds and "keeps the material" not in notes(), (builds, notes()))
 pipeline.backend.is_kernel = lambda: False
 
-fallbacks.clear()
+builds.clear(); events.clear(); sent.clear()
+pipeline.run_script_in_fusion = fusion_ok
 ctx.materials_plan = {}
 pipeline.stage_materials(ctx, lambda agent, *a: None)
-check("a plan with no material at all goes to the agent rather than to Fusion",
-      fallbacks == ["materialsAgent"], fallbacks)
+check("a plan with no material sends nothing to Fusion and starts no agent",
+      not builds and not sent and not agent_calls, (builds, sent))
+check("  ...and says the design keeps its default", "default" in notes(), notes())
 
-section("the fallback agent no longer teaches the wrong library name")
-materials_text = agents.AGENTS["materialsAgent"].INSTRUCTIONS
-check("it does not name 'Fusion 360 Material Library', which Fusion lacks",
-      "Fusion 360 Material Library" not in materials_text)
-check("  ...it searches every library by index instead",
-      "app.materialLibraries.count" in materials_text)
-check("  ...and is told an 'Applied' line means finish",
-      'HAS verified it: call "done"' in materials_text)
+section("there is ONE materials agent")
+check("materialsAgent is not in the registry",
+      "materialsAgent" not in agents.AGENTS)
+check("  ...nor in the tool table, the builder routing or the instructions",
+      "materialsAgent" not in pipeline.AGENT_TOOL_SPECS
+      and "materialsAgent" not in pipeline.BUILDER_AGENTS
+      and "materialsAgent" not in agents.INSTRUCTIONS)
+check("the planner is the one agent that mentions materials in the registry",
+      [n for n in agents.AGENTS if "aterial" in n] == ["materialsPlanningAgent"],
+      [n for n in agents.AGENTS if "aterial" in n])
+check("the planner is told it is the only one, and that a script applies it",
+      "only materials agent" in agents.AGENTS["materialsPlanningAgent"].INSTRUCTIONS
+      and "fixed script" in agents.AGENTS["materialsPlanningAgent"].INSTRUCTIONS)
+check("the fixed script searches every library by index (the retired agent "
+      "taught a library name Fusion lacks)",
+      "app.materialLibraries.count" in pipeline._material_script("ABS Plastic")
+      and "Fusion 360 Material Library" not in pipeline._material_script("ABS Plastic"))
 
 raise SystemExit(report(min_checks=30))

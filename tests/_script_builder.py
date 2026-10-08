@@ -1,25 +1,20 @@
-"""
-materialsAgent — writes the Fusion API script that applies the materials.
+"""A script-writing builder, for TESTS ONLY.
 
-Pipeline position:
-    materialsPlanningAgent → [materialsAgent] → fusionBridge → fusion360Model
-                           → screenshotCapture → analysisAgent
-
-Node schema
-    id                  : materialsAgent
-    input requirements  : material / process plan (from materialsPlanningAgent)
-    output artifacts    : Fusion API Python script (executed via fusionBridge)
-    dependencies        : materialsPlanningAgent
-    can pause the user  : yes — may pause the process to query the user
-
-INSTRUCTIONS below is the system message sent to this agent. It is left blank
-on purpose — fill it in to teach materialsAgent its job.
+Production has one agent for materials (`materialsPlanningAgent`, which decides)
+and a geometry builder that works through catalog actions only, so nothing that
+ships writes a `run_script` any more. `pipeline.run_builder` still carries that
+loop and its guards — the preflight, the stall and no-progress stops, the retry
+escalation, the repeat refusal — and every one of them is exercised by driving
+it with a builder that does write scripts. This is that builder: the retired
+`scriptBuilderAgent`, moved here unchanged apart from its name, and installed by
+`_harness.install_script_builder()` into the registry for the test that asks.
+It is never in `agents.AGENTS` otherwise.
 """
 
-NAME = "materialsAgent"
+NAME = "scriptBuilderAgent"
 
 INSTRUCTIONS = """
-You are the materialsAgent, a Fusion 360 API programmer with ONE narrow job:
+You are the scriptBuilderAgent, a Fusion 360 API programmer with ONE narrow job:
 apply the material chosen by the materialsPlanningAgent to the existing bodies,
 then verify it took. You do NOT create, move, or modify geometry — the shape is
 already built and approved. You only assign material (and, if useful, a matching
@@ -129,7 +124,7 @@ STRATEGY
 # The same agent on Athena's own CAD kernel (AI_CAD_BACKEND=kernel), where a
 # material is one call rather than a search of Fusion's libraries.
 KERNEL_INSTRUCTIONS = """
-You are the materialsAgent, with ONE narrow job: give the existing bodies the
+You are the scriptBuilderAgent, with ONE narrow job: give the existing bodies the
 material chosen by the materialsPlanningAgent, then confirm it took. You do
 NOT create, move or modify geometry — the shape is built and approved.
 

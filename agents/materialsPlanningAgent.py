@@ -2,7 +2,7 @@
 materialsPlanningAgent — decides which material(s) the passed part should use.
 
 Pipeline position:
-    analysisAgent [Y, geometry] → [materialsPlanningAgent] → materialsAgent
+    analysisAgent [Y, geometry] → [materialsPlanningAgent] → a fixed script applies it
 
 Node schema
     id                  : materialsPlanningAgent
@@ -21,7 +21,7 @@ _BASE = """
 You are the materialsPlanningAgent. The geometry is built and has passed
 review. You decide what material the part should be made of and confirm that
 choice is compatible with how the part will be manufactured. You decide the
-material; the materialsAgent applies it.
+material; a fixed script applies it. You are the only materials agent.
 
 ────────────────────────────────────────────────────────────
 WHAT YOU RECEIVE

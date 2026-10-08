@@ -681,16 +681,18 @@ _uninstall_table()
 section("pull — the budget, because a lookup costs a build step")
 
 import pipeline  # noqa: E402  (imported here: it is only needed for the caps)
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 # geometryAgent builds only with catalog actions, so it writes no API code
 # and has nothing to look up; the materials builder still does.
 check("lookup_api is NOT a geometryAgent tool (it builds with actions only)",
       "lookup_api" not in pipeline.AGENT_TOOL_SPECS["geometryAgent"])
-check("lookup_api is a declared materialsAgent tool",
-      "lookup_api" in pipeline.AGENT_TOOL_SPECS["materialsAgent"])
+check("lookup_api is a declared script-builder tool",
+      "lookup_api" in pipeline.AGENT_TOOL_SPECS["scriptBuilderAgent"])
 check("it requires a query field, typed as a string",
-      pipeline.AGENT_TOOL_SPECS["materialsAgent"]["lookup_api"] == {"query": str},
-      str(pipeline.AGENT_TOOL_SPECS["materialsAgent"]["lookup_api"]))
+      pipeline.AGENT_TOOL_SPECS["scriptBuilderAgent"]["lookup_api"] == {"query": str},
+      str(pipeline.AGENT_TOOL_SPECS["scriptBuilderAgent"]["lookup_api"]))
 check("there is a lookup cap", pipeline.MAX_API_LOOKUPS > 0)
 check("the cap leaves most of the phase for building",
       pipeline.MAX_API_LOOKUPS < pipeline.MAX_PHASE_BUILDER_STEPS // 4,
