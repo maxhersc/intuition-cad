@@ -146,6 +146,11 @@ class Action:
     #: the whole of it back if any piece raises, and every piece keeps the
     #: outcome guards it was proved with. `template` is unused when set.
     expand: object = None
+    #: For a macro, every action its expansion may use. On the kernel a macro
+    #: the kernel has no operation for runs as those actions, one call each,
+    #: and it is available exactly when every one of them is ported — so the
+    #: catalog never offers a step one of its pieces cannot perform.
+    uses: tuple[str, ...] = ()
 
     def slot(self, name: str) -> Slot | None:
         return next((s for s in self.slots if s.name == name), None)
@@ -327,7 +332,9 @@ def render(action: Action, args: dict) -> str:
         raise ActionError(f"`{action.id}` is missing: " + "; ".join(missing))
 
     if backend.is_kernel():
-        return _kernel_call(action, values)
+        if action.id in KERNEL_PORTED or action.expand is None:
+            return _kernel_call(action, values)
+        return _kernel_macro(action, values)
 
     if action.expand is not None:
         import ast as _ast
@@ -414,10 +421,53 @@ def _kernel_call(action: Action, values: dict[str, str]) -> str:
     return f"ops.{action.id}({args})"
 
 
+def _kernel_macro(action: Action, values: dict[str, str]) -> str:
+    """A macro the kernel has no operation for, as ONE call per piece.
+
+    The same expansion Fusion runs, so the arithmetic exists once: each piece
+    is validated and rendered like any other action and becomes a call into
+    the kernel's operation of that name, outcome guards and all. The script
+    runs in one transaction, so a piece that raises leaves nothing behind —
+    the same all-or-nothing the add-in gives the Fusion rendering.
+
+    The Fusion-only escapes a macro can carry, `__check__` and `__if__`, are
+    Fusion code and have no kernel meaning; a macro using one has to be ported
+    as an operation of its own, the way `gear_train` was.
+    """
+    import ast as _ast
+    if not kernel_has(action):
+        raise ActionError(
+            f"`{action.id}` is not available on the CAD kernel yet. The "
+            f"actions it has are: {', '.join(ids())}.")
+    raw = {k: _ast.literal_eval(v) for k, v in values.items()}
+    calls = []
+    for index, (sub_id, sub_args) in enumerate(action.expand(raw), start=1):
+        if (sub_id == "__check__" or sub_id not in action.uses
+                or (isinstance(sub_args, dict) and "__if__" in sub_args)):
+            raise ActionError(
+                f"`{action.id}` expanded to `{sub_id}`, which the kernel "
+                f"cannot run as part of a macro. This is a catalog bug.")
+        try:
+            calls.append(render(_BY_ID[sub_id], sub_args))
+        except ActionError as exc:
+            raise ActionError(
+                f"`{action.id}` part {index} ({sub_id}): {exc}") from None
+    return "\n".join(calls)
+
+
+def kernel_has(action: Action) -> bool:
+    """Whether the kernel can perform *action*: an operation of its own, or
+    a macro every one of whose pieces it has."""
+    if action.id in KERNEL_PORTED:
+        return True
+    return (action.expand is not None and bool(action.uses)
+            and set(action.uses) <= KERNEL_PORTED)
+
+
 def available() -> tuple[Action, ...]:
     """The catalog as the active backend has it."""
     if backend.is_kernel():
-        return tuple(a for a in ACTIONS if a.id in KERNEL_PORTED)
+        return tuple(a for a in ACTIONS if kernel_has(a))
     return ACTIONS
 
 
@@ -813,7 +863,7 @@ MANUAL_MARKER = "manual"
 
 def get(action_id: str) -> Action | None:
     action = _BY_ID.get(action_id)
-    if action is not None and backend.is_kernel() and action.id not in KERNEL_PORTED:
+    if action is not None and backend.is_kernel() and not kernel_has(action):
         return None
     return action
 

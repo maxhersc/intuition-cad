@@ -175,6 +175,65 @@ with on_kernel():
               {"steps": ["1. [shell_body] x", "2. [hinge] y"]})
           == {"shell_body"})
 
+# A MACRO THE KERNEL HAS NO OPERATION FOR runs as its pieces: one expansion,
+# the same arithmetic on both backends. Driven with a synthetic macro so it
+# does not depend on which real macro exists or which pieces are ported.
+def _two_pieces(a):
+    return [("shell_body", {"body_name": a["body_name"], "wall_mm": 2,
+                            "open_face": "top"}),
+            ("fillet_edges", {"body_name": a["body_name"], "radius_mm": 1})]
+
+
+_MACRO = fusion_actions.Action(
+    id="shell_and_round", purpose="test macro", template="",
+    slots=(fusion_actions.Slot("body_name", "name", "the body"),),
+    expand=_two_pieces, uses=("shell_body", "fillet_edges"))
+_UNPORTED = fusion_actions.Action(
+    id="shell_and_hinge", purpose="test macro", template="",
+    slots=(fusion_actions.Slot("body_name", "name", "the body"),),
+    expand=_two_pieces, uses=("shell_body", "fillet_edges", "hinge"))
+_SAVED_ACTIONS = fusion_actions.ACTIONS
+fusion_actions.ACTIONS = _SAVED_ACTIONS + (_MACRO, _UNPORTED)
+fusion_actions._BY_ID.update({_MACRO.id: _MACRO, _UNPORTED.id: _UNPORTED})
+try:
+    with on_kernel():
+        check("a macro whose pieces are all ported is in the kernel's catalog",
+              fusion_actions.get("shell_and_round") is _MACRO
+              and "shell_and_round" in fusion_actions.ids())
+        check("...and one using a piece the kernel lacks is not",
+              fusion_actions.get("shell_and_hinge") is None
+              and "shell_and_hinge" not in fusion_actions.ids())
+        check("it renders as one kernel call per piece, in order",
+              fusion_actions.render(_MACRO, {"body_name": "Box"})
+              == "ops.shell_body(body_name='Box', wall_mm=2.0, "
+                 "open_face='top')\n"
+                 "ops.fillet_edges(body_name='Box', radius_mm=1.0, "
+                 "where='all')")
+        check("every call is an operation the kernel preflight knows",
+              llm.check_script(fusion_actions.render(
+                  _MACRO, {"body_name": "Box"})) is None)
+        try:
+            fusion_actions.render(_UNPORTED, {"body_name": "Box"})
+            said = ""
+        except fusion_actions.ActionError as exc:
+            said = str(exc)
+        check("reached some other way, the unported macro refuses to render",
+              "not available on the CAD kernel yet" in said, said)
+        try:
+            fusion_actions.render(_MACRO, {"body_name": "M'); x('"})
+            said = ""
+        except fusion_actions.ActionError as exc:
+            said = str(exc)
+        check("its slots are validated like any action's",
+              "plain name" in said, said)
+    check("on Fusion it is still one script of every piece",
+          "Shell" in fusion_actions.render(_MACRO, {"body_name": "Box"})
+          and "ops." not in fusion_actions.render(_MACRO, {"body_name": "Box"}))
+finally:
+    fusion_actions.ACTIONS = _SAVED_ACTIONS
+    for _gone in (_MACRO.id, _UNPORTED.id):
+        fusion_actions._BY_ID.pop(_gone, None)
+
 check("back on Fusion the whole catalog is there again",
       fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 41)
 
