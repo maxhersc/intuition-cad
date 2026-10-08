@@ -6361,6 +6361,104 @@ def stage_materials_planning(ctx: PipelineContext, log=None,
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Stage: materials — applying the chosen one
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _canonical_material(name: str) -> str:
+    """The plan's material spelt as Fusion's library spells it, when it is one
+    of the names the planner was offered. Anything else is passed through
+    untouched: the library may hold it even though the shortlist does not."""
+    wanted = " ".join(str(name).split()).casefold()
+    for known in agents.AGENTS["materialsPlanningAgent"].FUSION_MATERIALS:
+        if known.casefold() == wanted:
+            return known
+    return str(name).strip()
+
+
+def _material_script(name: str) -> str:
+    """The one script that gives every body the material, for this run's CAD.
+
+    A fixed script rather than an agent's, because the job has no judgement
+    left in it once the planner has chosen: look a name up, assign it, read it
+    back. In 20261007_232546 the agent doing this spent eleven turns and over
+    five minutes, first on a library name it had guessed wrong and then on a
+    material that did not exist, and never called `done`.
+    """
+    if backend.is_kernel():
+        return f"ops.set_material(material={name!r})"
+    return (
+        f"target = {json.dumps(name)}\n"
+        "found = None\n"
+        "for i in range(app.materialLibraries.count):\n"
+        "    found = app.materialLibraries.item(i).materials.itemByName(target)\n"
+        "    if found is not None:\n"
+        "        break\n"
+        "if found is None:\n"
+        "    raise RuntimeError('no material named ' + repr(target) + "
+        "' in any Fusion material library')\n"
+        "bodies = list(root.bRepBodies)\n"
+        "for occ in root.allOccurrences:\n"
+        "    bodies.extend(occ.component.bRepBodies)\n"
+        "seen = set()\n"
+        "for body in bodies:\n"
+        "    if body.entityToken in seen:\n"
+        "        continue\n"
+        "    seen.add(body.entityToken)\n"
+        "    body.material = found\n"
+        "    if body.material is None or body.material.name != found.name:\n"
+        "        raise RuntimeError('the material did not take on ' + body.name)\n"
+        "    print('Applied ' + found.name + ' to ' + body.name)\n"
+        "if not seen:\n"
+        "    raise RuntimeError('there is no body to give a material to')\n"
+    )
+
+
+def stage_materials(ctx: PipelineContext, log) -> None:
+    """Give the bodies the planned material — one fixed script, no agent.
+
+    The materials agent is the fallback, not the first resort: it runs only
+    when the fixed script is refused (a name the library does not hold), where
+    its job is exactly the judgement the script cannot make. Success is the
+    script's own read-back, `Applied <name> to <body>`, so a material that did
+    not take is never reported as one that did.
+    """
+    plan = ctx.materials_plan or {}
+    name = _canonical_material(plan.get("material") or "")
+    if not name:
+        build_and_review("materialsAgent", ctx, "materials", log)
+        return
+    _stage_banner("Building materials", "materialsAgent")
+    script = _material_script(name)
+    decision = {"thought": f"apply the planned material, {name}",
+                "tool": "run_script", "script": script}
+    emit("script", agent="materialsAgent", code=script)
+    response = run_script_in_fusion(script)
+    status = response.get("status", "failure")
+    stdout_text = response.get("stdout", "")
+    ctx.state = response.get("state", ctx.state)
+    ctx.state_text = format_state_for_prompt(ctx.state)
+    # The kernel's `set_material` raises when the material did not take, so a
+    # success there is the read-back. Fusion's assignment can fail silently,
+    # which is why the script prints what each body holds afterwards and the
+    # stage believes only that.
+    ok = status == "success" and (backend.is_kernel()
+                                  or "Applied" in stdout_text)
+    emit("script_result", ok=ok, stdout=stdout_text,
+         error=response.get("error"))
+    emit("state", state=ctx.state, state_text=ctx.state_text)
+    if response.get("render_updated"):
+        emit("render")
+    log("materialsAgent", decision, response)
+    if ok:
+        return
+    emit("note", text=(
+        f"{name!r} could not be applied directly "
+        f"({_clip(str(response.get('error') or 'no output'), 140)}) — "
+        "handing it to the materials agent to find the nearest match"))
+    build_and_review("materialsAgent", ctx, "materials", log)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Full pipeline
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -7095,7 +7193,7 @@ def _run_stages(ctx: PipelineContext, log, run) -> None:
     stage_materials_planning(ctx, log=log)
     raise_if_cancelled()
     ctx.stage = STAGES[6]
-    build_and_review("materialsAgent", ctx, "materials", log)
+    stage_materials(ctx, log)
 
     # ── finishDesign ─────────────────────────────────────────────────
     ctx.stage = STAGES[7]
@@ -7292,7 +7390,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
                         user_words=user_words)
                     raise_if_cancelled()
                 ctx.stage = STAGES[6]
-                build_and_review("materialsAgent", ctx, "materials", log)
+                stage_materials(ctx, log)
             ctx.stage = STAGES[7] if stop is None else ctx.stage
             ctx.refresh_state()
             part = (ctx.requirements or {}).get("part", "the part")

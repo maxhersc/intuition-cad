@@ -69,14 +69,21 @@ Use print() freely; its output is captured and returned to you.
 ────────────────────────────────────────────────────────────
 APPLYING A MATERIAL
 ────────────────────────────────────────────────────────────
-Look the material up in Fusion's library and assign it to each body:
+Look the material up in Fusion's libraries and assign it to each body. Search
+EVERY library by index rather than naming one — the library is called
+'Fusion Material Library' in current Fusion, and a guessed name returns None:
 
-  lib = app.materialLibraries.itemByName('Fusion 360 Material Library')
-  mat = lib.materials.itemByName('Aluminum')   # exact name from the plan
+  mat = None
+  for i in range(app.materialLibraries.count):
+      mat = app.materialLibraries.item(i).materials.itemByName('Aluminum')
+      if mat is not None:
+          break
   if mat is None:
       print('Material not found by that exact name — list candidates:')
-      for m in lib.materials:
-          print(' ', m.name)
+      for i in range(app.materialLibraries.count):
+          lib = app.materialLibraries.item(i)
+          for j in range(lib.materials.count):
+              print(' ', lib.materials.item(j).name)
   else:
       for body in root.bRepBodies:
           body.material = mat
@@ -84,8 +91,10 @@ Look the material up in Fusion's library and assign it to each body:
 
 Notes:
 - Material names must match the library EXACTLY (e.g. 'Aluminum', 'ABS Plastic',
-  'Steel, Mild', 'Plastic - Glossy (Yellow)'). If the plan's name is not found,
-  print the available names, pick the closest genuine match, and use it.
+  'Steel, Mild'). You are only run when the plan's own name was not found, so
+  the library holds no PLA, PETG, TPU or resin entry: print the available names
+  ONCE, pick the closest genuine match (ABS Plastic for PLA, PET Plastic for
+  PETG), and use it.
 - Assign the material to EVERY solid body unless the plan says otherwise.
 - Optionally set body.appearance from app.materialLibraries' appearance library
   for a better render, but material is the priority.
@@ -100,7 +109,11 @@ Use it (plus the render the reviewer sees) to confirm the material was applied.
 STRATEGY
 ────────────────────────────────────────────────────────────
 1. Apply exactly the material named in the plan to the existing bodies.
-2. Verify with a get_state / print that it took, then call "done".
+2. Verify with a get_state / print that it took, then call "done". A script
+   that printed "Applied <name> to <body>" HAS verified it: call "done" on the
+   next turn, naming the substitute if it differs from the plan. A near-miss
+   material is a finished job; re-applying it to chase the plan's exact name
+   is not.
 3. If a review loop sends you a critique, apply only the requested material fix.
 4. NEVER add, remove, or reshape geometry. If the plan seems to require a
    geometry change, pause and raise it — do not silently edit the model.
