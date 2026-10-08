@@ -94,6 +94,7 @@ import fusion_actions
 import ledger
 import lessons
 import llm
+import plan_repair
 import research
 import revise
 import session as design_session
@@ -3079,11 +3080,20 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
         "parameters":    decision["parameters"],
         "steps":         _step_strings(decision["steps"]),
     }
+    # Steps in an order that cannot run, fixed here rather than paid for with
+    # a gate round each: see `plan_repair`. The reviewer reads the repaired
+    # plan, and a replan starts from it as YOUR PREVIOUS PLAN.
+    ctx.plan, repairs = plan_repair.repair(ctx.plan)
+    for note in repairs:
+        emit("note", text=f"fixed in the plan: {note}")
+    if repairs:
+        _trail(ctx, f"plan repaired without a model call: {len(repairs)} fix(es)")
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
          design_intent=ctx.plan["design_intent"])
     if log:
         log("designPlannerAgent", decision,
-            {"plan": ctx.plan, "revision_feedback": feedback or []})
+            {"plan": ctx.plan, "repairs": repairs,
+             "revision_feedback": feedback or []})
     return ctx.plan
 
 

@@ -17,6 +17,7 @@ Sections in this file:
 - Every measured check sized a SPACE, so a plan could build the part out of wire
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
+- Plans in an order that cannot run are repaired, not reviewed
 
 
 ## Design quality (the thing this system is actually for)
@@ -2109,3 +2110,42 @@ rejection arrives, and neither is about any one object:
 12 mutations of these fail `tests/test_function_logic.py`. Not run against a
 live model: whether a planner that reads the method plans better is a question
 for a run, and the loop trail in `summary.txt` is where it would show.
+
+
+## Plans in an order that cannot run are repaired, not reviewed
+
+Measured on 2026-10-08 over the logs: 54 of the 75 runs that reached the
+design gate rejected the first plan, 29 spent all three rounds without a pass,
+and the gate was 30% of all model time (113 s a planner call, 90 s a review).
+About 258 of the ~310 objections came from the reviewer and 51 from
+`check_plan`, and a large share of both were not design decisions at all but a
+step in the wrong place: a part filed and then filleted (about 25 reviewer
+objections and 9 measured ones; 20261008_181909 wrote it in two plans
+running), a fillet after `[hinge]` (which the reviewer asked for in one round
+and against in the next — 20261002_071405 did both, and
+`_finish_after_hinge_findings` is advisory, so nothing overruled it), the
+access direction also listed under `closed_by` because the lid "closes" it,
+and an unmarked parameters step.
+
+`plan_repair.repair` runs in `stage_plan` on every plan the planner returns,
+before anything sees it, and fixes those by moving or marking steps. Moving a
+step changes nothing the step builds, only whether it can run; every step
+reference in the steps, the intent and the parameter descriptions is
+renumbered with it, and a step moved ahead of filing that names a PART is
+given that part's one body. Each repair is a note to the user and a line in the
+loop trail, and is logged with the plan.
+
+Narrow on purpose: it stands aside for an unmarked step after filing, for
+`[gear_train]`/`[assemble_gears]`/`[unfile_component]` plans, for geometry
+between a hinge and its fillet, for a plan that already finishes before its
+hinge, and for an access entry that names a wall rather than a lid. Replayed
+over the 170 logged plans it changes 38 and clears 22 distinct blocking
+findings. The one finding it adds in that replay is real: `_function_findings`
+holds the article-fit check back until the directions agree, so clearing the
+access contradiction surfaces a missing `cavity_mm` one round earlier — the
+round 20261008_181909 spent on exactly that.
+
+The gate still checks the repaired plan in full; nothing here removes a check.
+`tests/test_plan_repair.py` drives every repair and every stand-aside, and
+`stage_plan` through its real call site.
+
