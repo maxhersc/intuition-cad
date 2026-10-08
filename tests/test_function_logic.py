@@ -127,7 +127,8 @@ check("a ring the article slides through, standing upright, needs no retainer",
       blocking(RING) == [], [f.text[:100] for f in fn_findings(RING)])
 
 SIDEWAYS_OK = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
-               "access": "+Y", "down": "-Z",
+               "access": "+Y", "down": "-Z", "article_mm": [30, 12, 2],
+               "cavity_mm": [32, 15, 3.5],
                "closed_by": {"-Y": "the 3 mm back wall (step 2)",
                              "+X -X": "the 3 mm side walls (step 2)",
                              "-Z": "the 3 mm floor (step 2)",
@@ -135,7 +136,8 @@ SIDEWAYS_OK = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
                "retainer": "a 0.3 mm detent bump on each side wall 2 mm in from "
                            "the mouth (step 4)"}
 SIDEWAYS_STEPS = BASE_STEPS + [
-    "4. Add a 0.3 mm detent bump to each side wall, 2 mm in from the mouth."]
+    "4. Add a 0.3 mm detent bump to each side wall, 2 mm in from the mouth.",
+    "5. Cut the pocket 32 x 15 x 3.5 mm into the +Y face."]
 check("a pocket entered from the SIDE is fine once something keeps the article in",
       blocking(SIDEWAYS_OK, steps=SIDEWAYS_STEPS) == [],
       [f.text[:100] for f in fn_findings(SIDEWAYS_OK, steps=SIDEWAYS_STEPS)])
@@ -186,7 +188,8 @@ check("a stray word in `access` is not read as the four lateral directions",
 section("encloses: one opening, every other direction closed")
 
 TUNNEL = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
-          "access": "+Y", "down": "-Z",
+          "access": "+Y", "down": "-Z", "article_mm": [30, 12, 2],
+          "cavity_mm": [32, 15, 3.5],
           "closed_by": {"+X -X": "the 3 mm side walls (step 2)",
                         "-Z": "the 3 mm floor (step 2)",
                         "+Z": "the 3 mm roof (step 2)"},
@@ -245,7 +248,9 @@ check("  ...and one a step builds is not, by its words",
 check("  ...nor one whose NUMBER a step states, in different words",
       blocking({**SIDEWAYS_OK, "retainer": "a squeeze of 0.15 mm on the tag"},
                steps=BASE_STEPS + ["4. Cut the pocket 0.15 mm under the "
-                                   "article's thickness."]) == [])
+                                   "article's thickness.",
+                                   "5. Cut the pocket 32 x 15 x 3.5 mm."])
+      == [])
 check("an access pointing DOWN needs one too",
       says(blocking({**VESSEL, "access": "-Z", "retainer": "none",
                      "closed_by": {"+Z": "a roof (step 2)",
@@ -319,6 +324,96 @@ check("no object-specific vocabulary anywhere in the mechanism",
       not re.search(r"\bSD\b|micro-?sd|memory card", SRC, re.I))
 
 # ═══════════════════════════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════════════════════════
+section("an article has to FIT the space the plan builds for it")
+# The direction check asks whether the article can leave. These ask whether it
+# can be there: a part can close five directions perfectly and have a slot a
+# millimetre narrower than what it holds. Nothing here is about any one
+# object — the articles are a card-shaped tag, a rod and a flat board.
+
+
+def fit(cavity, article=(30, 12, 2), steps=None, envelope=None, **over):
+    fn = {**SIDEWAYS_OK, "article_mm": list(article), "cavity_mm": cavity, **over}
+    p = plan(fn, steps=steps if steps is not None else SIDEWAYS_STEPS)
+    if envelope:
+        p["design_intent"]["envelope_mm"] = envelope
+    return [f for f in check_plan(p) if f.code == "D3" and
+            ("cavity" in f.text or "cannot go into" in f.text
+             or "goes into" in f.text or "rattle" in f.text)]
+
+
+def fits(cavity, **kw):
+    return [f for f in fit(cavity, **kw) if f.blocking]
+
+
+check("a cavity sized to its article, with clearance, is silent",
+      fit([32, 15, 3.5]) == [], [f.text[:90] for f in fit([32, 15, 3.5])])
+check("a cavity narrower than the article is blocked, and says by how much",
+      says(fits([32, 15, 1.9], steps=SIDEWAYS_STEPS + ["6. 1.9 deep."]),
+           "cannot go into the cavity"))
+check("a cavity EXACTLY the article's size has no clearance and is blocked",
+      says(fits([30, 15, 2], steps=SIDEWAYS_STEPS + ["6. cut 30 x 15 x 2."]),
+           "cannot go into the cavity"))
+check("  ...and the press-fit minimum is accepted",
+      fits([30.2, 15, 2.2], steps=SIDEWAYS_STEPS + ["6. cut 30.2 x 15 x 2.2."])
+      == [])
+check("the article may go in any orientation: a cross-section that fits only "
+      "with the LONG side across is accepted",
+      fits([12.6, 30, 2.6], steps=SIDEWAYS_STEPS + ["6. 12.6 x 30 x 2.6."],
+           access="+Y", envelope={"width": 40, "depth": 40, "height": 30})
+      == [], [f.text[:120] for f in fits([12.6, 30, 2.6])])
+check("depth along the opening is not demanded: a deep article stands out",
+      fits([32, 10, 3.5], steps=SIDEWAYS_STEPS + ["6. depth 10."]) == [])
+NO_ARTICLE_FIELD = {k: v for k, v in SIDEWAYS_OK.items() if k != "article_mm"}
+check("the article's size can be read from `holds` when article_mm is missing",
+      says([f for f in check_plan(plan({**NO_ARTICLE_FIELD,
+                                        "cavity_mm": [32, 15, 1.9]},
+                                       steps=SIDEWAYS_STEPS + ["6. 1.9."]))
+            if f.blocking], "cannot go into the cavity"))
+check("a sized article with NO cavity_mm is blocked: state the space",
+      says([f for f in check_plan(plan({k: v for k, v in SIDEWAYS_OK.items()
+                                        if k != "cavity_mm"},
+                                       steps=SIDEWAYS_STEPS)) if f.blocking],
+           "cavity_mm"))
+check("an article with no size is not judged (a liquid has nothing to fit)",
+      [f for f in check_plan(plan({**VESSEL, "holds": "hot drink, 368 ml"}))
+       if "cavity_mm" in f.text] == [])
+check("an article that runs THROUGH the part is not judged",
+      [f for f in check_plan(plan({**CLIP, "article_mm": [4, 4, 900]},
+                                  steps=CLIP_STEPS)) if "cavity_mm" in f.text]
+      == [])
+check("a cavity far wider than the article rattles — advisory, not a block",
+      says(fit([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]), "rattle")
+      and fits([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]) == [])
+check("an article barely inside its cavity is balanced, not held — advisory",
+      says(fit([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]), "balanced")
+      and fits([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]) == [])
+check("a cavity bigger than the envelope with its walls is blocked",
+      says(fits([39.5, 15, 3.5], steps=SIDEWAYS_STEPS + ["6. 39.5 wide."]),
+           "does not fit inside the declared envelope"))
+check("  ...a cavity that leaves no floor along the opening is blocked too",
+      says(fits([32, 19.5, 3.5], steps=SIDEWAYS_STEPS + ["6. 19.5 deep."]),
+           "does not fit inside the declared envelope"))
+check("a cavity no step or parameter states is blocked: nothing builds it",
+      says(fits([32, 15, 3.5], steps=BASE_STEPS), "nothing builds the space"))
+check("  ...and one built from only some of its numbers is advisory",
+      says(fit([32, 15, 3.5],
+               steps=BASE_STEPS + ["4. 0.3 mm detent bump", "5. slot 32 wide."]),
+           "no step or parameter states")
+      and not any(f.blocking for f in fit(
+          [32, 15, 3.5],
+          steps=BASE_STEPS + ["4. 0.3 mm detent bump", "5. slot 32 wide."])))
+check("  ...a cavity that leaves exactly one wall along the opening is fine",
+      fits([32, 19, 3.5], steps=SIDEWAYS_STEPS + ["6. 19 deep."]) == [])
+LEAKY_AND_TIGHT = plan({**TUNNEL, "closed_by": {"-Z": "floor (step 2)"},
+                        "cavity_mm": [1, 1, 1]},
+                       steps=SIDEWAYS_STEPS + ["6. cavity 1 x 1 x 1."])
+leak_msgs = [f.text for f in check_plan(LEAKY_AND_TIGHT) if f.blocking]
+check("a plan that still leaks is told about the leak first, not also the fit",
+      any("can leave by" in t for t in leak_msgs)
+      and not any("cannot go into" in t for t in leak_msgs),
+      [t[:60] for t in leak_msgs])
+
 section("a leaking declaration sent through the REAL gate is replanned, not approved")
 # Every check above is on the function; this is the call site. Deleting
 # `_function_findings` from `check_plan` leaves each of them passing a plan that

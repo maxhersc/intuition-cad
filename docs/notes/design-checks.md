@@ -2042,3 +2042,41 @@ against the declaration beyond what the inspector can see.
 **Cost:** a planner that omits or mis-declares the field costs one gate round
 (a planner call and a review). The worked example carries it, so the common
 failure is a leaking declaration rather than an absent one.
+
+### Closing the directions was not enough: the article also has to FIT
+
+A part can close five of six directions perfectly and still have a slot a
+millimetre narrower than what it holds, or so wide the article rattles, or a
+cavity larger than the part. The direction check never looked at a size.
+`design_intent.function` therefore also takes `article_mm` (a rigid article's
+three sizes) and `cavity_mm` (the space it sits in, X x Y x Z in the part's own
+axes), and `_article_fit_findings` does the arithmetic on what was declared:
+
+- **Fit (blocking).** The article's orientation is not declared, so the test is
+  the exact one for an axis-aligned box in a box: some orientation puts one of
+  its sizes along the opening and the other two inside the cavity's
+  cross-section, each with `ARTICLE_MIN_CLEARANCE_MM` (0.2, ASSEMBLY_FIT's
+  press fit) to spare. The depth along the opening is not demanded.
+- **Cavity inside the envelope (blocking).** Cavity plus a `MIN_WALL` round it,
+  one wall only along the opening.
+- **The plan builds it (blocking).** None of the cavity's numbers in any step or
+  parameter means nothing cuts the space the fit was checked at; some of them
+  missing is advisory (a step may state it as an expression).
+- **Rattle and balanced-in-the-mouth (advisory).** More than `ARTICLE_LOOSE_MM`
+  and a quarter of the article over on a cross-section side; under a quarter of
+  the article's length inside.
+
+Three things are load-bearing. The article's size is read from `article_mm` or
+from an "A x B x C" in `holds`; with neither the check is SILENT — a liquid or an
+unsized article has nothing to fit, and that is the stated limit. An article
+declared to run `through` the part is not judged. And the fit is judged only
+once the direction findings are clear, so a plan that still leaks is told about
+the leak first and not buried under its own symptoms.
+
+Nothing in it is written for any one object. 15 mutations of it fail
+`tests/test_function_logic.py`; two were MISSED first, both the case being too
+coarse (a depth that fails with one wall AND with two; a leak-first test that
+read a message the filter never selected).
+
+Not run against a live model. A planner that omits `cavity_mm` for a sized
+article costs one gate round.
