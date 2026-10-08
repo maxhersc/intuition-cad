@@ -43,6 +43,7 @@ leadAgent (the user's point of contact: replies, notes, lookups, and ONE run
                                                  object to look up]  ← the web
   → requirementsAgent   brief → spec            [may pause]  ← dimension tables
   → designPlannerAgent  spec → intent+params+steps [may pause] ← full knowledge
+  → plan_repair         step order fixed where the fix is certain [no agent]
   → DESIGN GATE  designReviewAgent → replan (≤ MAX_DESIGN_REVISIONS)
   → geometryAgent       plan → Fusion build     [run_script loop]  ← CODE model
   → GEOMETRY REVIEW LOOP  analysisAgent → critiqueAgent → rebuild

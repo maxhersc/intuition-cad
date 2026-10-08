@@ -1,0 +1,270 @@
+"""Plans in an order that cannot run are fixed before the gate pays for them.
+
+Every fixture here is a logged plan, trimmed to the steps that matter, and each
+defect in it cost a design-gate round at ~113 s for the replan plus ~90 s for
+the review:
+
+  * 20261008_181909 filed the Pi case's base and lid, then filleted them by
+    their PART names — in two plans running;
+  * 20260911_143823 filed, hinged, then filleted — two defects in one plan;
+  * 20261008_144235 listed +Z as the access AND as closed by the lid;
+  * 20261005_121006 left its parameters step unmarked in a marked plan.
+
+Replayed over the 170 logged plans, `plan_repair.repair` changes 38 and clears
+22 distinct blocking findings. The one finding it adds in that replay is a
+real defect `_function_findings` holds back until the access contradiction
+is gone — 20261008_181909 spent its second round on exactly that.
+
+Half of this module is the other direction: a plan the repair cannot be sure
+about is left exactly as it was, because a "repair" that changes what a step
+builds is a design decision nobody made.
+"""
+
+import copy
+import json
+
+from _harness import check, report, section
+
+import agents.designPlannerAgent
+import design_checks
+import pipeline
+import plan_repair
+
+
+def blocking(plan) -> list[str]:
+    return design_checks.blocking_texts(design_checks.check_plan(plan, {}))
+
+
+def texts(findings) -> list[str]:
+    return [f.text for f in findings]
+
+
+#: 20261008_181909's first plan, steps 11-19: the lid, its holes, then the
+#: base and lid filed and THEN filleted, by the names of the parts.
+PI_CASE = {
+    "design_intent": {"archetype": "Pi 5 case", "function": {
+        "mode": "encloses", "access": "+Z", "down": "-Z", "through": "none",
+        "closed_by": {"-Z": "the base bottom (step 2)",
+                      "sides": "the base walls (steps 2-4)"}}},
+    "parameters": [{"name": "hole_x", "value_mm": 41.75,
+                    "description": "lid holes, cut in steps 12-15"}],
+    "steps": [
+        "1. [user_parameters] Create parameters: overall_length=93.5, hole_x=41.75",
+        "2. [extrude_rectangle] Extrude a rectangle 93.5 x 61.3, 22.6 high -> solid 'BaseBlock'",
+        "3. [extrude_rectangle] Extrude a rectangle 89.5 x 57.3, 20.6 high from z=2 -> solid 'Cavity'",
+        "4. [combine] Cut 'BaseBlock' with 'Cavity' -> solid 'BaseBodyWithSlot'",
+        "5. [extrude_rectangle] Extrude a rectangle 93.5 x 61.3, 2 thick, standing from z=22.6 -> solid 'LidBlock'",
+        "6. [hole] Cut a round hole: diameter 3.2, center (hole_x, 25.65) -> through 'LidBlock'",
+        "7. [make_component] Make 'BaseBodyWithSlot' a component named 'Base'",
+        "8. [make_component] Make 'LidBlock' a component named 'Lid'",
+        "9. [fillet_edges] Fillet the outer vertical edges of 'Base' with radius=1.0",
+        "10. [fillet_edges] Fillet the outer vertical edges of 'Lid' with radius=1.0",
+    ],
+}
+
+#: 20260911_143823's first plan: filed at 6-7, hinged the PARTS at 8, and
+#: filleted them after the hinge at 9-10.
+HINGED_BOX = {
+    "design_intent": {"archetype": "hinged box",
+                      "signature": "R2 on the outside verticals, step 9"},
+    "parameters": [{"name": "fillet_radius_mm", "value_mm": 2,
+                    "description": "used in steps 9 and 10"}],
+    "steps": [
+        "1. [user_parameters] Create user parameters length_mm, width_mm, height_mm, wall_mm",
+        "2. [extrude_rectangle] Rectangle 80 x 60 on XY, extrude up 43 -> solid 'BaseBlock'",
+        "3. [shell_body] Shell 'BaseBlock' with wall_mm, removing the top face -> 'Base'",
+        "4. [extrude_rectangle] Rectangle 80 x 60, 2 thick, standing from z=43 -> solid 'LidPlate'",
+        "5. [face_pocket] On the bottom face of 'LidPlate', cut a 76 x 56 pocket 1 deep",
+        "6. [make_component] Turn 'Base' into a component named 'BasePart'.",
+        "7. [make_component] Turn 'LidPlate' into a component named 'LidPart'.",
+        "8. [hinge] Create a pin hinge between 'BasePart' and 'LidPart' along max_y, pin 3 (edges broken in steps 9-10)",
+        "9. [fillet_edges] Fillet all outside vertical edges of 'BasePart' with radius fillet_radius_mm.",
+        "10. [fillet_edges] Fillet all outside vertical edges of 'LidPart' with radius fillet_radius_mm.",
+    ],
+}
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("filing goes last, and the steps it stranded name the bodies")
+
+fixed, notes = plan_repair.repair(PI_CASE)
+steps = fixed["steps"]
+check("the filing steps are now the last two",
+      [pipeline.fusion_actions.step_action(s) for s in steps[-2:]]
+      == ["make_component", "make_component"], steps[-3:])
+check("the plan's blocking filing-order findings are gone",
+      not [t for t in blocking(fixed) if "already filed" in t],
+      blocking(fixed))
+check("...and they were there to begin with",
+      [t for t in blocking(PI_CASE) if "already filed" in t])
+check("the fillet names the body it can reach, not the part not yet filed",
+      "'BaseBodyWithSlot'" in steps[6] and "'Base'" not in steps[6], steps[6])
+check("both fillets were renamed", "'LidBlock'" in steps[7], steps[7])
+check("the filing steps still name their parts",
+      "named 'Base'" in steps[8] and "named 'Lid'" in steps[9], steps[-2:])
+check("every step is renumbered from 1 in order",
+      [s.split(".", 1)[0] for s in steps] == [str(i) for i in range(1, 11)])
+check("no step was lost or duplicated", len(steps) == len(PI_CASE["steps"]))
+check("one note says what moved and why", len(notes) == 1
+      and "16" not in notes[0] and "7, 8" in notes[0], notes)
+check("the input plan was not touched",
+      PI_CASE["steps"][6].startswith("7. [make_component]"))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the hinge plan: finish, hinge, file — and every step reference follows")
+
+fixed, notes = plan_repair.repair(HINGED_BOX)
+order = [pipeline.fusion_actions.step_action(s) for s in fixed["steps"]]
+check("finishing, then the hinge, then filing",
+      order[5:] == ["fillet_edges", "fillet_edges", "hinge",
+                    "make_component", "make_component"], order)
+check("the fillet-after-hinge note no longer fires",
+      not texts(design_checks._finish_after_hinge_findings(fixed)))
+check("...and it fired on the plan as written",
+      texts(design_checks._finish_after_hinge_findings(HINGED_BOX)))
+check("the hinge works on the bodies, not the parts",
+      "'Base' and 'LidPlate'" in fixed["steps"][7], fixed["steps"][7])
+check("a parameter citing steps 9 and 10 now cites 6 and 7",
+      fixed["parameters"][0]["description"] == "used in steps 6 and 7",
+      fixed["parameters"][0]["description"])
+check("a step citing moved steps cites their new numbers",
+      fixed["steps"][7].endswith("(edges broken in steps 6-7)"), fixed["steps"][7])
+check("so does the design intent", "step 6" in fixed["design_intent"]["signature"],
+      fixed["design_intent"]["signature"])
+check("two notes, one per repair", len(notes) == 2, notes)
+again, more = plan_repair.repair(fixed)
+check("a repaired plan needs no second repair", not more and again == fixed, more)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("it stands aside whenever the fix would be a guess")
+
+
+def untouched(label, plan):
+    out, notes = plan_repair.repair(plan)
+    check(label, not notes and out == plan, notes)
+
+
+def with_steps(plan, steps):
+    out = copy.deepcopy(plan)
+    out["steps"] = steps
+    return out
+
+
+untouched("the example plan, which is correct",
+          agents.designPlannerAgent.EXAMPLE_PLAN)
+untouched("a plan that already files last",
+          with_steps(PI_CASE, PI_CASE["steps"][:6] + [
+              PI_CASE["steps"][8], PI_CASE["steps"][9],
+              PI_CASE["steps"][6], PI_CASE["steps"][7]]))
+untouched("an unmarked step after filing — prose may itself be filing",
+          with_steps(PI_CASE, PI_CASE["steps"][:8]
+                     + ["9. Fillet the outer edges of the base and lid, R1"]
+                     + PI_CASE["steps"][8:]))
+untouched("a plan with [unfile_component], which chose its own order",
+          with_steps(PI_CASE, PI_CASE["steps"][:8]
+                     + ["9. [unfile_component] Unfile 'Base'"]
+                     + PI_CASE["steps"][8:]))
+untouched("a [gear_train] plan, whose finishing rule is delete, not move",
+          {"steps": ["1. [extrude_rectangle] plate 120 x 50 -> 'Plate'",
+                     "2. [gear_train] 3 gears, frame_body 'Plate'",
+                     "3. [fillet_edges] Fillet the plate's outer edges R2"]})
+geometry_between = with_steps(HINGED_BOX, HINGED_BOX["steps"][:5] + [
+    "6. [hinge] Create a pin hinge between 'Base' and 'LidPlate' along max_y",
+    "7. [face_pocket] Cut a 12 x 2 thumb notch in the front face of 'LidPlate'",
+    "8. [fillet_edges] Fillet all outside vertical edges of 'LidPlate' R2"])
+untouched("geometry between the hinge and the fillet — moving would leave the "
+          "notch sharp", geometry_between)
+untouched("finishing already before the hinge — the later pass may be on purpose",
+          with_steps(HINGED_BOX, HINGED_BOX["steps"][:5] + [
+              "6. [fillet_edges] Fillet the inside verticals of 'Base' R1",
+              "7. [hinge] Create a pin hinge between 'Base' and 'LidPlate'",
+              "8. [fillet_edges] Fillet the outside verticals of 'LidPlate' R2"]))
+untouched("a plan that is not a plan", {"steps": "1. extrude it"})
+untouched("a plan with no steps", {"design_intent": {}})
+
+# A part filed under its own body's name is not renamed, and neither is a part
+# name some other step already uses for a body.
+same_name = with_steps(PI_CASE, PI_CASE["steps"][:6] + [
+    "7. [make_component] File 'Base' as component 'Base'",
+    "8. [fillet_edges] Fillet the outer vertical edges of 'Base' R1"])
+out, _ = plan_repair.repair(same_name)
+check("a part named after its body keeps the name", "'Base'" in out["steps"][6],
+      out["steps"])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the access is not also closed — when it is the lid that closes it")
+
+LIDDED = {"design_intent": {"function": {
+    "job": "holds a Pi 5", "holds": "Raspberry Pi 5, 85 x 56 x 17",
+    "mode": "encloses", "access": "+Z", "down": "-Z", "through": "none",
+    "closed_by": {"-Z": "the base floor, step 2", "sides": "the walls, step 3",
+                  "+Z": "the lid (a separate part, built in step 5)"},
+    "retainer": "none"}}, "steps": []}
+contradiction = "AND as closed"
+before = texts(design_checks._function_findings(LIDDED["design_intent"], LIDDED))
+fixed, notes = plan_repair.repair(LIDDED)
+after = texts(design_checks._function_findings(fixed["design_intent"], fixed))
+check("the plan as written is blocked for it",
+      any(contradiction in t for t in before), before)
+check("the repaired one is not", not any(contradiction in t for t in after), after)
+check("only the +Z entry went",
+      set(fixed["design_intent"]["function"]["closed_by"]) == {"-Z", "sides"})
+check("one note", len(notes) == 1 and "+Z" in notes[0], notes)
+
+walled = copy.deepcopy(LIDDED)
+walled["design_intent"]["function"].update(
+    access="+Y", closed_by={"-Z": "the floor", "+Z": "the lid, step 5",
+                            "+Y": "the base wall with the slot cutout",
+                            "-Y": "wall", "+X": "wall", "-X": "wall"})
+untouched("a WALL listed on the access side — maybe the access is what is wrong",
+          walled)
+both = copy.deepcopy(LIDDED)
+both["design_intent"]["function"]["closed_by"]["-Z"] = "the floor, opposite +Z"
+untouched("removing the entry would not clear it — another entry names +Z too",
+          both)
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a parameters-only step in a marked plan gets its marker")
+
+MARKED = ["2. [extrude_rectangle] 36 x 28 x 6.5 -> solid 'Holder'",
+          "3. [face_pocket] 32.4 x 24.4 x 2.5 pocket in the top of 'Holder'"]
+fixed, notes = plan_repair.repair(
+    {"steps": ["1. Create user parameters card_w=24, card_l=32, wall=2"] + MARKED})
+check("it is marked [user_parameters]",
+      fixed["steps"][0] == "1. [user_parameters] Create user parameters "
+                           "card_w=24, card_l=32, wall=2", fixed["steps"][0])
+check("one note", len(notes) == 1, notes)
+untouched("not when the step also builds — the example's step 1 revolves the body",
+          {"steps": ["1. Create user parameters body_dia, wall; sketch the "
+                     "half-profile and revolve it -> body 'MugBody'"] + MARKED})
+untouched("not in a plan written in prose, which never adopted markers",
+          {"steps": ["1. Create user parameters card_w=24",
+                     "2. Extrude the holder 36 x 28 x 6.5"]})
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("through the real call site: the planner's plan is repaired on arrival")
+
+EVENTS: list[tuple[str, dict]] = []
+reply = {"thought": "p", "tool": "plan", **copy.deepcopy(PI_CASE)}
+pipeline.get_agent_decision = (
+    lambda agent, prompt, image_path=None, status=None:
+    pipeline.parse_agent_output(json.dumps(reply), agent))
+pipeline.emit = lambda kind, **kw: EVENTS.append((kind, kw))
+LOGGED: list = []
+ctx = pipeline.PipelineContext(brief="make a case for a raspberry pi 5")
+ctx.requirements = {"part": "Pi 5 case"}
+pipeline.stage_plan(ctx, log=lambda *a: LOGGED.append(a))
+check("ctx.plan is the repaired plan",
+      pipeline.fusion_actions.step_action(ctx.plan["steps"][-1]) == "make_component",
+      ctx.plan["steps"][-3:])
+check("the user is told what was fixed",
+      any(k == "note" and kw["text"].startswith("fixed in the plan:")
+          for k, kw in EVENTS), [kw for k, kw in EVENTS if k == "note"])
+plan_events = [kw for k, kw in EVENTS if k == "plan"]
+check("the plan event carries the repaired steps",
+      plan_events and plan_events[-1]["steps"] == ctx.plan["steps"])
+check("the log records the repairs",
+      LOGGED and LOGGED[-1][2].get("repairs"), LOGGED and LOGGED[-1][2])
+check("the run's loop trail says a repair happened",
+      any("repaired without a model call" in t for t in ctx.trail), ctx.trail)
+
+raise SystemExit(report(min_checks=40))
