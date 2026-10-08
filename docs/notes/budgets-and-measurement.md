@@ -10,6 +10,7 @@ Sections in this file:
 - Nothing could be compared across runs, which is why the model question never closed
 - The benchmark had no held-out set, and everything had been tuned against it
 - A check that can be deleted with the suite still green is not a check
+- A short answer that took minutes: hedging the single-shot agents — 20261007_232546
 
 
 ## The loop has to close, or none of the design work below runs
@@ -1023,3 +1024,57 @@ same-shaped rules in `research.py` (`_name_like`,
 `_capitals_mean_something`, `_quote_supports`) and `revise.py` (`_literal`),
 driven the same way. Sixteen mutations, sixteen caught.
 
+
+## A short answer that took minutes: hedging the single-shot agents — 20261007_232546
+
+"make an sd card holder" finished in 1,267 s of working time, and the two
+`designReviewAgent` calls were 565 s of it (283 s each, 45%) for a verdict of a
+few hundred tokens. The per-agent table the run prints has the rest:
+
+    designReviewAgent      2 calls   565 s   283 s/call
+    materialsAgent        14 calls   264 s    19 s/call   (see builder-reliability.md)
+    designPlannerAgent     3 calls   197 s    66 s/call
+    analysisAgent          3 calls    42 s    14 s/call
+    geometryAgent          5 calls    25 s     5 s/call
+
+**It was not the prompt and not `design_checks.py`.** The arithmetic
+(`check_plan`, `check_geometry`) takes 0.2-1.3 ms and returned no findings in
+either review. The reviewer reads about 18,000 tokens (8k instructions, 7.5k
+action catalog), and replayed against the same model while the run was still
+going it answered in **5.2 s**. Twelve more replays, one every 20 s, were
+3.2-9.6 s. So the 176 s and 390 s were a request waiting, not a model working,
+and shrinking the prompt would have bought almost nothing.
+
+**Why not a shorter timeout.** The client waits 300 s per attempt
+(`AI_CAD_MODEL_TIMEOUT`), so a dead request costs five minutes before the
+retry even starts. But `llm.py` records planner calls at 138-700 s, and the
+reviewer's own p90 across every logged run is 276 s: a flat 90 s cutoff would
+kill the slow call that was going to succeed together with the dead one.
+
+**What was built: `llm.call_hedged`.** After `HEDGE_AFTER_SECONDS[agent]` of
+silence (45 s for the reviewer, the analysis and the critique; 30 s for the
+material choice) an identical second request is sent, and whichever SUCCEEDS
+first is returned. Nothing is cut off. Rules that are tested:
+
+- Only agents whose answer is short are hedged. A builder or the planner writes
+  for minutes legitimately, and a hedge there is double the cost for nothing.
+- A request that FAILS before the threshold raises at once; the retry layer
+  (`call_with_gateway_retry`) decides what a failure is worth. After a hedge,
+  one request failing does not end the call while the other runs, and both
+  failing raises the first request's error.
+- The local provider is never hedged: a second request to one Ollama process is
+  double the load, not an escape from a queue.
+- The loser cannot be cancelled (a thread cannot be killed), so its result is
+  discarded and its tokens are not in the cost table. The worker pool went from
+  4 to 8 slots so a few abandoned requests do not starve the next real call.
+- The user is told: "NVIDIA has not answered designReviewAgent in 45 s — asking
+  again, and taking whichever answers first". `AI_CAD_HEDGE_AFTER` sets one
+  threshold for all of them, or `off`.
+
+**Not verified.** No stall could be reproduced when this was written (the 13
+replays above were all healthy), so it is not known whether a second request
+escapes a stall or lands behind the same queue. If the gateway's delay is
+global rather than per-request, the hedge adds load and saves nothing. The
+test is the next run's reviewer times: a run with a `has not answered` notice
+should show the call finishing near the threshold plus a healthy call, not at
+300 s. Remove the hedge if it does not.

@@ -345,8 +345,17 @@ class PipelineCancelled(Exception):
 _cancel_flag = threading.Event()
 # Runs blocking calls (LLM requests) off-thread purely so we can stop *waiting*
 # on one without needing to kill it — see call_interruptibly().
+#
+# EIGHT, not four, because a hedged call (see `call_hedged`) leaves its LOSER
+# running: Python cannot kill a thread, so a stalled request keeps its worker
+# until the client's own timeout, which is up to 15 minutes. At four workers, a
+# few hedges in one run would leave the next real call waiting for a free slot
+# behind requests whose answers nobody wants.
 _cancel_executor = concurrent.futures.ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="ai_cad-call"
+    max_workers=8, thread_name_prefix="ai_cad-call"
+)
+_hedge_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="ai_cad-hedge"
 )
 
 
@@ -443,6 +452,58 @@ def call_interruptibly(fn, *args, **kwargs):
             return future.result(timeout=0.25)
         except concurrent.futures.TimeoutError:
             raise_if_cancelled()
+
+
+def call_hedged(fn, hedge_after: float, on_hedge=None):
+    """`call_interruptibly(fn)`, but ask AGAIN if the first request goes quiet.
+
+    A request that has had no answer for *hedge_after* seconds is joined by an
+    identical second one, and whichever SUCCEEDS first is returned. Nothing is
+    ever cut off: a slow request that would have answered at 100 s still can,
+    and is simply raced by a fresh one. That is the difference from a shorter
+    timeout, which kills the healthy-but-slow call along with the dead one.
+
+    It is for the stall, not for slowness. 20261007_232546's two design
+    reviews took 176 s and 390 s to emit a few hundred tokens each, and the
+    same prompt (about 18,000 tokens) answered in 5.2 s when replayed against
+    the same model at the same time. A request that is queued or parked on a
+    bad backend is the case a second request escapes; a request that is
+    generating a long answer is not, which is why only the short-answer agents
+    are hedged (`HEDGE_AFTER_SECONDS`).
+
+    * **A failure is not a stall.** A request that raises before the hedge
+      starts raises here, at once — `call_with_gateway_retry` decides whether
+      that is worth another try. After the hedge starts, one failing does not
+      end the call while the other is still running.
+    * **Both failing raises the FIRST request's error**, the one the caller
+      would have seen with no hedge, so every handler downstream is unchanged.
+    * **The loser is not cancelled**, because it cannot be (see
+      `call_interruptibly`); its result is discarded. Its tokens are therefore
+      not in `usage_by_agent` — only a response that is RETURNED is counted.
+    * **Cancellable throughout**, on the same quarter-second poll.
+    """
+    started = time.monotonic()
+    primary = _cancel_executor.submit(fn)
+    live = [primary]
+    errors: dict = {}
+    hedged = False
+    while True:
+        done, _ = concurrent.futures.wait(
+            live, timeout=0.25, return_when=concurrent.futures.FIRST_COMPLETED)
+        for future in done:
+            live.remove(future)
+            error = future.exception()
+            if error is None:
+                return future.result()
+            errors[future] = error
+        if not live:
+            raise errors.get(primary) or next(iter(errors.values()))
+        raise_if_cancelled()
+        if not hedged and time.monotonic() - started >= hedge_after:
+            hedged = True
+            live.append(_hedge_executor.submit(fn))
+            if on_hedge is not None:
+                on_hedge()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -4695,6 +4756,51 @@ def _wait_cancellably(seconds: float) -> None:
     raise_if_cancelled()
 
 
+#: The agents whose answer is SHORT — a verdict, a list of proposals, one
+#: material — and so can only be slow because the request is waiting, not
+#: because it is writing. Seconds of silence before `call_hedged` asks again.
+#: Each is several times what the agent takes when the gateway is healthy
+#: (the design review's 18,000-token prompt answered in 5.2 s), so a hedge is
+#: sent for a stall and not for an ordinary slow answer.
+#:
+#: Not listed on purpose: the builders and the planner, whose answers are long
+#: and legitimately take minutes; and the research agent, whose steps wait on
+#: the web. `AI_CAD_HEDGE_AFTER` moves every threshold to one number, or turns
+#: hedging off with `off`.
+HEDGE_AFTER_SECONDS = {
+    "designReviewAgent": 45.0,
+    "analysisAgent": 45.0,
+    "critiqueAgent": 45.0,
+    "materialsPlanningAgent": 30.0,
+}
+HEDGE_ENV = "AI_CAD_HEDGE_AFTER"
+
+
+def hedge_after_for(agent: str) -> float | None:
+    """Seconds of silence before *agent*'s call is asked a second time, or None.
+
+    None for every agent not in `HEDGE_AFTER_SECONDS`, for a provider with no
+    gateway retry layer (a local model is one process on one machine: a second
+    request there is not an escape from a queue, it is double the load), and
+    for an explicit off.
+    """
+    if not getattr(ACTIVE, "gateway_retry_waits", ()):
+        return None
+    base = HEDGE_AFTER_SECONDS.get(agent)
+    if base is None:
+        return None
+    raw = os.environ.get("AI_CAD_HEDGE_AFTER", "").strip().lower()
+    if not raw:
+        return base
+    if raw in ("0", "off", "none", "no", "false"):
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return base            # a typo must not be what turns the guard off
+    return value if value > 0 and value == value else base
+
+
 def call_with_gateway_retry(fn, *, what: str = "model call"):
     """`call_interruptibly(fn)`, retried after a pause on a TRANSIENT failure.
 
@@ -4720,10 +4826,16 @@ def call_with_gateway_retry(fn, *, what: str = "model call"):
       behaves as before.
     """
     waits = tuple(getattr(ACTIVE, "gateway_retry_waits", ()) or ())
+    agent = current_usage_agent()
+    hedge_after = hedge_after_for(agent)
     attempt = 0
     while True:
         try:
-            return call_interruptibly(fn)
+            if hedge_after is None:
+                return call_interruptibly(fn)
+            return call_hedged(fn, hedge_after, lambda: _retry_note(
+                f"{ACTIVE.host} has not answered {agent} in {hedge_after:.0f} s "
+                f"— asking again, and taking whichever answers first"))
         except (PipelineError, PipelineCancelled):
             raise
         except Exception as exc:
