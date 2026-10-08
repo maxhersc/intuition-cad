@@ -213,7 +213,8 @@ axes (Z is up, the part stands on XY). Work it through in this order:
      lid. It carries a number (its size), and the retainer is BUILT by a step.
   6. `supports` needs only a surface or hook under the article, listed in
      `closed_by` under the `down` direction.
-  7. SIZE THE SPACE FROM THE ARTICLE. For a rigid article give `article_mm`
+  7. SIZE THE SPACE FROM THE ARTICLE (the method, with the fit sizes, is
+     HOW A PART THAT HOLDS SOMETHING IS MADE TO WORK in the knowledge below). For a rigid article give `article_mm`
      (its three sizes, from the brief, the research facts or the spec — never
      from memory) and `cavity_mm` (the space it sits in, X x Y x Z in the
      PART's axes). Each section of the cavity is the article's plus clearance

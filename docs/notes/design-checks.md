@@ -2080,3 +2080,32 @@ read a message the filter never selected).
 
 Not run against a live model. A planner that omits `cavity_mm` for a sized
 article costs one gate round.
+
+### Teaching the method, not only rejecting the result
+
+Every check above reports a plan that missed, after a planner call (138-700 s)
+has been spent on it, and a plan rejected twice has cost most of an evening.
+Two changes aim the same arithmetic at the plan BEFORE it is written and AS the
+rejection arrives, and neither is about any one object:
+
+- **`MECHANISM_METHODS`** (`agents/design_knowledge.py`, in the planner's
+  knowledge and NOT the reviewers' rubric) states the order the decisions
+  depend on each other for any part that holds, carries, guards or supports an
+  article: article sizes, orientation, access, cavity from a fit ladder
+  (press 0.2 / slip 0.4 / free 0.7), a menu of retainers with sizes, how the
+  article gets out again, repeats and their pitch, and an envelope DERIVED from
+  the cavity. It is written by need ("hold, keep in, get out, repeat"), and a
+  test fails if it names an object. Its figures are pinned to the constants the
+  checks use (`ARTICLE_MIN_CLEARANCE_MM`, `ARTICLE_LOOSE_MM`,
+  `ARTICLE_MIN_INSERTION`, `ARTICLE_WORKING_INSERTION`), and every action it
+  names is checked against the catalog.
+- **`design_checks.cavity_hint`** writes a cavity that WOULD fit from the
+  declared article (longest side along the opening, slip clearance on the other
+  two, 40% of the length in) and is attached to every fit finding — the
+  article does not fit, no `cavity_mm`, rattles, balanced in the mouth. The
+  planner reads it on the replan, so the round that used to say "wrong" now says
+  "wrong, and here is a right one".
+
+12 mutations of these fail `tests/test_function_logic.py`. Not run against a
+live model: whether a planner that reads the method plans better is a question
+for a run, and the loop trail in `summary.txt` is where it would show.

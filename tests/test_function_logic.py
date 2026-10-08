@@ -414,6 +414,69 @@ check("a plan that still leaks is told about the leak first, not also the fit",
       and not any("cannot go into" in t for t in leak_msgs),
       [t[:60] for t in leak_msgs])
 
+# ═══════════════════════════════════════════════════════════════════════════
+section("a rejection carries the answer; the method is taught BEFORE the plan")
+# Rejecting a plan teaches only after the fact, at a planner call a round. The
+# same arithmetic that rejects a cavity can write one that fits, so the finding
+# hands it back; and the order of the decisions is stated in the knowledge.
+import math
+import re
+
+import agents.design_knowledge as knowledge
+import fusion_actions
+
+hint = design_checks.cavity_hint([30, 12, 2], "+Y")
+check("the hint stands the longest side along the opening",
+      "30 mm" in hint and "along Y" in hint, hint)
+check("  ...adds the slip clearance to the other two sides (2.4 and 12.4)",
+      "12.4 x 2.4" in hint or "2.4 x 12.4" in hint, hint)
+check("  ...and takes 40% of the length as depth, rounded up to half a mm",
+      "12 mm deep" in hint, hint)
+check("the hint works for any article, not a card: a rod 6 x 6 x 140",
+      "6.4 x 6.4" in design_checks.cavity_hint([6, 6, 140], "+Z")
+      and "56 mm deep" in design_checks.cavity_hint([6, 6, 140], "+Z"))
+for label, found in (
+        ("a cavity that cannot take the article",
+         fits([32, 15, 1.9], steps=SIDEWAYS_STEPS + ["6. 1.9 deep."])),
+        ("a missing cavity_mm",
+         [f for f in check_plan(plan({k: v for k, v in SIDEWAYS_OK.items()
+                                      if k != "cavity_mm"},
+                                     steps=SIDEWAYS_STEPS)) if f.blocking]),
+        ("a cavity that rattles",
+         fit([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."])),
+        ("an article balanced in the mouth",
+         fit([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]))):
+    check(f"{label}: the finding includes numbers that would fit",
+          says(found, "A workable cavity"), [f.text[-120:] for f in found])
+
+# The method itself.
+check("the method is in what the PLANNER reads",
+      "HOW A PART THAT HOLDS SOMETHING IS MADE TO WORK"
+      in knowledge.DESIGN_KNOWLEDGE)
+check("  ...and not in the reviewers' rubric, which is sized by what it acts on",
+      "HOW A PART THAT HOLDS SOMETHING IS MADE TO WORK"
+      not in knowledge.DESIGN_REVIEW_RUBRIC)
+named = set(re.findall(r"\[([a-z_]+)\]", knowledge.MECHANISM_METHODS))
+check("every action the method names exists in the catalog",
+      named and all(fusion_actions.get(a) for a in named),
+      sorted(a for a in named if not fusion_actions.get(a)))
+m = knowledge.MECHANISM_METHODS
+check("the method states the fit ladder the check enforces (press 0.2)",
+      "press fit 0.2" in m
+      and design_checks.ARTICLE_MIN_CLEARANCE_MM == 0.2)
+check("  ...the slip fit the hint uses (0.4)",
+      "slip fit 0.4" in m and design_checks.ARTICLE_SLIP_CLEARANCE_MM == 0.4)
+check("  ...the rattle limit (about 3 mm)",
+      "~3 mm" in m and design_checks.ARTICLE_LOOSE_MM == 3.0)
+check("  ...the insertion floor (a quarter) and the working depth (40%)",
+      "quarter of the article's length" in m and "40%" in m
+      and design_checks.ARTICLE_MIN_INSERTION == 0.25
+      and design_checks.ARTICLE_WORKING_INSERTION == 0.4)
+check("the method names no object: it is written by need",
+      not re.search(r"\b(card|mug|phone|bottle|key|coin|pen|hinge)\b", m, re.I),
+      re.findall(r"\b(card|mug|phone|bottle|key|coin|pen|hinge)\b", m, re.I))
+
+
 section("a leaking declaration sent through the REAL gate is replanned, not approved")
 # Every check above is on the function; this is the call site. Deleting
 # `_function_findings` from `check_plan` leaves each of them passing a plan that
