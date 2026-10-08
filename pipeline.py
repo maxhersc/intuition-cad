@@ -551,6 +551,11 @@ class PipelineContext:
     # the runs that do not reach the end. See `_write_outcome`.
     stage: str = "starting"
     attempts: list[BuildOutcome] = field(default_factory=list)
+    #: Phases whose review loop ended WITHOUT a pass, and was accepted anyway
+    #: (the user said so, or answered nothing that changed it): phase ->
+    #: {"issues": [...], "reason": str}. Read by `_finish_summary`, so that a
+    #: run which shipped half a part does not announce a whole one.
+    unpassed: dict = field(default_factory=dict)
     # What this run has spent, for the same reason: `summary.txt` could say a
     # run took 19 steps and not one second of the hour it took to take them.
     # None outside a metered run. See `budget.py`.
@@ -6232,6 +6237,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
             _prefetch_materials_plan(ctx)
 
     # ── budget exhausted — escalate to the user ───────────────────────────
+    ctx.unpassed[phase] = {"issues": [str(i) for i in issues], "reason": reason}
     _trail(ctx, f"{phase} review loop ended unpassed: "
                 + (_clip(reason, 160) if reason else "review budget spent"))
     choice = _escalate_cap(phase, issues, reason)
@@ -7222,9 +7228,33 @@ def _run_stages(ctx: PipelineContext, log, run) -> None:
     # ── finishDesign ─────────────────────────────────────────────────
     ctx.stage = STAGES[7]
     ctx.refresh_state()
-    part = ctx.requirements.get("part", "the part") if ctx.requirements else "the part"
-    material = ctx.materials_plan.get("material", "unspecified") if ctx.materials_plan else "unspecified"
-    run.summary = f"Built {part} in {material}. {len(ctx.state.get('bodies', []))} body(ies) in the design."
+    run.summary = _finish_summary(ctx)
+
+
+def _finish_summary(ctx: PipelineContext) -> str:
+    """The one-line result of a run, honest about a review that never passed.
+
+    It used to be "Built <part> in <material>" whatever had happened, and the
+    part's name comes from the REQUIREMENTS, not from the model: 20261008_144235
+    ended with a base and four loose bosses after the geometry build stalled,
+    and announced "Built Fully enclosed case for Raspberry Pi 5 with screw-on
+    lid". The sentence still begins the same way, so nothing that reads it
+    changes; what follows says what was accepted unfinished, and why.
+    """
+    part = (ctx.requirements or {}).get("part", "the part")
+    material = (ctx.materials_plan or {}).get("material", "unspecified")
+    text = (f"Built {part} in {material}. "
+            f"{len((ctx.state or {}).get('bodies', []))} body(ies) in the design.")
+    for phase in ("geometry", "materials"):
+        record = (getattr(ctx, "unpassed", None) or {}).get(phase)
+        if not record:
+            continue
+        issues = record.get("issues") or []
+        first = issues[0] if issues else record.get("reason") or "no reason recorded"
+        text += (f" The {phase} review did not pass and was accepted as it "
+                 f"stands, so the part may be unfinished — {max(len(issues), 1)} "
+                 f"open issue(s); first: {_clip(' '.join(first.split()), 150)}")
+    return text
 
 
 # ═══════════════════════════════════════════════════════════════════════════

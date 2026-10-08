@@ -3983,8 +3983,9 @@ section("extrude_polygon converts across-flats before it draws anything")
 # builds cleanly, reports success, and no downstream check measures a facet.
 
 
-def _run_polygon(volume=None, **over):
-    """Execute the template; `volume` forces what Fusion reports back."""
+def _run_polygon(volume=None, landed_z=None, **over):
+    """Execute the template; `volume` forces what Fusion reports back, and
+    `landed_z` the (low, high) mm it says the body stands at."""
     args = {**SAMPLE["extrude_polygon"], **over}
     pts, printed = [], []
     n, across = int(args["sides"]), args["across_mm"]
@@ -3996,6 +3997,15 @@ def _run_polygon(volume=None, **over):
     body.name = ""
     body.physicalProperties.volume = (true_vol if volume is None
                                       else volume) / 1000.0
+    # A box that follows the arguments, in cm as Fusion reports it. The template
+    # reads it back to confirm the body landed where it was asked to stand.
+    _cx, _cy = args.get("center_x_mm", 0.0), args.get("center_y_mm", 0.0)
+    _lo, _hi = landed_z or (args.get("base_z_mm", 0.0),
+                            args.get("base_z_mm", 0.0) + args["height_mm"])
+    _ns = types.SimpleNamespace
+    body.boundingBox = _ns(
+        minPoint=_ns(x=(_cx - R) / 10.0, y=(_cy - R) / 10.0, z=_lo / 10.0),
+        maxPoint=_ns(x=(_cx + R) / 10.0, y=(_cy + R) / 10.0, z=_hi / 10.0))
     feat = _Stub()
     feat.bodies.item = lambda _i: body
     root = _Stub()
@@ -4052,6 +4062,26 @@ check("a body whose volume is not the polygon's own area x height is refused",
       f"{_e}")
 check("  ...while the correct volume passes silently",
       _run_polygon()[2] is None)
+# PLACEMENT. A plan puts an octagonal boss at (38, 23.5), z=2.5; the action had
+# no slot for any of that, so the builder sent the names anyway, was refused
+# twice, and built a square block instead (20261008_144235).
+_pts, _l, _err = _run_polygon(sides=8, across_mm=5, measured_across="corners",
+                              center_x_mm=38, center_y_mm=23.5, base_z_mm=2.5,
+                              height_mm=5)
+check("a polygon is drawn around the centre it was given",
+      _err is None and abs(sum(x for x, _ in _pts) / 8 - 38) < 1e-9
+      and abs(sum(y for _, y in _pts) / 8 - 23.5) < 1e-9, f"{_err}")
+check("  ...at the radius it was asked for, whatever the centre",
+      all(abs(math.hypot(x - 38, y - 23.5) - 2.5) < 1e-9 for x, y in _pts))
+check("  ...and with no centre given it is drawn at the origin, as before",
+      abs(sum(x for x, _ in _run_polygon(sides=6)[0])) < 1e-6)
+check("  ...a base height is a slot with a default of zero",
+      fusion_actions.get("extrude_polygon").slot("base_z_mm").default == 0.0
+      and not fusion_actions.get("extrude_polygon").slot("base_z_mm").required)
+_e = _run_polygon(sides=8, across_mm=5, measured_across="corners",
+                  base_z_mm=2.5, height_mm=5, landed_z=(0.0, 5.0))[2]
+check("a body that landed at the wrong height is refused",
+      _e is not None and "was asked to stand z 2.5" in str(_e), f"{_e}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -5880,11 +5910,18 @@ def _run_face_pocket(volumes=(96000.0, 95000.0), genus=(0, 0), bodies=(1, 1),
             self.isParamReversed = reversed_
             self.geometry = geom(types.SimpleNamespace(x=gn[0], y=gn[1], z=gn[2]))
             centre = tuple(c * out for c in n)
+            # A real face has extent ALONG ITS OWN AXES; the default of none
+            # is what every test written before the on-face rule assumed, and
+            # it reads as "the pocket is not inside this face" — the old,
+            # strict behaviour. `_FP_FACE_HALF_CM` gives it a size (cm, as
+            # Fusion reports it).
+            half = globals().get("_FP_FACE_HALF_CM", 0.0)
+            u, v = axes[look]
+            lo = tuple(centre[i] - half * (abs(u[i]) + abs(v[i])) for i in range(3))
+            hi = tuple(centre[i] + half * (abs(u[i]) + abs(v[i])) for i in range(3))
             self.boundingBox = types.SimpleNamespace(
-                minPoint=types.SimpleNamespace(
-                    x=centre[0], y=centre[1], z=centre[2]),
-                maxPoint=types.SimpleNamespace(
-                    x=centre[0], y=centre[1], z=centre[2]))
+                minPoint=types.SimpleNamespace(x=lo[0], y=lo[1], z=lo[2]),
+                maxPoint=types.SimpleNamespace(x=hi[0], y=hi[1], z=hi[2]))
             self.loops = types.SimpleNamespace(count=1)
 
     faces = _FaceList(Face(look) for look in looks)
@@ -6097,6 +6134,22 @@ check("a pocket that removed nothing is refused",
 _d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 100.0))
 check("  ...and one cutting mostly air off the edge of the face",
       _err is not None and "cutting air" in str(_err), f"{_err}")
+# A COUNTERBORE OVER A HOLE removes only the ring the hole left — 36% of the
+# cylinder it describes for a 3.5 mm pocket over a 2.8 mm hole — and was
+# refused as "cutting air" (20261008_144235), which also threw away the rest of
+# its batch. Whether a pocket hangs off the face is where it STANDS.
+_FP_FACE_HALF_CM = 4.0                       # a face 80 mm each way
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 100.0))
+check("a pocket wholly ON the face that removed little (a hole was there) is accepted",
+      _err is None, f"{_err}")
+check("  ...and the log says the shortfall is not a fault",
+      "already empty" in "\n".join(map(str, _l)) or "already empty" in str(_d),
+      f"{_l}")
+_d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 100.0),
+                                center_x_mm=35)
+check("  ...but the same shortfall with the pocket past the face's edge is refused",
+      _err is not None and "cutting air" in str(_err), f"{_err}")
+del _FP_FACE_HALF_CM
 # The volume drop of a pocket that broke out of the far side looks exactly like
 # the volume drop of one that stopped. The genus is the only witness.
 _d, _l, _err = _run_face_pocket(volumes=(96000.0, 96000.0 - 960.0),

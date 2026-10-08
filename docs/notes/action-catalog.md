@@ -25,6 +25,7 @@ Sections in this file:
 - A joint could describe motion and never bound it
 - A step is judged by the action it RUNS, and ten checks read every action it MENTIONS
 - Nothing in the catalog removed anything, and a hand-written teardown HUNG a run
+- A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 
 
 ## The action catalog — the builder stops writing code
@@ -4936,3 +4937,53 @@ same objection twice and the third identical script goes to Fusion regardless.
 Nothing has approached that on this path, so it was not exempted — the same
 call `_unit_declared_raw_value` made, and the same reason.
 
+
+## A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
+
+A Raspberry Pi 5 case, planned well and built correctly for ten steps, ended as
+a shelled base and four loose bosses: no lid, no port slot, no fillets. Two
+catalog defects, and a third thing that hid them.
+
+**`face_pocket` refused a correct counterbore.** The builder drilled a 2.8 mm
+hole in each 5 mm boss and then cut a 3.5 mm round pocket on top of it. The
+guard `removed < 0.6 * expected` compares what the cut removed with the FULL
+cylinder it describes, 38.5 mm3. The hole had already taken the middle: what was
+left to remove is the ring, pi(1.75^2 - 1.4^2) x 4 = 13.9 mm3, and the pocket
+removed exactly 13.9 (36%). It was refused as "cutting air", the rest of the
+batch (lid, port slot, fillets) never ran, and the builder resent the same
+batch four times against the repeat guard (37 + 22 + 58 + 27 s of model calls)
+until the stall stop ended the build.
+
+The guard exists for a pocket that hangs off the FACE, and "how much it removed"
+cannot tell that from "a hole was already there": both leave air in the tool.
+Where the pocket STANDS can. So the volume shortfall now counts only when the
+pocket's outline is not inside the picked face's outer boundary:
+
+- **Kernel** (`ops._footprint_on_face`): the face is taken with its inner loops
+  filled (`Part.Face(face.OuterWire)`) and the outline must lie inside it
+  (`common().Area >= 0.99 x outline`). Exact for any face. Cannot tell -> the
+  strict test, so an unreadable geometry never switches a guard off.
+- **Fusion** (the template): the outline must lie inside the face's bounding
+  box, +/- 0.05 mm. A bounding box is a superset of the face, so on a face that
+  is not a plain rectangle this can miss a pocket off a concave corner but can
+  never refuse a good one. Any exception -> the strict test.
+
+When the shortfall is explained this way the action says so in its output
+("the pocket lies wholly on the top face; the rest ... was already empty"),
+because a number that used to be an error and is now silent deserves a line.
+
+**`extrude_polygon` could not be placed.** It built at the origin from z=0 and
+had no position slots, while `extrude_ellipse` and `extrude_rectangle` did. A
+plan that says "octagonal boss at (38, 23.5), z=2.5" got `has no slot
+base_z_mm, center_x_mm, center_y_mm` twice (steps 11 and 24), and the builder
+fell back to `extrude_rectangle`: square 5 mm blocks, under their own body
+names, never joined to the base. That is why the final part had FIVE bodies.
+It now has `center_x_mm`, `center_y_mm` and `base_z_mm`, all optional with the
+old placement as the default, and both backends check the body stands where it
+was asked to.
+
+**Not verified:** neither Fusion change has run in Fusion. The bounding-box test
+and the placement read only `boundingBox` and the offset-plane pattern
+`extrude_ellipse` already uses, and the Fusion tests execute the templates
+against stand-ins. The kernel changes ran against the real kernel
+(`test_kernel`), and each was shown to fail when broken on purpose.

@@ -15,6 +15,7 @@ One observed build spent 8 of 13 steps flailing and never reached the
 inspector at all. Two guards, both with tests:
 
 - **Nothing in the system knew how to give up, and that is why runs never
+- The summary claimed a lid that was never built — 20261008_144235
   ended.** The builder's only exits were `done` and the 40-step cap, so an
   operation that simply could not be made to work consumed every remaining
   step: across the 18 logged geometry builds, **7 ended on 5 or more
@@ -1243,3 +1244,21 @@ not in the shipped registry (`test_materials` and `test_pipeline_flow` assert
 that). Deleting the script path from `run_builder` outright is the follow-up,
 and it is a larger change than this one: each guard that goes takes a test
 module's worth of coverage with it.
+
+
+## The summary claimed a lid that was never built — 20261008_144235
+
+The run's result line was `Built Fully enclosed case for Raspberry Pi 5 with
+screw-on lid in ABS Plastic. 5 body(ies) in the design.` The part had no lid.
+The part's NAME comes from the requirements, and nothing connected the sentence
+to how the review had ended: the geometry build stalled, the review loop ended
+unpassed, and the user accepted it.
+
+`ctx.unpassed` now records, per phase, the objections and the reason when a
+review loop ends unpassed and goes to the user, and `_finish_summary` appends
+them: `... The geometry review did not pass and was accepted as it stands, so the
+part may be unfinished - 4 open issue(s); first: Compliance: Missing lid ...`.
+The sentence still opens exactly as before, so nothing that reads it changes. A
+run whose reviews passed reads the same as it always did.
+
+The cause of that run's stall is in `action-catalog.md` (the same date).
