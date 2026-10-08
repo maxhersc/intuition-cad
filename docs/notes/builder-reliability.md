@@ -5,6 +5,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
+- Materials: a name from a list, then one fixed script — 20261007_232546
 
 
 ## Builder reliability
@@ -1170,3 +1171,45 @@ mechanism: the lead against the real model (3 of 3 samples start the design),
 search and fetch against the real web, the kernel against FreeCAD. Whether a
 Pi 5 case now comes out in one build is still a question for a run.
 
+
+## Materials: a name from a list, then one fixed script — 20261007_232546
+
+"make an sd card holder": the design phase took 763 s and the materials stage
+was still running, on its eleventh turn, five minutes in. Nothing in it was
+hard. `materialsPlanningAgent` was shown four example names and told to
+"prefer a name that exists in Fusion's material library"; it chose `PLA
+Plastic`. Fusion's library (324 entries, read off a live Fusion into
+`tests/fusion_material_names.json`) has no PLA, PETG, TPU or resin at all. The
+materials agent then:
+
+1. looked in `'Fusion 360 Material Library'` — the name its own cheatsheet
+   taught — which does not exist (it is `'Fusion Material Library'`);
+2. found the real library, and no `PLA Plastic` in it;
+3. fell back to ABS Plastic on turn 16 and printed `Applied ABS Plastic to
+   Block`;
+4. **never called `done`**, because the plan still said PLA. It re-applied the
+   same ABS seven more times.
+
+Three changes, one for each:
+
+- **The planner picks from a list.** `FUSION_MATERIALS` is a shortlist of the
+  library's real names, shown in the prompt exactly as the kernel's
+  `KERNEL_MATERIALS` already was, with the PLA/PETG/TPU stand-ins stated. A
+  test holds every name to the fixture.
+- **Applying is not a job for an agent.** `pipeline.stage_materials` sends one
+  fixed script (`_material_script`: find the name in any library, assign it to
+  every body, read it back, print `Applied <name> to <body>`), or
+  `ops.set_material(...)` on the kernel. It emits the same `script`,
+  `script_result`, `state` and `render` events and writes the same log step.
+  The materials agent runs only if that script is refused or prints nothing,
+  which is the case that needs a judgement. The analysis review that used to
+  follow a materials build is not run after a script that read its own result
+  back; the fallback path keeps it.
+- **The fallback agent is corrected** — the library is searched by index, never
+  by a guessed name, and an `Applied` line means finish.
+
+`tests/test_materials.py` executes the generated script against stand-in
+libraries and bodies, because a script that merely parses proves nothing.
+Not measured: a live run on Fusion. The script's calls (`materialLibraries`,
+`itemByName`, `body.material`, `allOccurrences`) are the ones the agent's own
+working scripts used in this run, except `allOccurrences`/`entityToken`.

@@ -397,8 +397,10 @@ with on_kernel():
           and "stainless steel" in planning.KERNEL_INSTRUCTIONS
           and "Fusion" not in planning.KERNEL_INSTRUCTIONS,
           planning.KERNEL_INSTRUCTIONS[-700:])
-    check("and on Fusion it is unchanged",
-          "Fusion's material library" in planning.INSTRUCTIONS)
+    check("and on Fusion it picks from Fusion's own library names, not the kernel's",
+          "Fusion's own\nlibrary names" in planning.INSTRUCTIONS
+          and "ABS Plastic" in planning.INSTRUCTIONS
+          and "stainless steel" not in planning.INSTRUCTIONS)
     check("an agent with no kernel sheet keeps its own",
           pipeline._instructions("designPlannerAgent")
           is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
