@@ -551,4 +551,36 @@ check("a re-review is told what was raised, and that new ones are not acted on",
       "RE-REVIEW" in PROMPTS_A[1] and "thumb rest" in PROMPTS_A[1]
       and "NOT acted on" in PROMPTS_A[1])
 
+# ═══════════════════════════════════════════════════════════════════════════
+section("the run keeps a TRAIL of its loop decisions, and summary.txt prints it")
+# "It kept redesigning" was only answerable by reading numbered step folders
+# backwards. Driven through the real gate and the real _write_outcome: a
+# helper-level check passes with either call site deleted.
+SCRIPT.clear()
+SCRIPT["designReviewAgent"] = [verdict(OBJ_A), verdict(OBJ_A)]
+SCRIPT["designPlannerAgent"] = [{"thought": "p", "tool": "plan", **vary(1)},
+                                {"thought": "p", "tool": "plan", **vary(2)}]
+c = new_ctx()
+gate(c)
+joined = " | ".join(c.trail)
+check("each gate round leaves a line", joined.count("design gate round") >= 2,
+      joined)
+check("each replan leaves a line", "planner called again" in joined, joined)
+check("a line carries the run clock", c.trail and c.trail[0].startswith("["))
+with tempfile.TemporaryDirectory() as tmp:
+    run_dir = Path(tmp) / "20260101_000009"
+    run_dir.mkdir()
+    pipeline._write_outcome(run_dir, c, "completed")
+    text = (run_dir / "summary.txt").read_text(encoding="utf-8")
+check("summary.txt prints the trail", "loop trail" in text
+      and "design gate round 1" in text, text[:300])
+quiet = pipeline.PipelineContext(brief="x")
+with tempfile.TemporaryDirectory() as tmp:
+    run_dir = Path(tmp) / "20260101_000010"
+    run_dir.mkdir()
+    pipeline._write_outcome(run_dir, quiet, "completed")
+    text = (run_dir / "summary.txt").read_text(encoding="utf-8")
+check("a run with no loop decisions prints no empty heading",
+      "loop trail" not in text)
+
 raise SystemExit(report(min_checks=40))

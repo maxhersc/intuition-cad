@@ -545,6 +545,12 @@ class PipelineContext:
     #: Planner calls this run has made in answer to an objection. See
     #: `MAX_RUN_REPLANS`: it is the one count every loop that replans shares.
     replans: int = 0
+    #: One line per decision that sent the design round again (a gate round, a
+    #: replan, a rebuild, a bounce), with the run clock beside it. `summary.txt`
+    #: prints it. The per-agent cost table says how long a run took and not
+    #: WHICH loop took it, and "it kept redesigning" was only answerable by
+    #: reading the numbered step folders backwards.
+    trail: list[str] = field(default_factory=list)
     # How the last build attempt ended. Read by the reviewers, and by the next
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
@@ -3052,6 +3058,8 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
         # only counted answers would let a failing planner buy unlimited
         # attempts at the one thing it bounds.
         ctx.replans += 1
+        _trail(ctx, f"planner called again (replan {ctx.replans} of "
+                    f"{MAX_RUN_REPLANS}) over {len(feedback)} objection(s)")
 
     def build(qa):
         return (
@@ -3194,6 +3202,15 @@ def _plan_substance(plan: dict | None) -> str:
                       sort_keys=True, default=str)
 
 
+def _trail(ctx: "PipelineContext", text: str) -> None:
+    """Record one loop decision for `summary.txt`. Never raises."""
+    try:
+        at = ctx.spend.elapsed() if ctx.spend is not None else 0.0
+        ctx.trail.append(f"[{int(at // 60):>3}:{int(at % 60):02d}] {text}")
+    except Exception:       # noqa: BLE001 — a diary is never worth a failed run
+        pass
+
+
 def _replans_left(ctx: PipelineContext) -> int:
     """Planner calls this run may still spend answering an objection."""
     return max(0, MAX_RUN_REPLANS - ctx.replans)
@@ -3248,6 +3265,7 @@ def _light_gate(ctx: PipelineContext, log) -> dict:
                 evidenced=ctx.has_reference_evidence()))
     ctx.design_notes = measured
     emit("design_verdict", passed=not measured, issues=measured, revision=0)
+    _trail(ctx, f"light gate (arithmetic only): {len(measured)} still blocking")
     return {"pass": not measured, "issues": measured}
 
 
@@ -3392,6 +3410,9 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         # withdrawn here, since `settled` excludes everything in `measured`.
         passed = not issues and (bool(verdict.get("pass")) or bool(raised))
         emit("design_verdict", passed=passed, issues=issues, revision=revision)
+        _trail(ctx, f"design gate round {revision + 1}: "
+                    f"{len(measured)} measured, {len(issues)} standing, "
+                    + ("PASSED" if passed else "rejected"))
 
         ctx.gate_requests += [i for i in issues if i not in measured]
         if passed or last:
@@ -6010,6 +6031,7 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
         ]
         raise_if_cancelled()
         ctx.stage = STAGES[2]
+        _trail(ctx, "builder bounce: an action cannot do what a step asks")
         stage_plan(ctx, feedback=feedback, log=log)
         raise_if_cancelled()
         ctx.stage = STAGES[3]
@@ -6128,6 +6150,9 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
         verdict = stage_analysis(
             ctx, phase, log, attempt=attempt,
             earlier=[i for past in history for i in past] or None)
+        _trail(ctx, f"{phase} review {attempt}: "
+                    + ("PASSED" if verdict.get("pass") else
+                       f"{len(verdict.get('issues') or [])} issue(s)"))
         if verdict.get("pass"):
             return
         issues = verdict.get("issues", [])
@@ -6219,6 +6244,7 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
         if attempt >= MAX_REVIEW_ITERATIONS:
             break
         proposals = stage_critique(ctx, phase, issues, log)
+        _trail(ctx, f"{phase} rebuild {attempt} (critique, then a builder)")
         outcome = run_builder(agent_name, ctx, phase, critique=proposals,
                               log=log, max_steps=budget)
         budget -= outcome.steps_used
@@ -6227,6 +6253,8 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
             _prefetch_materials_plan(ctx)
 
     # ── budget exhausted — escalate to the user ───────────────────────────
+    _trail(ctx, f"{phase} review loop ended unpassed: "
+                + (_clip(reason, 160) if reason else "review budget spent"))
     choice = _escalate_cap(phase, issues, reason)
     low = choice.lower()
     if low in {"accept", "keep", "ok", "yes", ""}:
@@ -6533,6 +6561,11 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
                 f"{a.failures} failure(s){note}")
             if a.final_error:
                 lines.append(f"       last error: {a.final_error.splitlines()[0][:120]}")
+
+    if ctx.trail:
+        lines.append("")
+        lines.append("loop trail (run clock, decision):")
+        lines.extend(f"  {t}" for t in ctx.trail)
 
     # What the run SPENT, per agent. The step/script/failure counts above say
     # how much work happened; they say nothing about what it cost, and cost is
