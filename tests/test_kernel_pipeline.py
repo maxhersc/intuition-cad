@@ -33,6 +33,8 @@ import design_checks  # noqa: E402
 import fusion_actions  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-pipeline-"))
 # The review renders go where the sheet builder reads them. Pointed at a
@@ -259,7 +261,7 @@ check("the build ended `done`: two steps on the log, one script refused",
 # ═════════════════════════════════════════════════════════════════════════════
 section("Materials: one call, and the build is not read as a stall")
 
-outcome, ctx = drive("materialsAgent", "materials", MUG_PLAN, [
+outcome, ctx = drive("scriptBuilderAgent", "materials", MUG_PLAN, [
     {"tool": "run_script", "script": "ops.set_material(material='PETG')"},
     {"tool": "done", "summary": "PETG applied."}],
     materials_plan={"material": "PETG", "reason": "food safe"}, fresh=False)
@@ -275,7 +277,7 @@ check("applying a material is a step on the log",
       ctx.state["timeline"][-1]["entity_type"] == "MaterialFeature")
 check("the materials builder was sent the kernel sheet",
       "ops.set_material" in PROMPTS[0] and "materialLibraries" not in PROMPTS[0])
-outcome, ctx = drive("materialsAgent", "materials", MUG_PLAN, [
+outcome, ctx = drive("scriptBuilderAgent", "materials", MUG_PLAN, [
     {"tool": "run_script", "script": "ops.set_material(material='Unobtainium')"},
     {"tool": "done", "summary": "could not apply it"}], fresh=False)
 check("a material the kernel does not know is refused with the ones it does",

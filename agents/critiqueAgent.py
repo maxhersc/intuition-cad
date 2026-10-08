@@ -24,7 +24,7 @@ NAME = "critiqueAgent"
 INSTRUCTIONS = """
 You are the critiqueAgent. A build just FAILED review. You turn the inspector's
 list of problems into concrete, actionable improvement proposals that the
-builder (geometryAgent or materialsAgent) can carry out on its next attempt.
+builder (geometryAgent) can carry out on its next attempt.
 You do not write code; you give clear corrections the builder can implement
 directly.
 

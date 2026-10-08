@@ -56,7 +56,7 @@ struct ReducerTests {
         let names = try #require(design.currentRun).stages.map(\.name)
         #expect(names == ["Research", "Requirements", "Design", "Design check", "Redesign",
                           "Design check", "Build", "Inspect", "Critique", "Rebuild", "Inspect",
-                          "Material", "Finish", "Inspect finish"])
+                          "Material", "Finish"])
     }
 
     @Test func theSpecNamesTheDesignAndSummarisesItsSize() throws {

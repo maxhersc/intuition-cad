@@ -47,8 +47,7 @@ leadAgent (the user's point of contact: replies, notes, lookups, and ONE run
   → geometryAgent       plan → Fusion build     [run_script loop]  ← CODE model
   → GEOMETRY REVIEW LOOP  analysisAgent → critiqueAgent → rebuild
   → materialsPlanningAgent  spec → material      [may pause]
-  → materialsAgent      material → Fusion build [run_script loop]  ← CODE model
-  → MATERIALS REVIEW LOOP  analysisAgent → critiqueAgent → rebuild
+  → one fixed script gives the bodies that material   [no agent, no review loop]
   → finishDesign
 ```
 
@@ -75,7 +74,7 @@ well-formed when present — `issues` above all, which is read straight into
 If you add a field to an agent's protocol, give it a type in one of those two
 dicts.
 
-- Builders (`geometryAgent`, `materialsAgent`): `run_script` / `get_state` /
+- Builder (`geometryAgent`): `run_script` / `get_state` /
   `lookup_api` / `done` / `pause`. `geometryAgent` additionally has
   **`run_action`** (perform one catalogued operation, filling its slots — the
   better path for the operations it covers), **`run_actions`** (several of
@@ -176,8 +175,12 @@ the harness supplies it.
   photograph has no scale in it. The harness enforces it rather than trusting
   it — a fact citing the photo with a `value_mm` comes back UNSUPPORTED.
 - **Separation of concerns is deliberate.** `geometryAgent` is told *not* to
-  apply materials; `materialsAgent` is told *not* to change geometry. Keeping
-  each agent's job narrow keeps its context small and focused — don't merge them.
+  apply materials. **There is ONE agent for materials, `materialsPlanningAgent`,
+  and it only decides.** A second agent used to write the script that applied
+  the choice; once the choice was made that job had no judgement in it (look a
+  name up, assign it, read it back), and it cost eleven turns on one logged
+  run. A fixed script does it now (`pipeline.stage_materials`), and a material
+  that cannot be applied is reported and the design keeps what it has.
 - **The harness owns the iteration cap, and owns knowing when to give up.**
   `analysisAgent` judges honestly and `critiqueAgent` proposes fixes without
   counting attempts; `pipeline.py` stops the loop and escalates to the user.
@@ -206,7 +209,7 @@ the harness supplies it.
   two that is right. With no terminal case at all, flailing was the only
   behaviour the prompt described, and 7 of 18 logged builds spent every
   remaining step on one operation that could not be made to work. Rule 10
-  (`materialsAgent` rule 5) is the exit: build everything else first, try the
+  is the exit: build everything else first, try the
   failing operation one *different* way, then call `done` **naming** what beat
   it. Do not delete rule 7's fillet ladder to "simplify" this — reducing the
   radius and selecting fewer edges is the documented correct response, and rule

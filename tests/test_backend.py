@@ -25,6 +25,8 @@ import fusion_actions
 import kernel_client
 import llm
 import pipeline
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 
@@ -381,15 +383,15 @@ finally:
 section("The pipeline's own call sites")
 
 geometry = agents.AGENTS["geometryAgent"]
-materials = agents.AGENTS["materialsAgent"]
+materials = agents.AGENTS["scriptBuilderAgent"]
 check("on Fusion the builders get the Fusion sheet",
       pipeline._instructions("geometryAgent") is geometry.INSTRUCTIONS
-      and pipeline._instructions("materialsAgent") is materials.INSTRUCTIONS)
+      and pipeline._instructions("scriptBuilderAgent") is materials.INSTRUCTIONS)
 with on_kernel():
     check("on the kernel the geometry builder gets the kernel sheet",
           pipeline._instructions("geometryAgent") is geometry.KERNEL_INSTRUCTIONS)
     check("and so does the materials builder",
-          pipeline._instructions("materialsAgent") is materials.KERNEL_INSTRUCTIONS)
+          pipeline._instructions("scriptBuilderAgent") is materials.KERNEL_INSTRUCTIONS)
     planning = agents.AGENTS["materialsPlanningAgent"]
     check("the materials planner picks from the kernel's materials",
           pipeline._instructions("materialsPlanningAgent")
@@ -425,7 +427,7 @@ with on_kernel():
               "round_loop", "cap_face", "flat_faces", "pick_edges",
               "one_solid", "Part", "math", "App")))
     for agent, module in (("geometryAgent", geometry),
-                          ("materialsAgent", materials)):
+                          ("scriptBuilderAgent", materials)):
         allowed = set(pipeline.AGENT_TOOL_SPECS[agent])
         named = {word for word in allowed
                  if f'"tool": "{word}"' in module.KERNEL_INSTRUCTIONS}

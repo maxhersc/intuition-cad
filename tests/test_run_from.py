@@ -63,7 +63,6 @@ DECISIONS = {
     "critiqueAgent": [{"thought": "x", "tool": "proposals", "proposals": ["x"]}],
     "materialsPlanningAgent": [{"thought": "m", "tool": "materials_plan",
                                 "material": "PETG", "process": "3d_print"}],
-    "materialsAgent": [{"thought": "d", "tool": "done", "summary": "ok"}],
 }
 CURSOR = {k: 0 for k in DECISIONS}
 PROMPTS: dict[str, list[str]] = {}
@@ -203,7 +202,8 @@ check("the new plan was GATED before the build",
       and CALLS.index("designReviewAgent") < CALLS.index("geometryAgent"))
 check("the build ran in a fresh document", fresh_document_sent())
 check("the materials chosen before were re-applied, not re-chosen",
-      "materialsPlanningAgent" not in CALLS and "materialsAgent" in CALLS)
+      "materialsPlanningAgent" not in CALLS
+      and any("PETG" in s and "bodies" in s for s in SCRIPTS))
 check("the session holds the new plan", sess.plan["parameters"][0]["value_mm"] == 115)
 check("  and the gate's record moved with it", sess.gated != gated_before
       and sess.gated == pipeline._plan_substance(sess.plan))

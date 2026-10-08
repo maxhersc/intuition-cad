@@ -40,18 +40,9 @@ PIPELINE — exact flow as drawn
               │               └─ Y ─► materialsPlanningAgent
               │
               └─ Y ─► materialsPlanningAgent
-        → materialsAgent
-        → fusionBridge → fusion360Model → screenshotCapture
-        → analysisAgent  [pass? y/n]
-              │
-              ├─ N ─► MATERIALS REVIEW LOOP
-              │         critiqueAgent → improvementProposals → iterate
-              │         → fusionBridge → screenshotCapture
-              │         → analysisAgent [pass? y/n]
-              │               ├─ N ─► back to critiqueAgent
-              │               └─ Y ─► finishDesign
-              │
-              └─ Y ─► finishDesign
+        → one fixed script gives the bodies that material (no agent; the
+          library's nearest name is used if the exact one is missing)
+        → finishDesign
         → back to the user
 
 Any agent can pause the process to query the user; the question is shown to
@@ -68,7 +59,6 @@ from . import (
     analysisAgent,
     critiqueAgent,
     materialsPlanningAgent,
-    materialsAgent,
 )
 
 # name → module, in pipeline order
@@ -82,7 +72,6 @@ AGENTS = {
     analysisAgent.NAME: analysisAgent,
     critiqueAgent.NAME: critiqueAgent,
     materialsPlanningAgent.NAME: materialsPlanningAgent,
-    materialsAgent.NAME: materialsAgent,
 }
 
 # name → INSTRUCTIONS string, for quick lookup when dispatching

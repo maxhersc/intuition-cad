@@ -419,7 +419,6 @@ section("a rejection carries the answer; the method is taught BEFORE the plan")
 # Rejecting a plan teaches only after the fact, at a planner call a round. The
 # same arithmetic that rejects a cavity can write one that fits, so the finding
 # hands it back; and the order of the decisions is stated in the knowledge.
-import math
 import re
 
 import agents.design_knowledge as knowledge

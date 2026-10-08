@@ -1121,6 +1121,8 @@ check("the builder view states units for every mm slot",
 
 section("focused catalog + recipe trim")
 import pipeline  # noqa: E402  (after the catalog checks, same as design_checks)
+from _harness import install_script_builder  # noqa: E402
+install_script_builder()  # a test-only builder that writes run_script
 
 ALL_IDS = set(fusion_actions.ids())
 
@@ -1226,8 +1228,8 @@ check("the builder prompt stays small for any plan",
 mat_ctx = pipeline.PipelineContext(brief="x")
 mat_ctx.plan = {"steps": ["1. [shell_body] x"]}
 check("an agent with no catalog marker is returned unchanged",
-      pipeline._builder_instructions("materialsAgent", mat_ctx)
-      == pipeline._instructions("materialsAgent"))
+      pipeline._builder_instructions("scriptBuilderAgent", mat_ctx)
+      == pipeline._instructions("scriptBuilderAgent"))
 
 # ── the CALL SITE, which every check above passes without ───────────────────
 # Reverting `run_builder` to plain `_instructions(agent_name)` leaves every
@@ -1356,7 +1358,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
         ctx.materials_plan = {"material": "PLA Plastic",
                               "process": "3d_print", "rationale": "printed"}
         ctx.refresh_state()
-        phase = "materials" if agent == "materialsAgent" else "geometry"
+        phase = "materials" if agent == "scriptBuilderAgent" else "geometry"
         out = pipeline.run_builder(
             agent, ctx, phase, None,
             lambda *a: LOGGED.append(a), max_steps=max_steps)
@@ -1524,7 +1526,7 @@ _ESCAPED_STEP = {
                "\\nprint(body.name)"),
 }
 _esc_out, _esc_scripts, _ = _drive([_ESCAPED_STEP, _DONE],
-                                  agent="materialsAgent")
+                                  agent="scriptBuilderAgent")
 check("the builder's escaped script reaches Fusion repaired, not rejected",
       _esc_out.ended == "done" and len(_esc_scripts) == 1,
       f"ended={_esc_out.ended}, {len(_esc_scripts)} script(s) sent")
@@ -1539,7 +1541,7 @@ _INDENTED_STEP = {
                "  print(body.name)\n"),
 }
 _ind_out, _ind_scripts, _ = _drive([_INDENTED_STEP, _DONE],
-                                  agent="materialsAgent")
+                                  agent="scriptBuilderAgent")
 check("so does one indented from its second line on",
       _ind_out.ended == "done" and len(_ind_scripts) == 1,
       f"ended={_ind_out.ended}, {len(_ind_scripts)} script(s) sent")
@@ -1549,7 +1551,7 @@ check("so does one indented from its second line on",
 # become the silent rewrite it is careful not to be.
 _BROKEN_STEP = {"tool": "run_script", "script": "if True\n    print(1)\n"}
 _brk_out, _brk_scripts, _ = _drive([_BROKEN_STEP, _DONE],
-                                  agent="materialsAgent")
+                                  agent="scriptBuilderAgent")
 check("a genuinely broken script is still never sent",
       len(_brk_scripts) == 0, f"{len(_brk_scripts)} script(s) sent")
 

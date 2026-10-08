@@ -322,7 +322,6 @@ DECISIONS = {
     "critiqueAgent": [{"thought": "x", "tool": "proposals", "proposals": ["x"]}],
     "materialsPlanningAgent": [{"thought": "m", "tool": "materials_plan",
                                 "material": "PLA", "process": "3d_print"}],
-    "materialsAgent": [{"thought": "d", "tool": "done", "summary": "ok"}],
 }
 CURSOR = {k: 0 for k in DECISIONS}
 PROMPTS: dict[str, list[str]] = {}

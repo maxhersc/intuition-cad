@@ -32,6 +32,31 @@ if not os.environ.get("AI_CAD_LOG_DIR"):
     os.environ["AI_CAD_LOG_DIR"] = _log_dir
     atexit.register(shutil.rmtree, _log_dir, ignore_errors=True)
 
+def install_script_builder() -> str:
+    """Register the test-only script-writing builder and return its name.
+
+    See `_script_builder`. Idempotent. Called by the modules that drive
+    `run_builder` down its `run_script` path; the registry is untouched for
+    every other test, so `test_contracts` still sees only the shipped agents.
+    """
+    import agents
+    import pipeline
+    import _script_builder as module
+
+    agents.AGENTS[module.NAME] = module
+    agents.INSTRUCTIONS[module.NAME] = module.INSTRUCTIONS
+    pipeline.AGENT_TOOL_SPECS[module.NAME] = {
+        "run_script": {"script": str},
+        "get_state":  {},
+        "lookup_api": {"query": str},
+        "done":       {},
+        "pause":      {"question": str},
+    }
+    pipeline.AGENT_OPTIONAL_FIELDS[module.NAME] = {"done": {"summary": str}}
+    pipeline.BUILDER_AGENTS.add(module.NAME)
+    return module.NAME
+
+
 _failures: list[str] = []
 _total = 0
 
