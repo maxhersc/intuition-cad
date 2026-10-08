@@ -1770,6 +1770,69 @@ check("a new document is empty and carries its name",
       and state["design_name"] == "Second", state)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("A pocket over a hole is not cutting air; one off the edge still is")
+# 20261008_144235: a Raspberry Pi 5 case drilled a 2.8 mm hole in each 5 mm
+# boss and then added a 3.5 mm counterbore on top. The pocket removed 13.9 mm3
+# of the 38.5 mm3 cylinder it describes (36%) — exactly the ring the hole had
+# left — and the guard called it "cutting air", refused a correct part, and the
+# rest of that batch (lid, port slot, fillets) never ran. The guard is for a
+# pocket that hangs off the FACE; whether it does is a question about where it
+# stands, not about how much it removed.
+fresh()
+ok("ops.extrude_rectangle(body_name='Boss', length_mm=5, width_mm=5, "
+   "height_mm=5, center_x_mm=0, center_y_mm=0, base_z_mm=2.5)")
+ok("ops.hole(body_name='Boss', center_x_mm=0, center_y_mm=0, dia_mm=2.8)")
+reply = ok("ops.face_pocket(body_name='Boss', face='top', center_x_mm=0, "
+           "center_y_mm=0, center_z_mm=7.5, length_mm=3.5, depth_mm=4, "
+           "shape='round')")
+check("a counterbore over an existing hole is accepted",
+      reply["status"] == "success", reply.get("error"))
+check("  ...and it removed the ring the hole left, not the whole cylinder",
+      "removed 13.9 mm3 of an expected 38.5 mm3 (36%)" in reply["stdout"],
+      reply["stdout"])
+check("  ...and says why the shortfall is not a fault",
+      "already empty" in reply["stdout"], reply["stdout"])
+check("a rectangular pocket over a hole is accepted too", ok(
+    "ops.face_pocket(body_name='Boss', face='top', center_x_mm=0, "
+    "center_y_mm=0, center_z_mm=7.5, length_mm=4.4, width_mm=4.4, "
+    "depth_mm=1)")["status"] == "success")
+fresh()
+ok("ops.extrude_rectangle(body_name='Boss', length_mm=5, width_mm=5, "
+   "height_mm=5, center_x_mm=0, center_y_mm=0, base_z_mm=2.5)")
+ok("ops.hole(body_name='Boss', center_x_mm=0, center_y_mm=0, dia_mm=2.8)")
+check("a pocket hanging off the edge of a face WITH a hole is still refused",
+      "cutting air" in refused(
+          "ops.face_pocket(body_name='Boss', face='top', center_x_mm=2.0, "
+          "center_y_mm=0, center_z_mm=7.5, length_mm=3.5, depth_mm=4, "
+          "shape='round')"))
+fresh()
+ok("ops.extrude_rectangle(body_name='Blk2', length_mm=60, width_mm=40, "
+   "height_mm=20, center_x_mm=0, center_y_mm=0, base_z_mm=0)")
+check("...and so is one off the edge of a plain face",
+      "cutting air" in refused(
+          "ops.face_pocket(body_name='Blk2', face='top', center_x_mm=34, "
+          "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=20, "
+          "depth_mm=3)"))
+
+section("A polygon is placed where the plan says")
+# The same run asked `extrude_polygon` for octagonal bosses at (38, 23.5),
+# z 2.5, was told the action has no centre or base slots, and fell back to
+# square blocks under their own body names.
+fresh()
+reply = ok("ops.extrude_polygon(body_name='Oct', sides=8, across_mm=5, "
+           "height_mm=5, center_x_mm=38, center_y_mm=23.5, base_z_mm=2.5)")
+oct_ = body(reply["state"], "Oct")
+bb = oct_["bounding_box_mm"]
+check("an octagon stands at its centre", abs((bb["min"][0] + bb["max"][0]) / 2
+      - 38) < 0.01 and abs((bb["min"][1] + bb["max"][1]) / 2 - 23.5) < 0.01, bb)
+check("  ...from its base height", bb["min"][2] == 2.5 and bb["max"][2] == 7.5, bb)
+reply = ok("ops.extrude_polygon(body_name='Hex0', sides=6, across_mm=20, "
+           "height_mm=10)")
+bb0 = body(reply["state"], "Hex0")["bounding_box_mm"]
+check("left out, the placement is the old one: origin, z=0",
+      bb0["min"][2] == 0.0 and abs(bb0["min"][0] + bb0["max"][0]) < 0.01, bb0)
+fresh()
+
 section("Pictures, meshes and files")
 
 fresh()
@@ -1910,4 +1973,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=325))
+raise SystemExit(report(min_checks=340))

@@ -2076,7 +2076,8 @@ if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
                      "wrong size. Round the vertical corners afterwards with "
                      "`fillet_edges`.",
         expect="one new solid body whose volume equals the polygon's own area "
-               "times the height, standing z=0..height_mm",
+               "times the height, standing base_z_mm..base_z_mm+height_mm "
+               "(z=0.. when base_z_mm is left out)",
         tags=("body",),
         slots=(
             Slot("body_name", "name", "name to give the new body"),
@@ -2097,6 +2098,18 @@ if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
             Slot("rotate_deg", "deg",
                  "turn the polygon about Z; 0 puts a vertex on +X",
                  required=False, default=0.0),
+            # Placement, the same three slots extrude_ellipse has. Without
+            # them a polygon could only stand at the origin from z=0, and a
+            # builder placing a boss at (38, 23.5) at z=2.5 — which is what a
+            # plan says — sent these names anyway, was refused, and fell back to
+            # a SQUARE block under its own body name (20261008_144235).
+            Slot("center_x_mm", "coord", "centre of the polygon, X",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord", "centre of the polygon, Y",
+                 required=False, default=0.0),
+            Slot("base_z_mm", "coord",
+                 "height the BOTTOM of the body sits at", required=False,
+                 default=0.0),
         ),
         template='''\
 import math
@@ -2122,9 +2135,15 @@ if {measured_across} == "flats":
 else:
     R = across / 2.0
 start = math.radians({rotate_deg})
-pts = [(R * math.cos(start + 2.0 * math.pi * k / n),
-        R * math.sin(start + 2.0 * math.pi * k / n)) for k in range(n)]
-sk = root.sketches.add(root.xYConstructionPlane)
+cx, cy = {center_x_mm}, {center_y_mm}
+pts = [(cx + R * math.cos(start + 2.0 * math.pi * k / n),
+        cy + R * math.sin(start + 2.0 * math.pi * k / n)) for k in range(n)]
+if {base_z_mm}:
+    _pin = root.constructionPlanes.createInput()
+    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
+    sk = root.sketches.add(root.constructionPlanes.add(_pin))
+else:
+    sk = root.sketches.add(root.xYConstructionPlane)
 # poly() chains AND closes: an open loop leaves profiles.count at 0 and the
 # extrude dies on "Bad index parameter", naming neither the sketch nor the gap.
 poly(sk, pts)
@@ -2153,6 +2172,22 @@ if abs(built - expected) > 0.005 * expected:
         f"{{2 * R:.2f}} mm across corners by {height_mm} mm tall is "
         f"{{expected:.1f}} mm3. The profile is not the polygon that was asked "
         f"for — check sides and measured_across")
+_bb = body.boundingBox
+_z_lo, _z_hi = _bb.minPoint.z * 10.0, _bb.maxPoint.z * 10.0
+_mid_x = (_bb.minPoint.x + _bb.maxPoint.x) * 5.0
+_mid_y = (_bb.minPoint.y + _bb.maxPoint.y) * 5.0
+if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+    raise ValueError(
+        f"{body_name} was asked to stand z {base_z_mm}.."
+        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+        f"{{_z_hi:.1f}} mm")
+# A polygon's bounding box is symmetric only for an even count of sides on the
+# axes, so this compares the CENTRE of the box with a tolerance of one
+# circumradius rather than demanding equality.
+if abs(_mid_x - cx) > R or abs(_mid_y - cy) > R:
+    raise ValueError(
+        f"{body_name} was asked to be centred at ({{cx}}, {{cy}}) mm and its box "
+        f"is centred at ({{_mid_x:.1f}}, {{_mid_y:.1f}}) mm")
 ''',
     ),
     Action(
@@ -6484,7 +6519,37 @@ if root.bRepBodies.count != bodies_before:
         f"the body count went {{bodies_before}} -> {{root.bRepBodies.count}}: "
         f"the cut severed {body_name} into pieces. The pocket is deeper than "
         f"the material behind it")
-if not _through and removed < 0.6 * expected:
+# WHERE THE POCKET STANDS says whether it hangs off the face; how much it
+# removed does not. A counterbore over a hole removes only the RING the hole
+# left (a 3.5 mm pocket over a 2.8 mm hole is 36% of the cylinder it
+# describes), and testing the volume alone refused that correct pocket and the
+# rest of its batch (20261008_144235). So the shortfall counts only when the
+# pocket's outline is NOT inside the picked face's extent. The face's bounding
+# box is a superset of its outline, so on a face that is not a plain
+# rectangle this can miss a pocket off a concave corner but can never refuse a
+# good one. Unreadable -> treated as off the face, which keeps the old test.
+_on_face = False
+try:
+    (_ux, _uy, _uz), (_vx, _vy, _vz) = _axes[{face}]
+    _iu = max(range(3), key=lambda i: abs((_ux, _uy, _uz)[i]))
+    _iv = max(range(3), key=lambda i: abs((_vx, _vy, _vz)[i]))
+    _bb = face_obj.boundingBox
+    _lo = (_bb.minPoint.x * 10.0, _bb.minPoint.y * 10.0, _bb.minPoint.z * 10.0)
+    _hi = (_bb.maxPoint.x * 10.0, _bb.maxPoint.y * 10.0, _bb.maxPoint.z * 10.0)
+    _ha = {length_mm} / 2.0
+    _hb = _ha if shape == "round" else _w / 2.0
+    _c = (cx, cy, cz)
+    _on_face = (_c[_iu] - _ha >= _lo[_iu] - 0.05
+                and _c[_iu] + _ha <= _hi[_iu] + 0.05
+                and _c[_iv] - _hb >= _lo[_iv] - 0.05
+                and _c[_iv] + _hb <= _hi[_iv] + 0.05)
+except Exception:
+    _on_face = False
+if not _through and removed < 0.6 * expected and _on_face:
+    print(f"the pocket lies wholly on the {face} face; the rest of the "
+          f"cylinder or box it describes was already empty (a hole or pocket "
+          f"cut earlier)")
+if not _through and removed < 0.6 * expected and not _on_face:
     raise ValueError(
         f"the pocket removed only {{removed:.1f}} mm3 of the {{expected:.1f}} "
         f"it describes, so most of it is cutting air — it hangs off the edge "

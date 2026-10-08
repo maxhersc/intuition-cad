@@ -1138,8 +1138,10 @@ def extrude_outline(body_name, outline_mm, height_mm, corner_r_mm=0.0,
 
 
 def extrude_polygon(body_name, sides, across_mm, height_mm,
-                    measured_across="flats", rotate_deg=0.0):
-    """A regular polygon prism."""
+                    measured_across="flats", rotate_deg=0.0,
+                    center_x_mm=0.0, center_y_mm=0.0, base_z_mm=0.0):
+    """A regular polygon prism, centred at (center_x_mm, center_y_mm) and
+    standing from base_z_mm."""
     n = int(sides)
     if n < 3 or n > 24:
         raise KernelError(
@@ -1155,10 +1157,11 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
     radius = ((across_mm / 2.0) / math.cos(math.pi / n)
               if measured_across == "flats" else across_mm / 2.0)
     start = math.radians(rotate_deg)
-    pts = [(radius * math.cos(start + 2.0 * math.pi * k / n),
-            radius * math.sin(start + 2.0 * math.pi * k / n))
+    cx, cy, z = float(center_x_mm), float(center_y_mm), float(base_z_mm)
+    pts = [(cx + radius * math.cos(start + 2.0 * math.pi * k / n),
+            cy + radius * math.sin(start + 2.0 * math.pi * k / n))
            for k in range(n)]
-    solid = _need_solid(helpers.face_xy(pts, 0.0, "extrude_polygon").extrude(
+    solid = _need_solid(helpers.face_xy(pts, z, "extrude_polygon").extrude(
         V(0, 0, height_mm)), "the extrude")
     built = solid.Volume
     area = (n / 2.0) * radius * radius * math.sin(2.0 * math.pi / n)
@@ -1172,6 +1175,7 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
             f"{body_name} came out {built:.1f} mm3 where a {n}-gon "
             f"{2 * radius:.2f} mm across corners by {height_mm} mm tall is "
             f"{want:.1f} mm3")
+    _stand_check(body_name, solid, z, z + height_mm)
     model.add_body(body_name, solid)
     model.log("ExtrudeFeature", body=body_name)
 
@@ -1316,6 +1320,34 @@ _FACE_AXES = {"top": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
               "right": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))}
 
 
+def _footprint_on_face(face_obj, centre, normal, shape, length_mm, width_mm,
+                       corner_r_mm, face):
+    """True when the pocket's outline lies inside the face's OUTER boundary.
+
+    The face is taken with its inner loops filled (`Part.Face(OuterWire)`), so
+    a hole in it does not count as being off it. Cannot tell -> False, which
+    keeps the strict volume test: an unreadable geometry must not be what
+    switches a guard off.
+    """
+    try:
+        if shape == "round":
+            outline = Part.Face(Part.Wire([Part.makeCircle(
+                length_mm / 2.0, centre, normal)]))
+        else:
+            u, v = (V(*a) for a in _FACE_AXES[face])
+            ha, hb = length_mm / 2.0, width_mm / 2.0
+            corners = [(-ha, -hb), (ha, -hb), (ha, hb), (-ha, hb)]
+            loop = (helpers.round_loop(corners, float(corner_r_mm),
+                                       "face_pocket")
+                    if corner_r_mm else corners)
+            outline = Part.Face(helpers.outline_wire(
+                loop, lambda a, b: centre + u * a + v * b, "face_pocket"))
+        filled = Part.Face(face_obj.OuterWire)
+        return filled.common(outline).Area >= 0.99 * outline.Area
+    except Exception:  # noqa: BLE001 — see the docstring
+        return False
+
+
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
                 corner_r_mm=0.0, through="no"):
@@ -1377,9 +1409,22 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
     shells_before = len(solid.Shells)
     result = _need_solid(helpers.one_solid(solid.cut(tool)), "the pocket")
     removed, want = before - result.Volume, area * depth_mm
+    # WHERE THE POCKET STANDS, not how much it removed, is what says whether it
+    # hangs off the face. A counterbore over a hole removes only the RING the
+    # hole left (a 3.5 mm pocket over a 2.8 mm hole is 36% of the cylinder it
+    # describes), and the old test read that as "cutting air" and refused a
+    # correct part (20261008_144235). The face's OUTER boundary, with its inner
+    # loops (holes) filled in, is what a pocket must stay inside; the volume
+    # shortfall only means something once it has not.
+    on_face = _footprint_on_face(face_obj, centre, normal, shape, length_mm,
+                                 width_mm, corner_r_mm, face)
     print(f"{face} pocket in {body_name}: removed {removed:.1f} mm3 of an "
           f"expected {want:.1f} mm3 ({100.0 * removed / want:.0f}%), "
           f"volume {before:.1f} -> {result.Volume:.1f} mm3")
+    if removed < 0.6 * want and on_face:
+        print(f"the pocket lies wholly on the {face} face; the rest of the "
+              f"cylinder or box it describes was already empty (a hole or "
+              f"pocket cut earlier)")
     if removed <= 1e-6:
         raise KernelError(
             f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
@@ -1417,7 +1462,7 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
         raise KernelError(
             f"the cut severed {body_name!r} into {len(result.Solids)} "
             f"pieces. The pocket is deeper than the material behind it")
-    if not is_through and removed < 0.6 * want:
+    if not is_through and removed < 0.6 * want and not on_face:
         raise KernelError(
             f"the pocket removed only {removed:.1f} mm3 of the {want:.1f} it "
             f"describes, so most of it is cutting air — it hangs off the "
