@@ -554,9 +554,14 @@ HOW PARTS ARE HELD TOGETHER — PICK ONE AND SIZE IT
                      body it is two [groove] rings; on a RECTANGULAR box it is
                      a lip standing down from the lid, inset inside the box's
                      opening by the clearance per side — [groove] turns a
-                     ring about Z and cannot follow a square edge.
+                     ring about Z and cannot follow a square edge, and
+                     [enclosure] with closure lip builds the box, the lid and
+                     that lip in one step.
     Screw boss       a pillar with a pilot hole, for a real fastener. Boss
-                     outer Ø = 2-2.5 x the screw, wall >= the part's own.
+                     outer Ø = 2-2.5 x the screw, wall >= the part's own. A
+                     lid screwed to a box is [enclosure] with closure
+                     screws: a boss in each inside corner, its pilot under a
+                     clearance hole through the lid.
     Slot             the join that can be ADJUSTED after it is made. Width is
                      the fastener's clearance diameter; length is the travel.
 Two or more locators stop a part rotating; ONE pin is a pivot, not a fixing.
