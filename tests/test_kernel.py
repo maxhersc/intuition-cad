@@ -1405,6 +1405,102 @@ check("a part that does not exist cannot be unfiled",
           "ops.unfile_component(component_name='Nope')"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("An enclosure: base, lid on its rim, and how they are held")
+
+import fusion_actions  # noqa: E402
+
+_ENC = dict(length_mm=93.5, width_mm=65, height_mm=30, corner_r_mm=5)
+
+
+def _refuse_enclosure():
+    try:
+        enclosed("screws", length_mm=16, width_mm=16, height_mm=20,
+                 corner_r_mm=0, screw="M4")
+    except fusion_actions.ActionError as exc:
+        return str(exc)
+    return ""
+
+
+def enclosed(closure, **more):
+    """`[enclosure]` as the kernel runs it: the catalog's own expansion,
+    rendered on the kernel backend, one call per piece."""
+    saved = os.environ.get("AI_CAD_BACKEND")
+    os.environ["AI_CAD_BACKEND"] = "kernel"
+    try:
+        script = fusion_actions.render(fusion_actions.get("enclosure"),
+                                       {**_ENC, "closure": closure, **more})
+    finally:
+        if saved is None:
+            os.environ.pop("AI_CAD_BACKEND")
+        else:
+            os.environ["AI_CAD_BACKEND"] = saved
+    fresh()
+    return ok(script)
+
+
+PROBE = ("b, l = body('Base'), body('Lid')\n"
+         "print('overlap', round(b.common(l).Volume, 4))\n")
+for closure in ("plain", "lip", "screws"):
+    reply = enclosed(closure)
+    state = reply["state"]
+    base, lid = body(state, "Base"), body(state, "Lid")
+    check(f"{closure}: it builds, as exactly a base and a lid",
+          reply["status"] == "success" and names(state) == ["Base", "Lid"],
+          names(state))
+    check(f"{closure}: the base is 93.5 x 65 x 28, hollow and open at the top",
+          base["bounding_box_mm"] == {"min": [-46.75, -32.5, 0.0],
+                                      "max": [46.75, 32.5, 28.0]}
+          and base["top_opening_mm2"] > 5000, base)
+    check(f"{closure}: the lid's top is the closed box's 30",
+          lid["bounding_box_mm"]["max"][2] == 30.0, lid["bounding_box_mm"])
+    check(f"{closure}: the lid and base share no volume",
+          "overlap 0.0" in run(PROBE)["stdout"])
+state = enclosed("plain")["state"]
+check("plain: the lid's underside is the base's rim",
+      body(state, "Lid")["bounding_box_mm"]["min"][2] == 28.0)
+
+state = enclosed("lip")["state"]
+check("lip: the lid reaches 1.5 below the rim, into the box",
+      body(state, "Lid")["bounding_box_mm"]["min"][2] == 26.5,
+      body(state, "Lid")["bounding_box_mm"])
+gap = run("lip = body('Lid').common(Part.makeBox(200, 200, 28, "
+          "V(-100, -100, 0)))\n"
+          "print('gap', round(lip.distToShape(body('Base'))[0], 3))")
+check("lip: the lip clears the wall by the 0.2 clearance",
+      "gap 0.2" in gap["stdout"], gap["stdout"])
+
+reply = enclosed("screws")
+state = reply["state"]
+check("screws: the lid has four holes through it and the base none",
+      body(state, "Lid")["through_holes"] == 4
+      and body(state, "Base")["through_holes"] == 0, state["bodies"])
+_k = fusion_actions.enclosure_layout(
+    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
+     **_ENC, "closure": "screws"})
+probe = PROBE
+for x, y in _k["bosses"]:
+    probe += (
+        f"core = Part.makeCylinder(0.5, 1, V({x}, {y}, 27))\n"
+        f"ring = Part.makeCylinder({_k['boss_dia'] / 2 - 0.3}, 1, "
+        f"V({x}, {y}, 25)).cut(Part.makeCylinder({_k['pilot'] / 2 + 0.3}, 1, "
+        f"V({x}, {y}, 25)))\n"
+        f"over = Part.makeCylinder(0.5, 1, V({x}, {y}, 28.5))\n"
+        f"print('pilot', round(b.common(core).Volume, 4), "
+        f"'boss', round(b.common(ring).Volume / ring.Volume, 3), "
+        f"'lid', round(l.common(over).Volume, 4))\n")
+said = run(probe)["stdout"]
+check("screws: each pilot is open, ringed by solid boss, under a lid hole",
+      said.count("pilot 0.0 boss 1.0 lid 0.0") == 4, said)
+
+reply = enclosed("plain")
+hinged_box = ok("ops.hinge(base_body='Base', lid_body='Lid', edge='max_y', "
+                "pin_dia_mm=4)")
+check("a plain enclosure takes a [hinge] as it stands",
+      hinged_box["status"] == "success"
+      and "HingePin" in names(hinged_box["state"]), names(hinged_box["state"]))
+check("an enclosure too small for its bosses is refused before it is sent",
+      "do not fit" in _refuse_enclosure(), _refuse_enclosure())
+
 section("A hinge: knuckles, one bore, a free pin")
 
 

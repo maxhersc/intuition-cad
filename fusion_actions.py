@@ -54,6 +54,7 @@ not merely one the catalog lacks.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -1604,6 +1605,163 @@ def _assembly_steps(frame: str, names: list, pairs: list,
                                       "joint_two": f"{b_} axle"}))
     return steps
 
+
+
+#: Per screw size: the pilot a self-tapping screw cuts its own thread in, and
+#: the clearance hole it passes through (ASSEMBLY_FIT: "a clearance hole for
+#: an M3 screw is Ø3.4, not Ø3").
+ENCLOSURE_SCREWS = {"M2": (1.6, 2.4), "M2.5": (2.0, 2.9),
+                    "M3": (2.5, 3.4), "M4": (3.3, 4.5)}
+
+
+def enclosure_layout(a: dict) -> dict:
+    """Every number `[enclosure]` builds, derived once from its slots.
+
+    THE PLANNER GOT THESE WRONG IN A DIFFERENT WAY EACH TIME. 21 of the 49
+    ledgered runs were boxes with lids — hinged boxes, Raspberry Pi cases, SD
+    card holders — and the gate's reviewer found the same handful of faults
+    in them, never the same one twice: the lid extruded from z=0 inside the
+    box it closes, a lid with no lip or a lip with no clearance, screw holes
+    placed inside the cavity with nothing to bite (20261008_181909's M3 holes
+    at x=41.75 over a cavity reaching 44.75), no bosses at all, holes in the
+    lid and the base that do not line up. That is `hinge`'s finding again —
+    arithmetic spread over fifteen steps — so it lives here once.
+
+    Raises ActionError, written for whoever filled the slots, when the box
+    cannot hold what it is asked to.
+    """
+    length, width = float(a["length_mm"]), float(a["width_mm"])
+    height, wall = float(a["height_mm"]), float(a["wall_mm"])
+    lid, r = float(a["lid_mm"]), float(a["corner_r_mm"])
+    cx, cy = float(a["center_x_mm"]), float(a["center_y_mm"])
+    closure = a["closure"]
+    short = min(length, width)
+    if a["base_body"] == a["lid_body"]:
+        raise ActionError(
+            f"the base and the lid are both {a['base_body']!r} — an "
+            f"enclosure is TWO parts")
+    if 2.0 * wall + 2.0 > short:
+        raise ActionError(
+            f"a {wall:g} mm wall leaves no room inside a {length:g} x "
+            f"{width:g} box: two walls and 2 mm of space need {2 * wall + 2:g}")
+    if r < 0 or r >= short / 2.0:
+        raise ActionError(
+            f"corner_r_mm {r:g} has to be 0 or more and under half the "
+            f"shorter side ({short / 2.0:g} mm)")
+    base_h = height - lid
+    depth = base_h - wall
+    if depth < 2.0:
+        raise ActionError(
+            f"a {height:g} mm box with a {lid:g} mm lid and a {wall:g} mm "
+            f"floor is {depth:g} mm deep inside — there is no cavity. "
+            f"height_mm is the CLOSED box, lid included")
+    out = {"base_h": base_h, "height": height, "cavity": (
+        length - 2 * wall, width - 2 * wall, depth), "bosses": [],
+        "closure": closure}
+    if closure == "lip":
+        c, lip = float(a["clearance_mm"]), float(a["lip_mm"])
+        if lip > depth - 1.0:
+            raise ActionError(
+                f"a {lip:g} mm lip does not fit a cavity {depth:g} mm deep")
+        outer = (length - 2 * (wall + c), width - 2 * (wall + c))
+        inner = (outer[0] - 2 * wall, outer[1] - 2 * wall)
+        if min(inner) < 2.0:
+            raise ActionError(
+                f"the lip ring leaves {min(inner):.1f} mm inside it — the box "
+                f"is too small for a lip on a {wall:g} mm wall")
+        r_out = round(max(r - wall - c, 0.0), 3)
+        out["lip"] = {"outer": tuple(round(v, 3) for v in outer),
+                      "inner": tuple(round(v, 3) for v in inner),
+                      "r_out": r_out, "r_in": round(max(r_out - wall, 0.0), 3),
+                      "depth": lip, "clearance": c}
+    elif closure == "screws":
+        pilot, clear = ENCLOSURE_SCREWS[a["screw"]]
+        nominal = float(a["screw"][1:])
+        boss = round(max(2.2 * nominal, pilot + 2.0 * wall), 1)
+        # ON THE CORNER'S DIAGONAL, half a boss into the walls. A boss placed
+        # by the flat walls alone sits inside the wall of a well-rounded
+        # corner; this one stands where the cavity's own corner is, so it
+        # bites both walls whatever the radius.
+        r_in = max(r - wall, 0.0)
+        surface = r - r_in / math.sqrt(2.0) if r > wall else wall
+        t = surface + boss / 4.0
+        if 2.0 * t + boss + 1.0 > short:
+            raise ActionError(
+                f"four Ø{boss:g} bosses do not fit a {length:g} x {width:g} "
+                f"box — use a smaller screw or a bigger box")
+        out.update(boss_dia=boss, pilot=pilot, clearance=clear,
+                   pilot_depth=round(min(depth - 1.0, 4.0 * nominal), 1),
+                   inset=round(t, 2), bosses=[
+                       (round(cx + sx * (length / 2.0 - t), 2),
+                        round(cy + sy * (width / 2.0 - t), 2))
+                       for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    return out
+
+
+def _expand_enclosure(a: dict) -> list:
+    """The base, the lid standing on it, and how the two are held together.
+
+    Built from catalog actions only, so each piece keeps the outcome guard it
+    was proved with: the shell must remove material, a boss must fuse into
+    the walls, a pilot must bite the boss and a lid hole must go through.
+    """
+    k = enclosure_layout(a)
+    base, lid = a["base_body"], a["lid_body"]
+    box = {"length_mm": a["length_mm"], "width_mm": a["width_mm"],
+           "corner_r_mm": a["corner_r_mm"], "center_x_mm": a["center_x_mm"],
+           "center_y_mm": a["center_y_mm"]}
+    wall = float(a["wall_mm"])
+    steps = [
+        ("extrude_rectangle", {"body_name": base, "height_mm": k["base_h"],
+                               "base_z_mm": 0.0, **box}),
+        ("shell_body", {"body_name": base, "wall_mm": wall,
+                        "open_face": "top"}),
+        ("extrude_rectangle", {"body_name": lid, "height_mm": a["lid_mm"],
+                               "base_z_mm": k["base_h"], **box}),
+    ]
+    if k["closure"] == "lip":
+        lip = k["lip"]
+        # The ring rises half a lid into the lid, so the join shares a volume
+        # and not only a face; the void runs a millimetre past both ends.
+        rise = lip["depth"] + float(a["lid_mm"]) / 2.0
+        ring, void = f"{lid}Lip", f"{lid}LipVoid"
+        centre = {"center_x_mm": a["center_x_mm"],
+                  "center_y_mm": a["center_y_mm"]}
+        steps += [
+            ("extrude_rectangle", {
+                "body_name": ring, "length_mm": lip["outer"][0],
+                "width_mm": lip["outer"][1], "height_mm": rise,
+                "corner_r_mm": lip["r_out"],
+                "base_z_mm": k["base_h"] - lip["depth"], **centre}),
+            ("extrude_rectangle", {
+                "body_name": void, "length_mm": lip["inner"][0],
+                "width_mm": lip["inner"][1], "height_mm": rise + 2.0,
+                "corner_r_mm": lip["r_in"],
+                "base_z_mm": k["base_h"] - lip["depth"] - 1.0, **centre}),
+            ("combine", {"target_body": ring, "tool_body": void,
+                         "operation": "cut"}),
+            ("combine", {"target_body": lid, "tool_body": ring,
+                         "operation": "join"}),
+        ]
+    elif k["closure"] == "screws":
+        for x, y in k["bosses"]:
+            steps.append(("rod", {
+                "body_name": base, "axis": "z", "start_x_mm": x,
+                "start_y_mm": y, "start_z_mm": wall - 0.5,
+                "length_mm": k["base_h"] - wall + 0.5,
+                "dia_mm": k["boss_dia"], "operation": "join"}))
+        for x, y in k["bosses"]:
+            steps.append(("rod", {
+                "body_name": base, "axis": "z", "start_x_mm": x,
+                "start_y_mm": y,
+                "start_z_mm": k["base_h"] - k["pilot_depth"],
+                "length_mm": k["pilot_depth"] + 1.0,
+                "dia_mm": k["pilot"], "operation": "cut"}))
+        for x, y in k["bosses"]:
+            steps.append(("hole", {"body_name": lid, "center_x_mm": x,
+                                   "center_y_mm": y,
+                                   "dia_mm": k["clearance"]}))
+    return steps
 
 
 def _expand_assemble_gears(a: dict) -> list:
@@ -5585,6 +5743,74 @@ else:
             f"the cut removed {{-moved:.1f}} mm3 — the rod does not pass through "
             f"{body_name} where it was stated")
 ''',
+    ),
+    Action(
+        id="enclosure",
+        purpose="A box and its lid as two parts: the base hollowed open at "
+                "the top, the lid standing on its rim, and how they are held "
+                "together.",
+        # 21 OF THE 49 LEDGERED RUNS WERE BOXES WITH LIDS, and the gate found
+        # the same faults in them a different way each time — see
+        # `enclosure_layout`. Composed from primitives it is ten to twenty
+        # steps of arithmetic; here it is one step whose pieces each keep the
+        # outcome guard they were proved with.
+        planner_note="THE BOX AND ITS LID IN ONE STEP — use it for any case, "
+                     "box or enclosure with a lid instead of composing one. "
+                     "It builds `base_body` hollowed open at the top and "
+                     "`lid_body` STANDING ON ITS RIM. height_mm is the CLOSED "
+                     "box, lid included: envelope_mm is length x width x "
+                     "height, and cavity_mm is (length - 2 wall) x (width - "
+                     "2 wall) x (height - lid - wall). closure `plain` adds "
+                     "nothing (for a [hinge] after it); `lip` hangs a "
+                     "locating ring under the lid; `screws` puts a boss with "
+                     "a pilot hole in each inside corner and a clearance hole "
+                     "through the lid above it — keep mounted parts clear of "
+                     "the corners. Then, BEFORE filing: port cutouts "
+                     "([face_pocket] through=yes on the base's sides), edge "
+                     "breaks, any [hinge]; then [make_component] the base "
+                     "(grounded) and the lid. access is +Z, and the lid is "
+                     "NOT listed under closed_by.",
+        expect="exactly two new bodies, the base and the lid; the base is "
+               "hollow and open at the top and the lid's underside is at the "
+               "base's rim; with screws, the lid gains four holes through it "
+               "and the base none",
+        tags=("body", "hollow", "vessel", "assembly", "join", "cut"),
+        slots=(
+            Slot("length_mm", "mm", "outside size along X"),
+            Slot("width_mm", "mm", "outside size along Y"),
+            Slot("height_mm", "mm", "outside height of the CLOSED box, lid "
+                 "included"),
+            Slot("closure", "enum", "how the lid is held: `plain` (none — "
+                 "for a [hinge]), `lip` (a locating ring under the lid) or "
+                 "`screws` (four corner bosses and lid holes)",
+                 choices=("plain", "lip", "screws")),
+            Slot("wall_mm", "mm", "wall and floor thickness, 2–3 for a "
+                 "printed enclosure", required=False, default=2.0),
+            Slot("lid_mm", "mm", "lid thickness", required=False,
+                 default=2.0),
+            Slot("corner_r_mm", "coord", "radius of the four vertical "
+                 "outside corners, R3–8 for an enclosure",
+                 required=False, default=3.0),
+            Slot("center_x_mm", "coord", "centre of the box in X",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord", "centre of the box in Y",
+                 required=False, default=0.0),
+            Slot("lip_mm", "mm", "lip only: how far the lip hangs into the "
+                 "box", required=False, default=1.5),
+            Slot("clearance_mm", "mm", "lip only: gap per SIDE between lip "
+                 "and wall — 0.2 slips in by hand", required=False,
+                 default=0.2),
+            Slot("screw", "enum", "screws only: the screw size",
+                 choices=tuple(ENCLOSURE_SCREWS), required=False,
+                 default="M3"),
+            Slot("base_body", "name", "name for the base", required=False,
+                 default="Base"),
+            Slot("lid_body", "name", "name for the lid", required=False,
+                 default="Lid"),
+        ),
+        template="",
+        expand=_expand_enclosure,
+        uses=("extrude_rectangle", "shell_body", "combine", "rod", "hole"),
     ),
     Action(
         id="hinge",

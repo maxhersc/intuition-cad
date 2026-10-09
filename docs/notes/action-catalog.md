@@ -26,6 +26,7 @@ Sections in this file:
 - A step is judged by the action it RUNS, and ten checks read every action it MENTIONS
 - Nothing in the catalog removed anything, and a hand-written teardown HUNG a run
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
+- A box with a lid was a fifteen-step composition, and came out wrong a different way each time
 
 
 ## The action catalog — the builder stops writing code
@@ -82,7 +83,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty-one: `user_parameters`, `revolve_profile`,
+  holds forty-two: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -91,7 +92,7 @@ be true and so "succeeded" having done nothing.
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`, `stack_gear`, `assemble_gears`.
+  `gear_train`, `stack_gear`, `assemble_gears`, `enclosure`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
@@ -4987,3 +4988,48 @@ and the placement read only `boundingBox` and the offset-plane pattern
 `extrude_ellipse` already uses, and the Fusion tests execute the templates
 against stand-ins. The kernel changes ran against the real kernel
 (`test_kernel`), and each was shown to fail when broken on purpose.
+
+
+## A box with a lid was a fifteen-step composition, and came out wrong a different way each time
+
+21 of the 49 ledgered runs were boxes with lids: hinged boxes, Raspberry Pi
+cases, SD card holders. The design gate's reviewer found the same handful of
+faults in them, never the same one twice — the lid extruded from z=0 inside
+the box it closes, a lid with no lip or a lip with no clearance, screw holes
+over open cavity with nothing to bite (20261008_181909 put its M3 holes at
+x=41.75 over a cavity reaching 44.75), no bosses at all, lid and base holes
+that did not line up. That is the finding `hinge` was written for: arithmetic
+spread over ten to twenty steps, so it now lives once, in `[enclosure]`.
+
+It is a MACRO, the shape `gear_train` has on Fusion: one step that expands
+into catalog actions — the base box and its shell, the lid standing on the
+rim, then by `closure` nothing (`plain`, for a `[hinge]` afterwards), a
+locating ring cut from a block and joined under the lid (`lip`), or four
+corner bosses, their pilots and the lid's clearance holes (`screws`). Every
+piece keeps the outcome guard it was proved with. `enclosure_layout` derives
+every number once and refuses a box that cannot hold its own cavity, lip or
+bosses. The bosses sit on the corner's diagonal, half a boss into the walls,
+so they bite both walls whatever the corner radius; placed by the flat walls
+alone, a well-rounded corner buries them in its own wall.
+
+THE KERNEL RUNS IT AS ITS PIECES. A macro the kernel has no operation for now
+renders there as one `ops.<piece>(...)` call per piece of the same
+expansion, in one transaction, and `Action.uses` names those pieces so the
+kernel offers the macro exactly when it has every one. The alternative was a
+second copy of the arithmetic in `kernel/`, which is how `gear_train` exists
+there; for a composition of existing actions that copy buys nothing but
+drift. A macro carrying the Fusion-only `__check__` or `__if__` still has to
+be ported as an operation of its own.
+
+`test_actions` holds the arithmetic (the Pi case's numbers, the refusals, the
+pieces each closure expands into) and `test_kernel` builds all three closures
+in the real kernel: base and lid share no volume, the lip clears the wall by
+its 0.2, each pilot is open and ringed by solid boss directly under a lid
+hole, and a plain enclosure takes a `[hinge]` as it stands. A lid built from
+z=0, a lip with no clearance and bosses placed by the flat walls were each put
+back on purpose and each failed.
+
+**Not verified:** the Fusion rendering has not run in Fusion. Its pieces are
+the existing templates with new arguments, and `test_actions` renders the
+expansion and passes it through `check_script`.
+

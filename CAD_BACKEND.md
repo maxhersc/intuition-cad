@@ -432,7 +432,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 0 spike | done (section 9) |
 | 1 the seam | done differently: `backend.py` is the switch and `llm.py` routes each bridge function. Nothing was extracted into a new module |
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
-| 3 to 6 the catalog | done: all 41 actions run on the kernel |
+| 3 to 6 the catalog | done: all 42 actions run on the kernel (`enclosure` as the kernel operations it expands into) |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
 | 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
