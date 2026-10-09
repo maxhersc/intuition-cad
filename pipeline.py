@@ -5137,7 +5137,10 @@ def run_builder(
                   "action": action_id, "args": args}
         action = fusion_actions.get(action_id)
         if action is not None and isinstance(args, dict):
-            args = _resolve_slot_names(action, args, ctx)
+            # Spelling first, so a renamed slot still has its parameter
+            # name read off the table.
+            args = _resolve_slot_names(
+                action, fusion_actions.normalise_args(action, args), ctx)
         if action is None:
             # A mistyped id is the builder's own error and is answered here
             # rather than bounced: the planner is not involved in a typo,

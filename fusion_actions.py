@@ -302,6 +302,100 @@ def _render_value(slot: Slot, value: object) -> str:
     return repr(text)
 
 
+#: A slot name a builder writes for one this catalog spells differently, where
+#: the meaning is EXACTLY the same. Each was a refusal in the record, and each
+#: refusal is a model call spent being told a spelling.
+SLOT_ALIASES = {
+    "diameter_mm": "dia_mm",
+    "side_count": "sides", "num_sides": "sides", "n_sides": "sides",
+    "body": "body_name", "name": "body_name",
+}
+
+
+def normalise_args(action: Action, args: dict) -> dict:
+    """*args* with the slips whose meaning is certain repaired.
+
+    SPELLING IS NOT A DESIGN DECISION, and the record pays a model call for
+    each one: `rod` given `diameter_mm` (twice in 20261008_091621),
+    `delete_bodies` given `body_name` (three times), `axis` 'X' for 'x',
+    `through` 'False' for 'no', and `extrude_rectangle` given `center_z_mm`
+    (twice in 20261008_181909). Each of these has exactly one meaning, so it is
+    rewritten here rather than refused:
+
+      * an alias in `SLOT_ALIASES`, onto a slot the action has and was not given;
+      * `body_name` for an action whose slot is `body_names`, as a list of one;
+      * an enum in the wrong case, and a yes/no enum given a boolean;
+      * `center_z_mm` for a body-maker that stands on `base_z_mm`, as the base
+        that centre implies (centre - height/2), when both are numbers;
+      * `radius_mm` for an action that takes `dia_mm`, or a polygon's
+        `across_mm` measured across its corners.
+
+    Anything else, or any case where the target slot was ALSO given, is left
+    alone for `render` to refuse as before: two values for one slot is a
+    conflict, and choosing between them would be a guess.
+    """
+    if not isinstance(args, dict):
+        return args
+    names = {slot.name for slot in action.slots}
+    out = dict(args)
+
+    def take(old, new, value=None):
+        if old in out and old not in names and new in names and new not in out:
+            out[new] = out.pop(old) if value is None else value
+            if value is not None:
+                out.pop(old, None)
+
+    for old, new in SLOT_ALIASES.items():
+        take(old, new)
+    if ("body_name" in out and "body_name" not in names
+            and "body_names" in names and "body_names" not in out):
+        value = out.pop("body_name")
+        out["body_names"] = value if isinstance(value, list) else [value]
+
+    def number(v):
+        if isinstance(v, bool):
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    if "center_z_mm" in out and "center_z_mm" not in names \
+            and "base_z_mm" in names and "base_z_mm" not in out:
+        c, h = number(out["center_z_mm"]), number(out.get("height_mm"))
+        if c is not None and h is not None:
+            out.pop("center_z_mm")
+            out["base_z_mm"] = round(c - h / 2.0, 6)
+    if "radius_mm" in out and "radius_mm" not in names:
+        r = number(out["radius_mm"])
+        if r is not None and "dia_mm" in names and "dia_mm" not in out:
+            out.pop("radius_mm")
+            out["dia_mm"] = 2.0 * r
+        elif (r is not None and "across_mm" in names and "across_mm" not in out
+                and out.get("measured_across", "corners") == "corners"):
+            out.pop("radius_mm")
+            out["across_mm"] = 2.0 * r
+            out["measured_across"] = "corners"
+
+    for slot in action.slots:
+        if slot.kind != "enum" or slot.name not in out:
+            continue
+        value = out[slot.name]
+        if set(slot.choices) == {"yes", "no"}:
+            if value is True or str(value).strip().lower() in ("true", "1"):
+                out[slot.name] = "yes"
+                continue
+            if value is False or str(value).strip().lower() in ("false", "0"):
+                out[slot.name] = "no"
+                continue
+        if isinstance(value, str) and value not in slot.choices:
+            folded = [c for c in slot.choices
+                      if c.lower() == value.strip().lower()]
+            if len(folded) == 1:
+                out[slot.name] = folded[0]
+    return out
+
+
 def render(action: Action, args: dict) -> str:
     """The Fusion script for *action* with *args* filled in.
 
@@ -312,6 +406,7 @@ def render(action: Action, args: dict) -> str:
     if not isinstance(args, dict):
         raise ActionError(f"`args` must be an object of slot values, got "
                           f"{type(args).__name__}.")
+    args = normalise_args(action, args)
 
     known = {slot.name for slot in action.slots}
     unknown = sorted(set(args) - known)
@@ -3161,14 +3256,25 @@ for _axis, _b, _a in zip("xyz", _ext_before, _ext_after):
                      "cuts ACROSS the part instead of along it. State the "
                      "diameter and where the centre sits, as X and Y from the "
                      "origin. For a screw, oversize the clearance by ~0.3 on a "
-                     "printed part (holes print undersize).",
-        expect="through_holes goes up by one; the volume drops",
+                     "printed part (holes print undersize). SEVERAL HOLES OF "
+                     "ONE SIZE ARE ONE STEP: state the first centre and the "
+                     "rest in more_centers_mm — four corner screw holes are "
+                     "one sketch and one cut, not four steps.",
+        expect="through_holes goes up by one per centre; the volume drops",
         tags=("cut",),
         slots=(
             Slot("body_name", "name", "the body to drill through"),
             Slot("center_x_mm", "coord", "hole centre X from the origin"),
             Slot("center_y_mm", "coord", "hole centre Y from the origin"),
             Slot("dia_mm", "mm", "hole diameter"),
+            # ONE CUT FOR A BOLT PATTERN. Four corner screw holes were four
+            # actions — four planes, four sketches, four cuts (20261008_144235)
+            # — for what Fusion does as one sketch of four circles.
+            Slot("more_centers_mm", "numlist",
+                 "further centres of the SAME hole in mm, as x,y pairs in one "
+                 "list: "
+                 "\"30,20, -30,20, 30,-20\" adds three more",
+                 required=False, default=None),
         ),
         template='''\
 body = None
@@ -3178,7 +3284,14 @@ for b in root.bRepBodies:
         break
 if body is None:
     raise ValueError(f"no body named {body_name}")
-''' + GENUS_FN + '''\
+_more = {more_centers_mm}
+_extra = [float(v) for v in _more.split(",")] if _more else []
+if len(_extra) % 2:
+    raise ValueError(
+        f"more_centers_mm is x,y PAIRS and has {{len(_extra)}} numbers — one "
+        f"coordinate is missing")
+centres = [({center_x_mm}, {center_y_mm})] + list(zip(_extra[0::2], _extra[1::2]))
+''' + GENUS_FN + EXTRUDE_FN + '''\
 genus_before = _genus_of(body)
 before = body.physicalProperties.volume * 1000
 # Cut from a plane BELOW the body up past its top, rather than from xY by a
@@ -3188,21 +3301,30 @@ before = body.physicalProperties.volume * 1000
 bb = body.boundingBox
 lo_mm = bb.minPoint.z * 10.0
 span_mm = (bb.maxPoint.z - bb.minPoint.z) * 10.0
-pin = root.constructionPlanes.createInput()
-pin.setByOffset(root.xYConstructionPlane, val_mm(lo_mm - 1.0))
-sk = root.sketches.add(root.constructionPlanes.add(pin))
+# On XY and STARTED below the body (`_lift`): no construction plane.
+sk = root.sketches.add(root.xYConstructionPlane)
 # HALF the diameter: addByCenterRadius takes a RADIUS, and 6 of 7 logged
 # hand-written sweeps passed the diameter straight in and built it twice as
 # thick. mm() converts once, here.
-sk.sketchCurves.sketchCircles.addByCenterRadius(
-    p3d({center_x_mm}, {center_y_mm}), mm({dia_mm} / 2.0))
+for _x, _y in centres:
+    sk.sketchCurves.sketchCircles.addByCenterRadius(
+        p3d(_x, _y), mm({dia_mm} / 2.0))
 ext = root.features.extrudeFeatures
-inp = ext.createInput(profile_of(sk),
-                      adsk.fusion.FeatureOperations.CutFeatureOperation)
+if len(centres) == 1:
+    _prof = profile_of(sk)
+else:
+    # Every closed region of the sketch is a hole: several circles are several
+    # profiles, which profile_of() rightly refuses to choose between.
+    _prof = adsk.core.ObjectCollection.create()
+    for _p in sk.profiles:
+        _prof.add(_p)
+inp = ext.createInput(_prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
 inp.setDistanceExtent(False, val_mm(span_mm + 2.0))
+_lift(inp, lo_mm - 1.0)
+inp.participantBodies = [body]
 ext.add(inp)
 after = body.physicalProperties.volume * 1000
-print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
+print(f"Ø{dia_mm} hole(s) at {{centres}}; "
       f"volume {{before:.1f}} -> {{after:.1f}} mm3")
 # A HOLE THAT DID NOT GO THROUGH IS A DIMPLE, and the volume cannot tell them
 # apart: a drill that stops short, or one placed so it only clips the edge,
@@ -3212,6 +3334,13 @@ print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
 # topology, a through cut must.
 genus_after = _genus_of(body)
 print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
+if (isinstance(genus_before, int) and isinstance(genus_after, int)
+        and len(centres) > 1 and genus_after - genus_before < len(centres)):
+    raise ValueError(
+        f"{{len(centres)}} holes were asked for and the part has "
+        f"{{genus_after - genus_before}} new hole(s) through it: at least one "
+        f"centre of {{centres}} is not on solid material, or two overlap. "
+        f"Check each lands on the body")
 if (isinstance(genus_before, int) and isinstance(genus_after, int)
         and genus_after <= genus_before):
     raise ValueError(

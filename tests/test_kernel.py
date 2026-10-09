@@ -786,6 +786,25 @@ check("a join or cut onto a body that does not exist is refused",
           "ops.extrude_rectangle(body_name='Nope', length_mm=5, width_mm=5, "
           "height_mm=5, operation='cut')"))
 
+# FOUR SCREW HOLES ARE ONE CUT. 20261008_144235 drilled four corner holes as
+# four actions; more_centers_mm makes it one.
+fresh()
+ok("ops.extrude_rectangle(body_name='Plate', length_mm=60, width_mm=40, "
+   "height_mm=5)")
+reply = ok("ops.hole(body_name='Plate', center_x_mm=25, center_y_mm=15, "
+           "dia_mm=3.2, more_centers_mm='-25,15,25,-15,-25,-15')")
+plate = body(reply["state"], "Plate")
+check("one hole step drills all four corners",
+      plate["through_holes"] == 4 and len(reply["state"]["timeline"]) == 2,
+      (plate["through_holes"], reply["state"]["timeline"]))
+off = refused("ops.hole(body_name='Plate', center_x_mm=0, center_y_mm=0, "
+              "dia_mm=3.2, more_centers_mm='80,0')")
+check("a centre off the part fails the whole step, saying which were asked",
+      "2 holes were asked for" in off and "(80.0, 0.0)" in off, off)
+check("an odd count of coordinates is refused",
+      "x,y PAIRS" in refused("ops.hole(body_name='Plate', center_x_mm=0, "
+                             "center_y_mm=0, dia_mm=3, more_centers_mm='5')"))
+
 # A POCKET THAT REMOVES NOTHING SAYS WHY, AND WHERE. 20261008_181909 put four
 # M3 holes at (41.75, 25.65) on a box whose top was a 1.7 mm rim, was told
 # only "not on the top face, or off the edge of it", and spent eight attempts

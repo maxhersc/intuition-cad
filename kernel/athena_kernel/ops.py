@@ -546,19 +546,38 @@ def chamfer_edges(body_name, distance_mm, where="bottom"):
 
 # ── cuts ────────────────────────────────────────────────────────────────────
 
-def hole(body_name, center_x_mm, center_y_mm, dia_mm):
-    """A round hole straight down Z, all the way through."""
+def hole(body_name, center_x_mm, center_y_mm, dia_mm, more_centers_mm=None):
+    """A round hole straight down Z, all the way through — or the same hole
+    at several centres in one cut (`more_centers_mm`, x,y pairs)."""
+    extra = ([float(v) for v in str(more_centers_mm).split(",") if v.strip()]
+             if more_centers_mm else [])
+    if len(extra) % 2:
+        raise KernelError(
+            f"more_centers_mm is x,y PAIRS and has {len(extra)} numbers — one "
+            f"coordinate is missing")
+    centres = [(center_x_mm, center_y_mm)] + list(zip(extra[0::2], extra[1::2]))
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     before, genus_before = shape.Volume, model.genus(shape)
     lo, hi = _zr(shape)
-    tool = Part.makeCylinder(dia_mm / 2.0, (hi - lo) + 2.0,
-                             V(center_x_mm, center_y_mm, lo - 1.0), V(0, 0, 1))
+    tool = None
+    for x, y in centres:
+        cyl = Part.makeCylinder(dia_mm / 2.0, (hi - lo) + 2.0,
+                                V(x, y, lo - 1.0), V(0, 0, 1))
+        tool = cyl if tool is None else tool.fuse(cyl)
     result = _need_solid(helpers.one_solid(shape.cut(tool)), "the hole")
     after, genus_after = result.Volume, model.genus(result)
-    print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
+    print(f"Ø{dia_mm} hole(s) at {centres}; "
           f"volume {before:.1f} -> {after:.1f} mm3")
     print(f"holes through the part: {genus_before} -> {genus_after}")
+    if (len(centres) > 1 and isinstance(genus_before, int)
+            and isinstance(genus_after, int)
+            and genus_after - genus_before < len(centres)):
+        raise KernelError(
+            f"{len(centres)} holes were asked for and the part has "
+            f"{genus_after - genus_before} new hole(s) through it: at least "
+            f"one centre of {centres} is not on solid material, or two "
+            f"overlap. Check each lands on the body")
     if after >= before - 1e-6:
         raise KernelError(
             "the hole removed no material — its centre is outside the body, "
@@ -592,10 +611,9 @@ def cut_pocket(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
             f"a rectangular hole rather than a recess. A pocket is blind by "
             f"definition, and resending this cannot succeed. If the opening "
             f"really does go through — a frame, a window, a rim round an "
-            f"open middle — build the opening as its own `extrude_rectangle` "
-            f"body standing clean through {body_name!r} and remove it with "
-            f"`combine` operation cut; a round one is `hole`. Otherwise "
-            f"reduce depth_mm")
+            f"open middle — it is an `extrude_rectangle` standing clean "
+            f"through {body_name!r} with operation `cut`; a round one is "
+            f"`hole`. Otherwise reduce depth_mm")
     tool = Part.makeBox(length_mm, width_mm, depth_mm + 1.0,
                         V(center_x_mm - length_mm / 2.0,
                           center_y_mm - width_mm / 2.0, hi - depth_mm))

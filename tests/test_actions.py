@@ -576,11 +576,13 @@ check("  ...and that span is MEASURED off the body, not assumed",
       and "boundingBox" in _assigned_from(hole, "bb"),
       f"span_mm = {_assigned_from(hole, 'span_mm') or '(never assigned)'}; "
       f"bb = {_assigned_from(hole, 'bb') or '(never assigned)'}")
+# STARTED below the body by `_lift` rather than sketched on an offset plane
+# since 2026-10-09: one feature fewer per hole, probed live.
 check("  ...and starts the cut BELOW the body, so it is through either way",
-      "setByOffset" in _funcs(hole)
-      and "lo_mm" in _names_in_call(hole, "setByOffset")
+      "_lift" in _funcs(hole)
+      and "lo_mm" in _names_in_call(hole, "_lift")
       and "minPoint" in _assigned_from(hole, "lo_mm"),
-      f"offset args: {sorted(_names_in_call(hole, 'setByOffset'))}; "
+      f"offset args: {sorted(_names_in_call(hole, '_lift'))}; "
       f"lo_mm = {_assigned_from(hole, 'lo_mm') or '(never assigned)'}")
 check("  ...then proves material actually left, not just that it ran",
       _guards_no_op(hole),
@@ -732,7 +734,7 @@ check("  ...takes its profiles through profile_of, which explains a dead sketch"
 check("  ...and makes a solid, not a surface", "isSolid" in _attrs(loft))
 
 check("hole places the centre from its own slots",
-      "p3d(-15.0, 0.0)" in hole, hole[hole.find("addByCenterRadius"):][:80])
+      "centres = [(-15.0, 0.0)]" in hole, hole[hole.find("centres ="):][:80])
 check("cut_pocket centres the rectangle on its own slots",
       f"cx, cy = {float(SAMPLE['cut_pocket']['center_x_mm'])}, "
       f"{float(SAMPLE['cut_pocket']['center_y_mm'])}" in pocket,
@@ -850,9 +852,9 @@ for value in (-15, 0, 0.5, 42.25):
         check(f"a coordinate may be {value}", False, str(exc)[:160])
         continue
     check(f"a coordinate may be {value}",
-          f"p3d({float(value)}," in rendered
+          f"centres = [({float(value)}," in rendered
           and llm.check_script(rendered) is None,
-          rendered[rendered.find("p3d("):][:40])
+          rendered[rendered.find("centres ="):][:40])
 
 _refuses("a coordinate must still be a number", "hole",
          {**SAMPLE["hole"], "center_x_mm": "left"}, "must be a number")
@@ -1463,6 +1465,45 @@ check("  ...nor separate two failures: nothing was built between them",
           {"tool": "run_script", "status": "failure", "error": f"e{i}"}
           if i % 2 else {"tool": "run_script", "status": "undone"}
           for i in range(2 * pipeline.STALL_CONSECUTIVE_FAILURES)]) != "")
+
+# ── a slip whose meaning is certain is repaired, not refused ───────────────
+# Every one of these was a refusal in the record, and each refusal is a model
+# call spent being told a spelling.
+_n = fusion_actions.normalise_args
+_rod = {"body_name": "P", "axis": "X", "diameter_mm": 4, "start_x_mm": 0,
+        "start_y_mm": 0, "start_z_mm": 0, "length_mm": 5, "operation": "Cut"}
+check("`diameter_mm` is `dia_mm`, and an enum in the wrong case is folded",
+      _n(fusion_actions.get("rod"), _rod) == {
+          **{k: v for k, v in _rod.items() if k != "diameter_mm"},
+          "dia_mm": 4, "axis": "x", "operation": "cut"},
+      _n(fusion_actions.get("rod"), _rod))
+check("`body_name` on delete_bodies is a list of one `body_names`",
+      _n(fusion_actions.get("delete_bodies"), {"body_name": "A"})
+      == {"body_names": ["A"]})
+check("a yes/no slot takes a boolean or its spelling",
+      _n(fusion_actions.get("face_pocket"), {"through": "False"})["through"]
+      == "no" and _n(fusion_actions.get("face_pocket"),
+                     {"through": True})["through"] == "yes")
+check("`center_z_mm` on a block is the base that centre implies",
+      _n(fusion_actions.get("extrude_rectangle"),
+         {"height_mm": 4, "center_z_mm": 12}) == {"height_mm": 4,
+                                                  "base_z_mm": 10.0})
+check("`radius_mm` on a polygon is its across-CORNERS size",
+      _n(fusion_actions.get("extrude_polygon"),
+         {"radius_mm": 3, "side_count": 6})
+      == {"across_mm": 6.0, "measured_across": "corners", "sides": 6})
+check("a slot given TWICE, once by alias, is left for render to refuse",
+      "diameter_mm" in _n(fusion_actions.get("rod"),
+                          {"diameter_mm": 4, "dia_mm": 5}))
+check("a centre given as a NAME is not guessed at",
+      "center_z_mm" in _n(fusion_actions.get("extrude_rectangle"),
+                          {"height_mm": 4, "center_z_mm": "h"}))
+_sp, _ss, _spr = _drive([{"tool": "run_action", "action": "hole",
+                          "args": {"body": "Cup", "center_x_mm": 0,
+                                   "center_y_mm": 0, "diameter_mm": 6}},
+                         _DONE])
+check("through the real builder, a misspelt call reaches Fusion first time",
+      len(_ss) == 1 and "mm(6.0 / 2.0)" in _ss[0], f"{len(_ss)} script(s)")
 
 # ── a pocket that removed nothing says what is under it ──────────────────────
 # The kernel's half (`ops._pocket_miss`) is executed in test_kernel; this half
