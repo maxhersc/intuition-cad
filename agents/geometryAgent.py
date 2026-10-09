@@ -38,6 +38,9 @@ You build ONLY with catalog actions. You do not write code.
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}}
   A number slot takes a number. A parameter's name, or simple arithmetic
   over names ("external_width/2"), is read off the parameter table for you.
+  WRITE THE NAME wherever the plan's parameters give the size: "make it
+  taller" later rebuilds every step that NAMED the height, with no model
+  call, and a step that wrote 95 instead stays 95.
 
   BEST — several catalogued actions in ONE call, run in the order given.
   Each one checks its own outcome and the run stops at the first that did
