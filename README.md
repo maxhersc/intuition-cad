@@ -709,7 +709,7 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write Fusion Python (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model for the review agents. Not yet benchmarked on this account — the previous default (`nvidia/nemotron-nano-12b-v2-vl`, 3.8 s) was benchmarked 2026-08-14 against the original default's 1513 s timeout — see below. |
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to something other than `NVIDIA_MODEL` — see below. |
-| `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. Required by the default model, which is a reasoning model — see below. |
+| `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. The default model **ignores it and reasons anyway**; it is for reasoning models that otherwise leave `content` empty — see below. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
 | `OLLAMA_MODEL` | `qwen2.5-coder:7b` | The model `/local` switches to. Nothing needs setting to use `/local`; this only moves where it points. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama's OpenAI-compatible endpoint |
@@ -768,14 +768,18 @@ The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://
 > `model_bench.py` proves only the mechanical contract. Re-check it the same way
 > after changing this.
 >
-> **`NVIDIA_MODEL` and `NVIDIA_NO_THINK` are one configuration.** The default is
-> a reasoning model, and reasoning models answer in `reasoning_content` while
-> leaving `content` empty — which every agent here reads as an empty response,
-> so the run dies looking like an outage. `/no_think` suppresses that, which is
-> why it now defaults on. Point `NVIDIA_MODEL` at a non-reasoning model and set
-> `NVIDIA_NO_THINK=0` alongside it; changing one without the other lands on a
-> combination nothing has measured. Bench a candidate the way the pipeline will
-> actually call it: `python model_bench.py --candidates --no-think`.
+> **`NVIDIA_NO_THINK` does not stop the default model reasoning.** It sends a
+> `/no_think` system turn, which `nvidia/nemotron-3-super-120b-a12b` ignores:
+> measured on 2026-10-08, a real planner call with the turn sent spent 10,487
+> of its 11,875 output tokens reasoning, and the model answered in `content`
+> with or without it. So the ledger rows above labelled `+no_think` are runs
+> that reasoned, and the comparison they make is between models. The turn is
+> still worth sending for reasoning models that DO honour it and otherwise
+> answer in `reasoning_content` with `content` empty, which every agent here
+> reads as an empty response; bench a candidate the way the pipeline will call
+> it with `python model_bench.py --candidates --no-think`. Whether a run
+> actually reasoned is in the reasoning column of its `summary.txt` cost table
+> and the ledger's `reasoning_tokens`.
 >
 > **`python model_bench.py --design` grades the plans, not just the JSON.** It
 > runs the real `designPlannerAgent` prompt on three briefs and scores each

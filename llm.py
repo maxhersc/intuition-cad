@@ -123,10 +123,17 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # `model_bench.py`, which proves only the mechanical contract. Re-check it the
 # same way after any change: `python ledger.py`.
 #
-# It is a REASONING model, so it needs the `/no_think` system turn to put its
-# answer in `content` where every agent reads it -- hence NO_THINK defaulting on
-# below. The two are one configuration and changing one without the other lands
-# on a combination nothing has measured.
+# It is a REASONING model, and it REASONS ON EVERY CALL WHATEVER NO_THINK SAYS.
+# This comment used to say it needed the `/no_think` system turn to put its
+# answer in `content`; measured on 2026-10-08 that is false on both counts. With
+# the turn it still spent 173-309 reasoning tokens on a small call, and 10,487
+# of 11,875 completion tokens on a real planner call; without it the answer
+# still arrived in `content`. The switch this endpoint honours for it is
+# `chat_template_kwargs={"enable_thinking": False}`, which nothing here sends
+# yet. So every ledger row labelled `+no_think` on this model is a run that
+# reasoned — the comparison above is between MODELS, not between thinking and
+# not. See "The no-think turn never switched reasoning off" in
+# docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
                                           "nvidia/nemotron-3-super-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
@@ -196,13 +203,15 @@ REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 #: verdict is about a call the pipeline never makes.
 NO_THINK_TURN = "/no_think"
 
-#: Whether to send it. ON by default, because the default MODEL above is a
-#: reasoning model and the two are one configuration: without this turn that
-#: model answers in `reasoning_content` and leaves `content` empty, which every
-#: agent here reads as an empty response and the run dies looking like an
-#: outage. The pair is what the ledger measured reaching `materials` twice and
-#: `finished` once, so shipping half of it would ship a combination nothing has
-#: run.
+#: Whether to send it. ON by default, and ON DOES NOTHING TO THE DEFAULT MODEL:
+#: `nemotron-3-super-120b-a12b` ignores the turn and reasons anyway, and
+#: answers in `content` either way (measured 2026-10-08; see MODEL above). The
+#: default is kept because it is what every ledger row on this model ran with,
+#: and because the turn is still what some OTHER reasoning models on this
+#: endpoint need — `message_text` below names it for the model that answers
+#: only in `reasoning_content`. Whether a call actually reasoned is no longer
+#: inferred from this flag: `note_usage` records the API's own reasoning-token
+#: count per agent.
 #:
 #: `NVIDIA_NO_THINK=0` turns it off, which is what a NON-reasoning model wants
 #: -- it costs that model nothing but a stray system turn, and a model that
@@ -4463,6 +4472,20 @@ def _bucket(agent: str) -> dict[str, float]:
         agent or UNATTRIBUTED, {"calls": 0, "tokens": 0, "seconds": 0.0})
 
 
+def reasoning_tokens(usage) -> int | None:
+    """The API's own count of reasoning tokens in one call, or None.
+
+    None when the provider does not report one — which is NOT zero: a table
+    that wrote 0 there would claim a call did not reason when nobody said.
+    Read from `completion_tokens_details`, where the OpenAI-compatible APIs
+    put it, because NO_THINK cannot answer the question: on the default model
+    the turn is sent and the model reasons anyway.
+    """
+    details = getattr(usage, "completion_tokens_details", None)
+    value = getattr(details, "reasoning_tokens", None)
+    return int(value) if isinstance(value, (int, float)) and value >= 0 else None
+
+
 def usage_by_agent() -> dict[str, dict[str, float]]:
     """A copy of the per-agent cost table, for the run summary."""
     with _usage_lock:
@@ -4480,20 +4503,33 @@ def format_usage_table(usage: dict[str, dict[str, float]] | None = None) -> list
     if not usage:
         return []
     rows = sorted(usage.items(), key=lambda kv: -kv[1].get("seconds", 0.0))
-    lines = [f"  {'agent':<24} {'calls':>6} {'tokens':>10} {'seconds':>9} {'s/call':>8}"]
+    lines = [f"  {'agent':<24} {'calls':>6} {'tokens':>10} {'reasoning':>10} "
+             f"{'seconds':>9} {'s/call':>8}"]
+
+    def thought(value) -> str:
+        # "—" where no call reported it: unknown is not zero.
+        return f"{int(value):>10,}" if value is not None else f"{'—':>10}"
+
     for agent, row in rows:
         calls = int(row.get("calls", 0))
         secs = row.get("seconds", 0.0)
         per = f"{secs / calls:8.1f}" if calls else " " * 8
         lines.append(f"  {agent:<24} {calls:>6} {int(row.get('tokens', 0)):>10,} "
-                     f"{secs:>9.1f} {per}")
+                     f"{thought(row.get('reasoning'))} {secs:>9.1f} {per}")
     total_calls = sum(int(r.get("calls", 0)) for r in usage.values())
     total_tokens = sum(int(r.get("tokens", 0)) for r in usage.values())
     total_secs = sum(r.get("seconds", 0.0) for r in usage.values())
     per = f"{total_secs / total_calls:8.1f}" if total_calls else " " * 8
     lines.append(f"  {'TOTAL':<24} {total_calls:>6} {total_tokens:>10,} "
-                 f"{total_secs:>9.1f} {per}")
+                 f"{thought(total_reasoning(usage))} {total_secs:>9.1f} {per}")
     return lines
+
+
+def total_reasoning(usage: dict[str, dict[str, float]] | None = None) -> int | None:
+    """Reasoning tokens across every agent, or None if no call reported any."""
+    usage = usage_by_agent() if usage is None else usage
+    known = [r["reasoning"] for r in usage.values() if "reasoning" in r]
+    return int(sum(known)) if known else None
 
 
 def note_usage(response) -> None:
@@ -4514,6 +4550,11 @@ def _note_usage_locked(response) -> None:
     row = _bucket(agent)
     row["calls"] += 1
     usage = getattr(response, "usage", None)
+    thought = reasoning_tokens(usage)
+    if thought is not None:
+        # Present only once some call REPORTED it, so the table can tell
+        # "reasoned 0" from "the provider never said".
+        row["reasoning"] = row.get("reasoning", 0) + thought
     total = getattr(usage, "total_tokens", None)
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
@@ -4559,8 +4600,9 @@ def message_text(response, model: str) -> str:
         raise PipelineError(
             f"`{model}` returned an empty `content` and put its answer in "
             f"`reasoning_content` — it is a REASONING model, and every agent "
-            f"here reads `content`. Set NVIDIA_NO_THINK=1 in .env to send it a "
-            f"'{NO_THINK_TURN}' system turn, or configure a non-reasoning "
+            f"here reads `content`. Some reasoning models answer in `content` "
+            f"when sent a '{NO_THINK_TURN}' system turn (NVIDIA_NO_THINK=1) — "
+            f"not every one honours it — or configure a non-reasoning "
             f"model. Run `python model_bench.py --candidates` to see which ones "
             f"satisfy this pipeline's contract and how fast they are. "
             f"(It began: {thought.strip()[:120]!r})"
