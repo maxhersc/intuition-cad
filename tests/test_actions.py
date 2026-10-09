@@ -1462,6 +1462,39 @@ check("  ...nor separate two failures: nothing was built between them",
           if i % 2 else {"tool": "run_script", "status": "undone"}
           for i in range(2 * pipeline.STALL_CONSECUTIVE_FAILURES)]) != "")
 
+# ── rewind: go back to before a plan step instead of deleting and rebuilding ─
+# 20261008_091621 fixed an early mistake by deleting every body and rebuilding
+# on top, five times: 78 timeline features and 23 sketches for a two-body
+# part. A rewind DELETES the features from that step on.
+_rw, _rws, _rwp = _drive([{"tool": "run_actions", "actions": [
+    {**_A1, "plan_step": 1}, {**_A2, "plan_step": 2}, {**_A3, "plan_step": 3}]},
+    {"tool": "rewind", "plan_step": 2}, {"tool": "get_state"}, _DONE])
+check("a rewind reverts to where the design stood before that plan step",
+      REVERTS == [(2, [])], f"{REVERTS}")
+check("  ...so the step and everything after it are gone from the timeline",
+      len(LAST_STATE.get("timeline") or []) == 2, LAST_STATE.get("timeline"))
+_after_rw = _rwp[2] if len(_rwp) > 2 else ""
+check("  ...and the builder is told so",
+      "Rewound to just before plan step 2" in _after_rw, _after_rw[-1200:])
+check("  ...and the rewound actions are marked undone, not built",
+      _after_rw.count("Result:  UNDONE") == 2, _after_rw[-2500:])
+check("  ...and the state it is shown is stamped as after the rewind",
+      "AFTER your step 4 rewind" in _after_rw, _after_rw[-2500:])
+
+_rn, _rns, _rnp = _drive([{"tool": "rewind", "plan_step": 2}, _DONE])
+check("a rewind to a step nothing has built is refused, with no revert",
+      REVERTS == [] and len(_rnp) > 1
+      and "no record of plan step 2" in _rnp[1]
+      and "none yet" in _rnp[1], f"{REVERTS} {_rnp[1][-600:] if len(_rnp) > 1 else ''}")
+check("rewind is a tool the geometry builder has",
+      pipeline.AGENT_TOOL_SPECS["geometryAgent"].get("rewind") == {"plan_step": int})
+
+_ctx_rw = pipeline.PipelineContext(brief="x")
+_ctx_rw.rewind_points = {1: (0, []), 2: (3, []), 3: (5, ["h"])}
+pipeline._forget_rewind_points(_ctx_rw, 3)
+check("a revert forgets every point at or past where it went back to",
+      _ctx_rw.rewind_points == {1: (0, [])}, _ctx_rw.rewind_points)
+
 _first, _f1s, _f1p = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                              _DONE], fail_marker="filletFeatures")
 check("a batch whose FIRST action failed needs no revert: nothing else ran",

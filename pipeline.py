@@ -342,6 +342,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
         "run_actions":    {"actions": list},
+        "rewind":         {"plan_step": int},
         "get_state":      {},
         "unknown_action": {"action": str, "why": str},
         "done":           {},
@@ -548,6 +549,13 @@ class PipelineContext:
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
     build_outcome: BuildOutcome | None = None
+    #: Where the design stood just before each plan step was first built:
+    #: plan step -> (timeline length, parameter names). What `rewind` goes
+    #: back to. Kept on the context rather than in `run_builder`, because a
+    #: rebuild after a critique starts a new step list and still has to be
+    #: able to go back into the attempt before it. Cleared when a phase's
+    #: FIRST build starts, which is a fresh document.
+    rewind_points: dict = field(default_factory=dict)
     # The stage the run is in, and every build attempt it has made. Neither is
     # read by an agent: they exist so the run log can say how a run ENDED, for
     # the runs that do not reach the end. See `_write_outcome`.
@@ -4297,14 +4305,16 @@ def _state_block(ctx: PipelineContext, steps: list[dict]) -> str:
     the *reason* to re-read instead of forbidding it.
     """
     header = _hr("CURRENT FUSION STATE")
-    scripts = [i for i, s in enumerate(steps, 1) if s.get("tool") == "run_script"]
+    scripts = [i for i, s in enumerate(steps, 1)
+               if s.get("tool") in ("run_script", "rewind")]
     if not steps:
         stamp = "As of the start of this build — you have not run anything yet."
     elif scripts:
         last = scripts[-1]
         ran = steps[last - 1].get("status") == "success"
+        what = steps[last - 1].get("tool") == "rewind" and "rewind" or "script"
         stamp = (
-            f"Captured AFTER your step {last} script "
+            f"Captured AFTER your step {last} {what} "
             f"({'succeeded' if ran else 'failed'}), which is the last thing that "
             f"could have moved it. This is current: a get_state now would return "
             f"exactly the text below."
@@ -4960,6 +4970,19 @@ def _batch_plan_steps(ctx: PipelineContext, decision: dict,
     return out
 
 
+def _param_names(state: dict | None) -> list[str]:
+    """The user-parameter names in *state*, which a revert keeps."""
+    return [str(p.get("name")) for p in (state or {}).get("parameters") or []
+            if isinstance(p, dict) and p.get("name")]
+
+
+def _forget_rewind_points(ctx: PipelineContext, marker: int) -> None:
+    """Drop every rewind point at or past *marker*: the design was just taken
+    back there, so what those points were recorded in no longer exists."""
+    ctx.rewind_points = {step: point for step, point in ctx.rewind_points.items()
+                         if point[0] < marker}
+
+
 def _resolve_slot_names(action, args: dict, ctx: PipelineContext) -> dict:
     """A number slot given a PARAMETER'S NAME, given its value instead.
 
@@ -5065,6 +5088,10 @@ def run_builder(
     learned = lessons.block(agent=agent_name, state=ctx.state)
 
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
+    if not critique:
+        # A first build is a fresh document: a point recorded in any earlier
+        # one is an index into a design this build is not building.
+        ctx.rewind_points = {}
     stale_reported: set[str] = set()
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
     # seen before, so it may legitimately need to look something up again.
@@ -5296,6 +5323,8 @@ def run_builder(
                                        "error": preflight})
             return False
 
+        before_len = llm.timeline_len(ctx.state)
+        before_params = _param_names(ctx.state)
         try:
             response = run_script_in_fusion(script)
         except PipelineError as exc:
@@ -5339,9 +5368,15 @@ def run_builder(
             # the latest. None when Fusion could not export a timeline, which
             # makes that test silent rather than wrong.
             "timeline_len": llm.timeline_len(ctx.state),
+            "timeline_before": before_len,
             **(extra or {}),
         })
         log(agent_name, decision, response)
+        which = (extra or {}).get("plan_step")
+        if (status == "success" and isinstance(which, int)
+                and before_len is not None
+                and which not in ctx.rewind_points):
+            ctx.rewind_points[which] = (before_len, before_params)
         return status == "success"
 
     def _undo_batch(first: int, marker: int | None, params: list[str],
@@ -5388,6 +5423,7 @@ def run_builder(
             return
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = format_state_for_prompt(ctx.state)
+        _forget_rewind_points(ctx, marker)
         for step in ran:
             step["status"] = "undone"
         failed["batch_undone"] = len(ran)
@@ -5399,6 +5435,75 @@ def run_builder(
         failed["state_text"] = ctx.state_text
         emit("note", detail=True,
              text=f"batch rolled back: {len(ran)} action(s) before the failure undone")
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
+
+    def _rewind(which, thought: str, decision: dict) -> None:
+        """Take the design back to just before plan step *which* was built.
+
+        THE BUILDER FIXED AN EARLY MISTAKE BY BUILDING EVERYTHING AGAIN ON TOP.
+        20261008_091621 was an SD card holder: after a critique it deleted
+        every body and rebuilt from nothing five times, and finished with 78
+        timeline features and 23 sketches for a two-body part. Each
+        `delete_bodies` is a RemoveFeature, and every feature behind it stays
+        in the timeline, recomputed on every change. Rewinding deletes them:
+        the same `revert` the batch undo uses, to where the design stood the
+        first time that step was built, so the step and everything after it can
+        be built again correctly with nothing dead left behind.
+
+        Refused, with the steps it CAN go back to, when there is no record of
+        that step being built — a guess at a timeline index could delete work
+        this build never made.
+        """
+        points = ctx.rewind_points
+        known = ", ".join(str(n) for n in sorted(points)) or "none yet"
+        current = llm.timeline_len(ctx.state)
+        point = points.get(which) if isinstance(which, int) else None
+        if point is not None and current is not None and point[0] > current:
+            point = None                 # rolled back since; it is gone
+        if point is None:
+            message = (f"REFUSED — there is no record of plan step {which} "
+                       f"being built, so there is nothing to rewind to. Plan "
+                       f"steps you can rewind to: {known}. A step can be "
+                       f"rewound to once an action labelled with it has "
+                       f"succeeded.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True})
+            log(agent_name, decision, {"status": "failure", "error": message})
+            return
+        marker, params = point
+        response = revert_design_to(marker, params,
+                                    str((ctx.state or {}).get("design_name") or ""))
+        log(agent_name, decision, response)
+        if response.get("status") != "success":
+            message = ("the rewind did not happen: "
+                       + _clip(str(response.get("error") or "no reason given"), 200)
+                       + " — the design is unchanged.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message})
+            return
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = format_state_for_prompt(ctx.state)
+        _forget_rewind_points(ctx, marker)
+        removed = (current - marker) if current is not None else None
+        for step in steps:
+            if (step.get("tool") == "run_script"
+                    and step.get("status") == "success"
+                    and isinstance(step.get("timeline_before"), int)
+                    and step["timeline_before"] >= marker):
+                step["status"] = "undone"
+        stdout = (f"Rewound to just before plan step {which}: "
+                  + (f"{removed} timeline feature(s) removed. " if removed is not None
+                     else "")
+                  + f"Plan step {which} and everything after it are no longer "
+                    f"in the design; build them again from here.")
+        steps.append({"tool": "rewind", "thought": thought,
+                      "status": "success", "stdout": stdout,
+                      "state_text": ctx.state_text,
+                      "state_digest": llm.state_digest(ctx.state)})
+        emit("note", text=f"rewound to before plan step {which}")
         emit("state", state=ctx.state, state_text=ctx.state_text)
         if response.get("render_updated"):
             emit("render")
@@ -5512,6 +5617,10 @@ def run_builder(
             steps.append({"tool": "refused", "thought": thought,
                           "status": "refused", "stdout": refusal})
             log(agent_name, decision, {"status": "refused", "stdout": refusal})
+            continue
+
+        if tool == "rewind":
+            _rewind(decision.get("plan_step"), thought, decision)
             continue
 
         if tool == "get_state":
@@ -5706,9 +5815,7 @@ def run_builder(
             # Where the design stood before the batch, so a batch that fails
             # partway can be put back exactly there (`_undo_batch`).
             before_batch = (len(steps), llm.timeline_len(ctx.state),
-                            [str(p.get("name")) for p in
-                             (ctx.state or {}).get("parameters") or []
-                             if isinstance(p, dict) and p.get("name")],
+                            _param_names(ctx.state),
                             str((ctx.state or {}).get("design_name") or ""))
             attempted = 0
             ok = True

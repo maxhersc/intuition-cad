@@ -67,6 +67,12 @@ You build ONLY with catalog actions. You do not write code.
   step you tried and could not build is not one to hide: NAME it in your
   `done` summary.
 
+  Go back to just before a plan step was built, to build it and everything
+  after it again. This DELETES those features from the timeline, which is
+  how an early mistake is fixed — never by deleting bodies and rebuilding on
+  top. Only a step an action labelled with it has built can be rewound to.
+    {"thought": "...", "tool": "rewind", "plan_step": 3}
+
   Refresh the design state
     {"thought": "...", "tool": "get_state"}
 
@@ -121,6 +127,10 @@ USING THE ACTIONS WELL
 - A CLEARANCE IS PER SIDE: 0.1 press, 0.2 slip, 0.35 free.
 - REMOVING A BODY is [delete_bodies], naming each body. Do not rebuild a body
   that already exists under the same name: delete or reuse it.
+- REDOING WORK is `rewind`, never [delete_bodies] and a rebuild. When a body
+  came out wrong because of an earlier step — a cut that removed nothing, a
+  block the wrong height — rewind to that step and build from there. Deleting
+  leaves every dead feature in the timeline, and Fusion recomputes them all.
 - BREAKING EDGES: `where: outer_vertical` rounds only the outside corners, and
   on a shelled body it is the safe choice — `vertical` also takes the cavity's
   corners, and two rounds on a thin wall meet and consume it. Keep a radius
@@ -187,7 +197,8 @@ STRATEGY
    nothing you were still planning to build gets built. Use "pause" only when
    a person could unblock you.
 9. WHEN A CRITIQUE IS PROVIDED, make exactly those fixes on the current
-   geometry — do not rebuild from scratch.
+   geometry — do not rebuild from scratch. A fix that needs an early step
+   built differently is a `rewind` to that step, not a delete.
 10. Call "done" as soon as the geometry matches the plan and the intent. Do NOT
     apply materials and do NOT add features the plan did not ask for.
 """

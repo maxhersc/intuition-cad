@@ -476,10 +476,13 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
-| the cheatsheet | 42,405 | **9,885** |
-| the whole builder prompt, prose plan | 42,405 | **43,568** (was 103,176 on 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 43,568 (was 82,856 on 2026-10-02; every slot of every action is shown) |
+| the cheatsheet | 42,405 | **10,911** |
+| the whole builder prompt, prose plan | 42,405 | **46,373** (was 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 46,373 (was 82,856 on 2026-10-02; every slot of every action is shown) |
 | the share no rule could cut | about a third | no longer applies — nothing is trimmed |
+
+The actions-only column was 9,885 / 43,568 / 43,568 until 2026-10-09, when
+the builder was taught `rewind` and the all-or-nothing batch.
 
 **SUPERSEDED by the next section, The builder is actions-only.** The trim
 machinery this section describes (`_trim_recipes`, the `<<recipe:>>` and
