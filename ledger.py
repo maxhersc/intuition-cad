@@ -195,6 +195,13 @@ class Row:
     #: time blocked on the user, because a user thinking is not a run running.
     seconds: float = 0.0
     tokens: int = 0
+    #: Of `tokens`, how many the model spent reasoning, as the API reported
+    #: them — None when no call reported a count (and on every row written
+    #: before this field existed). OUTCOME, not configuration: the `no_think`
+    #: switch in `config` says what was SENT, and on the default model that
+    #: turn changes nothing, so this is the only record of whether a run
+    #: reasoned and how much.
+    reasoning_tokens: int | None = None
     calls: int = 0
     #: WHERE the run started and what it was told, when the lead agent chose a
     #: stage other than the first. OUTCOME, not configuration, for the same
@@ -375,6 +382,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         labelled=int(labelled),
         seconds=round(float(seconds), 1),
         tokens=int(sum(r.get("tokens", 0) for r in usage.values())),
+        reasoning_tokens=llm.total_reasoning(usage),
         calls=int(sum(r.get("calls", 0) for r in usage.values())),
         config=config_now() if config is None else dict(config),
         entry=str(entry or ""),
