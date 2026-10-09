@@ -581,9 +581,12 @@ def _kernel_request(request_type: str, script: str | None = None,
     if script is not None:
         fields["script"] = script
     if request_type == "execute_script":
-        fields["render"] = {"iso": str(RENDER_PATH),
-                            **{label.lower(): str(path)
-                               for label, path in RENDER_VIEW_PATHS.items()}}
+        # `render=False` is `no_render`'s request; the kernel's own word for
+        # "no render" is an empty set of paths.
+        fields["render"] = ({} if extra.get("render") is False else
+                            {"iso": str(RENDER_PATH),
+                             **{label.lower(): str(path)
+                                for label, path in RENDER_VIEW_PATHS.items()}})
     wait = response_timeout(script) if timeout is None else timeout
     try:
         return kernel_client.shared().request(
@@ -789,8 +792,52 @@ def addin_gone() -> bool:
 
 
 def run_script_in_fusion(script: str) -> dict:
-    """Execute *script* in Fusion. Returns the full response dict."""
-    return send_request_to_fusion("execute_script", script=script)
+    """Execute *script* in Fusion. Returns the full response dict.
+
+    Inside a `no_render` block the response carries no new render: see there.
+    """
+    if rendering():
+        return send_request_to_fusion("execute_script", script=script)
+    return send_request_to_fusion("execute_script", script=script, render=False)
+
+
+_render_tls = threading.local()
+
+
+class no_render:
+    """Within the block, a script that succeeds is NOT followed by a render.
+
+    THE RENDER WAS MOST OF EVERY FUSION STEP. After each successful script the
+    add-in turns the camera to front, right, top and iso, fits and saves each,
+    and the add-in's own log times it: a script that succeeds takes 7 s even
+    when it deletes nothing, and one that fails — which renders nothing —
+    answers inside the same second (20261008_181909). In a five-action batch
+    four of those five renders are overwritten before anything reads them, and
+    the user watches the camera swing four times per action for it. So every
+    action of a batch but the last runs inside this block.
+
+    A context rather than an argument because `run_script_in_fusion` is the
+    one seam every test of the build loop replaces, with a one-argument fake;
+    the request is the only thing that has to know, and it reads this. An add-in
+    older than the `render` field ignores it and renders as before, which is
+    the old behaviour and never a wrong one.
+    """
+
+    __slots__ = ("_previous",)
+
+    def __enter__(self):
+        self._previous = rendering()
+        _render_tls.on = False
+        return self
+
+    def __exit__(self, *exc):
+        _render_tls.on = self._previous
+        return False
+
+
+def rendering() -> bool:
+    """False inside a `no_render` block."""
+    return getattr(_render_tls, "on", True)
 
 
 #: Moves the session into an empty design when the open one is not empty.

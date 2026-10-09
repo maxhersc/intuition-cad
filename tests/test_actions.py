@@ -1315,6 +1315,8 @@ _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 
 
 LOGGED: list[tuple] = []
+#: Whether each script `_drive` sent was asked to render, in order.
+RENDERED: list[bool] = []
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
@@ -1326,6 +1328,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
     checked below.
     """
     LOGGED.clear()
+    RENDERED.clear()
     prompts, scripts = [], []
     state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
@@ -1339,6 +1342,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
 
     def run(script):
         scripts.append(script)
+        RENDERED.append(llm.rendering())
         if fail_marker and fail_marker in script:
             return {"status": "failure", "error": "boom", "stdout": "",
                     "state": state, "render_updated": False}
@@ -1381,12 +1385,20 @@ check("a three-action batch really ran three scripts",
       f"ended={_batched.ended}, {len(_bs)} script(s)")
 check("  ...in ORDER", len(_bs) == 3 and "filletFeatures" in _bs[0]
       and "chamferFeatures" in _bs[1])
+# THE RENDER WAS MOST OF EVERY FUSION STEP: four camera moves and ~7 s after
+# each successful script (20261008_181909's add-in log), and every render but
+# the last in a batch was overwritten before anything read it.
+check("  ...and only the LAST of them asked Fusion for a render",
+      RENDERED == [False, False, True], f"{RENDERED}")
+check("  ...and rendering is back on once the batch is over", llm.rendering())
 
 _one, _os, _op = _drive([{"tool": "run_action", **_A1},
                          {"tool": "run_action", **_A2},
                          {"tool": "run_action", **_A3}, _DONE])
 check("one at a time sends the same three scripts",
       _one.ended == "done" and len(_os) == 3, f"{len(_os)} script(s)")
+check("  ...and a single action is always rendered",
+      RENDERED == [True, True, True], f"{RENDERED}")
 check("  ...and THAT is the saving: fewer model calls for the same work",
       len(_bp) < len(_op), f"batched {len(_bp)} calls vs {len(_op)}")
 

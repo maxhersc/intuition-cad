@@ -5654,11 +5654,18 @@ def run_builder(
                     where += (f"(NOT RUN — only {MAX_ACTIONS_PER_TURN} actions "
                               f"run per call: {', '.join(unsent)}; send those "
                               f"next) ")
-                if not _execute(script, {**decision, "action": action_id,
-                                         "script": script}, where + thought,
-                                {"action": action_id, "batch_index": attempted,
-                                 "batch_size": len(scripts),
-                                 **extras[attempted - 1]}):
+                # ONLY THE LAST ACTION IS RENDERED. Each render is four camera
+                # moves and ~7 s in Fusion, and every one but the last in a
+                # batch was overwritten before anything read it (see
+                # `llm.no_render`). A failure renders nothing either way.
+                last = attempted == len(scripts)
+                with (contextlib.nullcontext() if last else llm.no_render()):
+                    ok = _execute(script, {**decision, "action": action_id,
+                                           "script": script}, where + thought,
+                                  {"action": action_id, "batch_index": attempted,
+                                   "batch_size": len(scripts),
+                                   **extras[attempted - 1]})
+                if not ok:
                     break                       # keep what worked, report why
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
